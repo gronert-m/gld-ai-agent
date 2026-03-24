@@ -1,2 +1,5 @@
-# gld-ai-agent
-Place to brainstorm how to convert the GLD process into an AI assisted process
+# GLD AI Agent Workplan
+
+This repository documents the architecture for an AI-assisted harmonization workflow built around the World Bank's Global Labor Database (GLD). The GLD harmonizes labor force survey microdata from national statistics offices across dozens of developing countries into a common format, following a detailed manual and quality check system. The goal of this project is to encode that process into an AI system that can assist consultants — handling standard variables, flagging edge cases, running iterative quality checks, and drawing on the full history of prior harmonizations.
+
+The system is organized around two layers: a standing context that encodes the GLD manual, harmonization template, and quality check logic (knowledge that applies to every survey), and a job context loaded fresh for each assignment (the country survey details, raw NSO documentation, and prior harmonization history). This document is a working draft, intended as a basis for collaboration between the development team and technical partners. Contributions, questions, and edits are welcome.
