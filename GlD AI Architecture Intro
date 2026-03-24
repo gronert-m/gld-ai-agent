@@ -1,0 +1,145 @@
+# AI-Assisted Harmonization for the GLD: Architecture and Roadmap
+
+**Global Labor Database (GLD) — Technical Background Document**
+*For internal discussion and partner communication*
+
+---
+
+## What We Are Building
+
+The GLD harmonization workflow is well-defined, formally documented, and produces verifiable outputs. These properties make it unusually well-suited for AI assistance. The goal is not to replace human judgment, but to encode the knowledge of a senior consultant permanently — so that every harmonization benefits from that knowledge regardless of who is doing the work.
+
+The system is organized around two layers: a **standing context** (what the AI always knows) and a **job context** (what is loaded for a specific survey). This distinction maps onto the difference between knowledge that is stable across all harmonizations and knowledge that is specific to a country, survey, or year.
+
+---
+
+## Layer 1: The Standing Context (the "Agent")
+
+This layer is always present. It encodes everything a consultant needs to internalize before starting any harmonization. It does not change between jobs.
+
+**What goes here:**
+
+| Component | Source | Role |
+|---|---|---|
+| GLD Manual | `Support/A – Guides and Documentation` | Defines all variables, coding rules, and edge case logic |
+| Harmonization template | `Support/C – Templates/GLD_Harmonization_Template.do` | Defines the structure every harmonization must follow |
+| Quality check logic | `Support/D – Q Checks` | Encodes what a passing harmonization looks like |
+| Folder creation conventions | `Support/C – Templates/Create_GLD_Folders.R` | Versioning rules (V01_M_V01_A etc.), folder structure |
+| Coding standards | Embedded in manual | Variable naming, value labels, missing value conventions |
+
+**What this layer does in practice:**
+- Knows the definition of every GLD variable (including infrequently used ones like migration)
+- Knows when a variable is optional vs. required
+- Knows what a quality check failure means and what typically causes it
+- Enforces consistent naming and versioning without reminders
+
+---
+
+## Layer 2: The Job Context (the "Skill")
+
+This layer is loaded fresh for each survey. It contains everything specific to the country, survey, and year at hand.
+
+**What goes here:**
+
+| Component | Source | Role |
+|---|---|---|
+| Country survey details | `GLD/[Country]/[Survey]/` on GitHub | Documents what the survey covers, known quirks, past decisions |
+| Raw data documentation | NSO codebook / questionnaire | Maps the NSO's variable names and codes to GLD conventions |
+| Harmonization history | Prior versions in GitHub (`V01_M_V01_A`, `V01_M_V02_A`, etc.) | Shows what was done before, what errors were caught and why |
+| First-year reference | The validated first year of a series | Template for subsequent years when questionnaire is stable |
+
+**What this layer does in practice:**
+- Tells the AI what this specific NSO calls its employment status variable
+- Surfaces past error corrections so they are not repeated
+- Flags variables that were problematic in prior years
+- For series work: pre-populates the new year from the validated prior year
+
+---
+
+## The Workflow
+
+```
+New survey arrives
+       │
+       ▼
+Load standing context (always on)
+       │
+       ▼
+Load job context (country + survey + history)
+       │
+       ▼
+┌─────────────────────────────────────────────┐
+│  FIRST YEAR OF A SERIES (or novel survey)   │
+│  - AI handles standard variables            │
+│  - AI flags variables needing attention     │
+│  - Consultant resolves flagged items        │
+│  - Iterative quality checks with AI         │
+│  - Human approval                           │
+└─────────────────────────────────────────────┘
+       │
+       ▼
+┌─────────────────────────────────────────────┐
+│  SUBSEQUENT YEARS IN A SERIES               │
+│  - Validated first year loaded as reference │
+│  - AI handles most of the harmonization     │
+│  - Consultant reviews and approves          │
+│  - Quality checks run automatically         │
+└─────────────────────────────────────────────┘
+       │
+       ▼
+Approved → SharePoint + GitHub integration
+```
+
+---
+
+## Why This Division Works
+
+The boundary between the two layers reflects a real distinction in the work:
+
+- **Stable knowledge** (the manual, the template, the quality checks) changes rarely and applies universally. It belongs in the standing context so it is never forgotten, misremembered, or inconsistently applied.
+
+- **Survey-specific knowledge** (what this NSO calls things, what went wrong last time, what the questionnaire looks like) is unique to each job. Loading it fresh per survey means the AI is always working from the actual documentation, not a generalized assumption.
+
+The standing context is what makes junior consultants consistent. The job context is what makes them accurate.
+
+---
+
+## What This Changes
+
+| Today | With AI assistance |
+|---|---|
+| 3.5–5 days per survey | Est. 40% reduction for first-year surveys |
+| Subsequent years in a series: similar effort | Est. 60–70% reduction once first year validated |
+| Quality depends on consultant experience | Quality checks are systematic, not consultant-dependent |
+| Error corrections happen post-publication | Iterative checking catches issues earlier |
+| Onboarding new consultants takes months | Standing context encodes senior knowledge from day one |
+
+---
+
+## What This Is Not
+
+This is not a generic AI assistant applied to a data problem. The GLD has properties that make it unusually well-suited for this approach:
+
+- **A formal specification**: the manual defines what correct output looks like
+- **Verifiable ground truth**: the quality checks and correction history provide an objective evaluation standard
+- **Structured versioning**: the folder and naming conventions make the full history machine-readable
+- **A clear human-in-the-loop role**: approval, judgment on edge cases, and sign-off remain with the consultant
+
+This means the system can be evaluated rigorously — not just "does it seem reasonable" but "does it pass the quality checks and match the manual."
+
+---
+
+## Open Questions for Development
+
+1. **Manual as living document**: As the standing context improves, how do updates to the GLD manual propagate into the AI system? The manual should be the single source of truth.
+
+2. **Handling truly novel surveys**: When a survey has no history and unusual structure, the job context is thin. What is the right escalation path?
+
+3. **Language**: NSO documentation is often not in English. Does the system need multilingual capability, or is the consultant always the translation layer?
+
+4. **Tooling**: The harmonization is done in Stata. The AI should generate, review, and check Stata code — not just prose descriptions of what to do.
+
+---
+
+*Document version: draft for internal discussion*
+*Repository: github.com/worldbank/gld*
