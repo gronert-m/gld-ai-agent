@@ -4,6 +4,19 @@
 *For internal discussion and partner communication*
 
 ---
+## Rationale
+
+The Global Labor Database is a high-value asset of the World Bank, but its production model remains labor-intensive. Harmonization requires careful reading of questionnaires and codebooks, interpretation of survey-specific concepts and skip patterns, mapping of national variables into GLD standards, generation of Stata code, and repeated rounds of checking and correction. Much of this work is structured and rule-based, but it is still carried out largely through consultant time. As a result, production speed and consistency remain constrained by the availability of experienced harmonizers.
+
+This creates a classic productivity problem. Senior technical capacity is scarce and should be concentrated where it adds the most value: resolving conceptual ambiguities, refining harmonization rules, diagnosing quality issues, and improving the usability of GLD for operational and research teams. At present, however, a substantial share of that capacity is absorbed by repetitive tasks that are necessary but not the highest-value use of expert time. AI assistance creates the possibility of shifting that frontier. Rather than only accelerating production, it can reallocate effort toward higher-return activities that improve the quality, consistency, and strategic usefulness of the database.
+
+The case for AI is particularly strong in the GLD setting because harmonization is not an open-ended problem. It is governed by a formal manual, standardized templates, established folder and versioning conventions, and quality checks that provide an objective basis for validation. In other words, the task combines large amounts of documentation with clear output requirements and verifiable standards. These are precisely the conditions under which AI can be used as a disciplined assistant rather than a source of uncontrolled judgment.
+
+The objective is therefore not to replace human judgment. It is to codify and operationalize that judgment more systematically. By embedding standing GLD knowledge and survey-specific context into the workflow, AI can help reduce avoidable variation across consultants, shorten production time for both new and recurring surveys, and improve the consistency with which known rules and prior decisions are applied. The human role remains central in resolving edge cases, validating interpretation, and approving final outputs. What changes is that expert oversight is applied more selectively, where it matters most.
+
+Over time, this model could also strengthen GLD as an institution. It would reduce dependence on tacit individual knowledge, improve onboarding of new contributors, and make the harmonization process more cumulative, with lessons from prior corrections feeding directly into future work. In that sense, the value proposition is not only efficiency. It is also resilience, consistency, and greater return on the Bank’s investment in a global public data infrastructure.
+
+---
 
 ## What We Are Building
 
