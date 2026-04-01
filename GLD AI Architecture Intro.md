@@ -71,6 +71,8 @@ This layer is loaded fresh for each survey. It contains everything specific to t
 
 ## The Workflow
 
+The workflow below shows where AI enters the process. But the more important question is what this architecture changes in operational terms. The gain is not simply that AI can draft code quickly. It is that the path from raw survey package to validated harmonization becomes shorter, more structured, and less dependent on how much routine work must be absorbed by senior technical staff.
+
 ```
 New survey arrives
        │
@@ -105,11 +107,13 @@ Approved → SharePoint + GitHub integration
 
 ---
 
-## Operational Implications
+## What this means in practice
 
-The value of AI assistance in the GLD workflow should be evaluated against time to validated completion, not against the speed with which a first draft of code can be generated. In many cases, AI can produce a draft coding block in minutes. The binding constraint in harmonization, however, is the broader expert workflow: locating and reviewing source materials, interpreting survey-specific concepts and skip patterns, validating code against raw data, documenting decisions, and resolving issues surfaced by quality checks.
+The operational value of AI assistance in the GLD workflow should be assessed against time to validated completion, rather than against the speed with which a first draft of code can be produced. In many cases, AI may generate an initial coding block in minutes. The binding constraint in harmonization, however, lies in the broader expert workflow: locating and reviewing source materials, interpreting survey-specific concepts and skip patterns, validating code against raw data, documenting decisions, and resolving issues surfaced by quality checks.
 
-The table below breaks the harmonization process into the main workstreams and distinguishes between the current labor-intensive model and an AI-assisted model. The purpose is not to suggest that AI eliminates the need for expert review, but to show where time is spent today, what AI can compress, and where human judgment remains essential.
+Viewed in this way, the workflow described above is not simply a sequence of tasks. It is a mechanism for reallocating effort within the production process. AI can compress the parts of the workflow that are repetitive, document-intensive, and rule-based, while preserving a central role for human judgment in interpretation, exception handling, and final approval. The relevant comparison, therefore, is not between human and machine, but between the current production model and one in which expert time is used more selectively, where it contributes the greatest value.
+
+The table below breaks the harmonization process into the main workstreams and distinguishes between the current model and an AI-assisted model. The purpose is not to suggest that AI eliminates the need for expert review. Rather, it is to show where time is currently spent, what forms of effort can be compressed, and where human oversight remains indispensable.
 
 | GLD harmonization workstream | What drives time today | Human-intensive time | AI contribution | Human role after AI | AI-assisted time |
 |---|---|---:|---|---|---:|
@@ -119,7 +123,7 @@ The table below breaks the harmonization process into the main workstreams and d
 | 4. Labor module harmonization | Reconstructing labor-status logic, employment characteristics, industry, occupation, and wages from survey-specific concepts and raw code structures | 4–8 hrs | Produces first-pass coding, compares classification versions, applies fallback rules, and flags unresolved cases with counts | Review judgment-heavy areas such as job attachment, annual status, wages, and classification edge cases | 1.5–4 hrs |
 | 5. Documentation, QC, and finalization | Writing do-file notes, updating issue logs and survey notes, rerunning code, interpreting QC outputs, and resolving final issues | 2–4 hrs | Drafts documentation, accelerates debugging, summarizes QC findings, and distinguishes likely issues from acceptable gaps | Approve final documentation, resolve remaining exceptions, and sign off the survey | 1–2 hrs |
 
-These ranges should be understood as indicative rather than fixed. They are meant to illustrate where AI assistance changes the workflow: not by removing the need for expertise, but by reducing the time spent on repetitive preparation, first-pass coding, and iterative review.
+These ranges should be understood as indicative rather than fixed. Their purpose is to illustrate the channel through which AI changes the workflow: not by removing the need for expertise, but by reducing the time devoted to preparation, first-pass coding, and iterative review. This also helps clarify why the distinction between a standing context and a job context is operationally important. The architecture is effective precisely because it separates stable rules from survey-specific interpretation, allowing each type of knowledge to be brought to bear where it is most useful.
 
 ---
 
