@@ -25,8 +25,6 @@ A strong skill specification would typically include:
 - common failure cases; and
 - triggers for escalation of human action
 
-This keeps the skill operational rather than descriptive. The goal is not to explain a topic in general terms, but to define how the work should be done.
-
 ### Relationship to the harmonizer’s work
 
 In the GLD context, skills should be viewed as modular components of the harmonizer’s job. They do not replace the broader harmonization workflow. Rather, they make repeated parts of that workflow more reliable and easier to execute. The harmonizer, or the AI agent acting in support of the harmonizer, still needs the standing context to know the GLD standards and the job context to know the specific survey. Skills sit between the two. They are the procedures that translate standards and survey evidence into coding decisions, diagnostics, and documented outputs.
