@@ -105,6 +105,24 @@ Approved → SharePoint + GitHub integration
 
 ---
 
+## Operational Implications
+
+The value of AI assistance in the GLD workflow should be evaluated against time to validated completion, not against the speed with which a first draft of code can be generated. In many cases, AI can produce a draft coding block in minutes. The binding constraint in harmonization, however, is the broader expert workflow: locating and reviewing source materials, interpreting survey-specific concepts and skip patterns, validating code against raw data, documenting decisions, and resolving issues surfaced by quality checks.
+
+The table below breaks the harmonization process into the main workstreams and distinguishes between the current labor-intensive model and an AI-assisted model. The purpose is not to suggest that AI eliminates the need for expert review, but to show where time is spent today, what AI can compress, and where human judgment remains essential.
+
+| GLD harmonization workstream | What drives time today | Human-intensive time | AI contribution | Human role after AI | AI-assisted time |
+|---|---|---:|---|---|---:|
+| 1. Source preparation and survey intake | Locating raw files, questionnaires, reports, prior harmonizations, and confirming the survey package is complete and correctly organized | 1–3 hrs | Inventories files, identifies missing materials, and sets up the GLD folder structure and naming | Confirm completeness and resolve missing or ambiguous source materials | 0.5–1.5 hrs |
+| 2. Survey understanding and harmonization setup | Reading documentation, identifying universes and skip patterns, understanding sample design and reference periods, and initializing the do-file correctly | 2–4 hrs | Extracts relevant questionnaire sections, summarizes survey structure, and prepares the template or prior-year do-file scaffold | Validate interpretation of the questionnaire and confirm setup assumptions | 0.75–2 hrs |
+| 3. Data assembly and core harmonization | Identifying the correct source files, validating merge keys, and mapping standard variables such as IDs, geography, demographics, weights, and education | 2–5 hrs | Proposes merge structure, checks key uniqueness, and drafts routine variable mappings quickly | Review ambiguous mappings and confirm that survey-specific quirks are handled correctly | 1–2.5 hrs |
+| 4. Labor module harmonization | Reconstructing labor-status logic, employment characteristics, industry, occupation, and wages from survey-specific concepts and raw code structures | 4–8 hrs | Produces first-pass coding, compares classification versions, applies fallback rules, and flags unresolved cases with counts | Review judgment-heavy areas such as job attachment, annual status, wages, and classification edge cases | 1.5–4 hrs |
+| 5. Documentation, QC, and finalization | Writing do-file notes, updating issue logs and survey notes, rerunning code, interpreting QC outputs, and resolving final issues | 2–4 hrs | Drafts documentation, accelerates debugging, summarizes QC findings, and distinguishes likely issues from acceptable gaps | Approve final documentation, resolve remaining exceptions, and sign off the survey | 1–2 hrs |
+
+These ranges should be understood as indicative rather than fixed. They are meant to illustrate where AI assistance changes the workflow: not by removing the need for expertise, but by reducing the time spent on repetitive preparation, first-pass coding, and iterative review.
+
+---
+
 ## Why This Division Works
 
 The boundary between the two layers reflects a real distinction in the work:
