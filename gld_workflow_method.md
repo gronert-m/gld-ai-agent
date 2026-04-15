@@ -48,8 +48,6 @@ Minimum materials include:
 - Raise an alert on what is missing.
 - Do not proceed with speculative mapping.
 
-**Note to supervisor:** source package incomplete. Harmonization should not start until the missing materials are identified or requested.
-
 #### Case B. Materials available
 
 **Action**
@@ -73,8 +71,6 @@ Minimum materials include:
 - Do not assume the labels alone are sufficient.
 - Record the discrepancy in the documentation.
 
-**Note to supervisor:** variable labels and questionnaire logic do not fully align. Harmonization relies on skip-pattern interpretation.
-
 #### Case C. Variables do not have labels
 
 **Action**
@@ -82,8 +78,6 @@ Minimum materials include:
 - Treat the questionnaire as essential.
 - Use the questionnaire to reconstruct variable meaning and skip logic.
 - Document that the absence of labels increased interpretation risk.
-
-**Note to supervisor:** labels are missing. Interpretation depends primarily on questionnaire reading.
 
 ### 3.3 Prior-Year Harmonization Review
 
@@ -128,7 +122,6 @@ Typical warning signs:
 - Do not rewrite the historical harmonization in the new file.
 - Document clearly why you disagree with some mappings.
 
-**Note to supervisor:** prior-year mapping may be contestable in some areas. Current-year file follows GLD continuity, but the disagreement should be logged in the documentation.
 
 #### Case D. No usable prior-year harmonization
 
@@ -230,8 +223,6 @@ This section is organized by variable group. Each variable is written as a set o
 - Flag the implied ICLS version.
 - Code according to the questionnaire logic and document the treatment.
 
-**Note to supervisor:** own-consumption work appears to be treated in a way consistent with ICLS 19. This should be recorded in the ICLS note.
-
 #### Case C. Temporarily absent workers are routed through a job-attachment screen
 
 **Action**
@@ -239,8 +230,6 @@ This section is organized by variable group. Each variable is written as a set o
 - Inspect the skip pattern carefully to understand the implied job-attachment definition.
 - Determine whether the questionnaire treatment is consistent with ILO guidance.
 - Code according to the survey logic, but document the implied definition separately.
-
-**Note to supervisor:** temporary-absence treatment may deviate from current ILO guidance on job attachment. Skip-pattern logic should be reviewed.
 
 **Guiding rule:** for employed, the questionnaire skip pattern is the starting point. The two recurring issues that must always be checked are own-consumption work and job attachment for temporary absence.
 
@@ -342,8 +331,6 @@ This applies only to the employed.
 - Code using willingness only.
 - Document that the availability condition is not separately observed.
 
-**Note to supervisor:** underemployment is based on willingness only because extra-hours availability is not separately asked.
-
 #### Case C. Survey does not have a usable extra-hours question
 
 **Action**
@@ -368,16 +355,12 @@ This usually includes people who are not looking but available, or looking but n
 - Construct only if the missing side can be credibly inferred from the questionnaire routing.
 - Otherwise leave the unresolved cases unclassified for this variable.
 
-**Note to supervisor:** potential labor force is only partially observable and requires judgment.
-
 #### Case C. Potential labor force is not directly defined and requires analyst construction
 
 **Action**
 
 - Build the variable from the best available combination of looking and availability responses.
 - Record the construction logic clearly.
-
-**Note to supervisor:** potential labor force is analyst-defined here rather than questionnaire-defined.
 
 #### 4.1.7 `nlfreason`
 
@@ -432,8 +415,6 @@ This captures whether employment is in the public or private sector.
 - If yes, map and document the collapse.
 - If no, leave unresolved cases missing.
 
-**Note to supervisor:** public-private sector mapping required category collapsing or left some categories unresolved.
-
 #### 4.2.2 Industry
 
 There are multiple industry outputs and each has a separate treatment.
@@ -470,8 +451,6 @@ There are multiple industry outputs and each has a separate treatment.
 - Run the ISIC check against plausible versions.
 - If all values match one version, keep it and document that the version was inferred from a full match.
 
-**Note to supervisor:** ISIC version was inferred from successful code matching rather than from source documentation.
-
 #### Case C. The raw codes are consistently 3 digits
 
 **Action**
@@ -504,8 +483,6 @@ There are multiple industry outputs and each has a separate treatment.
 - Check the number of observations involved.
 - If only one or very few observations are affected, leave them missing and document that they were treated as likely typing errors or unresolved outliers.
 - If many observations are affected, escalate the classification issue.
-
-**Note to supervisor:** industry normalization could not be resolved mechanically for all cases.
 
 #### Case G. The survey uses letters rather than digits
 
