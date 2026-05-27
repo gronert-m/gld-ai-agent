@@ -14,19 +14,20 @@ hints, not coding decisions.
 For normal use, only touch two files:
 
 1. Edit `do/00_config.do`.
-2. Run `do/RUN_ME.do`.
+2. Change to this folder and run `do/RUN_ME.do`.
 
 Everything else is backend code.
 
 ```stata
-do "/Users/angelosantos/Documents/GitHub/gld-ai-agent/Codes/Summarized Data/gld_var_profile/do/RUN_ME.do"
+cd "/path/to/gld_var_profile"
+do "do/RUN_ME.do"
 ```
 
 You can also run the workflow with another config file:
 
 ```stata
-do "/Users/angelosantos/Documents/GitHub/gld-ai-agent/Codes/Summarized Data/gld_var_profile/do/RUN_ME.do" ///
-    "/path/to/another_config.do"
+cd "/path/to/gld_var_profile"
+do "do/RUN_ME.do" "/path/to/another_config.do"
 ```
 
 ## Why There Is Stata And Python
@@ -109,8 +110,10 @@ The main output is:
 
 - `output/<survey>_harmonizer_workbook.xlsx`
 
-The workbook has two sheets:
+The workbook has four sheets:
 
+- `instructions`
+- `column_dictionary`
 - `raw_variable_profile`
 - `categorical_values`
 
@@ -128,10 +131,19 @@ raw codes are observed, what labels they decode to, and how many observations
 fall in each category.
 
 Candidate columns such as `likely_gld_section` and `likely_gld_target` are only
-triage aids. A strong candidate means the variable name or label looks relevant
-to a GLD concept. It does not mean the mapping is correct. The harmonizer still
-needs to review the questionnaire, value labels, skip patterns, and observed
-distributions.
+triage aids. The target names use GLD variable names, such as `lstatus`,
+`educat7`, `wage_no_compen`, `industrycat_isic`, `occup_isco`, and `weight`,
+rather than generic analyst labels. A strong candidate means the variable name
+or label looks relevant to a GLD concept. It does not mean the mapping is
+correct. The harmonizer still needs to review the questionnaire, value labels,
+skip patterns, and observed distributions.
+
+The workbook includes `harmonizer_review_status`, `selected_gld_target`, and
+`harmonizer_note` columns so the human review decision is recorded separately
+from the machine-generated candidate.
+
+The `column_dictionary` sheet defines each workbook column so the file can be
+reviewed without reading the backend code.
 
 ## Example Configs
 
@@ -170,6 +182,8 @@ variables faster, but the final harmonization decision belongs in the do-file.
 - Convert non-Stata raw files in the raw `_V##_M/Programs` folder before using
   this profiler.
 - Do not run the Python scripts directly unless you are maintaining the tool.
+- If the workflow stops during workbook creation, check that `python3`,
+  `pandas`, and `openpyxl` are installed and available from Stata's shell.
 - If the workbook suggests a candidate variable, treat it as a lead to inspect,
   not as an approval to code.
 - If the raw file is split across modules, list all survey modules in

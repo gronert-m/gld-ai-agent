@@ -8,7 +8,15 @@ the same raw Stata folder is not included because it is a helper file, not a raw
 survey module to be profiled.
 */
 
-global GLDVP_project_root "/Users/angelosantos/Documents/GitHub/gld-ai-agent/Codes/Summarized Data/gld_var_profile"
+capture confirm file "do/RUN_ME.do"
+if !_rc {
+    global GLDVP_project_root "`c(pwd)'"
+}
+else {
+    display as error "Change to the gld_var_profile folder before running this example config."
+    error 601
+}
+
 global GLDVP_raw_stata_dir "/Users/angelosantos/Downloads/GEO/GEO_2023_LFS/GEO_2023_LFS_V01_M/Data/Stata"
 global GLDVP_output_stub "smoke_geo_2023_raw"
 global GLDVP_workbook_xlsx "${GLDVP_project_root}/output/smoke_geo_2023_harmonizer_workbook.xlsx"

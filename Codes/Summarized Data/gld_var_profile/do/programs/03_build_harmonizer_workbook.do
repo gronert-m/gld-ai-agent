@@ -17,7 +17,20 @@ single file.
 */
 
 if `"`config_file'"' == "" {
-    local config_file "/Users/angelosantos/Documents/GitHub/gld-ai-agent/Codes/Summarized Data/gld_var_profile/do/00_config.do"
+    capture confirm file "do/00_config.do"
+    if !_rc {
+        local config_file "do/00_config.do"
+    }
+    else {
+        capture confirm file "00_config.do"
+        if !_rc {
+            local config_file "00_config.do"
+        }
+        else {
+            display as error "No config file was provided, and the default config was not found."
+            error 601
+        }
+    }
 }
 do `"`config_file'"'
 
@@ -45,6 +58,8 @@ if _rc != 0 {
     error 601
 }
 
+capture erase "`candidate_csv'"
+capture erase "`candidate_xlsx'"
 shell python3 "${GLDVP_project_root}/scripts/build_candidate_mapping.py" ///
     --project-root "${GLDVP_project_root}" ///
     --output-stub "${GLDVP_output_stub}" ///
@@ -52,6 +67,21 @@ shell python3 "${GLDVP_project_root}/scripts/build_candidate_mapping.py" ///
     --out-csv "`candidate_csv'" ///
     --out-xlsx "`candidate_xlsx'"
 
+capture confirm file "`candidate_csv'"
+if _rc != 0 {
+    display as error "Python did not create the expected candidate CSV: `candidate_csv'"
+    display as error "Check that python3, pandas, and openpyxl are available."
+    error 603
+}
+
+capture confirm file "`candidate_xlsx'"
+if _rc != 0 {
+    display as error "Python did not create the expected candidate workbook: `candidate_xlsx'"
+    display as error "Check that python3, pandas, and openpyxl are available."
+    error 603
+}
+
+capture erase "${GLDVP_workbook_xlsx}"
 shell python3 "${GLDVP_project_root}/scripts/build_harmonizer_workbook.py" ///
     --project-root "${GLDVP_project_root}" ///
     --output-stub "${GLDVP_output_stub}" ///
@@ -59,6 +89,13 @@ shell python3 "${GLDVP_project_root}/scripts/build_harmonizer_workbook.py" ///
     --categorical-csv "`categorical_csv'" ///
     --candidate-csv "`candidate_csv'" ///
     --out-xlsx "${GLDVP_workbook_xlsx}"
+
+capture confirm file "${GLDVP_workbook_xlsx}"
+if _rc != 0 {
+    display as error "Python did not create the expected harmonizer workbook: ${GLDVP_workbook_xlsx}"
+    display as error "Check that python3, pandas, and openpyxl are available."
+    error 603
+}
 
 log close
 

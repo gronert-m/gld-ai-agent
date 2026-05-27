@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 
 
-PROJECT_ROOT = Path("/Users/angelosantos/Documents/GitHub/gld-ai-agent/Codes/Summarized Data/gld_var_profile")
+PROJECT_ROOT = Path.cwd()
 DEFAULT_OUTPUT_STUB = "geo_2023_raw"
 
 
@@ -29,32 +29,37 @@ class CandidateRule:
 
 RULES = [
     CandidateRule("ids", "hhid", ("diaryid", "hhid", "householdid", "household_id"), ("unique id of household", "household id"), ("numeric_id", "string_id", "continuous")),
-    CandidateRule("ids", "uid", ("uid",), ("unique id of household in a quarter",), ("continuous", "numeric_id")),
     CandidateRule("ids", "pid", ("pid", "personid", "person_id"), ("person id", "personal id"), ("numeric_id", "string_id")),
-    CandidateRule("ids", "memberno", ("memberno", "member_no", "line", "lineno"), ("member number", "household member number"), ("categorical", "continuous")),
-    CandidateRule("survey_timing", "year", ("year",), ("year of the interview", "survey year"), ("constant", "categorical")),
-    CandidateRule("survey_timing", "quarter", ("quarterno", "quarter"), ("quarter",), ("categorical",)),
-    CandidateRule("survey_timing", "month", ("month",), ("month of the interview", "month"), ("categorical",)),
-    CandidateRule("demographics", "sex", ("sex",), ("sex", "gender"), ("binary", "categorical")),
-    CandidateRule("demographics", "age", ("age",), ("age",), ("continuous", "categorical")),
-    CandidateRule("demographics", "marital_status", ("marital",), ("marital", "marriage"), ("categorical",)),
-    CandidateRule("demographics", "relation_to_head", ("relationship", "relation"), ("relationship towards the head", "relationship to the head", "head of the household"), ("categorical",)),
-    CandidateRule("demographics", "spouse_pointer", ("spouse",), ("spouse", "partner"), ("categorical", "continuous")),
-    CandidateRule("demographics", "mother_pointer", ("mother",), ("mother", "guardian"), ("categorical", "continuous")),
-    CandidateRule("demographics", "father_pointer", ("father",), ("father", "guardian"), ("categorical", "continuous")),
-    CandidateRule("demographics", "household_size", ("family_size", "hhsize", "householdsize"), ("household size",), ("continuous", "categorical")),
-    CandidateRule("demographics", "children_0_17", ("children_0_17", "child"), ("children aged 0-17",), ("categorical", "continuous")),
-    CandidateRule("geography", "region", ("region",), ("region",), ("categorical",)),
-    CandidateRule("geography", "urban_rural", ("urban", "rural"), ("urban", "rural", "settlement"), ("binary", "categorical")),
-    CandidateRule("education", "education_level", ("educ", "education", "school", "isced"), ("education", "school", "isced"), ("categorical", "continuous")),
-    CandidateRule("labor", "employment_status", ("status", "labstat", "lstatus"), ("employment status", "labour status", "labor status"), ("categorical", "binary")),
-    CandidateRule("labor", "job_search", ("job_seeker", "seeker", "search"), ("job seeker", "looking for work", "sought work"), ("binary", "categorical")),
-    CandidateRule("labor", "supervisory_role", ("supervisory", "supervision"), ("supervisory", "under supervision"), ("binary", "categorical")),
-    CandidateRule("hours", "hours_worked", ("hours", "hour"), ("hours worked", "usual hours", "actual hours"), ("continuous", "categorical")),
-    CandidateRule("earnings", "earnings_main_job", ("earnings", "wage", "salary", "income"), ("earnings", "wage", "salary", "income"), ("categorical", "continuous")),
-    CandidateRule("occupation", "occupation_code", ("occupation", "occup", "isco"), ("occupation", "isco"), ("categorical", "continuous")),
-    CandidateRule("industry", "industry_code", ("industry", "isic", "nace", "brunch"), ("industry", "isic", "nace"), ("categorical", "continuous")),
-    CandidateRule("weights", "sampling_weight", ("weights", "weight", "wgt", "p_weights", "pweight"), ("weights", "weight", "sampling weight"), ("continuous", "categorical")),
+    CandidateRule("ids", "psu", ("psu", "cluster", "ea", "enumeration_area"), ("primary sampling unit", "cluster", "enumeration area"), ("numeric_id", "categorical", "continuous")),
+    CandidateRule("ids", "strata", ("strata", "stratum"), ("strata", "stratum"), ("categorical", "continuous")),
+    CandidateRule("survey_timing", "int_year", ("int_year", "interview_year", "survey_year"), ("year of the interview", "survey year", "interview year"), ("constant", "categorical")),
+    CandidateRule("survey_timing", "int_month", ("int_month", "interview_month", "survey_month"), ("month of the interview", "interview month"), ("categorical",)),
+    CandidateRule("demographics", "male", ("sex", "male", "gender"), ("sex", "gender", "male", "female"), ("binary", "categorical")),
+    CandidateRule("demographics", "age", ("age",), ("age",), ("continuous",)),
+    CandidateRule("demographics", "marital", ("marital",), ("marital", "marriage"), ("categorical",)),
+    CandidateRule("demographics", "relationharm", ("relationship", "relation", "relhead"), ("relationship towards the head", "relationship to the head", "head of the household"), ("categorical",)),
+    CandidateRule("geography", "subnatid1", ("province", "region", "state", "governorate", "department"), ("province", "region", "state", "governorate", "department"), ("categorical",)),
+    CandidateRule("geography", "subnatid2", ("district", "county", "municipality", "commune"), ("district", "county", "municipality", "commune"), ("categorical",)),
+    CandidateRule("geography", "urban", ("urban", "rural"), ("urban", "rural", "settlement"), ("binary", "categorical")),
+    CandidateRule("education", "educat7", ("educat", "educ_level", "education_level", "attainment", "isced"), ("educational attainment", "highest level", "level completed", "isced"), ("categorical", "continuous")),
+    CandidateRule("education", "educy", ("educy", "grade", "years_school", "years_educ", "yearseduc"), ("years of education", "grade completed", "years at school"), ("categorical", "continuous")),
+    CandidateRule("labor", "lstatus", ("lstatus", "labstat", "labor_status", "labour_status", "activity_status", "econ_status", "ecstat"), ("employment status", "labour status", "labor status", "activity status", "economic status"), ("categorical", "binary")),
+    CandidateRule("labor", "lstatus", ("job_seeker", "seeker", "search", "available", "availability"), ("job seeker", "looking for work", "sought work", "available for work"), ("binary", "categorical")),
+    CandidateRule("labor", "potential_lf", ("plf", "potential_lf"), ("potential labour force", "potential labor force"), ("binary", "categorical")),
+    CandidateRule("labor", "nlfreason", ("nlfreason", "inactive_reason", "reason_inactive", "reason_not_working"), ("reason for inactivity", "reason not working", "not in labor force"), ("categorical",)),
+    CandidateRule("labor", "empstat", ("empstat", "employment_status", "status_in_employment", "class_worker", "worker_status"), ("status in employment", "class of worker", "employee", "self-employed", "employer"), ("categorical",)),
+    CandidateRule("labor", "ocusec", ("ocusec", "sector", "public", "private", "ownership", "enterprise_type", "employer_type"), ("public sector", "private sector", "ownership", "enterprise type", "employer type"), ("categorical",)),
+    CandidateRule("hours", "whours", ("whours", "usual_hours", "actual_hours", "worked_hours"), ("hours worked", "usual hours", "actual hours"), ("continuous",)),
+    CandidateRule("earnings", "wage_no_compen", ("earnings", "wage", "salary", "pay", "remuneration", "labor_income", "labour_income", "work_income"), ("earnings", "wage", "salary", "pay", "remuneration", "labor income", "labour income", "work income", "net income"), ("continuous",)),
+    CandidateRule("earnings", "unitwage", ("unitwage", "pay_period", "payment_frequency", "wage_period", "income_period"), ("payment frequency", "pay period", "wage period", "income period"), ("categorical",)),
+    CandidateRule("occupation", "occup_isco", ("occupation", "occup", "isco", "occupation_code", "occup_code"), ("occupation", "isco", "international standard classification"), ("categorical", "continuous")),
+    CandidateRule("occupation", "occup", ("occupation_converted", "occup_converted", "occupation_group", "occup_group", "major_group"), ("occupation group", "major group", "one digit"), ("categorical",), name_score=10),
+    CandidateRule("industry", "industrycat_isic", ("industry", "isic", "nace", "branch", "brunch"), ("industry", "isic", "nace"), ("categorical", "continuous")),
+    CandidateRule("industry", "industrycat10", ("industry_converted", "branch_converted", "brunch_converted", "industry_section", "sector_activity"), ("section level", "industry section", "sector of activity"), ("categorical",), name_score=10),
+    CandidateRule("migration", "migrated_binary", ("migration", "migrant", "moved", "previous_residence"), ("migration", "migrant", "moved", "previous residence"), ("binary", "categorical")),
+    CandidateRule("migration", "migrated_years", ("years_since_migration", "duration_residence", "years_residence"), ("years since migration", "duration of residence", "years of residence"), ("categorical", "continuous")),
+    CandidateRule("migration", "migrated_from_code", ("birthplace", "previous_residence", "prev_province", "origin"), ("birthplace", "previous residence", "previous province", "place of origin"), ("categorical", "continuous")),
+    CandidateRule("weights", "weight", ("weights", "weight", "wgt", "p_weights", "pweight"), ("weights", "weight", "sampling weight"), ("continuous", "categorical")),
 ]
 
 

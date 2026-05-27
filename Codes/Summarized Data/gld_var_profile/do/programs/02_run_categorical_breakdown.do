@@ -18,7 +18,20 @@ rules are changed in the profiling program.
 */
 
 if `"`config_file'"' == "" {
-    local config_file "/Users/angelosantos/Documents/GitHub/gld-ai-agent/Codes/Summarized Data/gld_var_profile/do/00_config.do"
+    capture confirm file "do/00_config.do"
+    if !_rc {
+        local config_file "do/00_config.do"
+    }
+    else {
+        capture confirm file "00_config.do"
+        if !_rc {
+            local config_file "00_config.do"
+        }
+        else {
+            display as error "No config file was provided, and the default config was not found."
+            error 601
+        }
+    }
 }
 do `"`config_file'"'
 
@@ -96,10 +109,18 @@ save "`combined_dta'", replace
 
 export delimited using "`combined_csv'", replace
 
+capture erase "`combined_xlsx'"
 shell python3 "${GLDVP_project_root}/scripts/csv_to_xlsx.py" ///
     "`combined_csv'" ///
     "`combined_xlsx'" ///
     "categorical_values"
+
+capture confirm file "`combined_xlsx'"
+if _rc != 0 {
+    display as error "Python did not create the expected Excel output: `combined_xlsx'"
+    display as error "Check that python3, pandas, and openpyxl are available."
+    error 603
+}
 
 log close
 

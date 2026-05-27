@@ -5,7 +5,20 @@ set varabbrev off
 
 args config_file
 if `"`config_file'"' == "" {
-    local config_file "/Users/angelosantos/Documents/GitHub/gld-ai-agent/Codes/Summarized Data/gld_var_profile/do/00_config.do"
+    capture confirm file "do/00_config.do"
+    if !_rc {
+        local config_file "do/00_config.do"
+    }
+    else {
+        capture confirm file "00_config.do"
+        if !_rc {
+            local config_file "00_config.do"
+        }
+        else {
+            display as error "No config file was provided, and the default config was not found."
+            error 601
+        }
+    }
 }
 do `"`config_file'"'
 

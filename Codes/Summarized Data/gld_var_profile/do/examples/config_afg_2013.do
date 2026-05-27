@@ -8,7 +8,15 @@ useful here because it checks that the workflow handles multi-file raw packages,
 not only single assembled datasets.
 */
 
-global GLDVP_project_root "/Users/angelosantos/Documents/GitHub/gld-ai-agent/Codes/Summarized Data/gld_var_profile"
+capture confirm file "do/RUN_ME.do"
+if !_rc {
+    global GLDVP_project_root "`c(pwd)'"
+}
+else {
+    display as error "Change to the gld_var_profile folder before running this example config."
+    error 601
+}
+
 global GLDVP_raw_stata_dir "/Users/angelosantos/Downloads/AFG/AFG_2013_LCS/AFG_2013_LCS_V01_M/Data/Stata"
 global GLDVP_output_stub "smoke_afg_2013_raw"
 global GLDVP_workbook_xlsx "${GLDVP_project_root}/output/smoke_afg_2013_harmonizer_workbook.xlsx"
