@@ -1,0 +1,359 @@
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import pandas as pd
+
+
+PROJECT_ROOT = Path.cwd()
+DEFAULT_OUTPUT_STUB = "geo_2023_raw"
+
+
+SECTION_LABELS = {
+    "ids": "ID",
+    "survey_timing": "survey timing",
+    "demographics": "demographics",
+    "geography": "geography",
+    "education": "education",
+    "labor": "labor status",
+    "hours": "hours of work",
+    "earnings": "labor income",
+    "occupation": "occupation",
+    "industry": "industry",
+    "migration": "migration",
+    "weights": "weight",
+}
+
+INSTRUCTIONS = [
+    {
+        "topic": "Purpose",
+        "note": "This workbook is a review aid for GLD harmonization. It summarizes raw metadata and observed categories; it does not decide final harmonized variables.",
+    },
+    {
+        "topic": "Candidate targets",
+        "note": "likely_gld_target is a machine-generated lead using GLD variable names. It must be checked against the questionnaire, raw value labels, skip patterns, and distributions.",
+    },
+    {
+        "topic": "Review status",
+        "note": "Use harmonizer_review_status, selected_gld_target, and harmonizer_note to record the human decision. The default status is not_reviewed.",
+    },
+    {
+        "topic": "Safe use",
+        "note": "Do not copy candidate targets directly into a harmonization do-file without documenting the evidence behind the coding decision.",
+    },
+]
+
+COLUMN_DICTIONARY = [
+    {
+        "sheet": "raw_variable_profile",
+        "column": "source_dataset",
+        "definition": "Raw Stata file where the variable appears.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "variable",
+        "definition": "Raw variable name in the source dataset.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "variable_label",
+        "definition": "Variable label stored in the raw Stata file.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "likely_gld_section",
+        "definition": "Machine-generated GLD topic area suggested from the raw variable name, label, and type.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "likely_gld_target",
+        "definition": "Machine-generated GLD variable-name lead. This is not a final harmonization decision.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "candidate_strength",
+        "definition": "Rule-based confidence flag for the candidate lead: strong or moderate candidates are shown in this sheet.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "candidate_reason",
+        "definition": "Short explanation of why the raw variable was suggested as relevant to the GLD target.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "candidate_use",
+        "definition": "Reminder that candidate targets are leads to verify before coding, not approved mappings.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "harmonizer_review_status",
+        "definition": "Human review status. Default is not_reviewed; harmonizers can update this after checking the questionnaire and data.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "selected_gld_target",
+        "definition": "Human-selected GLD target variable, if the harmonizer accepts or revises the candidate lead.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "harmonizer_note",
+        "definition": "Human note documenting the evidence, caveat, or reason for accepting/rejecting a candidate.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "storage_type",
+        "definition": "Stata storage type of the raw variable, such as byte, int, long, float, double, or str#.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "display_format",
+        "definition": "Stata display format attached to the raw variable.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "value_label_name",
+        "definition": "Name of the Stata value-label set attached to the raw variable, if any.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "total_obs",
+        "definition": "Total observations in the source dataset.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "nonmissing",
+        "definition": "Number of observations with nonmissing values for the raw variable.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "missing",
+        "definition": "Number of observations with missing values for the raw variable.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "distinct_nonmissing",
+        "definition": "Number of distinct nonmissing values observed for the raw variable.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "mean",
+        "definition": "Mean for numeric raw variables; blank for string variables.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "min",
+        "definition": "Minimum for numeric raw variables; blank for string variables.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "max",
+        "definition": "Maximum for numeric raw variables; blank for string variables.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "rule_based_type",
+        "definition": "Descriptive type assigned by the profiler, such as numeric_id, binary, categorical, continuous, or text_string.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "classification_reason",
+        "definition": "Explanation of the rule used to assign rule_based_type.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "review_flag",
+        "definition": "Additional profiler warning for variables that deserve closer human inspection.",
+    },
+    {
+        "sheet": "categorical_values",
+        "column": "source_dataset",
+        "definition": "Raw Stata file where the categorical variable appears.",
+    },
+    {
+        "sheet": "categorical_values",
+        "column": "variable",
+        "definition": "Raw variable name whose observed categories are listed.",
+    },
+    {
+        "sheet": "categorical_values",
+        "column": "variable_label",
+        "definition": "Variable label stored in the raw Stata file.",
+    },
+    {
+        "sheet": "categorical_values",
+        "column": "raw_value",
+        "definition": "Observed raw code or string category.",
+    },
+    {
+        "sheet": "categorical_values",
+        "column": "value_label",
+        "definition": "Decoded Stata value label when available; otherwise repeats the raw value.",
+    },
+    {
+        "sheet": "categorical_values",
+        "column": "n_obs",
+        "definition": "Number of observations with this raw value in the source dataset.",
+    },
+]
+
+
+def read_csv_flexible(path: Path) -> pd.DataFrame:
+    try:
+        return pd.read_csv(path, encoding="utf-8")
+    except UnicodeDecodeError:
+        return pd.read_csv(path, encoding="latin-1")
+
+
+def build_profile_with_sections(
+    profile: pd.DataFrame, candidates: pd.DataFrame
+) -> pd.DataFrame:
+    candidates = candidates.copy()
+
+    # Only keep genuinely useful routing hints for the profile sheet.
+    if candidates.empty or "candidate_strength" not in candidates.columns:
+        profile["likely_gld_section"] = ""
+        profile["likely_gld_target"] = ""
+        profile["candidate_strength"] = ""
+        profile["candidate_reason"] = ""
+        profile["candidate_use"] = ""
+        profile["harmonizer_review_status"] = "not_reviewed"
+        profile["selected_gld_target"] = ""
+        profile["harmonizer_note"] = ""
+        return profile
+
+    candidates = candidates[candidates["candidate_strength"].isin(["strong", "moderate"])].copy()
+
+    if candidates.empty:
+        profile["likely_gld_section"] = ""
+        profile["likely_gld_target"] = ""
+        profile["candidate_strength"] = ""
+        profile["candidate_reason"] = ""
+        profile["candidate_use"] = ""
+        profile["harmonizer_review_status"] = "not_reviewed"
+        profile["selected_gld_target"] = ""
+        profile["harmonizer_note"] = ""
+        return profile
+
+    candidates["likely_gld_section"] = candidates["gld_domain"].map(SECTION_LABELS).fillna("")
+
+    candidates = candidates.sort_values(
+        by=["raw_file", "raw_var", "candidate_score", "candidate_strength"],
+        ascending=[True, True, False, True],
+    )
+
+    top = candidates.drop_duplicates(subset=["raw_file", "raw_var"], keep="first")[
+        ["raw_file", "raw_var", "likely_gld_section", "gld_target", "candidate_strength", "candidate_reason"]
+    ].rename(
+        columns={
+            "raw_file": "source_dataset",
+            "raw_var": "variable",
+            "gld_target": "likely_gld_target",
+            "candidate_strength": "candidate_strength",
+            "candidate_reason": "candidate_reason",
+        }
+    )
+
+    merged = profile.merge(top, on=["source_dataset", "variable"], how="left")
+    merged["likely_gld_section"] = merged["likely_gld_section"].fillna("")
+    merged["likely_gld_target"] = merged["likely_gld_target"].fillna("")
+    merged["candidate_strength"] = merged["candidate_strength"].fillna("")
+    merged["candidate_reason"] = merged["candidate_reason"].fillna("")
+    merged["candidate_use"] = merged["likely_gld_target"].apply(
+        lambda x: "candidate_only_verify_before_coding" if x else ""
+    )
+    merged["harmonizer_review_status"] = "not_reviewed"
+    merged["selected_gld_target"] = ""
+    merged["harmonizer_note"] = ""
+
+    cols = [
+        "source_dataset",
+        "variable",
+        "variable_label",
+        "likely_gld_section",
+        "likely_gld_target",
+        "candidate_strength",
+        "candidate_reason",
+        "candidate_use",
+        "harmonizer_review_status",
+        "selected_gld_target",
+        "harmonizer_note",
+        "storage_type",
+        "display_format",
+        "value_label_name",
+        "total_obs",
+        "nonmissing",
+        "missing",
+        "distinct_nonmissing",
+        "mean",
+        "min",
+        "max",
+        "rule_based_type",
+        "classification_reason",
+        "review_flag",
+    ]
+    return merged[cols]
+
+
+def build_instructions_sheet() -> pd.DataFrame:
+    return pd.DataFrame(INSTRUCTIONS)
+
+
+def build_column_dictionary_sheet() -> pd.DataFrame:
+    return pd.DataFrame(COLUMN_DICTIONARY)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Build the harmonizer-facing workbook from the raw variable "
+            "profile, categorical-value dictionary, and GLD candidate hints."
+        )
+    )
+    parser.add_argument("--project-root", type=Path, default=PROJECT_ROOT)
+    parser.add_argument("--output-stub", default=DEFAULT_OUTPUT_STUB)
+    parser.add_argument("--profile-csv", type=Path)
+    parser.add_argument("--categorical-csv", type=Path)
+    parser.add_argument("--candidate-csv", type=Path)
+    parser.add_argument("--out-xlsx", type=Path)
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+
+    profile_csv = args.profile_csv or (
+        args.project_root / "output" / "csv" / f"{args.output_stub}_variable_profile_combined.csv"
+    )
+    categorical_csv = args.categorical_csv or (
+        args.project_root / "output" / "categorical_csv" / f"{args.output_stub}_categorical_breakdown_combined.csv"
+    )
+    candidate_csv = args.candidate_csv or (
+        args.project_root / "output" / "candidate_csv" / f"{args.output_stub}_gld_candidate_mapping.csv"
+    )
+    out_xlsx = args.out_xlsx or (
+        args.project_root / "output" / f"{args.output_stub}_harmonizer_workbook.xlsx"
+    )
+
+    profile = read_csv_flexible(profile_csv)
+    categorical = read_csv_flexible(categorical_csv)
+    candidates = read_csv_flexible(candidate_csv)
+
+    profile_sheet = build_profile_with_sections(profile, candidates)
+    categorical_sheet = categorical.copy()
+    instructions_sheet = build_instructions_sheet()
+    column_dictionary_sheet = build_column_dictionary_sheet()
+
+    out_xlsx.parent.mkdir(parents=True, exist_ok=True)
+    with pd.ExcelWriter(out_xlsx, engine="openpyxl") as writer:
+        instructions_sheet.to_excel(writer, index=False, sheet_name="instructions")
+        column_dictionary_sheet.to_excel(writer, index=False, sheet_name="column_dictionary")
+        profile_sheet.to_excel(writer, index=False, sheet_name="raw_variable_profile")
+        categorical_sheet.to_excel(writer, index=False, sheet_name="categorical_values")
+
+    print(out_xlsx)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
