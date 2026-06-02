@@ -1,0 +1,16 @@
+# Enforce LF line endings for all text files across all platforms.
+# This prevents Windows tools from converting line endings to CRLF
+# and ensures consistent behaviour for both human readers and AI agents
+# parsing structured files such as "Where is this data from - ReadMe.txt".
+
+* text eol=lf
+
+# Explicitly mark common binary file types as binary so Git does not
+# attempt any line ending conversion on them.
+*.pdf binary
+*.xlsx binary
+*.dta binary
+*.sav binary
+*.png binary
+*.jpg binary
+*.zip binary
