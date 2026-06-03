@@ -1,0 +1,16 @@
+column,required,allowed_values,description
+issue_id,yes,,Stable issue identifier.
+run_id,yes,,"Unique run identifier, preferably timestamp-based."
+module,yes,,GLD module name.
+gld_variable,no,,"Target GLD variable, if issue is variable-specific."
+source,yes,harmonization|validation|dictionary_manual_diff|runtime_error|human_feedback,Where the issue originated.
+severity,yes,error|warning|info,Issue severity.
+status,yes,open|resolved|accepted_assumption|requires_data_update|requires_code_update|requires_documentation_update|deferred,Current issue status.
+summary,yes,,One-line issue summary.
+details,no,,Detailed issue explanation.
+agent_recommendation,no,,Agent-proposed resolution.
+human_response,no,,Human reviewer response when available.
+attachments,no,,Paths to any relevant attachments.
+next_action,no,,Next step for a later run or reviewer.
+created_at,yes,,Timestamp when issue was created.
+updated_at,no,,Timestamp when issue was last updated.

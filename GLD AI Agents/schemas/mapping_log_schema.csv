@@ -1,0 +1,13 @@
+column,required,allowed_values,description
+run_id,yes,,"Unique run identifier, preferably timestamp-based."
+module,yes,,GLD module name.
+gld_variable,yes,,Target GLD variable from GLD_Dictionary_v01.xlsx.
+data_vars,yes,,Source data variable or variables used to construct the GLD variable.
+questionnaire_refs,no,,"Questionnaire section, question number, page, or extracted reference used for the mapping."
+technical_doc_refs,no,,Technical document reference used for the mapping.
+confidence,yes,direct|inferred|not_done,"Mapping confidence: direct source match, inferred from multiple sources, or not completed."
+status,yes,coded|coded_with_assumption|missing_in_data|missing_in_questionnaire|blocked_by_ambiguity|needs_review,Current harmonization status for this variable.
+notes,no,,"Short explanation of mapping choice, assumptions, or non-completion reason."
+code_location,no,,Relative path to generated Stata or orchestration code.
+needs_user_decision,yes,true|false,Whether a later human review decision is needed.
+issue_id,no,,Linked issue identifier if uncertainty or failure was recorded.

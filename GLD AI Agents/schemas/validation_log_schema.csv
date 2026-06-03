@@ -1,0 +1,14 @@
+column,required,allowed_values,description
+run_id,yes,,"Unique run identifier, preferably timestamp-based."
+module,yes,,GLD module name.
+gld_variable,yes,,Target GLD variable from GLD_Dictionary_v01.xlsx.
+check_id,yes,,Stable validation check identifier.
+severity,yes,error|warning|info,Severity of the validation result.
+check_result,yes,passed|failed|not_applicable|not_run,Outcome of the validation check.
+observed,no,,"Observed value, range, type, missingness, or consistency result."
+expected,no,,"Expected value, range, type, missingness, or consistency rule."
+affected_n,no,,Number of affected observations if applicable.
+affected_share,no,,Share of affected observations if applicable.
+likely_cause,no,,Agent-inferred likely cause.
+recommended_action,no,,"Recommended next action for harmonization code, data inputs, or documentation."
+issue_id,no,,Linked issue identifier if a problem was recorded.
