@@ -1,0 +1,194 @@
+---
+name: gld-labor-status-report
+description: Use when adding or recreating the labor-status section of a GLD intake/report Markdown file after the weights and observations section. Produces minimum labor age, employment building blocks, and unemployment logic using questionnaire flow, raw data counts, and GLD labor-status conventions.
+---
+
+# GLD Labor Status Report
+
+## Purpose
+
+Create a human-readable labor-status section for a GLD survey report.
+
+This skill is for the report note, not for writing the harmonization code. It should summarize whether the labor-status construction is understandable, internally additive, and aligned with the questionnaire logic.
+
+Use alongside:
+
+- `gld-employment-blocks` for questionnaire skip-pattern logic and additive employment blocks.
+- `gld_labor_status` for GLD `lstatus`, temporary absence, future starters, and ILO/ICLS interpretation.
+
+## Placement
+
+Add the section after `# Weights and observations`.
+
+Use this top-level heading:
+
+```markdown
+# Labor status
+```
+
+Then include exactly these subsections unless the user asks otherwise:
+
+```markdown
+## Minimum labor age
+## Employment
+## Unemployment
+```
+
+Do not add a not-in-labor-force subsection by default. Not in labor force is the residual group after employment and unemployment unless the user explicitly asks to inspect `nlfreason` or potential labor force.
+
+## Required evidence
+
+Use the actual survey materials and raw data. Do not rely only on the do-file.
+
+Collect:
+
+- questionnaire labor-module universe and age range
+- first labor-screening question observed in raw data
+- raw age variable
+- employment screening questions and skip patterns
+- market-orientation questions for own-use agriculture, fishing, livestock, or household production, if present
+- temporary absence questions, reasons, expected duration/return, and pay/job-attachment tests
+- job-search questions and reference period
+- future-starter questions, if present
+- availability question and timing
+- derived raw labor-status or unemployment variables, if retained
+- do-file `lstatus` logic only as a comparison/check
+
+All counts should be unweighted unless the user explicitly asks for weighted counts.
+
+## Section 1: Minimum labor age
+
+Answer:
+
+- What age group is supposed to receive labor questions, based on the questionnaire?
+- What is the minimum observed age with nonmissing labor-module information in the raw data?
+- Are questionnaire universe and raw data consistent?
+- How many age-eligible respondents are missing the first labor question?
+- Are any below-minimum-age respondents observed in the labor module?
+
+Use concise prose.
+
+Example pattern:
+
+```markdown
+## Minimum labor age
+
+The main labor questionnaire is for household members aged XX years and above. This is consistent with the raw data: the minimum age with nonmissing `RAW_FIRST_LABOR_QUESTION` is XX, no person below age XX has nonmissing `RAW_FIRST_LABOR_QUESTION`, and N people age XX+ have observed `RAW_FIRST_LABOR_QUESTION`. There are N people age XX+ with missing `RAW_FIRST_LABOR_QUESTION`; these are the high-missingness age-eligible records described in the observations section.
+```
+
+If the questionnaire and raw data are inconsistent, state the inconsistency plainly and give the count.
+
+## Section 2: Employment
+
+Derive employment from questionnaire routing into the main-job module, job-count module, occupation module, or equivalent employed branch.
+
+Rules:
+
+- Make blocks mutually exclusive.
+- Order blocks according to questionnaire flow.
+- Add counts for each block.
+- Include a total row that equals the sum of the employment blocks.
+- If own-use production is asked, describe whether it is counted or excluded.
+- If market-orientation is asked, explicitly mention sale versus own/family use.
+- Treat temporary absence according to the questionnaire route and job-attachment tests, not by assumption.
+
+Use this table:
+
+```markdown
+## Employment
+
+The employment definition follows the questionnaire route into the [main-job/job-count/occupation] module. [Add one sentence on market orientation or temporary absence only if relevant.]
+
+| Employment block | Questionnaire logic | Cases |
+|---|---|---:|
+| [Block name] | [Raw question condition in plain language, with variable names where useful.] | N |
+| Total employed from employment blocks | Sum of mutually exclusive employment blocks above. | N |
+```
+
+If own/family-use production is excluded, add:
+
+```markdown
+Additional own-consumption check:
+
+| Own-use production check | Cases |
+|---|---:|
+| Own/family-use [agricultural/livestock/fishing/household] production not counted as employment | N |
+```
+
+Do not include non-employed or not-in-labor-force buckets in the employment table.
+
+## Section 3: Unemployment
+
+Describe unemployment from the questionnaire non-employed route.
+
+Default ILO comparison:
+
+```text
+not employed
++ looking for work or future starter
++ available to work
+```
+
+Use the survey's reference periods and timing:
+
+- search period, such as last 4 weeks
+- availability timing, such as next 2 weeks
+- future-starter expected start period, if asked
+
+If the survey is consistent with the ILO-style rule, say so briefly. If it is not consistent, flag the difference and give counts.
+
+Use this table:
+
+```markdown
+## Unemployment
+
+The questionnaire unemployment route is conceptually consistent with the ILO rule: a person is unemployed if not employed, either looked for work/tried to start a business or is a future starter, and is available to work. [Adjust this sentence if the survey differs.]
+
+| Unemployment component | Cases |
+|---|---:|
+| Looking for work / tried to start business in [reference period] | N |
+| Future starters | N |
+| Looking for work or future starter | N |
+| Available to work within [availability period] | N |
+| Looking for work or future starter and available to work | N |
+```
+
+If there are no future-starter questions or no future starters, keep the future-starter row and set it to `0`.
+
+If future starters cannot be reconstructed because raw variables are not retained, say so and explain the evidence. If a raw derived unemployment indicator is retained and justified by the questionnaire, it may be used to infer future starters, but the note must say that explicitly.
+
+Example:
+
+```markdown
+In the received raw data, `G1` and `G2` are not retained, so future starters cannot be fully reconstructed from observed questionnaire variables alone. The raw file retains a derived `Unemployed` indicator, which captures N available future starters with no observed search-method response. The final count below equals the retained raw `Unemployed` indicator.
+```
+
+## Quality checks before writing
+
+Before adding the section, verify:
+
+- minimum labor age matches the questionnaire or the mismatch is flagged
+- employment blocks are mutually exclusive
+- employment block total equals the sum of component rows
+- own-use or mainly-own-consumption production is addressed if asked
+- unemployment is counted only after employment is excluded
+- future-starter row is present even if zero
+- availability row uses the correct raw availability variable
+- derived unemployment is used only when the retained raw variables cannot reconstruct the questionnaire route
+- final unemployed count is explained if it differs from a strict search-and-availability reconstruction
+
+## GEO 2023 pattern
+
+For GEO 2023 LFS, the labor section used:
+
+- minimum labor age: 15
+- first labor question: `A1`
+- market-oriented family agricultural/fishery production from `A1_5` and `A1_6`
+- work, business, and unpaid household help from `A2`, `A3`, and `A4`
+- temporary absence from `A6`, `A7`, `A8`, and `A9`
+- own/family-use agricultural production as an additional exclusion check
+- looking for work from `G3` search-method variables
+- availability from the retained raw availability variable
+- future starters inferred from retained raw `Unemployed` because `G1` and `G2` were not retained
+
+This pattern is an example only. For other surveys, reconstruct the blocks from that survey's questionnaire.
