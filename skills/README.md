@@ -7,6 +7,7 @@ The skills are grouped by their role in the report workflow. The central idea is
 | Group | Skill | Role in the report workflow |
 |---|---|---|
 | Orchestrator | `gld-full-survey-report` | Runs the complete report workflow, sets section order, requires evidence by section, and performs the unsupported-claim review. |
+| Code generation | `gld-report-to-do-file` | Converts an approved survey report into a traceable GLD do-file plan, then guides code generation, execution, QC, and unresolved-issue routing. |
 | Publication | `gld-report-pr-workflow` | Publishes a completed report to the `gld-ai` repository using the GLD folder structure and a country-year branch. |
 | Folder placement | `gld_folder_structure` | Defines where the report belongs in the raw and harmonized GLD survey folder structure. |
 | Intake section | `gld-intake-materials-checklist` | Creates the top-of-report table on questionnaires, official reports, methodology notes, labels, and prior harmonizations. |
@@ -28,6 +29,8 @@ The skills are grouped by their role in the report workflow. The central idea is
 ## Expected Use
 
 For a full report, start with `gld-full-survey-report`. It will call the section skills in order and use the supporting skills only when the evidence requires deeper harmonization logic.
+
+For coding from an approved report, use `gld-report-to-do-file`. It first creates a report-to-code plan, then updates the do-file only for blocks with cleared evidence.
 
 For publishing, use `gld-report-pr-workflow`. The report should be placed under:
 
