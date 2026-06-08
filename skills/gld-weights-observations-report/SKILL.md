@@ -99,6 +99,8 @@ Use this Stata template to create the inputs for the benchmark, coverage, missin
 
 This code intentionally uses the raw weight variable as observed in the raw file. It does not use harmonized output, imputed weights, rescaled weights, or weights created by the GLD do-file.
 
+Save the diagnostic CSVs in the harmonized survey `Work` folder, beside `{ISO3}_{year}_report.md`. Use `/tmp` only for scratch testing that will not be shared.
+
 ```stata
 clear all
 set more off
@@ -108,8 +110,11 @@ set linesize 255
 local iso3 "GEO"
 local year 2023
 local wdi_population 3715483
-local outdir "/tmp"
+local workdir "/path/to/GEO_2023_LFS_V01_M_V03_A_GLD/Work"
+local outdir "`workdir'"
 local assembled_file "/path/to/assembled_raw_file.dta"
+
+capture mkdir "`outdir'"
 
 * Start from the assembled raw analysis file.
 * If the survey has multiple raw files, merge them here before running the diagnostics.
