@@ -20,6 +20,15 @@ If the raw file has multiple education variables:
 - Keep questionnaire wording nearby when categories are ambiguous.
 - Be conservative when the raw categories are broader than the questionnaire.
 
+Before mapping, inspect the full ordered response ladder. Do not map each raw category in
+isolation. The overall ladder often reveals whether the survey is using broad completed levels
+or detailed incomplete/complete levels.
+
+If the question asks for highest level successfully completed, or highest completed level,
+bare labels such as `Primary`, `Secondary`, or `High school` usually mean completion of that
+level. Do not treat `Primary` as `Primary incomplete` unless the response set or another raw
+variable explicitly supports that distinction.
+
 ### 2. Code `educat7` first
 
 Do not leave `educat7` as a placeholder if the survey has an ordered attainment variable. In GLD workflows, an all-missing `educat7` may later be dropped by cleanup code, which can hide a harmonization gap.
@@ -34,6 +43,29 @@ Map the survey categories into the standard seven-level GLD ladder as faithfully
 - `7`: tertiary or higher
 
 If the survey does not support a clean distinction between adjacent GLD levels, use the most conservative level supported by the raw categories and document the approximation in the do-file notes and issue log.
+
+### Completed-level ladder guardrail
+
+When the raw categories are broad completed levels, for example:
+
+```text
+None, Primary, Secondary, High school, Technical vocational,
+Specialized secondary, Undergraduate, Postgraduate, Master, Doctor
+```
+
+use the country education-system context and the full ladder to map the categories. A common
+pattern is:
+
+- `None` -> `No education`
+- `Primary` -> `Primary complete`
+- `Secondary` -> `Secondary incomplete` or lower secondary
+- `High school` -> `Secondary complete` or upper secondary
+- `Technical vocational` / `Specialized secondary` -> `Higher than secondary but not university`
+- `Undergraduate` and above -> `University incomplete or complete`
+
+Use `Primary incomplete` only when an incomplete-primary category, completed-grade evidence,
+or current-attendance evidence supports it. Do not infer primary incompletion from the bare
+label `Primary` in a highest-completed-level variable.
 
 ### 3. Derive `educat5` and `educat4` from `educat7`
 
