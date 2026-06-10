@@ -50,6 +50,8 @@ Immediately after the opening paragraph, add a compact benchmark table:
 
 This table should let the reviewer see the main WDI comparison without reading the paragraph or detailed breakdown.
 
+Do not replace this benchmark table with a custom format. The `Status` row must contain only `🟢` or `🔴`. Put any explanation for the status in the paragraph before or after the table, not inside the status cell.
+
 ## Evidence Boundary
 
 Base the section only on:
@@ -425,6 +427,15 @@ After the benchmark table, include one compact coverage table:
 | Male |  |  |  |  |  |
 | Female |  |  |  |  |  |
 | Geography: {name/code} |  |  |  |  |  |
+
+Do not replace this coverage table with a custom table format. The coverage table must use exactly these columns:
+
+```markdown
+| Population group | Unweighted observations | Raw weighted population | Share of raw weighted population | Status | Notes |
+|---|---:|---:|---:|---:|---|
+```
+
+Use the phrase `Raw weighted population`, not only `Weighted population`, because this section uses the raw survey weight rather than any constructed GLD weight.
 
 For geography, add one row per available top-level geographic category. If the geography variable is not available, include one row:
 

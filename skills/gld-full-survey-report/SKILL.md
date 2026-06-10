@@ -42,6 +42,8 @@ Use these section skills in sequence:
 - `gld-classification-code-report`
 - `gld-education-report`
 
+The agent must open and follow the relevant specialist skill before drafting each section. Do not draft a section from memory, from a previous report, or from the orchestrator alone. The orchestrator defines the order and evidence standard; the specialist skill defines the section-specific structure, required tables, exact columns, status symbols, and validation checks.
+
 Use supporting harmonization skills when needed:
 
 - `gld_subnational_ids`
@@ -146,8 +148,11 @@ For each report section:
 
 1. Load the relevant specialist skill.
 2. Gather the required evidence.
-3. Write only the section requested by that skill.
-4. If evidence is missing, say so in the section.
+3. Preserve the specialist skill's required headings, table columns, status vocabulary, and validation checks.
+4. Write only the section requested by that skill.
+5. If evidence is missing, say so in the section.
+
+Do not replace required specialist-skill tables with custom table formats unless the user explicitly asks. If additional detail is useful, add it after the required table as a supplemental table or prose note.
 
 ### 4. Final Review Pass
 
@@ -155,6 +160,7 @@ Before finishing, review the full report:
 
 - every section exists in the required order
 - every table has the expected columns
+- every section follows the relevant specialist skill's required headings, table formats, status symbols, and validation checks
 - every statistic comes from raw data, official reports, or documented diagnostics
 - every source-based claim names the source type
 - no section uses harmonized variables as raw evidence
