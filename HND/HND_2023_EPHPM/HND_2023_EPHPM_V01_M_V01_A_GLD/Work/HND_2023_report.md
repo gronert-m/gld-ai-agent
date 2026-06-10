@@ -156,6 +156,18 @@ The cleanest employment bucket for `lstatus` is `CONDACT==1`, with 7,500 employe
 
 These raw route counts are unweighted mapping checks. Their sum exceeds the final `CONDACT` employed count, which indicates that the detailed route cannot be treated as mutually exclusive without applying the exact questionnaire skips and producer consistency edits. Use `CONDACT==1` for `lstatus==1`; preserve the raw-route evidence in code comments or checks if the do-file reconstructs `lstatus` from the `CA` variables.
 
+Because the raw file retains the producer labor-status variable `CONDACT`, the raw employment buckets should be compared directly against `CONDACT==1`. The comparison shows which simple questionnaire-route candidates are not counted as employed by the producer variable, and whether the producer variable includes any employed people missed by the simple route.
+
+| Employment bucket | Total cases | `CONDACT==1` employed | `CONDACT==2` unemployed | `CONDACT==3` inactive | `CONDACT` missing |
+|---|---:|---:|---:|---:|---:|
+| Worked or carried out an economic activity last week | 7,497 | 7,149 | 26 | 166 | 156 |
+| Listed one-hour economic activity despite not reporting work | 151 | 136 | 0 | 2 | 13 |
+| Temporary absence from job or business | 153 | 117 | 10 | 26 | 0 |
+| Unpaid family help route | 229 | 96 | 18 | 63 | 52 |
+| Any simple raw employment route | 8,030 | 7,498 | 54 | 257 | 221 |
+
+The simple employment route captures 7,498 of the 7,500 `CONDACT==1` employed cases and also flags 532 people who are not employed under `CONDACT` (54 unemployed, 257 inactive, and 221 outside the retained producer-status universe). Conversely, `CONDACT==1` includes 2 employed people not captured by the simple route used here. This gap is the main reason to use `CONDACT` as the final `lstatus` source unless the full skip pattern and producer edits are reconstructed.
+
 ## Unemployment
 
 The final producer unemployment bucket is `CONDACT==2`, with 540 observations. The raw unemployment questions support the standard search/availability logic, but a strict observed-condition reconstruction identifies fewer cases than `CONDACT`, so the final producer status remains the safest `lstatus` source unless the full unemployment routing is reconstructed and reconciled.
@@ -163,11 +175,21 @@ The final producer unemployment bucket is `CONDACT==2`, with 540 observations. T
 | Unemployment component | Cases |
 |---|---:|
 | Final producer unemployment bucket, `CONDACT==2` | 540 |
-| Looked for work, `CA512==1` | 527 |
+| Looked for work, `CA512==1` | 589 |
 | Future starter / waiting to start work, `CA513` in start-work categories | 5 |
-| Looked for work or future starter | 532 |
-| Available now or within 15 days, `CA511` in availability categories | 1,166 |
-| Looked/future starter and available under the strict observed-condition check | 479 |
+| Looked for work or future starter | 594 |
+| Available now or within 15 days, `CA511` in availability categories | 1,310 |
+| Looked/future starter and available under the strict observed-condition check | 535 |
+
+As with employment, the retained producer status should be compared to the strict raw unemployment route. The strict search/future-starter plus availability route captures 532 of the 540 `CONDACT==2` unemployed cases and includes 3 cases with missing `CONDACT`. `CONDACT==2` also includes 8 unemployed people not captured by the strict observed-condition check. This suggests that `CONDACT` includes producer edits or routing details not fully captured by the simple observed-condition rule.
+
+| Unemployment route check | Total cases | `CONDACT==1` employed | `CONDACT==2` unemployed | `CONDACT==3` inactive | `CONDACT` missing |
+|---|---:|---:|---:|---:|---:|
+| Looked for work, `CA512==1` | 589 | 0 | 532 | 50 | 7 |
+| Future starter / waiting to start work | 5 | 0 | 5 | 0 | 0 |
+| Looked for work or future starter | 594 | 0 | 537 | 50 | 7 |
+| Available now or within 15 days | 1,310 | 0 | 533 | 722 | 55 |
+| Strict search/future-starter plus availability route | 535 | 0 | 532 | 0 | 3 |
 
 For related GLD labor outputs, `potential_lf` can be built from `CA510` desire, `CA511` availability, and `CA512` search if the team wants a detailed construction. `underemployment` is supported by `CA522` wanted more hours, `CA523` availability, `CA524` additional hours, and `CA525` active search; 2,714 employed persons wanted and were available for more hours, and 2,471 of them also reported positive additional hours. `unempldur_l/u` can use `CA516TIEMPO` and `CA516DSM`; 531 of 540 unemployed observations have a search-duration quantity.
 
