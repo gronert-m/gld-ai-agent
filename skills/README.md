@@ -31,9 +31,24 @@ The report should be built in this order:
 # Education
 ```
 
-## Recommended Prompt
+## Choosing The Workflow
 
-Use this prompt when the goal is to create the report first and then open a pull request:
+Use a full report only when the survey is the first report for that country-survey series, or when no usable prior report exists.
+
+For later years in the same survey series, do not recreate the whole report from scratch by default. Start from the most recent prior report and create a shortened update report. The update should focus on what changed:
+
+- whether raw variable names changed
+- whether questionnaire routing changed
+- whether labor-status logic changed
+- whether weights, geography, or representativeness changed
+- whether wage, industry, occupation, education, or migration source variables changed
+- whether previous evidence gaps were resolved or new gaps appeared
+
+If the update checks show no meaningful change in a section, state that briefly rather than repeating the full baseline discussion.
+
+## Recommended Prompt: First Survey In A Series
+
+Use this prompt when there is no prior report for the country-survey series, or when the existing report is not usable as a baseline. The goal is to create the report first and then open a pull request:
 
 ```markdown
 Please use the `gld-full-survey-report` workflow to create a complete GLD survey report for:
@@ -69,6 +84,49 @@ Short version:
 
 ```markdown
 Use `gld-full-survey-report` to create a complete GLD survey report for [ISO3 YEAR SURVEY] using the raw folder [path] and harmonized folder [path]. Save the report as `{ISO3}_{YEAR}_report.md` in the harmonized `Work` folder. After the report is complete and reviewed for unsupported claims, use `gld-report-pr-workflow` to publish only the report artifact to GitHub and open a draft PR.
+```
+
+## Recommended Prompt: Follow-Up Survey Year
+
+Use this prompt when a prior report already exists for the same country-survey series:
+
+```markdown
+Please create a shortened GLD survey report update for:
+
+- Country/year/survey: [ISO3 YEAR SURVEY]
+- Current raw survey folder: [path to current ..._V##_M]
+- Current harmonized survey folder: [path to current ..._V##_M_V##_A_GLD]
+- Prior report to use as baseline: [path to prior {ISO3}_{YEAR}_report.md]
+- GitHub repo for publication: [path to local gld-ai repo, if different from the survey folder]
+
+The goal is to start from the prior report, check what changed in the new survey year, update only the sections that need changes, and then create a pull request into GitHub.
+
+Please:
+1. Read the prior report first and treat it as the baseline.
+2. Locate the current raw data, questionnaire, official report, technical/methodology notes, existing do-file, and prior harmonized materials.
+3. Compare the current year against the prior report and identify whether any of the following changed:
+   - raw variable names or labels
+   - questionnaire routing
+   - labor-status logic
+   - weights or population coverage
+   - subnational geography or representativeness
+   - migration variables
+   - employment-status or sector variables
+   - wage variables, wage universe, units, or brackets
+   - industry or occupation coding/classification
+   - education variables or education universe
+4. Create the report in the current harmonized survey `Work` folder as `{ISO3}_{YEAR}_report.md`.
+5. Keep the report concise. Do not repeat unchanged baseline material at length. For unchanged sections, say briefly that the prior logic still applies and name the evidence checked.
+6. Use raw data and documentation as evidence. Do not use harmonized outputs as evidence for raw-variable availability.
+7. Use unweighted counts for mapping decisions and weighted counts for distribution, coverage, or comparability checks.
+8. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
+9. After the report update is complete, use `gld-report-pr-workflow` to copy the report into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
+```
+
+Short version:
+
+```markdown
+Use the prior [ISO3 SURVEY] report as the baseline and create a shortened update report for [ISO3 YEAR SURVEY]. Check whether variable names, questionnaire routing, labor-status logic, weights, geography, wages, classifications, migration, or education changed. Only expand sections where something changed or evidence is unclear. Save the report as `{ISO3}_{YEAR}_report.md`, then use `gld-report-pr-workflow` to publish only the report artifact to GitHub and open a draft PR.
 ```
 
 ## Report Section Skills
@@ -133,12 +191,20 @@ The report is the evidence layer that sits before harmonization coding. It docum
 
 The intended workflow has two phases. The first phase creates the report. The second phase publishes the completed report to GitHub.
 
-Report phase:
+Report phase for a first survey:
 
 1. Read the raw data and documents.
 2. Write the report using [`gld-full-survey-report`](./gld-full-survey-report/SKILL.md).
 3. Run the final unsupported-claim review.
 4. Make evidence gaps visible to the reviewer.
+
+Report phase for a follow-up survey year:
+
+1. Read the most recent prior report for the same country-survey series.
+2. Compare the current raw data and documentation against the prior report.
+3. Update only sections where variables, questionnaire logic, weights, geography, or other evidence changed.
+4. Keep unchanged sections short and explicitly say what was checked.
+5. Run the final unsupported-claim review.
 
 Publication phase:
 
