@@ -144,44 +144,45 @@ The official EPHPM labor-market tabulations use the working-age population (`Pob
 
 ## Employment
 
-The cleanest employment bucket for `lstatus` is `CONDACT==1`, with 7,500 employed observations. The detailed questionnaire blocks confirm the expected employment paths but do not add up exactly to the final producer classification when counted as simple raw conditions, so they should be used as validation evidence rather than as a replacement for `CONDACT` without a full skip-pattern reconstruction.
+GLD `lstatus` should be built from the questionnaire employment route, not copied from `CONDACT`. The 2023 EPHPM route identifies employed people through six mutually exclusive branches: direct paid/profit work, listed economic activity, protected temporary absence, temporary absence with pay/profit, short expected temporary absence, and unpaid family market work. This gives 7,502 employed observations.
 
 | Employment block | Questionnaire logic | Cases |
 |---|---|---:|
-| Final producer employment bucket | `CONDACT==1` | 7,500 |
-| Worked or carried out an economic activity last week | `CA501==1` | 7,497 |
-| Listed one-hour economic activity despite not reporting work | `CA501` negative route and `CA503` activity not equal to none/no-response | 151 |
-| Temporary absence from job or business | Negative work/activity route and `CA504==1` | 153 |
-| Unpaid family help route | Negative work/activity/absence route and `CA508==1` | 229 |
+| Direct paid/profit work | Age 15+, `CA501==1`, and `CA502==1` | 6,946 |
+| Listed paid/profit activity | Not already employed above, and `CA503` in codes 1-9 | 233 |
+| Temporary absence: protected reason | Not already employed above, `CA504==1`, and `CA505` in codes 1-4 | 55 |
+| Temporary absence: still paid/profit | Not already employed above, `CA504==1`, and `CA506==1` | 9 |
+| Temporary absence: short expected duration | Not already employed above, `CA504==1`, and `CA507` in codes 1-2 | 65 |
+| Unpaid family market work | Not already employed above, `CA508==1`, and `CA508A==1` | 194 |
+| Total employed from employment blocks | Sum of mutually exclusive employment blocks above | 7,502 |
 
-These raw route counts are unweighted mapping checks. Their sum exceeds the final `CONDACT` employed count, which indicates that the detailed route cannot be treated as mutually exclusive without applying the exact questionnaire skips and producer consistency edits. Use `CONDACT==1` for `lstatus==1`; preserve the raw-route evidence in code comments or checks if the do-file reconstructs `lstatus` from the `CA` variables.
-
-Because the raw file retains the producer labor-status variable `CONDACT`, the raw employment buckets should be compared directly against `CONDACT==1`. The comparison shows which simple questionnaire-route candidates are not counted as employed by the producer variable, and whether the producer variable includes any employed people missed by the simple route.
+Because the raw file retains the producer labor-status variable `CONDACT`, the questionnaire-derived employment buckets should be compared directly against `CONDACT==1`. The comparison shows where the route-derived classification differs from the producer activity-status variable.
 
 | Employment bucket | Total cases | `CONDACT==1` employed | `CONDACT==2` unemployed | `CONDACT==3` inactive | `CONDACT` missing |
 |---|---:|---:|---:|---:|---:|
-| Worked or carried out an economic activity last week | 7,497 | 7,149 | 26 | 166 | 156 |
-| Listed one-hour economic activity despite not reporting work | 151 | 136 | 0 | 2 | 13 |
-| Temporary absence from job or business | 153 | 117 | 10 | 26 | 0 |
-| Unpaid family help route | 229 | 96 | 18 | 63 | 52 |
-| Any simple raw employment route | 8,030 | 7,498 | 54 | 257 | 221 |
+| Direct paid/profit work | 6,946 | 6,944 | 0 | 2 | 0 |
+| Listed paid/profit activity | 233 | 231 | 0 | 2 | 0 |
+| Temporary absence: protected reason | 55 | 55 | 0 | 0 | 0 |
+| Temporary absence: still paid/profit | 9 | 9 | 0 | 0 | 0 |
+| Temporary absence: short expected duration | 65 | 65 | 0 | 0 | 0 |
+| Unpaid family market work | 194 | 194 | 0 | 0 | 0 |
+| Any questionnaire-derived employment route | 7,502 | 7,498 | 0 | 4 | 0 |
 
-The simple employment route captures 7,498 of the 7,500 `CONDACT==1` employed cases and also flags 532 people who are not employed under `CONDACT` (54 unemployed, 257 inactive, and 221 outside the retained producer-status universe). Conversely, `CONDACT==1` includes 2 employed people not captured by the simple route used here. This gap is the main reason to use `CONDACT` as the final `lstatus` source unless the full skip pattern and producer edits are reconstructed.
+The questionnaire-derived route captures 7,498 of the 7,500 `CONDACT==1` employed cases and also classifies 4 `CONDACT==3` cases as employed. Conversely, `CONDACT==1` includes 2 employed people not captured by the questionnaire route used here. These differences should be documented as a diagnostic check, but `lstatus==1` should follow the questionnaire route because the relevant employment blocks are available in the raw data.
 
 ## Unemployment
 
-The final producer unemployment bucket is `CONDACT==2`, with 540 observations. The raw unemployment questions support the standard search/availability logic, but a strict observed-condition reconstruction identifies fewer cases than `CONDACT`, so the final producer status remains the safest `lstatus` source unless the full unemployment routing is reconstructed and reconciled.
+Unemployment should be assigned after excluding the questionnaire-derived employed route. The strict raw unemployment route identifies people age 15+ who were not employed, were available now or within 15 days (`CA511` in codes 1-2), and either looked for work/tried to start a business (`CA512==1`) or were future starters (`CA513` in codes 1-2). This gives 532 unemployed observations.
 
 | Unemployment component | Cases |
 |---|---:|
-| Final producer unemployment bucket, `CONDACT==2` | 540 |
 | Looked for work, `CA512==1` | 589 |
 | Future starter / waiting to start work, `CA513` in start-work categories | 5 |
 | Looked for work or future starter | 594 |
 | Available now or within 15 days, `CA511` in availability categories | 1,310 |
-| Looked/future starter and available under the strict observed-condition check | 535 |
+| Not employed and looked/future starter and available | 532 |
 
-As with employment, the retained producer status should be compared to the strict raw unemployment route. The strict search/future-starter plus availability route captures 532 of the 540 `CONDACT==2` unemployed cases and includes 3 cases with missing `CONDACT`. `CONDACT==2` also includes 8 unemployed people not captured by the strict observed-condition check. This suggests that `CONDACT` includes producer edits or routing details not fully captured by the simple observed-condition rule.
+As with employment, the retained producer status should be compared to the strict raw unemployment route. The strict route captures 532 of the 540 `CONDACT==2` unemployed cases. `CONDACT==2` also includes 8 people not captured by the strict observed-condition check; these should be documented rather than automatically copied into `lstatus==2`.
 
 | Unemployment route check | Total cases | `CONDACT==1` employed | `CONDACT==2` unemployed | `CONDACT==3` inactive | `CONDACT` missing |
 |---|---:|---:|---:|---:|---:|
@@ -189,7 +190,7 @@ As with employment, the retained producer status should be compared to the stric
 | Future starter / waiting to start work | 5 | 0 | 5 | 0 | 0 |
 | Looked for work or future starter | 594 | 0 | 537 | 50 | 7 |
 | Available now or within 15 days | 1,310 | 0 | 533 | 722 | 55 |
-| Strict search/future-starter plus availability route | 535 | 0 | 532 | 0 | 3 |
+| Not employed and strict search/future-starter plus availability route | 532 | 0 | 532 | 0 | 0 |
 
 For related GLD labor outputs, `potential_lf` can be built from `CA510` desire, `CA511` availability, and `CA512` search if the team wants a detailed construction. `underemployment` is supported by `CA522` wanted more hours, `CA523` availability, `CA524` additional hours, and `CA525` active search; 2,714 employed persons wanted and were available for more hours, and 2,471 of them also reported positive additional hours. `unempldur_l/u` can use `CA516TIEMPO` and `CA516DSM`; 531 of 540 unemployed observations have a search-duration quantity.
 
@@ -206,25 +207,25 @@ For related GLD labor outputs, `potential_lf` can be built from `CA510` desire, 
 | 9 | No hace nada | 362 | 174,093 |
 | 97 | Otra | 225 | 108,393 |
 
-Evidence gap: the raw labor module is rich, but this report did not reconstruct the full skip path from the questionnaire workbook cell-by-cell. Before code generation, validate any replacement of `CONDACT` against the questionnaire routing, especially temporary absence, unpaid family work, availability, and first-time job-seeker treatment.
+Evidence gap: the raw labor module supports a questionnaire-derived `lstatus`, but the small differences from `CONDACT` should remain visible in code comments or review notes. Do not use `CONDACT` as the harmonized `lstatus` source when the underlying questionnaire blocks are available.
 
 # Employment status and sector
 
 ## Employment status
 
-Employment status is supported by both the producer `CATEGOP` variable and the detailed job-status variable `OC609`. Among the 7,500 employed observations, the raw categories cover wage employees, domestic employees, self-employed, employers, unpaid/family workers, apprentices, and dependent contractors.
+Employment status is supported by both the producer `CATEGOP` variable and the detailed job-status variable `OC609`. Among the 7,502 questionnaire-derived employed observations, the raw categories cover wage employees, domestic employees, self-employed, employers, unpaid/family workers, apprentices, and dependent contractors.
 
 | Raw source | Raw label | English translation | Unweighted observations among employed | Weighted population | GLD `empstat` implication |
 |---|---|---|---:|---:|---|
 | `CATEGOP==1` | Empleado u obrero público | Public employee or worker | 508 | 258,366 | Paid employee. |
-| `CATEGOP==2` | Empleado u obrero privado | Private employee or worker | 3,859 | 1,871,878 | Paid employee. |
-| `CATEGOP==3` | Empleado doméstico | Domestic employee | 181 | 88,683 | Paid employee. |
-| `CATEGOP==4` | Cuenta propia | Own-account worker | 2,362 | 1,136,980 | Split with `OC609`: employers to employer, own-account to self-employed. |
+| `CATEGOP==2` | Empleado u obrero privado | Private employee or worker | 3,860 | 1,872,180 | Paid employee. |
+| `CATEGOP==3` | Empleado doméstico | Domestic employee | 182 | 88,985 | Paid employee. |
+| `CATEGOP==4` | Cuenta propia | Own-account worker | 2,362 | 1,135,771 | Split with `OC609`: employers to employer, own-account to self-employed. |
 | `CATEGOP==5` | Aprendiz | Apprentice | 8 | 4,622 | Non-paid employee under the existing GLD convention unless the paid-apprentice branch in `OC609` is preferred. |
 | `CATEGOP==6` | Trabajador familiar | Family worker | 300 | 143,765 | Non-paid employee / unpaid family worker. |
 | `CATEGOP==7` | Contratista dependiente | Dependent contractor | 282 | 135,303 | Self-employed unless GLD country guidance treats dependent contractors separately. |
 
-Recommended construction: code `empstat` from `CATEGOP`, with `OC609` used to separate employers from own-account workers within `CATEGOP==4` and to clarify the dependent-contractor and paid-apprentice cases. `CATEGOP==4` splits into 367 employers (`OC609==6`) and 1,995 own-account workers (`OC609==7`) in the employed raw universe.
+Recommended construction: code `empstat` from `CATEGOP`, with `OC609` used to separate employers from own-account workers within `CATEGOP==4` and to clarify the dependent-contractor and paid-apprentice cases. `CATEGOP==4` splits into 367 employers (`OC609==6`) and 1,995 own-account workers (`OC609==7`) in the questionnaire-derived employed raw universe.
 
 ## Sector of activity
 
@@ -233,18 +234,18 @@ Recommended construction: code `empstat` from `CATEGOP`, with `OC609` used to se
 | `OC609` code | Raw label | English translation | Unweighted observations among employed | Weighted population | Sector implication |
 |---:|---|---|---:|---:|---|
 | 1 | Empleado u obrero en el sector público | Employee or worker in the public sector | 508 | 258,366 | Public. |
-| 2 | Empleado u obrero en el sector privado | Employee or worker in the private sector | 3,859 | 1,871,878 | Private. |
-| 3 | Empleado doméstico | Domestic employee | 181 | 88,683 | Private/households. |
+| 2 | Empleado u obrero en el sector privado | Employee or worker in the private sector | 3,860 | 1,872,180 | Private. |
+| 3 | Empleado doméstico | Domestic employee | 182 | 88,985 | Private/households. |
 | 4 | Pasante/aprendiz/practicante remunerado en el sector público | Paid intern/apprentice/trainee in the public sector | 0 | 0 | Public if observed. |
 | 5 | Pasante/aprendiz/practicante remunerado en el sector privado | Paid intern/apprentice/trainee in the private sector | 8 | 4,622 | Private. |
 | 6 | Empleador, patrón o socio activo | Employer, owner, or active partner | 367 | 191,439 | Private/non-public. |
-| 7 | Trabajador independiente o por cuenta propia | Independent or own-account worker | 1,995 | 945,541 | Private/non-public. |
+| 7 | Trabajador independiente o por cuenta propia | Independent or own-account worker | 1,995 | 944,332 | Private/non-public. |
 | 8 | Trabajador familiar auxiliar | Auxiliary family worker | 300 | 143,765 | Private/non-public family work. |
 | 9 | Contratista dependiente en el sector público | Dependent contractor in the public sector | 10 | 4,800 | Public. |
 | 10 | Contratista dependiente en el sector privado | Dependent contractor in the private sector | 218 | 103,477 | Private. |
 | 11 | Contratista dependiente en el sector de los hogares | Dependent contractor in the household sector | 54 | 27,026 | Private/households. |
 
-Code `ocusec` from `OC609`: public for codes 1, 4 if observed, and 9; private/non-public for codes 2, 3, 5, 6, 7, 8, 10, and 11. This gives 518 public-sector employed observations and 6,982 private/non-public employed observations in the raw file.
+Code `ocusec` from `OC609`: public for codes 1, 4 if observed, and 9; private/non-public for codes 2, 3, 5, 6, 7, 8, 10, and 11. This gives 518 public-sector employed observations and 6,984 private/non-public employed observations in the route-derived employed raw file.
 
 Evidence gap: no direct written-contract, union-membership, or broad health-insurance item was identified in the main-job block. `OC613` exists but applies to a narrow contractor/dependent-contractor branch about responsibility for social security and retirement plans, so it should not be treated as broad social-security coverage without a strong note.
 
