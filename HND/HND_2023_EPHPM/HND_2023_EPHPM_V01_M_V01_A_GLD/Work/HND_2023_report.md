@@ -21,7 +21,7 @@ The GLD variables that are in the HND 2023 raw data are the following:
 | `age` | Age in completed years | 🟢 | `EDAD` | Nonmissing for all observations; observed ages span 0 to 102. |
 | `male` | Sex | 🟢 | `SEXO` | Labelled `1 Hombre`, `2 Mujer`; nonmissing for all observations. |
 | `urban` | Urban/rural residence | 🟢 | `DOMINIO` | `DOMINIO==5` is rural; other domains are urban estimation domains. |
-| `subnatid1/subnatid2/subnatid3` | Subnational geography | 🟡 | `DOMINIO`; possible: `COR_PRE` | Raw data prove survey-domain geography through `DOMINIO`; `COR_PRE` is a coded PSU/area lead, but department/municipality interpretation requires documentation or an external map rather than raw names alone. |
+| `subnatid1/subnatid2/subnatid3` | Subnational geography | 🟡 | `DOMINIO`; possible: `COR_PRE` | `DOMINIO` directly identifies survey domains and should inform strata/domain coding. `COR_PRE` is a coded current-geography/PSU field; the available Work-folder map links it to department, but the raw variable alone does not provide department or municipality labels. |
 | `school` | Current school attendance | 🟢 | `ED03` | Current attendance question is nonmissing for 19,392 observations; minimum observed age is 3. |
 | `educat7/educat5/educat4` | Highest education level | 🟢 | `ED05` `ED08` `ED10` `ED13` | Attainment and current-study level/grade variables support a full education ladder; mapping needs the full ladder, not category-by-category guessing. |
 | `lstatus` | Current labor-force status | 🟢 | `CONDACT`; `CA501`-`CA519` | Producer activity status exists, and detailed labor-flow variables are also present. |
@@ -42,21 +42,22 @@ The GLD variables that are in the HND 2023 raw data are the following:
 
 Honduras is organized into 18 first-level administrative departments, with municipalities below the department level. The external administrative reference reviewed for this report was the Departments of Honduras page, which lists 18 departments and points to Statoids as an administrative-division reference: https://en.wikipedia.org/wiki/Departments_of_Honduras. The official 2023 EPHPM consolidated report also presents department-level outputs. The last first-level department listed in that reference was created in 1957, so no recent first-level administrative split was identified as requiring a previous-classification variable for the 2023 survey.
 
-The official methodology note defines four study domains for the sampling design: Distrito Central, San Pedro Sula, resto urbano, and rural; the raw `DOMINIO` variable records these as five categories because `Ciudades Medianas` and `Ciudades Pequeñas` separately identify the rest-urban domain components in the data. The consolidated official report presents many tables nationally, urban/rural, and by department. This creates a documentation tension: department estimates are published, but the sample-design text most explicitly describes the study domains. The conservative survey-representativeness field should therefore be the `DOMINIO` domain unless the team decides that the department-level publication and department-adjusted expansion factors are sufficient to set `subnatidsurvey` to department.
+The official methodology note defines four study domains for the sampling design: Distrito Central, San Pedro Sula, resto urbano, and rural; the raw `DOMINIO` variable records these as five categories because `Ciudades Medianas` and `Ciudades Pequeñas` separately identify the rest-urban domain components in the data. The consolidated official report also publishes labor-market tables by department, including participation rates, labor force/employed/unemployed counts, occupation rate, and employment category by department. No labor table disaggregated simultaneously by department and urban/rural was identified in the reviewed official report. Therefore, `subnatidsurvey` should be department. `DOMINIO` should still be retained as the survey domain/strata input, not substituted for the subnational representativeness field.
 
 | Raw geography variable | Level represented | Observed units | Notes |
 |---|---|---:|---|
-| `DOMINIO` | Survey domain / urban-rural domain | 5 | Distrito Central, San Pedro Sula, ciudades medianas, ciudades pequeñas, rural. |
+| `DOMINIO` | Survey domain / strata input | 5 | Distrito Central, San Pedro Sula, ciudades medianas, ciudades pequeñas, rural. Use for `strata`/domain documentation. |
 | `COR_PRE` + region map | Current department | 18 | Work-folder map `hnd_ephpm_2023_region_map.csv` maps all 1,162 observed `COR_PRE` values to department labels. |
-| `COR_PRE` + region map | Current municipality | Partial | The map gives municipality labels for most records; 1,336 records have missing `region_est3`, largely because the two major-city domains are identified separately. |
+| `region_est3` / `COR_PRE` map | Current municipality candidate | Partial | A municipality candidate exists in the map, but the reviewed materials do not sufficiently document which municipalities are represented by all codes; 1,336 records have missing `region_est3`. |
 | `CD02_DEPT` / `CD04_DEPT` | Birthplace / previous-residence department | 20 labelled codes | Includes 18 departments plus `50 Otro pais` and `99 Ns/Nr`; these are migration-origin variables, not current residence. |
 
 | GLD field | Recommended coding | Rationale |
 |---|---|---|
 | `subnatid1` | `region_est2` from `COR_PRE` map | Honduras first-level administrative geography is department, and all raw `COR_PRE` values map to a department. |
-| `subnatid2` | `region_est3` from `COR_PRE` map where available | Municipality is available through the Work-folder map for most observations, but missingness needs explicit handling for the major-city domains. |
+| `subnatid2` | Missing | `region_est3` is a municipality candidate, but the current evidence does not clearly document which municipalities are represented by each code for all records; leave missing rather than partially coding municipality. |
 | `subnatid3` | Missing | No lower current-residence geography below municipality was identified for general use. |
-| `subnatidsurvey` | Conservative: `DOMINIO`; possible alternative: department | The methodology note explicitly defines estimation domains; the official consolidated report also publishes department tables, so department-level representativeness should be reviewed before using it as the survey domain. |
+| `subnatidsurvey` | `subnatid1` / department | The official consolidated report publishes key labor-market estimates by department. No reviewed official table required a department-by-urban/rural representativeness level. |
+| `strata` | `DOMINIO` | `DOMINIO` is the survey-domain variable and should be retained in the survey design/strata field rather than used as `subnatidsurvey`. |
 
 For `subnatid_prev`, no first-level administrative change close to 2023 was identified in the available materials. Unless the team is harmonizing a long historical series requiring older department boundaries, `subnatid1_prev`, `subnatid2_prev`, and `subnatid3_prev` can remain missing.
 
@@ -99,12 +100,12 @@ The World Bank API values used for the external benchmark were `SP.POP.TOTL = 10
 
 The raw file contains a usable internal/lifetime residence migration block. `CD01` records whether the person was born in the same place or another place; `CD03` records whether the person has always lived in the current place or has lived there for less/more time; `CD03_2_TIEMPO` records years in the current place for movers; `CD04_*` records previous department, municipality, village, or foreign country; and `CD05` records the reason for moving.
 
-The questionnaire/workbook materials reviewed here did not yield a clean standalone age-universe statement in text form. The raw data show `CD03` nonmissing for 18,641 persons aged 5+ and also for 430 children under age 5. Therefore, an age-5 migration module rule is plausible from prior GLD review notes, but it should be treated as a rule needing questionnaire confirmation, not as a fact inferred from raw variable names alone.
+The questionnaire workbook places the internal migration block under `CARACTERISTICAS DEMOGRAFICAS MIGRACION INTERNA (PARA TODAS LAS PERSONAS)` and then includes a filter after the birthplace questions: `VERIFIQUE LA EDAD DE LA PERSONA EN LA COMPOSICION DEL HOGAR`; persons age `5 años o más` continue to `CD03`. Therefore, `CD03`, `CD03_2_TIEMPO`, `CD04_*`, and `CD05` should be treated as age-5-plus migration variables, while birthplace variables `CD01`/`CD02_*` are broader demographic items. The raw data show `CD03` nonmissing for 18,641 persons aged 5+ and also for 430 children under age 5; the under-5 values should not drive GLD migration coding without an explicit routing justification.
 
 | Raw source | Meaning | Observed cases | Coding implication |
 |---|---|---:|---|
 | `CD01==2` | Born in another place | 5,941 | Supports birthplace-move context. |
-| `CD03==2` among age 5+ | Has not always lived in current place | 4,070 | Main candidate for `migrated_binary==1` if age-5 rule is accepted. |
+| `CD03==2` among age 5+ | Has not always lived in current place | 4,070 | Main candidate for `migrated_binary==1` under the questionnaire age-5-plus filter. |
 | `CD03_2_TIEMPO` | Time living in current place | 4,193 | Candidate for `migrated_years`; values should be checked against respondent age. |
 | `CD04_DEPT` | Previous residence department | 4,192 | Candidate domestic previous-origin source. |
 | `CD04_MUNI` | Previous residence municipality | 4,117 | Candidate more detailed domestic origin source. |
@@ -126,11 +127,13 @@ The questionnaire/workbook materials reviewed here did not yield a clean standal
 | 11 | Violencia | 5 | 3,069 | Forced/security; low count. |
 | 12 | Otra | 48 | 22,985 | Other. |
 
-Recommended construction: use `CD03` as the main current-residence migration indicator after confirming the module age rule; use `CD03_2_TIEMPO` for years since arrival with a logical age check; compare previous `CD04_MUNI`/`CD04_DEPT` to the current `COR_PRE` geography map for domestic origin categories; use `CD04_PAIS` when previous department is foreign country; use `CD05` for reason categories. `migrated_from_urban` was not identified in the raw migration block and should remain missing unless an origin-urban field is found elsewhere.
+Recommended construction: use `CD03` as the main current-residence migration indicator for persons age 5+; use `CD03_2_TIEMPO` for years since arrival with a logical age check; compare previous `CD04_MUNI`/`CD04_DEPT` to the current `COR_PRE` geography map for domestic origin categories; use `CD04_PAIS` when previous department is foreign country; use `CD05` for reason categories. `migrated_from_urban` was not identified in the raw migration block and should remain missing unless an origin-urban field is found elsewhere.
 
 # Labor status
 
-The raw dataset has both a producer-derived activity status (`CONDACT`) and detailed labor-flow questions (`CA501`-`CA525`). `CONDACT` is nonmissing for 14,461 persons, the same weighted population as ages 15+, while `CA501` is nonmissing for 18,641 persons with minimum observed age 4. Because GLD labor status should be traceable to the questionnaire flow, `CONDACT` is a strong check but the detailed `CA` sequence should remain the evidence base for open variables such as potential labor force, underemployment, non-labor-force reason, and unemployment duration.
+## Minimum labor age
+
+The official EPHPM labor-market tabulations use the working-age population (`Población en Edad de Trabajar`) as the labor-force base, and the raw producer activity variable `CONDACT` is nonmissing for 14,461 persons, exactly the age-15-plus raw universe. The questionnaire labor screening variable `CA501` is broader in the microdata: it is nonmissing for 18,641 persons and has a minimum observed age of 4. For GLD `lstatus`, the defensible minimum labor age is therefore 15, using the producer labor universe as the binding evidence and treating younger `CA501` values as questionnaire-screening records that should not expand the labor-force universe.
 
 | Raw variable/block | Meaning | Unweighted observations | Weighted population |
 |---|---|---:|---:|
@@ -139,13 +142,34 @@ The raw dataset has both a producer-derived activity status (`CONDACT`) and deta
 | `CONDACT==3` | Inactive / outside labor force | 6,421 | 3,065,570 |
 | `CONDACT` missing | Mostly children outside producer status universe | 5,847 | 2,788,910 |
 
-| GLD labor output | Raw evidence | Unweighted evidence | Recommended treatment |
-|---|---|---:|---|
-| `lstatus` | `CONDACT`; detailed checks from `CA501`-`CA519` | 14,461 nonmissing `CONDACT` | Use `CONDACT` only with flow validation from detailed questions. |
-| `potential_lf` | `CA510` desire, `CA511` availability, `CA512` search | Approx. 763 non-labor-force candidates under strict search/availability logic | Code from raw `CA510`-`CA512` or explicitly document the decision to leave missing. |
-| `underemployment` | `CA522` wanted more hours, `CA523` available, `CA524` additional hours, `CA525` active search | 2,714 employed wanted and were available for more hours; 2,471 also reported positive additional hours | Code if GLD definition accepts wanted+available and optional positive-hours rule. |
-| `nlfreason` | `CA514` current non-labor-force activity/reason | 6,367 nonmissing among `CONDACT==3` | Code partial reasons; retain caveats for age/no activity/other categories. |
-| `unempldur_l/u` | `CA516TIEMPO` and `CA516DSM` | 531 of 540 unemployed observations have search-duration quantity | Convert days/weeks/months to month values or brackets if accepted by GLD practice. |
+## Employment
+
+The cleanest employment bucket for `lstatus` is `CONDACT==1`, with 7,500 employed observations. The detailed questionnaire blocks confirm the expected employment paths but do not add up exactly to the final producer classification when counted as simple raw conditions, so they should be used as validation evidence rather than as a replacement for `CONDACT` without a full skip-pattern reconstruction.
+
+| Employment block | Questionnaire logic | Cases |
+|---|---|---:|
+| Final producer employment bucket | `CONDACT==1` | 7,500 |
+| Worked or carried out an economic activity last week | `CA501==1` | 7,497 |
+| Listed one-hour economic activity despite not reporting work | `CA501` negative route and `CA503` activity not equal to none/no-response | 151 |
+| Temporary absence from job or business | Negative work/activity route and `CA504==1` | 153 |
+| Unpaid family help route | Negative work/activity/absence route and `CA508==1` | 229 |
+
+These raw route counts are unweighted mapping checks. Their sum exceeds the final `CONDACT` employed count, which indicates that the detailed route cannot be treated as mutually exclusive without applying the exact questionnaire skips and producer consistency edits. Use `CONDACT==1` for `lstatus==1`; preserve the raw-route evidence in code comments or checks if the do-file reconstructs `lstatus` from the `CA` variables.
+
+## Unemployment
+
+The final producer unemployment bucket is `CONDACT==2`, with 540 observations. The raw unemployment questions support the standard search/availability logic, but a strict observed-condition reconstruction identifies fewer cases than `CONDACT`, so the final producer status remains the safest `lstatus` source unless the full unemployment routing is reconstructed and reconciled.
+
+| Unemployment component | Cases |
+|---|---:|
+| Final producer unemployment bucket, `CONDACT==2` | 540 |
+| Looked for work, `CA512==1` | 527 |
+| Future starter / waiting to start work, `CA513` in start-work categories | 5 |
+| Looked for work or future starter | 532 |
+| Available now or within 15 days, `CA511` in availability categories | 1,166 |
+| Looked/future starter and available under the strict observed-condition check | 479 |
+
+For related GLD labor outputs, `potential_lf` can be built from `CA510` desire, `CA511` availability, and `CA512` search if the team wants a detailed construction. `underemployment` is supported by `CA522` wanted more hours, `CA523` availability, `CA524` additional hours, and `CA525` active search; 2,714 employed persons wanted and were available for more hours, and 2,471 of them also reported positive additional hours. `unempldur_l/u` can use `CA516TIEMPO` and `CA516DSM`; 531 of 540 unemployed observations have a search-duration quantity.
 
 | `CA514` code | Raw label | Unweighted observations among inactive | Weighted population |
 |---:|---|---:|---:|
@@ -160,77 +184,118 @@ The raw dataset has both a producer-derived activity status (`CONDACT`) and deta
 | 9 | No hace nada | 362 | 174,093 |
 | 97 | Otra | 225 | 108,393 |
 
-Evidence gap: the raw labor module is rich, but this report did not reconstruct the full skip path from the questionnaire workbook cell-by-cell. Before code generation, validate the intended `lstatus` flow against the questionnaire routing, especially temporary absence, unpaid family work, availability, and first-time job-seeker treatment.
+Evidence gap: the raw labor module is rich, but this report did not reconstruct the full skip path from the questionnaire workbook cell-by-cell. Before code generation, validate any replacement of `CONDACT` against the questionnaire routing, especially temporary absence, unpaid family work, availability, and first-time job-seeker treatment.
 
 # Employment status and sector
 
+## Employment status
+
 Employment status is supported by both the producer `CATEGOP` variable and the detailed job-status variable `OC609`. Among the 7,500 employed observations, the raw categories cover wage employees, domestic employees, self-employed, employers, unpaid/family workers, apprentices, and dependent contractors.
 
-| Raw source | Meaning | Unweighted observations among employed | Weighted population | GLD implication |
-|---|---|---:|---:|---|
-| `CATEGOP==1` | Empleado u obrero público | 508 | 258,366 | Employee; public sector. |
-| `CATEGOP==2` | Empleado u obrero privado | 3,859 | 1,871,878 | Employee; private sector. |
-| `CATEGOP==3` | Empleado doméstico | 181 | 88,683 | Employee; private/household. |
-| `CATEGOP==4` | Cuenta propia | 2,362 | 1,136,980 | Self-employed; split employer vs own-account using `OC609` if needed. |
-| `CATEGOP==5` | Aprendiz | 8 | 4,622 | Trainee/apprentice; map with GLD convention. |
-| `CATEGOP==6` | Trabajador familiar | 300 | 143,765 | Unpaid/family worker. |
-| `CATEGOP==7` | Contratista dependiente | 282 | 135,303 | Dependent contractor; GLD `empstat` treatment needs convention. |
+| Raw source | Raw label | English translation | Unweighted observations among employed | Weighted population | GLD `empstat` implication |
+|---|---|---|---:|---:|---|
+| `CATEGOP==1` | Empleado u obrero público | Public employee or worker | 508 | 258,366 | Paid employee. |
+| `CATEGOP==2` | Empleado u obrero privado | Private employee or worker | 3,859 | 1,871,878 | Paid employee. |
+| `CATEGOP==3` | Empleado doméstico | Domestic employee | 181 | 88,683 | Paid employee. |
+| `CATEGOP==4` | Cuenta propia | Own-account worker | 2,362 | 1,136,980 | Split with `OC609`: employers to employer, own-account to self-employed. |
+| `CATEGOP==5` | Aprendiz | Apprentice | 8 | 4,622 | Non-paid employee under the existing GLD convention unless the paid-apprentice branch in `OC609` is preferred. |
+| `CATEGOP==6` | Trabajador familiar | Family worker | 300 | 143,765 | Non-paid employee / unpaid family worker. |
+| `CATEGOP==7` | Contratista dependiente | Dependent contractor | 282 | 135,303 | Self-employed unless GLD country guidance treats dependent contractors separately. |
 
-| `OC609` code | Raw label | Unweighted observations among employed | Weighted population | Sector implication |
-|---:|---|---:|---:|---|
-| 1 | Empleado u obrero en el sector público | 508 | 258,366 | Public. |
-| 2 | Empleado u obrero en el sector privado | 3,859 | 1,871,878 | Private. |
-| 3 | Empleado doméstico | 181 | 88,683 | Private/households. |
-| 5 | Pasante/aprendiz/practicante remunerado en el sector privado | 8 | 4,622 | Private. |
-| 6 | Empleador, patrón o socio activo | 367 | 191,439 | Non-public unless GLD applies narrower sector logic. |
-| 7 | Trabajador independiente o por cuenta propia | 1,995 | 945,541 | Non-public unless GLD applies narrower sector logic. |
-| 8 | Trabajador familiar auxiliar | 300 | 143,765 | Non-public/family. |
-| 9 | Contratista dependiente en el sector público | 10 | 4,800 | Public. |
-| 10 | Contratista dependiente en el sector privado | 218 | 103,477 | Private. |
-| 11 | Contratista dependiente en el sector de los hogares | 54 | 27,026 | Private/households. |
+Recommended construction: code `empstat` from `CATEGOP`, with `OC609` used to separate employers from own-account workers within `CATEGOP==4` and to clarify the dependent-contractor and paid-apprentice cases. `CATEGOP==4` splits into 367 employers (`OC609==6`) and 1,995 own-account workers (`OC609==7`) in the employed raw universe.
 
-Recommended construction: code `empstat` from `CATEGOP` with `OC609` used to separate employers from own-account workers within `CATEGOP==4` and to clarify dependent contractors. Code `ocusec` from `OC609`: public for codes 1, 4 if observed, and 9; private/non-public for codes 2, 3, 5, 6, 7, 8, 10, and 11. This gives 518 public-sector employed observations and 6,982 private/non-public employed observations in the raw file.
+## Sector of activity
+
+`OC609` is the best source for `ocusec` because it distinguishes public-sector wage employees and public-sector dependent contractors from private, household, employer, own-account, and family-worker categories.
+
+| `OC609` code | Raw label | English translation | Unweighted observations among employed | Weighted population | Sector implication |
+|---:|---|---|---:|---:|---|
+| 1 | Empleado u obrero en el sector público | Employee or worker in the public sector | 508 | 258,366 | Public. |
+| 2 | Empleado u obrero en el sector privado | Employee or worker in the private sector | 3,859 | 1,871,878 | Private. |
+| 3 | Empleado doméstico | Domestic employee | 181 | 88,683 | Private/households. |
+| 4 | Pasante/aprendiz/practicante remunerado en el sector público | Paid intern/apprentice/trainee in the public sector | 0 | 0 | Public if observed. |
+| 5 | Pasante/aprendiz/practicante remunerado en el sector privado | Paid intern/apprentice/trainee in the private sector | 8 | 4,622 | Private. |
+| 6 | Empleador, patrón o socio activo | Employer, owner, or active partner | 367 | 191,439 | Private/non-public. |
+| 7 | Trabajador independiente o por cuenta propia | Independent or own-account worker | 1,995 | 945,541 | Private/non-public. |
+| 8 | Trabajador familiar auxiliar | Auxiliary family worker | 300 | 143,765 | Private/non-public family work. |
+| 9 | Contratista dependiente en el sector público | Dependent contractor in the public sector | 10 | 4,800 | Public. |
+| 10 | Contratista dependiente en el sector privado | Dependent contractor in the private sector | 218 | 103,477 | Private. |
+| 11 | Contratista dependiente en el sector de los hogares | Dependent contractor in the household sector | 54 | 27,026 | Private/households. |
+
+Code `ocusec` from `OC609`: public for codes 1, 4 if observed, and 9; private/non-public for codes 2, 3, 5, 6, 7, 8, 10, and 11. This gives 518 public-sector employed observations and 6,982 private/non-public employed observations in the raw file.
 
 Evidence gap: no direct written-contract, union-membership, or broad health-insurance item was identified in the main-job block. `OC613` exists but applies to a narrow contractor/dependent-contractor branch about responsibility for social security and retirement plans, so it should not be treated as broad social-security coverage without a strong note.
 
 # Wages
 
-The raw wage block supports exact-value wage construction, but the construction is multi-source and should be documented carefully. For wage employees, `OC616` records the pay period (`Mes`, `Quincena`, `Semana`, `Día`), `OC617` records the amount paid, `OC617_TIPO_DE_MONEDA` records currency, and `OC618` records the number of periods/units. For self-employed or independent workers, `OC628` records average monthly net income in the last three months. `OC625` records monthly salary assigned to the worker in own business when `OC624` indicates such a salary exists. No bracketed wage variable was identified.
+## Wage universe and concept
 
-| Component | Raw variable | Currency | Raw scale/unit in source | Transformation for `wage_no_compen` | Evidence |
-|---|---|---|---|---|---|
-| Employee periodic pay | `OC616` `OC617` `OC617_TIPO_DE_MONEDA` `OC618` | Mostly lempiras; 18 employed observations report dollars | Amount per reported period; period values are month, fortnight, week, day | Convert to monthly amount using period/count logic; convert dollar amounts with `CAMBIO = 24.7165` if retained | Raw labels and methodology note state worker income is captured as salary, wage, day wage, benefit, or gain. |
-| Self-employment monthly income | `OC628` | Not explicitly restated in the variable label; treated as local currency unless currency evidence says otherwise | Average monthly income in the last three months | Use as monthly amount after zero/missing checks | Raw variable label. |
-| Own-business assigned salary | `OC624` `OC625` | Not explicitly restated in variable label | Monthly salary without discounts/deductions | Candidate source when worker reports receiving/assigning a salary in own business; relation to `OC628` needs reviewer decision | Raw labels. |
-| In-kind/bonus components | `OC619_*` `OC620` `OC621` `OC622` `OC623` | Local currency not always explicit in label | Last-month in-kind or extra compensation values/entitlements | Exclude from `wage_no_compen`; keep for broader compensation only if GLD requests it | Raw labels show food, housing, clothing, transport, commission, bonus, tips, overtime, 13th/14th salary, vacation bonus. |
+The raw wage block supports exact-value wage construction, but the construction is multi-source. For wage employees, `OC616` records the pay period (`Mes`, `Quincena`, `Semana`, `Día`), `OC617` records the amount paid, `OC617_TIPO_DE_MONEDA` records currency, and `OC618` records the number of periods/units. For self-employed or independent workers, `OC628` records average monthly net income in the last three months. `OC625` records monthly salary assigned to the worker in own business when `OC624` indicates such a salary exists. No bracketed wage variable was identified.
 
 | Raw source | Meaning | Observed cases | Coding implication |
 |---|---|---:|---|
 | `OC617` | Employee amount paid | 4,337 nonmissing among employed | Exact employee pay amount; 78 zero reports require zero/missing review. |
 | `OC618` | Number of pay units/periods | 4,555 nonmissing among employed | Needed to monthly-scale employee pay. |
-| `OC617_TIPO_DE_MONEDA==1` | Lempiras | 4,537 employed cases | Use local currency. |
-| `OC617_TIPO_DE_MONEDA==2` | Dollars | 18 employed cases | Convert using `CAMBIO` or mark unresolved if currency conversion not approved. |
 | `OC625` | Own-business monthly salary | 323 nonmissing among employed | Candidate for own-business salary branch, but may overlap with `OC628`. |
 | `OC628` | Self-employment / independent monthly income | 2,339 nonmissing among employed | Main exact-value source for own-account/dependent contractor income. |
 | `YTRAOP` | Producer total work income, primary occupation | 6,604 nonmissing among employed | Useful validation variable; do not use as raw evidence for a component without understanding construction. |
 
-The proposed construction is:
+## Monetary unit and transformations
+
+Use lempiras as the target unit. `OC617_TIPO_DE_MONEDA==1` identifies 4,537 employed cases reported in lempiras. `OC617_TIPO_DE_MONEDA==2` identifies 18 employed cases reported in dollars. Because the wage block has only 18 dollar cases and the reviewed materials do not document that `CAMBIO` should be used as the official wage conversion rate, set the dollar cases to missing for `wage_no_compen` rather than converting them. This keeps the construction auditable and avoids introducing a currency assumption into the harmonized wage.
+
+`OC618` appears to record the number of pay periods or work units in the month/reference period. The raw pattern supports this interpretation: monthly workers overwhelmingly report one period, fortnightly workers mostly report two, weekly workers mostly report four, and daily workers report a broader number of days.
+
+| `OC616` pay period | Main `OC618` pattern | Interpretation for monthly scaling |
+|---|---|---|
+| Month | 1,048 cases have `OC618==1` | Monthly amount is already monthly. |
+| Fortnight | 1,007 cases have `OC618==2`; 82 have `OC618==1` | Multiply the period amount by the reported number of fortnights. |
+| Week | 1,209 cases have `OC618==4`; 408 have values 1-3 | Multiply the weekly amount by the reported number of weeks. |
+| Day | 29 distinct observed values | Treat as reported days/units in the month; values need range checks before multiplication. |
+
+Daily `OC618` values are too numerous for a short code table, so the distribution is summarized as a histogram-style check:
+
+| Daily `OC618` range | Unweighted observations |
+|---|---:|
+| 1-5 | 138 |
+| 6-10 | 190 |
+| 11-15 | 193 |
+| 16-20 | 122 |
+| 21-25 | 95 |
+| 26-31 | 144 |
+
+## Exact and bracketed earnings
+
+All identified wage and self-employment earnings variables are exact-value sources. No bracketed employee-wage, self-employment-income, or business-income variable was identified in the reviewed raw data and documentation. Therefore, donor-cell or midpoint construction is not needed unless a bracket source is later found.
+
+| Component | Raw variable | Currency | Raw scale/unit in source | Transformation for `wage_no_compen` | Evidence |
+|---|---|---|---|---|---|
+| Employee periodic pay | `OC616` `OC617` `OC617_TIPO_DE_MONEDA` `OC618` | Mostly lempiras; 18 employed observations report dollars | Amount per reported period; period values are month, fortnight, week, day | Convert lempira cases to monthly amount using period/count logic; leave dollar cases missing | Raw labels and methodology note state worker income is captured as salary, wage, day wage, benefit, or gain. |
+| Self-employment monthly income | `OC628` | Not explicitly restated in the variable label; treated as local currency unless currency evidence says otherwise | Average monthly income in the last three months | Use as monthly amount after zero/missing checks | Raw variable label. |
+| Own-business assigned salary | `OC624` `OC625` | Not explicitly restated in variable label | Monthly salary without discounts/deductions | Candidate source when worker reports receiving/assigning a salary in own business; relation to `OC628` needs reviewer decision | Raw labels. |
+| In-kind/bonus components | `OC619_*` `OC620` `OC621` `OC622` `OC623` | Local currency not always explicit in label | Last-month in-kind or extra compensation values/entitlements | Add only to monthly employee periodic pay if GLD chooses a broader compensation concept; otherwise exclude from `wage_no_compen` | Raw labels show food, housing, clothing, transport, commission, bonus, tips, overtime, 13th/14th salary, vacation bonus. |
+
+For workers whose employee periodic pay is monthly (`OC616==1`), the following last-month in-kind or extra-pay components are nonzero/nonmissing in the raw file: food 93, housing 24, clothing/footwear 8, transport 11, commission 6, bonus 7, tips 1, and overtime 4. These components can be added on top of monthly periodic pay only if the intended wage concept includes compensation beyond base periodic pay. For non-monthly employee periodic pay, do not add these bonus/in-kind components without additional timing evidence, because the periodic pay and extra components may not be on the same reference period.
+
+## Proposed wage construction
 
 | Step | Rule |
 |---|---|
-| Monetary unit and scale | Use lempiras as the target unit. Convert `OC617_TIPO_DE_MONEDA==2` dollar values using `CAMBIO = 24.7165` only if the team confirms `CAMBIO` is the correct June 2023 exchange rate source for this purpose. |
-| Exact values | For wage employees/domestic employees, derive monthly pay from `OC616`, `OC617`, and `OC618`. For self-employed/dependent contractors, use `OC628` as monthly average income unless the `OC625` own-business salary branch is explicitly preferred. |
+| Monetary unit and scale | Use lempiras as the target unit. Leave `OC617_TIPO_DE_MONEDA==2` dollar cases missing rather than converting them. |
+| Exact values | For wage employees/domestic employees, derive monthly pay from lempira `OC616`, `OC617`, and `OC618`. For self-employed/dependent contractors, use `OC628` as monthly average income unless the `OC625` own-business salary branch is explicitly preferred. |
 | Bracket-only values | No bracket-only wage variable was identified. |
 | Donor cells / midpoint | Not applicable unless a bracket source is later found. |
-| Business/self-employment income | `OC628` supports a monthly self-employment/independent income concept; document that it is not employee wages. |
-| In-kind income | Exclude `OC619_*` and bonus/benefit variables from `wage_no_compen`; use only if constructing broader compensation variables. |
+| Business/self-employment income | `OC628` supports a monthly self-employment/independent income concept; document that it is not employee base wages. |
+| In-kind income | Exclude from `wage_no_compen` if the target concept is base cash pay. If broader compensation is approved, add `OC619_*`/extra-pay components only to monthly periodic pay cases where timing is compatible. |
 | Universe restriction | Restrict to employed persons with wage/self-employment evidence; unpaid apprentices/family workers can be zero only if GLD convention explicitly uses zero rather than missing for unpaid work. |
 | `unitwage` | Monthly if the constructed `wage_no_compen` is a monthly amount; leave missing where wage is missing or zero is a structural unpaid-work code that should not carry a wage unit. |
 
+## Wage validation checks
+
 | Check | Expected result |
 |---|---|
-| Nonmissing `wage_no_compen` among employed with exact wage evidence | Nonmissing for paid employees with valid `OC617`/`OC618` and independent workers with valid `OC628`. |
-| Currency check | Dollar cases are either converted with `CAMBIO` or clearly excluded/flagged. |
+| Nonmissing `wage_no_compen` among employed with exact wage evidence | Nonmissing for paid employees with valid lempira `OC617`/`OC618` and independent workers with valid `OC628`. |
+| Currency check | Dollar cases are missing and separately counted; no implicit conversion is applied. |
 | Zero check | Zero exact amounts are separated into true zero, unpaid work, and missing/refusal handling. |
 | Unit check | `unitwage` is populated only where the constructed monthly wage is nonmissing. |
 | Validation against `YTRAOP` | Constructed wage should be compared to producer total work income, but differences should not automatically be treated as errors because `YTRAOP` may include broader components. |
@@ -292,11 +357,11 @@ Conclusion: `O01_CODIGO` can be used for `occup_orig` and a detail-preserving `o
 
 ## Education system
 
-The official consolidated EPHPM report describes Honduras education results using basic education and media education age bands: basic education corresponds roughly to ages 6-14, and media education to ages 15-17. This is consistent with the raw education ladder in the questionnaire: `Básica`, `Media/Diversificado`, `Técnico superior`, `Superior no universitaria`, `Superior universitaria`, `Especialidad`, `Maestria`, and `Doctorado`. The mapping should therefore treat `Básica` grades 1-6 as primary-level attainment, `Básica` grades 7-9 as lower secondary, `Media/Diversificado` as upper secondary depending on grade/year, and technical-superior or non-university superior as post-secondary non-university.
+The official consolidated EPHPM report describes Honduras education results using basic education and media education age bands: basic education corresponds roughly to ages 6-14, and media education to ages 15-17. In the Honduran system, basic education covers the compulsory basic cycle after pre-basic education; for GLD mapping, `Básica` grades 1-6 correspond to primary and `Básica` grades 7-9 correspond to lower secondary. `Media/Diversificado` is the high-school or upper-secondary stage after basic education, generally the final school cycle before tertiary study. The raw education ladder also separates post-secondary options: `Técnico superior`, `Superior no universitaria`, `Superior universitaria`, `Especialidad`, `Maestria`, and `Doctorado`. The mapping should therefore treat `Media/Diversificado` as upper secondary depending on grade/year, and technical-superior or non-university superior as post-secondary non-university rather than as ordinary secondary schooling.
 
 ## Education age
 
-The questionnaire workbook did not provide a clean extracted age-universe sentence in this review. The raw data show education variables `ED01` and `ED03` nonmissing for all persons aged 5 and above and also for some age-3 and age-4 children; there are zero persons age 5+ missing `ED01` or `ED03`. The minimum observed age with nonmissing `ED05`, `ED08`, `ED10`, or `ED13` is 3. Therefore, `ed_mod_age` should not be asserted solely from the extracted questionnaire text. A practical coding rule can use the observed module coverage, but the report should flag the questionnaire-age evidence as incomplete.
+The raw data show education variables `ED01` and `ED03` nonmissing for all persons aged 5 and above and also for some age-3 and age-4 children; there are zero persons age 5+ missing `ED01` or `ED03`. The minimum observed age with nonmissing `ED05`, `ED08`, `ED10`, or `ED13` is 3. Set `ed_mod_age` to 3, with a note that the raw coverage supports age 3 as the first observed education-module age while the module is complete for age 5 and above.
 
 ## Education information in the Honduras - 2023 dataset
 
