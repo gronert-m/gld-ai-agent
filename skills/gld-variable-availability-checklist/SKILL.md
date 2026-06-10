@@ -92,8 +92,7 @@ Include these rows unless the user narrows the scope.
 |---|---|---:|---|---|
 | `weight` | Expansion weight |  |  | Name the weight variable if found. |
 | `hhid` | Household identifier |  |  | Note whether unique alone or only with cluster/segment variables. |
-| `pid` | Person identifier |  |  | Note whether unique within household. |
-| `hhid pid` | Unique observation key |  |  | Confirm uniqueness from the dataset; do not infer from names alone. |
+| `pid` | Person identifier |  |  | Confirm whether the person identifier is unique within household. If not unique, check whether IDs are reused across quarters, waves, visits, panels, or other repeated records. |
 | `age` | Age in completed years |  |  | Confirm completed years and missing/special codes. |
 | `male` | Sex |  |  | Confirm categories and missing/special codes. |
 | `urban` | Urban/rural residence |  |  | Name the urban/rural variable if found. |
@@ -128,7 +127,7 @@ Use the checklist to route work:
 | GLD variable/block | Description | Status | Raw variable name(s) | Notes |
 |---|---|---:|---|---|
 | `weight` | Expansion weight | 🟢 | `FACTOR` |  |
-| `hhid pid` | Unique observation key | 🟡 | `HOGAR` `PERSONA` | Candidate key exists, but uniqueness must be confirmed from duplicates in the dataset. |
+| `pid` | Person identifier | 🟡 | `HOGAR` `PERSONA` | Candidate person ID exists, but uniqueness within household must be checked; if duplicates remain, inspect whether IDs repeat across quarters or waves. |
 | `lstatus` | Current labor-force status | 🟢 | `CA501` `CA503` `CA511` `CA512` |  |
 | `_2 job variables` | Secondary job activity and details | 🔴 |  |  |
 
@@ -140,5 +139,6 @@ Before finalizing the checklist:
 - confirm every green row has a raw variable name or an explicit construction source
 - confirm every yellow row names the candidate variable and explains why availability is unclear
 - confirm red rows are not over-explained; leave notes blank unless a nuance is important for review
-- confirm ID uniqueness is checked with data, not inferred from variable names alone
+- confirm household and person identifiers are checked with data, not inferred from variable names alone
+- if `pid` is not unique within household, confirm whether reuse reflects quarters, waves, visits, panels, or another repeated-record structure
 - confirm no status relies only on a questionnaire, codebook, prior-year do-file, or existing harmonized output
