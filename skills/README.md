@@ -31,6 +31,46 @@ The report should be built in this order:
 # Education
 ```
 
+## Recommended Prompt
+
+Use this prompt when the goal is to create the report first and then open a pull request:
+
+```markdown
+Please use the `gld-full-survey-report` workflow to create a complete GLD survey report for:
+
+- Country/year/survey: [ISO3 YEAR SURVEY]
+- Raw survey folder: [path to ..._V##_M]
+- Harmonized survey folder: [path to ..._V##_M_V##_A_GLD]
+- GitHub repo for publication: [path to local gld-ai repo, if different from the survey folder]
+
+The goal is to do the report first, then create a pull request into GitHub.
+
+Please:
+1. Locate the raw data, questionnaire, official report, technical/methodology notes, existing do-file, and any prior harmonized materials.
+2. Create the report in the harmonized survey `Work` folder as `{ISO3}_{YEAR}_report.md`.
+3. Build the report in the required order:
+   - Intake materials
+   - Variable availability status
+   - Subnational ID
+   - Weights and observations
+   - Migration
+   - Labor status
+   - Employment status and sector
+   - Wages
+   - Industry and occupation classifications
+   - Education
+4. Use raw data and documentation as evidence. Do not use harmonized outputs as evidence for raw-variable availability.
+5. Use unweighted counts for mapping decisions and weighted counts for distribution, coverage, or comparability checks.
+6. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
+7. After the report is complete, use `gld-report-pr-workflow` to copy the report into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
+```
+
+Short version:
+
+```markdown
+Use `gld-full-survey-report` to create a complete GLD survey report for [ISO3 YEAR SURVEY] using the raw folder [path] and harmonized folder [path]. Save the report as `{ISO3}_{YEAR}_report.md` in the harmonized `Work` folder. After the report is complete and reviewed for unsupported claims, use `gld-report-pr-workflow` to publish only the report artifact to GitHub and open a draft PR.
+```
+
 ## Report Section Skills
 
 Each section of the report is owned by a specialist skill.
@@ -91,14 +131,23 @@ Use weighted counts for distribution or comparability checks, such as year-to-ye
 
 The report is the evidence layer that sits before harmonization coding. It documents what the raw data, questionnaire, official report, and technical materials support, so later coding decisions are traceable and reviewable.
 
-The intended workflow is:
+The intended workflow has two phases. The first phase creates the report. The second phase publishes the completed report to GitHub.
+
+Report phase:
 
 1. Read the raw data and documents.
 2. Write the report using [`gld-full-survey-report`](./gld-full-survey-report/SKILL.md).
-3. Use the report as the approved evidence base.
-4. Convert the report into do-file logic with [`gld-report-to-do-file`](./gld-report-to-do-file/SKILL.md).
-5. Run quality checks.
-6. Route unresolved issues back to the report, issue log, or reviewer.
+3. Run the final unsupported-claim review.
+4. Make evidence gaps visible to the reviewer.
+
+Publication phase:
+
+1. Use [`gld-report-pr-workflow`](./gld-report-pr-workflow/SKILL.md).
+2. Copy only the completed report into the correct GLD folder structure in the GitHub repository.
+3. Commit and push only the intended report artifact.
+4. Open a draft pull request.
+
+The report can later become the evidence base for coding. That separate handoff uses [`gld-report-to-do-file`](./gld-report-to-do-file/SKILL.md).
 
 ## Report To Code
 
