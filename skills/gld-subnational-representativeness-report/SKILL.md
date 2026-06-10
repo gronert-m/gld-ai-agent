@@ -35,6 +35,8 @@ Use three sources:
 
 The official report is the priority evidence for representativeness. Raw geography alone is not enough to claim survey representativeness.
 
+If raw geography labels, administrative names, official-report geography labels, methodology text, or source categories are not in English, preserve the original wording and add a separate English translation in the report. For tables, add the English translation column immediately after the original raw-label, geography-label, or source-text column. This is the only permitted extra column when the table format says to use exactly the listed columns.
+
 ## Step 1: Describe country administrative structure
 
 Start with a short paragraph:

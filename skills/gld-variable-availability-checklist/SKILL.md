@@ -73,6 +73,8 @@ Under `# Variable availability status`, produce a compact table with these colum
 | GLD variable/block | Description | Status | Raw variable name(s) | Notes |
 |---|---|---:|---|---|
 
+If raw variable labels, value labels, or category names are not in English and are included in the table or notes, preserve the original wording and add a separate English translation. An English translation column is the only permitted extra column when non-English raw text needs to be shown.
+
 Keep the `Raw variable name(s)` column literal and concise. Use raw names such as `FACTOR`, `EDAD`, `SEXO`, `CA522`, or `ED05 ED08`. If the exact variable is unknown but there is a lead, write `possible: ...`.
 
 The `Notes` column should stay blank when there is nothing noteworthy. Do not write generic notes such as "variable found" or "raw variable found." Add a note only for dataset-level information that changes how a reviewer reads the row:

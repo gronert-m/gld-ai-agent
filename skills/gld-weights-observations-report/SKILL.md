@@ -95,6 +95,8 @@ Compute these from the data:
 
 Use all observations for the total sample. For weighted totals, use only the raw weight variable as observed in the raw files. If the raw weight is missing for a subgroup, leave the weighted population and weighted share blank for that subgroup. For subgroup rows, use the nonmissing subgroup variable denominator and note only if missingness materially affects interpretation.
 
+If raw geography labels, urban/rural categories, sex labels, completion-status categories, or other raw labels used in this section are not in English, preserve the original wording and add a separate English translation in the report. For tables, add the English translation column immediately after the original raw-label or category column. This is the only permitted extra column when the table format says to use exactly the listed columns.
+
 ## Implementation Code
 
 Use this Stata template to create the inputs for the benchmark, coverage, missingness, and completion-status parts of the section. Adapt only the local macros at the top and the raw-data assembly block. Do not change the calculation logic unless the survey structure requires it and the reason is documented in the report.

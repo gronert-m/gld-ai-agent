@@ -111,6 +111,26 @@ Only create a separate evidence-ledger file if the user explicitly asks for one.
 - Do not invent administrative names, education labels, industry labels, or occupation labels.
 - If value labels look contaminated, say so and use questionnaire/codebook labels when available.
 
+## Translation Rule
+
+If raw categories, labels, questionnaire wording, value labels, codebook text, or other source information are not in English, preserve the original wording and add a separate English translation in the report.
+
+For tables that include non-English raw text, add an English translation column immediately after the original raw-text column. This translation column is the only permitted extra column when a specialist skill requires exact table columns.
+
+Examples:
+
+```markdown
+| Raw variable code | Raw variable label | English translation | GLD mapping |
+|---|---|---|---|
+```
+
+```markdown
+| Raw reason variable | Raw code | Raw reason label | English translation | GLD `migrated_reason` mapping |
+|---|---:|---|---|---|
+```
+
+Do not replace the original source wording with the translation. The report should show both when the source is not in English.
+
 ## Workflow
 
 ### 1. Locate Materials

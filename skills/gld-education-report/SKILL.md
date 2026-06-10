@@ -51,6 +51,8 @@ Collect:
 
 All counts should be unweighted unless the user explicitly asks otherwise. If country education-system context is looked up online, cite the source in the report.
 
+If raw categories, value labels, questionnaire wording, or codebook labels are not in English, preserve the original wording and add a separate English translation in the report. For mapping tables, add the English translation column immediately after the original raw-label column. This is the only permitted extra column when the table format says to use exactly the listed columns.
+
 ## Section 1: Education system
 
 Start with a short country-context paragraph before discussing the dataset mapping.

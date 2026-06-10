@@ -50,6 +50,8 @@ Collect:
 
 All counts should be unweighted unless the user explicitly asks otherwise.
 
+If raw categories, value labels, questionnaire wording, or codebook labels are not in English, preserve the original wording and add a separate English translation in the report. For migration tables, add the English translation column immediately after the original raw-meaning or raw-label column. This is the only permitted extra column when the table format says to use exactly the listed columns.
+
 ## Section 1: Migration definition
 
 Start with a paragraph that answers:

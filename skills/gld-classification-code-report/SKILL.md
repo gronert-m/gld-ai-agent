@@ -63,6 +63,8 @@ Collect:
 
 All counts should be unweighted unless the user explicitly asks otherwise.
 
+If raw categories, value labels, questionnaire wording, codebook labels, classification descriptions, or technical-document text are not in English, preserve the original wording and add a separate English translation in the report. For classification tables, add the English translation column immediately after the original raw-label, raw-description, or source-text column. This is the only permitted extra column when the table format says to use exactly the listed columns.
+
 ## Step 0: Identify documented classification evidence
 
 Before testing matches, document what the source materials say.

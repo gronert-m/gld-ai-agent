@@ -41,6 +41,8 @@ Use only these responses:
 - `Partial yes`
 - `No`
 
+If document titles, folder names, report titles, questionnaire titles, or notes are not in English, preserve the original wording and add an English translation in the `Notes` column. If a longer table is needed, add a separate English translation column immediately after the original source-text column.
+
 ## Classification Rules
 
 Questionnaire:
