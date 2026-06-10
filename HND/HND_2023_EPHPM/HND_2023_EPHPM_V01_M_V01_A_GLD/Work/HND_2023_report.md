@@ -53,7 +53,7 @@ The official methodology note defines four study domains for the sampling design
 
 | GLD field | Recommended coding | Rationale |
 |---|---|---|
-| `subnatid1` | `region_est2` from `COR_PRE` map | Honduras first-level administrative geography is department, and all raw `COR_PRE` values map to a department. |
+| `subnatid1` | `region_est2` from `COR_PRE` map, formatted as `01 - Department name` through `18 - Department name` | Honduras first-level administrative geography is department, and all raw `COR_PRE` values map to a department. Use zero-padded two-digit codes because the maximum department code has two digits. |
 | `subnatid2` | Missing | `region_est3` is a municipality candidate, but the current evidence does not clearly document which municipalities are represented by each code for all records; leave missing rather than partially coding municipality. |
 | `subnatid3` | Missing | No lower current-residence geography below municipality was identified for general use. |
 | `subnatidsurvey` | `subnatid1` / department | The official consolidated report publishes key labor-market estimates by department. No reviewed official table required a department-by-urban/rural representativeness level. |
