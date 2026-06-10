@@ -42,6 +42,8 @@ Load these when available:
 - `gld-employment-status-sector-report`
 - `gld-classification-code-report`
 - `gld-education-report`
+- `gld-wage-report`
+- `gld-migration-report`
 - `gld_labor_status`
 - `gld-employment-blocks`
 - `gld_subnational_ids`
@@ -49,6 +51,7 @@ Load these when available:
 - `gld_isic_industry`
 - `gld_isco_occupation`
 - `gld_wage_no_compen`
+- `gld_migration`
 - `stata-inlist-limits`
 - `stata-recode-gen-carrythrough`
 - `stata-app-location`
@@ -103,8 +106,8 @@ Use this table:
 | Employment status and sector | Employment status and sector | cleared / partial / missing | code / preserve / hold |  | `gld-employment-status-sector-report` |  |
 | Industry | Industry and occupation classifications | cleared / partial / missing | code / preserve / hold |  | `gld_isic_industry` |  |
 | Occupation | Industry and occupation classifications | cleared / partial / missing | code / preserve / hold |  | `gld_isco_occupation` |  |
-| Wages and hours | report / questionnaire / existing do-file | cleared / partial / missing | code / preserve / hold |  | `gld_wage_no_compen` |  |
-| Migration | report / questionnaire / existing do-file | cleared / partial / missing | code / preserve / hold |  | local migration guidance |  |
+| Wages and hours | Wages / questionnaire / existing do-file | cleared / partial / missing | code / preserve / hold |  | `gld-wage-report`; `gld_wage_no_compen` |  |
+| Migration | Migration / questionnaire / existing do-file | cleared / partial / missing | code / preserve / hold |  | `gld-migration-report`; `gld_migration` |  |
 
 Coding action definitions:
 
@@ -149,9 +152,14 @@ For each block marked `code`:
 1. Read the report section.
 2. Re-open the raw data and verify the cited source variables exist.
 3. Reproduce the counts or mappings from the report.
-4. Write Stata code using GLD template marker blocks.
-5. Add comments only for non-obvious decisions, evidence gaps, or conservative missing-value choices.
-6. Protect standard labels and variable labels.
+4. Apply the variable-specific hard rules before writing code. In particular:
+   - derive `industrycat10` from `industrycat_isic` using the selected ISIC-version shortcut, not from an ad hoc raw-code range;
+   - for ISIC Rev. 4, code `55/56` as commerce and `49/53 58/63` as transport and communications;
+   - derive `occup` from `occup_isco` and recode armed-forces ISCO codes beginning with `0` to GLD `occup = 10`;
+   - block wage and migration coding unless the report or specialist note gives enough detail for the exact construction.
+5. Write Stata code using GLD template marker blocks.
+6. Add comments only for non-obvious decisions, evidence gaps, or conservative missing-value choices.
+7. Protect standard labels and variable labels.
 
 For each block marked `partial` or `hold`, do not silently guess. Leave the GLD variables missing or preserve the existing approved code, and record the reason in the plan.
 
@@ -204,4 +212,3 @@ The task is complete when:
 - the do-file runs successfully or the blocker is documented
 - quality checks are run if Stata execution succeeds
 - unresolved issues are routed back to the report, issue log, or human reviewer
-

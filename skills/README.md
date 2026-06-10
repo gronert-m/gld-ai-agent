@@ -1,38 +1,116 @@
 # GLD Survey Report Skills
 
-This folder contains the skills relevant to creating, reviewing, and publishing a GLD survey report such as `GEO_2023_report.md`.
+This folder contains the skills used to create, review, convert, and publish GLD survey reports such as `GEO_2023_report.md`.
 
-The skills are grouped by their role in the report workflow. The central idea is that the full-report skill orchestrates the report, section skills write each report section, and supporting skills provide the harmonization-specific checks needed when the section requires deeper evidence.
+The report workflow is organized around one main orchestrator skill and a set of specialist section skills. The orchestrator controls the order and evidence standards. The specialist skills write the individual report sections.
 
-| Group | Skill | Role in the report workflow |
+## Main Orchestrator
+
+Start with [`gld-full-survey-report`](./gld-full-survey-report/SKILL.md) when creating or refreshing a complete GLD survey report.
+
+The orchestrator:
+
+- defines the required report order
+- calls the specialist report skills in sequence
+- requires an evidence ledger for every substantive claim
+- prevents unsupported claims from entering the report
+- checks that the final report is complete and internally consistent
+
+The report should be built in this order:
+
+```markdown
+# Intake materials
+# Variable availability status
+# Subnational ID
+# Weights and observations
+# Migration
+# Labor status
+# Employment status and sector
+# Wages
+# Industry and occupation classifications
+# Education
+```
+
+## Report Section Skills
+
+Each section of the report is owned by a specialist skill.
+
+| Report section | Main question answered | Skill |
 |---|---|---|
-| Orchestrator | `gld-full-survey-report` | Runs the complete report workflow, sets section order, requires evidence by section, and performs the unsupported-claim review. |
-| Code generation | `gld-report-to-do-file` | Converts an approved survey report into a traceable GLD do-file plan, then guides code generation, execution, QC, and unresolved-issue routing. |
-| Publication | `gld-report-pr-workflow` | Publishes a completed report to the `gld-ai` repository using the GLD folder structure and a country-year branch. |
-| Folder placement | `gld_folder_structure` | Defines where the report belongs in the raw and harmonized GLD survey folder structure. |
-| Intake section | `gld-intake-materials-checklist` | Creates the top-of-report table on questionnaires, official reports, methodology notes, labels, and prior harmonizations. |
-| Intake section | `gld-variable-availability-checklist` | Checks whether key raw variables are available for GLD harmonization. |
-| Coverage section | `gld-weights-observations-report` | Documents raw observations, weights, WDI comparison, subgroup coverage, and missingness. |
-| Geography section | `gld-subnational-representativeness-report` | Documents subnational representativeness, official-report geography, and administrative-unit consistency. |
-| Geography support | `gld_subnational_ids` | Supports decisions on `subnatid1`, `subnatid2`, and `subnatid3` coding. |
-| Labor section | `gld-labor-status-report` | Builds the labor-status section, including minimum labor age, employment blocks, and unemployment logic. |
-| Labor support | `gld_labor_status` | Supports GLD labor-force-status coding and review for `lstatus`, `potential_lf`, `underemployment`, and `nlfreason`. |
-| Labor support | `gld-employment-blocks` | Reconstructs mutually exclusive questionnaire labor-status building blocks. |
-| Job section | `gld-employment-status-sector-report` | Documents raw-code mappings for `empstat` and `ocusec`. |
-| Classification section | `gld-classification-code-report` | Documents raw industry and occupation code inspection and best ISIC/ISCO mapping choice. |
-| Classification support | `gld_isic_industry` | Supports `isic_version` and `industrycat_isic` decisions. |
-| Classification support | `gld_isco_occupation` | Supports `isco_version` and `occup_isco` decisions. |
-| Education section | `gld-education-report` | Documents education age and raw education-category mapping to `educat7`. |
-| Education support | `gld-education-levels` | Supports education-level harmonization into `educat7`, `educat5`, and `educat4`. |
-| Execution support | `stata-app-location` | Documents the local Stata launch path used when diagnostics require Stata. |
+| Intake materials | What evidence files do we have? | [`gld-intake-materials-checklist`](./gld-intake-materials-checklist/SKILL.md) |
+| Variable availability status | Which GLD variable blocks are visible in the raw data? | [`gld-variable-availability-checklist`](./gld-variable-availability-checklist/SKILL.md) |
+| Subnational ID | What geography is available, and what level is representative? | [`gld-subnational-representativeness-report`](./gld-subnational-representativeness-report/SKILL.md) |
+| Weights and observations | Does the weighted sample align with expected population coverage? | [`gld-weights-observations-report`](./gld-weights-observations-report/SKILL.md) |
+| Migration | Can migration variables be constructed from the raw data? | [`gld-migration-report`](./gld-migration-report/SKILL.md) |
+| Labor status | How do the questionnaire routes define employed and unemployed people? | [`gld-labor-status-report`](./gld-labor-status-report/SKILL.md) |
+| Employment status and sector | How do raw job-status and ownership categories map to GLD? | [`gld-employment-status-sector-report`](./gld-employment-status-sector-report/SKILL.md) |
+| Wages | What income concept is available, and how should earnings be constructed? | [`gld-wage-report`](./gld-wage-report/SKILL.md) |
+| Industry and occupation classifications | What classification systems are used or inferable? | [`gld-classification-code-report`](./gld-classification-code-report/SKILL.md) |
+| Education | How do raw education categories map to GLD education levels? | [`gld-education-report`](./gld-education-report/SKILL.md) |
 
-## Expected Use
+## Supporting Skills
 
-For a full report, start with `gld-full-survey-report`. It will call the section skills in order and use the supporting skills only when the evidence requires deeper harmonization logic.
+Some report sections need deeper harmonization logic. These supporting skills are used when the specialist report skill requires additional checks.
 
-For coding from an approved report, use `gld-report-to-do-file`. It first creates a report-to-code plan, then updates the do-file only for blocks with cleared evidence.
+| Area | Skill | Purpose |
+|---|---|---|
+| Folder structure | [`gld_folder_structure`](./gld_folder_structure/SKILL.md) | Confirms the raw and harmonized survey folders follow the GLD layout. |
+| Geography | [`gld_subnational_ids`](./gld_subnational_ids/SKILL.md) | Supports `subnatid1`, `subnatid2`, `subnatid3`, and `subnatidsurvey` decisions. |
+| Labor status | [`gld_labor_status`](./gld_labor_status/SKILL.md) | Supports GLD labor-force-status coding and review. |
+| Labor blocks | [`gld-employment-blocks`](./gld-employment-blocks/SKILL.md) | Reconstructs mutually exclusive employment and unemployment blocks from questionnaire routes. |
+| Wages | [`gld_wage_no_compen`](./gld_wage_no_compen/SKILL.md) | Supports `wage_no_compen` and `unitwage` coding decisions. |
+| Migration | [`gld_migration`](./gld_migration/SKILL.md) | Supports construction of `migrated_*` variables. |
+| Industry | [`gld_isic_industry`](./gld_isic_industry/SKILL.md) | Supports ISIC version and `industrycat_isic` decisions. |
+| Occupation | [`gld_isco_occupation`](./gld_isco_occupation/SKILL.md) | Supports ISCO version and `occup_isco` decisions. |
+| Education | [`gld-education-levels`](./gld-education-levels/SKILL.md) | Supports education-level harmonization into `educat7`, `educat5`, and `educat4`. |
+| Stata execution | [`stata-app-location`](./stata-app-location/SKILL.md) | Helps run Stata diagnostics or harmonization scripts locally. |
 
-For publishing, use `gld-report-pr-workflow`. The report should be placed under:
+## Evidence Rule
+
+The report is evidence-first.
+
+Every substantive claim should be traceable to one of the following:
+
+- raw data
+- questionnaire
+- official survey report
+- technical or methodology note
+- codebook, data dictionary, or value labels
+- trusted external reference, such as an administrative-division source
+- existing do-file, but only as a comparison or check
+
+The report should not use harmonized output as evidence for raw-variable availability.
+
+## Count Rule
+
+Use unweighted counts for mapping decisions, such as raw category mappings, questionnaire route counts, or code-validity checks.
+
+Use weighted counts for distribution or comparability checks, such as year-to-year comparisons, suspicious employment-status shares, wage coverage, or population representativeness.
+
+## How The Workflow Fits Together
+
+The report is the evidence layer that sits before harmonization coding. It documents what the raw data, questionnaire, official report, and technical materials support, so later coding decisions are traceable and reviewable.
+
+The intended workflow is:
+
+1. Read the raw data and documents.
+2. Write the report using [`gld-full-survey-report`](./gld-full-survey-report/SKILL.md).
+3. Use the report as the approved evidence base.
+4. Convert the report into do-file logic with [`gld-report-to-do-file`](./gld-report-to-do-file/SKILL.md).
+5. Run quality checks.
+6. Route unresolved issues back to the report, issue log, or reviewer.
+
+## Report To Code
+
+Use [`gld-report-to-do-file`](./gld-report-to-do-file/SKILL.md) after a report has been approved.
+
+This skill creates a report-to-code plan and then guides do-file updates only for blocks where the report evidence is sufficient. It is designed to prevent coding from weak assumptions or variable names alone.
+
+## Publication
+
+Use [`gld-report-pr-workflow`](./gld-report-pr-workflow/SKILL.md) when publishing a completed report to the `gld-ai` repository.
+
+The report belongs under the harmonized survey `Work` folder:
 
 ```text
 {ISO3}/{ISO3}_{YEAR}_{SURVEY}/{ISO3}_{YEAR}_{SURVEY}_V##_M_V##_A_GLD/Work/{ISO3}_{YEAR}_report.md
@@ -43,3 +121,17 @@ Example:
 ```text
 GEO/GEO_2023_LFS/GEO_2023_LFS_V01_M_V03_A_GLD/Work/GEO_2023_report.md
 ```
+
+## Final Review
+
+Before considering a report complete, check that:
+
+- all required sections are present
+- sections appear in the required order
+- each table uses the expected columns
+- each statistic comes from raw data, official documents, or documented diagnostics
+- missing evidence is stated clearly
+- no raw-variable meaning is inferred from names alone
+- no representativeness claim is made only from raw geography
+- no ISIC, ISCO, or ISCED version is inferred from a few examples
+- no wage construction is proposed without currency, scale, frequency, and universe checks

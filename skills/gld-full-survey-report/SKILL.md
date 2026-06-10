@@ -35,8 +35,10 @@ Use these section skills in sequence:
 - `gld-variable-availability-checklist`
 - `gld-subnational-representativeness-report`
 - `gld-weights-observations-report`
+- `gld-migration-report`
 - `gld-labor-status-report`
 - `gld-employment-status-sector-report`
+- `gld-wage-report`
 - `gld-classification-code-report`
 - `gld-education-report`
 
@@ -48,6 +50,8 @@ Use supporting harmonization skills when needed:
 - `gld-education-levels`
 - `gld_isic_industry`
 - `gld_isco_occupation`
+- `gld_wage_no_compen`
+- `gld_migration`
 - `stata-app-location`
 
 Use publication support when the user asks to commit the report, create a branch, or open a pull request:
@@ -63,8 +67,10 @@ Generate the report in this order:
 # Variable availability status
 # Subnational ID
 # Weights and observations
+# Migration
 # Labor status
 # Employment status and sector
+# Wages
 # Industry and occupation classifications
 # Education
 ```
@@ -81,8 +87,10 @@ Before writing or refreshing the report, build a mental or temporary evidence le
 | Variable availability | raw data metadata and variable/value labels only | mark unavailable or uncertain; do not use harmonized variables as raw evidence |
 | Subnational ID | official report geography, raw geography variables, external admin reference such as Statoids | do not claim representativeness beyond evidence |
 | Weights and observations | raw observations, raw weight variable, raw age/sex/urban/geography variables, WDI benchmark where available | flag benchmark or coverage gaps plainly |
+| Migration | questionnaire migration wording, raw migration variables, migration reference period, origin geography, reason labels, do-file only as a check | do not infer migration from variable names alone |
 | Labor status | questionnaire skip flow, raw labor variables, raw counts, do-file only as a check | do not infer from GLD code alone |
 | Employment status and sector | questionnaire wording, raw status/sector variables, raw labels, do-file only as a check | flag suspect raw value labels |
+| Wages | questionnaire income wording, wage universe, exact and bracket variables, currency, raw monetary scale, frequency, business/self-employment and in-kind income sources, do-file only as a check | do not code wages from availability alone |
 | Industry and occupation | raw code shape, data labels, questionnaire/codebook/technical docs, `gld_isic_check`/`gld_isco_check` | say version is inferred if not documented |
 | Education | questionnaire education universe, raw education variables, raw labels, raw age checks, do-file only as a check | do not ignore separate attendee/non-attendee variables |
 
@@ -122,7 +130,9 @@ Run temporary diagnostics when needed, especially for:
 - raw variable availability
 - raw value labels
 - weighted/unweighted coverage
+- migration status, origin, and reason checks
 - labor-status building blocks
+- wage exact-value, bracket, currency, scale, and universe checks
 - ISIC/ISCO helper checks
 - education mapping tables
 
