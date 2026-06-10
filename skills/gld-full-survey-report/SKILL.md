@@ -79,7 +79,11 @@ Do not reorder sections unless the user explicitly asks.
 
 ## Evidence Ledger
 
-Before writing or refreshing the report, build a mental or temporary evidence ledger. The final report does not need to include the ledger unless the user asks, but every substantive claim must be traceable to it.
+The evidence ledger is embedded directly in the report. Do not create a separate evidence-ledger file by default.
+
+Each report section should show its evidence through the required prose, tables, source references, raw variable names, counts, and validation notes from the specialist skill. If evidence is missing or uncertain, state that directly in the relevant section.
+
+Only create a separate evidence-ledger file if the user explicitly asks for one.
 
 | Section | Required evidence | If missing |
 |---|---|---|
