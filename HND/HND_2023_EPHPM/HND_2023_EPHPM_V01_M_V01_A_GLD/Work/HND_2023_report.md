@@ -204,32 +204,27 @@ The reason variable is `CD05`, asked for movers with previous residence informat
 
 ## Minimum labor age
 
-The main labor questionnaire is for household members age 5 and above. This is consistent with the raw data: `CA501` is nonmissing for 18,641 records, the same as the number of persons age 5 and above except for one age-eligible record with missing `CA501`. One below-age record has a nonmissing `CA501`; this should be checked and then set to missing by the `minlaborage=5` restriction.
+The labor screening questions begin for household members age 5 and above. This is consistent with the raw data: `CA501` is nonmissing for 18,641 records, the same as the number of persons age 5 and above except for one age-eligible record with missing `CA501`. One below-age record has a nonmissing `CA501`; this should be checked and then excluded by the age rule.
+
+The retained raw activity-status variable `CONDACT` is observed only for persons age 15 and above. It is missing for all 5,847 persons age 0-14 and nonmissing for all 14,461 persons age 15 and above. For GLD `lstatus`, use age 15 as the activity-status universe for this report. The age 5-14 labor-screening responses should remain documented as questionnaire evidence but should not be used to assign GLD labor force status unless a reviewer explicitly decides to code child labor measures outside the standard `lstatus` universe.
 
 ## Employment
 
-The safest code-ready labor-status source is the retained raw derived variable `CONDACT`, cross-checked against the questionnaire route. `CONDACT=1 Ocupados` identifies 7,500 employed persons, `CONDACT=2 Desocupados` identifies 540 unemployed persons, and `CONDACT=3 Inactivos` identifies 6,421 inactive persons. The questionnaire route into employment starts with `CA501` on work or economic activity during at least one hour last week, asks payment in `CA502`, screens additional paid or gainful activities in `CA503`, checks temporary absence in `CA504`-`CA507`, and checks unpaid family work and market orientation in `CA508`-`CA509`. Because the retained questionnaire branches do not produce a clean additive reconstruction without the survey's internal routing decisions, the code-ready employment block is the retained raw status, with questionnaire leads used as validation checks.
+The questionnaire route into employment starts with `CA501` on work or economic activity during at least one hour last week, asks payment in `CA502`, screens additional one-hour economic activities in `CA503`, checks temporary absence in `CA504`-`CA507`, and checks unpaid family work and market orientation in `CA508`-`CA509`. Because the retained derived activity-status variable `CONDACT` does not exactly match the reconstructed questionnaire buckets, the code-ready employment rule should use the reconstructed buckets and keep `CONDACT` as a comparison variable.
 
 | Employment block | Questionnaire logic | Cases |
 |---|---|---:|
-| Retained raw employed status | Code employed when `CONDACT=1 Ocupados`. This is the raw survey condition-of-activity result from the labor questionnaire and is mutually exclusive from `CONDACT=2` and `CONDACT=3`. | 7,500 |
-| Total employed from employment blocks | Same as retained raw employed status. | 7,500 |
+| Worked or performed economic activity | Age 15+ and `CA501=1`. | 7,341 |
+| Additional one-hour economic activity after initial no-work response | Age 15+, not already employed above, and `CA503` in `1`-`9`. Code `CA503=98` as no additional activity. | 138 |
+| Temporary absence from paid job or own business | Age 15+, not already employed above, and `CA504=1`. | 153 |
+| Market-oriented unpaid family work | Age 15+, not already employed above, and `CA508=1` with `CA508A=1`. | 96 |
+| Total employed from employment blocks | Sum of mutually exclusive employment blocks above. | 7,728 |
 
 Additional own-consumption check:
 
 | Own-use production check | Cases |
 |---|---:|
-| Family activity mainly for own consumption in `CA508A=2`, not counted as employment by default | 153 |
-
-Additional employment-route validation checks:
-
-| Employment-route validation check | Cases |
-|---|---:|
-| Work or economic activity screen, `CA501=1` | 7,497 |
-| Temporary absence lead, `CA504=1` | 174 |
-| Market-oriented unpaid family work lead, `CA508=1` and `CA508A=1` | 241 |
-
-The GLD `lstatus` rule should be: set `lstatus=1` when `CONDACT=1`, `lstatus=2` when `CONDACT=2`, `lstatus=3` when `CONDACT=3`, and set `lstatus` missing when `age<5`. If a coder reconstructs the full decision tree instead of using `CONDACT`, the reconstructed distribution should match `CONDACT` or all differences should be listed.
+| Family activity mainly for own consumption in `CA508A=2`, not counted as employment by default among persons age 15+ | 115 |
 
 ## Unemployment
 
@@ -237,14 +232,32 @@ The questionnaire unemployment route is conceptually consistent with the ILO rul
 
 | Unemployment component | Cases |
 |---|---:|
-| Looking for work / tried to start business in last four weeks, `CA512=1` | 589 |
+| Looking for work / tried to start business in last four weeks, `CA512=1` | 582 |
 | Future starters, `CA513=1` or `CA513=2` | 5 |
-| Looking for work or future starter | 594 |
-| Available to work within the survey availability period, `CA511=1` or `CA511=2` | 1,310 |
-| Looking for work or future starter and available to work, after excluding employed persons | 524 |
+| Looking for work or future starter | 587 |
+| Available to work within the survey availability period, `CA511=1` or `CA511=2` | 1,255 |
+| Looking for work or future starter and available to work, after excluding reconstructed employed persons | 496 |
 | Retained raw unemployed status, `CONDACT=2` | 540 |
 
-The strict reconstruction gives 524 cases, while retained `CONDACT=2` gives 540 cases. The report-to-code rule should use `CONDACT=2` for `lstatus=2`, then run a validation table against the strict search or future-starter plus availability rule. The difference is small but should remain visible because the retained raw status may include survey-specific routing not fully captured by the simple reconstruction.
+Summary labor-status comparison:
+
+| Summary labor status | Constructed employed | Constructed unemployed | Constructed residual/not LF | Constructed missing/outside age | Total |
+|---|---:|---:|---:|---:|---:|
+| `CONDACT=1 Ocupados` | 7,498 | 0 | 2 | 0 | 7,500 |
+| `CONDACT=2 Desocupados` | 36 | 496 | 8 | 0 | 540 |
+| `CONDACT=3 Inactivos` | 194 | 0 | 6,227 | 0 | 6,421 |
+| `CONDACT` missing | 0 | 0 | 0 | 5,847 | 5,847 |
+
+Mismatch review:
+
+| Mismatch group | Raw questionnaire pattern | Cases | Interpretation | Coding implication |
+|---|---|---:|---|---|
+| Summary employed, reconstructed residual/not LF | One case has `CA503=98`, `CA504=2`, `CA508=2`, `CA511=4`, `CA512=2`, `CA513=10`; one case has missing labor-route variables and zero-coded search/availability fields. | 2 | The retained summary status has two employed cases that are not supported by the retained route variables. | Use reconstructed buckets and leave these cases outside employment unless a source document explains the summary status. |
+| Summary unemployed, reconstructed employed | Mainly `CA501=1`, `CA512=1`, and `CA511=1`, plus temporary-absence and own-use-pattern cases. | 36 | These records meet retained employment-route conditions before unemployment is evaluated. | Code employed because employment is assigned before unemployment. |
+| Summary unemployed, reconstructed residual/not LF | Mostly no employment route, no search, and future-starter or other nonsearch reasons that do not satisfy the search/future-starter plus availability rule. | 8 | The retained route variables do not support unemployment for these cases. | Code residual/not in labor force unless a source document explains the summary status. |
+| Summary inactive, reconstructed employed | Mostly `CA501=1` or `CA504=1`, plus market-oriented unpaid family work cases. | 194 | These records meet retained employment-route conditions even though `CONDACT` marks them inactive. | Code employed because retained route variables support employment. |
+
+The final code-ready GLD `lstatus` rule should be: set `lstatus=1` for age 15+ if any reconstructed employment block is true; set `lstatus=2` for age 15+ if not employed, `CA512=1` or `CA513` in `1`-`2`, and `CA511` in `1`-`2`; set `lstatus=3` for age 15+ if neither employed nor unemployed; and set `lstatus` missing for age below 15 or when the retained route variables needed for the rule are missing. Keep `CONDACT` as a comparison variable only because it does not exactly match the reconstructed buckets.
 
 # Employment status and sector
 
