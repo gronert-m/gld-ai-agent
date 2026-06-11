@@ -100,7 +100,7 @@ For `subnatid_prev`, no administrative change close to the 2023 survey year was 
 
 # Weights and observations
 
-There are 20,308 observations in the HND 2023 raw data. The weighted population is 9,744,744. This is negligibly different from the WDI total population estimate of 10,644,851 for 2023. The difference is 8.5 percent below WDI. The survey methodology says the expansion factor is adjusted to Honduras population projections as of July 1, 2023, which explains why the raw weighted total should be read as the survey-weighted population rather than as the WDI benchmark.
+There are 20,308 observations in the HND 2023 raw data. The weighted population is 9,744,744. This is negligibly different from the WDI total population estimate of 10,644,851 for 2023 under the GLD report threshold because the absolute gap is below 10 percent. The difference is 8.5 percent below WDI. The raw weight variable is `FACTOR`; it is nonmissing for all 20,308 raw records and sums to 9,744,744. The survey methodology says the expansion factor is adjusted to Honduras population projections as of July 1, 2023, so the weighted total should be read as the raw survey-weighted population and not as a harmonized or rescaled GLD weight.
 
 | Benchmark | Value |
 |---|---:|
@@ -126,7 +126,19 @@ There are 20,308 observations in the HND 2023 raw data. The weighted population 
 | Geography: Ciudades Pequeñas | 3,060 | 2,163,767 | 22.2% | 🟢 | Survey domain, not admin1. |
 | Geography: Rural | 10,255 | 4,327,009 | 44.4% | 🟢 | Survey domain and rural area. |
 
-No raw variable directly identifying survey completion status was identified in the raw data.
+Record-level missingness was also checked across raw survey variables after excluding core identifiers and administrative fields. High missingness above 50 percent is expected in this person file because many variables are valid skip-pattern variables from labor, education, migration, remittances, housing, and income modules. The diagnostic does not show records with more than 90 percent missing variables, and no records have missing raw weights.
+
+| Group | Observations | >50% missing | >75% missing | >90% missing | Missing weights |
+|---|---:|---:|---:|---:|---:|
+| Total raw sample | 20,308 | 100.0% | 15.4% | 0.0% | 0.0% |
+| Age 0-14 | 5,847 | 100.0% | 36.5% | 0.0% | 0.0% |
+| Age 15+ | 14,461 | 99.9% | 6.8% | 0.0% | 0.0% |
+| Male | 9,670 | 99.9% | 13.3% | 0.0% | 0.0% |
+| Female | 10,638 | 100.0% | 17.3% | 0.0% | 0.0% |
+| Urban | 10,053 | 100.0% | 12.1% | 0.0% | 0.0% |
+| Rural | 10,255 | 99.9% | 18.6% | 0.0% | 0.0% |
+
+No raw variable directly identifying survey completion status was identified in the raw data. A search for completion or interview-result terms produced no valid completion-status variable; `OC610` and `OC6101` are income-tax payer variables and are not survey completion indicators.
 
 # Migration
 
