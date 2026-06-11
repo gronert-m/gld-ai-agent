@@ -198,6 +198,14 @@ Each section of the report is owned by a specialist skill.
 |---|---|---|
 | Report PR review | Is the report code-ready, skill-compliant, and free of unsupported claims before do-file generation? | [`gld-report-review`](./gld-report-review/SKILL.md) |
 
+## Adjacent-Year Reuse Skill
+
+Use this when adapting a completed reference-year harmonization to a neighboring target year without rerunning a full survey report.
+
+| Workflow | Main question answered | Skill |
+|---|---|---|
+| Adjacent-year reuse report | Which reference-year code blocks can be reused, adapted, or must be rebuilt for the target raw year? | [`gld-adjacent-year-reuse-report`](./gld-adjacent-year-reuse-report/SKILL.md) |
+
 ## Language And CSD Skills
 
 Use these when drafting user-facing GLD documentation, CSD text, or coding comparison notes.

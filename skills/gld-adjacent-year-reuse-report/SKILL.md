@@ -1,0 +1,191 @@
+---
+name: gld-adjacent-year-reuse-report
+description: Use when creating an abridged GLD adjacent-year reuse report that compares a target raw survey year with a completed reference year to decide which harmonization code blocks can be reused, adapted, or must be rebuilt. Use before adapting a reference-year GLD do-file to a neighboring survey year.
+---
+
+# GLD Adjacent-Year Reuse Report
+
+## Goal
+
+Create an abridged report that answers one question:
+
+Can the reference-year harmonization logic be reused for the target raw survey year?
+
+This is not a full GLD survey report. It is a reuse report for adapting one year to another.
+
+## Required companion skill
+
+Open `gld-language-style` before writing the report. The report must be plain, evidence-bound, and useful to a reviewer or do-file agent. State the finding first, then the evidence and practical consequence.
+
+## Hard rules
+
+- Use raw data as the evidence for variable availability.
+- Do not use harmonized outputs as evidence for raw-variable availability.
+- Do not inspect the target-year harmonization do-file unless the user explicitly asks for comparison or review.
+- The reference-year report or reference-year do-file may be used to identify required raw variables and coding blocks.
+- If evidence is missing, name the missing variable, document, or diagnostic. Do not infer.
+- Use unweighted counts for mapping decisions, route checks, and raw cross-tabs.
+- Use weighted counts only for distribution, coverage, or comparability checks.
+
+## Required inputs
+
+Identify or ask for:
+
+- ISO3
+- survey acronym
+- reference year
+- target year
+- reference raw data path
+- target raw data path
+- reference report or reference do-file
+- target harmonized `Work` folder
+
+## Required artifacts
+
+Create all artifacts in the target-year `Work` folder:
+
+```text
+{ISO3}_{TARGET_YEAR}_adjacent_year_reuse_report.md
+{ISO3}_{TARGET_YEAR}_compare_raw_to_{REFERENCE_YEAR}.do
+{ISO3}_{TARGET_YEAR}_compare_raw_to_{REFERENCE_YEAR}.log
+{ISO3}_{TARGET_YEAR}_vs_{REFERENCE_YEAR}_raw_variable_metadata.csv
+{ISO3}_{TARGET_YEAR}_vs_{REFERENCE_YEAR}_key_variable_reuse_check.csv
+```
+
+## Diagnostic contract
+
+Before writing the report, create and run a diagnostic do-file or equivalent script that does all of the following:
+
+1. Opens the reference raw data and target raw data.
+2. Counts observations and variables in each file.
+3. Extracts variable name, storage type, value label, variable label, and nonmissing count.
+4. Merges reference and target metadata by variable name.
+5. Exports the full metadata comparison.
+6. Builds a key-variable list from the reference-year report or reference-year do-file.
+7. Checks whether each key variable exists in the target raw data.
+8. Exports the key-variable reuse checklist.
+9. Tests whether the reference-year person ID construction works in the target raw data when possible.
+10. If the reference ID is absent, tests plausible target ID candidates and records each failed or successful candidate.
+11. Checks whether reference-year weight variables exist in the target raw data and have comparable names and types.
+12. Runs sensitive checks for variables or blocks where reuse is risky.
+
+## Sensitive checks
+
+Always run a labor-status check if the reference year constructs `lstatus` from questionnaire routes.
+
+The labor-status check must:
+
+- Apply the reference-year route logic to target raw data where variables are available.
+- Skip only routes whose raw variables are absent.
+- State which routes could not be tested.
+- Tabulate the resulting target-year route status.
+- Cross-tab the route status against a target-year summary labor/activity variable if one exists, such as `CONDACT`.
+
+Run additional sensitive checks only when the reference logic depends on variables that are missing, renamed, type-changed, or label-changed in the target year.
+
+## Required report structure
+
+The report must use exactly this section order and these table columns:
+
+```markdown
+# {ISO3} {TARGET_YEAR} Adjacent-Year Reuse Report
+
+Reference year: {REFERENCE_YEAR}<br>
+Target year: {TARGET_YEAR}<br>
+Date: {DATE}
+
+## 1. Inputs Checked
+
+Briefly state the raw files, reference do-file or report, and documents checked.
+
+Also state what was not inspected:
+
+The existing {TARGET_YEAR} harmonization do-file was not inspected. This report compares the {TARGET_YEAR} raw data with the {REFERENCE_YEAR} raw data and the variables required by the {REFERENCE_YEAR} harmonization logic.
+
+## 2. Overall Reuse Finding
+
+Write one short paragraph with the conclusion.
+
+Example:
+
+The {REFERENCE_YEAR} code is partly reusable for {TARGET_YEAR}. The demographic, education, labor, main-job status, classification, and main-job wage variables mostly match. The main exceptions are {specific variables or blocks}. These blocks require target-year-specific coding before the do-file can be reused safely.
+
+## 3. Raw Data Structure Comparison
+
+| Item | Reference year | Target year |
+|---|---:|---:|
+| Observations |  |  |
+| Variables |  |  |
+| Common variable names |  |  |
+| Variables only in reference year |  |  |
+| Variables only in target year |  |  |
+| Common variables with type differences |  |  |
+| Common variables with label differences |  |  |
+
+After the table, write one paragraph explaining whether the raw data structure is close enough for reuse.
+
+## 4. Key Variable Availability
+
+This is the main reuse table. Focus on variables that affect harmonization decisions. Do not list every difference unless it matters for coding.
+
+| Block | Reference-year variables absent from target year | Reuse consequence |
+|---|---|---|
+| IDs and weights |  |  |
+| Geography |  |  |
+| Migration |  |  |
+| Labor status |  |  |
+| Employment status and sector |  |  |
+| Wages |  |  |
+| Industry and occupation |  |  |
+| Education |  |  |
+
+## 5. Identifier and Weight Checks
+
+Briefly state:
+
+- whether the reference-year person ID exists in the target year
+- whether a target-year substitute is unique
+- whether weights exist and have comparable names and types
+- whether there is any duplicate ID issue
+
+This section should be concrete. If an ID candidate fails, state the tested candidate and the duplicate count.
+
+## 6. Sensitive Variable Checks
+
+Include only variables or blocks where reuse is risky.
+
+For HND 2022 from HND 2023, this was `lstatus`.
+
+### Labor Status
+
+The reference-year route-based labor-status rule was applied to the target raw data where variables were available. The target year lacks `{missing_variable}`, so that route could not be tested.
+
+| Status from reference-year rule | Count |
+|---|---:|
+| Employed |  |
+| Unemployed |  |
+| Outside labor force |  |
+| Missing |  |
+
+Comparison against target-year summary activity variable:
+
+| Summary activity category | Employed route | Unemployed route | Non-LF route | Missing route | Total |
+|---|---:|---:|---:|---:|---:|
+|  |  |  |  |  |  |
+
+After each sensitive check, write one short paragraph explaining the practical consequence for reuse.
+```
+
+## Final validation
+
+Before finalizing, check that:
+
+- all required artifacts exist
+- the diagnostic completed
+- the report has all six required sections in order
+- Section 4 uses the required block rows
+- every reuse claim is backed by target raw-variable availability or marked as an evidence gap
+- every missing key variable that affects coding appears in Section 4 or Section 6
+- no target-year harmonization code was inspected unless explicitly allowed
+- no unsupported questionnaire or documentation claim was added
+- the prose follows `gld-language-style`

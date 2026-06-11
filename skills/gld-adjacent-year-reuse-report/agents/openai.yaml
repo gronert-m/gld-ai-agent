@@ -1,0 +1,4 @@
+interface:
+  display_name: "GLD Adjacent-Year Reuse Report"
+  short_description: "Compare adjacent GLD survey years"
+  default_prompt: "Create a GLD adjacent-year reuse report comparing a target raw survey year with a completed reference year. Use raw data for variable availability, do not inspect the target-year harmonization do-file unless explicitly asked, run the required diagnostics, and write the six-section abridged report."
