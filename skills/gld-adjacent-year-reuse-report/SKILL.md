@@ -58,7 +58,7 @@ Create all artifacts in the target-year harmonized `Work` folder:
 {ISO3}_{TARGET_YEAR}_vs_{REFERENCE_YEAR}_gld_variable_reuse_matrix.csv
 ```
 
-These are the intended GitHub artifacts for the adjacent-year reuse pull request unless the user explicitly narrows the scope.
+These are the required local artifacts. For GitHub publication, publish the report and CSV files by default. Publish logs only if the user asks for them and after removing local absolute paths or other machine-specific details.
 
 ## Diagnostic contract
 
@@ -81,7 +81,19 @@ Before writing the report, create and run a diagnostic do-file or equivalent scr
 
 ## GLD variable reuse matrix
 
-The report must include a variable-level table for all GLD variables harmonized in the reference year. Use the reference-year report, reference-year do-file, or reference harmonized schema only to identify the GLD variable inventory and reference construction. Use target-year raw data and documentation to decide whether the construction applies in the target year.
+The report must include a variable-level table for all GLD variables harmonized in the reference year. Use this source priority:
+
+1. Reference report first.
+2. Reference do-file second.
+3. Reference harmonized schema only to identify the GLD variable inventory if the first two sources are incomplete.
+
+Do not use the reference harmonized schema to prove raw-variable construction. Construction must come from the reference report or reference do-file. Use target-year raw data and documentation to decide whether the construction applies in the target year.
+
+The exported GLD-variable reuse matrix CSV must use exactly these columns:
+
+```text
+gld_variable,reference_raw_sources,target_raw_sources,reuse_status,target_year_implication,evidence_note
+```
 
 Use exactly these status labels:
 
@@ -111,7 +123,7 @@ If any variables required for the reference-year labor-status route are missing,
 - reconstruct target-year employment blocks from the target questionnaire route and retained raw variables
 - reconstruct target-year unemployment from the target non-employed route
 - cross-tab constructed target labor status against any retained target summary labor/activity variable
-- document which reference-year labor routes are reusable, which require target-year-specific coding, and which remain `hold`
+- document which reference-year labor routes are reusable, which require target-year-specific coding, and which are not testable from current evidence
 
 Do not treat missing labor-route variables as a simple reuse note. Missing labor-status inputs require a target-year labor-status reconstruction before a do-file agent can adapt `lstatus`, `nlfreason`, `potential_lf`, or unemployment-duration logic.
 
@@ -241,7 +253,7 @@ After the local report and diagnostics are complete, publish the adjacent-year r
 
 Use the same safeguards as `gld-report-pr-workflow`:
 
-- preserve the GLD folder structure in the `gld-ai` repository
+- preserve the GLD folder structure in the GLD report repository identified by `gld-report-pr-workflow` or explicitly provided by the user
 - place the reuse report and diagnostic artifacts in the target-year harmonized `Work` folder
 - create or switch to a country-year branch from the remote default branch
 - stage only the intended adjacent-year reuse artifacts
