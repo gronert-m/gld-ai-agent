@@ -26,6 +26,7 @@ Open `gld-language-style` before writing the report. The report must be plain, e
 - If evidence is missing, name the missing variable, document, or diagnostic. Do not infer.
 - Use unweighted counts for mapping decisions, route checks, and raw cross-tabs.
 - Use weighted counts only for distribution, coverage, or comparability checks.
+- Store the reuse report in the target-year harmonized `Work` folder. Do not save the report in the repository root, raw-data folder, or a scratch directory.
 
 ## Required inputs
 
@@ -42,7 +43,7 @@ Identify or ask for:
 
 ## Required artifacts
 
-Create all artifacts in the target-year `Work` folder:
+Create all artifacts in the target-year harmonized `Work` folder:
 
 ```text
 {ISO3}_{TARGET_YEAR}_adjacent_year_reuse_report.md

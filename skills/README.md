@@ -200,7 +200,7 @@ Each section of the report is owned by a specialist skill.
 
 ## Adjacent-Year Reuse Skill
 
-Use this when adapting a completed reference-year harmonization to a neighboring target year without rerunning a full survey report.
+Use this when adapting a completed reference-year harmonization to a neighboring target year without rerunning a full survey report. Store the adjacent-year reuse report in the target-year harmonized `Work` folder.
 
 | Workflow | Main question answered | Skill |
 |---|---|---|
