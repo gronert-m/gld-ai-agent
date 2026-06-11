@@ -200,11 +200,11 @@ Each section of the report is owned by a specialist skill.
 
 ## Adjacent-Year Reuse Skill
 
-Use this when adapting a completed reference-year harmonization to a neighboring target year without rerunning a full survey report. If target-year labor-route variables are missing or not testable, rebuild the labor-status section using the labor report skills. Store the adjacent-year reuse report in the target-year harmonized `Work` folder, then publish the intended reuse artifacts through a draft GitHub pull request when requested.
+Use this when adapting a completed reference-year harmonization to a neighboring target year without rerunning a full survey report. Include a GLD-variable reuse matrix for every GLD variable harmonized in the reference year, with statuses `green`, `light green`, `yellow`, or `red`. If target-year labor-route variables are missing or not testable, rebuild the labor-status section using the labor report skills. Store the adjacent-year reuse report in the target-year harmonized `Work` folder, then publish the intended reuse artifacts through a draft GitHub pull request when requested.
 
 | Workflow | Main question answered | Skill |
 |---|---|---|
-| Adjacent-year reuse report | Which reference-year code blocks can be reused, adapted, or must be rebuilt for the target raw year? | [`gld-adjacent-year-reuse-report`](./gld-adjacent-year-reuse-report/SKILL.md) |
+| Adjacent-year reuse report | Which reference-year GLD variables and code blocks can be reused, adapted, or must be rebuilt for the target raw year? | [`gld-adjacent-year-reuse-report`](./gld-adjacent-year-reuse-report/SKILL.md) |
 
 ## Language And CSD Skills
 

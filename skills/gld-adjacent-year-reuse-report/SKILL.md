@@ -55,6 +55,7 @@ Create all artifacts in the target-year harmonized `Work` folder:
 {ISO3}_{TARGET_YEAR}_compare_raw_to_{REFERENCE_YEAR}.log
 {ISO3}_{TARGET_YEAR}_vs_{REFERENCE_YEAR}_raw_variable_metadata.csv
 {ISO3}_{TARGET_YEAR}_vs_{REFERENCE_YEAR}_key_variable_reuse_check.csv
+{ISO3}_{TARGET_YEAR}_vs_{REFERENCE_YEAR}_gld_variable_reuse_matrix.csv
 ```
 
 These are the intended GitHub artifacts for the adjacent-year reuse pull request unless the user explicitly narrows the scope.
@@ -71,10 +72,25 @@ Before writing the report, create and run a diagnostic do-file or equivalent scr
 6. Builds a key-variable list from the reference-year report or reference-year do-file.
 7. Checks whether each key variable exists in the target raw data.
 8. Exports the key-variable reuse checklist.
-9. Tests whether the reference-year person ID construction works in the target raw data when possible.
-10. If the reference ID is absent, tests plausible target ID candidates and records each failed or successful candidate.
-11. Checks whether reference-year weight variables exist in the target raw data and have comparable names and types.
-12. Runs sensitive checks for variables or blocks where reuse is risky.
+9. Builds a GLD-variable reuse matrix for every GLD variable harmonized in the reference year.
+10. Exports the GLD-variable reuse matrix.
+11. Tests whether the reference-year person ID construction works in the target raw data when possible.
+12. If the reference ID is absent, tests plausible target ID candidates and records each failed or successful candidate.
+13. Checks whether reference-year weight variables exist in the target raw data and have comparable names and types.
+14. Runs sensitive checks for variables or blocks where reuse is risky.
+
+## GLD variable reuse matrix
+
+The report must include a variable-level table for all GLD variables harmonized in the reference year. Use the reference-year report, reference-year do-file, or reference harmonized schema only to identify the GLD variable inventory and reference construction. Use target-year raw data and documentation to decide whether the construction applies in the target year.
+
+Use exactly these status labels:
+
+- `green`: the target year supports the same raw variables and the same harmonization code can be reused.
+- `light green`: the target year supports the same concept and logic, but raw variable names changed.
+- `yellow`: the target year has the information, but harmonization code must change because categories, routing, labels, units, universes, or construction logic changed.
+- `red`: the target year does not have the information needed to construct the variable.
+
+Do not use harmonized target-year output as evidence for the status.
 
 ## Sensitive checks
 
@@ -144,7 +160,13 @@ After the table, write one paragraph explaining whether the raw data structure i
 
 ## 4. Key Variable Availability
 
-This is the main reuse table. Focus on variables that affect harmonization decisions. Do not list every difference unless it matters for coding.
+Start this section with a GLD-variable reuse matrix. Include every GLD variable harmonized in the reference year, not only the variables with problems. This is the main summary table for the adjacent-year reuse decision.
+
+| GLD variable | Reference-year raw source(s) | Target-year raw source(s) | Reuse status | Target-year implication |
+|---|---|---|---|---|
+| `weight` |  |  | green / light green / yellow / red |  |
+
+After the variable-level matrix, add the block-level summary below. Focus on variables that affect harmonization decisions. Do not list every difference unless it matters for coding.
 
 | Block | Reference-year variables absent from target year | Reuse consequence |
 |---|---|---|
@@ -203,6 +225,8 @@ Before finalizing, check that:
 - all required artifacts exist
 - the diagnostic completed
 - the report has all six required sections in order
+- Section 4 includes a GLD-variable reuse matrix covering every GLD variable harmonized in the reference year
+- each variable in the reuse matrix uses only `green`, `light green`, `yellow`, or `red`
 - Section 4 uses the required block rows
 - every reuse claim is backed by target raw-variable availability or marked as an evidence gap
 - every missing key variable that affects coding appears in Section 4 or Section 6
