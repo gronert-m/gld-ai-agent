@@ -44,6 +44,8 @@ Use these section skills in sequence:
 
 The agent must open and follow the relevant specialist skill before drafting each section. Do not draft a section from memory, from a previous report, or from the orchestrator alone. The orchestrator defines the order and evidence standard; the specialist skill defines the section-specific structure, required tables, exact columns, status symbols, and validation checks.
 
+Skill reading is repeated, not one-time. Re-open the relevant specialist skill every time a section is drafted, revised, or audited. If returning to a section after working elsewhere, re-read that specialist skill before editing the section again.
+
 Use supporting harmonization skills when needed:
 
 - `gld_subnational_ids`
@@ -172,6 +174,7 @@ For each report section:
 3. Preserve the specialist skill's required headings, table columns, status vocabulary, and validation checks.
 4. Write only the section requested by that skill.
 5. If evidence is missing, say so in the section.
+6. If revising the section later, re-open the specialist skill before making the revision.
 
 Do not replace required specialist-skill tables with custom table formats unless the user explicitly asks. If additional detail is useful, add it after the required table as a supplemental table or prose note.
 

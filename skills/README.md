@@ -63,7 +63,8 @@ The goal is to do the report first, then create a pull request into GitHub.
 Please:
 1. Locate the raw data, questionnaire, official report, technical/methodology notes, existing do-file, and any prior harmonized materials.
 2. Create the report in the harmonized survey `Work` folder as `{ISO3}_{YEAR}_report.md`.
-3. Build the report in the required order:
+3. Open and follow `gld-full-survey-report`, then re-open the relevant specialist skill every time you draft, revise, or audit a section. Do not rely on the orchestrator alone.
+4. Build the report in the required order:
    - Intake materials
    - Variable availability status
    - Subnational ID
@@ -74,10 +75,10 @@ Please:
    - Wages
    - Industry and occupation classifications
    - Education
-4. Use raw data and documentation as evidence. Do not use harmonized outputs as evidence for raw-variable availability.
-5. Use unweighted counts for mapping decisions and weighted counts for distribution, coverage, or comparability checks.
-6. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
-7. After the report is complete, use `gld-report-pr-workflow` to copy the report into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
+5. Use raw data and documentation as evidence. Do not use harmonized outputs as evidence for raw-variable availability.
+6. Use unweighted counts for mapping decisions and weighted counts for distribution, coverage, or comparability checks.
+7. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
+8. After the report is complete, use `gld-report-pr-workflow` to copy the report into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
 ```
 
 Short version:
@@ -104,7 +105,8 @@ The goal is to start from the prior report, check what changed in the new survey
 Please:
 1. Read the prior report first and treat it as the baseline.
 2. Locate the current raw data, questionnaire, official report, technical/methodology notes, existing do-file, and prior harmonized materials.
-3. Compare the current year against the prior report and identify whether any of the following changed:
+3. Open and follow `gld-full-survey-report`, then re-open the relevant specialist skill every time you draft, revise, or audit a section. Do not rely on the orchestrator alone.
+4. Compare the current year against the prior report and identify whether any of the following changed:
    - raw variable names or labels
    - questionnaire routing
    - labor-status logic
@@ -115,12 +117,12 @@ Please:
    - wage variables, wage universe, units, or brackets
    - industry or occupation coding/classification
    - education variables or education universe
-4. Create the report in the current harmonized survey `Work` folder as `{ISO3}_{YEAR}_report.md`.
-5. Keep the report concise. Do not repeat unchanged baseline material at length. For unchanged sections, say briefly that the prior logic still applies and name the evidence checked.
-6. Use raw data and documentation as evidence. Do not use harmonized outputs as evidence for raw-variable availability.
-7. Use unweighted counts for mapping decisions and weighted counts for distribution, coverage, or comparability checks.
-8. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
-9. After the report update is complete, use `gld-report-pr-workflow` to copy the report into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
+5. Create the report in the current harmonized survey `Work` folder as `{ISO3}_{YEAR}_report.md`.
+6. Keep the report concise. Do not repeat unchanged baseline material at length. For unchanged sections, say briefly that the prior logic still applies and name the evidence checked.
+7. Use raw data and documentation as evidence. Do not use harmonized outputs as evidence for raw-variable availability.
+8. Use unweighted counts for mapping decisions and weighted counts for distribution, coverage, or comparability checks.
+9. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
+10. After the report update is complete, use `gld-report-pr-workflow` to copy the report into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
 ```
 
 Short version:
@@ -220,6 +222,50 @@ The report can later become the evidence base for coding. That separate handoff 
 Use [`gld-report-to-do-file`](./gld-report-to-do-file/SKILL.md) after a report has been approved.
 
 This skill creates a report-to-code plan and then guides do-file updates only for blocks where the report evidence is sufficient. It is designed to prevent coding from weak assumptions or variable names alone.
+
+The report-to-code plan must be variable-level whenever possible. The agent should re-open the relevant report section and specialist skill immediately before coding each touched block, then record the coding action and validation result in the plan.
+
+Recommended prompt:
+
+```markdown
+Please use `gld-report-to-do-file` to convert the approved report into the GLD do-file for:
+
+- Country/year/survey: [ISO3 YEAR SURVEY]
+- Approved report: [path to Work/{ISO3}_{YEAR}_report.md]
+- Raw survey folder: [path to ..._V##_M]
+- Harmonized survey folder: [path to ..._V##_M_V##_A_GLD]
+
+Do not just read the orchestrator once. For every topic or variable block you touch, re-open and follow the relevant specialist skill at the moment you code that block. Read the report section and the specialist skill together before editing.
+
+For each block:
+1. Read the relevant report section.
+2. Re-read the relevant specialist skill.
+3. Inspect the existing do-file block inside its HTML-style tags.
+4. Verify the raw variables cited in the report.
+5. Implement only the coding decisions supported by the report and raw/questionnaire evidence.
+6. Do not add extra assumptions or mappings that are not in the report.
+7. If the report is incomplete or conflicts with the raw data, stop coding that block and record it as `hold`.
+8. After coding, validate that the do-file logic matches the report exactly.
+
+Create or update `Work/{ISO3}_{YEAR}_report_to_code_plan.md` with one row per coded GLD variable or tightly coupled variable set showing:
+- report section
+- exact report decision implemented
+- raw variables used
+- questionnaire/document evidence
+- specialist skill re-read
+- coding action
+- validation result
+- unresolved issues
+
+Apply these guardrails:
+- Do not manually map `educat5`, `educat4`, `industrycat5`, or `industrycat4`; these are downstream givens.
+- Preserve standard GLD variable labels and value labels.
+- Keep all code inside the relevant HTML-style variable blocks unless the template requires otherwise.
+- Use raw data and questionnaire/documentation as evidence; do not use harmonized outputs as raw evidence.
+- If code and report disagree, update the report-to-code plan and ask before choosing a new interpretation.
+
+After implementation, run a final report-code alignment audit before finalizing.
+```
 
 ## Publication
 
