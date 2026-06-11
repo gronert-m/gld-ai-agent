@@ -95,6 +95,8 @@ Use this table:
 | `subnatidsurvey` | [e.g., `subnatid1`, `urban`, `subnatid1 + urban`, blank] | [official-report representativeness evidence] |
 ```
 
+When a recommended `subnatid*` field can be coded with both codes and names, state that the GLD string should use the `zero-padded code - name` format, for example `01 - Atlantida`.
+
 Do not fill `subnatidsurvey` mechanically. It should reflect official-report representativeness, not just the deepest raw geography available.
 
 ## Step 5: Add `subnatid_prev` relevance paragraph

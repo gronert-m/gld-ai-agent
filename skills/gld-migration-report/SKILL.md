@@ -118,7 +118,7 @@ Rules:
 - If origin and current geography are at the same level, compare them to code same/other admin category.
 - If origin is admin1 and current geography is admin1, code `migrated_from_cat = 3` for same admin1 and `4` for other admin1.
 - If origin is foreign and no country variable exists, code `migrated_from_cat = 5` and leave `migrated_from_country` blank.
-- If origin is a specific subnational code, construct `migrated_from_code` using the same `code - name` strings used for the corresponding `subnatid*`.
+- If origin is a specific subnational code, construct `migrated_from_code` using the same `zero-padded code - name` strings used for the corresponding `subnatid*`, for example `01 - Atlantida`.
 - If origin and current geography are not comparable, do not infer same/other admin categories. Document the limitation.
 
 ## Section 4: Migration validation checks

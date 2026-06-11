@@ -107,7 +107,7 @@ If foreign origin is known but country is not available, code `migrated_from_cat
 
 ### `migrated_from_code`
 
-Code the origin area as `code - name` when names are available and the code level matches `migrated_from_cat`.
+Code the origin area as `zero-padded code - name` when names are available and the code level matches `migrated_from_cat`. Use the same string format as the corresponding `subnatid*` variable, for example `01 - Atlantida`.
 
 Do not fabricate origin names. If only codes are available, decide whether code-only is useful. If the code system is unclear or not comparable to current geography, leave the harmonized variable missing and document the raw source for future users.
 
