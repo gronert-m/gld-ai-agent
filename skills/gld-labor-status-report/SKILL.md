@@ -51,12 +51,33 @@ Collect:
 - job-search questions and reference period
 - future-starter questions, if present
 - availability question and timing
-- derived raw labor-status or unemployment variables, if retained
+- derived raw labor-status or unemployment variables, if retained, as comparison variables only unless fallback is justified
 - do-file `lstatus` logic only as a comparison/check
 
 All counts should be unweighted unless the user explicitly asks for weighted counts.
 
 If raw categories, value labels, questionnaire wording, skip-pattern labels, or codebook labels are not in English, preserve the original wording and add a separate English translation in the report. For labor-status tables, add the English translation column immediately after the original questionnaire-logic, raw-meaning, or raw-label column. This is the only permitted extra column when the table format says to use exactly the listed columns.
+
+## Derived Status Guardrail
+
+If the raw data include a summary labor or activity-status variable, such as `CONDACT`, do not use it as the primary labor-status construction. First reconstruct the employed and unemployed buckets from the questionnaire route and retained raw variables.
+
+Use the summary labor variable only as:
+
+- a diagnostic comparison against the reconstructed buckets
+- a fallback when the questionnaire route cannot be reconstructed from retained raw variables
+- a fallback when documented edge cases cannot be reconstructed without the official derived status
+
+If recommending a fallback to the summary labor variable, the report must state:
+
+- which questionnaire-route variables are missing or insufficient
+- the strict reconstructed rule and count
+- the summary-variable rule and count
+- the mismatch count and affected groups
+- why the fallback is necessary
+- the exact code-ready rule and any correction, such as invalid occupation recoding
+
+If questionnaire route variables are retained and the additive blocks reconcile, use the reconstructed buckets. If the route cannot be reconstructed and fallback is not justified, mark the labor-status rule as `hold`.
 
 ## Section 1: Minimum labor age
 
@@ -106,6 +127,8 @@ The employment definition follows the questionnaire route into the [main-job/job
 | [Block name] | [Raw question condition in plain language, with variable names where useful.] | N |
 | Total employed from employment blocks | Sum of mutually exclusive employment blocks above. | N |
 ```
+
+Do not replace this table with a tabulation of a raw summary labor-status variable. If a summary variable is retained, add a short comparison paragraph after the reconstructed table.
 
 If own/family-use production is excluded, add:
 
@@ -177,6 +200,8 @@ Before adding the section, verify:
 - future-starter row is present even if zero
 - availability row uses the correct raw availability variable
 - derived unemployment is used only when the retained raw variables cannot reconstruct the questionnaire route
+- any use of a raw summary labor-status variable is supported by the fallback evidence required above
+- if a summary labor-status variable is available, the reconstructed buckets are compared against it before any fallback is recommended
 - final unemployed count is explained if it differs from a strict search-and-availability reconstruction
 
 ## GEO 2023 pattern

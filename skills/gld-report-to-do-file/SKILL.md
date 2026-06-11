@@ -88,6 +88,7 @@ If quality checks are run, place check do-files/logs under the harmonized `Work`
 - Do not start coding until the report-to-code traceability table exists and links each report decision to the exact do-file variable or HTML-style block to be implemented.
 - Do not code logic that is more specific than the report. If the do-file needs a decision not already supported by the report, mark the block `hold` and update the report or ask for human approval before coding.
 - Do not use harmonized output as raw evidence.
+- Do not implement a summary labor or activity-status variable, such as `CONDACT`, as the primary `lstatus` rule unless the approved report documents reconstructed questionnaire-route buckets, mismatch evidence, and fallback justification.
 - Do not relabel standard GLD variables or value labels.
 - Do not overwrite unrelated user edits in an existing do-file.
 - Do not drop all-missing variables through broad automated cleanup unless this is already part of the approved GLD template and reviewed.
@@ -200,6 +201,7 @@ For each block marked `code`:
    - for ISIC Rev. 4, code `55/56` as commerce and `49/53 58/63` as transport and communications;
    - derive `occup` from `occup_isco` and recode armed-forces ISCO codes beginning with `0` to GLD `occup = 10`;
    - map survey education evidence to `educat7` only; do not manually map or revise `educat5` or `educat4`;
+   - derive labor status from the report-approved questionnaire-route buckets; use a summary labor or activity-status variable only if the report documents why fallback is needed;
    - code secondary-job counterparts such as `empstat_2`, `ocusec_2`, `industrycat10_2`, `occup_2`, `whours_2`, `wage_no_compen_2`, and `unitwage_2` when the report identifies supported secondary-job sources;
    - block wage and migration coding unless the report or specialist note gives enough detail for the exact construction.
 6. Write Stata code using GLD template marker blocks.

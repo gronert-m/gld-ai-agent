@@ -107,21 +107,22 @@ Please:
 10. Use weighted counts for distributions, coverage, or comparability checks.
 11. If evidence is missing, say so clearly. Do not fill gaps with assumptions.
 12. Write each section so another agent could code the corresponding GLD variables from the report alone. A section is not complete if it names a raw variable but does not give the exact coding rule needed to create the GLD variable.
-13. Explicitly identify what secondary-activity information is available, including secondary-job trigger, `empstat_2`, `ocusec_2`, secondary hours, secondary industry, secondary occupation, and secondary earnings/unit variables.
-14. For industry and occupation, document the raw evidence needed for `industry_orig`, `industrycat_isic`, `industrycat10`, `occup_orig`, `occup_isco`, `occup`, and `occup_skill`. Do not manually map `industrycat5` or `industrycat4`; treat them as downstream GLD derivations unless the relevant skill explicitly says otherwise.
-15. For education, document the raw evidence needed for `educat7`. Do not manually map `educat5` or `educat4`; treat them as downstream GLD derivations unless the relevant skill explicitly says otherwise.
-16. Before finalizing, compare the raw variable inventory against the GLD constructability checklist. Add a short subsection for any constructible GLD variable not already covered. Every constructible GLD variable must either have a code-ready rule in the report or a clear evidence-based explanation for why it is not coded.
-17. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
-18. Do not create a do-file and do not publish harmonized outputs.
-19. After the report is complete, use `gld-report-review` in pre-PR local review mode on the completed local report. Fix blocking findings before publishing.
-20. After the pre-PR review passes, use `gld-report-pr-workflow` to copy only `{ISO3}_{YEAR}_report.md` into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
-21. After opening the PR, stop and wait for human or report-review comments. Do not proceed to do-file generation until the report is marked code-ready.
+13. In the labor-status section, reconstruct employed and unemployed buckets from questionnaire-route variables first. If the raw data include a summary labor or activity-status variable, use it only as a diagnostic or justified fallback after showing reconstructed counts, summary-variable counts, mismatch counts, and the reason fallback is needed.
+14. Explicitly identify what secondary-activity information is available, including secondary-job trigger, `empstat_2`, `ocusec_2`, secondary hours, secondary industry, secondary occupation, and secondary earnings/unit variables.
+15. For industry and occupation, document the raw evidence needed for `industry_orig`, `industrycat_isic`, `industrycat10`, `occup_orig`, `occup_isco`, `occup`, and `occup_skill`. Do not manually map `industrycat5` or `industrycat4`; treat them as downstream GLD derivations unless the relevant skill explicitly says otherwise.
+16. For education, document the raw evidence needed for `educat7`. Do not manually map `educat5` or `educat4`; treat them as downstream GLD derivations unless the relevant skill explicitly says otherwise.
+17. Before finalizing, compare the raw variable inventory against the GLD constructability checklist. Add a short subsection for any constructible GLD variable not already covered. Every constructible GLD variable must either have a code-ready rule in the report or a clear evidence-based explanation for why it is not coded.
+18. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
+19. Do not create a do-file and do not publish harmonized outputs.
+20. After the report is complete, use `gld-report-review` in pre-PR local review mode on the completed local report. Fix blocking findings before publishing.
+21. After the pre-PR review passes, use `gld-report-pr-workflow` to copy only `{ISO3}_{YEAR}_report.md` into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
+22. After opening the PR, stop and wait for human or report-review comments. Do not proceed to do-file generation until the report is marked code-ready.
 ```
 
 Short version:
 
 ```markdown
-Use `gld-full-survey-report` to create a complete GLD survey report for [ISO3 YEAR SURVEY]. Locate the raw and harmonized folders automatically, save the report as `{ISO3}_{YEAR}_report.md` in the harmonized `Work` folder, and use raw data plus documentation as evidence. Do not inspect harmonized outputs or current harmonized do-files unless this is explicitly a comparison or review task. Follow each specialist skill section by section, include `# Other constructible GLD variables` after variable availability, protect downstream variables such as `industrycat5`, `industrycat4`, `educat5`, and `educat4`, then use `gld-report-review` in pre-PR local review mode. Fix blocking findings before using `gld-report-pr-workflow` to publish only the report artifact to GitHub and open a draft PR. Stop after opening the PR and wait for human or report-review comments.
+Use `gld-full-survey-report` to create a complete GLD survey report for [ISO3 YEAR SURVEY]. Locate the raw and harmonized folders automatically, save the report as `{ISO3}_{YEAR}_report.md` in the harmonized `Work` folder, and use raw data plus documentation as evidence. Do not inspect harmonized outputs or current harmonized do-files unless this is explicitly a comparison or review task. Follow each specialist skill section by section, include `# Other constructible GLD variables` after variable availability, reconstruct labor-status buckets from questionnaire-route variables before using any summary labor variable, protect downstream variables such as `industrycat5`, `industrycat4`, `educat5`, and `educat4`, then use `gld-report-review` in pre-PR local review mode. Fix blocking findings before using `gld-report-pr-workflow` to publish only the report artifact to GitHub and open a draft PR. Stop after opening the PR and wait for human or report-review comments.
 ```
 
 ## Recommended Prompt: Follow-Up Survey Year
@@ -147,7 +148,7 @@ Please:
 5. Compare the current year against the prior report and identify whether any of the following changed:
    - raw variable names or labels
    - questionnaire routing
-   - labor-status logic
+   - labor-status logic, including whether reconstructed questionnaire-route buckets match any retained summary labor or activity-status variable
    - weights or population coverage
    - subnational geography or representativeness
    - migration variables
@@ -312,6 +313,7 @@ Check that:
 - each section has code-ready mappings
 - raw variables, universes, counts, and missing rules are stated
 - skill-specific rules are followed
+- labor-status construction starts from reconstructed questionnaire-route buckets; any summary labor or activity-status variable is diagnostic or justified fallback only
 - constructible variables are not omitted without explanation
 - the `Other constructible GLD variables` section covers relationship, marital status, disability, firm size, annual hours, metadata, and secondary-job details where visible
 - unsupported claims are flagged
@@ -373,6 +375,7 @@ Apply these guardrails:
 - Preserve standard GLD variable labels and value labels.
 - Keep all code inside the relevant HTML-style variable blocks unless the template requires otherwise.
 - Use raw data and questionnaire/documentation as evidence; do not use harmonized outputs as raw evidence.
+- For labor status, do not implement a summary labor or activity-status variable as the primary rule unless the approved report documents reconstructed buckets, mismatch evidence, and fallback justification.
 - If secondary activity information exists, do not finish until supported secondary counterparts such as `empstat_2`, `ocusec_2`, `industrycat10_2`, `occup_2`, `whours_2`, `wage_no_compen_2`, and `unitwage_2` are either coded or explicitly marked `hold` in the report-to-code plan.
 - If code and report disagree, update the report-to-code plan and ask before choosing a new interpretation.
 
