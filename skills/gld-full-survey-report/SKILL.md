@@ -67,7 +67,7 @@ Use publication support when the user asks to commit the report, create a branch
 
 - `gld-report-pr-workflow`
 
-Use review support after the report PR is open and before any do-file generation:
+Use review support after the report is complete and before publishing the PR:
 
 - `gld-report-review`
 
@@ -238,12 +238,15 @@ Before finishing, review the full report:
 
 If the user asks to publish the report to the `gld-ai` repository:
 
-1. Load `gld-report-pr-workflow`.
-2. Use `{ISO3}_{YEAR}` as the country-year working unit.
-3. Preserve the GLD folder structure in the repository.
-4. Place the report under the harmonized survey `Work` folder.
-5. Commit only the intended report artifact and open a draft pull request.
-6. Use `gld-report-review` to review the PR before any do-file generation.
+1. Load `gld-report-review`.
+2. Run `gld-report-review` in pre-PR local review mode on the completed report.
+3. Fix blocking findings before publication.
+4. Load `gld-report-pr-workflow`.
+5. Use `{ISO3}_{YEAR}` as the country-year working unit.
+6. Preserve the GLD folder structure in the repository.
+7. Place the report under the harmonized survey `Work` folder.
+8. Commit only the intended report artifact and open a draft pull request.
+9. Stop after opening the PR unless the user asks for PR inline review.
 
 ## Completion Standard
 
@@ -254,4 +257,4 @@ The task is complete when:
 - specialist logic was applied for each section
 - final review found no unsupported claims
 - any unresolved evidence gaps are visible to the human reviewer
-- if a PR is opened, the report is ready for separate `gld-report-review` before coding
+- if a PR is opened, the report has passed pre-PR `gld-report-review` or unresolved review risks were explicitly accepted

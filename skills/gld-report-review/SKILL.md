@@ -1,15 +1,18 @@
 ---
 name: gld-report-review
-description: Use when reviewing a GLD survey report pull request before any do-file generation. Separates report authoring from review, checks the report against GLD report and specialist skills, leaves inline GitHub comments on the report artifact, and blocks report-to-code until comments are resolved.
+description: Use when reviewing a GLD survey report before any do-file generation, either as a local pre-PR readiness review or as a GitHub PR review. Checks the report against GLD report and specialist skills, flags missing code-ready evidence, and blocks report-to-code until comments or findings are resolved.
 ---
 
 # GLD Report Review
 
 ## Purpose
 
-Review a GLD survey report PR as a separate quality gate before code generation.
+Review a GLD survey report as a separate quality gate before code generation.
 
-The reviewer does not rewrite the report locally. The reviewer reads the PR report artifact, checks it against the GLD report skills, and leaves actionable GitHub review comments directly on the report lines that need changes.
+This skill has two modes:
+
+- Pre-PR local review: use after the report is drafted and before publishing the report PR. The reviewer reads the local report artifact and returns blocking findings or a passed review decision. The author fixes the report before PR publication.
+- PR review: use after a report PR exists when GitHub inline comments are needed. The reviewer reads the PR report artifact, checks it against the GLD report skills, and leaves actionable GitHub review comments directly on the report lines that need changes.
 
 Only after the reviewer confirms the report is approved should a do-file agent use `gld-report-to-do-file`.
 
@@ -17,8 +20,9 @@ Only after the reviewer confirms the report is approved should a do-file agent u
 
 Before reviewing, identify:
 
-- GitHub PR number or URL
-- report file path in the PR, usually `.../Work/{ISO3}_{YEAR}_report.md`
+- review mode: `pre-PR local review` or `PR review`
+- local report file path, usually `.../Work/{ISO3}_{YEAR}_report.md`, or GitHub PR number or URL
+- report file path in the PR, if reviewing a PR
 - country, year, and survey name
 - raw survey folder, if available locally
 - harmonized survey folder, if available locally
@@ -56,7 +60,7 @@ Language review is part of code-readiness. The report should be plain, evidence-
 
 ### 1. Open The PR And Report Diff
 
-Use GitHub tools or `gh` to inspect the PR.
+If reviewing a PR, use GitHub tools or `gh` to inspect the PR.
 
 Confirm:
 
@@ -74,6 +78,13 @@ gh pr view [PR_NUMBER] --json title,files,headRefOid,reviewDecision
 gh pr diff [PR_NUMBER] --name-only
 gh pr diff [PR_NUMBER] -- [REPORT_PATH]
 ```
+
+If reviewing a local report before PR publication, open the local report file directly and confirm:
+
+- the report path is the expected harmonized survey `Work` path
+- the report is a Markdown file named `{ISO3}_{YEAR}_report.md`
+- the report is the only artifact being prepared for publication
+- the report has not been replaced by notes, logs, or a do-file draft
 
 ### 2. Review Required Sections
 
@@ -170,9 +181,11 @@ Flag claims that are not supported by raw data or documentation, including:
 
 Also flag language that hides missing evidence. For example, replace vague balance language with a direct evidence statement such as `not identified in the available materials`.
 
-### 7. Leave Inline GitHub Comments
+### 7. Leave Review Findings
 
-Prefer inline comments on the report diff. Do not write a separate local review note as the main output.
+For PR review, prefer inline comments on the report diff. Do not write a separate local review note as the main output.
+
+For pre-PR local review, return concise findings in the response or in the working notes requested by the user. Do not open a PR until blocking findings are fixed.
 
 Each comment should be actionable and short:
 
@@ -182,7 +195,7 @@ This section needs the raw secondary-job status variable and universe. If `empst
 
 Comment rules:
 
-- comment on the exact heading, table row, or paragraph that needs revision
+- comment on or cite the exact heading, table row, or paragraph that needs revision
 - one issue per comment
 - say what evidence or mapping is missing
 - say whether the issue blocks report-to-code
@@ -219,11 +232,13 @@ gh pr review [PR_NUMBER] --comment --body '[REPORT_PATH], [HEADING OR LINE]: [AC
 
 Use one of these outcomes:
 
+- `Pre-PR changes required`: blocking evidence, mapping, section, or code-readiness gaps remain in the local report.
+- `Pre-PR passed`: the local report is ready to publish as a report-only PR.
 - `Request changes`: blocking evidence, mapping, section, or code-readiness gaps remain.
 - `Comment`: non-blocking suggestions only.
 - `Approve`: the report is code-ready and can be used by `gld-report-to-do-file`.
 
-Do not approve a report that is missing constructible variables without explanation.
+Do not approve or mark pre-PR passed for a report that is missing constructible variables without explanation.
 
 ## Re-Check Workflow
 
@@ -242,19 +257,20 @@ Approve only when all blocking comments are resolved.
 
 The do-file agent may start only when:
 
-- the report PR has reviewer approval, or
-- the user explicitly accepts unresolved review risks
+- the report has passed `gld-report-review` and the user has approved using it for code generation, or
+- the user explicitly accepts unresolved review risks.
 
 The approved report becomes the source of truth for `gld-report-to-do-file`. If the code agent finds a report gap later, it should return to report review rather than inventing code.
 
 ## Reviewer Prompt
 
 ```markdown
-Please use `gld-report-review` to review this GLD report PR before any do-file generation:
+Please use `gld-report-review` to review this GLD survey report before any do-file generation:
 
-- PR: [PR URL or number]
+- Review mode: [pre-PR local review / PR review]
+- Local report path or PR: [path to Work/{ISO3}_{YEAR}_report.md OR PR URL/number]
 - Country/year/survey: [ISO3 YEAR SURVEY]
-- Report path in PR: [path to Work/{ISO3}_{YEAR}_report.md]
+- Report path in PR, if applicable: [path to Work/{ISO3}_{YEAR}_report.md]
 - Raw survey folder, if available: [path]
 - Harmonized survey folder, if available: [path]
 
@@ -262,7 +278,7 @@ Review only the report artifact unless I explicitly ask otherwise.
 
 Re-open `gld-full-survey-report` and `gld-language-style` first. Then, for each report section, re-open the relevant specialist skill before reviewing that section.
 
-Leave inline GitHub comments on the report lines that need changes. Do not create a separate local review note as the main review output.
+For pre-PR local review, return blocking findings and do not publish the PR until they are fixed. For PR review, leave inline GitHub comments on the report lines that need changes.
 
 Check that:
 - all required GLD sections are present and in order
@@ -275,5 +291,5 @@ Check that:
 - caveats and GLD versus GMD/SARMD comparison notes follow `gld-language-style`
 - secondary activity variables such as `empstat_2`, `ocusec_2`, `industrycat10_2`, `occup_2`, `whours_2`, `wage_no_compen_2`, and `unitwage_2` are either covered or explicitly marked unavailable
 
-Request changes if the report is not ready to be used by `gld-report-to-do-file`.
+Use `Pre-PR changes required` or `Request changes` if the report is not ready to be used by `gld-report-to-do-file`.
 ```

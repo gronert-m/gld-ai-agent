@@ -34,17 +34,17 @@ The report should be built in this order:
 
 ## Review Gate
 
-Use [`gld-report-review`](./gld-report-review/SKILL.md) after the report PR is opened and before any do-file generation.
+Use [`gld-report-review`](./gld-report-review/SKILL.md) after the report is drafted and before the report PR is opened.
 
-The review gate separates authoring from review:
+The review gate separates authoring from code generation. The recommended path now includes a pre-PR local review so avoidable problems are fixed before publication:
 
 1. Report Agent creates the report from raw data and documents.
-2. Report Agent opens a draft PR containing only the report artifact.
-3. Report Reviewer Agent reviews the PR on GitHub against the GLD report skills.
-4. Report Reviewer Agent leaves inline comments directly on the report file.
-5. Report Agent reads the GitHub comments, updates the report, and pushes fixes to the same PR.
-6. Report Reviewer Agent re-checks the PR and approves only when blocking comments are resolved.
-7. Only after approval should a do-file agent use [`gld-report-to-do-file`](./gld-report-to-do-file/SKILL.md).
+2. Report Agent runs `gld-report-review` in pre-PR local review mode.
+3. Report Agent fixes blocking review findings in the local report.
+4. Report Agent opens a draft PR containing only the report artifact.
+5. If GitHub inline comments are needed, Report Reviewer Agent runs `gld-report-review` in PR review mode.
+6. Report Agent reads review comments, updates the report, and pushes fixes to the same PR.
+7. Only after the report is approved should a do-file agent use [`gld-report-to-do-file`](./gld-report-to-do-file/SKILL.md).
 
 Do not skip the review gate unless the user explicitly accepts the risk.
 
@@ -113,14 +113,15 @@ Please:
 16. Before finalizing, compare the raw variable inventory against the GLD constructability checklist. Add a short subsection for any constructible GLD variable not already covered. Every constructible GLD variable must either have a code-ready rule in the report or a clear evidence-based explanation for why it is not coded.
 17. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
 18. Do not create a do-file and do not publish harmonized outputs.
-19. After the report is complete, use `gld-report-pr-workflow` to copy only `{ISO3}_{YEAR}_report.md` into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
-20. After opening the PR, stop and wait for `gld-report-review` comments. Do not proceed to do-file generation until the report reviewer marks the report code-ready.
+19. After the report is complete, use `gld-report-review` in pre-PR local review mode on the completed local report. Fix blocking findings before publishing.
+20. After the pre-PR review passes, use `gld-report-pr-workflow` to copy only `{ISO3}_{YEAR}_report.md` into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
+21. After opening the PR, stop and wait for human or report-review comments. Do not proceed to do-file generation until the report is marked code-ready.
 ```
 
 Short version:
 
 ```markdown
-Use `gld-full-survey-report` to create a complete GLD survey report for [ISO3 YEAR SURVEY]. Locate the raw and harmonized folders automatically, save the report as `{ISO3}_{YEAR}_report.md` in the harmonized `Work` folder, and use raw data plus documentation as evidence. Do not inspect harmonized outputs or current harmonized do-files unless this is explicitly a comparison or review task. Follow each specialist skill section by section, include `# Other constructible GLD variables` after variable availability, protect downstream variables such as `industrycat5`, `industrycat4`, `educat5`, and `educat4`, then use `gld-report-pr-workflow` to publish only the report artifact to GitHub and open a draft PR. Stop after opening the PR and wait for `gld-report-review`.
+Use `gld-full-survey-report` to create a complete GLD survey report for [ISO3 YEAR SURVEY]. Locate the raw and harmonized folders automatically, save the report as `{ISO3}_{YEAR}_report.md` in the harmonized `Work` folder, and use raw data plus documentation as evidence. Do not inspect harmonized outputs or current harmonized do-files unless this is explicitly a comparison or review task. Follow each specialist skill section by section, include `# Other constructible GLD variables` after variable availability, protect downstream variables such as `industrycat5`, `industrycat4`, `educat5`, and `educat4`, then use `gld-report-review` in pre-PR local review mode. Fix blocking findings before using `gld-report-pr-workflow` to publish only the report artifact to GitHub and open a draft PR. Stop after opening the PR and wait for human or report-review comments.
 ```
 
 ## Recommended Prompt: Follow-Up Survey Year
@@ -161,14 +162,15 @@ Please:
 8. Use raw data and documentation as evidence. Do not use harmonized outputs as evidence for raw-variable availability.
 9. Use unweighted counts for mapping decisions and weighted counts for distribution, coverage, or comparability checks.
 10. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
-11. After the report update is complete, use `gld-report-pr-workflow` to copy the report into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
-12. After the draft PR is open, use `gld-report-review` for a separate GitHub review before any do-file generation.
+11. After the report update is complete, use `gld-report-review` in pre-PR local review mode on the completed local report. Fix blocking findings before publishing.
+12. After the pre-PR review passes, use `gld-report-pr-workflow` to copy the report into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
+13. After the draft PR is open, stop and wait for human or report-review comments before any do-file generation.
 ```
 
 Short version:
 
 ```markdown
-Use the prior [ISO3 SURVEY] report as the baseline and create a shortened update report for [ISO3 YEAR SURVEY]. Check whether variable names, questionnaire routing, labor-status logic, weights, geography, other constructible GLD variables, wages, classifications, migration, or education changed. Only expand sections where something changed or evidence is unclear. Save the report as `{ISO3}_{YEAR}_report.md`, then use `gld-report-pr-workflow` to publish only the report artifact to GitHub and open a draft PR. Then use `gld-report-review` to review the PR before any do-file generation.
+Use the prior [ISO3 SURVEY] report as the baseline and create a shortened update report for [ISO3 YEAR SURVEY]. Check whether variable names, questionnaire routing, labor-status logic, weights, geography, other constructible GLD variables, wages, classifications, migration, or education changed. Only expand sections where something changed or evidence is unclear. Save the report as `{ISO3}_{YEAR}_report.md`, then use `gld-report-review` in pre-PR local review mode. Fix blocking findings before using `gld-report-pr-workflow` to publish only the report artifact to GitHub and open a draft PR.
 ```
 
 ## Report Section Skills
@@ -248,7 +250,7 @@ Use weighted counts for distribution or comparability checks, such as year-to-ye
 
 The report is the evidence layer that sits before harmonization coding. It documents what the raw data, questionnaire, official report, and technical materials support, so later coding decisions are traceable and reviewable.
 
-The intended workflow has four phases. The first phase creates the report. The second phase publishes the report PR. The third phase reviews the report PR. The fourth phase uses the approved report for do-file generation.
+The intended workflow has five phases. The first phase creates the report. The second phase reviews the local report before PR publication. The third phase publishes the report PR. The fourth phase handles human or GitHub review comments. The fifth phase uses the approved report for do-file generation.
 
 Report phase for a first survey:
 
@@ -256,6 +258,7 @@ Report phase for a first survey:
 2. Write the report using [`gld-full-survey-report`](./gld-full-survey-report/SKILL.md).
 3. Run the final unsupported-claim review.
 4. Make evidence gaps visible to the reviewer.
+5. Run [`gld-report-review`](./gld-report-review/SKILL.md) in pre-PR local review mode and fix blocking findings.
 
 Report phase for a follow-up survey year:
 
@@ -274,7 +277,7 @@ Publication phase:
 
 Review phase:
 
-1. Use [`gld-report-review`](./gld-report-review/SKILL.md).
+1. Use [`gld-report-review`](./gld-report-review/SKILL.md) in PR review mode if GitHub inline comments are needed.
 2. Review the report PR against the GLD report skills.
 3. Leave inline GitHub comments on the report file.
 4. Have the report author update the same PR.
@@ -284,16 +287,17 @@ Only then can the report become the evidence base for coding. That separate hand
 
 ## Report Review
 
-Use [`gld-report-review`](./gld-report-review/SKILL.md) after a report PR is open and before do-file generation.
+Use [`gld-report-review`](./gld-report-review/SKILL.md) first in pre-PR local review mode after the report is complete and before publishing the PR. Use it again in PR review mode only when GitHub inline comments are needed.
 
 Recommended prompt:
 
 ```markdown
-Please use `gld-report-review` to review this GLD report PR before any do-file generation:
+Please use `gld-report-review` to review this GLD survey report before any do-file generation:
 
-- PR: [PR URL or number]
+- Review mode: [pre-PR local review / PR review]
+- Local report path or PR: [path to Work/{ISO3}_{YEAR}_report.md OR PR URL/number]
 - Country/year/survey: [ISO3 YEAR SURVEY]
-- Report path in PR: [path to Work/{ISO3}_{YEAR}_report.md]
+- Report path in PR, if applicable: [path to Work/{ISO3}_{YEAR}_report.md]
 - Raw survey folder, if available: [path]
 - Harmonized survey folder, if available: [path]
 
@@ -301,7 +305,7 @@ Review only the report artifact unless I explicitly ask otherwise.
 
 Re-open `gld-full-survey-report` and `gld-language-style` first. Then, for each report section, re-open the relevant specialist skill before reviewing that section.
 
-Leave inline GitHub comments on the report lines that need changes. Do not create a separate local review note as the main review output.
+For pre-PR local review, return blocking findings and do not publish the PR until they are fixed. For PR review, leave inline GitHub comments on the report lines that need changes.
 
 Check that:
 - all required GLD sections are present and in order
@@ -314,7 +318,7 @@ Check that:
 - narrative prose follows `gld-language-style`, especially caveats and GLD versus GMD/SARMD comparison notes
 - secondary activity variables such as `empstat_2`, `ocusec_2`, `industrycat10_2`, `occup_2`, `whours_2`, `wage_no_compen_2`, and `unitwage_2` are either covered or explicitly marked unavailable
 
-Request changes if the report is not ready to be used by `gld-report-to-do-file`.
+Use `Pre-PR changes required` or `Request changes` if the report is not ready to be used by `gld-report-to-do-file`.
 ```
 
 ## Report To Code
