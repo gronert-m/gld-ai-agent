@@ -1,17 +1,18 @@
 ---
 name: gld_wage_no_compen
-description: Use when creating, reviewing, or debugging GLD wage_no_compen coding, especially when survey earnings are reported as exact amounts or as intervals. Helps decide how to code point wages, interval wages, and top-coded maximum brackets in a consistent GLD way.
+description: Use when creating, reviewing, or debugging GLD `wage_no_compen`, `unitwage`, `wage_no_compen_2`, and `unitwage_2` coding, especially when survey earnings are reported as exact amounts or as intervals. Helps decide how to code point wages, interval wages, secondary-job earnings, and top-coded maximum brackets in a consistent GLD way.
 ---
 
 # GLD wage_no_compen
 
-Use this skill when the user asks how to code `wage_no_compen`, or when a GLD harmonization do-file contains wage variables reported as exact amounts, intervals, or multiple compensation components.
+Use this skill when the user asks how to code `wage_no_compen`, `unitwage`, `wage_no_compen_2`, or `unitwage_2`, or when a GLD harmonization do-file contains wage variables reported as exact amounts, intervals, or multiple compensation components.
 
 ## Output goal
 
 This skill should produce one of two outcomes:
 
 - a cleared wage construction for `wage_no_compen` and `unitwage`
+- a cleared secondary-job wage construction for `wage_no_compen_2` and `unitwage_2`, when secondary earnings are available
 - a hold decision that leaves wage variables missing until the wage universe, question wording, or imputation rule is approved
 
 Do not treat a variable-availability table as enough evidence to code wages. Wages require a specialist decision because the same raw module may mix employee wages, employer income, self-employment profits, exact values, bracket values, and nonresponse codes.
@@ -22,6 +23,7 @@ Before coding `wage_no_compen`, identify exactly what wage information the surve
 
 Check whether the source contains:
 
+- separate main-job and secondary-job earnings questions
 - income information for employees only
 - income information for employers and the self-employed as well
 - exact numeric wages only
@@ -40,6 +42,8 @@ Also verify whether the questionnaire flow matches the raw data. A survey may as
 
 This identification step comes first. Do not choose a wage methodology until you know whether the source supports exact wages, brackets, or both.
 
+If the survey has a secondary-job module, explicitly decide whether `wage_no_compen_2` and `unitwage_2` can be coded. Do not leave secondary earnings out of the construction merely because the primary wage block is complete.
+
 ## Required wage sign-off table
 
 Before writing code, prepare a short sign-off table. This can be a Markdown table in the report, issue log, or Work note.
@@ -51,6 +55,7 @@ Before writing code, prepare a short sign-off table. This can be a Markdown tabl
 | Currency and raw scale | Currency and whether raw amounts are recorded in units, thousands, cents, or another scale | Apply and document the multiplier/divisor/conversion before coding |
 | Transformations | Multiplication, division, currency conversion, gross-to-net, net-to-gross, or deflation/inflation adjustments | Mirror the approved report rule exactly in the do-file |
 | Reference unit | Daily, weekly, monthly, annual, last payment, usual payment, or mixed | Code `unitwage`; do not change GLD labels |
+| Secondary earnings | Whether secondary-job exact amounts, brackets, and units exist | Code `wage_no_compen_2` and `unitwage_2` when the concept and frequency are clear; otherwise hold or leave missing |
 | Exact values | Raw variable, valid amount range, zero treatment, nonresponse codes | Use exact values directly when valid |
 | Brackets | Raw bracket variable, bracket boundaries, open top code | Impute from exact donors or use midpoint/lower bound |
 | Imputation | Donor pool, donor cells, fallback cells, winsorization, weights | Approve or hold |
@@ -60,7 +65,7 @@ If any row cannot be filled from the questionnaire, raw data, or a human sign-of
 
 ## Core rule
 
-`wage_no_compen` should be a numeric wage amount for the primary job, using the most defensible information available in the source.
+`wage_no_compen` should be a numeric wage amount for the primary job, using the most defensible information available in the source. `wage_no_compen_2` follows the same principle for the secondary job when secondary earnings are observed and the universe is secondary-job holders.
 
 Before assigning any amount, verify the currency and raw scale. If the questionnaire, codebook, variable label, value label, or official report states that amounts are reported in thousands, cents, or another scaled unit, apply the required multiplier or divisor in the `wage_no_compen` block and document it in the note. Do not silently use raw amounts when the scale is unclear or when values are implausibly small for the stated currency.
 
@@ -226,9 +231,9 @@ Use these rules:
 - document any excluded adjacent income source in the wage note so future users know the source exists
 - if employee wage and business income are both included, state clearly that `wage_no_compen` is closer to main-job labor income than employee wages only
 
-## `unitwage` rule
+## `unitwage` and `unitwage_2` rule
 
-Code `unitwage` only for observations with a nonmissing `wage_no_compen`, unless the user explicitly wants a unit for missing wages as an auxiliary source variable. If multiple included components have different frequencies, do not combine them until they are converted to one common unit. A common safe pattern is:
+Code `unitwage` only for observations with a nonmissing `wage_no_compen`, unless the user explicitly wants a unit for missing wages as an auxiliary source variable. Code `unitwage_2` only for observations with a nonmissing `wage_no_compen_2`. If multiple included components have different frequencies, do not combine them until they are converted to one common unit. A common safe pattern is:
 
 ```stata
 *<_unitwage_>
@@ -241,6 +246,8 @@ label values unitwage lblunitwage
 ```
 
 Treat as suspicious if `unitwage` is nonmissing for many people with missing `wage_no_compen`.
+
+Treat as suspicious if `unitwage_2` is nonmissing for many people with missing `wage_no_compen_2`, or if `wage_no_compen_2` is nonmissing when the respondent has no secondary job.
 
 ## Questionnaire vs raw-data fidelity check
 

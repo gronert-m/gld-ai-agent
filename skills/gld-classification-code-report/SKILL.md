@@ -51,6 +51,7 @@ The report must say whether the classification is documented or only inferred fr
 Collect:
 
 - raw industry and occupation variables
+- raw secondary-job industry and occupation variables, if present
 - value labels or category labels
 - questionnaire/codebook/technical-document evidence on the classification system, if available
 - whether the source names ISIC/ISCO directly, a national classification, NACE, or another regional classification
@@ -62,6 +63,8 @@ Collect:
 - match results from `gld_isic_check` or `gld_isco_check`
 - unmatched codes after the best candidate configuration
 - do-file coding only as a comparison/check
+
+If secondary-job industry or occupation variables are present, state whether they use the same source classification and code format as the main-job variables. If they do, the report may say the secondary variables follow the same classification logic. If they differ or are missing, say so explicitly.
 
 All counts should be unweighted unless the user explicitly asks otherwise.
 

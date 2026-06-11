@@ -76,9 +76,10 @@ Please:
    - Industry and occupation classifications
    - Education
 5. Use raw data and documentation as evidence. Do not use harmonized outputs as evidence for raw-variable availability.
-6. Use unweighted counts for mapping decisions and weighted counts for distribution, coverage, or comparability checks.
-7. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
-8. After the report is complete, use `gld-report-pr-workflow` to copy the report into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
+6. Explicitly identify what secondary-activity information is available, including secondary-job trigger, `empstat_2`, `ocusec_2`, secondary hours, and secondary earnings/unit variables.
+7. Use unweighted counts for mapping decisions and weighted counts for distribution, coverage, or comparability checks.
+8. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
+9. After the report is complete, use `gld-report-pr-workflow` to copy the report into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
 ```
 
 Short version:
@@ -114,6 +115,7 @@ Please:
    - subnational geography or representativeness
    - migration variables
    - employment-status or sector variables
+   - secondary activity variables, including `empstat_2`, `ocusec_2`, secondary hours, and secondary earnings/unit variables
    - wage variables, wage universe, units, or brackets
    - industry or occupation coding/classification
    - education variables or education universe
@@ -143,8 +145,8 @@ Each section of the report is owned by a specialist skill.
 | Weights and observations | Does the weighted sample align with expected population coverage? | [`gld-weights-observations-report`](./gld-weights-observations-report/SKILL.md) |
 | Migration | Can migration variables be constructed from the raw data? | [`gld-migration-report`](./gld-migration-report/SKILL.md) |
 | Labor status | How do the questionnaire routes define employed and unemployed people? | [`gld-labor-status-report`](./gld-labor-status-report/SKILL.md) |
-| Employment status and sector | How do raw job-status and ownership categories map to GLD? | [`gld-employment-status-sector-report`](./gld-employment-status-sector-report/SKILL.md) |
-| Wages | What income concept is available, and how should earnings be constructed? | [`gld-wage-report`](./gld-wage-report/SKILL.md) |
+| Employment status and sector | How do raw job-status and ownership categories map to GLD, including secondary activity when available? | [`gld-employment-status-sector-report`](./gld-employment-status-sector-report/SKILL.md) |
+| Wages | What income concept is available, and how should main and secondary earnings be constructed? | [`gld-wage-report`](./gld-wage-report/SKILL.md) |
 | Industry and occupation classifications | What classification systems are used or inferable? | [`gld-classification-code-report`](./gld-classification-code-report/SKILL.md) |
 | Education | How do raw education categories map to GLD education levels? | [`gld-education-report`](./gld-education-report/SKILL.md) |
 
@@ -158,7 +160,7 @@ Some report sections need deeper harmonization logic. These supporting skills ar
 | Geography | [`gld_subnational_ids`](./gld_subnational_ids/SKILL.md) | Supports `subnatid1`, `subnatid2`, `subnatid3`, and `subnatidsurvey` decisions. |
 | Labor status | [`gld_labor_status`](./gld_labor_status/SKILL.md) | Supports GLD labor-force-status coding and review. |
 | Labor blocks | [`gld-employment-blocks`](./gld-employment-blocks/SKILL.md) | Reconstructs mutually exclusive employment and unemployment blocks from questionnaire routes. |
-| Wages | [`gld_wage_no_compen`](./gld_wage_no_compen/SKILL.md) | Supports `wage_no_compen` and `unitwage` coding decisions. |
+| Wages | [`gld_wage_no_compen`](./gld_wage_no_compen/SKILL.md) | Supports `wage_no_compen`, `unitwage`, `wage_no_compen_2`, and `unitwage_2` coding decisions. |
 | Migration | [`gld_migration`](./gld_migration/SKILL.md) | Supports construction of `migrated_*` variables. |
 | Industry | [`gld_isic_industry`](./gld_isic_industry/SKILL.md) | Supports ISIC version and `industrycat_isic` decisions. |
 | Occupation | [`gld_isco_occupation`](./gld_isco_occupation/SKILL.md) | Supports ISCO version and `occup_isco` decisions. |
@@ -257,11 +259,14 @@ Create or update `Work/{ISO3}_{YEAR}_report_to_code_plan.md` with one row per co
 - validation result
 - unresolved issues
 
+The plan must include separate rows for secondary counterparts such as `empstat_2/ocusec_2`, `industrycat10_2/occup_2/whours_2`, and `wage_no_compen_2/unitwage_2` whenever the report identifies secondary activity or secondary earnings sources. If the report does not support coding them, mark those rows as `hold` rather than omitting them.
+
 Apply these guardrails:
 - Do not manually map `educat5`, `educat4`, `industrycat5`, or `industrycat4`; these are downstream givens.
 - Preserve standard GLD variable labels and value labels.
 - Keep all code inside the relevant HTML-style variable blocks unless the template requires otherwise.
 - Use raw data and questionnaire/documentation as evidence; do not use harmonized outputs as raw evidence.
+- If secondary activity information exists, do not finish until supported secondary counterparts such as `empstat_2`, `ocusec_2`, `industrycat10_2`, `occup_2`, `whours_2`, `wage_no_compen_2`, and `unitwage_2` are either coded or explicitly marked `hold` in the report-to-code plan.
 - If code and report disagree, update the report-to-code plan and ask before choosing a new interpretation.
 
 After implementation, run a final report-code alignment audit before finalizing.

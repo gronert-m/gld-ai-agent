@@ -107,9 +107,12 @@ Use this table:
 | `educat7` | Education |  | cleared / partial / missing | code / preserve / hold |  |  | `gld-education-levels` |  |  |
 | `lstatus` | Labor status |  | cleared / partial / missing | code / preserve / hold |  |  | `gld_labor_status` |  |  |
 | `empstat/ocusec` | Employment status and sector |  | cleared / partial / missing | code / preserve / hold |  |  | `gld-employment-status-sector-report` |  |  |
+| `empstat_2/ocusec_2` | Employment status and sector |  | cleared / partial / missing | code / preserve / hold |  |  | `gld-employment-status-sector-report` |  |  |
 | `industrycat_isic/industrycat10` | Industry and occupation classifications |  | cleared / partial / missing | code / preserve / hold |  |  | `gld_isic_industry` |  |  |
 | `occup_isco/occup` | Industry and occupation classifications |  | cleared / partial / missing | code / preserve / hold |  |  | `gld_isco_occupation` |  |  |
+| `industrycat10_2/occup_2/whours_2` | Secondary activity details |  | cleared / partial / missing | code / preserve / hold |  |  | `gld-employment-status-sector-report`; `gld_isic_industry`; `gld_isco_occupation` |  |  |
 | `wage_no_compen/unitwage` | Wages |  | cleared / partial / missing | code / preserve / hold |  |  | `gld-wage-report`; `gld_wage_no_compen` |  |  |
+| `wage_no_compen_2/unitwage_2` | Wages |  | cleared / partial / missing | code / preserve / hold |  |  | `gld-wage-report`; `gld_wage_no_compen` |  |  |
 | `migrated_*` | Migration |  | cleared / partial / missing | code / preserve / hold |  |  | `gld-migration-report`; `gld_migration` |  |  |
 
 Coding action definitions:
@@ -179,6 +182,7 @@ For each block marked `code`:
    - for ISIC Rev. 4, code `55/56` as commerce and `49/53 58/63` as transport and communications;
    - derive `occup` from `occup_isco` and recode armed-forces ISCO codes beginning with `0` to GLD `occup = 10`;
    - map survey education evidence to `educat7` only; do not manually map or revise `educat5` or `educat4`;
+   - code secondary-job counterparts such as `empstat_2`, `ocusec_2`, `industrycat10_2`, `occup_2`, `whours_2`, `wage_no_compen_2`, and `unitwage_2` when the report identifies supported secondary-job sources;
    - block wage and migration coding unless the report or specialist note gives enough detail for the exact construction.
 6. Write Stata code using GLD template marker blocks.
 7. Add comments only for non-obvious decisions, evidence gaps, or conservative missing-value choices.
@@ -221,6 +225,7 @@ Before finishing, run a final alignment audit. Verify:
 - every coded variable has a row in the report-to-code plan
 - every coded variable cites the report decision it implements
 - every report decision marked `code` appears in the do-file
+- if the report identifies secondary-job sources, secondary counterparts such as `empstat_2/ocusec_2`, `industrycat10_2/occup_2/whours_2`, and `wage_no_compen_2/unitwage_2` are either coded or explicitly marked `hold`
 - no extra mapping, universe restriction, imputation, or fallback was added without being recorded in the plan
 - every specialist skill listed in the plan was re-read for the corresponding block
 - all code changes are inside the relevant HTML-style variable blocks unless the template requires otherwise

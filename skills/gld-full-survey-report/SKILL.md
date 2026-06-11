@@ -97,9 +97,9 @@ Only create a separate evidence-ledger file if the user explicitly asks for one.
 | Weights and observations | raw observations, raw weight variable, raw age/sex/urban/geography variables, WDI benchmark where available | flag benchmark or coverage gaps plainly |
 | Migration | questionnaire migration wording, raw migration variables, migration reference period, origin geography, reason labels, do-file only as a check | do not infer migration from variable names alone |
 | Labor status | questionnaire skip flow, raw labor variables, raw counts, do-file only as a check | do not infer from GLD code alone |
-| Employment status and sector | questionnaire wording, raw status/sector variables, raw labels, do-file only as a check | flag suspect raw value labels |
-| Wages | questionnaire income wording, wage universe, exact and bracket variables, currency, raw monetary scale, frequency, business/self-employment and in-kind income sources, do-file only as a check | do not code wages from availability alone |
-| Industry and occupation | raw code shape, data labels, questionnaire/codebook/technical docs, `gld_isic_check`/`gld_isco_check` | say version is inferred if not documented |
+| Employment status and sector | questionnaire wording, raw status/sector variables, raw labels, secondary-job trigger and secondary status/sector variables, do-file only as a check | flag suspect raw value labels; say explicitly when secondary details are absent |
+| Wages | questionnaire income wording, wage universe, exact and bracket variables, currency, raw monetary scale, frequency, business/self-employment and in-kind income sources, secondary-job earnings and unit variables, do-file only as a check | do not code wages from availability alone; say explicitly when secondary earnings are absent |
+| Industry and occupation | raw code shape, data labels, questionnaire/codebook/technical docs, secondary-job industry/occupation variables if present, `gld_isic_check`/`gld_isco_check` | say version is inferred if not documented; say whether secondary variables follow the same classification |
 | Education | questionnaire education universe, raw education variables, raw labels, raw age checks, do-file only as a check | do not ignore separate attendee/non-attendee variables |
 
 ## Anti-Hallucination Rules
@@ -162,6 +162,7 @@ Run temporary diagnostics when needed, especially for:
 - migration status, origin, and reason checks
 - labor-status building blocks
 - wage exact-value, bracket, currency, scale, and universe checks
+- secondary activity trigger, status, sector, hours, and earnings checks
 - ISIC/ISCO helper checks
 - education mapping tables
 

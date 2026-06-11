@@ -111,7 +111,11 @@ Include these rows unless the user narrows the scope.
 | `occup_orig/occup_isco/occup` | Main-job occupation |  |  | Name occupation code or label variables if found. |
 | `whours` | Main-job hours |  |  | Name actual or usual hours variables if found. |
 | `wage_no_compen/unitwage` | Main-job earnings |  |  | Name exact earnings, earnings bracket, and pay-period variables if found. |
-| `_2 job variables` | Secondary job activity and details |  |  | Name secondary-job variables found; note if only part of the block exists. |
+| `secondary job indicator` | Whether respondent has a secondary job/activity |  |  | Name the raw secondary-job trigger, routing, or count variable if found. |
+| `empstat_2/ocusec_2` | Secondary-job employment status and sector |  |  | Name secondary status and ownership/sector variables if found; note if only one is available. |
+| `industrycat10_2/occup_2` | Secondary-job industry and occupation |  |  | Name secondary industry and occupation variables if found; note if only one is available. |
+| `whours_2` | Secondary-job hours |  |  | Name secondary actual or usual hours variables if found. |
+| `wage_no_compen_2/unitwage_2` | Secondary-job earnings |  |  | Name secondary exact earnings, earnings bracket, and pay-period variables if found. |
 | `_year variables` | Full-year/usual activity status |  |  | Name full-year/usual activity variables if found; if none are found, leave raw variable name(s) and notes blank. |
 | `migrated_*` | Migration information |  |  | Name migration timing, origin, destination, or reason variables if found. |
 
@@ -131,7 +135,8 @@ Use the checklist to route work:
 | `weight` | Expansion weight | 🟢 | `FACTOR` |  |
 | `pid` | Person identifier | 🟡 | `HOGAR` `PERSONA` | Candidate person ID exists, but uniqueness within household must be checked; if duplicates remain, inspect whether IDs repeat across quarters or waves. |
 | `lstatus` | Current labor-force status | 🟢 | `CA501` `CA503` `CA511` `CA512` |  |
-| `_2 job variables` | Secondary job activity and details | 🔴 |  |  |
+| `secondary job indicator` | Whether respondent has a secondary job/activity | 🔴 |  |  |
+| `wage_no_compen_2/unitwage_2` | Secondary-job earnings | 🔴 |  |  |
 
 ## Validation
 
