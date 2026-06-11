@@ -200,7 +200,7 @@ Each section of the report is owned by a specialist skill.
 
 ## Adjacent-Year Reuse Skill
 
-Use this when adapting a completed reference-year harmonization to a neighboring target year without rerunning a full survey report. Store the adjacent-year reuse report in the target-year harmonized `Work` folder, then publish the intended reuse artifacts through a draft GitHub pull request when requested.
+Use this when adapting a completed reference-year harmonization to a neighboring target year without rerunning a full survey report. If target-year labor-route variables are missing or not testable, rebuild the labor-status section using the labor report skills. Store the adjacent-year reuse report in the target-year harmonized `Work` folder, then publish the intended reuse artifacts through a draft GitHub pull request when requested.
 
 | Workflow | Main question answered | Skill |
 |---|---|---|

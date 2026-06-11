@@ -17,6 +17,8 @@ This is not a full GLD survey report. It is a reuse report for adapting one year
 
 Open `gld-language-style` before writing the report. The report must be plain, evidence-bound, and useful to a reviewer or do-file agent. State the finding first, then the evidence and practical consequence.
 
+If labor-status reuse is risky, also open `gld-labor-status-report` and `gld-employment-blocks`.
+
 If the user asks to publish the work, also open `gld-report-pr-workflow` and use the same branch, commit, push, and draft pull request discipline used for full survey reports.
 
 ## Hard rules
@@ -85,6 +87,17 @@ The labor-status check must:
 - State which routes could not be tested.
 - Tabulate the resulting target-year route status.
 - Cross-tab the route status against a target-year summary labor/activity variable if one exists, such as `CONDACT`.
+
+If any variables required for the reference-year labor-status route are missing, renamed, or not testable in the target year, redo the target-year labor-status section the same way as a full survey report:
+
+- reopen `gld-labor-status-report` and `gld-employment-blocks`
+- identify the target-year labor-module universe and minimum labor age
+- reconstruct target-year employment blocks from the target questionnaire route and retained raw variables
+- reconstruct target-year unemployment from the target non-employed route
+- cross-tab constructed target labor status against any retained target summary labor/activity variable
+- document which reference-year labor routes are reusable, which require target-year-specific coding, and which remain `hold`
+
+Do not treat missing labor-route variables as a simple reuse note. Missing labor-status inputs require a target-year labor-status reconstruction before a do-file agent can adapt `lstatus`, `nlfreason`, `potential_lf`, or unemployment-duration logic.
 
 Run additional sensitive checks only when the reference logic depends on variables that are missing, renamed, type-changed, or label-changed in the target year.
 
@@ -165,6 +178,8 @@ For HND 2022 from HND 2023, this was `lstatus`.
 
 The reference-year route-based labor-status rule was applied to the target raw data where variables were available. The target year lacks `{missing_variable}`, so that route could not be tested.
 
+If any required labor-status route variable is missing, add a target-year reconstruction note after this paragraph. The note must follow the `gld-labor-status-report` logic: minimum labor age, employment blocks, unemployment route, summary-variable comparison if available, and coding implication.
+
 | Status from reference-year rule | Count |
 |---|---:|
 | Employed |  |
@@ -191,6 +206,7 @@ Before finalizing, check that:
 - Section 4 uses the required block rows
 - every reuse claim is backed by target raw-variable availability or marked as an evidence gap
 - every missing key variable that affects coding appears in Section 4 or Section 6
+- if labor-status route variables are missing or not testable, Section 6 includes a target-year labor-status reconstruction using `gld-labor-status-report` and `gld-employment-blocks`
 - no target-year harmonization code was inspected unless explicitly allowed
 - no unsupported questionnaire or documentation claim was added
 - the prose follows `gld-language-style`
