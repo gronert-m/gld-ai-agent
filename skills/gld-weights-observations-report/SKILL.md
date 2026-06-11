@@ -449,7 +449,7 @@ If a subgroup variable is unavailable, leave counts blank, set status red, and l
 
 ## Record Completion Diagnostic
 
-If the user asks whether some people did not continue with the survey, add a short record-completion diagnostic after the coverage table.
+Always add a short record-completion diagnostic after the coverage table. This is required for every weights and observations section, even if the user did not separately ask about incomplete records.
 
 Compute each record's missing-variable share across raw survey variables, excluding core identifiers and administrative fields such as household ID, person ID, year, quarter, and month. Use this as a diagnostic only: high missingness can be caused by valid questionnaire skip patterns.
 
