@@ -17,6 +17,8 @@ This is not a full GLD survey report. It is a reuse report for adapting one year
 
 Open `gld-language-style` before writing the report. The report must be plain, evidence-bound, and useful to a reviewer or do-file agent. State the finding first, then the evidence and practical consequence.
 
+If the user asks to publish the work, also open `gld-report-pr-workflow` and use the same branch, commit, push, and draft pull request discipline used for full survey reports.
+
 ## Hard rules
 
 - Use raw data as the evidence for variable availability.
@@ -52,6 +54,8 @@ Create all artifacts in the target-year harmonized `Work` folder:
 {ISO3}_{TARGET_YEAR}_vs_{REFERENCE_YEAR}_raw_variable_metadata.csv
 {ISO3}_{TARGET_YEAR}_vs_{REFERENCE_YEAR}_key_variable_reuse_check.csv
 ```
+
+These are the intended GitHub artifacts for the adjacent-year reuse pull request unless the user explicitly narrows the scope.
 
 ## Diagnostic contract
 
@@ -190,3 +194,20 @@ Before finalizing, check that:
 - no target-year harmonization code was inspected unless explicitly allowed
 - no unsupported questionnaire or documentation claim was added
 - the prose follows `gld-language-style`
+
+## GitHub pull request
+
+After the local report and diagnostics are complete, publish the adjacent-year reuse artifacts through a draft pull request when the user asks for GitHub publication.
+
+Use the same safeguards as `gld-report-pr-workflow`:
+
+- preserve the GLD folder structure in the `gld-ai` repository
+- place the reuse report and diagnostic artifacts in the target-year harmonized `Work` folder
+- create or switch to a country-year branch from the remote default branch
+- stage only the intended adjacent-year reuse artifacts
+- do not commit raw microdata, harmonized output data, local configuration, or unrelated files
+- commit with a message such as `Add {ISO3} {TARGET_YEAR} adjacent-year reuse report`
+- push the branch and open a draft pull request
+- state in the PR body that the artifacts are reuse diagnostics, not harmonization code changes
+
+Stop after opening the draft pull request unless the user explicitly asks to continue into do-file adaptation.
