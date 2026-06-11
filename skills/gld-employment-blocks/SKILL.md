@@ -19,7 +19,7 @@ Treat the labor module as a decision tree:
 4. Compare the questionnaire-derived logic with any retained summary labor variable and the do-file.
 5. Explain any difference plainly.
 
-A summary labor variable is a diagnostic or fallback variable, not the default construction. Use it for final `lstatus` only if the questionnaire route cannot be reconstructed from retained variables, or if documented edge cases cannot be handled without the official derived status.
+A summary labor variable is a diagnostic or fallback variable, not the default construction. If it exists, compare it to the reconstructed employment plus unemployment buckets before making a final recommendation. Use it for final `lstatus` only if the comparison shows that the questionnaire route cannot be reconstructed from retained variables, or if documented edge cases cannot be handled without the official derived status.
 
 ## Required Inputs
 
@@ -119,19 +119,27 @@ Inspect whether the do-file:
 - applies corrections, such as moving invalid occupation cases from employed to non-LF
 - applies `minlaborage`
 
-If the raw data include a summary labor variable, reconstruct the questionnaire buckets first and compare them with that summary variable:
+If the raw data include a summary labor variable, reconstruct the questionnaire buckets first and compare them with that summary variable. The comparison should cover employed, unemployed, and residual/not-in-labor-force status, not only an employed yes/no flag:
 
 ```stata
 gen any_emp_block = emp_direct_paid | emp_listed_paid | emp_abs_reason | emp_abs_paid | emp_abs_return | emp_fam_sale
-tab DERIVED_STATUS any_emp_block, missing
+gen any_unemp_block = !any_emp_block & AVAILABLE == 1 & (SEARCHED == 1 | FUTURE_STARTER == 1)
+gen byte constructed_lstatus = .
+replace constructed_lstatus = 1 if any_emp_block == 1
+replace constructed_lstatus = 2 if any_emp_block == 0 & any_unemp_block == 1
+replace constructed_lstatus = 3 if any_emp_block == 0 & any_unemp_block == 0 & LABOR_ELIGIBLE == 1
+tab DERIVED_STATUS constructed_lstatus, missing
 ```
+
+Then review the off-diagonal cells. For each mismatch group, tabulate the underlying raw screening, absence, search, availability, occupation, and job-module variables enough to tell whether the summary status is capturing a valid route, the reconstruction missed a route, or the summary status is inconsistent with retained questionnaire responses.
 
 If the report recommends using a derived survey variable, say so directly and document why the reconstructed route is insufficient:
 
 - missing questionnaire-route variables
 - strict reconstructed count
 - derived-status count
-- mismatch count and affected groups
+- full cross-tab between derived status and constructed status
+- mismatch count, affected groups, and raw-response patterns behind off-diagonal cells
 - edge cases that require the derived status
 - any correction applied after using the derived status
 
@@ -187,7 +195,7 @@ For Honduras EPHPM 2023, the questionnaire sends employed people to `CA519` thro
 | 5. Temporary absence: short expected duration | If not above, `CA504 == 1`, not paid, and `CA507` in `1/2` | Already returned/will return this week, or absence is three months or less. |
 | 6. Unpaid family work for market production | If not above, `CA508 == 1` and `CA508A == 1` | Helped a family member in an economic activity/business/farm without pay, mainly producing for sale. |
 
-For HND EPHPM, do not start the report from `CONDACT`. First reconstruct the six employment blocks above and compare them with `CONDACT`.
+For HND EPHPM, do not start the report from `CONDACT`. First reconstruct the six employment blocks above, reconstruct unemployment from the non-employed branch, build a constructed labor-status diagnostic, and cross-tab it with `CONDACT`.
 
 If the report recommends using the survey-derived activity status, it must show why the reconstructed route is insufficient and state the exact final rule:
 
@@ -198,4 +206,4 @@ replace lstatus = 3 if lstatus == 1 & OCUPAOP == 99 & O01_CODIGO == 999999
 
 For 2021 and 2025, the occupation-code variable names differ. Check the actual do-file before quoting the correction.
 
-The HND unemployment branch is among people not employed and is based mainly on desire/willingness, availability, search during the last four weeks, search method, and search duration. If the report recommends `CONDACT == 2`, it must first show the strict reconstructed unemployment rule, the mismatch with `CONDACT`, and the edge cases that justify relying on the survey-derived status.
+The HND unemployment branch is among people not employed and is based mainly on desire/willingness, availability, search during the last four weeks, search method, and search duration. If the report recommends `CONDACT == 2`, it must first show the strict reconstructed unemployment rule, the cross-tab with `CONDACT`, and the off-diagonal groups that justify relying on the survey-derived status.

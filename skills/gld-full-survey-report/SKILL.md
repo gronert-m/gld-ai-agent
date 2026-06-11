@@ -107,7 +107,7 @@ Only create a separate evidence-ledger file if the user explicitly asks for one.
 | Subnational ID | official report geography, raw geography variables, external admin reference such as Statoids | do not claim representativeness beyond evidence |
 | Weights and observations | raw observations, raw weight variable, raw age/sex/urban/geography variables, WDI benchmark where available | flag benchmark or coverage gaps plainly |
 | Migration | questionnaire migration wording, raw migration variables, migration reference period, origin geography, reason labels, do-file only as a check | do not infer migration from variable names alone |
-| Labor status | questionnaire skip flow, raw labor variables, raw counts, summary labor-status variables only as diagnostics or justified fallback, do-file only as a check | do not infer from GLD code alone; do not use a summary labor variable as the primary construction without reconstructed buckets and mismatch evidence |
+| Labor status | questionnaire skip flow, raw labor variables, raw counts, constructed labor-status diagnostic, cross-tab with any retained summary labor-status variable, off-diagonal mismatch review, do-file only as a check | do not infer from GLD code alone; do not use a summary labor variable as the primary construction without reconstructed buckets, cross-tab evidence, and mismatch review |
 | Employment status and sector | questionnaire wording, raw status/sector variables, raw labels, secondary-job trigger and secondary status/sector variables, do-file only as a check | flag suspect raw value labels; say explicitly when secondary details are absent |
 | Wages | questionnaire income wording, wage universe, exact and bracket variables, currency, raw monetary scale, frequency, business/self-employment and in-kind income sources, secondary-job earnings and unit variables, do-file only as a check | do not code wages from availability alone; say explicitly when secondary earnings are absent |
 | Industry and occupation | raw code shape, data labels, questionnaire/codebook/technical docs, secondary-job industry/occupation variables if present, `gld_isic_check`/`gld_isco_check` | say version is inferred if not documented; say whether secondary variables follow the same classification |
@@ -173,7 +173,7 @@ Run temporary diagnostics when needed, especially for:
 - weighted/unweighted coverage
 - migration status, origin, and reason checks
 - labor-status building blocks
-- comparison between reconstructed labor-status buckets and any retained summary labor or activity-status variable
+- cross-tab between reconstructed labor-status buckets and any retained summary labor or activity-status variable, plus review of off-diagonal mismatch groups
 - wage exact-value, bracket, currency, scale, and universe checks
 - secondary activity trigger, status, sector, hours, and earnings checks
 - ISIC/ISCO helper checks
@@ -229,7 +229,7 @@ Before finishing, review the full report:
 - every statistic comes from raw data, official reports, or documented diagnostics
 - every source-based claim names the source type
 - no section uses harmonized variables as raw evidence
-- labor-status construction starts from questionnaire-route buckets, not a summary labor or activity-status variable, unless fallback evidence is documented
+- labor-status construction starts from questionnaire-route buckets, and any retained summary labor or activity-status variable is cross-tabbed against the constructed status before fallback is considered
 - no unsupported classification, representativeness, or questionnaire claim remains
 - "not identified" is used where evidence is missing
 - stale or duplicated paragraphs are removed

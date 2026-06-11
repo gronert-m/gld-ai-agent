@@ -58,9 +58,16 @@ All counts should be unweighted unless the user explicitly asks for weighted cou
 
 If raw categories, value labels, questionnaire wording, skip-pattern labels, or codebook labels are not in English, preserve the original wording and add a separate English translation in the report. For labor-status tables, add the English translation column immediately after the original questionnaire-logic, raw-meaning, or raw-label column. This is the only permitted extra column when the table format says to use exactly the listed columns.
 
-## Derived Status Guardrail
+## Derived Status Comparison Guardrail
 
 If the raw data include a summary labor or activity-status variable, such as `CONDACT`, do not use it as the primary labor-status construction. First reconstruct the employed and unemployed buckets from the questionnaire route and retained raw variables.
+
+The comparison is mandatory. Build a constructed labor-status diagnostic from the additive buckets:
+
+- constructed employed: any reconstructed employment block is true
+- constructed unemployed: not constructed employed, meets the reconstructed unemployment route
+- constructed residual/not in labor force: labor-module eligible, not constructed employed, and not constructed unemployed
+- constructed missing/unclear: questionnaire route cannot be evaluated from retained variables
 
 Use the summary labor variable only as:
 
@@ -73,11 +80,36 @@ If recommending a fallback to the summary labor variable, the report must state:
 - which questionnaire-route variables are missing or insufficient
 - the strict reconstructed rule and count
 - the summary-variable rule and count
-- the mismatch count and affected groups
+- the full cross-tab between the summary labor variable and constructed labor-status diagnostic
+- the mismatch count, affected groups, and raw-response patterns behind each off-diagonal cell
 - why the fallback is necessary
 - the exact code-ready rule and any correction, such as invalid occupation recoding
 
 If questionnaire route variables are retained and the additive blocks reconcile, use the reconstructed buckets. If the route cannot be reconstructed and fallback is not justified, mark the labor-status rule as `hold`.
+
+Use this comparison table when a summary labor variable is retained:
+
+```markdown
+Summary labor-status comparison:
+
+| Summary labor status | Constructed employed | Constructed unemployed | Constructed residual/not LF | Constructed missing/unclear | Total |
+|---|---:|---:|---:|---:|---:|
+| [Summary category/code] | N | N | N | N | N |
+```
+
+Then summarize the off-diagonal cells:
+
+```markdown
+Mismatch review:
+
+| Mismatch group | Raw questionnaire pattern | Cases | Interpretation | Coding implication |
+|---|---|---:|---|---|
+| Summary employed, reconstructed not employed | [Key raw responses] | N | [Why this is flagged] | [Use buckets / use summary fallback / hold] |
+```
+
+Do not label a summary category as wrong only because it differs from the reconstructed rule. Use the mismatch table to show whether the summary variable appears to be capturing a valid questionnaire edge case, whether the reconstruction is missing a route, or whether the summary variable appears inconsistent with retained questionnaire responses.
+
+In the report prose, treat diagonal cells in the comparison table as agreement between the summary variable and the reconstructed buckets. Treat off-diagonal cells as audit groups that need explanation before deciding whether the summary variable, the reconstruction, or both need adjustment.
 
 ## Section 1: Minimum labor age
 
@@ -128,7 +160,7 @@ The employment definition follows the questionnaire route into the [main-job/job
 | Total employed from employment blocks | Sum of mutually exclusive employment blocks above. | N |
 ```
 
-Do not replace this table with a tabulation of a raw summary labor-status variable. If a summary variable is retained, add a short comparison paragraph after the reconstructed table.
+Do not replace this table with a tabulation of a raw summary labor-status variable. If a summary variable is retained, add the required summary labor-status comparison and mismatch review after the reconstructed employment and unemployment buckets.
 
 If own/family-use production is excluded, add:
 
@@ -201,7 +233,7 @@ Before adding the section, verify:
 - availability row uses the correct raw availability variable
 - derived unemployment is used only when the retained raw variables cannot reconstruct the questionnaire route
 - any use of a raw summary labor-status variable is supported by the fallback evidence required above
-- if a summary labor-status variable is available, the reconstructed buckets are compared against it before any fallback is recommended
+- if a summary labor-status variable is available, the reconstructed buckets are cross-tabbed against it and off-diagonal mismatch groups are reviewed before any fallback is recommended
 - final unemployed count is explained if it differs from a strict search-and-availability reconstruction
 
 ## GEO 2023 pattern

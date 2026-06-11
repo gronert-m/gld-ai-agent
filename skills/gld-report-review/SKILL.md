@@ -133,7 +133,7 @@ Use this checklist while re-reading the relevant specialist skill.
 | Subnational ID | Representativeness level is documented; `subnatidsurvey` aligns with representativeness; code-name formatting such as `01 - Name` is used when constructing IDs. |
 | Weights and observations | Raw observations and raw weighted population are shown; WDI/external benchmark is checked where expected; weighted and unweighted uses are not mixed. |
 | Migration | Migration definition, reference period, origin geography, reason variables, and missing/unavailable pieces are explicit. |
-| Labor status | Employment, absence/job attachment, unemployment search/availability, outside-labor-force, and minimum age logic are traceable to questionnaire routes. Any summary labor or activity-status variable is used only as a diagnostic or justified fallback after reconstructed buckets and mismatch evidence are shown. |
+| Labor status | Employment, absence/job attachment, unemployment search/availability, outside-labor-force, and minimum age logic are traceable to questionnaire routes. Any retained summary labor or activity-status variable is cross-tabbed against constructed labor status, and off-diagonal mismatch groups are reviewed before fallback is considered. |
 | Employment status and sector | `empstat`, `ocusec`, `empstat_2`, and `ocusec_2` sources are identified or explicitly marked unavailable. |
 | Wages | `wage_no_compen`, `unitwage`, `wage_no_compen_2`, and `unitwage_2` rules are stated when supported; currency, scale, frequency, exact/bracket logic, and imputation rule are code-ready. |
 | Industry and occupation | Classification evidence is documented; full observed code set is tested; unresolved codes and secondary industry/occupation variables are handled. |
@@ -176,7 +176,7 @@ Flag claims that are not supported by raw data or documentation, including:
 - wage amounts assumed to be monetary values when they may be response codes
 - currency or scale assumed without evidence
 - questionnaire wording inferred from raw variable names
-- labor status taken directly from a summary activity variable without reconstructed questionnaire buckets and mismatch evidence
+- labor status taken directly from a summary activity variable without reconstructed questionnaire buckets, cross-tab evidence, and off-diagonal mismatch review
 - secondary activity assumed absent without checking the module
 - migration or education mappings copied from a prior year without checking current raw data
 
@@ -286,7 +286,7 @@ Check that:
 - each section has code-ready mappings
 - raw variables, universes, counts, and missing rules are stated
 - skill-specific rules are followed
-- labor-status construction starts from questionnaire-route buckets, not a summary labor or activity-status variable, unless fallback evidence is documented
+- labor-status construction starts from questionnaire-route buckets, and any retained summary labor or activity-status variable is cross-tabbed against constructed status before fallback is considered
 - constructible variables are not omitted without explanation
 - the `Other constructible GLD variables` section covers relationship, marital status, disability, firm size, annual hours, metadata, and secondary-job details where visible
 - unsupported claims are flagged
