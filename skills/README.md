@@ -66,24 +66,31 @@ If the update checks show no meaningful change in a section, state that briefly 
 
 ## Recommended Prompt: First Survey In A Series
 
-Use this prompt when there is no prior report for the country-survey series, or when the existing report is not usable as a baseline. The goal is to create the report first and then open a pull request:
+Use this prompt when there is no prior report for the country-survey series, or when the existing report is not usable as a baseline. The goal is to create an evidence-based report first, then open a pull request with only the report artifact:
 
 ```markdown
 Please use the `gld-full-survey-report` workflow to create a complete GLD survey report for:
 
 - Country/year/survey: [ISO3 YEAR SURVEY]
-- Raw survey folder: [path to ..._V##_M]
-- Harmonized survey folder: [path to ..._V##_M_V##_A_GLD]
-- GitHub repo for publication: [path to local gld-ai repo, if different from the survey folder]
 
-The goal is to do the report first, then create a pull request into GitHub.
+Goal:
+Create an evidence-based, skill-compliant, code-ready GLD survey report. The report should be detailed enough that another agent could create an independent harmonization do-file from the report alone, without inspecting the current harmonized do-file or harmonized output.
+
+Do not create a do-file.
 
 Please:
-1. Locate the raw data, questionnaire, official report, technical/methodology notes, existing do-file, and any prior harmonized materials.
-2. Create the report in the harmonized survey `Work` folder as `{ISO3}_{YEAR}_report.md`.
-3. Open and follow `gld-full-survey-report`, then re-open the relevant specialist skill every time you draft, revise, or audit a section. Do not rely on the orchestrator alone.
-4. Use `gld-language-style` for all narrative prose, caveats, and comparison notes. Keep the report plain, evidence-bound, and free of em-dashes or over-polished AI transitions.
-5. Build the report in the required order:
+1. Open and follow `gld-full-survey-report` first. Treat it as the orchestrator for the whole task.
+2. Locate materials automatically.
+   - Search expected local locations, including `~/Downloads`, `~/Documents/GitHub/gld-ai-agent`, and `~/Downloads/gld-ai-agent`.
+   - Identify the raw survey folder ending in `_V##_M`.
+   - Identify the harmonized survey folder ending in `_V##_M_V##_A_GLD`.
+   - Identify the local `gld-ai-agent` GitHub repo. If multiple candidates exist, report them and use the active Git repo only after confirming it is the right one.
+   - Identify raw data, questionnaires, official reports, codebooks, and methodology notes.
+3. Create the report in the harmonized survey `Work` folder as `{ISO3}_{YEAR}_report.md`.
+4. Do not inspect prior harmonized do-files, harmonized outputs, quality-check outputs, or prior comparison notes unless the task is explicitly a comparison or review task.
+5. Before writing each section, open the named specialist skill and treat it as the section contract. Re-open the relevant specialist skill every time you draft, revise, or audit that section. Do not rely on the orchestrator alone.
+6. Use `gld-language-style` for all narrative prose, caveats, and comparison notes. Keep the report plain, evidence-bound, and free of em-dashes or over-polished AI transitions.
+7. Build the report in the required order:
    - Intake materials
    - Variable availability status
    - Other constructible GLD variables
@@ -95,18 +102,25 @@ Please:
    - Wages
    - Industry and occupation classifications
    - Education
-6. Use raw data and documentation as evidence. Do not use harmonized outputs as evidence for raw-variable availability.
-7. Explicitly identify what secondary-activity information is available, including secondary-job trigger, `empstat_2`, `ocusec_2`, secondary hours, and secondary earnings/unit variables.
-8. Use unweighted counts for mapping decisions and weighted counts for distribution, coverage, or comparability checks.
-9. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
-10. After the report is complete, use `gld-report-pr-workflow` to copy the report into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
-11. After the draft PR is open, use `gld-report-review` for a separate GitHub review before any do-file generation.
+8. Use raw data, questionnaires, official reports, codebooks, and methodology notes as evidence. Do not use harmonized outputs as evidence for raw-variable availability.
+9. Use unweighted counts for mapping decisions.
+10. Use weighted counts for distributions, coverage, or comparability checks.
+11. If evidence is missing, say so clearly. Do not fill gaps with assumptions.
+12. Write each section so another agent could code the corresponding GLD variables from the report alone. A section is not complete if it names a raw variable but does not give the exact coding rule needed to create the GLD variable.
+13. Explicitly identify what secondary-activity information is available, including secondary-job trigger, `empstat_2`, `ocusec_2`, secondary hours, secondary industry, secondary occupation, and secondary earnings/unit variables.
+14. For industry and occupation, document the raw evidence needed for `industry_orig`, `industrycat_isic`, `industrycat10`, `occup_orig`, `occup_isco`, `occup`, and `occup_skill`. Do not manually map `industrycat5` or `industrycat4`; treat them as downstream GLD derivations unless the relevant skill explicitly says otherwise.
+15. For education, document the raw evidence needed for `educat7`. Do not manually map `educat5` or `educat4`; treat them as downstream GLD derivations unless the relevant skill explicitly says otherwise.
+16. Before finalizing, compare the raw variable inventory against the GLD constructability checklist. Add a short subsection for any constructible GLD variable not already covered. Every constructible GLD variable must either have a code-ready rule in the report or a clear evidence-based explanation for why it is not coded.
+17. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
+18. Do not create a do-file and do not publish harmonized outputs.
+19. After the report is complete, use `gld-report-pr-workflow` to copy only `{ISO3}_{YEAR}_report.md` into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
+20. After opening the PR, stop and wait for `gld-report-review` comments. Do not proceed to do-file generation until the report reviewer marks the report code-ready.
 ```
 
 Short version:
 
 ```markdown
-Use `gld-full-survey-report` to create a complete GLD survey report for [ISO3 YEAR SURVEY] using the raw folder [path] and harmonized folder [path]. Save the report as `{ISO3}_{YEAR}_report.md` in the harmonized `Work` folder. After the report is complete and reviewed for unsupported claims, use `gld-report-pr-workflow` to publish only the report artifact to GitHub and open a draft PR. Then use `gld-report-review` to review the PR before any do-file generation.
+Use `gld-full-survey-report` to create a complete GLD survey report for [ISO3 YEAR SURVEY]. Locate the raw and harmonized folders automatically, save the report as `{ISO3}_{YEAR}_report.md` in the harmonized `Work` folder, and use raw data plus documentation as evidence. Do not inspect harmonized outputs or current harmonized do-files unless this is explicitly a comparison or review task. Follow each specialist skill section by section, include `# Other constructible GLD variables` after variable availability, protect downstream variables such as `industrycat5`, `industrycat4`, `educat5`, and `educat4`, then use `gld-report-pr-workflow` to publish only the report artifact to GitHub and open a draft PR. Stop after opening the PR and wait for `gld-report-review`.
 ```
 
 ## Recommended Prompt: Follow-Up Survey Year

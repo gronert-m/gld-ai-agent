@@ -118,6 +118,7 @@ Only create a separate evidence-ledger file if the user explicitly asks for one.
 - If the questionnaire, raw data, official report, technical note, codebook, do-file, or trusted external admin reference does not support a claim, do not write it as fact.
 - Use "not identified", "not stated in the available materials", or "inferred from..." when evidence is incomplete.
 - Do not use harmonized output as evidence for raw-variable availability.
+- Do not inspect current harmonized do-files, harmonized outputs, quality-check outputs, or prior comparison notes during first-pass report authoring unless the user explicitly asks for a comparison or review task.
 - Do not treat raw variable names as proof of meaning when labels or questionnaire contradict them.
 - Do not treat every official-report breakdown as representativeness unless the report or methodology supports that interpretation.
 - Do not infer ISIC/ISCO/ISCED versions from a few examples; test the full observed code set.
@@ -157,8 +158,7 @@ Identify:
 - questionnaires
 - official reports
 - technical/methodology notes
-- existing do-file
-- prior harmonized years or versions, if relevant
+- existing do-file and prior harmonized materials only as inventory items, not as evidence, unless the task is explicitly a comparison or review task
 
 ### 2. Inspect Data Safely
 
