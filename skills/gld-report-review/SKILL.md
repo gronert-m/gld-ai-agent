@@ -31,6 +31,7 @@ If the raw files are not available, still review structure, completeness, intern
 Always re-open:
 
 - `gld-full-survey-report`
+- `gld-language-style`
 - `gld-variable-availability-checklist`
 - `gld-subnational-representativeness-report`
 - `gld-weights-observations-report`
@@ -48,6 +49,8 @@ Re-open the relevant specialist skill immediately before reviewing that report s
 Review only the report artifact unless the user explicitly asks to review code too.
 
 The reviewer checks whether the report is good enough to serve as the source of truth for do-file generation. That means the report must be code-ready, not just narratively plausible.
+
+Language review is part of code-readiness. The report should be plain, evidence-bound, and user-facing. It should not use em-dashes, filler transitions, or comparison paragraphs that only say one source uses one code and another source uses another code.
 
 ## Workflow
 
@@ -102,6 +105,7 @@ For each section, ask:
 - Does it state missing, refusal, don't know, zero, or not-applicable rules when relevant?
 - Does it distinguish raw-data evidence from harmonized-output checks?
 - Does it leave uncertain items as `not identified`, `hold`, or unresolved rather than guessing?
+- Does the prose follow `gld-language-style`, especially for caveats and GLD versus GMD or SARMD comparisons?
 
 If the answer is no, leave an inline comment explaining exactly what is missing and why it blocks report-to-code.
 
@@ -155,6 +159,8 @@ Flag claims that are not supported by raw data or documentation, including:
 - secondary activity assumed absent without checking the module
 - migration or education mappings copied from a prior year without checking current raw data
 
+Also flag language that hides missing evidence. For example, replace vague balance language with a direct evidence statement such as `not identified in the available materials`.
+
 ### 7. Leave Inline GitHub Comments
 
 Prefer inline comments on the report diff. Do not write a separate local review note as the main output.
@@ -172,6 +178,7 @@ Comment rules:
 - say what evidence or mapping is missing
 - say whether the issue blocks report-to-code
 - do not ask for stylistic rewrites unless clarity affects coding
+- do ask for style fixes when wording hides a mapping, universe, evidence gap, or GLD versus comparator consequence
 - do not approve if blocking comments remain unresolved
 
 If inline comments are not possible, leave a PR review comment with the report path, heading, and line reference.
@@ -244,7 +251,7 @@ Please use `gld-report-review` to review this GLD report PR before any do-file g
 
 Review only the report artifact unless I explicitly ask otherwise.
 
-Re-open `gld-full-survey-report` first. Then, for each report section, re-open the relevant specialist skill before reviewing that section.
+Re-open `gld-full-survey-report` and `gld-language-style` first. Then, for each report section, re-open the relevant specialist skill before reviewing that section.
 
 Leave inline GitHub comments on the report lines that need changes. Do not create a separate local review note as the main review output.
 
@@ -255,6 +262,7 @@ Check that:
 - skill-specific rules are followed
 - constructible variables are not omitted without explanation
 - unsupported claims are flagged
+- caveats and GLD versus GMD/SARMD comparison notes follow `gld-language-style`
 - secondary activity variables such as `empstat_2`, `ocusec_2`, `industrycat10_2`, `occup_2`, `whours_2`, `wage_no_compen_2`, and `unitwage_2` are either covered or explicitly marked unavailable
 
 Request changes if the report is not ready to be used by `gld-report-to-do-file`.

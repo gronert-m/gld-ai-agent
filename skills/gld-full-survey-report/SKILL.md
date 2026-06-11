@@ -44,10 +44,13 @@ Use these section skills in sequence:
 
 The agent must open and follow the relevant specialist skill before drafting each section. Do not draft a section from memory, from a previous report, or from the orchestrator alone. The orchestrator defines the order and evidence standard; the specialist skill defines the section-specific structure, required tables, exact columns, status symbols, and validation checks.
 
+Use `gld-language-style` whenever drafting or revising narrative prose. The report should be code-ready without sounding like a code diary. It should use plain language, state evidence gaps directly, and avoid em-dashes or over-polished AI transitions.
+
 Skill reading is repeated, not one-time. Re-open the relevant specialist skill every time a section is drafted, revised, or audited. If returning to a section after working elsewhere, re-read that specialist skill before editing the section again.
 
 Use supporting harmonization skills when needed:
 
+- `gld-language-style`
 - `gld_subnational_ids`
 - `gld_labor_status`
 - `gld-employment-blocks`
@@ -180,6 +183,7 @@ For each report section:
 4. Write only the section requested by that skill.
 5. If evidence is missing, say so in the section.
 6. If revising the section later, re-open the specialist skill before making the revision.
+7. Apply `gld-language-style` to keep the prose plain, evidence-bound, and user-facing.
 
 Do not replace required specialist-skill tables with custom table formats unless the user explicitly asks. If additional detail is useful, add it after the required table as a supplemental table or prose note.
 
@@ -196,6 +200,8 @@ Before finishing, review the full report:
 - no unsupported classification, representativeness, or questionnaire claim remains
 - "not identified" is used where evidence is missing
 - stale or duplicated paragraphs are removed
+- no em-dashes or filler transitions remain
+- comparison notes explain questionnaire meaning and practical consequence, not only GLD versus comparator code differences
 
 ## Optional GitHub Publication
 

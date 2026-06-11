@@ -80,7 +80,8 @@ Please:
 1. Locate the raw data, questionnaire, official report, technical/methodology notes, existing do-file, and any prior harmonized materials.
 2. Create the report in the harmonized survey `Work` folder as `{ISO3}_{YEAR}_report.md`.
 3. Open and follow `gld-full-survey-report`, then re-open the relevant specialist skill every time you draft, revise, or audit a section. Do not rely on the orchestrator alone.
-4. Build the report in the required order:
+4. Use `gld-language-style` for all narrative prose, caveats, and comparison notes. Keep the report plain, evidence-bound, and free of em-dashes or over-polished AI transitions.
+5. Build the report in the required order:
    - Intake materials
    - Variable availability status
    - Subnational ID
@@ -91,12 +92,12 @@ Please:
    - Wages
    - Industry and occupation classifications
    - Education
-5. Use raw data and documentation as evidence. Do not use harmonized outputs as evidence for raw-variable availability.
-6. Explicitly identify what secondary-activity information is available, including secondary-job trigger, `empstat_2`, `ocusec_2`, secondary hours, and secondary earnings/unit variables.
-7. Use unweighted counts for mapping decisions and weighted counts for distribution, coverage, or comparability checks.
-8. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
-9. After the report is complete, use `gld-report-pr-workflow` to copy the report into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
-10. After the draft PR is open, use `gld-report-review` for a separate GitHub review before any do-file generation.
+6. Use raw data and documentation as evidence. Do not use harmonized outputs as evidence for raw-variable availability.
+7. Explicitly identify what secondary-activity information is available, including secondary-job trigger, `empstat_2`, `ocusec_2`, secondary hours, and secondary earnings/unit variables.
+8. Use unweighted counts for mapping decisions and weighted counts for distribution, coverage, or comparability checks.
+9. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
+10. After the report is complete, use `gld-report-pr-workflow` to copy the report into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
+11. After the draft PR is open, use `gld-report-review` for a separate GitHub review before any do-file generation.
 ```
 
 Short version:
@@ -124,7 +125,8 @@ Please:
 1. Read the prior report first and treat it as the baseline.
 2. Locate the current raw data, questionnaire, official report, technical/methodology notes, existing do-file, and prior harmonized materials.
 3. Open and follow `gld-full-survey-report`, then re-open the relevant specialist skill every time you draft, revise, or audit a section. Do not rely on the orchestrator alone.
-4. Compare the current year against the prior report and identify whether any of the following changed:
+4. Use `gld-language-style` for all narrative prose, caveats, and comparison notes. Keep unchanged sections short and evidence-specific.
+5. Compare the current year against the prior report and identify whether any of the following changed:
    - raw variable names or labels
    - questionnaire routing
    - labor-status logic
@@ -136,13 +138,13 @@ Please:
    - wage variables, wage universe, units, or brackets
    - industry or occupation coding/classification
    - education variables or education universe
-5. Create the report in the current harmonized survey `Work` folder as `{ISO3}_{YEAR}_report.md`.
-6. Keep the report concise. Do not repeat unchanged baseline material at length. For unchanged sections, say briefly that the prior logic still applies and name the evidence checked.
-7. Use raw data and documentation as evidence. Do not use harmonized outputs as evidence for raw-variable availability.
-8. Use unweighted counts for mapping decisions and weighted counts for distribution, coverage, or comparability checks.
-9. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
-10. After the report update is complete, use `gld-report-pr-workflow` to copy the report into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
-11. After the draft PR is open, use `gld-report-review` for a separate GitHub review before any do-file generation.
+6. Create the report in the current harmonized survey `Work` folder as `{ISO3}_{YEAR}_report.md`.
+7. Keep the report concise. Do not repeat unchanged baseline material at length. For unchanged sections, say briefly that the prior logic still applies and name the evidence checked.
+8. Use raw data and documentation as evidence. Do not use harmonized outputs as evidence for raw-variable availability.
+9. Use unweighted counts for mapping decisions and weighted counts for distribution, coverage, or comparability checks.
+10. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
+11. After the report update is complete, use `gld-report-pr-workflow` to copy the report into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
+12. After the draft PR is open, use `gld-report-review` for a separate GitHub review before any do-file generation.
 ```
 
 Short version:
@@ -173,6 +175,16 @@ Each section of the report is owned by a specialist skill.
 | Review phase | Main question answered | Skill |
 |---|---|---|
 | Report PR review | Is the report code-ready, skill-compliant, and free of unsupported claims before do-file generation? | [`gld-report-review`](./gld-report-review/SKILL.md) |
+
+## Language And CSD Skills
+
+Use these when drafting user-facing GLD documentation, CSD text, or coding comparison notes.
+
+| Area | Skill | Purpose |
+|---|---|---|
+| GLD prose | [`gld-language-style`](./gld-language-style/SKILL.md) | Keeps reports, CSDs, review comments, and comparison notes plain, evidence-bound, and free of em-dashes or over-polished AI phrasing. |
+| Country Survey Details | [`gld_csd`](./gld_csd/SKILL.md) | Guides CSD intro and topical-note structure, including what belongs in a series-level intro versus a separate note. |
+| Coding issue notes | [`gld-coding-issue-notes`](./gld-coding-issue-notes/SKILL.md) | Writes GLD versus GMD, SARMD, old-version, or raw-versus-harmonized comparison notes using issue-first language. |
 
 ## Supporting Skills
 
@@ -268,7 +280,7 @@ Please use `gld-report-review` to review this GLD report PR before any do-file g
 
 Review only the report artifact unless I explicitly ask otherwise.
 
-Re-open `gld-full-survey-report` first. Then, for each report section, re-open the relevant specialist skill before reviewing that section.
+Re-open `gld-full-survey-report` and `gld-language-style` first. Then, for each report section, re-open the relevant specialist skill before reviewing that section.
 
 Leave inline GitHub comments on the report lines that need changes. Do not create a separate local review note as the main review output.
 
@@ -279,6 +291,7 @@ Check that:
 - skill-specific rules are followed
 - constructible variables are not omitted without explanation
 - unsupported claims are flagged
+- narrative prose follows `gld-language-style`, especially caveats and GLD versus GMD/SARMD comparison notes
 - secondary activity variables such as `empstat_2`, `ocusec_2`, `industrycat10_2`, `occup_2`, `whours_2`, `wage_no_compen_2`, and `unitwage_2` are either covered or explicitly marked unavailable
 
 Request changes if the report is not ready to be used by `gld-report-to-do-file`.
@@ -366,3 +379,4 @@ Before considering a report complete, check that:
 - no representativeness claim is made only from raw geography
 - no ISIC, ISCO, or ISCED version is inferred from a few examples
 - no wage construction is proposed without currency, scale, frequency, and universe checks
+- no em-dashes, filler transitions, or code-diff-style comparison paragraphs remain
