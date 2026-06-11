@@ -2,7 +2,7 @@
 
 This folder contains the skills used to create, review, convert, and publish GLD survey reports such as `GEO_2023_report.md`.
 
-The report workflow is organized around one main orchestrator skill and a set of specialist section skills. The orchestrator controls the order and evidence standards. The specialist skills write the individual report sections.
+The report workflow is organized around one main authoring orchestrator, a separate report-review gate, and a set of specialist section skills. The authoring orchestrator controls the order and evidence standards. The reviewer checks the PR report against those skills before any do-file generation.
 
 ## Main Orchestrator
 
@@ -30,6 +30,22 @@ The report should be built in this order:
 # Industry and occupation classifications
 # Education
 ```
+
+## Review Gate
+
+Use [`gld-report-review`](./gld-report-review/SKILL.md) after the report PR is opened and before any do-file generation.
+
+The review gate separates authoring from review:
+
+1. Report Agent creates the report from raw data and documents.
+2. Report Agent opens a draft PR containing only the report artifact.
+3. Report Reviewer Agent reviews the PR on GitHub against the GLD report skills.
+4. Report Reviewer Agent leaves inline comments directly on the report file.
+5. Report Agent reads the GitHub comments, updates the report, and pushes fixes to the same PR.
+6. Report Reviewer Agent re-checks the PR and approves only when blocking comments are resolved.
+7. Only after approval should a do-file agent use [`gld-report-to-do-file`](./gld-report-to-do-file/SKILL.md).
+
+Do not skip the review gate unless the user explicitly accepts the risk.
 
 ## Choosing The Workflow
 
@@ -80,12 +96,13 @@ Please:
 7. Use unweighted counts for mapping decisions and weighted counts for distribution, coverage, or comparability checks.
 8. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
 9. After the report is complete, use `gld-report-pr-workflow` to copy the report into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
+10. After the draft PR is open, use `gld-report-review` for a separate GitHub review before any do-file generation.
 ```
 
 Short version:
 
 ```markdown
-Use `gld-full-survey-report` to create a complete GLD survey report for [ISO3 YEAR SURVEY] using the raw folder [path] and harmonized folder [path]. Save the report as `{ISO3}_{YEAR}_report.md` in the harmonized `Work` folder. After the report is complete and reviewed for unsupported claims, use `gld-report-pr-workflow` to publish only the report artifact to GitHub and open a draft PR.
+Use `gld-full-survey-report` to create a complete GLD survey report for [ISO3 YEAR SURVEY] using the raw folder [path] and harmonized folder [path]. Save the report as `{ISO3}_{YEAR}_report.md` in the harmonized `Work` folder. After the report is complete and reviewed for unsupported claims, use `gld-report-pr-workflow` to publish only the report artifact to GitHub and open a draft PR. Then use `gld-report-review` to review the PR before any do-file generation.
 ```
 
 ## Recommended Prompt: Follow-Up Survey Year
@@ -125,12 +142,13 @@ Please:
 8. Use unweighted counts for mapping decisions and weighted counts for distribution, coverage, or comparability checks.
 9. Run a final unsupported-claim review and make sure evidence gaps are stated clearly.
 10. After the report update is complete, use `gld-report-pr-workflow` to copy the report into the correct GLD folder structure in the GitHub repo, commit only the intended report artifact, push the branch, and open a draft pull request.
+11. After the draft PR is open, use `gld-report-review` for a separate GitHub review before any do-file generation.
 ```
 
 Short version:
 
 ```markdown
-Use the prior [ISO3 SURVEY] report as the baseline and create a shortened update report for [ISO3 YEAR SURVEY]. Check whether variable names, questionnaire routing, labor-status logic, weights, geography, wages, classifications, migration, or education changed. Only expand sections where something changed or evidence is unclear. Save the report as `{ISO3}_{YEAR}_report.md`, then use `gld-report-pr-workflow` to publish only the report artifact to GitHub and open a draft PR.
+Use the prior [ISO3 SURVEY] report as the baseline and create a shortened update report for [ISO3 YEAR SURVEY]. Check whether variable names, questionnaire routing, labor-status logic, weights, geography, wages, classifications, migration, or education changed. Only expand sections where something changed or evidence is unclear. Save the report as `{ISO3}_{YEAR}_report.md`, then use `gld-report-pr-workflow` to publish only the report artifact to GitHub and open a draft PR. Then use `gld-report-review` to review the PR before any do-file generation.
 ```
 
 ## Report Section Skills
@@ -149,6 +167,12 @@ Each section of the report is owned by a specialist skill.
 | Wages | What income concept is available, and how should main and secondary earnings be constructed? | [`gld-wage-report`](./gld-wage-report/SKILL.md) |
 | Industry and occupation classifications | What classification systems are used or inferable? | [`gld-classification-code-report`](./gld-classification-code-report/SKILL.md) |
 | Education | How do raw education categories map to GLD education levels? | [`gld-education-report`](./gld-education-report/SKILL.md) |
+
+## Report Review Skill
+
+| Review phase | Main question answered | Skill |
+|---|---|---|
+| Report PR review | Is the report code-ready, skill-compliant, and free of unsupported claims before do-file generation? | [`gld-report-review`](./gld-report-review/SKILL.md) |
 
 ## Supporting Skills
 
@@ -193,7 +217,7 @@ Use weighted counts for distribution or comparability checks, such as year-to-ye
 
 The report is the evidence layer that sits before harmonization coding. It documents what the raw data, questionnaire, official report, and technical materials support, so later coding decisions are traceable and reviewable.
 
-The intended workflow has two phases. The first phase creates the report. The second phase publishes the completed report to GitHub.
+The intended workflow has four phases. The first phase creates the report. The second phase publishes the report PR. The third phase reviews the report PR. The fourth phase uses the approved report for do-file generation.
 
 Report phase for a first survey:
 
@@ -217,11 +241,52 @@ Publication phase:
 3. Commit and push only the intended report artifact.
 4. Open a draft pull request.
 
-The report can later become the evidence base for coding. That separate handoff uses [`gld-report-to-do-file`](./gld-report-to-do-file/SKILL.md).
+Review phase:
+
+1. Use [`gld-report-review`](./gld-report-review/SKILL.md).
+2. Review the report PR against the GLD report skills.
+3. Leave inline GitHub comments on the report file.
+4. Have the report author update the same PR.
+5. Re-check and approve only when blocking comments are resolved.
+
+Only then can the report become the evidence base for coding. That separate handoff uses [`gld-report-to-do-file`](./gld-report-to-do-file/SKILL.md).
+
+## Report Review
+
+Use [`gld-report-review`](./gld-report-review/SKILL.md) after a report PR is open and before do-file generation.
+
+Recommended prompt:
+
+```markdown
+Please use `gld-report-review` to review this GLD report PR before any do-file generation:
+
+- PR: [PR URL or number]
+- Country/year/survey: [ISO3 YEAR SURVEY]
+- Report path in PR: [path to Work/{ISO3}_{YEAR}_report.md]
+- Raw survey folder, if available: [path]
+- Harmonized survey folder, if available: [path]
+
+Review only the report artifact unless I explicitly ask otherwise.
+
+Re-open `gld-full-survey-report` first. Then, for each report section, re-open the relevant specialist skill before reviewing that section.
+
+Leave inline GitHub comments on the report lines that need changes. Do not create a separate local review note as the main review output.
+
+Check that:
+- all required GLD sections are present and in order
+- each section has code-ready mappings
+- raw variables, universes, counts, and missing rules are stated
+- skill-specific rules are followed
+- constructible variables are not omitted without explanation
+- unsupported claims are flagged
+- secondary activity variables such as `empstat_2`, `ocusec_2`, `industrycat10_2`, `occup_2`, `whours_2`, `wage_no_compen_2`, and `unitwage_2` are either covered or explicitly marked unavailable
+
+Request changes if the report is not ready to be used by `gld-report-to-do-file`.
+```
 
 ## Report To Code
 
-Use [`gld-report-to-do-file`](./gld-report-to-do-file/SKILL.md) after a report has been approved.
+Use [`gld-report-to-do-file`](./gld-report-to-do-file/SKILL.md) only after a report has been approved through `gld-report-review`, unless the user explicitly accepts unresolved review risks.
 
 This skill creates a report-to-code plan and then guides do-file updates only for blocks where the report evidence is sufficient. It is designed to prevent coding from weak assumptions or variable names alone.
 

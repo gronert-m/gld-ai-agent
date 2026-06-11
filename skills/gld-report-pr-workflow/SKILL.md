@@ -1,6 +1,6 @@
 ---
 name: gld-report-pr-workflow
-description: Use when publishing a GLD survey report Markdown artifact to the gld-ai repository. Creates a country-year branch, preserves the GLD folder structure, places the report in the harmonized Work folder, commits only intended files, and opens a pull request.
+description: Use when publishing a GLD survey report Markdown artifact to the gld-ai repository. Creates a country-year branch, preserves the GLD folder structure, places the report in the harmonized Work folder, commits only intended files, opens a draft pull request, and hands off to gld-report-review before code generation.
 ---
 
 # GLD Report PR Workflow
@@ -60,6 +60,7 @@ Do not place report artifacts in `.codex`, a generic reports folder, or the raw 
 6. Commit with `Add {ISO3} {YEAR} survey report`.
 7. Push the branch.
 8. Open a draft pull request to the default branch unless the user requests another base.
+9. Tell the user the next step is `gld-report-review`; do not proceed to do-file generation from an unreviewed report PR.
 
 ## PR Body
 
@@ -72,6 +73,7 @@ Keep the PR description short and review-oriented:
 
 ## Notes
 - This is a report artifact only; it does not change harmonization code or data.
+- Next step: review this PR with `gld-report-review` before using the report for do-file generation.
 
 ## Validation
 - Confirmed report file exists at the expected GLD Work-folder path.
@@ -86,3 +88,4 @@ Keep the PR description short and review-oriented:
 - Do not use `git add -A` when the repository contains unrelated changes.
 - Do not open the PR from a branch that includes unrelated previous work.
 - If empty folders are needed for structure, use minimal placeholder files only when necessary.
+- Do not treat opening the report PR as approval for report-to-code. The review gate comes next.

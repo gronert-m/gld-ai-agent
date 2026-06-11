@@ -1,6 +1,6 @@
 ---
 name: gld-report-to-do-file
-description: Use when converting an approved GLD survey report such as `{ISO3}_{YEAR}_report.md` into a harmonized GLD Stata do-file. Requires a variable-level report-to-code plan, re-reading specialist skills before each touched block, applying the GLD do-file template, running alignment audits, quality checks, and routing unresolved evidence gaps back to the report or issue log.
+description: Use when converting a reviewed and approved GLD survey report such as `{ISO3}_{YEAR}_report.md` into a harmonized GLD Stata do-file. Requires a variable-level report-to-code plan, re-reading specialist skills before each touched block, applying the GLD do-file template, running alignment audits, quality checks, and routing unresolved evidence gaps back to the report or issue log.
 ---
 
 # GLD Report To Do-File
@@ -17,13 +17,16 @@ Identify these before writing code:
 
 - harmonized survey folder: `{ISO3}_{YEAR}_{SURVEY}_V##_M_V##_A_GLD`
 - raw survey folder: `{ISO3}_{YEAR}_{SURVEY}_V##_M`
-- approved report: `Work/{ISO3}_{YEAR}_report.md`
+- reviewed and approved report: `Work/{ISO3}_{YEAR}_report.md`
+- report PR review status or explicit user acceptance of unresolved review risk
 - existing harmonization do-file, if any: `Programs/{ISO3}_{YEAR}_{SURVEY}_V##_M_V##_A_GLD_ALL.do`
 - raw Stata files and any conversion/assembly code
 - questionnaires and technical documents used by the report
 - GLD do-file template and dictionary/manual references available in the repo
 
 If any input is missing, record the gap and continue only for blocks where evidence is sufficient.
+
+Do not start report-to-code from an unreviewed draft report unless the user explicitly says to proceed despite the missing `gld-report-review` approval.
 
 ## Required Supporting Skills
 
@@ -81,6 +84,7 @@ If quality checks are run, place check do-files/logs under the harmonized `Work`
 ## Non-Negotiable Rules
 
 - Do not code a variable only because the report mentions a plausible raw variable. The code must be supported by raw data and questionnaire/technical evidence.
+- Do not start coding if the report has unresolved blocking review comments, unless the user explicitly accepts the risk.
 - Do not code logic that is more specific than the report. If the do-file needs a decision not already supported by the report, mark the block `hold` and update the report or ask for human approval before coding.
 - Do not use harmonized output as raw evidence.
 - Do not relabel standard GLD variables or value labels.
@@ -97,6 +101,12 @@ If quality checks are run, place check do-files/logs under the harmonized `Work`
 Before editing the do-file, write `Work/{ISO3}_{YEAR}_report_to_code_plan.md`.
 
 The plan is mandatory and must be variable-level whenever possible. Use one row per GLD variable or tightly coupled variable set.
+
+Start the plan with a short approval note:
+
+```markdown
+Review status: approved through `gld-report-review` / user accepted unresolved review risk / not approved, coding held
+```
 
 Use this table:
 

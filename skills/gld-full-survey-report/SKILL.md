@@ -62,6 +62,10 @@ Use publication support when the user asks to commit the report, create a branch
 
 - `gld-report-pr-workflow`
 
+Use review support after the report PR is open and before any do-file generation:
+
+- `gld-report-review`
+
 ## Report Order
 
 Generate the report in this order:
@@ -202,6 +206,7 @@ If the user asks to publish the report to the `gld-ai` repository:
 3. Preserve the GLD folder structure in the repository.
 4. Place the report under the harmonized survey `Work` folder.
 5. Commit only the intended report artifact and open a draft pull request.
+6. Use `gld-report-review` to review the PR before any do-file generation.
 
 ## Completion Standard
 
@@ -212,3 +217,4 @@ The task is complete when:
 - specialist logic was applied for each section
 - final review found no unsupported claims
 - any unresolved evidence gaps are visible to the human reviewer
+- if a PR is opened, the report is ready for separate `gld-report-review` before coding
