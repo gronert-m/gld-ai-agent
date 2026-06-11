@@ -23,6 +23,8 @@ Use alongside:
 - `gld_isic_industry` for ISIC version and `industrycat_isic` rules.
 - `gld_isco_occupation` for ISCO version and `occup_isco` rules.
 
+Do not use this report section to propose survey-specific mappings for `industrycat5` or `industrycat4`. Those are given downstream GLD variables. The industry evidence should support `isic_version`, `industrycat_isic`, and the defensibility of `industrycat10`.
+
 ## Placement
 
 Add the section after `# Labor status` unless the user gives another order.
@@ -180,6 +182,7 @@ Use concise prose after each results table.
 - Do not choose a version from a few examples; use the full observed code set.
 - If detailed codes are not defensible for the survey as a whole, document the fallback.
 - If using a derived/converter variable from the raw file, still inspect the original raw code.
+- Do not propose manual mappings for `industrycat5` or `industrycat4`.
 
 ## Output skeleton
 

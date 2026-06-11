@@ -110,6 +110,7 @@ Only create a separate evidence-ledger file if the user explicitly asks for one.
 - Do not infer ISIC/ISCO/ISCED versions from a few examples; test the full observed code set.
 - Do not invent administrative names, education labels, industry labels, or occupation labels.
 - If value labels look contaminated, say so and use questionnaire/codebook labels when available.
+- Do not propose survey-specific mappings for `industrycat5`, `industrycat4`, `educat5`, or `educat4`; treat them as given downstream GLD variables.
 
 ## Translation Rule
 

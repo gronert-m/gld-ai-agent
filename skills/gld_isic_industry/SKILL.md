@@ -38,6 +38,8 @@ There are two separate decisions:
 
 Do not treat those as the same question.
 
+Do not manually map or revise `industrycat5` or `industrycat4`. Treat them as given downstream GLD variables. This skill focuses on `isic_version`, `industrycat_isic`, and the evidence needed for `industrycat10`.
+
 ## Step 1: Inspect the survey industry variables
 Find the raw industry variables first. In many surveys there are three levels:
 - a detailed raw industry code, often used for `industry_orig`
@@ -183,6 +185,7 @@ label var industrycat_isic "ISIC code of primary job 7 day recall"
 - If raw codes are numeric, leading zeros are restored before taking the first two digits.
 - Any cases still inconsistent after fallback are documented and left missing.
 - `industrycat_isic` is restricted to the employed universe where appropriate.
+- `industrycat5` and `industrycat4` are not manually mapped or revised.
 
 ## Search tips
 Find the helper file quickly:

@@ -160,7 +160,7 @@ Some report sections need deeper harmonization logic. These supporting skills ar
 | Migration | [`gld_migration`](./gld_migration/SKILL.md) | Supports construction of `migrated_*` variables. |
 | Industry | [`gld_isic_industry`](./gld_isic_industry/SKILL.md) | Supports ISIC version and `industrycat_isic` decisions. |
 | Occupation | [`gld_isco_occupation`](./gld_isco_occupation/SKILL.md) | Supports ISCO version and `occup_isco` decisions. |
-| Education | [`gld-education-levels`](./gld-education-levels/SKILL.md) | Supports education-level harmonization into `educat7`, `educat5`, and `educat4`. |
+| Education | [`gld-education-levels`](./gld-education-levels/SKILL.md) | Supports education-level harmonization into `educat7`; `educat5` and `educat4` are downstream givens and should not be mapped separately. |
 | Stata execution | [`stata-app-location`](./stata-app-location/SKILL.md) | Helps run Stata diagnostics or harmonization scripts locally. |
 
 ## Evidence Rule

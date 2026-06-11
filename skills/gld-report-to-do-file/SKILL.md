@@ -154,8 +154,10 @@ For each block marked `code`:
 3. Reproduce the counts or mappings from the report.
 4. Apply the variable-specific hard rules before writing code. In particular:
    - derive `industrycat10` from `industrycat_isic` using the selected ISIC-version shortcut, not from an ad hoc raw-code range;
+   - do not manually map or revise `industrycat5` or `industrycat4`; treat them as given downstream GLD variables and preserve approved template logic;
    - for ISIC Rev. 4, code `55/56` as commerce and `49/53 58/63` as transport and communications;
    - derive `occup` from `occup_isco` and recode armed-forces ISCO codes beginning with `0` to GLD `occup = 10`;
+   - map survey education evidence to `educat7` only; do not manually map or revise `educat5` or `educat4`;
    - block wage and migration coding unless the report or specialist note gives enough detail for the exact construction.
 5. Write Stata code using GLD template marker blocks.
 6. Add comments only for non-obvious decisions, evidence gaps, or conservative missing-value choices.

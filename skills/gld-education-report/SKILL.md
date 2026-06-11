@@ -9,7 +9,7 @@ description: Use when adding or recreating the education section of a GLD intake
 
 Create a concise, human-readable education section for a GLD survey report.
 
-This skill documents the evidence behind the education mapping. It is not a replacement for the harmonization coding rules. Use `gld-education-levels` when deciding how to code `educat7`, `educat5`, and `educat4`.
+This skill documents the evidence behind the education mapping. It is not a replacement for the harmonization coding rules. Use `gld-education-levels` when deciding how to code `educat7`. Do not propose separate mappings for `educat5` or `educat4`; those are given downstream GLD variables.
 
 ## Placement
 
@@ -168,6 +168,7 @@ Before adding the section, verify:
 - every raw category has an `educat7` mapping or an explicit unresolved/missing note
 - the mapping table uses raw labels, not only codes
 - broad completed-level labels are not mapped mechanically to incomplete categories
+- the section does not propose survey-specific mappings for `educat5` or `educat4`
 
 ## Output skeleton
 

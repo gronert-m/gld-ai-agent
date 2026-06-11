@@ -1,13 +1,15 @@
 ---
 name: gld-education-levels
-description: Use when harmonizing GLD education levels from a survey education-attainment variable, especially to create `educat7`, derive `educat5` and `educat4`, and verify that the education ladder is not left all missing.
+description: Use when harmonizing GLD education levels from a survey education-attainment variable, especially to create `educat7` and verify that downstream education variables remain consistent. `educat5` and `educat4` are givens and should not be mapped separately.
 ---
 
 # GLD Education Levels
 
 ## Overview
 
-Use this skill when a GLD do-file needs `educat7`, `educat5`, and `educat4` from a raw education-attainment variable. The key rule is to map the ordered attainment variable into `educat7` first, then derive the coarser GLD education variables from that result.
+Use this skill when a GLD do-file needs `educat7` from a raw education-attainment variable. The key rule is to map the ordered attainment variable into `educat7`.
+
+Do not manually map or revise `educat5` and `educat4`. Treat them as given downstream GLD variables. If an existing approved template derives or labels them, preserve that code; do not create survey-specific recodes from the raw source.
 
 ## Workflow
 
@@ -67,19 +69,19 @@ Use `Primary incomplete` only when an incomplete-primary category, completed-gra
 or current-attendance evidence supports it. Do not infer primary incompletion from the bare
 label `Primary` in a highest-completed-level variable.
 
-### 3. Derive `educat5` and `educat4` from `educat7`
+### 3. Do not map `educat5` and `educat4` separately
 
-After `educat7` is coded, derive the coarser GLD variables from it rather than remapping the raw source again. This keeps the education ladder internally consistent.
+After `educat7` is coded, leave `educat5` and `educat4` to the standard GLD downstream logic already present in the approved template or project convention.
 
-Use the survey-specific GLD conventions already present in the do-file template or project practice, but the important rule is:
-- `educat7` is the source
-- `educat5` and `educat4` are downstream derivations
+The important rule is:
+- `educat7` is the survey-specific mapping target
+- `educat5` and `educat4` are givens and should not be touched through survey-specific raw-data mappings
 
 ### 4. Treat detail gaps as detail gaps, not as a reason to skip coding
 
 If exact years of schooling, ISCED detail, or completed-grade information are unavailable:
 - still code `educat7` if ordered attainment exists
-- derive `educat5` and `educat4` from it
+- do not manually remap `educat5` or `educat4`
 - record the limitation in `educy`, `educat_isced`, or the harmonization notes as appropriate
 
 Do not leave the whole GLD education ladder uncoded just because finer education variables are unavailable.
@@ -88,7 +90,7 @@ Do not leave the whole GLD education ladder uncoded just because finer education
 
 Before finishing the survey:
 - verify `educat7` is not all missing
-- verify `educat5` and `educat4` were derived from `educat7`
+- verify `educat5` and `educat4` were not manually remapped from the raw education source
 - check whether the final cleanup block would drop any of these variables
 - add a note if the coding is approximate because the raw categories are broader than GLD
 
@@ -109,6 +111,6 @@ If `educat7` is entirely missing at the end, treat that as an unresolved harmoni
 
 If a survey has a variable like `B7` for highest attained education:
 - map `B7` into `educat7`
-- derive `educat5` and `educat4` from `educat7`
+- leave `educat5` and `educat4` to the approved downstream GLD logic
 - document any compressed categories, such as combined tertiary groups
 - note separately if `educy` or ISCED cannot be recovered

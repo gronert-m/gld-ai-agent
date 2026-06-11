@@ -100,7 +100,7 @@ Include these rows unless the user narrows the scope.
 | `urban` | Urban/rural residence |  |  | Name the urban/rural variable if found. |
 | `subnatid1/subnatid2/subnatid3` | Subnational geography |  |  | Note the available geography variable and level if clear from labels. |
 | `school` | Current school attendance |  |  | Name current-attendance or education-participation variables if found. |
-| `educat7/educat5/educat4` | Highest education level |  |  | Name education level and grade variables if found. |
+| `educat7/educat5/educat4` | Highest education level |  |  | Name education level and grade variables if found. Map evidence to `educat7`; `educat5` and `educat4` are downstream givens and should not be mapped separately. |
 | `lstatus` | Current labor-force status |  |  | Name worked, absence, search, availability, or derived labor-status variables if found. |
 | `nlfreason` | Reason outside labor force |  |  | Name reason variables or derived reason indicators if found. |
 | `potential_lf` | Potential labor force |  |  | Name search, availability, or derived potential-labor-force variables if found. |
