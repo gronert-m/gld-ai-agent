@@ -42,6 +42,8 @@ Use these section skills in sequence:
 - `gld-classification-code-report`
 - `gld-education-report`
 
+`gld-variable-availability-checklist` supports both `# Variable availability status` and `# Other constructible GLD variables`.
+
 The agent must open and follow the relevant specialist skill before drafting each section. Do not draft a section from memory, from a previous report, or from the orchestrator alone. The orchestrator defines the order and evidence standard; the specialist skill defines the section-specific structure, required tables, exact columns, status symbols, and validation checks.
 
 Use `gld-language-style` whenever drafting or revising narrative prose. The report should be code-ready without sounding like a code diary. It should use plain language, state evidence gaps directly, and avoid em-dashes or over-polished AI transitions.
@@ -76,6 +78,7 @@ Generate the report in this order:
 ```markdown
 # Intake materials
 # Variable availability status
+# Other constructible GLD variables
 # Subnational ID
 # Weights and observations
 # Migration
@@ -100,6 +103,7 @@ Only create a separate evidence-ledger file if the user explicitly asks for one.
 |---|---|---|
 | Intake materials | folder contents in `Doc`, `Data`, `Programs`, prior harmonized folders | say not found or partial |
 | Variable availability | raw data metadata and variable/value labels only | mark unavailable or uncertain; do not use harmonized variables as raw evidence |
+| Other constructible GLD variables | dataset evidence for constructible variables not fully covered by specialist sections, including `relationharm`, `marital`, `disability`, `firmsize`, secondary-job detail, annual hours, and survey or classification metadata | state unavailable, uncertain, or covered in another section; do not silently omit constructible variables |
 | Subnational ID | official report geography, raw geography variables, external admin reference such as Statoids | do not claim representativeness beyond evidence |
 | Weights and observations | raw observations, raw weight variable, raw age/sex/urban/geography variables, WDI benchmark where available | flag benchmark or coverage gaps plainly |
 | Migration | questionnaire migration wording, raw migration variables, migration reference period, origin geography, reason labels, do-file only as a check | do not infer migration from variable names alone |
@@ -164,6 +168,7 @@ Run temporary diagnostics when needed, especially for:
 
 - unique ID checks
 - raw variable availability
+- other constructible GLD variable checks, including demographics, relationship, marital status, disability, firm size, secondary activity, annual hours, and metadata
 - raw value labels
 - weighted/unweighted coverage
 - migration status, origin, and reason checks
@@ -187,6 +192,31 @@ For each report section:
 
 Do not replace required specialist-skill tables with custom table formats unless the user explicitly asks. If additional detail is useful, add it after the required table as a supplemental table or prose note.
 
+### Required Section: Other Constructible GLD Variables
+
+After `# Variable availability status`, add `# Other constructible GLD variables`.
+
+This section prevents constructible GLD variables from being missed merely because they do not have a dedicated specialist section. Use the expanded `gld-variable-availability-checklist` as the starting evidence source, then write a short code-ready table.
+
+Required table:
+
+| GLD variable/block | Raw source variable(s) | Availability | Construction note | Report-to-code action |
+|---|---|---|---|---|
+
+Minimum rows to consider:
+
+- `relationharm`
+- `marital`
+- `disability`
+- `firmsize`
+- secondary-job detail not already covered elsewhere
+- `whours_year` or other annual/full-year hours variables
+- survey metadata such as year, wave, quarter, visit, panel, or module identifiers
+- classification metadata such as ISCED, ISIC, ISCO, ICLS, or national-classification variables
+- any other GLD variable visibly constructible from the raw data
+
+Use `covered elsewhere` in `Report-to-code action` when the construction is fully documented in a later specialist section. Use `hold` when the raw evidence is incomplete. Do not leave a constructible variable out without saying whether it is unavailable, covered elsewhere, code-ready, or held.
+
 ### 4. Final Review Pass
 
 Before finishing, review the full report:
@@ -194,6 +224,7 @@ Before finishing, review the full report:
 - every section exists in the required order
 - every table has the expected columns
 - every section follows the relevant specialist skill's required headings, table formats, status symbols, and validation checks
+- `# Other constructible GLD variables` identifies non-core but constructible GLD variables, or states that none were found
 - every statistic comes from raw data, official reports, or documented diagnostics
 - every source-based claim names the source type
 - no section uses harmonized variables as raw evidence

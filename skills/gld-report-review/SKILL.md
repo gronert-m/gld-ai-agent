@@ -82,6 +82,7 @@ The report must include these sections in this order:
 ```markdown
 # Intake materials
 # Variable availability status
+# Other constructible GLD variables
 # Subnational ID
 # Weights and observations
 # Migration
@@ -117,6 +118,7 @@ Use this checklist while re-reading the relevant specialist skill.
 |---|---|
 | Intake materials | Documents, raw data, questionnaire, report, technical notes, existing do-file, and prior materials are listed as found, missing, or partial. |
 | Variable availability | Required rows are present; status symbols are used correctly; `pid` uniqueness is checked; secondary-job rows are explicit. |
+| Other constructible GLD variables | Relationship, marital status, disability, firm size, secondary-job detail, annual hours, survey metadata, classification metadata, and other visible GLD variables are either code-ready, covered elsewhere, unavailable, or held with a reason. |
 | Subnational ID | Representativeness level is documented; `subnatidsurvey` aligns with representativeness; code-name formatting such as `01 - Name` is used when constructing IDs. |
 | Weights and observations | Raw observations and raw weighted population are shown; WDI/external benchmark is checked where expected; weighted and unweighted uses are not mixed. |
 | Migration | Migration definition, reference period, origin geography, reason variables, and missing/unavailable pieces are explicit. |
@@ -132,6 +134,10 @@ Constructible variables must not disappear silently.
 
 Leave an inline comment when the raw data or report evidence suggests a variable can be constructed but the report does not explain it. Common omissions:
 
+- `relationharm`
+- `marital`
+- `disability`
+- `firmsize`
 - `empstat_2`
 - `ocusec_2`
 - `industrycat10_2`
@@ -139,11 +145,14 @@ Leave an inline comment when the raw data or report evidence suggests a variable
 - `whours_2`
 - `wage_no_compen_2`
 - `unitwage_2`
+- `whours_year` or annual/full-year hours
 - `migrated_from_code`
 - `migrated_reason`
 - `educat7`
 - `industrycat_isic`
 - `occup_isco`
+- survey metadata, including year, wave, quarter, visit, module, or panel variables
+- classification metadata, including ISCED, ISIC, ISCO, ICLS, or national-classification variables
 
 If a variable cannot be constructed, the report should say why. Missing without explanation is a review finding.
 
@@ -261,6 +270,7 @@ Check that:
 - raw variables, universes, counts, and missing rules are stated
 - skill-specific rules are followed
 - constructible variables are not omitted without explanation
+- the `Other constructible GLD variables` section covers relationship, marital status, disability, firm size, annual hours, metadata, and secondary-job details where visible
 - unsupported claims are flagged
 - caveats and GLD versus GMD/SARMD comparison notes follow `gld-language-style`
 - secondary activity variables such as `empstat_2`, `ocusec_2`, `industrycat10_2`, `occup_2`, `whours_2`, `wage_no_compen_2`, and `unitwage_2` are either covered or explicitly marked unavailable

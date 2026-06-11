@@ -21,6 +21,7 @@ The report should be built in this order:
 ```markdown
 # Intake materials
 # Variable availability status
+# Other constructible GLD variables
 # Subnational ID
 # Weights and observations
 # Migration
@@ -57,6 +58,7 @@ For later years in the same survey series, do not recreate the whole report from
 - whether questionnaire routing changed
 - whether labor-status logic changed
 - whether weights, geography, or representativeness changed
+- whether relationship, marital status, disability, firm size, metadata, or other constructible GLD variables changed
 - whether wage, industry, occupation, education, or migration source variables changed
 - whether previous evidence gaps were resolved or new gaps appeared
 
@@ -84,6 +86,7 @@ Please:
 5. Build the report in the required order:
    - Intake materials
    - Variable availability status
+   - Other constructible GLD variables
    - Subnational ID
    - Weights and observations
    - Migration
@@ -133,6 +136,7 @@ Please:
    - weights or population coverage
    - subnational geography or representativeness
    - migration variables
+   - relationship, marital status, disability, firm size, metadata, or other constructible GLD variables
    - employment-status or sector variables
    - secondary activity variables, including `empstat_2`, `ocusec_2`, secondary hours, and secondary earnings/unit variables
    - wage variables, wage universe, units, or brackets
@@ -150,7 +154,7 @@ Please:
 Short version:
 
 ```markdown
-Use the prior [ISO3 SURVEY] report as the baseline and create a shortened update report for [ISO3 YEAR SURVEY]. Check whether variable names, questionnaire routing, labor-status logic, weights, geography, wages, classifications, migration, or education changed. Only expand sections where something changed or evidence is unclear. Save the report as `{ISO3}_{YEAR}_report.md`, then use `gld-report-pr-workflow` to publish only the report artifact to GitHub and open a draft PR. Then use `gld-report-review` to review the PR before any do-file generation.
+Use the prior [ISO3 SURVEY] report as the baseline and create a shortened update report for [ISO3 YEAR SURVEY]. Check whether variable names, questionnaire routing, labor-status logic, weights, geography, other constructible GLD variables, wages, classifications, migration, or education changed. Only expand sections where something changed or evidence is unclear. Save the report as `{ISO3}_{YEAR}_report.md`, then use `gld-report-pr-workflow` to publish only the report artifact to GitHub and open a draft PR. Then use `gld-report-review` to review the PR before any do-file generation.
 ```
 
 ## Report Section Skills
@@ -161,6 +165,7 @@ Each section of the report is owned by a specialist skill.
 |---|---|---|
 | Intake materials | What evidence files do we have? | [`gld-intake-materials-checklist`](./gld-intake-materials-checklist/SKILL.md) |
 | Variable availability status | Which GLD variable blocks are visible in the raw data? | [`gld-variable-availability-checklist`](./gld-variable-availability-checklist/SKILL.md) |
+| Other constructible GLD variables | Which constructible GLD variables outside the main specialist sections should not be missed? | [`gld-variable-availability-checklist`](./gld-variable-availability-checklist/SKILL.md) |
 | Subnational ID | What geography is available, and what level is representative? | [`gld-subnational-representativeness-report`](./gld-subnational-representativeness-report/SKILL.md) |
 | Weights and observations | Does the weighted sample align with expected population coverage? | [`gld-weights-observations-report`](./gld-weights-observations-report/SKILL.md) |
 | Migration | Can migration variables be constructed from the raw data? | [`gld-migration-report`](./gld-migration-report/SKILL.md) |
@@ -290,6 +295,7 @@ Check that:
 - raw variables, universes, counts, and missing rules are stated
 - skill-specific rules are followed
 - constructible variables are not omitted without explanation
+- the `Other constructible GLD variables` section covers relationship, marital status, disability, firm size, annual hours, metadata, and secondary-job details where visible
 - unsupported claims are flagged
 - narrative prose follows `gld-language-style`, especially caveats and GLD versus GMD/SARMD comparison notes
 - secondary activity variables such as `empstat_2`, `ocusec_2`, `industrycat10_2`, `occup_2`, `whours_2`, `wage_no_compen_2`, and `unitwage_2` are either covered or explicitly marked unavailable
@@ -303,7 +309,7 @@ Use [`gld-report-to-do-file`](./gld-report-to-do-file/SKILL.md) only after a rep
 
 This skill creates a report-to-code plan and then guides do-file updates only for blocks where the report evidence is sufficient. It is designed to prevent coding from weak assumptions or variable names alone.
 
-The report-to-code plan must be variable-level whenever possible. The agent should re-open the relevant report section and specialist skill immediately before coding each touched block, then record the coding action and validation result in the plan.
+The report-to-code plan must be variable-level whenever possible. Before coding, it must include a traceability table that links each report decision to the exact do-file variable or HTML-style block and tracks whether it was implemented. The agent should re-open the relevant report section and specialist skill immediately before coding each touched block, then record the coding action and validation result in the plan.
 
 Recommended prompt:
 
@@ -317,27 +323,32 @@ Please use `gld-report-to-do-file` to convert the approved report into the GLD d
 
 Do not just read the orchestrator once. For every topic or variable block you touch, re-open and follow the relevant specialist skill at the moment you code that block. Read the report section and the specialist skill together before editing.
 
-For each block:
-1. Read the relevant report section.
-2. Re-read the relevant specialist skill.
-3. Inspect the existing do-file block inside its HTML-style tags.
-4. Verify the raw variables cited in the report.
-5. Implement only the coding decisions supported by the report and raw/questionnaire evidence.
-6. Do not add extra assumptions or mappings that are not in the report.
-7. If the report is incomplete or conflicts with the raw data, stop coding that block and record it as `hold`.
-8. After coding, validate that the do-file logic matches the report exactly.
-
-Create or update `Work/{ISO3}_{YEAR}_report_to_code_plan.md` with one row per coded GLD variable or tightly coupled variable set showing:
+Before editing any do-file block, create or update `Work/{ISO3}_{YEAR}_report_to_code_plan.md` with a traceability table that includes:
 - report section
-- exact report decision implemented
+- report decision
+- GLD variable/block
+- do-file variable/block
+- evidence status
+- coding action
+- implementation status
 - raw variables used
 - questionnaire/document evidence
 - specialist skill re-read
-- coding action
 - validation result
 - unresolved issues
 
-The plan must include separate rows for secondary counterparts such as `empstat_2/ocusec_2`, `industrycat10_2/occup_2/whours_2`, and `wage_no_compen_2/unitwage_2` whenever the report identifies secondary activity or secondary earnings sources. If the report does not support coding them, mark those rows as `hold` rather than omitting them.
+For each block:
+1. Read the relevant report section.
+2. Re-read the relevant specialist skill.
+3. Confirm the traceability table links the report decision to the do-file variable or HTML-style block.
+4. Inspect the existing do-file block inside its HTML-style tags.
+5. Verify the raw variables cited in the report.
+6. Implement only the coding decisions supported by the report and raw/questionnaire evidence.
+7. Do not add extra assumptions or mappings that are not in the report.
+8. If the report is incomplete or conflicts with the raw data, stop coding that block and record it as `hold`.
+9. After coding, update implementation status and validate that the do-file logic matches the report exactly.
+
+The plan must include separate rows for constructible variables from `# Other constructible GLD variables` and for secondary counterparts such as `empstat_2/ocusec_2`, `industrycat10_2/occup_2/whours_2`, and `wage_no_compen_2/unitwage_2` whenever the report identifies secondary activity or secondary earnings sources. If the report does not support coding them, mark those rows as `hold` rather than omitting them.
 
 Apply these guardrails:
 - Do not manually map `educat5`, `educat4`, `industrycat5`, or `industrycat4`; these are downstream givens.

@@ -1,11 +1,11 @@
 ---
 name: gld-variable-availability-checklist
-description: Use when preparing a dataset-only GLD intake table that checks whether key raw variables are available for harmonization, including weights, IDs, age, sex, geography, education, labor status, secondary jobs, full-year/usual activity, industry, and occupation.
+description: Use when preparing a dataset-only GLD constructability checklist that checks whether raw variables are available for harmonization, including weights, IDs, demographics, household relationship, marital status, disability, geography, education, labor status, firm size, secondary jobs, full-year or annual hours, industry, occupation, wages, migration, and metadata.
 ---
 
 # GLD Variable Availability Checklist
 
-Use this skill when the user asks whether a raw survey has the basic information needed for GLD harmonization, especially during intake, triage, recycle/inherit review, or before drafting variable mappings.
+Use this skill when the user asks whether a raw survey has the information needed for GLD harmonization, especially during intake, triage, recycle/inherit review, or before drafting variable mappings.
 
 The output is a dataset-evidence section in a Markdown report, not a harmonization decision. It should tell the human reviewer whether the raw dataset contains variables or variable blocks that can support core GLD variables.
 
@@ -23,7 +23,7 @@ Examples:
 - `HND_2022_report.md`
 - `MUS_2012_report.md`
 
-This report file can contain other harmonization notes later. This skill owns only the variable availability section. If the report already exists, update or insert only the section headed `# Variable availability status` unless the user asks for broader edits.
+This report file can contain other harmonization notes later. This skill owns the `# Variable availability status` section and provides the source checklist for `# Other constructible GLD variables` in the full survey report. If the report already exists, update or insert only those sections unless the user asks for broader edits.
 
 The section must start exactly as follows:
 
@@ -97,6 +97,9 @@ Include these rows unless the user narrows the scope.
 | `pid` | Person identifier |  |  | Confirm whether the person identifier is unique within household. If not unique, check whether IDs are reused across quarters, waves, visits, panels, or other repeated records. |
 | `age` | Age in completed years |  |  | Confirm completed years and missing/special codes. |
 | `male` | Sex |  |  | Confirm categories and missing/special codes. |
+| `relationharm` | Relationship to household head |  |  | Name relationship variables if found; note whether household head can be identified. |
+| `marital` | Marital status |  |  | Name marital-status variables if found. |
+| `disability` | Disability status |  |  | Name disability, functional-difficulty, or health-limitation variables if found. |
 | `urban` | Urban/rural residence |  |  | Name the urban/rural variable if found. |
 | `subnatid1/subnatid2/subnatid3` | Subnational geography |  |  | Note the available geography variable and level if clear from labels. |
 | `school` | Current school attendance |  |  | Name current-attendance or education-participation variables if found. |
@@ -107,6 +110,7 @@ Include these rows unless the user narrows the scope.
 | `underemployment` | Time-related underemployment |  |  | Name hours, desire/availability, or derived underemployment variables if found. |
 | `empstat` | Main-job employment status |  |  | Wage employee, self-employed, employer, unpaid worker. |
 | `ocusec` | Public/private sector |  |  | Name public/private/ownership-sector variables if found. |
+| `firmsize` | Firm or establishment size |  |  | Name number-of-workers, establishment-size, or firm-size bracket variables if found. |
 | `industry_orig/industrycat_isic/industrycat10` | Main-job industry |  |  | Name industry code or label variables if found. |
 | `occup_orig/occup_isco/occup` | Main-job occupation |  |  | Name occupation code or label variables if found. |
 | `whours` | Main-job hours |  |  | Name actual or usual hours variables if found. |
@@ -116,8 +120,12 @@ Include these rows unless the user narrows the scope.
 | `industrycat10_2/occup_2` | Secondary-job industry and occupation |  |  | Name secondary industry and occupation variables if found; note if only one is available. |
 | `whours_2` | Secondary-job hours |  |  | Name secondary actual or usual hours variables if found. |
 | `wage_no_compen_2/unitwage_2` | Secondary-job earnings |  |  | Name secondary exact earnings, earnings bracket, and pay-period variables if found. |
+| `whours_year/annual hours` | Annual, usual, or full-year hours |  |  | Name annual, usual, months-worked, weeks-worked, or full-year hours variables if found. |
 | `_year variables` | Full-year/usual activity status |  |  | Name full-year/usual activity variables if found; if none are found, leave raw variable name(s) and notes blank. |
 | `migrated_*` | Migration information |  |  | Name migration timing, origin, destination, or reason variables if found. |
+| `survey metadata` | Survey year, round, wave, quarter, visit, module, or panel metadata |  |  | Name metadata variables that affect IDs, weights, or pooled-period interpretation. |
+| `classification metadata` | ISCED, ISIC, ISCO, ICLS, or national-classification metadata |  |  | Name raw/documented metadata variables if present in the dataset. If only documentation supports this, keep the row yellow or red because this section is dataset-only. |
+| `other constructible GLD variables` | Other GLD variables visible in the raw data but not listed above |  |  | Use this row to avoid silently missing constructible variables outside the main specialist sections. |
 
 ## Routing Guidance
 
@@ -134,6 +142,8 @@ Use the checklist to route work:
 |---|---|---:|---|---|
 | `weight` | Expansion weight | 🟢 | `FACTOR` |  |
 | `pid` | Person identifier | 🟡 | `HOGAR` `PERSONA` | Candidate person ID exists, but uniqueness within household must be checked; if duplicates remain, inspect whether IDs repeat across quarters or waves. |
+| `relationharm` | Relationship to household head | 🟢 | `PARENTESCO` |  |
+| `firmsize` | Firm or establishment size | 🟢 | `P45` | Firm-size bracket found for employed respondents. |
 | `lstatus` | Current labor-force status | 🟢 | `CA501` `CA503` `CA511` `CA512` |  |
 | `secondary job indicator` | Whether respondent has a secondary job/activity | 🔴 |  |  |
 | `wage_no_compen_2/unitwage_2` | Secondary-job earnings | 🔴 |  |  |
@@ -148,4 +158,6 @@ Before finalizing the checklist:
 - confirm red rows are not over-explained; leave notes blank unless a nuance is important for review
 - confirm household and person identifiers are checked with data, not inferred from variable names alone
 - if `pid` is not unique within household, confirm whether reuse reflects quarters, waves, visits, panels, or another repeated-record structure
+- confirm constructible non-labor variables such as `relationharm`, `marital`, `disability`, and metadata are not omitted merely because they are outside the main labor sections
+- confirm constructible job-detail variables such as `firmsize`, secondary-job variables, and annual hours are checked explicitly
 - confirm no status relies only on a questionnaire, codebook, prior-year do-file, or existing harmonized output

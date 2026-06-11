@@ -85,6 +85,7 @@ If quality checks are run, place check do-files/logs under the harmonized `Work`
 
 - Do not code a variable only because the report mentions a plausible raw variable. The code must be supported by raw data and questionnaire/technical evidence.
 - Do not start coding if the report has unresolved blocking review comments, unless the user explicitly accepts the risk.
+- Do not start coding until the report-to-code traceability table exists and links each report decision to the exact do-file variable or HTML-style block to be implemented.
 - Do not code logic that is more specific than the report. If the do-file needs a decision not already supported by the report, mark the block `hold` and update the report or ask for human approval before coding.
 - Do not use harmonized output as raw evidence.
 - Do not relabel standard GLD variables or value labels.
@@ -108,22 +109,29 @@ Start the plan with a short approval note:
 Review status: approved through `gld-report-review` / user accepted unresolved review risk / not approved, coding held
 ```
 
+Then create the report-to-code traceability table before coding. The table must make the handoff explicit:
+
+```text
+Report decision -> do-file variable/block -> implementation status
+```
+
 Use this table:
 
-| GLD variable/block | Report section | Exact report decision implemented | Evidence status | Coding action | Raw source variables | Questionnaire/document evidence | Specialist skill re-read | Validation result | Notes |
-|---|---|---|---|---|---|---|---|---|---|
-| `weight` | Weights and observations |  | cleared / partial / missing | code / preserve / hold |  |  | `gld-weights-observations-report` |  |  |
-| `subnatid1/subnatidsurvey` | Subnational ID |  | cleared / partial / missing | code / preserve / hold |  |  | `gld_subnational_ids` |  |  |
-| `educat7` | Education |  | cleared / partial / missing | code / preserve / hold |  |  | `gld-education-levels` |  |  |
-| `lstatus` | Labor status |  | cleared / partial / missing | code / preserve / hold |  |  | `gld_labor_status` |  |  |
-| `empstat/ocusec` | Employment status and sector |  | cleared / partial / missing | code / preserve / hold |  |  | `gld-employment-status-sector-report` |  |  |
-| `empstat_2/ocusec_2` | Employment status and sector |  | cleared / partial / missing | code / preserve / hold |  |  | `gld-employment-status-sector-report` |  |  |
-| `industrycat_isic/industrycat10` | Industry and occupation classifications |  | cleared / partial / missing | code / preserve / hold |  |  | `gld_isic_industry` |  |  |
-| `occup_isco/occup` | Industry and occupation classifications |  | cleared / partial / missing | code / preserve / hold |  |  | `gld_isco_occupation` |  |  |
-| `industrycat10_2/occup_2/whours_2` | Secondary activity details |  | cleared / partial / missing | code / preserve / hold |  |  | `gld-employment-status-sector-report`; `gld_isic_industry`; `gld_isco_occupation` |  |  |
-| `wage_no_compen/unitwage` | Wages |  | cleared / partial / missing | code / preserve / hold |  |  | `gld-wage-report`; `gld_wage_no_compen` |  |  |
-| `wage_no_compen_2/unitwage_2` | Wages |  | cleared / partial / missing | code / preserve / hold |  |  | `gld-wage-report`; `gld_wage_no_compen` |  |  |
-| `migrated_*` | Migration |  | cleared / partial / missing | code / preserve / hold |  |  | `gld-migration-report`; `gld_migration` |  |  |
+| Report section | Report decision | GLD variable/block | Do-file variable/block | Evidence status | Coding action | Implementation status | Raw source variables | Questionnaire/document evidence | Specialist skill re-read | Validation result | Notes |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Weights and observations |  | `weight` | `<_weight_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-weights-observations-report` |  |  |
+| Other constructible GLD variables |  | `relationharm/marital/disability/firmsize` | relevant HTML-style blocks | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-variable-availability-checklist`; relevant variable skill if available |  |  |
+| Subnational ID |  | `subnatid1/subnatidsurvey` | `<_subnatid1_>` `<_subnatidsurvey_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld_subnational_ids` |  |  |
+| Education |  | `educat7` | `<_educat7_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-education-levels` |  |  |
+| Labor status |  | `lstatus` | `<_lstatus_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld_labor_status` |  |  |
+| Employment status and sector |  | `empstat/ocusec` | `<_empstat_>` `<_ocusec_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-employment-status-sector-report` |  |  |
+| Employment status and sector |  | `empstat_2/ocusec_2` | `<_empstat_2_>` `<_ocusec_2_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-employment-status-sector-report` |  |  |
+| Industry and occupation classifications |  | `industrycat_isic/industrycat10` | `<_industrycat_isic_>` `<_industrycat10_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld_isic_industry` |  |  |
+| Industry and occupation classifications |  | `occup_isco/occup` | `<_occup_isco_>` `<_occup_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld_isco_occupation` |  |  |
+| Secondary activity details |  | `industrycat10_2/occup_2/whours_2` | relevant secondary HTML-style blocks | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-employment-status-sector-report`; `gld_isic_industry`; `gld_isco_occupation` |  |  |
+| Wages |  | `wage_no_compen/unitwage` | `<_wage_no_compen_>` `<_unitwage_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-wage-report`; `gld_wage_no_compen` |  |  |
+| Wages |  | `wage_no_compen_2/unitwage_2` | `<_wage_no_compen_2_>` `<_unitwage_2_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-wage-report`; `gld_wage_no_compen` |  |  |
+| Migration |  | `migrated_*` | relevant migration HTML-style blocks | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-migration-report`; `gld_migration` |  |  |
 
 Coding action definitions:
 
@@ -131,7 +139,7 @@ Coding action definitions:
 - `preserve`: keep an existing approved block unchanged, or keep the variable missing.
 - `hold`: do not code until the report, questionnaire review, or human decision is updated.
 
-Do not start editing a variable block until its plan row has an exact report decision and a specialist skill listed. Fill the validation result after coding and rerunning the relevant checks.
+Do not start editing a variable block until its plan row has a report decision, do-file variable or block, coding action, and specialist skill listed. Fill `Implementation status` and `Validation result` after coding and rerunning the relevant checks.
 
 ### 2. Choose The Do-File Starting Point
 
@@ -234,6 +242,7 @@ Before finishing, run a final alignment audit. Verify:
 
 - every coded variable has a row in the report-to-code plan
 - every coded variable cites the report decision it implements
+- every coded variable links the report decision to the exact do-file variable or HTML-style block
 - every report decision marked `code` appears in the do-file
 - if the report identifies secondary-job sources, secondary counterparts such as `empstat_2/ocusec_2`, `industrycat10_2/occup_2/whours_2`, and `wage_no_compen_2/unitwage_2` are either coded or explicitly marked `hold`
 - no extra mapping, universe restriction, imputation, or fallback was added without being recorded in the plan
