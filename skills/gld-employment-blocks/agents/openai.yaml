@@ -1,0 +1,4 @@
+interface:
+  display_name: "GLD Employment Blocks"
+  short_description: "Trace GLD labor status from skip logic."
+  default_prompt: "Use $gld-employment-blocks to identify mutually exclusive employment blocks and unemployment logic from a labor questionnaire, then compare them with the GLD do-file."

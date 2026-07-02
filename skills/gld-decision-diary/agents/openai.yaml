@@ -1,0 +1,4 @@
+interface:
+  display_name: "GLD Decision Diary"
+  short_description: "Capture section-agent audit trails for GLD report work."
+  default_prompt: "Create a GLD section decision diary that records exploration, decisions, evidence gaps, and skill feedback for a report section or variable-mapping task."

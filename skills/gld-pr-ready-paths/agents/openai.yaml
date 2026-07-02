@@ -1,0 +1,4 @@
+interface:
+  display_name: "GLD PR-Ready Paths"
+  short_description: "Set final GLD path locals for PR-ready do-files."
+  default_prompt: "Use this skill before finalizing a GLD harmonization or opening a PR to replace local development paths with the WBG synced server path and canonical GLD folder-local pattern."

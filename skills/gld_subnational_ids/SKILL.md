@@ -1,9 +1,12 @@
 ---
-name: "gld_subnational_ids"
-description: "Use when creating or reviewing GLD subnational geography variables such as `subnatid1`, `subnatid2`, and `subnatid3`. Helps format subnational IDs as readable strings like `code - name`, identify when names are available in raw value labels or crosswalks, and decide when deeper geographic levels should be left uncoded."
+name: gld_subnational_ids
+description: Use when creating or reviewing GLD subnational geography variables such as `subnatid1`, `subnatid2`, and `subnatid3`. Helps format subnational IDs as readable strings like `01 - name`, identify when names are available in raw value labels or crosswalks, and decide when deeper geographic levels should be left uncoded.
 ---
 
 # GLD Subnational IDs
+
+## Bundled resources
+- `references/sources.md` — GLD Manual Geography module + data dictionary links (authority for the `subnatid*` and `subnatidsurvey` definitions below).
 
 ## When to use
 - Review or write `subnatid1`, `subnatid2`, or `subnatid3`.
@@ -17,17 +20,19 @@ Prefer readable string geography IDs over bare numeric codes when the raw data p
 - the administrative name
 
 Recommended format:
-- `code - name`
+- `zero-padded code - name`
 
 Example:
-- `1 - Alaska`
+- `01 - Atlantida`
+- `02 - Colon`
 - `32 - Herat`
 
 ## Typical workflow
 1. Identify the raw geography code variables in the survey.
 2. Check whether the file includes value labels or a separate crosswalk with names.
 3. If names are available, code the GLD subnational variable as:
-   - `string(code) + " - " + name`
+   - `zero-padded string code + " - " + name`
+   - for one- and two-digit numeric admin codes, use two digits, for example `01 - Atlantida`
 4. If names are not available, decide whether:
    - code-only is acceptable for now, or
    - the variable should remain unresolved until a crosswalk is found
@@ -37,11 +42,11 @@ Example:
 
 ### `subnatid1`
 - This is usually the province, state, or first administrative level.
-- If a province/state name exists in the raw file, format it as `code - name`.
+- If a province/state name exists in the raw file, format it as `zero-padded code - name`.
 
 ### `subnatid2`
 - This is usually the district, county, or second administrative level.
-- Use the same `code - name` format when a district-name source exists.
+- Use the same `zero-padded code - name` format when a district-name source exists.
 - If only district codes are present and no district-name crosswalk is available, still code `subnatid2` as a string using the code alone.
 - Do not invent names.
 
@@ -66,13 +71,13 @@ established country practice first.
 ```stata
 *<_subnatid1_>
 gen strL subnatid1 = ""
-replace subnatid1 = "1 - Example" if raw_code == 1
+replace subnatid1 = "01 - Example" if raw_code == 1
 label var subnatid1 "Subnational ID at First Administrative Level"
 *</_subnatid1_>
 
 *<_subnatid2_>
 gen strL subnatid2 = ""
-replace subnatid2 = "1 - Example district" if raw_code2 == 1
+replace subnatid2 = "01 - Example district" if raw_code2 == 1
 label var subnatid2 "Subnational ID at Second Administrative Level"
 *</_subnatid2_>
 
@@ -84,8 +89,8 @@ label var subnatid3 "Subnational ID at Third Administrative Level"
 
 ## Validation checklist
 - `subnatid1` is a string, not just a numeric code.
-- `subnatid1` uses `code - name` when a name source exists.
-- `subnatid2` uses `code - name` only when a district-name source exists.
+- `subnatid1` uses `zero-padded code - name` when a name source exists.
+- `subnatid2` uses `zero-padded code - name` only when a district-name source exists.
 - `subnatid2` is still stored as a string even when only the code is available.
 - No geographic names are invented.
 - `subnatid3` is left blank when the third administrative level is not being harmonized.
