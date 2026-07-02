@@ -53,6 +53,7 @@ Skill reading is repeated, not one-time. Re-open the relevant specialist skill e
 Use supporting harmonization skills when needed:
 
 - `gld-language-style`
+- `gld-decision-diary`
 - `gld_subnational_ids`
 - `gld_labor_status`
 - `gld-employment-blocks`
@@ -71,25 +72,47 @@ Use review support after the report is complete and before publishing the PR:
 
 - `gld-report-review`
 
+## Folder Structure Awareness
+
+The human is responsible for preparing the GLD folder structure before this report workflow starts. Do not run the folder-structure workflow, create survey folders, move raw files, rename documentation, or reorganize `Doc` contents during report creation unless the user explicitly asks for folder setup.
+
+GLaDA should still know the expected structure so it can find materials and flag problems:
+
+- raw folder: `COUNTRY_YEAR_SURVEY_V##_M`
+- harmonized folder: `COUNTRY_YEAR_SURVEY_V##_M_V##_A_GLD`
+- raw data usually under raw `Data/Original` or `Data/Stata`
+- questionnaires under raw and harmonized `Doc/Questionnaires`
+- official reports, methodology notes, codebooks, classification files, and `Where is this data from - ReadMe.txt` under raw and harmonized `Doc/Technical`
+- report output under harmonized `Work`
+
+If the expected structure is incomplete or files appear misplaced, note the issue in the intake materials section and continue only if the raw folder, harmonized folder, and required evidence files can still be identified.
+
 ## Report Order
 
-Generate the report in this order:
+This is the canonical section order and the owning specialist skill for each heading. It is the single source of truth: specialist skills should not redeclare their neighbors, only say "after the last preceding section present." Do not reorder unless the user explicitly asks.
 
-```markdown
-# Intake materials
-# Variable availability status
-# Other constructible GLD variables
-# Subnational ID
-# Weights and observations
-# Migration
-# Labor status
-# Employment status and sector
-# Wages
-# Industry and occupation classifications
-# Education
-```
+| # | Report heading | Specialist skill |
+|---|---|---|
+| 1 | `# Intake materials` | `gld-intake-materials-checklist` |
+| 2 | `# Variable availability status` | `gld-variable-availability-checklist` |
+| 3 | `# Other constructible GLD variables` | `gld-variable-availability-checklist` |
+| 4 | `# Subnational ID` | `gld-subnational-representativeness-report` |
+| 5 | `# Weights and observations` | `gld-weights-observations-report` |
+| 6 | `# Migration` | `gld-migration-report` |
+| 7 | `# Labor status` | `gld-labor-status-report` |
+| 8 | `# Employment status and sector` | `gld-employment-status-sector-report` |
+| 9 | `# Wages` | `gld-wage-report` |
+| 10 | `# Industry and occupation classifications` | `gld-classification-code-report` |
+| 11 | `# Education` | `gld-education-report` |
 
-Do not reorder sections unless the user explicitly asks.
+## Orchestration via sub-agents
+
+To produce the report, open and follow `references/orchestration.md` step by step. It is
+the single source of truth for the execution recipe: the canonical section map, the
+sub-agent briefing template, decision-diary requirement, spawn waves and their
+dependencies, file naming, assembly, validation, and stop conditions. Do not
+improvise the orchestration from this page alone. Open that file and follow it
+exactly.
 
 ## Evidence Ledger
 
@@ -104,13 +127,13 @@ Only create a separate evidence-ledger file if the user explicitly asks for one.
 | Intake materials | folder contents in `Doc`, `Data`, `Programs`, prior harmonized folders | say not found or partial |
 | Variable availability | raw data metadata and variable/value labels only | mark unavailable or uncertain; do not use harmonized variables as raw evidence |
 | Other constructible GLD variables | dataset evidence for constructible variables not fully covered by specialist sections, including `relationharm`, `marital`, `disability`, `firmsize`, secondary-job detail, annual hours, and survey or classification metadata | state unavailable, uncertain, or covered in another section; do not silently omit constructible variables |
-| Subnational ID | official report geography, raw geography variables, external admin reference such as Statoids | do not claim representativeness beyond evidence |
+| Subnational ID | official report geography, raw geography variables, a durable external admin reference (the GLD Geography manual, ISO 3166-2, the national statistics office, or the Wikipedia list of administrative divisions by country) | do not claim representativeness beyond evidence |
 | Weights and observations | raw observations, raw weight variable, raw age/sex/urban/geography variables, WDI benchmark where available, record-completion missingness diagnostic, completion-status variable search | flag benchmark or coverage gaps plainly; say explicitly when no completion-status variable is identified |
 | Migration | questionnaire migration wording, raw migration variables, migration reference period, origin geography, reason labels, do-file only as a check | do not infer migration from variable names alone |
 | Labor status | questionnaire skip flow, raw labor variables, raw counts, constructed labor-status diagnostic, cross-tab with any retained summary labor-status variable, off-diagonal mismatch review, do-file only as a check | do not infer from GLD code alone; do not use a summary labor variable as the primary construction without reconstructed buckets, cross-tab evidence, and mismatch review |
 | Employment status and sector | questionnaire wording, raw status/sector variables, raw labels, secondary-job trigger and secondary status/sector variables, do-file only as a check | flag suspect raw value labels; say explicitly when secondary details are absent |
 | Wages | questionnaire income wording, wage universe, exact and bracket variables, currency, raw monetary scale, frequency, business/self-employment and in-kind income sources, secondary-job earnings and unit variables, do-file only as a check | do not code wages from availability alone; say explicitly when secondary earnings are absent |
-| Industry and occupation | raw code shape, data labels, questionnaire/codebook/technical docs, secondary-job industry/occupation variables if present, `gld_isic_check`/`gld_isco_check` | say version is inferred if not documented; say whether secondary variables follow the same classification |
+| Industry and occupation | raw code shape (digit length, padding, and storage type), data labels, questionnaire/codebook/technical docs, secondary-job industry/occupation variables if present, `gld_isic_check`/`gld_isco_check` | say version is inferred if not documented; say whether secondary variables follow the same classification |
 | Education | questionnaire education universe, raw education variables, raw labels, raw age checks, do-file only as a check | do not ignore separate attendee/non-attendee variables |
 
 ## Anti-Hallucination Rules
@@ -123,7 +146,7 @@ Only create a separate evidence-ledger file if the user explicitly asks for one.
 - Do not treat every official-report breakdown as representativeness unless the report or methodology supports that interpretation.
 - Do not infer ISIC/ISCO/ISCED versions from a few examples; test the full observed code set.
 - Do not invent administrative names, education labels, industry labels, or occupation labels.
-- If value labels look contaminated, say so and use questionnaire/codebook labels when available.
+- If value labels look contaminated (for example, labels are copied from another variable, contradict the questionnaire/codebook, or do not match the variable meaning), say so and use questionnaire/codebook labels when available.
 - Do not propose survey-specific mappings for `industrycat5`, `industrycat4`, `educat5`, or `educat4`; treat them as given downstream GLD variables.
 
 ## Translation Rule
@@ -147,6 +170,22 @@ Examples:
 Do not replace the original source wording with the translation. The report should show both when the source is not in English.
 
 ## Workflow
+
+### 0. Folder Structure Awareness Check
+
+Before drafting report sections, confirm the human-prepared survey package is understandable enough to proceed.
+
+Check that:
+
+- the raw `_V##_M` folder and harmonized `_V##_M_V##_A_GLD` folder are both inside the survey-year folder
+- raw data are not stored directly in the harmonized folder
+- `Data/Original`, `Data/Stata`, `Doc/Questionnaires`, `Doc/Technical`, and `Programs` exist where expected in the raw folder
+- `Data/Harmonized`, `Data/Additional Data`, `Doc/Questionnaires`, `Doc/Technical`, `Programs`, and `Work` exist where expected in the harmonized folder
+- questionnaires and technical documentation are present in the raw folder and duplicated into the harmonized `Doc` folders when available
+- each `Doc/Technical` folder has exactly one `Where is this data from - ReadMe.txt`
+- loose files directly under `Doc/` are flagged before section drafting begins
+
+Do not create, move, classify, or rename survey files as part of the report workflow. If the folder structure is incomplete or materials are misplaced, flag the issue in the intake materials section and ask the human when the required raw or documentation paths cannot be identified.
 
 ### 1. Locate Materials
 

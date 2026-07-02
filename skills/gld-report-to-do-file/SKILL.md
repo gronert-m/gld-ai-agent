@@ -11,6 +11,10 @@ Convert an approved GLD survey report into a harmonized Stata do-file in a consi
 
 The report is the decision and evidence layer. It is not the only source of truth. The do-file must also use the raw data structure, existing do-file or GLD template, GLD dictionary/manual rules, questionnaires, technical documents, and quality-check results.
 
+## Bundled resources
+
+- `assets/report_to_code_plan_template.md` — the mandatory report-to-code traceability plan. Copy it into `Work/{ISO3}_{YEAR}_report_to_code_plan.md` and fill it.
+
 ## Required Inputs
 
 Identify these before writing code:
@@ -31,6 +35,9 @@ Do not start report-to-code from an unreviewed draft report unless the user expl
 ## Required Supporting Skills
 
 Load these when available:
+
+<!-- NOTE: several companion skills below (gld_do_file_template, gld_label_protection, gld_commenting_conventions, gld_comment_review, gld_metadata_completion, gld_qc_interpretation, gld-quality-checks) live in the broader GLD agent repo, not this skills directory. Load them from there when available. -->
+<!-- NAMING: the list mixes underscore and hyphen forms (e.g. gld_qc_interpretation vs gld-quality-checks); verify each resolves to the actual installed skill name. -->
 
 - `gld_do_file_template`
 - `gld_label_protection`
@@ -104,35 +111,7 @@ Before editing the do-file, write `Work/{ISO3}_{YEAR}_report_to_code_plan.md`.
 
 The plan is mandatory and must be variable-level whenever possible. Use one row per GLD variable or tightly coupled variable set.
 
-Start the plan with a short approval note:
-
-```markdown
-Review status: approved through `gld-report-review` / user accepted unresolved review risk / not approved, coding held
-```
-
-Then create the report-to-code traceability table before coding. The table must make the handoff explicit:
-
-```text
-Report decision -> do-file variable/block -> implementation status
-```
-
-Use this table:
-
-| Report section | Report decision | GLD variable/block | Do-file variable/block | Evidence status | Coding action | Implementation status | Raw source variables | Questionnaire/document evidence | Specialist skill re-read | Validation result | Notes |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| Weights and observations |  | `weight` | `<_weight_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-weights-observations-report` |  |  |
-| Other constructible GLD variables |  | `relationharm/marital/disability/firmsize` | relevant HTML-style blocks | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-variable-availability-checklist`; relevant variable skill if available |  |  |
-| Subnational ID |  | `subnatid1/subnatidsurvey` | `<_subnatid1_>` `<_subnatidsurvey_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld_subnational_ids` |  |  |
-| Education |  | `educat7` | `<_educat7_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-education-levels` |  |  |
-| Labor status |  | `lstatus` | `<_lstatus_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld_labor_status` |  |  |
-| Employment status and sector |  | `empstat/ocusec` | `<_empstat_>` `<_ocusec_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-employment-status-sector-report` |  |  |
-| Employment status and sector |  | `empstat_2/ocusec_2` | `<_empstat_2_>` `<_ocusec_2_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-employment-status-sector-report` |  |  |
-| Industry and occupation classifications |  | `industrycat_isic/industrycat10` | `<_industrycat_isic_>` `<_industrycat10_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld_isic_industry` |  |  |
-| Industry and occupation classifications |  | `occup_isco/occup` | `<_occup_isco_>` `<_occup_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld_isco_occupation` |  |  |
-| Secondary activity details |  | `industrycat10_2/occup_2/whours_2` | relevant secondary HTML-style blocks | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-employment-status-sector-report`; `gld_isic_industry`; `gld_isco_occupation` |  |  |
-| Wages |  | `wage_no_compen/unitwage` | `<_wage_no_compen_>` `<_unitwage_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-wage-report`; `gld_wage_no_compen` |  |  |
-| Wages |  | `wage_no_compen_2/unitwage_2` | `<_wage_no_compen_2_>` `<_unitwage_2_>` | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-wage-report`; `gld_wage_no_compen` |  |  |
-| Migration |  | `migrated_*` | relevant migration HTML-style blocks | cleared / partial / missing | code / preserve / hold | not started / implemented / held |  |  | `gld-migration-report`; `gld_migration` |  |  |
+Copy `assets/report_to_code_plan_template.md` and fill it. The template carries the approval-note line, the full traceability table (one starter row per GLD variable or coupled set), and the value vocabularies for evidence status, coding action, and implementation status. The table makes the handoff explicit: `Report decision -> do-file variable/block -> implementation status`.
 
 Coding action definitions:
 
@@ -195,15 +174,13 @@ For each block marked `code`:
 2. Re-read the relevant specialist skill.
 3. Re-open the raw data and verify the cited source variables exist.
 4. Reproduce the counts or mappings from the report.
-5. Apply the variable-specific hard rules before writing code. In particular:
+5. Apply the variable-specific hard rules before writing code. The Non-Negotiable Rules above already govern labor-status fallback, secondary-job counterparts, and blocking wage/migration coding without sufficient detail; do not restate them, just apply them. The construction-specific rules unique to this step are:
+   <!-- NOTE (preserved logic): the bullets below are harmonization CODING LOGIC (ISIC-version derivation, ISIC Rev. 4 sector mappings, armed-forces ISCO recode, educat7-only mapping). Preserved verbatim; do not alter the logic. -->
    - derive `industrycat10` from `industrycat_isic` using the selected ISIC-version shortcut, not from an ad hoc raw-code range;
    - do not manually map or revise `industrycat5` or `industrycat4`; treat them as given downstream GLD variables and preserve approved template logic;
    - for ISIC Rev. 4, code `55/56` as commerce and `49/53 58/63` as transport and communications;
    - derive `occup` from `occup_isco` and recode armed-forces ISCO codes beginning with `0` to GLD `occup = 10`;
-   - map survey education evidence to `educat7` only; do not manually map or revise `educat5` or `educat4`;
-   - derive labor status from the report-approved questionnaire-route buckets; use a summary labor or activity-status variable only if the report documents the cross-tab and why fallback is needed;
-   - code secondary-job counterparts such as `empstat_2`, `ocusec_2`, `industrycat10_2`, `occup_2`, `whours_2`, `wage_no_compen_2`, and `unitwage_2` when the report identifies supported secondary-job sources;
-   - block wage and migration coding unless the report or specialist note gives enough detail for the exact construction.
+   - map survey education evidence to `educat7` only; do not manually map or revise `educat5` or `educat4` (see `gld-education-levels`).
 6. Write Stata code using GLD template marker blocks.
 7. Add comments only for non-obvious decisions, evidence gaps, or conservative missing-value choices.
 8. Protect standard labels and variable labels.
@@ -238,35 +215,29 @@ Interpret results in this order:
 
 If a QC issue contradicts the report, update the report-to-code plan and either revise the code or mark the issue for human review.
 
-### 8. Final Report-Code Alignment Audit
+### 8. Final Alignment Audit
 
-Before finishing, run a final alignment audit. Verify:
+Before calling the work complete, run one final audit covering both plan alignment and do-file quality. Verify:
 
-- every coded variable has a row in the report-to-code plan
-- every coded variable cites the report decision it implements
-- every coded variable links the report decision to the exact do-file variable or HTML-style block
+Plan and report alignment:
+- every coded variable has a row in the report-to-code plan, and every coded block traces to that plan
+- every coded variable cites the report decision it implements and links it to the exact do-file variable or HTML-style block
 - every report decision marked `code` appears in the do-file
+- every non-obvious code choice traces to the report, questionnaire, technical docs, or raw data diagnostics
 - if the report identifies secondary-job sources, secondary counterparts such as `empstat_2/ocusec_2`, `industrycat10_2/occup_2/whours_2`, and `wage_no_compen_2/unitwage_2` are either coded or explicitly marked `hold`
 - no extra mapping, universe restriction, imputation, or fallback was added without being recorded in the plan
 - every specialist skill listed in the plan was re-read for the corresponding block
-- all code changes are inside the relevant HTML-style variable blocks unless the template requires otherwise
-- standard GLD variable labels and value labels were preserved
-- `educat5`, `educat4`, `industrycat5`, and `industrycat4` were not manually mapped or revised
 - held or partial blocks are visible to the reviewer
 
-If any audit item fails, fix the code or mark the block `hold` before calling the work complete.
-
-### 9. Final Review
-
-Before finishing, verify:
-
-- every coded block has a row in the report-to-code plan
-- every non-obvious code choice traces to the report, questionnaire, technical docs, or raw data diagnostics
-- every held block is visible to the reviewer
+Do-file quality:
+- all code changes are inside the relevant HTML-style variable blocks unless the template requires otherwise
+- standard GLD variable labels and value labels were preserved (label protection)
+- `educat5`, `educat4`, `industrycat5`, and `industrycat4` were not manually mapped or revised
 - comments follow GLD commenting guidance
-- labels follow GLD label protection guidance
 - the final do-file can be run from the standard GLD folder structure
 - the final save path uses the harmonized output folder, not a local scratch path
+
+If any audit item fails, fix the code or mark the block `hold` before calling the work complete.
 
 ## Completion Standard
 

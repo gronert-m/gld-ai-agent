@@ -1,6 +1,6 @@
 ---
-name: "gld-coding-issue-notes"
-description: "Use when writing GLD coding issue notes, comparison summaries, or review paragraphs about differences across coding approaches, data sources, versions, or harmonization choices. Useful for GLD versus SARMD/GMD, old versus new coding, raw versus harmonized interpretations, or any short note that compares two approaches or explains a harmonization caveat. Produces short human-readable notes that start with the issue, anchor the explanation in questionnaire or variable meaning, then explain the relevant approach(es) and the practical consequence."
+name: gld-coding-issue-notes
+description: Use when writing GLD coding issue notes, comparison summaries, or review paragraphs about differences across coding approaches, data sources, versions, or harmonization choices. Useful for GLD versus SARMD/GMD, old versus new coding, raw versus harmonized interpretations, or any short note that compares two approaches or explains a harmonization caveat. Produces short human-readable notes that start with the issue, anchor the explanation in questionnaire or variable meaning, then explain the relevant approach(es) and the practical consequence.
 ---
 
 # GLD Coding Issue Notes
@@ -18,21 +18,18 @@ Write notes for humans, not audit logs for machines.
 
 Also follow `gld-language-style`. These notes should be plain, evidence-bound, and free of em-dashes or over-polished AI transitions.
 
-The note should help a reviewer understand:
-1. what the issue is
-2. what the questionnaire means
-3. what the first approach did
-4. what the second approach did, if there is one
-5. why the difference or caveat matters
+## The five-step rhythm
+Every note answers these five questions in this order, in plain language. Write it as if explaining the issue out loud to a colleague.
 
-## Default structure
-Use this order unless the user asks otherwise:
+1. What is wrong? State the issue directly.
+2. What does the question mean? Cite the raw questionnaire categories or variable meanings.
+3. What did GLD do? State the GLD or preferred coding.
+4. What did the other approach do, if there is one? State the comparator coding, other source, earlier version, or alternative interpretation.
+5. Why does that matter? Explain the consequence or why one approach is preferable.
 
-1. Start with the issue directly.
-2. Cite the raw questionnaire categories or variable meanings.
-3. State the GLD or preferred coding.
-4. State the comparator coding, other source, earlier version, or alternative interpretation if there is one.
-5. Explain the consequence or why one approach is preferable.
+If the draft does not answer all five in plain language, rewrite it.
+
+The comparison structure itself (issue -> questionnaire meaning -> GLD coding -> comparator coding -> consequence) is owned by `gld-language-style` under "GLD Versus GMD Or SARMD Notes". Follow that template; this skill adds the human-readable note layout and the plain-language rules below.
 
 ## Comparison note layout
 When the user asks for a comparison note, a coding-issues markdown file, or a review note that should be easy to audit, use this layout unless the user asks for something else:
@@ -58,7 +55,7 @@ If you cannot show real comparator code, say that plainly. Do not invent code. U
 - Avoid sounding like a code diff.
 - Avoid hedging unless there is real uncertainty.
 - Do not write like a robot or an audit export.
-- Assume the reader is smart but busy, not technical.
+- Assume the reader is smart but busy, and not necessarily a coder.
 - Prefer everyday words over statistical jargon.
 - Keep sentences short.
 - If a sentence could confuse a non-coder, rewrite it.
@@ -66,28 +63,11 @@ If you cannot show real comparator code, say that plainly. Do not invent code. U
 - Do not use the word `delivered`; use `given` instead.
 - Do not use the word `field` when you mean a data column; use `variable` instead.
 
-## Good template
-Use this pattern:
-
-`The [comparator] coding of [variable] in [survey/year] [issue statement]. In the questionnaire, [code/category meaning]. The GLD [what GLD does]. [Comparator], by contrast, [what comparator does], which [practical consequence].`
-
-## No-comparator template
-When there is no second source and the user just needs a harmonization caveat or change note, use this shorter pattern:
-
-`The issue in [variable] for [survey/year or version] is [short statement]. In the questionnaire, [code/category meaning]. The GLD [what GLD does]. This means [practical consequence or caveat].`
-
-## Even simpler writing rule
-Write as if you were explaining the issue out loud to a colleague.
-
-Use this rhythm:
-
-1. What is wrong?
-2. What does the question mean?
-3. What did GLD do?
-4. What did the other code do?
-5. Why does that matter?
-
-If the draft does not answer all five in plain language, rewrite it.
+## Sentence templates
+The comparator and no-comparator sentence templates live in `gld-language-style`
+under "GLD Versus GMD Or SARMD Notes". Use those patterns directly: the comparator
+form for two-source comparisons, and the no-comparator form for a standalone
+harmonization caveat. The worked examples below show those templates filled in.
 
 ## Bad vs good
 Bad:

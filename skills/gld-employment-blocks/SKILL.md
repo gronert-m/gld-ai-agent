@@ -3,7 +3,11 @@ name: gld-employment-blocks
 description: Use when explaining, reviewing, or documenting how a GLD survey identifies employed and unemployed people from a labor questionnaire. Especially useful when the user asks for mutually exclusive employment building blocks, questionnaire skip-pattern logic, temporary absence treatment, unpaid family work, unemployment definitions, or differences between questionnaire logic and do-file lstatus coding.
 ---
 
+<!-- REVIEW: this skill's DIRECTORY is named with hyphens (`gld-employment-blocks`) while related logic skills use underscores (`gld_labor_status`, `gld_migration`, etc.). Naming convention is inconsistent across the family. Not renamed per spec (directory naming is flagged, not changed). -->
 # GLD Employment Blocks
+
+## Bundled resources
+- `references/sources.md` — GLD Manual Labor module link (authority for the employment/unemployment concepts below).
 
 ## Core Rule
 
@@ -28,7 +32,7 @@ Use whichever are available:
 - labor questionnaire or form, especially the activity-status and occupation/job sheets
 - data dictionary or variable labels/value labels
 - harmonization do-file, especially `lstatus`, `potential_lf`, `nlfreason`, `unempldur_l`, and `unempldur_u`
-- raw data, if available, to check whether the reconstructed blocks match a derived survey status variable
+- raw data, if available, including raw variable labels and value labels, to check whether the reconstructed blocks match any survey-derived labor-status or activity-status variable already present in the raw dataset
 
 If both questionnaire and raw data exist, use both. The questionnaire gives the intended flow; the raw data tests whether the flow matches the retained variables.
 
@@ -40,7 +44,7 @@ Find questions covering:
 
 - worked at least one hour in the reference period
 - received or expected pay/profit, money, or in-kind compensation
-- listed economic activities not captured by the first work question
+- follow-up questions signifying economic activities not covered by the first general work, business, or one-hour question, especially if the questionnaire routing treats those responses as employed by sending respondents to industry, occupation, job-count, or other job-module questions
 - temporary absence from a job or business
 - absence reason
 - pay or profit during absence
@@ -65,7 +69,7 @@ Use this template:
 | Block | Questionnaire logic | Interpretation |
 |---|---|---|
 | 1. Direct work for pay/profit | `Q1 == yes` and `Q2 == paid/profit` | Worked at least one hour and received or will receive pay/profit. |
-| 2. Listed paid/profit activity | If not block 1, `Q3` in valid activity categories | Did a listed economic activity for pay/profit. |
+| 2. Additional paid/profit activity | If not block 1, `Q3` in valid activity categories | Did an economic activity for pay/profit that the first general work question may not capture. |
 | 3. Temporary absence: protected reason | If not above, absence question is yes and reason routes to job module | Had a job/business and was absent for a questionnaire-recognized employed reason. |
 | 4. Temporary absence: still paid | If not above, absent and receiving pay/profit | Job attachment is retained through payment/profit during absence. |
 | 5. Temporary absence: short return/duration | If not above, absent and return/duration is within the questionnaire's employed route | Job attachment is retained through expected return or short duration. |
@@ -77,25 +81,30 @@ Adapt the block names and conditions to the survey. Do not invent a block if the
 
 Do not assume every temporary absence is employed.
 
-Use the skip arrows:
+Job-attachment decision rule (this rule is fixed and does not change between surveys; only the questionnaire wording for duration varies). A temporarily absent person retains employment if either:
+
+- they continued to receive pay or profit during the absence, or
+- they have a job or business to return to and the absence is within the employed-duration threshold — commonly three months or less, or an assured short expected return.
+
+Use the skip arrows to find which test applies:
 
 - If an absence reason jumps directly to the job module, treat it as employed.
 - If an absence reason goes to a pay/profit test, use that next test.
-- If a no-pay absence goes to a return/duration question, use the questionnaire's return/duration categories.
+- If a no-pay absence goes to a return/duration question, apply the duration threshold above to the questionnaire's return/duration categories.
 - If the route goes to desire/search/availability questions, do not code that route as employed unless the survey's derived status clearly does so.
 
-When the questionnaire uses a three-month threshold, state it explicitly.
+Be conservative with duration brackets. Distinguish the common questionnaire wording (the bracket boundaries, which vary by survey) from the decision rule (the threshold, which does not). When a bracket straddles the threshold — for example brackets of "less than 2 months" and "2 to 4 months" against a three-month cutoff — count only brackets that fall entirely within the threshold as retaining employment; the straddling "2 to 4 months" bracket reaches beyond three months, so do not treat it as employed. State the threshold and the bracket decision explicitly.
 
-### 4. Define Unemployment From The Non-Employed Branch
+### 4. Define unemployment among people not identified as employed
 
-Start only after employment blocks fail.
+Start only after no employment block applies to the person.
 
 Identify:
 
 - desire or willingness to work, if asked
-- availability timing
+- availability timing, meaning the time span when the individual will be or has been available to work (for example, the past four weeks or the next two weeks)
 - search during the stated reference period
-- no-search future-start or business-start categories
+- whether any raw variable explicitly identifies future starters, meaning people who did not search because they already found a job or arranged a business start for a future date
 - active search method
 - search duration
 
@@ -189,7 +198,7 @@ For Honduras EPHPM 2023, the questionnaire sends employed people to `CA519` thro
 | Block | Questionnaire logic | Interpretation |
 |---|---|---|
 | 1. Direct work for pay/profit | `CA501 == 1` and `CA502 == 1` | Worked at least one hour last week and received or will receive pay/profit. |
-| 2. Listed paid/profit activity | If not block 1, `CA503` in `1/9` | Did a listed economic activity for pay/profit. |
+| 2. Additional paid/profit activity | If not block 1, `CA503` in `1/9` | Did an economic activity for pay/profit that the first general work question may not capture. |
 | 3. Temporary absence: protected reason | If not above, `CA504 == 1` and `CA505` in `1/4` | Absent because of vacation/holiday, employer training, maternity leave, illness, or accident. |
 | 4. Temporary absence: still paid | If not above, `CA504 == 1`, not block 3, and `CA506 == 1` | Absent but still receiving pay/profit. |
 | 5. Temporary absence: short expected duration | If not above, `CA504 == 1`, not paid, and `CA507` in `1/2` | Already returned/will return this week, or absence is three months or less. |

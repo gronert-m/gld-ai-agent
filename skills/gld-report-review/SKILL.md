@@ -16,6 +16,10 @@ This skill has two modes:
 
 Only after the reviewer confirms the report is approved should a do-file agent use `gld-report-to-do-file`.
 
+## Bundled resources
+
+- `scripts/post_inline_comment.sh` — posts one actionable inline review comment on a changed report line, with a PR-level fallback. Fill its placeholders before running.
+
 ## Required Inputs
 
 Before reviewing, identify:
@@ -88,7 +92,7 @@ If reviewing a local report before PR publication, open the local report file di
 
 ### 2. Review Required Sections
 
-The report must include these sections in this order:
+The canonical section order and the heading-to-skill map are owned by `gld-full-survey-report`; defer to it if it disagrees with the list below. As of this writing the order is:
 
 ```markdown
 # Intake materials
@@ -204,30 +208,7 @@ Comment rules:
 - do ask for style fixes when wording hides a mapping, universe, evidence gap, or GLD versus comparator consequence
 - do not approve if blocking comments remain unresolved
 
-If inline comments are not possible, leave a PR review comment with the report path, heading, and line reference.
-
-When using `gh`, get the PR head commit first:
-
-```bash
-COMMIT_ID=$(gh pr view [PR_NUMBER] --json headRefOid -q .headRefOid)
-```
-
-Then create an inline comment on a changed report line:
-
-```bash
-gh api repos/[OWNER]/[REPO]/pulls/[PR_NUMBER]/comments \
-  -f body='[ACTIONABLE COMMENT]' \
-  -f commit_id="$COMMIT_ID" \
-  -f path='[REPORT_PATH]' \
-  -F line=[LINE_NUMBER_IN_PR_DIFF] \
-  -f side='RIGHT'
-```
-
-If GitHub rejects the line because it is not part of the diff, leave a PR-level review comment instead:
-
-```bash
-gh pr review [PR_NUMBER] --comment --body '[REPORT_PATH], [HEADING OR LINE]: [ACTIONABLE COMMENT]'
-```
+To post an inline comment, use `scripts/post_inline_comment.sh`. Fill its placeholders (owner, repo, PR number, report path, diff line, and the comment body) and run it. The script pins the comment to the PR head commit and falls back to a PR-level review comment if GitHub rejects the line as not part of the diff.
 
 ### 8. Submit Review Decision
 
@@ -263,35 +244,6 @@ The do-file agent may start only when:
 
 The approved report becomes the source of truth for `gld-report-to-do-file`. If the code agent finds a report gap later, it should return to report review rather than inventing code.
 
-## Reviewer Prompt
+## Invoking This Skill
 
-```markdown
-Please use `gld-report-review` to review this GLD survey report before any do-file generation:
-
-- Review mode: [pre-PR local review / PR review]
-- Local report path or PR: [path to Work/{ISO3}_{YEAR}_report.md OR PR URL/number]
-- Country/year/survey: [ISO3 YEAR SURVEY]
-- Report path in PR, if applicable: [path to Work/{ISO3}_{YEAR}_report.md]
-- Raw survey folder, if available: [path]
-- Harmonized survey folder, if available: [path]
-
-Review only the report artifact unless I explicitly ask otherwise.
-
-Re-open `gld-full-survey-report` and `gld-language-style` first. Then, for each report section, re-open the relevant specialist skill before reviewing that section.
-
-For pre-PR local review, return blocking findings and do not publish the PR until they are fixed. For PR review, leave inline GitHub comments on the report lines that need changes.
-
-Check that:
-- all required GLD sections are present and in order
-- each section has code-ready mappings
-- raw variables, universes, counts, and missing rules are stated
-- skill-specific rules are followed
-- labor-status construction starts from questionnaire-route buckets, and any retained summary labor or activity-status variable is cross-tabbed against constructed status before fallback is considered
-- constructible variables are not omitted without explanation
-- the `Other constructible GLD variables` section covers relationship, marital status, disability, firm size, annual hours, metadata, and secondary-job details where visible
-- unsupported claims are flagged
-- caveats and GLD versus GMD/SARMD comparison notes follow `gld-language-style`
-- secondary activity variables such as `empstat_2`, `ocusec_2`, `industrycat10_2`, `occup_2`, `whours_2`, `wage_no_compen_2`, and `unitwage_2` are either covered or explicitly marked unavailable
-
-Use `Pre-PR changes required` or `Request changes` if the report is not ready to be used by `gld-report-to-do-file`.
-```
+To kick off a review, supply the Required Inputs above (review mode, report path or PR, country/year/survey, and any local folders), then work the Workflow in order. The checks are not repeated here: the per-section table in step 4, the omitted-variable list in step 5, and the unsupported-claim list in step 6 are the authoritative checklist. Re-open `gld-full-survey-report` and `gld-language-style` first, then re-open the relevant specialist skill before reviewing each section. Close with a decision from step 8.

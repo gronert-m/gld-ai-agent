@@ -95,21 +95,21 @@ The exported GLD-variable reuse matrix CSV must use exactly these columns:
 gld_variable,reference_raw_sources,target_raw_sources,reuse_status,target_year_implication,evidence_note
 ```
 
-The CSV `reuse_status` column must use exactly these text labels:
+The CSV `reuse_status` column must use exactly these letter grades:
 
-- `green`: the target year supports the same raw variables and the same harmonization code can be reused.
-- `light green`: the target year supports the same concept and logic, but raw variable names changed.
-- `yellow`: the target year has the information, but harmonization code must change because categories, routing, labels, units, universes, or construction logic changed.
-- `red`: the target year does not have the information needed to construct the variable.
+- `A`: the target year supports the same raw variables and the same harmonization code can be reused.
+- `B`: the target year supports the same concept and logic, but raw variable names changed.
+- `C`: the target year has the information, but harmonization code must change because categories, routing, labels, units, universes, or construction logic changed.
+- `D`: the target year does not have the information needed to construct the variable.
 
-The report table must display the status as a colored circle, not as text. Use this legend and these exact circle markers:
+The report table must display the status as a colored letter circle, not as plain text. Use this legend and these exact HTML markers:
 
-| Circle | CSV status | Meaning |
+| Report marker | CSV status | Meaning |
 |---|---|---|
-| <span style="color:#1a9850">●</span> | `green` | Same raw variables and same harmonization code can be reused. |
-| <span style="color:#91cf60">●</span> | `light green` | Same concept and logic, but raw variable names changed. |
-| <span style="color:#fee08b">●</span> | `yellow` | Information exists, but categories, routing, labels, units, universes, or logic changed. |
-| <span style="color:#d73027">●</span> | `red` | Information needed to construct the variable is absent. |
+| <span style="display:inline-block;width:1.4em;height:1.4em;line-height:1.4em;border-radius:50%;background:#1a9850;color:white;text-align:center;font-weight:700;">A</span> | `A` | Same raw variables and same harmonization code can be reused. |
+| <span style="display:inline-block;width:1.4em;height:1.4em;line-height:1.4em;border-radius:50%;background:#91cf60;color:white;text-align:center;font-weight:700;">B</span> | `B` | Same concept and logic, but raw variable names changed. |
+| <span style="display:inline-block;width:1.4em;height:1.4em;line-height:1.4em;border-radius:50%;background:#fee08b;color:#222;text-align:center;font-weight:700;">C</span> | `C` | Information exists, but categories, routing, labels, units, universes, or logic changed. |
+| <span style="display:inline-block;width:1.4em;height:1.4em;line-height:1.4em;border-radius:50%;background:#d73027;color:white;text-align:center;font-weight:700;">D</span> | `D` | Information needed to construct the variable is absent. |
 
 Do not use harmonized target-year output as evidence for the status.
 
@@ -185,7 +185,7 @@ Start this section with a GLD-variable reuse matrix. Include every GLD variable 
 
 | GLD variable | Reference-year raw source(s) | Target-year raw source(s) | Reuse status | Target-year implication |
 |---|---|---|---|---|
-| `weight` |  |  | <span style="color:#1a9850">●</span> |  |
+| `weight` |  |  | <span style="display:inline-block;width:1.4em;height:1.4em;line-height:1.4em;border-radius:50%;background:#1a9850;color:white;text-align:center;font-weight:700;">A</span> |  |
 
 After the variable-level matrix, add the block-level summary below. Focus on variables that affect harmonization decisions. Do not list every difference unless it matters for coding.
 
@@ -247,8 +247,8 @@ Before finalizing, check that:
 - the diagnostic completed
 - the report has all six required sections in order
 - Section 4 includes a GLD-variable reuse matrix covering every GLD variable harmonized in the reference year
-- the report reuse matrix displays status as colored circles, not text labels
-- the CSV reuse matrix uses only `green`, `light green`, `yellow`, or `red` in `reuse_status`
+- the report reuse matrix displays status as colored letter circles, not text labels
+- the CSV reuse matrix uses only `A`, `B`, `C`, or `D` in `reuse_status`
 - Section 4 uses the required block rows
 - every reuse claim is backed by target raw-variable availability or marked as an evidence gap
 - every missing key variable that affects coding appears in Section 4 or Section 6

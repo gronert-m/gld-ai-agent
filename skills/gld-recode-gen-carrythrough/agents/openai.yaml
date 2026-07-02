@@ -1,0 +1,2 @@
+name: stata-recode-gen-carrythrough
+description: Check whether omitted values in Stata recode-gen lines were carried through unchanged before calling something uncoded or mismatched.

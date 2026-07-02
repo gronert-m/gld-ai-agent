@@ -233,6 +233,46 @@ Some report sections need deeper harmonization logic. These supporting skills ar
 | Education | [`gld-education-levels`](./gld-education-levels/SKILL.md) | Supports education-level harmonization into `educat7`; `educat5` and `educat4` are downstream givens and should not be mapped separately. |
 | Stata execution | [`stata-app-location`](./stata-app-location/SKILL.md) | Helps run Stata diagnostics or harmonization scripts locally. |
 
+## Harmonization, Review, And Publication Skills
+
+Use these skills after a report is reviewed or when the task is a blind harmonization, code review, quality check, or GitHub sync.
+
+| Area | Skill | Purpose |
+|---|---|---|
+| Full harmonization | [`gld_full_harmonization`](./gld_full_harmonization/SKILL.md) | Runs the report-to-code, execution, QC, and documentation sequence for a survey. |
+| Report to do-file | [`gld-report-to-do-file`](./gld-report-to-do-file/SKILL.md) | Converts an approved report into a harmonization do-file. |
+| Do-file template | [`gld_do_file_template`](./gld_do_file_template/SKILL.md) | Preserves the standard GLD do-file structure and marker blocks. |
+| Metadata | [`gld_metadata_completion`](./gld_metadata_completion/SKILL.md) | Completes preamble, survey-ID, and classification metadata. |
+| Versioning | [`gld_versioning_system`](./gld_versioning_system/SKILL.md) | Guides GLD version increments and folder naming. |
+| Version-control notes | [`gld_preamble_version_control`](./gld_preamble_version_control/SKILL.md) | Writes the do-file preamble version-control section. |
+| Label protection | [`gld_label_protection`](./gld_label_protection/SKILL.md) | Protects standard GLD value labels and variable labels. |
+| Commenting | [`gld_commenting_conventions`](./gld_commenting_conventions/SKILL.md) | Guides useful, evidence-based do-file comments. |
+| Comment review | [`gld_comment_review`](./gld_comment_review/SKILL.md) | Reviews and prunes low-value do-file comments. |
+| In-list limits | [`stata-inlist-limits`](./stata-inlist-limits/SKILL.md) | Helps avoid Stata `inlist()` expression limits. |
+| Recode carry-through | [`gld-recode-gen-carrythrough`](./gld-recode-gen-carrythrough/SKILL.md) | Prevents mistakes from `recode ..., gen(...)` carry-through behavior. |
+| Quality checks | [`gld-quality-checks`](./gld-quality-checks/SKILL.md) | Creates and runs standard single-survey GLD quality checks. |
+| QC interpretation | [`gld_qc_interpretation`](./gld_qc_interpretation/SKILL.md) | Interprets standard GLD quality-check outputs. |
+| Reviewer audit | [`gld_reviewer`](./gld_reviewer/SKILL.md) | Audits harmonized outputs, year-to-year breaks, and suspicious coding. |
+| Issue log | [`gld_harmonization_issue_log`](./gld_harmonization_issue_log/SKILL.md) | Records important harmonization caveats outside the do-file. |
+| PR readiness | [`gld_pr_readiness_checklist`](./gld_pr_readiness_checklist/SKILL.md) | Checks survey folders before review or a pull request. |
+| PR paths | [`gld-pr-ready-paths`](./gld-pr-ready-paths/SKILL.md) | Removes local-machine paths before finalizing a GLD do-file. |
+| Branch and PR | [`gld_branch_and_pr_workflow`](./gld_branch_and_pr_workflow/SKILL.md) | Syncs intended GLD changes into GitHub while protecting local work. |
+| Programs-only GitHub sync | [`gld-github-programs-only`](./gld-github-programs-only/SKILL.md) | Copies GLD harmonization programs into the repo without extra artifacts. |
+| SharePoint upload | [`gld-sharepoint-upload`](./gld-sharepoint-upload/SKILL.md) | Uploads finalized GLD survey folders to the synced SharePoint area. |
+| Raw conversion | [`gld-raw-to-stata`](./gld-raw-to-stata/SKILL.md) | Converts non-Stata raw files to Stata when needed. |
+| Folder cleanup | [`gld-folder-cleanup`](./gld-folder-cleanup/SKILL.md) | Cleans irrelevant system files while preserving GLD folders. |
+| Household head | [`gld_hh_head_recode`](./gld_hh_head_recode/SKILL.md) | Reviews `relationharm` when household head counts are inconsistent. |
+
+## Benchmark And Agent Skills
+
+Use these when evaluating or coordinating agentic GLD workflows rather than harmonizing a standard survey directly.
+
+| Area | Skill | Purpose |
+|---|---|---|
+| Blind benchmark | [`gld-blind-harmonization-benchmark`](./gld-blind-harmonization-benchmark/SKILL.md) | Recreates reports or do-files without inspecting current harmonized outputs. |
+| Classification evaluation | [`gld-classification-skill-eval`](./gld-classification-skill-eval/SKILL.md) | Tests industry and occupation classification skills against completed harmonizations. |
+| Decision diary | [`gld-decision-diary`](./gld-decision-diary/SKILL.md) | Records an auditable decision trail for section agents and reviewers. |
+
 ## Evidence Rule
 
 The report is evidence-first.

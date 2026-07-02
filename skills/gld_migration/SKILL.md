@@ -7,6 +7,9 @@ description: Use when creating, reviewing, or debugging GLD migration variables 
 
 Use this skill when a GLD harmonization task involves migration variables or when a report identifies raw migration leads but does not yet spell out the harmonized coding rule.
 
+## Bundled resources
+- `references/sources.md` — GLD Manual Migration + Geography + data dictionary links (authority for the `migrated_*` variable definitions and category codes).
+
 ## Output goal
 
 This skill should produce one of two outcomes:
@@ -83,15 +86,17 @@ If the raw data include month of move and the user wants more precision, documen
 
 Only compare origin to current residence when both are at the same administrative level.
 
-Use GLD categories:
+Use GLD categories (full set, per the GLD Migration module in `references/sources.md`):
 
+- `1`: from same admin3 area
+- `2`: from same admin2 area
 - `3`: from same admin1 area
 - `4`: from other admin1 area
 - `5`: from other country
 - `6`: within country, admin unknown
 - `7`: wholly unknown
 
-Use `1` or `2` only when same admin3 or same admin2 can be directly established.
+Use `1` or `2` only when origin and current residence can be compared at admin3 or admin2 respectively. Code the most specific category the geography actually supports: if origin is only comparable at admin1, use `3`/`4`, not `1`/`2`.
 
 Example for origin and current region at admin1:
 

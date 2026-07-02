@@ -1,9 +1,12 @@
 ---
-name: "gld_labor_status"
-description: "Use when creating, reviewing, or debugging GLD labor-force-status logic in harmonization do-files, especially `lstatus`, `potential_lf`, `underemployment`, `nlfreason`, and unemployment-duration variables. Helps trace questionnaire logic into GLD coding, with special attention to employed, temporary absence, unemployment, and non-labor-force classification."
+name: gld_labor_status
+description: Use when creating, reviewing, or debugging GLD labor-force-status logic in harmonization do-files, especially `lstatus`, `potential_lf`, `underemployment`, `nlfreason`, and unemployment-duration variables. Helps trace questionnaire logic into GLD coding, with special attention to employed, temporary absence, unemployment, and non-labor-force classification.
 ---
 
 # GLD Labor Status
+
+## Bundled resources
+- `references/sources.md` — GLD Manual Labor module + ILO/ICLS standard links (the authority for the labor-force framework used below).
 
 ## When to use
 - Review or write `lstatus` in a GLD harmonization `.do` file.
@@ -67,9 +70,9 @@ Current ILO standard under the 19th ICLS:
 - temporary absence applies to people who already worked in the job and are expected to
   return to that same job
 - continued job attachment is established using:
-  - expected return to the same job
-  - reason for absence
-  - and, for some reasons, the total expected duration of the absence
+  - whether the person is expected to return to the same job
+  - the reason for absence
+  - for some absence reasons, the total expected duration of the absence
 - reasons usually treated as temporary with attachment generally maintained include:
   - own illness or injury
   - public holidays, vacation, or annual leave
@@ -145,18 +148,22 @@ Check whether the questionnaire distinguishes between:
 
 If the questionnaire contains a market-orientation test, GLD may use only the market-oriented agricultural producers in `lstatus = 1`.
 
-Concrete examples:
+Concrete examples (locate the do-files by filename discovery in your local GLD checkout; do not rely on a fixed absolute path):
 
-- In Mongolia 2020, the script codes employed for animal husbandry only when animals or derived products are mainly for sale, and separately codes those hired into animal husbandry:
-  - `/Users/angelosantos/Documents/GitHub/gld/GLD/MNG/MNG_2020_LFS/MNG_2020_LFS_V01_M_V02_A_GLD/Programs/MNG_2020_LFS_V01_M_V02_A_GLD_ALL.do`
-- In Mongolia 2019, the script explicitly says:
-  - animal husbandry is employed when products are mainly for sale
-  - farming, fishing, or logging is employed when mostly for sale
-  - `/Users/angelosantos/Documents/GitHub/gld/GLD/MNG/MNG_2019_LFS/MNG_2019_LFS_V01_M_V02_A_GLD/Programs/MNG_2019_LFS_V01_M_V02_A_GLD_ALL.do`
+- Mongolia 2020 LFS — the script codes employed for animal husbandry only when animals or derived products are mainly for sale, and separately codes those hired into animal husbandry. Find it with:
+  ```bash
+  rg --files -g 'MNG_2020_LFS*_GLD_ALL.do' "$GLD_ROOT"   # $GLD_ROOT = your local gld checkout (e.g. find / -type d -name GLD)
+  ```
+- Mongolia 2019 LFS — the script explicitly says animal husbandry is employed when products are mainly for sale, and farming, fishing, or logging is employed when mostly for sale. Find it with:
+  ```bash
+  rg --files -g 'MNG_2019_LFS*_GLD_ALL.do' "$GLD_ROOT"
+  ```
 
-There is also a useful caution in Zambia 2012 noting where an ICLS-related market-activity distinction could matter:
+There is also a useful caution in Zambia 2012 LFS noting where an ICLS-related market-activity distinction could matter:
 
-- `/Users/angelosantos/Documents/GitHub/gld/GLD/ZMB/ZMB_2012_LFS/ZMB_2012_LFS_V01_M_V01_A_GLD/Programs/ZMB_2012_LFS_V01_M_V01_A_GLD_ALL.do`
+```bash
+rg --files -g 'ZMB_2012_LFS*_GLD_ALL.do' "$GLD_ROOT"
+```
 
 Practical rule:
 
@@ -195,19 +202,19 @@ Always verify the questionnaire wording, skip patterns, and official reporting l
 
 ## Derived unemployment and missing future-starter questions
 
-Some surveys retain a survey-specific derived unemployment indicator in the raw data but do not
-retain the full future-starter question chain in the received file.
+Some surveys include a survey-specific derived unemployment indicator in the raw data but do not
+include the full future-starter question chain in the received file.
 
 When that happens:
 
 1. inspect the questionnaire to confirm how future starters are routed
-2. check whether the raw file retains the future-starter questions
+2. check whether the raw file includes the future-starter questions
 3. compare:
    - unemployment reconstructed from observed search methods and availability
    - the survey-specific derived unemployment indicator retained in the raw file
 4. if the mismatch is consistent with future starters being skipped around search-method questions,
    document that explicitly
-5. when justified, prefer the derived `Unemployed` indicator rather than a narrower reconstruction
+5. prefer the derived `Unemployed` indicator rather than a narrower reconstruction only when the questionnaire review and cross-tab show that missing future-starter route variables explain the mismatch
 
 If the questionnaire limits future starters to those expected to begin within a bounded period,
 such as three months, document that bound explicitly.
@@ -348,16 +355,6 @@ If the survey raises an ICLS-related agriculture issue, note whether subsistence
 is treated as employment only when output is for sale or mostly for sale, or whether the
 survey uses a broader work concept.
 
-## `nlfreason` rule
-`nlfreason` should preferably reflect why the person is not available for work, because that is
-usually the more informative constraint for people outside the labour force.
-
-But many surveys do not collect a separate reason for non-availability. In that case:
-
-- use the available reason for not looking for work
-- document that limitation in the do-file comment
-- do not invent a synthetic reason when the questionnaire does not support it
-
 ## Downstream dependency checks
 After `lstatus`, review:
 
@@ -368,26 +365,23 @@ After `lstatus`, review:
 - year-based counterparts such as `lstatus_year`
 
 ## `nlfreason` rule
-`nlfreason` should ideally reflect the main reason the person is outside the labour
-force after the unemployment decision has already considered both looking and
-availability.
+`nlfreason` records the main reason a person is outside the labour force. Assign it only after the unemployment decision, which has already considered both job search and availability.
 
-Practical default:
+Preference order for the source variable:
 
-- if the questionnaire asks why the person was not available to work, prefer that
-  variable for `nlfreason`
-- if the questionnaire only asks why the person was not looking for work, use that
-  variable instead
+- prefer the variable for why the person was not available to work — usually the more informative constraint for people outside the labour force
+- if the questionnaire only asks why the person was not looking for work, use that instead
+- document the limitation in the do-file comment, and do not invent a synthetic reason the questionnaire does not support
+
+Restrictions:
+
 - keep `nlfreason` restricted to `lstatus == 3`
-- do not overwrite unemployment with `nlfreason`; unemployment should already have
-  been assigned before this step
+- do not overwrite unemployment with `nlfreason`; unemployment must already have been assigned before this step
 
 Interpretation note:
 
-- `nlfreason` is often incomplete for some people in the potential labour force
-  because questionnaires do not always ask both branches
-- a QC flag on partial `nlfreason` coverage is not automatically a coding error if
-  the skip pattern supports it
+- `nlfreason` is often incomplete for some people in the potential labour force because questionnaires do not always ask both branches
+- a QC flag on partial `nlfreason` coverage is not automatically a coding error if the skip pattern supports it
 
 ## Potential labour force
 `potential_lf` should capture people outside the labour force who are close to unemployment but do not satisfy both unemployment conditions at the same time.
@@ -427,24 +421,36 @@ Then restrict it to the non-labour-force universe.
   do-file note so the employment definition is reproducible from the instrument.
 
 ## Useful reference examples
-- Rich temporary-absence and unemployment notes:
-  - `/Users/angelosantos/Documents/GitHub/gld/GLD/ALB/ALB_2013_LFS/ALB_2013_LFS_V01_M_V01_A_GLD/Programs/ALB_2013_LFS_V01_M_V01_A_GLD_ALL.do`
-- Complex decision-tree style `lstatus`:
-  - `/Users/angelosantos/Documents/GitHub/gld/GLD/RWA/RWA_2017_LFS/RWA_2017_LFS_V01_M_V01_A_GLD/Programs/RWA_2017_LFS_V01_M_V01_A_GLD_ALL.do`
-- Simple derived-status pattern:
-  - `/Users/angelosantos/Documents/GitHub/gld/GLD/CMR/CMR_2005_EESI/CMR_2005_EESI_V01_M_V01_A_GLD/Programs/CMR_2005_EESI_V01_M_V01_A_GLD_ALL.do`
-- Example with explicit employment, search, and fallback sequencing:
-  - `/Users/angelosantos/Documents/GitHub/gld/GLD/TJK/TJK_2022_HBS/TJK_2022_HBS_V01_M_V01_A_GLD/Programs/TJK_2022_HBS_V01_M_V01_A_GLD_ALL.do`
+Locate these example do-files by filename discovery in your local GLD checkout (set `$GLD_ROOT` to the gld `GLD` directory; do not rely on a fixed absolute path):
+
+- Rich temporary-absence and unemployment notes — Albania 2013 LFS:
+  ```bash
+  rg --files -g 'ALB_2013_LFS*_GLD_ALL.do' "$GLD_ROOT"
+  ```
+- Complex decision-tree style `lstatus` — Rwanda 2017 LFS:
+  ```bash
+  rg --files -g 'RWA_2017_LFS*_GLD_ALL.do' "$GLD_ROOT"
+  ```
+- Simple derived-status pattern — Cameroon 2005 EESI:
+  ```bash
+  rg --files -g 'CMR_2005_EESI*_GLD_ALL.do' "$GLD_ROOT"
+  ```
+- Explicit employment, search, and fallback sequencing — Tajikistan 2022 HBS:
+  ```bash
+  rg --files -g 'TJK_2022_HBS*_GLD_ALL.do' "$GLD_ROOT"
+  ```
 
 ## Search tips
 Use these commands to locate `lstatus` examples:
 
 ```bash
-rg -n "\\*<_lstatus_|<_lstatus_note|replace lstatus" /Users/angelosantos/Documents/GitHub/gld/GLD -g '*_ALL.do'
+rg -n "\\*<_lstatus_|<_lstatus_note|replace lstatus" "$GLD_ROOT" -g '*_ALL.do'
 ```
 
 To inspect dependent labor variables nearby:
 
 ```bash
-rg -n "\\*<_lstatus_|\\*<_potential_lf_|\\*<_underemployment_|\\*<_nlfreason_|\\*<_unempldur_" /Users/angelosantos/Documents/GitHub/gld/GLD -g '*_ALL.do'
+rg -n "\\*<_lstatus_|\\*<_potential_lf_|\\*<_underemployment_|\\*<_nlfreason_|\\*<_unempldur_" "$GLD_ROOT" -g '*_ALL.do'
 ```
+
+`$GLD_ROOT` is your local clone's `GLD` directory; discover it once with `find / -type d -name GLD 2>/dev/null` and export it.

@@ -1,224 +1,194 @@
 ---
 name: gld-classification-code-report
-description: Use when adding or recreating a GLD report section that documents industry and occupation code inspection. Guides raw code-length checks, candidate zero-padding/truncation configurations, `gld_isic_check` and `gld_isco_check` runs, and a table explaining the best ISIC/ISCO mapping choice.
+description: Use when adding or recreating a GLD report section that documents industry and occupation code inspection. Guides raw code-length checks, candidate zero-padding/truncation configurations, broad-variable triangulation, gld_isic_check and gld_isco_check runs, and a table explaining the best ISIC/ISCO mapping choice.
 ---
 
 # GLD Classification Code Report
 
-## Purpose
+Use this skill to add or review the `# Industry and occupation classifications`
+section of `{ISO3}_{YEAR}_report.md`. It documents the *process* by which raw industry
+and occupation codes are matched to ISIC and ISCO — not just the final coding
+decision. A reviewer should be able to see what the raw code looks like, what the
+documentation says, which formatting options were tested, which version matched
+best, what stays unmatched, and why the chosen GLD coding is defensible.
 
-Create a human-readable report section explaining how raw industry and occupation codes line up with ISIC and ISCO.
+This is an **evidence/documentation** section. The harmonization rules
+themselves live in the companion coding skills `gld_isic_industry` (ISIC version +
+`industrycat_isic`) and `gld_isco_occupation` (ISCO version + `occup_isco`).
+Those skills also point to the shared helper files used by the local `gld_isic_check`
+and `gld_isco_check` ado programs. Use those coding skills and helper checks for
+the actual coding logic; use this skill to show the work in the report.
 
-This skill documents the process, not just the final coding decision. The goal is for a reviewer to see:
+Terms used here:
+- **Code shape**: the digit-length and structure of raw classification codes
+  (e.g. 3 digits only, or mixed 1-4 digits; numeric vs string storage).
+- **Helper-file match**: the share of distinct raw industry/occupation codes
+  that match the shared ISIC/ISCO universe file for a candidate version + padding
+  config. `gld_isic_check` / `gld_isco_check` compute this against the universe
+  tool (see `references/sources.md`).
+- **Candidate formatted string**: a test version of the raw code converted to a
+  standardized string before matching, for example by preserving leading zeros,
+  padding to four digits, truncating extra digits, or appending trailing zeros.
+- **Justified mapping**: a version/level choice backed by the full observed code
+  set plus documentation, not a few examples or a single high match rate.
 
-- what the raw code format looks like
-- whether the data, questionnaire, codebook, or technical documents identify the classification system
-- which formatting options were tested
-- which ISIC/ISCO version/configuration matched best
-- what remains unmatched or ambiguous
-- why the chosen GLD coding is defensible
+## Bundled resources
 
-Use alongside:
+- `scripts/code_shape_and_match.do` — inspects raw code shape and runs the
+  candidate-configuration match sweep (`gld_isic_check` / `gld_isco_check`) for
+  each version, writing three CSVs. Fill the USER INPUTS block; do not change the
+  padding/match logic.
+- `assets/classification_section_template.md` — the exact section template to
+  copy and fill from the CSVs. Do not invent a different table format.
+- `references/sources.md` — the ISIC/ISCO universe-check tool and GLD Manual
+  links, plus the code-level (unweighted) evidence rule.
 
-- `gld_isic_industry` for ISIC version and `industrycat_isic` rules.
-- `gld_isco_occupation` for ISCO version and `occup_isco` rules.
+## Workflow
 
-Do not use this report section to propose survey-specific mappings for `industrycat5` or `industrycat4`. Those are given downstream GLD variables. The industry evidence should support `isic_version`, `industrycat_isic`, and the defensibility of `industrycat10`.
+1. **Document the classification evidence (Step 0).** Before testing matches,
+   record what the source materials say. Check raw variable/value labels,
+   questionnaire coding boxes, interviewer/coder instructions, codebooks, data
+   dictionaries, methodology notes, classification annexes, and crosswalk files.
+   State whether the classification is *documented* or only *inferred* from
+   matching, and whether it names ISIC/ISCO directly, a national classification,
+   NACE, or another regional system.
+2. **Inspect raw code shape (Step 1) and run the match sweep (Step 2).** Run
+   `scripts/code_shape_and_match.do`. It reports code shape per raw variable and
+   the match rate of each candidate configuration against each tested version.
+   Save the CSVs in the harmonized survey `Work` folder beside
+   `{ISO3}_{year}_report.md`. Always test the detailed source code before using
+   a broad derived classification. Broad industry, section, occupation, or
+   major-group variables are triangulation sources, not the default source for
+   `industrycat_isic` or `occup_isco`.
+3. **Fill the candidate decision table (Step 3).** The report must include the
+   literal candidate decision table from the template. At minimum, test raw as
+   stored, leading-zero padding, first two digits plus `00`, and any other
+   candidate that is plausible from the raw code shape or documentation. The
+   agent may and should add other candidates when the survey evidence makes them
+   relevant, such as first four digits, three digits plus trailing `0`,
+   section-letter mapping, or a documented national crosswalk. For each
+   candidate, summarize match evidence, triangulation evidence, and the reason
+   it was chosen or rejected.
+4. **List unresolved codes (Step 4).** If codes remain unmatched under the best
+   configuration, list the highest-case ones and summarize the rest. For
+   industry and occupation, use the denominator of nonmissing detailed source
+   observations in the relevant universe before recoding invalid values to
+   missing. If any single invalid or unmatched code, or all invalid or unmatched
+   codes together, account for more than 1 percent of that denominator, flag the
+   issue for human review.
+5. **Fill the template and conclude (Step 5).** Copy
+   `assets/classification_section_template.md` into the report, populate it from
+   the CSVs, and write the conclusion prose after each results table.
+
+For secondary-job industry/occupation variables, state whether they use the same
+source classification and code format as the main-job variables; if they differ
+or are missing, say so explicitly.
+
+If raw labels, value labels, questionnaire wording, codebook labels, or
+technical-document text are not in English, preserve the original and add an
+English-translation column immediately after the raw-label/raw-description/
+source-text column. That is the only permitted extra column.
 
 ## Placement
 
-Add the section after `# Labor status` unless the user gives another order.
+Place this section after the last preceding section present in the report. The
+canonical section order and heading-to-skill map are owned by
+`gld-full-survey-report` — defer to it rather than naming a specific neighboring
+section here. Use the top-level heading `# Industry and occupation
+classifications`, with `## Industry` and `## Occupation` subsections.
 
-Use this top-level heading:
+## Scope boundary
 
-```markdown
-# Industry and occupation classifications
-```
+Do not use this section to propose survey-specific mappings for `industrycat5` or
+`industrycat4`. Those are given downstream GLD variables. The industry evidence
+should support `isic_version`, `industrycat_isic`, and the defensibility of
+`industrycat10`.
 
-Then include:
+## Decision rules
 
-```markdown
-## Industry
-## Occupation
-```
-
-## Required evidence
-
-Use raw data first, but do not stop there. Check whether the classification system is stated in raw variable labels, value labels, questionnaire coding boxes, interviewer/coder instructions, codebooks, data dictionaries, methodology notes, classification annexes, or crosswalk files included with the raw package.
-
-The report must say whether the classification is documented or only inferred from empirical matching.
-
-Collect:
-
-- raw industry and occupation variables
-- raw secondary-job industry and occupation variables, if present
-- value labels or category labels
-- questionnaire/codebook/technical-document evidence on the classification system, if available
-- whether the source names ISIC/ISCO directly, a national classification, NACE, or another regional classification
-- observed nonmissing code lengths
-- minimum and maximum observed codes
-- counts by code length
-- whether codes are numeric or string
-- candidate formatted strings, such as raw, leading-zero padded, trailing-zero appended, first-two-digits plus `00`
-- match results from `gld_isic_check` or `gld_isco_check`
-- unmatched codes after the best candidate configuration
-- do-file coding only as a comparison/check
-
-If secondary-job industry or occupation variables are present, state whether they use the same source classification and code format as the main-job variables. If they do, the report may say the secondary variables follow the same classification logic. If they differ or are missing, say so explicitly.
-
-All counts should be unweighted unless the user explicitly asks otherwise.
-
-If raw categories, value labels, questionnaire wording, codebook labels, classification descriptions, or technical-document text are not in English, preserve the original wording and add a separate English translation in the report. For classification tables, add the English translation column immediately after the original raw-label, raw-description, or source-text column. This is the only permitted extra column when the table format says to use exactly the listed columns.
-
-## Step 0: Identify documented classification evidence
-
-Before testing matches, document what the source materials say.
-
-Use this table:
-
-```markdown
-| Classification area | Evidence source | What it says | Interpretation |
-|---|---|---|---|
-| Industry | [data labels / questionnaire / codebook / technical note / none found] | [e.g., "NACE Rev. 2 four-digit level"] | [Documented as NACE Rev. 2, then crosswalk to ISIC needed.] |
-| Occupation | [data labels / questionnaire / codebook / technical note / none found] | [e.g., "international standard classification" / "ISCO-08"] | [Version documented / version not documented and must be inferred.] |
-```
-
-Rules:
-
-- If the data labels and questionnaire explicitly identify the classification, say so.
-- If the source identifies a family but not a version, say which part is documented and which part is inferred.
-- If no source identifies the classification, say "No explicit classification statement found" and rely on empirical matching.
-- If the survey uses a regional or national classification such as NACE, document that before discussing the ISIC crosswalk.
-- Do not let a 100% helper-file match override contradictory documentation without flagging the contradiction.
-
-## Step 1: Inspect raw code shape
-
-For each raw classification variable, report whether observed nonmissing codes are:
-
-- 1 digit
-- 2 digits
-- 3 digits
-- 4 digits
-- more than 4 digits
-- mixed length
-
-If codes are numeric, inspect both the numeric value and the zero-padded string representation. Numeric storage can hide leading zeros.
-
-Use this table:
-
-```markdown
-| Raw variable | Label / meaning | Nonmissing cases | Distinct codes | Observed code lengths | Notes |
-|---|---|---:|---:|---|---|
-| `RAW_VAR` | [label] | N | N | [e.g., 3 digits only / mixed 1-4 digits] | [numeric storage, label clues, etc.] |
-```
-
-## Step 2: Test candidate configurations
-
-Test plausible formatting configurations before choosing a mapping.
-
-Industry examples:
-
-- raw code as stored
-- numeric code padded to 4 digits with leading zeros
-- first two digits plus `00`
-- if raw is 2 digits, two digits plus `00`
-
-Occupation examples:
-
-- raw code as stored
-- numeric code padded to 4 digits with leading zeros
-- numeric 3-digit code padded to 3 digits plus trailing `0`
-- first two digits plus `00`
-- if raw is only 1 digit, no separate `occup_isco`
-
-Run the user's helper ado when available:
-
-```stata
-gld_isic_check industrycat_isic
-gld_isco_check occup_isco
-```
-
-If the ado requires a version option or a specific variable name, inspect its help/source and call it accordingly.
-
-Use this table:
-
-```markdown
-| Classification | Candidate configuration | Candidate code example | Version tested | Matched codes | Unmatched codes | Match rate | Assessment |
-|---|---|---|---|---:|---:|---:|---|
-| ISIC | [e.g., leading-zero 4-digit] | `111` -> `0111` | `isic_4` | N | N | XX.X% | [best / not defensible / fallback] |
-| ISCO | [e.g., 3-digit plus trailing zero] | `214` -> `2140` | `isco_2008` | N | N | XX.X% | [best / not defensible / fallback] |
-```
-
-Use code-level match rates, not observation-weighted rates, unless the user asks for case-weighted analysis.
-
-## Step 3: List unresolved codes
-
-If any codes remain unmatched under the best configuration, list them.
-
-Use compact tables:
-
-```markdown
-| Unmatched raw code | Candidate formatted code | Cases | Label / raw description |
-|---|---|---:|---|
-```
-
-If there are many unmatched codes, show the highest-case codes and summarize the rest.
-
-## Step 4: State the conclusion
-
-For each classification, answer:
-
-- Does the data label, questionnaire, codebook, or technical documentation say which classification system is used?
-- Is the classification directly ISIC/ISCO, a national/regional system, or only empirically inferred?
-- Is the raw code generally compatible with ISIC/ISCO?
-- Which version fits best?
+For each classification, the conclusion must answer:
+- Does the data label, questionnaire, codebook, or technical documentation state
+  which classification system is used — or is it only empirically inferred?
+- Is the classification directly ISIC/ISCO, a national/regional system, or
+  inferred?
+- Is the raw code generally compatible with ISIC/ISCO, and which version fits
+  best across the *full* observed code set?
+- If the raw code has unexpected length or unresolved codes, what competing
+  formatting hypotheses were tested in the candidate decision table and what
+  triangulation evidence supports the final decision?
+- Was the detailed source code tested before any broad derived classification
+  was considered as a coding source?
+- If a broad variable is used instead of the detailed code, why is the detailed
+  code unavailable, invalid after defensible transformations, or contradicted by
+  source documentation?
 - At what level can it be mapped defensibly?
-- Should GLD keep detailed codes, collapse to first two digits plus `00`, or leave unresolved codes missing?
+- Should GLD keep detailed codes, collapse to first two digits plus `00`, or
+  leave unresolved codes missing (the documented fallback)?
+- For industry, is `industrycat10` derived from the same source chosen for
+  `industrycat_isic`? If not, what documented reason justifies the separate
+  source?
+- For industry, after `isic_version` is determined, is `industrycat10` derived
+  from `industrycat_isic` using the ISIC Rev. 3, Rev. 3.1, Rev. 4 numeric, or
+  Rev. 4 section-letter rule?
+- For industry or occupation, do invalid or unmatched codes recoded to missing exceed the
+  human-review threshold, either as one code above 1 percent of nonmissing
+  source observations or as a combined unmatched group above 1 percent?
 
-Use concise prose after each results table.
+<!-- NOTE (preserved logic): the candidate padding/truncation set (leading-zero pad to 4, first-four-digits truncation, first-two-digits + "00" from raw string, first-two-digits + "00" after 4-digit zero-padding, 3-digit + trailing "0") and the version-choice rules are harmonization decisions, preserved verbatim in scripts/code_shape_and_match.do. -->
+
+Prefer the GLD ISIC/ISCO universe-check tool (see `references/sources.md`) as the canonical way to test raw codes against the official code universe: it is the GLD ecosystem's single check for this and does not depend on a Stata ado. If you instead use a local `gld_isic_check` / `gld_isco_check` ado, confirm its exact call signature (version flag, expected variable name and type) from its own help or source before running — do not guess the arguments.
 
 ## Guardrails
 
 - Do not invent more detailed ISIC/ISCO codes from labels.
-- Do not compare numeric raw codes to helper files without testing leading-zero padding.
-- Do not assume padding at the beginning or end; test both plausible configurations when code length suggests ambiguity.
+- Do not compare numeric raw codes to helper files without testing leading-zero
+  padding; numeric storage can hide leading zeros.
+- Do not assume padding at the beginning or end — test both plausible
+  configurations when code length is ambiguous.
+- Do not stop with only the minimum candidate rows if the code shape suggests
+  another plausible interpretation. Add survey-specific candidates and explain
+  why each is chosen or rejected.
+- Do not declare a code invalid before testing whether the mismatch is caused by
+  leading zeros, trailing zeros, truncation, or extra source digits.
+- Use broad or derived industry/occupation variables as triangulation evidence
+  when present, but do not treat them as automatically authoritative.
+- Do not use a broad industry, section, occupation, or major-group variable as
+  the coding source only because it is cleaner, labeled, or easier to map.
+- Always test the detailed source code first. A broad variable may confirm,
+  flag, or explain the detailed-code decision, but it should not replace the
+  detailed code unless the report documents why the detailed code is unusable.
+- If broad variables disagree with detailed codes, document the mismatch and
+  explain which source is more defensible.
+- For industry, do not let aligned downstream variables come from conflicting
+  sources. If `industrycat_isic` comes from the detailed code, `industrycat10`
+  should be derived from that same coded value unless a documented exception is
+  more defensible.
+- Do not repair detailed codes from labels alone or from smoother year-to-year
+  distributions.
 - Do not choose a version from a few examples; use the full observed code set.
-- If detailed codes are not defensible for the survey as a whole, document the fallback.
-- If using a derived/converter variable from the raw file, still inspect the original raw code.
+- Do not let a 100% helper-file match override contradictory documentation
+  without flagging the contradiction.
+- If using a derived/converter variable from the raw file, still inspect the
+  original raw code.
 - Do not propose manual mappings for `industrycat5` or `industrycat4`.
+- Do not leave invalid or unmatched classification codes invisible. If any codes
+  are recoded to missing after all defensible transformations and fallbacks,
+  report the distinct codes, case counts, share of nonmissing source
+  observations, action, and reason.
 
-## Output skeleton
+## Validation
 
-```markdown
-# Industry and occupation classifications
-
-## Industry
-
-[Short paragraph on raw industry variable, documented classification evidence, and code shape.]
-
-| Classification area | Evidence source | What it says | Interpretation |
-|---|---|---|---|
-
-| Raw variable | Label / meaning | Nonmissing cases | Distinct codes | Observed code lengths | Notes |
-|---|---|---:|---:|---|---|
-
-| Classification | Candidate configuration | Candidate code example | Version tested | Matched codes | Unmatched codes | Match rate | Assessment |
-|---|---|---|---|---:|---:|---:|---|
-
-[Conclusion.]
-
-## Occupation
-
-[Short paragraph on raw occupation variable, documented classification evidence, and code shape.]
-
-| Classification area | Evidence source | What it says | Interpretation |
-|---|---|---|---|
-
-| Raw variable | Label / meaning | Nonmissing cases | Distinct codes | Observed code lengths | Notes |
-|---|---|---:|---:|---|---|
-
-| Classification | Candidate configuration | Candidate code example | Version tested | Matched codes | Unmatched codes | Match rate | Assessment |
-|---|---|---|---|---:|---:|---:|---|
-
-[Conclusion.]
-```
+Before finalizing, confirm: the classification-evidence row distinguishes
+documented from inferred; code shape was checked on the original raw code (not
+only a converter variable); match rates are code-level (distinct codes) unless
+the user asked otherwise; broad or major-group variables were checked when
+available as triangulation rather than default coding sources; the candidate
+decision table includes the minimum required candidate rows plus any additional
+survey-specific candidates made plausible by the raw code shape; the chosen
+version reflects the full observed code set; unresolved
+codes were not declared invalid before plausible formatting hypotheses were
+tested; and any documentation/match contradiction is flagged rather than
+silently resolved. Also confirm that the unmatched-code table is
+present when any code is recoded to missing, the 1 percent human-review rule is
+applied, and, for industry, `industrycat10` is derived from the chosen
+`industrycat_isic` source after `isic_version` is determined.

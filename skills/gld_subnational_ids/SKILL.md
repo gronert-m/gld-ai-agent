@@ -1,9 +1,12 @@
 ---
-name: "gld_subnational_ids"
-description: "Use when creating or reviewing GLD subnational geography variables such as `subnatid1`, `subnatid2`, and `subnatid3`. Helps format subnational IDs as readable strings like `01 - name`, identify when names are available in raw value labels or crosswalks, and decide when deeper geographic levels should be left uncoded."
+name: gld_subnational_ids
+description: Use when creating or reviewing GLD subnational geography variables such as `subnatid1`, `subnatid2`, and `subnatid3`. Helps format subnational IDs as readable strings like `01 - name`, identify when names are available in raw value labels or crosswalks, and decide when deeper geographic levels should be left uncoded.
 ---
 
 # GLD Subnational IDs
+
+## Bundled resources
+- `references/sources.md` — GLD Manual Geography module + data dictionary links (authority for the `subnatid*` and `subnatidsurvey` definitions below).
 
 ## When to use
 - Review or write `subnatid1`, `subnatid2`, or `subnatid3`.

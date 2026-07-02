@@ -7,6 +7,13 @@ description: Use when creating, reviewing, or debugging GLD `wage_no_compen`, `u
 
 Use this skill when the user asks how to code `wage_no_compen`, `unitwage`, `wage_no_compen_2`, or `unitwage_2`, or when a GLD harmonization do-file contains wage variables reported as exact amounts, intervals, or multiple compensation components.
 
+## Bundled resources
+- `references/sources.md` — GLD Manual Labor module + data dictionary links (authority for the wage variable definitions and universe).
+
+Terms used here:
+- **Raw / delivered data**: the record-level survey file (one row per person or household) as delivered, before any GLD harmonization.
+- **Retained**: present in the questionnaire AND kept in the delivered raw data. A question can be asked but not retained (e.g. an exact amount asked first but only the bracket kept in the file).
+
 ## Output goal
 
 This skill should produce one of two outcomes:

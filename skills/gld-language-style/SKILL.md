@@ -39,6 +39,8 @@ The issue is [short statement]. In the questionnaire or raw data, [category or v
 
 ## GLD Versus GMD Or SARMD Notes
 
+This is the canonical home of the GLD-versus-comparator template. Other GLD skills (`gld_csd`, `gld-coding-issue-notes`, `gld-report-review`) point here rather than restating it.
+
 When comparing GLD with GMD, SARMD, an older GLD version, or another source, explain the difference by meaning, not by code alone.
 
 Use this order:
@@ -97,6 +99,13 @@ Avoid connective-tissue filler unless it genuinely changes the argument:
 - `holistic`
 - `multifaceted`
 - `seamless`
+
+Filler rewrite example:
+
+```text
+Bad:  Moreover, it is worth noting that the weights play a crucial role in producing robust national estimates, and additionally the survey leverages a multifaceted sampling design.
+Good: The raw weights expand the sample to national totals. The survey uses a stratified two-stage design.
+```
 
 ## Punctuation And Shape
 
