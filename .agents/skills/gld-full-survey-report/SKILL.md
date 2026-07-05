@@ -1,0 +1,169 @@
+---
+name: gld-full-survey-report
+description: Use when creating or refreshing a complete GLD survey report Markdown file from raw data, questionnaires, official reports, technical documents, and existing harmonization materials. Orchestrates the GLD report-section skills, enforces evidence-first writing, and runs a final unsupported-claim review.
+---
+
+# GLD Full Survey Report
+
+## Purpose
+
+Create the complete GLD survey report from one prompt while preserving the rigor of separate specialist prompts.
+
+This is an orchestrator skill. It does not replace the specialist skills. It tells the agent what order to run them in, what evidence each section requires, and how to review the final report for unsupported claims.
+
+## Output file
+
+Save the Markdown report in the harmonized survey `Work` folder.
+
+Use:
+
+```text
+{ISO3}_{YEAR}_report.md
+```
+
+Example:
+
+```text
+GEO_2023_report.md
+```
+
+## Required Specialist Skills
+
+Use these section skills in sequence:
+
+- `gld-intake-materials-checklist`
+- `gld-variable-availability-checklist`
+- `gld-subnational-representativeness-report`
+- `gld-weights-observations-report`
+- `gld-labor-status-report`
+- `gld-employment-status-sector-report`
+- `gld-classification-code-report`
+- `gld-education-report`
+
+Use supporting harmonization skills when needed:
+
+- `gld_subnational_ids`
+- `gld_labor_status`
+- `gld-employment-blocks`
+- `gld-education-levels`
+- `gld_isic_industry`
+- `gld_isco_occupation`
+- `stata-app-location`
+
+Use publication support when the user asks to commit the report, create a branch, or open a pull request:
+
+- `gld-report-pr-workflow`
+
+## Report Order
+
+Generate the report in this order:
+
+```markdown
+# Intake materials
+# Variable availability status
+# Subnational ID
+# Weights and observations
+# Labor status
+# Employment status and sector
+# Industry and occupation classifications
+# Education
+```
+
+Do not reorder sections unless the user explicitly asks.
+
+## Evidence Ledger
+
+Before writing or refreshing the report, build a mental or temporary evidence ledger. The final report does not need to include the ledger unless the user asks, but every substantive claim must be traceable to it.
+
+| Section | Required evidence | If missing |
+|---|---|---|
+| Intake materials | folder contents in `Doc`, `Data`, `Programs`, prior harmonized folders | say not found or partial |
+| Variable availability | raw data metadata and variable/value labels only | mark unavailable or uncertain; do not use harmonized variables as raw evidence |
+| Subnational ID | official report geography, raw geography variables, external admin reference such as Statoids | do not claim representativeness beyond evidence |
+| Weights and observations | raw observations, raw weight variable, raw age/sex/urban/geography variables, WDI benchmark where available | flag benchmark or coverage gaps plainly |
+| Labor status | questionnaire skip flow, raw labor variables, raw counts, do-file only as a check | do not infer from GLD code alone |
+| Employment status and sector | questionnaire wording, raw status/sector variables, raw labels, do-file only as a check | flag suspect raw value labels |
+| Industry and occupation | raw code shape, data labels, questionnaire/codebook/technical docs, `gld_isic_check`/`gld_isco_check` | say version is inferred if not documented |
+| Education | questionnaire education universe, raw education variables, raw labels, raw age checks, do-file only as a check | do not ignore separate attendee/non-attendee variables |
+
+## Anti-Hallucination Rules
+
+- If the questionnaire, raw data, official report, technical note, codebook, do-file, or trusted external admin reference does not support a claim, do not write it as fact.
+- Use "not identified", "not stated in the available materials", or "inferred from..." when evidence is incomplete.
+- Do not use harmonized output as evidence for raw-variable availability.
+- Do not treat raw variable names as proof of meaning when labels or questionnaire contradict them.
+- Do not treat every official-report breakdown as representativeness unless the report or methodology supports that interpretation.
+- Do not infer ISIC/ISCO/ISCED versions from a few examples; test the full observed code set.
+- Do not invent administrative names, education labels, industry labels, or occupation labels.
+- If value labels look contaminated, say so and use questionnaire/codebook labels when available.
+
+## Workflow
+
+### 1. Locate Materials
+
+Identify:
+
+- raw `_V##_M` folder
+- harmonized `_V##_M_V##_A_GLD` folder
+- raw Stata files
+- questionnaires
+- official reports
+- technical/methodology notes
+- existing do-file
+- prior harmonized years or versions, if relevant
+
+### 2. Inspect Data Safely
+
+Use summarized outputs, metadata, value labels, counts, and tabulations. Avoid exposing individual records in report text.
+
+Run temporary diagnostics when needed, especially for:
+
+- unique ID checks
+- raw variable availability
+- raw value labels
+- weighted/unweighted coverage
+- labor-status building blocks
+- ISIC/ISCO helper checks
+- education mapping tables
+
+### 3. Draft Sections Using Specialist Skills
+
+For each report section:
+
+1. Load the relevant specialist skill.
+2. Gather the required evidence.
+3. Write only the section requested by that skill.
+4. If evidence is missing, say so in the section.
+
+### 4. Final Review Pass
+
+Before finishing, review the full report:
+
+- every section exists in the required order
+- every table has the expected columns
+- every statistic comes from raw data, official reports, or documented diagnostics
+- every source-based claim names the source type
+- no section uses harmonized variables as raw evidence
+- no unsupported classification, representativeness, or questionnaire claim remains
+- "not identified" is used where evidence is missing
+- stale or duplicated paragraphs are removed
+
+## Optional GitHub Publication
+
+If the user asks to publish the report to the `gld-ai` repository:
+
+1. Load `gld-report-pr-workflow`.
+2. Use `{ISO3}_{YEAR}` as the country-year working unit.
+3. Preserve the GLD folder structure in the repository.
+4. Place the report under the harmonized survey `Work` folder.
+5. Commit only the intended report artifact and open a draft pull request.
+
+## Completion Standard
+
+The task is complete when:
+
+- the report is saved in the harmonized `Work` folder
+- all required sections are present or explicitly marked unavailable
+- specialist logic was applied for each section
+- final review found no unsupported claims
+- any unresolved evidence gaps are visible to the human reviewer
