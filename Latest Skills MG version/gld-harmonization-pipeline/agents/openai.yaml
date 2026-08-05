@@ -1,0 +1,4 @@
+interface:
+  display_name: "GLD Harmonization Pipeline"
+  short_description: "Run reviewed GLD Steps 3 through 6"
+  default_prompt: "Use $gld-harmonization-pipeline to run the reviewed GLD survey through Steps 3 to 6."

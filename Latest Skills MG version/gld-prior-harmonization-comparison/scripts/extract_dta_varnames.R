@@ -1,0 +1,5 @@
+args <- commandArgs(trailingOnly = TRUE)
+if (length(args) != 1) stop("Expected one .dta path")
+if (!requireNamespace("haven", quietly = TRUE)) stop("R package haven is required")
+data <- haven::read_dta(args[[1]], n_max = 0)
+cat(names(data), sep = "\n")

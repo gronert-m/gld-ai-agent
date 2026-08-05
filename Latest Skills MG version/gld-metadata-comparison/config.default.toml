@@ -1,0 +1,78 @@
+# Default configuration for the GLD metadata-comparison review.
+# Copy and override per survey if needed (pass --config to run_review.py).
+
+[thresholds]
+# Skip / universe count-based check: flag when
+#   |data_n_valid - doc_n_valid| / denominator  exceeds this percent.
+skip_violation_pct = 1.0
+# Sample-size (observations) tolerance, percent.
+sample_size_pct = 10.0
+# Household-count tolerance, percent (used only if a documented HH count exists).
+household_pct = 10.0
+# Fuzzy-label allowance is deterministic (normalized-string equality); no percent here.
+
+[detection]
+# Age keywords are matched against variable names and labels.
+age_var_keywords = ["edad", "age", "anos cumplidos", "years", "how old"]
+# Conservative household-ID tokens matched against variable names only.
+hh_id_keywords = ["hhid", "household_id", "id_hh", "hh_id", "id_hogar", "id_viv"]
+# Explicit overrides win over keyword detection. Leave blank to auto-detect.
+age_var_override = ""
+hh_id_var_override = ""
+
+[age]
+# Lower bound (inclusive) of the "adult" population used as the skip denominator.
+adult_min_age = 15
+# Age values at or above this sentinel are treated as missing/coded (e.g. 887/888).
+age_sentinel_min = 200
+
+[equivalence]
+# Absolute tolerance when comparing numeric cell values across CSV/SAV/DTA.
+float_tolerance = 1e-6
+# Maximum example mismatches to record per column.
+max_examples = 5
+
+[binary]
+# Ordered fallbacks used only after the binary reader's default decoding fails.
+encoding_fallbacks = ["cp1252", "latin-1"]
+
+[csv]
+# Delimiter override for CSV files ("" = auto-detect from the header line).
+delimiter = ""
+# Decimal separator used in CSV numeric fields.
+decimal = "."
+
+[questionnaire]
+# Recognised patterns for parsing questionnaire PDFs (advanced; the defaults
+# cover common styles). Override per survey when a questionnaire uses a
+# different code or option convention.
+#
+# code_regex   : a question code at the start of a line, captured in group 1,
+#                with the rest of the line in group 2. Default accepts e.g.
+#                M2, H1, AP7, Q12, P3, S1_03, V101 followed by '.' or ')'.
+# option_regex : a numbered response option, code in group 1 and label in
+#                group 2. Default accepts '1.', '1 -', '1)' style markers.
+# box_regex    : answer-box artefacts that separate option columns.
+code_regex = "^\\s*([A-Za-z]{1,4}\\d{1,3}(?:_\\d{1,3})?[a-z]?)[.)]\\s+(.+)$"
+option_regex = "(?<!\\d)(\\d{1,2})\\s*[.\\-)]\\s+([^\\n]+?)(?=\\s{2,}\\d{1,2}\\s*[.\\-)]\\s|$)"
+box_regex = "\\|_"
+
+[severity]
+# Which comparison outcomes constitute a HARD STOP (gate) vs. a note (flag).
+# Allowed per-dimension values: "disagree" (hard stop) or "flag" (note).
+missing_variable = "disagree"
+variable_order = "flag"
+label_mismatch = "disagree"
+label_normalized_only = "flag"
+label_truncation = "flag"
+value_label_codes = "disagree"
+value_label_text = "flag"
+range_out_of_bounds = "disagree"
+sample_size = "disagree"
+skip_universe = "flag"
+ddi_vs_questionnaire = "flag"
+# Questionnaire tier (used when no DDI is present)
+questionnaire_unmatched = "flag"
+questionnaire_range_out_of_bounds = "disagree"
+questionnaire_undocumented_code = "flag"
+no_documentation = "flag"

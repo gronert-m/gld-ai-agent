@@ -1,0 +1,47 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "GLD Identification Review Approval",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "stage", "survey", "status", "reviewer",
+    "explanation", "source_report", "source_report_sha256",
+    "source_sidecar", "source_sidecar_sha256", "items"
+  ],
+  "properties": {
+    "schema_version": {"const": "gld-review-approval-draft-1"},
+    "stage": {"const": "identification-review"},
+    "survey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["countrycode", "year", "survey"],
+      "properties": {
+        "countrycode": {"type": "string", "minLength": 3, "maxLength": 3},
+        "year": {"type": ["string", "integer"]},
+        "survey": {"type": "string", "minLength": 1}
+      }
+    },
+    "status": {"enum": ["approved", "revise", "reject"]},
+    "reviewer": {"type": "string", "minLength": 1},
+    "explanation": {"type": "string", "minLength": 1},
+    "source_report": {"type": "string", "minLength": 1},
+    "source_report_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "source_sidecar": {"type": "string", "minLength": 1},
+    "source_sidecar_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "concept", "topic", "decision", "explanation"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^REV-[0-9]{3,}$"},
+          "concept": {"type": "string", "minLength": 1},
+          "topic": {"type": "string", "minLength": 1},
+          "decision": {"type": "string", "minLength": 1},
+          "explanation": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  }
+}

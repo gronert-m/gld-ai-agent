@@ -1,0 +1,162 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "GLD Harmonization Mapping",
+  "description": "Language-agnostic description of harmonization decisions produced by Stage 3 (gld-harmonization). Values produced must conform to the shared GLD schema in ../../gld-schema/.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "survey",
+    "variables",
+    "user_review_items"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "gld-harmonization-mapping-draft-1",
+      "description": "Version tag matching the shared GLD schema used as the target contract."
+    },
+    "survey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "countrycode",
+        "year",
+        "survey"
+      ],
+      "properties": {
+        "countrycode": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "year": {
+          "type": "integer",
+          "minimum": 1900,
+          "maximum": 2200
+        },
+        "survey": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "variables": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/variable"
+      }
+    },
+    "user_review_items": {
+      "type": "array",
+      "description": "Unresolved or low-confidence Stage 3 decisions for the eventual combined human report.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "target",
+          "issue"
+        ],
+        "properties": {
+          "target": {
+            "type": "string",
+            "minLength": 1
+          },
+          "issue": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "variable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "block",
+        "sources",
+        "universe",
+        "confidence"
+      ],
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "Harmonized GLD dictionary variable name."
+        },
+        "block": {
+          "type": "string",
+          "description": "Dictionary block label, e.g. '8. Labour'."
+        },
+        "sources": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "Raw variables consumed to build the target."
+        },
+        "value_map": {
+          "type": "array",
+          "description": "Explicit recode table for categorical targets.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "to",
+              "target_label"
+            ],
+            "properties": {
+              "from": {
+                "description": "Raw value or condition."
+              },
+              "to": {
+                "description": "Harmonized value."
+              },
+              "label": {
+                "type": "string",
+                "description": "Raw/source category label."
+              },
+              "target_label": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Canonical target label copied from the current GLD template."
+              }
+            }
+          }
+        },
+        "transformation": {
+          "type": "string",
+          "description": "Human-readable description for continuous/derived targets (e.g. winsor 1/99, hourly wage derivation)."
+        },
+        "universe": {
+          "type": "string",
+          "description": "Condition under which the variable is defined, e.g. 'age >= minlaborage' or 'lstatus == 1'."
+        },
+        "unmapped_raw_values": {
+          "type": "array",
+          "description": "Raw values not mapped to any harmonized value (reported, not guessed).",
+          "items": {}
+        },
+        "note": {
+          "type": "string",
+          "description": "Rationale and deferred decisions; mirrors the *<_var_note_> tag."
+        },
+        "confidence": {
+          "type": "string",
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "derivation_override": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Reviewer-approved reason for not deriving from the canonical populated parent."
+        }
+      }
+    }
+  }
+}

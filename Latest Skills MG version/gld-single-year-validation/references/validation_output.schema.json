@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "gld-single-year-validation-output-1.0",
+  "type": "object",
+  "required": ["schema_version", "status", "advance_to_step_6", "execution_failed", "metadata", "status_counts", "issue_count", "check_count", "outputs"],
+  "properties": {
+    "schema_version": {"const": "gld-single-year-validation-output-1.0"},
+    "status": {"enum": ["completed", "completed_with_findings", "completed_with_execution_failure"]},
+    "advance_to_step_6": {"type": "boolean"},
+    "execution_failed": {"type": "boolean"},
+    "metadata": {"type": "object"},
+    "status_counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+    "severity_counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+    "issue_count": {"type": "integer", "minimum": 0},
+    "check_count": {"type": "integer", "minimum": 0},
+    "outputs": {"type": "object", "additionalProperties": {"type": "string"}},
+    "execution_failures": {"type": "object", "additionalProperties": {"type": "string"}}
+  },
+  "additionalProperties": true
+}

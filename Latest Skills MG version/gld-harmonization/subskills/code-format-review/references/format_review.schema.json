@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GLD harmonization format review",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "status", "template", "candidate", "presentation_changes", "checks", "violations", "promotion"],
+  "properties": {
+    "schema_version": {"const": "gld-format-review-draft-1"},
+    "status": {"enum": ["passed", "failed"]},
+    "template": {"type": "object"},
+    "payload": {"type": "object"},
+    "candidate": {
+      "type": "object",
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "sha256": {"type": ["string", "null"]}
+      }
+    },
+    "executable_fingerprints": {"type": "object"},
+    "presentation_changes": {"type": "object"},
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "passed"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "passed": {"type": "boolean"}
+        }
+      }
+    },
+    "violations": {"type": "array", "items": {"type": "string"}},
+    "promotion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["promoted", "production_program"],
+      "properties": {
+        "promoted": {"type": "boolean"},
+        "production_program": {"type": "string"},
+        "backup": {"type": ["string", "null"]},
+        "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"}
+      }
+    }
+  }
+}

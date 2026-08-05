@@ -1,0 +1,4 @@
+interface:
+  display_name: "GLD Prior Harmonization Comparison"
+  short_description: "Compare current and prior GLD harmonizations"
+  default_prompt: "Use $gld-prior-harmonization-comparison to compare a current GLD harmonization with the canonical recent prior survey."

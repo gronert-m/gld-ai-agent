@@ -1,0 +1,4 @@
+interface:
+  display_name: "GLD Multi-Year Validation"
+  short_description: "Validate a GLD survey series across waves"
+  default_prompt: "Use $gld-multi-year-validation to validate this GLD survey series across waves."

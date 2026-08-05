@@ -1,0 +1,4 @@
+interface:
+  display_name: "GLD Harmonization Format Review"
+  short_description: "Assemble and verify canonical Step 3 programs"
+  default_prompt: "Use $gld-harmonization-code-format-review to assemble and verify a Step 3 GLD harmonization program from the live template."

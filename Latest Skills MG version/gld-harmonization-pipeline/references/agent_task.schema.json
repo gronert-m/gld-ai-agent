@@ -1,0 +1,29 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "gld-agent-task-1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "task_id", "stage", "task_kind", "objective", "instructions", "inputs", "response_path", "response_schema"],
+  "properties": {
+    "schema_version": {"const": "gld-agent-task-1.0"},
+    "task_id": {"type": "string", "pattern": "^[a-z0-9_-]+$"},
+    "stage": {"enum": ["step3", "step4"]},
+    "task_kind": {"enum": ["harmonization_payload", "prior_comparison_assessment"]},
+    "objective": {"type": "string", "minLength": 1},
+    "instructions": {"type": "array", "items": {"$ref": "#/definitions/file"}},
+    "inputs": {"type": "array", "items": {"$ref": "#/definitions/file"}},
+    "response_path": {"type": "string", "minLength": 1},
+    "response_schema": {"type": "string", "minLength": 1}
+  },
+  "definitions": {
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "GLD Prior Harmonization Comparison",
+  "type": "object",
+  "required": [
+    "schema_version", "status", "current_survey", "prior_survey",
+    "prior_kind", "questionnaire_status", "questionnaire_evidence",
+    "comparisons", "inputs", "user_review_items"
+  ],
+  "properties": {
+    "schema_version": {"const": "gld-prior-comparison-draft-1"},
+    "status": {"enum": ["no_prior", "compared"]},
+    "current_survey": {"type": "object"},
+    "prior_survey": {"type": ["object", "null"]},
+    "prior_kind": {"enum": ["manual", "ai_assisted", null]},
+    "questionnaire_status": {"enum": ["changed", "unchanged", "not_applicable"]},
+    "questionnaire_evidence": {"type": "object"},
+    "comparisons": {"type": "array"},
+    "inputs": {"type": "object"},
+    "user_review_items": {"type": "array", "maxItems": 0},
+    "assessment": {"type": "object"}
+  },
+  "additionalProperties": false
+}

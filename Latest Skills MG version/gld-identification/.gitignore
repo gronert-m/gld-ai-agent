@@ -1,0 +1,3 @@
+# Local cache of the canonical GLD corpus (synced from GitHub main by
+# scripts/sync_corpus.py). Not tracked; refresh with sync_corpus.py.
+corpus_cache/

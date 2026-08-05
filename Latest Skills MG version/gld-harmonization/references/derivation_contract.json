@@ -1,0 +1,29 @@
+{
+  "schema_version": "gld-harmonization-derivations-1.0",
+  "dependencies": {
+    "industrycat10": {
+      "preferred_parent": "industrycat_isic"
+    },
+    "industrycat10_2": {
+      "preferred_parent": "industrycat_isic_2"
+    },
+    "industrycat10_year": {
+      "preferred_parent": "industrycat_isic_year"
+    },
+    "industrycat10_2_year": {
+      "preferred_parent": "industrycat_isic_2_year"
+    },
+    "occup": {
+      "preferred_parent": "occup_isco"
+    },
+    "occup_2": {
+      "preferred_parent": "occup_isco_2"
+    },
+    "occup_year": {
+      "preferred_parent": "occup_isco_year"
+    },
+    "occup_2_year": {
+      "preferred_parent": "occup_isco_2_year"
+    }
+  }
+}

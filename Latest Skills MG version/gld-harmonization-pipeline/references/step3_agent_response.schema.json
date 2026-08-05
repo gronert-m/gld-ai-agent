@@ -1,0 +1,13 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "gld-step3-agent-response-1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "task_id", "mapping", "block_payload"],
+  "properties": {
+    "schema_version": {"const": "gld-step3-agent-response-1.0"},
+    "task_id": {"type": "string", "minLength": 1},
+    "mapping": {"type": "object"},
+    "block_payload": {"type": "object"}
+  }
+}

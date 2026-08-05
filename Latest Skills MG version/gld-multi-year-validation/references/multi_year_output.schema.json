@@ -1,0 +1,29 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "gld-multi-year-validation-output-1.0",
+  "type": "object",
+  "required": ["schema_version", "status", "advance_to_next_step", "execution_failed", "series", "status_counts", "finding_count", "check_count", "wave_count", "outputs"],
+  "properties": {
+    "schema_version": {"const": "gld-multi-year-validation-output-1.0"},
+    "status": {"enum": ["completed", "completed_with_findings", "completed_with_execution_failure"]},
+    "advance_to_next_step": {"type": "boolean"},
+    "execution_failed": {"type": "boolean"},
+    "series": {
+      "type": "object",
+      "required": ["countrycode", "survey_name", "current_year", "series_root"],
+      "properties": {
+        "countrycode": {"type": "string", "pattern": "^[A-Z]{3}$"},
+        "survey_name": {"type": "string", "minLength": 1},
+        "current_year": {"type": "integer"},
+        "series_root": {"type": "string"}
+      }
+    },
+    "status_counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+    "finding_count": {"type": "integer", "minimum": 0},
+    "check_count": {"type": "integer", "minimum": 0},
+    "wave_count": {"type": "integer", "minimum": 0},
+    "execution_failures": {"type": "object", "additionalProperties": {"type": "string"}},
+    "outputs": {"type": "object", "additionalProperties": {"type": "string"}}
+  },
+  "additionalProperties": true
+}

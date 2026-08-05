@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://worldbank.org/gld/identification-decisions.schema.json",
+  "title": "GLD identification decisions",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "survey", "survey_structure", "ids", "weights", "geo_significance",
+    "education", "migration", "ind_occ_class", "lstatus",
+    "user_review_items"
+  ],
+  "properties": {
+    "schema_version": {"const": "gld-identification-draft-1"},
+    "survey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["countrycode", "year", "survey"],
+      "properties": {
+        "countrycode": {"type": "string", "pattern": "^[A-Z]{3}$"},
+        "year": {"type": "integer", "minimum": 1900, "maximum": 2200},
+        "survey": {"type": "string", "minLength": 1}
+      }
+    },
+    "survey_structure": {"type": "object"},
+    "ids": {"type": "object"},
+    "weights": {"type": "object"},
+    "geo_significance": {"type": "object"},
+    "education": {"type": "object"},
+    "migration": {"type": "object"},
+    "ind_occ_class": {"type": "object"},
+    "lstatus": {"type": "object"},
+    "user_review_items": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/review_item"}
+    }
+  },
+  "$defs": {
+    "review_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "concept", "topic", "question", "allowed_decisions"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^REV-[0-9]{3,}$"},
+        "concept": {
+          "enum": ["survey_structure", "ids", "weights", "geo_significance", "education", "migration", "ind_occ_class", "lstatus"]
+        },
+        "topic": {"type": "string", "minLength": 1},
+        "question": {"type": "string", "minLength": 1},
+        "allowed_decisions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  }
+}

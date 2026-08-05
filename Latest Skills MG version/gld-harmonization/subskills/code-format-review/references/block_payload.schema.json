@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GLD harmonization block payload",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "survey",
+    "setup",
+    "education_target",
+    "blocks"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "gld-harmonization-blocks-draft-1"
+    },
+    "survey": {
+      "type": "object",
+      "required": [
+        "countrycode",
+        "year",
+        "survey"
+      ],
+      "properties": {
+        "countrycode": {
+          "type": "string"
+        },
+        "year": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "survey": {
+          "type": "string"
+        }
+      }
+    },
+    "setup": {
+      "type": "object",
+      "required": [
+        "server",
+        "country",
+        "year",
+        "survey",
+        "vermast",
+        "veralt"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "country": {
+          "type": "string"
+        },
+        "year": {
+          "type": "string"
+        },
+        "survey": {
+          "type": "string"
+        },
+        "vermast": {
+          "type": "string",
+          "pattern": "^V[0-9]+$"
+        },
+        "veralt": {
+          "type": "string",
+          "pattern": "^V[0-9]+$"
+        }
+      }
+    },
+    "header_fields": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "database_assembly": {
+      "type": "string"
+    },
+    "education_target": {
+      "enum": [
+        "educat7",
+        "educat5",
+        "educat4",
+        "none"
+      ]
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "target",
+          "code"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "type": "string"
+          },
+          "code": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "source_name_collision": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "new_source_name"
+            ],
+            "properties": {
+              "action": {
+                "const": "rename"
+              },
+              "new_source_name": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

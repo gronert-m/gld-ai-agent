@@ -1,0 +1,58 @@
+{
+  "schema_version": "gld-multi-year-rules-1.0",
+  "age_min": 15,
+  "age_max": 64,
+  "category_variables": ["empstat", "educat7", "educat4", "industrycat10", "industrycat4", "occup", "lstatus"],
+  "universe": {
+    "lstatus": "all_15_64",
+    "educat7": "all_15_64",
+    "educat4": "all_15_64",
+    "empstat": "employed_15_64",
+    "industrycat10": "employed_15_64",
+    "industrycat4": "employed_15_64",
+    "occup": "employed_15_64"
+  },
+  "availability_variables": ["age", "weight", "lstatus", "empstat", "educat7", "educat5", "educat4", "industrycat10", "industrycat4", "occup", "wage_no_compen", "unitwage", "whours"],
+  "category_thresholds": {
+    "average_share_floor_pp": 0.5,
+    "score_warning": 1.0,
+    "score_error": 4.0,
+    "z_min_instances": 12,
+    "z_min_abs_change_pp": 2.0,
+    "z_warning": 2.5,
+    "z_error": 3.5
+  },
+  "wage_thresholds": {
+    "minimum_coverage_pct": 50.0,
+    "ks_p_warning": 0.05,
+    "ks_p_error": 0.01,
+    "ks_d_warning": 0.05,
+    "ks_d_error": 0.10,
+    "winsor_lower": 0.01,
+    "winsor_upper": 0.99
+  },
+  "advisory_thresholds": {"education_change_pp": 3.0, "agriculture_change_pp": 3.0},
+  "education_hierarchy": [
+    {"variable": "educat7", "higher_codes": [6, 7]},
+    {"variable": "educat5", "higher_codes": [5]},
+    {"variable": "educat4", "higher_codes": [4]}
+  ],
+  "agriculture_hierarchy": [
+    {"variable": "industrycat10", "codes": [1]},
+    {"variable": "industrycat4", "codes": [1]}
+  ],
+  "checks": [
+    {"check_id": "step5_gate", "family": "input", "description": "Require the current Step 5 summary to approve advancement to Step 6."},
+    {"check_id": "series_discovery", "family": "input", "description": "Discover only exact members of the current country and survey series."},
+    {"check_id": "wave_loading", "family": "input", "description": "Select one canonical numeric version and load exactly one harmonized file per wave."},
+    {"check_id": "variable_availability_continuity", "family": "availability", "description": "Detect absent, all-missing, and available-state changes across adjacent waves."},
+    {"check_id": "category_share_stability", "family": "category", "description": "Compare weighted category shares across adjacent waves using symmetric base-size and leave-one-out diagnostics."},
+    {"check_id": "wage_sample_coverage", "family": "wage", "description": "Measure usable wage coverage among wage employees in each wave."},
+    {"check_id": "wage_distribution_stability", "family": "wage", "description": "Compare CPI-adjusted hourly wage distributions with a weighted KS test."},
+    {"check_id": "education_continuity", "family": "advisory", "description": "Compare higher-education shares for all people aged 15-64 using the highest common safe classification."},
+    {"check_id": "agriculture_continuity", "family": "advisory", "description": "Compare agriculture employment shares across adjacent waves."},
+    {"check_id": "education_agriculture_joint_shift", "family": "advisory", "description": "Flag adjacent waves where both higher education and agriculture shares rise materially."},
+    {"check_id": "external_cpi_access", "family": "external", "description": "Record whether exact-year World Bank CPI values were accessible for wage comparisons."},
+    {"check_id": "required_outputs", "family": "output", "description": "Create every required stable CSV, JSON, Excel, and Markdown artifact."}
+  ]
+}

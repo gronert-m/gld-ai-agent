@@ -1,0 +1,4 @@
+interface:
+  display_name: "GLD Identification Review"
+  short_description: "Validate Step 2 human review responses"
+  default_prompt: "Use $gld-identification-review to validate a completed identification review and write its approval artifact."

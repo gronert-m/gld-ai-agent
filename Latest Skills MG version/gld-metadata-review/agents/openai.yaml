@@ -1,0 +1,4 @@
+interface:
+  display_name: "GLD Metadata Review"
+  short_description: "Validate Step 1 human review responses"
+  default_prompt: "Use $gld-metadata-review to validate a completed metadata-comparison review and write its approval artifact."
