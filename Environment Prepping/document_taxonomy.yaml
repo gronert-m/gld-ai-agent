@@ -1,0 +1,175 @@
+# We do this because we want every document to have the same kind of name, so
+# that a person can find it quickly and the computer can put it in the right
+# folder. Without one shared list, the same kind of document could be named in
+# many different ways, or an unfamiliar file could be dropped into the "Other"
+# pile and lost. This list adds to the GFFS naming rules, and it does not
+# replace them.
+
+version: 1
+destinations: [Questionnaires, Technical]
+
+types:
+  # This is the survey form itself, the sheet of questions that people answer.
+  - type_code: questionnaire
+    filename_prefix: "Q-"
+    destination: Questionnaires
+    definition: The actual survey instrument answered by respondents.
+    include_when: The file contains the questions put to respondents.
+    exclude_when: It only describes or maps the questionnaire (that is a data_layout).
+    aliases: [cuestionario, questionnaire, enquete]
+    filename_examples: [GEO_2024_LFS_Q-Main.pdf, GEO_2024_LFS_Q-Household.pdf]
+
+  # This file shows which question on the form becomes which column in the data.
+  # To be confirmed. This name is not in the GFFS rules yet. We added it so that
+  # a layout file has its own clear label instead of being left unmarked.
+  - type_code: data_layout
+    filename_prefix: "DataLayout-"
+    destination: Questionnaires
+    definition: A file mapping questionnaire items to dataset variables and positions.
+    include_when: It lists variables, positions, or formats for the dataset.
+    exclude_when: It documents the final variables and value labels (that is a codebook).
+    filename_examples: [GEO_2024_LFS_DataLayout.xlsx]
+
+  # These are the survey's regular result reports that come out every year,
+  # every three months, or every month.
+  - type_code: annual_report
+    filename_prefix: "AR-"
+    destination: Technical
+    definition: An annual results or indicator report from the survey.
+    aliases: [annual report, informe anual]
+    filename_examples: [GEO_2024_LFS_AR-MainFindings.pdf]
+
+  - type_code: quarterly_report
+    filename_prefix: "QR-"
+    destination: Technical
+    definition: A quarterly results or indicator report from the survey.
+    filename_examples: [GEO_2024_LFS_QR-Q1Findings.pdf]
+
+  - type_code: monthly_report
+    filename_prefix: "MR-"
+    destination: Technical
+    definition: A monthly results or indicator report from the survey.
+    filename_examples: [GEO_2024_LFS_MR-JanFindings.pdf]
+
+  # This is a report that does not follow a fixed yearly, quarterly, or monthly
+  # schedule, for example a one-time report or a report on a single topic.
+  # To be confirmed. This name is not in the GFFS rules yet. We added it so that
+  # these off-schedule reports have a home.
+  - type_code: report
+    filename_prefix: "Report-"
+    destination: Technical
+    definition: A survey report that is not on a fixed annual, quarterly, or monthly cycle.
+    filename_examples: [GEO_2024_LFS_Report-Thematic.pdf]
+
+  # This document explains how the survey was designed and carried out.
+  # To be confirmed. This name is not in the GFFS rules yet. GFFS keeps
+  # methodology in the Technical folder but gives it no prefix, so we added this
+  # label so that a methodology document is marked on its own.
+  - type_code: methodology
+    filename_prefix: "Methodology-"
+    destination: Technical
+    definition: General survey methodology or design documentation.
+    include_when: It describes methodology, fieldwork, or implementation.
+    filename_examples: [GEO_2024_LFS_Methodology-Main.pdf]
+
+  # This document explains how the sample was chosen, which includes the sample
+  # design, the list people were drawn from, the weighting, and any rotation.
+  # To be confirmed. This name is not in the GFFS rules yet. We added it so that
+  # a sampling document has its own clear label instead of being mixed in with
+  # the reports.
+  - type_code: sampling
+    filename_prefix: "Sampling-"
+    destination: Technical
+    definition: Sample design, frame, weighting, or rotation documentation.
+    filename_examples: [GEO_2024_LFS_Sampling-Design.pdf]
+
+  # This is the guide that field staff use when they interview people.
+  # To be confirmed. This name is not in the GFFS rules yet. We added it so that
+  # a field manual has its own clear label.
+  - type_code: manual
+    filename_prefix: "Manual-"
+    destination: Technical
+    definition: An interviewer, enumerator, or field manual.
+    filename_examples: [GEO_2024_LFS_Manual-Interviewer.pdf]
+
+  # A codebook, also called a data dictionary, lists every variable in the data
+  # and explains what each one means and what its codes stand for.
+  # To be confirmed. This name is not in the GFFS rules yet. We added the
+  # codebook type because a codebook is common, and without it a codebook would
+  # end up in the "Other" pile. A .dcf file counts as a codebook, and we
+  # recognise it by its file ending. For now we keep it under the Doc folder as
+  # a codebook. We know it could also sit under the Data folder, because a .dcf
+  # is often read by the computer and not by a person, so this placement may
+  # change.
+  - type_code: codebook
+    filename_prefix: "Codebook-"
+    destination: Technical
+    definition: >
+      A data dictionary or codebook: a reference listing each variable in the
+      dataset with its meaning, value codes, and value labels. Includes
+      machine-readable dictionary files such as .dcf.
+    match_extensions: [".dcf"]
+    include_when: It documents the dataset's variables and their coded values, or it is a .dcf file.
+    exclude_when: It maps questionnaire items to variables (that is a data_layout).
+    aliases: [codebook, code book, data dictionary, diccionario de variables, dictionnaire]
+    filename_examples: [GEO_2024_LFS_Codebook-Main.dcf, GEO_2024_LFS_Codebook-Main.pdf]
+
+  # These are the standard code lists that name industries, occupations, and
+  # regions. They come straight from the GFFS rules.
+  - type_code: industry_classification_isic
+    filename_prefix: "ISIC-R#-"
+    destination: Technical
+    definition: An ISIC industry code list. '#' is the revision, decimals allowed (ISIC-R3.1-).
+    applies_to_variables: [industry*]
+    filename_examples: [GEO_2024_LFS_ISIC-R4-CodeList.xlsx]
+
+  - type_code: industry_classification_other
+    filename_prefix: "Ind-Class-"
+    destination: Technical
+    definition: An industry classification not based on ISIC.
+    applies_to_variables: [industry*]
+    filename_examples: [GEO_2024_LFS_Ind-Class-NationalSectors.pdf]
+
+  - type_code: occupation_classification_isco
+    filename_prefix: "ISCO-####-"
+    destination: Technical
+    definition: An ISCO occupation classification. The four digits are the version year (ISCO-2008-).
+    applies_to_variables: [occup*]
+    filename_examples: [GEO_2024_LFS_ISCO-2008-OccupationCodes.pdf]
+
+  - type_code: occupation_classification_other
+    filename_prefix: "Occ-Class-"
+    destination: Technical
+    definition: An occupation classification not based on ISCO.
+    applies_to_variables: [occup*]
+    filename_examples: [GEO_2024_LFS_Occ-Class-National.pdf]
+
+  - type_code: subnational_classification
+    filename_prefix: "Subnat-Class-"
+    destination: Technical
+    definition: A subnational region or district geographic classification.
+    applies_to_variables: [subnatid*]
+    filename_examples: [GEO_2024_LFS_Subnat-Class-RegionCodes.xlsx]
+
+# These are the fallbacks. We use one of them when none of the types above fits,
+# so that a file is never forced into the wrong type.
+escape_hatches:
+  # We use this when a file can be read and belongs here, but no standard type
+  # fits it. We number these files Other-01, Other-02, and so on.
+  - type_code: other
+    filename_prefix: "Other-"
+    destination: Technical
+    definition: Readable and relevant, but no standard type fits.
+    auto_file: allowed
+
+  # We use this when we cannot tell what the file is, or when two types fit it
+  # equally well. In that case a person makes the decision, not the computer.
+  - type_code: unknown
+    definition: Purpose cannot be determined, or two types fit equally.
+    auto_file: never
+
+  # We use this when the file is broken, locked, empty, or in a format we cannot
+  # open, so we are not able to classify it at all.
+  - type_code: unreadable
+    definition: Corrupt, encrypted, empty, or unsupported.
+    confidence: 0
