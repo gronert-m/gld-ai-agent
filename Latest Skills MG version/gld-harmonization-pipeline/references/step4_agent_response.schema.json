@@ -1,13 +1,46 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "gld-step4-agent-response-1.0",
+  "title": "Step 4 agent response envelope",
+  "description": "The file a host writes at the Step 4 AI boundary, validated by gld_pipeline/tasks.py:41. finalize_step4 copies `summary` and `notes` straight into the Prior Harmonization Assessment JSON (gld_pipeline/stages.py:270), which is then rendered into the human-facing report, so anything this schema lets through is written into the evidence file.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "task_id", "summary", "notes"],
+  "required": ["schema_version", "task_id", "summary", "notes", "provenance"],
   "properties": {
     "schema_version": {"const": "gld-step4-agent-response-1.0"},
-    "task_id": {"type": "string", "minLength": 1},
-    "summary": {"type": "string"},
-    "notes": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}}
+    "task_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9_-]+$",
+      "description": "Must equal the task packet's task_id, which agent_task.schema.json:9 already constrains to this pattern. The response schema omitted the pattern."
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "REQUIRED and non-empty. TASKS.md T8: `summary` was a string with no minLength, so \"\" validated and was written verbatim into the assessment JSON and the rendered report - a Step 4 assessment that says nothing, presented as a Step 4 assessment. minLength alone cannot make it meaningful; it does make silence a failure rather than a document."
+    },
+    "notes": {
+      "type": "object",
+      "description": "One note per compared GLD target. render_assessed_report.validate_notes() already requires a non-empty note for every target in the evidence and rejects any key that is not a compared target (gld-prior-harmonization-comparison/scripts/render_assessed_report.py:26-37), so the keys are GLD variable names, not free text.",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,31}$",
+        "description": "A GLD target variable name: Stata naming rules, 32 characters maximum. Constrained so an empty key, a sentence, or a JSON fragment used as a key fails at the transport boundary rather than at report-render time."
+      },
+      "additionalProperties": {"type": "string", "minLength": 1}
+    },
+    "provenance": {
+      "type": "object",
+      "minProperties": 1,
+      "required": ["producer", "model_id", "instruction_set_sha256", "input_set_sha256", "response_schema_id", "template_sha256", "run_id", "attempt"],
+      "description": "REQUIRED. TASKS.md T8: additionalProperties:false with no provenance property meant a host that wanted to record which model authored this assessment was rejected by the schema for trying.",
+      "$comment": "Only the required key list is repeated here, because it is the one thing this envelope can enforce today. The authoritative shape is references/provenance.schema.json ($id gld-provenance-1.0), which the runner should apply the way stages.py:132 applies block_payload.schema.json. A $ref to it is UNRESOLVABLE under the current call pattern: tasks.py:41 does validate(instance, schema=load_json(path)) with no referencing.Registry, and the $id above is not a resolvable base URI.",
+      "x-gld-authoritative-schema": {
+        "path": "provenance.schema.json",
+        "schema_id": "gld-provenance-1.0",
+        "applied_by": "pending: the runner must load and apply it, as stages.py:132 does for block_payload",
+        "note": "Annotation, not a validation keyword."
+      }
+    }
   }
 }

@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gld-pipeline-outcome-classes-1.0",
+  "title": "GLD Pipeline Outcome Classes",
+  "description": "The failure taxonomy for the Steps 3-6 runner (TASKS.md T3). Five classes, each with a stable id, a plain-language meaning, one exit code, and one answer to the question 'does this set execution_failed'. This document is both a registry (read `classes`) and a schema (validate an outcome record against `$defs/outcome_record`). Before this file existed the runner collapsed every failure into `failed_stage(n, f'{type(exc).__name__}: {exc}')` at run_pipeline.py:127, :179, :188 and :203, so a disk-full OSError, a JSON Schema violation and a genuine Stata failure were the same string and all three set execution_failed.",
+  "schema_version": "gld-pipeline-outcome-classes-1.0",
+
+  "type": "object",
+  "$ref": "#/$defs/outcome_record",
+
+  "classes": [
+    {
+      "id": "transport",
+      "title": "Transport",
+      "meaning": "The file handshake did not deliver a response. The response file is absent, empty, or is not parseable JSON. Nothing has been said yet about whether the content is right, because there is no content to judge. The run pauses; the host writes the response and invokes the runner again.",
+      "exit_code": 3,
+      "sets_execution_failed": false,
+      "retryable": true,
+      "blocks_downstream": false,
+      "counts_as_finding": false,
+      "finalizes_packet": false,
+      "writes_rejection_file": "optional",
+      "stage_status": "action_required",
+      "reason_codes": ["response_absent", "response_unparseable"],
+      "notes": "`response_absent` is the ordinary pause and MUST NOT write a rejection file: it is the documented handshake, not an error. `response_unparseable` SHOULD write one so the host learns the byte offset rather than guessing.",
+      "examples": [
+        "load_response returns None because the response path does not exist (tasks.py:37).",
+        "The host wrote a truncated file and json.loads raises JSONDecodeError."
+      ],
+      "never": "Never set execution_failed. A missing response is not a failed harmonization."
+    },
+    {
+      "id": "contract",
+      "title": "Contract",
+      "meaning": "A response arrived and is well-formed JSON, but it violates the agreed interface: it fails its response schema, its task_id does not match the task, an unknown field is present, or an input or instruction file changed after the task packet pinned its sha256. The content of the harmonization has not been judged. The host can repair the response and retry against the same task.",
+      "exit_code": 3,
+      "sets_execution_failed": false,
+      "retryable": true,
+      "blocks_downstream": false,
+      "counts_as_finding": false,
+      "finalizes_packet": false,
+      "writes_rejection_file": "required",
+      "stage_status": "action_required",
+      "reason_codes": ["schema_violation", "task_id_mismatch", "input_drift", "instruction_drift", "unknown_field"],
+      "notes": "The rejection file is `{task_id}_rejection.json` written next to the task packet, shaped by `$defs/rejection_file`. Input drift stays a rejection, not a silent re-task: the runner MUST NOT rebuild the task packet to make the drift go away, because that is how a changed input becomes an unrecorded input.",
+      "examples": [
+        "jsonschema.ValidationError raised at tasks.py:41 (today this escapes the try block entirely and exits 1 with a raw traceback).",
+        "PipelineError 'Agent response task_id does not match the current task.' (tasks.py:43), today exit 2 with no packet.",
+        "PipelineError 'An agent task input or instruction file changed after the task was created.' (tasks.py:47)."
+      ],
+      "never": "Never set execution_failed, and never reuse exit 2. Exit 2 means a finalized packet carrying an execution failure; a contract rejection finalizes nothing."
+    },
+    {
+      "id": "semantic",
+      "title": "Semantic",
+      "meaning": "The response is well-formed and on-contract, but what it says is analytically wrong or unusable: the survey identity does not match the folder, a raw variable collides with a generated GLD target without a declaration, the mapping validator rejects it, the format review does not pass, the Step 3 semantic gate rejects the dataset, or the shipped decisions disagree with what a human approved in Step 2. A person must change a harmonization decision. Retrying the same response cannot help.",
+      "exit_code": 2,
+      "sets_execution_failed": false,
+      "retryable": false,
+      "blocks_downstream": true,
+      "counts_as_finding": true,
+      "finalizes_packet": true,
+      "writes_rejection_file": "optional",
+      "stage_status": "failed",
+      "reason_codes": ["identity_mismatch", "source_name_collision", "mapping_rejected", "format_review_rejected", "semantic_gate_rejected", "decision_binding_mismatch", "summary_schema_rejected"],
+      "notes": "Semantic failures are COUNTED: each one becomes a consolidated finding (findings.schema.json, source_step 3) so the reviewer sees what was wrong, not just that something was. The stage status stays `failed` and downstream stages stay `blocked_by_prior_failure` - a rejected harmonization still has no dataset for Steps 4-6 - but `execution_failed` stays false, because nothing failed to execute.",
+      "examples": [
+        "_validate_step3_identity raises 'Step 3 mapping survey identity does not match the survey folder.' (stages.py:29).",
+        "_validate_source_collisions raises on undeclared collisions (stages.py:74).",
+        "validate_mapping.py rejects an unknown target such as `not_a_gld_variable`.",
+        "The Step 5 or Step 6 summary fails its own already-existing schema (T4)."
+      ],
+      "never": "Never set execution_failed. Reserving that flag for real execution failures is the whole point of the taxonomy."
+    },
+    {
+      "id": "execution",
+      "title": "Execution",
+      "meaning": "Something that was supposed to run, ran and failed. Stata exited nonzero, the Stata log contains an r(nnn) terminal error or lacks the end-of-do-file marker, the harmonized folder does not contain exactly one dataset, or a validation sub-runner died without finalizing its packet. This is the only class that sets execution_failed.",
+      "exit_code": 2,
+      "sets_execution_failed": true,
+      "retryable": false,
+      "blocks_downstream": true,
+      "counts_as_finding": true,
+      "finalizes_packet": true,
+      "writes_rejection_file": "forbidden",
+      "stage_status": "failed",
+      "reason_codes": ["stata_nonzero_exit", "stata_log_error", "stata_log_incomplete", "stata_log_missing", "dataset_count_mismatch", "subprocess_failed", "unclassified"],
+      "notes": "`unclassified` is the fail-safe landing place for an exception the binding rules do not recognise. It is deliberately the loudest class: an unknown failure blocks publication rather than passing quietly. Any outcome record carrying `reason_code: unclassified` MUST also carry `classification: \"default\"` so an operator can see the runner guessed.",
+      "examples": [
+        "_validate_stata_log raises 'Stata log contains terminal error code(s): 601' (stages.py:100).",
+        "'Expected exactly one freshly created harmonized dataset after Step 3 execution; found 0.' (stages.py:194).",
+        "run_step5 raises because the Step 5 runner returned a code outside {0, 2} (stages.py:314)."
+      ],
+      "never": "Never absorb an environment fault here. A missing archive root is not a failed harmonization, and recording it as one silently costs Step 6 (TASKS.md T14)."
+    },
+    {
+      "id": "environment",
+      "title": "Environment",
+      "meaning": "The machine could not provide something the run needs, and the run therefore has no opinion about the data. The archive root does not exist, a path is unreadable, the disk is full, a permission was denied, a dependency is missing, or the interpreter is too old. Nothing about the harmonization has been judged.",
+      "exit_code": 4,
+      "sets_execution_failed": false,
+      "retryable": true,
+      "blocks_downstream": true,
+      "counts_as_finding": false,
+      "finalizes_packet": false,
+      "writes_rejection_file": "forbidden",
+      "stage_status": "environment_failed",
+      "reason_codes": ["path_missing", "path_unreadable", "permission_denied", "disk_full", "dependency_missing", "python_version_unsupported"],
+      "notes": "Exit 4 is new and deliberate: it says 'no verdict was produced'. Where the pipeline contract already declares an input nonblocking - Step 4 country-context fetch, `not_accessible` - the environment fault is instead recorded on the stage as `stage_status: not_accessible` with `advance: true` and does not end the run. That exception is narrow and must be named in the stage, never inferred.",
+      "examples": [
+        "--archive-root points at the hardcoded `C:\\Users\\wb529026\\WBG\\GLD - GLD Files` default on a machine that is not that machine (run_pipeline.py:226).",
+        "OSError errno 28 while writing the workbook in report.py.",
+        "sys.version_info below the 3.11 minimum (run_pipeline.py:74)."
+      ],
+      "never": "Never let this masquerade as an analytical failure. Today a bad --archive-root becomes failed_stage(4) and blocks Step 6 - the only cross-year level-break detector - as if the data were bad."
+    }
+  ],
+
+  "exit_codes": {
+    "0": "Packet finalized. No stage failed and no stage was blocked.",
+    "1": "RESERVED. An unhandled exception escaped the taxonomy. This is a runner defect, never a contract outcome. If a caller ever sees 1, file a bug; do not add a meaning to it.",
+    "2": "Packet finalized carrying a stage failure: outcome class `semantic` or `execution`. Read `execution_failed` and the stage `outcome.class` to tell them apart - the exit code deliberately does not.",
+    "3": "The run paused and a host must act: outcome class `transport` or `contract`, or the Step 1/2 review gate is pending (ReviewPending). Repair or supply the response and invoke the runner again.",
+    "4": "Environment fault. Preconditions were not met, nothing was finalized, and no claim was made about the data."
+  },
+
+  "exception_binding": {
+    "description": "Ordered rules replacing the four bare `except Exception` handlers. First match wins. Match on the exception type name including base classes.",
+    "rules": [
+      {"order": 1, "exception": "JSONDecodeError", "outcome_class": "transport", "reason_code": "response_unparseable", "applies_at": ["response_load"]},
+      {"order": 2, "exception": "ValidationError", "outcome_class": "contract", "reason_code": "schema_violation", "applies_at": ["response_load", "summary_load", "task_create"]},
+      {"order": 3, "exception": "PipelineError", "outcome_class": "carried", "reason_code": "carried", "applies_at": ["any"], "notes": "PipelineError MUST carry `outcome_class` and `reason_code` attributes; it is raised today for contract, semantic AND execution faults alike, so its type says nothing. A PipelineError arriving without them classifies as `execution` / `unclassified` with `classification: default`."},
+      {"order": 4, "exception": "PermissionError", "outcome_class": "environment", "reason_code": "permission_denied", "applies_at": ["any"]},
+      {"order": 5, "exception": "FileNotFoundError", "outcome_class": "environment", "reason_code": "path_missing", "applies_at": ["any"]},
+      {"order": 6, "exception": "IsADirectoryError", "outcome_class": "environment", "reason_code": "path_unreadable", "applies_at": ["any"]},
+      {"order": 7, "exception": "NotADirectoryError", "outcome_class": "environment", "reason_code": "path_unreadable", "applies_at": ["any"]},
+      {"order": 8, "exception": "OSError", "outcome_class": "environment", "reason_code": "path_unreadable", "applies_at": ["any"], "notes": "errno 28 (ENOSPC) maps to `disk_full`; errno 13 to `permission_denied`. Inspect errno before defaulting."},
+      {"order": 9, "exception": "MemoryError", "outcome_class": "environment", "reason_code": "dependency_missing", "applies_at": ["any"]},
+      {"order": 10, "exception": "Exception", "outcome_class": "execution", "reason_code": "unclassified", "applies_at": ["any"], "notes": "Fail-safe. Sets execution_failed and blocks publication, and must record `classification: default`."}
+    ]
+  },
+
+  "$defs": {
+    "outcome_class": {
+      "title": "Outcome class id",
+      "description": "The five-value enum. Import this rather than restating the strings.",
+      "type": "string",
+      "enum": ["transport", "contract", "semantic", "execution", "environment"]
+    },
+    "reason_code": {
+      "title": "Outcome reason code",
+      "description": "The specific fault within a class. Every value belongs to exactly one class; see `classes[].reason_codes`.",
+      "type": "string",
+      "enum": [
+        "response_absent", "response_unparseable",
+        "schema_violation", "task_id_mismatch", "input_drift", "instruction_drift", "unknown_field",
+        "identity_mismatch", "source_name_collision", "mapping_rejected", "format_review_rejected", "semantic_gate_rejected", "decision_binding_mismatch", "summary_schema_rejected",
+        "stata_nonzero_exit", "stata_log_error", "stata_log_incomplete", "stata_log_missing", "dataset_count_mismatch", "subprocess_failed", "unclassified",
+        "path_missing", "path_unreadable", "permission_denied", "disk_full", "dependency_missing", "python_version_unsupported"
+      ]
+    },
+    "stage_status": {
+      "title": "Stage status",
+      "description": "The status a stage summary carries. `failed`, `blocked_by_prior_failure`, `action_required`, `completed`, `completed_with_findings` and `not_applicable` are the values already produced by run_pipeline.py and stages.py; `environment_failed` and `not_accessible` are added by the taxonomy.",
+      "type": "string",
+      "enum": ["completed", "completed_with_findings", "not_applicable", "not_accessible", "action_required", "failed", "blocked_by_prior_failure", "environment_failed"]
+    },
+    "outcome_record": {
+      "title": "Outcome record",
+      "description": "The block a stage summary carries in place of a flattened message string. Attach as `outcome` on the stage summary; keep `message` for the human sentence.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["class", "reason_code", "message", "exit_code", "sets_execution_failed"],
+      "properties": {
+        "class": {"$ref": "#/$defs/outcome_class"},
+        "reason_code": {"$ref": "#/$defs/reason_code"},
+        "message": {"type": "string", "minLength": 1, "description": "One plain sentence for a human. Not a repr of an exception."},
+        "exit_code": {"type": "integer", "enum": [0, 2, 3, 4]},
+        "sets_execution_failed": {"type": "boolean"},
+        "retryable": {"type": "boolean"},
+        "classification": {"type": "string", "enum": ["explicit", "default"], "description": "`default` means the binding rules did not recognise the fault and the fail-safe class was applied. Always record it."},
+        "exception_type": {"type": ["string", "null"], "description": "Python exception class name, for diagnosis only. Never the discriminator."},
+        "rejection_path": {"type": ["string", "null"], "description": "Absolute path of the rejection file, when one was written."},
+        "detail": {"type": "object", "description": "Class-specific evidence: errno, exit status, schema pointer, drifted paths."}
+      }
+    },
+    "rejection_file": {
+      "title": "Task rejection file",
+      "description": "Written as `{task_id}_rejection.json` beside the task packet when a response is rejected on contract (required) or is unparseable (optional). It exists so an automation host can repair and retry without reading a traceback. Write it atomically, exactly like every other artifact.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "task_id", "stage", "outcome", "response_path", "response_schema"],
+      "properties": {
+        "schema_version": {"const": "gld-task-rejection-1.0"},
+        "task_id": {"type": "string", "minLength": 1},
+        "stage": {"type": "string", "enum": ["step3", "step4"]},
+        "outcome": {"$ref": "#/$defs/outcome_record"},
+        "response_path": {"type": "string", "minLength": 1},
+        "response_schema": {"type": "string", "minLength": 1},
+        "violations": {
+          "type": "array",
+          "description": "One entry per schema violation, sorted by pointer, so the list is deterministic.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["pointer", "message"],
+            "properties": {
+              "pointer": {"type": "string", "description": "JSON Pointer into the response, e.g. /mapping/variables/0/target."},
+              "message": {"type": "string", "minLength": 1},
+              "schema_pointer": {"type": "string"}
+            }
+          }
+        },
+        "drift": {
+          "type": "array",
+          "description": "One entry per pinned input or instruction whose sha256 no longer matches, sorted by path.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "expected_sha256", "observed_sha256"],
+            "properties": {
+              "path": {"type": "string", "minLength": 1},
+              "role": {"type": "string", "enum": ["input", "instruction"]},
+              "expected_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "observed_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$", "description": "null when the file has been deleted."}
+            }
+          }
+        }
+      }
+    }
+  }
+}

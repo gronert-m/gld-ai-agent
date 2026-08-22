@@ -1,0 +1,25 @@
+{
+  "$id": "gld-crosswalk-isco-1988-1.0",
+  "classification": "isco",
+  "version": "isco_1988",
+  "title": "ISCO-88 major group to GLD occup and occup_skill",
+  "consistency": "supported",
+  "code_variable": "occup_isco",
+  "category_variable": "occup",
+  "skill_variable": "occup_skill",
+  "code_token": "First character of occup_isco: the ISCO major group.",
+  "derived_from": "gld-single-year-validation/scripts/gld_validation/checks_bivariate.py::isco_map",
+  "note": "occup 10 is the armed forces, whose ISCO major group digit is 0 and whose skill level is undefined (occup_skill is not asserted for it).",
+  "prefixes": [
+    {"major_digit": "0", "occup": 10, "occup_skill": null, "label": "Armed forces"},
+    {"major_digit": "1", "occup": 1,  "occup_skill": 3,    "label": "Managers"},
+    {"major_digit": "2", "occup": 2,  "occup_skill": 3,    "label": "Professionals"},
+    {"major_digit": "3", "occup": 3,  "occup_skill": 3,    "label": "Technicians and associate professionals"},
+    {"major_digit": "4", "occup": 4,  "occup_skill": 2,    "label": "Clerks"},
+    {"major_digit": "5", "occup": 5,  "occup_skill": 2,    "label": "Service and market sales workers"},
+    {"major_digit": "6", "occup": 6,  "occup_skill": 2,    "label": "Skilled agricultural workers"},
+    {"major_digit": "7", "occup": 7,  "occup_skill": 2,    "label": "Craft and related trades workers"},
+    {"major_digit": "8", "occup": 8,  "occup_skill": 2,    "label": "Plant and machine operators and assemblers"},
+    {"major_digit": "9", "occup": 9,  "occup_skill": 1,    "label": "Elementary occupations"}
+  ]
+}

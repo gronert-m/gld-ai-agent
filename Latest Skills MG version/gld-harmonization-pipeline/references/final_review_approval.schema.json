@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gld-final-review-approval-1.0",
+  "title": "GLD Final Review Approval",
+  "description": "The machine-readable record of the human decision on the Steps 3-6 Final Review packet. Addresses TASKS.md T7: report.py wrote FINAL-nnn decision blocks and a '## Review Approval' block that nothing in the codebase parsed, so no artifact could distinguish an approved packet from a rejected one, while Steps 1 and 2 both had dual-hashed approval gates. This file is the Step 3-6 equivalent of gld-identification-review/references/review_approval.schema.json and is enforced by gld-harmonization-pipeline/scripts/check_final_review_approval.py. The checker binds the approval to BOTH reviewed artifacts by sha256 (the Markdown a human read and the summary JSON a machine reads), because binding only the Markdown reproduces the sidecar-changed-after-approval hole that intake._ensure_review_gate explicitly defends against.",
+  "schema_version": "gld-final-review-approval-1.0",
+
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "stage", "survey", "status", "reviewer", "explanation",
+    "source_report", "source_report_sha256",
+    "source_sidecar", "source_sidecar_sha256",
+    "finding_count", "items"
+  ],
+  "properties": {
+    "schema_version": {"const": "gld-final-review-approval-1.0"},
+    "stage": {
+      "const": "final-review",
+      "description": "Names the gate, so an approval for one stage can never satisfy another."
+    },
+    "survey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["countrycode", "year", "survey"],
+      "properties": {
+        "countrycode": {"type": "string", "minLength": 3, "maxLength": 3},
+        "year": {"type": ["string", "integer"]},
+        "survey": {"type": "string", "minLength": 1}
+      }
+    },
+    "status": {
+      "$ref": "#/$defs/approval_status",
+      "description": "The packet-level decision. Only `approved` opens the gate."
+    },
+    "reviewer": {"type": "string", "minLength": 1},
+    "explanation": {"type": "string", "minLength": 1},
+
+    "source_report": {
+      "type": "string",
+      "minLength": 1,
+      "description": "File NAME (not path) of the reviewed Markdown, e.g. CCC_YYYY_SURVEY_Review_Report.md."
+    },
+    "source_report_sha256": {
+      "$ref": "#/$defs/sha256",
+      "description": "sha256 of the Markdown bytes the reviewer actually read. Half of the dual hash."
+    },
+    "source_sidecar": {
+      "type": "string",
+      "minLength": 1,
+      "description": "File NAME of the machine-readable packet summary, e.g. CCC_YYYY_SURVEY_Pipeline_Summary.json."
+    },
+    "source_sidecar_sha256": {
+      "$ref": "#/$defs/sha256",
+      "description": "sha256 of the summary JSON bytes. The other half of the dual hash. Without this, the numbers a downstream consumer reads can be changed after a human approved the prose that described them."
+    },
+
+    "finding_count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Must equal the summary JSON's finding_count and the number of items below. A reviewer cannot approve a packet whose finding list they did not see in full."
+    },
+    "items": {
+      "type": "array",
+      "description": "One entry per consolidated finding, keyed by the stable finding_id from gld-consolidated-findings-1.0. Never keyed by display_index: that is positional and shifts when an upstream finding is added, which is the T6 failure.",
+      "items": {"$ref": "#/$defs/decision_item"}
+    }
+  },
+
+  "$defs": {
+    "approval_status": {
+      "title": "Packet-level approval vocabulary",
+      "type": "string",
+      "enum": ["approved", "revise", "reject"],
+      "description": "THE single approval vocabulary, identical to the Step 1 metadata-review and Step 2 identification-review gates, so one token means one thing at every human gate in the system. Note `approved`, not `approve`: the old Markdown prompt said `approve | revise | reject` while every checker compared against the string `approved`, and that one-letter near-miss is exactly the drift this contract removes."
+    },
+    "finding_decision": {
+      "title": "Per-finding disposition vocabulary",
+      "type": "string",
+      "enum": ["accept", "revise", "custom"],
+      "description": "Pinned by gld-consolidated-findings-1.0 $defs/finding.properties.human_decision. A disposition is NOT an approval and deliberately shares no token with `approval_status`: `accept` answers 'what do we do about this finding', `approved` answers 'is this packet finished'. Two questions, two disjoint vocabularies, both enforced."
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "finding_id": {
+      "type": "string",
+      "pattern": "^FIND-[0-9a-f]{12}$",
+      "description": "Content-addressed identifier from gld-consolidated-findings-1.0 $defs/finding_id."
+    },
+    "decision_item": {
+      "title": "One reviewer decision",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["finding_id", "source_step", "topic", "decision", "explanation"],
+      "properties": {
+        "finding_id": {"$ref": "#/$defs/finding_id"},
+        "source_step": {"type": "integer", "enum": [3, 4, 5, 6]},
+        "topic": {"type": "string", "minLength": 1},
+        "decision": {"$ref": "#/$defs/finding_decision"},
+        "explanation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Required for every decision, including `accept`. These decisions are the only labelled data the system produces; an unexplained one teaches nothing."
+        },
+        "display_index": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Optional, presentation only. Nothing may be keyed off it."
+        }
+      }
+    }
+  }
+}

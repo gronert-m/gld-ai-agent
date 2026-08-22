@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://worldbank.org/gld/identification-decisions.schema.json",
   "title": "GLD identification decisions",
+  "description": "The assembled Step 2 sidecar. TASKS.md T2: all eight decision families used to be typed `{\"type\": \"object\"}`, so a human could approve ICLS-19 and Step 3 could ship ICLS-13 with no artifact disagreeing. Each family is now typed against the sidecar shape its subskill report_contract.md defines, and the five values another stage must bind to carry real vocabularies: `lstatus.icls_decision.version`, `ind_occ_class.industry.recommended_version`, `ind_occ_class.occupation.recommended_version`, `education.highest_safe_target`, and `weights.weights[].target` plus `.raw_variable`. Families stay open to additional properties on purpose: scripts/assemble_identification_report.py copies each subskill sidecar in verbatim (lines 167 and 178), so closing them would reject valid decisions the moment a subskill adds a field.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -21,14 +22,14 @@
         "survey": {"type": "string", "minLength": 1}
       }
     },
-    "survey_structure": {"type": "object"},
-    "ids": {"type": "object"},
-    "weights": {"type": "object"},
-    "geo_significance": {"type": "object"},
-    "education": {"type": "object"},
-    "migration": {"type": "object"},
-    "ind_occ_class": {"type": "object"},
-    "lstatus": {"type": "object"},
+    "survey_structure": {"$ref": "#/$defs/survey_structure_decision"},
+    "ids": {"$ref": "#/$defs/ids_decision"},
+    "weights": {"$ref": "#/$defs/weights_decision"},
+    "geo_significance": {"$ref": "#/$defs/geo_significance_decision"},
+    "education": {"$ref": "#/$defs/education_decision"},
+    "migration": {"$ref": "#/$defs/migration_decision"},
+    "ind_occ_class": {"$ref": "#/$defs/ind_occ_class_decision"},
+    "lstatus": {"$ref": "#/$defs/lstatus_decision"},
     "user_review_items": {
       "type": "array",
       "items": {"$ref": "#/$defs/review_item"}
@@ -52,6 +53,365 @@
           "uniqueItems": true,
           "items": {"type": "string", "minLength": 1}
         }
+      }
+    },
+
+    "subskill_review_items": {
+      "description": "The raw per-subskill review list before assemble_identification_report.normalize_review_item() rewrites it. Strings and objects are both accepted there, so both are accepted here.",
+      "type": "array"
+    },
+
+    "variable_name": {
+      "description": "A raw survey variable name.",
+      "type": "string",
+      "minLength": 1
+    },
+
+    "percent": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 100
+    },
+
+    "survey_structure_decision": {
+      "title": "Survey structure and universe",
+      "description": "Shape from references/survey_structure_contract.md. Nothing downstream binds to these values yet, so the documented vocabularies are recorded in the descriptions rather than frozen into enums.",
+      "type": "object",
+      "properties": {
+        "schema_version": {"type": "string", "minLength": 1},
+        "structure": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Documented vocabulary: cross-sectional, repeated cross-sectional, panel, rotating panel, spell-job, mixed, unclear."
+        },
+        "period_variables": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/variable_name"}},
+        "periods_present": {"type": "array", "items": {"type": ["string", "number"]}},
+        "independently_representative_by_period": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Documented vocabulary: yes, no, unclear."
+        },
+        "population_universe": {"type": "string", "minLength": 1},
+        "evidence_status": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Documented vocabulary: supported, unsupported, insufficient_evidence."
+        },
+        "harmonizer_note": {"type": "string"},
+        "user_review_items": {"$ref": "#/$defs/subskill_review_items"}
+      }
+    },
+
+    "id_selection": {
+      "type": "object",
+      "required": ["chosen_variables"],
+      "properties": {
+        "chosen_variables": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/variable_name"},
+          "description": "Empty means no identifier was selected. Absent is not the same claim, which is why this key is required whenever the block is present."
+        },
+        "logic": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Documented vocabulary: direct, documentation, deduced."
+        },
+        "uniqueness_percent": {"$ref": "#/$defs/percent"},
+        "assessed_on": {"type": "string"},
+        "assessable": {"type": "boolean"},
+        "repetition_expected": {"type": "boolean"},
+        "confidence": {"type": "string", "minLength": 1, "description": "Documented vocabulary: high, medium, low."},
+        "note": {"type": "string"}
+      }
+    },
+
+    "ids_decision": {
+      "title": "Household, person and record identifiers",
+      "description": "Shape from subskills/ids/references/report_contract.md.",
+      "type": "object",
+      "properties": {
+        "schema_version": {"type": "string", "minLength": 1},
+        "survey": {"type": "object"},
+        "hhid": {"$ref": "#/$defs/id_selection"},
+        "pid": {"$ref": "#/$defs/id_selection"},
+        "record_key": {"$ref": "#/$defs/id_selection"},
+        "period": {
+          "type": "object",
+          "properties": {
+            "variable": {"type": ["string", "null"]},
+            "type": {"type": ["string", "null"], "description": "e.g. wave, quarter, month, visit."}
+          }
+        },
+        "harmonizer_note": {"type": "string"},
+        "user_review_items": {"$ref": "#/$defs/subskill_review_items"}
+      }
+    },
+
+    "weight_assignment": {
+      "type": "object",
+      "required": ["raw_variable", "target"],
+      "properties": {
+        "raw_variable": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "BINDING. The raw survey variable Step 3 must actually use for this weight, or null when no weight could be identified. Required, so 'no weight was chosen' is a recorded claim rather than a missing key."
+        },
+        "target": {
+          "type": ["string", "null"],
+          "enum": ["weight", "weight_q", "weight_m", "none", null],
+          "description": "BINDING. The GLD target this raw weight maps to. `none` and null both mean the candidate was rejected; the weight subskill writes 'none pending review' in prose for exactly this case."
+        },
+        "logic": {"type": "string", "minLength": 1, "description": "Documented vocabulary: direct, documentation, deduced."},
+        "purpose": {"type": "string", "description": "e.g. cross_sectional, person, household, panel, gross_flow, longitudinal, unclear."},
+        "universe": {"type": "string"},
+        "scale_divisor": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Documented rescaling applied to the raw weight. Must be positive: a zero or negative divisor is not a transformation, it is a corrupted weight. Never divide by the number of stacked periods to annualize."
+        },
+        "expanded_population": {"type": ["number", "null"], "minimum": 0},
+        "period_sums": {"type": "array"},
+        "comparison_applicable": {"type": "boolean"},
+        "pct_diff_wdi_total": {"type": ["number", "null"]},
+        "pct_diff_wdi_15plus": {"type": ["number", "null"]},
+        "closer_to": {"type": ["string", "null"], "description": "e.g. wdi_total, wdi_15plus, not_applicable."},
+        "confidence": {"type": "string", "minLength": 1, "description": "Documented vocabulary: high, medium, low."},
+        "note": {"type": "string"}
+      }
+    },
+
+    "weights_decision": {
+      "title": "Survey weights",
+      "description": "Shape from subskills/weights/references/report_contract.md. `weights[].raw_variable` and `weights[].target` are the pair Step 3 must bind to; TASKS.md Tier 4 records the separate hole that the harmonized file's weight column is never re-checked against this decision.",
+      "type": "object",
+      "properties": {
+        "schema_version": {"type": "string", "minLength": 1},
+        "survey": {"type": "object"},
+        "wdi": {
+          "type": "object",
+          "properties": {
+            "total_population": {"type": ["number", "null"], "minimum": 0},
+            "population_15plus": {"type": ["number", "null"], "minimum": 0},
+            "source": {"type": "string"}
+          }
+        },
+        "weights": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/weight_assignment"}
+        },
+        "user_review_items": {"$ref": "#/$defs/subskill_review_items"}
+      }
+    },
+
+    "geo_significance_decision": {
+      "title": "Geographic significance",
+      "description": "Shape from subskills/geo-significance/references/report_contract.md. For a nationally representative survey `significance_level` is the ISO3 country code and `raw_variables` is empty.",
+      "type": "object",
+      "properties": {
+        "schema_version": {"type": "string", "minLength": 1},
+        "significance_level": {"type": "string", "minLength": 1},
+        "raw_variables": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/variable_name"}},
+        "domain_rows": {"type": "array"},
+        "evidence_basis": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Documented vocabulary: report_tables, report_text, methodology, other_documentation, manual_review."
+        },
+        "notes": {"type": "string"},
+        "user_review_items": {"$ref": "#/$defs/subskill_review_items"}
+      }
+    },
+
+    "educat_target": {
+      "enum": ["educat7", "educat5", "educat4"]
+    },
+
+    "education_decision": {
+      "title": "Education ceiling",
+      "description": "Shape from subskills/education/references/report_contract.md. `highest_safe_target` is BINDING and required: it is the education ceiling Step 3 may not exceed, and assemble_identification_report.normalize_education_dependencies() already rejects any other value (scripts/assemble_identification_report.py:106-121). `required_downstream_targets` and `derivation_chain` are written by that same function, so they are fully determined by the ceiling and are typed here to match.",
+      "type": "object",
+      "required": ["highest_safe_target"],
+      "properties": {
+        "schema_version": {"type": "string", "minLength": 1},
+        "highest_safe_target": {
+          "enum": ["educat7", "educat5", "educat4", "none"],
+          "description": "BINDING. The most detailed GLD educat# target the survey can safely support, or `none`."
+        },
+        "required_downstream_targets": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/educat_target"}
+        },
+        "derivation_chain": {
+          "type": "object",
+          "description": "Derived target -> the parent it must be built from. Only educat5 and educat4 are ever derived, and only from educat7 or educat5.",
+          "propertyNames": {"enum": ["educat5", "educat4"]},
+          "additionalProperties": {"enum": ["educat7", "educat5"]}
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "educat_level": {"type": "string", "minLength": 1, "description": "e.g. 'educat5 = 1'."},
+              "variable": {"type": "string"},
+              "condition": {"type": "string"},
+              "notes": {"type": "string"}
+            }
+          }
+        },
+        "user_review_items": {"$ref": "#/$defs/subskill_review_items"}
+      }
+    },
+
+    "migration_decision": {
+      "title": "Migration",
+      "description": "Shape from subskills/migration/references/report_contract.md. Only migrated_binary and migrated_years are decided here; richer origin coding is left to harmonization.",
+      "type": "object",
+      "properties": {
+        "schema_version": {"type": "string", "minLength": 1},
+        "questionnaire_section": {"type": "string", "minLength": 1, "description": "Documented vocabulary: yes, no, unclear."},
+        "released_variables": {"type": "string", "minLength": 1, "description": "Documented vocabulary: yes, no, unclear."},
+        "harmonization_availability": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Documented vocabulary: supported, unsupported, insufficient_evidence."
+        },
+        "time_frame": {"type": "string"},
+        "variables": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "variable": {"$ref": "#/$defs/variable_name"},
+              "label_or_question": {"type": "string"},
+              "notes": {"type": "string"}
+            }
+          }
+        },
+        "decision_rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "target": {"type": "string", "minLength": 1, "description": "e.g. 'migrated_binary = 1', 'migrated_years'."},
+              "variable": {"type": "string"},
+              "condition": {"type": "string"},
+              "notes": {"type": "string"}
+            }
+          }
+        },
+        "user_review_items": {"$ref": "#/$defs/subskill_review_items"}
+      }
+    },
+
+    "classification_decision": {
+      "type": "object",
+      "required": ["recommended_version"],
+      "properties": {
+        "chosen_variable": {"type": ["string", "null"], "minLength": 1},
+        "family_decision": {"type": "string", "minLength": 1, "description": "Documented vocabulary: yes, no, unclear, not_applicable."},
+        "documented_classification": {"type": ["string", "null"]},
+        "evidence_basis": {"type": "string", "description": "Documented vocabulary: documentation, proximity, mixed."},
+        "best_candidate": {"type": ["string", "null"], "description": "Digit transform tested, e.g. zero_pad_4."},
+        "distinct_codes_matched": {"type": ["integer", "null"], "minimum": 0},
+        "distinct_codes_tested": {"type": ["integer", "null"], "minimum": 0},
+        "match_percent": {"$ref": "#/$defs/percent"},
+        "cases_matched": {"type": ["integer", "null"], "minimum": 0},
+        "cases_tested": {"type": ["integer", "null"], "minimum": 0},
+        "weighted_match_percent": {"$ref": "#/$defs/percent"},
+        "crosswalk_status": {
+          "type": "string",
+          "description": "Documented vocabulary: not_needed, needed, provided, not_applicable."
+        },
+        "confidence": {"type": "string", "minLength": 1, "description": "Documented vocabulary: high, medium, low."},
+        "note": {"type": "string"}
+      }
+    },
+
+    "ind_occ_class_decision": {
+      "title": "Industry and occupation classification",
+      "description": "Shape from subskills/ind-occ-class/references/report_contract.md. The two `recommended_version` values are BINDING: they select the ISIC division bands and the ISCO first-digit logic, which is the live bug TASKS.md T1 describes (gld-harmonization/scripts/validate_step3_dataset.py hardcodes the ISIC Rev.3 bands and contains zero references to isic_version). The vocabularies match `isic_version` and `isco_version` in gld-schema/gld_schema_seed.yaml, so the approved decision and the shipped dataset speak one language.",
+      "type": "object",
+      "properties": {
+        "schema_version": {"type": "string", "minLength": 1},
+        "survey": {"type": "object"},
+        "industry": {
+          "allOf": [{"$ref": "#/$defs/classification_decision"}],
+          "properties": {
+            "recommended_version": {
+              "type": ["string", "null"],
+              "enum": ["isic_2", "isic_3", "isic_3.1", "isic_4", null],
+              "description": "BINDING. Matches gld_schema_seed.yaml allowed_values for isic_version. null means unresolved, and an unresolved version must not be silently treated as Rev.3."
+            }
+          }
+        },
+        "occupation": {
+          "allOf": [{"$ref": "#/$defs/classification_decision"}],
+          "properties": {
+            "recommended_version": {
+              "type": ["string", "null"],
+              "enum": ["isco_1968", "isco_1988", "isco_2008", null],
+              "description": "BINDING. Matches gld_schema_seed.yaml allowed_values for isco_version. null means unresolved."
+            }
+          }
+        },
+        "user_review_items": {"$ref": "#/$defs/subskill_review_items"}
+      }
+    },
+
+    "lstatus_row": {
+      "type": "object",
+      "required": ["lstatus", "variable", "condition", "notes"],
+      "properties": {
+        "lstatus": {
+          "enum": [1, 2, 3],
+          "description": "1 employed, 2 unemployed, 3 not in the labour force. Same three values subskills/lstatus/scripts/lstatus_decision_check.py:12 enforces."
+        },
+        "variable": {"type": "string", "minLength": 1},
+        "condition": {"type": "string", "minLength": 1},
+        "notes": {"type": "string", "minLength": 1}
+      }
+    },
+
+    "lstatus_decision": {
+      "title": "Labour status concept",
+      "description": "Shape from subskills/lstatus. The required keys and the four ICLS values are exactly what subskills/lstatus/scripts/lstatus_decision_check.py:11-14 and :46-53 already enforce at the subskill boundary; typing them here means the assembled sidecar the pipeline hashes and approves carries the same guarantee.",
+      "type": "object",
+      "properties": {
+        "schema_version": {"type": "string", "minLength": 1},
+        "survey": {"type": "object"},
+        "icls_decision": {
+          "type": "object",
+          "required": ["version", "encoded_concept", "variables", "wording", "confidence", "note"],
+          "properties": {
+            "version": {
+              "enum": ["ICLS-13", "ICLS-19", "mixed", "unclear"],
+              "description": "BINDING. The labour-status standard the harmonization must implement, and the value that belongs in the GLD `icls_v` column. TASKS.md Tier 4 records that `icls_v` has no allowed_values in gld_schema_seed.yaml, so this is currently the only place the four-value set is written down for the assembled decision."
+            },
+            "encoded_concept": {"type": "string", "minLength": 1},
+            "variables": {"description": "Raw variables carrying the labour-status concept. Left unconstrained: the subskill checker requires the key but does not fix its shape."},
+            "wording": {"type": "string"},
+            "confidence": {"type": "string", "minLength": 1, "description": "Documented vocabulary: high, medium, low."},
+            "note": {"type": "string"}
+          }
+        },
+        "lstatus_7day": {"type": "array", "items": {"$ref": "#/$defs/lstatus_row"}},
+        "lstatus_12month": {"type": "array", "items": {"$ref": "#/$defs/lstatus_row"}},
+        "user_review_items": {"$ref": "#/$defs/subskill_review_items"}
+      }
+    },
+
+    "binding_profile": {
+      "title": "Step 3 binding profile",
+      "description": "NOT applied by the root schema, and deliberately so. The root types every family but cannot require the binding keys to be present, because tests/test_pipeline.py:53-63 and tests/test_pipeline_e2e.py:63-72 submit `{}` for seven of the eight families and intake validates this file through gld-identification-review/scripts/validate_identification_review.py:117. This profile is the presence half of TASKS.md T2, kept in one machine-readable place instead of being retyped in Python: the equality check added to write_step3_response should validate the approved decisions against {\"$ref\": \"#/$defs/binding_profile\"} before comparing them to the produced mapping, so 'the human approved nothing to bind to' fails as loudly as 'the model shipped a different value'. It names required keys only; the types stay in the family definitions above, so there is no second source of truth.",
+      "type": "object",
+      "required": ["weights", "education", "ind_occ_class", "lstatus"],
+      "properties": {
+        "weights": {"required": ["weights"], "properties": {"weights": {"minItems": 1}}},
+        "education": {"required": ["highest_safe_target"]},
+        "ind_occ_class": {"required": ["industry", "occupation"]},
+        "lstatus": {"required": ["icls_decision"]}
       }
     }
   }

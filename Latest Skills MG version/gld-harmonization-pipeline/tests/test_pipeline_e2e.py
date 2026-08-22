@@ -1,167 +1,186 @@
+"""Steps 3 to 6 end to end, on a real harmonization.
+
+CONTRACT CHANGE, deliberate (TASKS.md T11). The test this file replaces submitted
+``"sources": []`` for every target and ``"blocks": []`` -- a mapping in which nothing is
+built from anything and no Stata code exists -- and then asserted exit 0. The most
+thorough test in the repository certified that a completely empty harmonization passes
+all six steps. It also pinned itself to Python 3.13, so on the 3.12 interpreter the repo
+actually runs it failed at its first line and never executed the pipeline at all.
+
+What replaces it submits a small but real payload: raw variables behind the targets, a
+recode table carrying the template's own canonical labels, Stata blocks the executor
+refuses to run unless it finds them in the promoted program, and a harmonized dataset
+whose industry and occupation categories are only correct under the ISIC and ISCO
+versions a human approved in Step 2. An empty mapping is now asserted to be REJECTED.
+"""
+
 from __future__ import annotations
 
-import argparse
 import hashlib
-import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+import pandas as pd
 
-SKILL = Path(__file__).resolve().parents[1]
-REPO = SKILL.parent
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
-sys.path.insert(0, str(SKILL / "scripts"))
+import support
+from support import arguments, block_network, load_json
 
 import run_pipeline  # noqa: E402
-from gld_pipeline.common import load_json  # noqa: E402
 from validate_pipeline_output import validate_packet  # noqa: E402
 
-
 PINNED_TEMPLATE_SHA256 = "62ed702a6b7bfb278768cf26326aa24daf300ed95c2f6a606ec7da7660bbdc26"
-TEMPLATE_DERIVED = {
-    "educat5", "educat4",
-    "industrycat4", "industrycat4_2", "industrycat4_year", "industrycat4_2_year",
-    "occup_skill", "occup_skill_2", "occup_skill_year", "occup_skill_2_year",
-    "laborincome",
-}
 
 
-def write_json(path: Path, value: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+class RealHarmonizationEndToEndTests(unittest.TestCase):
+    def setUp(self) -> None:
+        block_network(self)
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.base = Path(self.directory.name)
 
-
-def reviewed_survey(base: Path) -> tuple[Path, Path]:
-    root = base / "TST_2025_DEMO" / "TST_2025_DEMO_V01_M_V01_A_GLD"
-    work1 = root / "Work" / "1 - Metadata Comparison"
-    work2 = root / "Work" / "2 - Identification"
-    work1.mkdir(parents=True)
-    work2.mkdir(parents=True)
-    (work1 / "TST_2025_DEMO_Metadata_Comparison.md").write_text(
-        "# Metadata Comparison\n\n## 6. Review Approval\n\n"
-        "- Status: approve\n- Reviewer: Pipeline Test\n"
-        "- Explanation: Reviewed for the pinned-template test.\n",
-        encoding="utf-8",
-    )
-    write_json(work1 / "TST_2025_DEMO_Metadata_Comparison.json", {
-        "meta": {"country": "TST", "year": "2025", "survey": "DEMO"},
-        "units": [],
-    })
-    write_json(work1 / "TST_2025_DEMO_source_data_schema.json", {
-        "schema_version": "source-data-schema-draft-1",
-        "survey": {"countrycode": "TST", "year": "2025", "survey": "DEMO"},
-        "units": [],
-    })
-    (work2 / "TST_2025_DEMO_Identification_Report.md").write_text(
-        "# Identification Report\n\n## Review Approval\n\n"
-        "- Status: approve\n- Reviewer: Pipeline Test\n"
-        "- Explanation: Reviewed for the pinned-template test.\n",
-        encoding="utf-8",
-    )
-    write_json(work2 / "TST_2025_DEMO_Identification_Decisions.json", {
-        "schema_version": "gld-identification-draft-1",
-        "survey": {"countrycode": "TST", "year": 2025, "survey": "DEMO"},
-        "ids": {}, "weights": {}, "geo_significance": {},
-        "education": {"highest_safe_target": "educat7"},
-        "migration": {}, "ind_occ_class": {}, "lstatus": {},
-        "survey_structure": {},
-        "user_review_items": [],
-    })
-    command = base / "stata_command.json"
-    write_json(command, {
-        "argv": [
-            sys.executable,
-            str((FIXTURES / "stub_stata.py").resolve()),
-            "{program}",
-            "{survey_root}",
-        ]
-    })
-    return root, command
-
-
-def arguments(root: Path, command: Path, base: Path) -> argparse.Namespace:
-    (base / "empty-corpus").mkdir(parents=True, exist_ok=True)
-    return argparse.Namespace(
-        survey_root=str(root),
-        stata_command_json=str(command),
-        template_file=str(FIXTURES / "GLD_Harmonization_Template.pinned.do"),
-        production_program=None,
-        corpus_root=str(base / "empty-corpus"),
-        archive_root=str(base / "unused-archive"),
-        series_root=str(base),
-    )
-
-
-def complete_mapping() -> list[dict[str, object]]:
-    schema = load_json(REPO / "gld-schema" / "gld_schema_seed.yaml")
-    return [
-        {
-            "target": target,
-            "block": "canonical GLD target",
-            "sources": [],
-            "universe": "not applicable in execution fixture",
-            "confidence": "high",
-        }
-        for target in schema["variable_order"]
-        if target not in TEMPLATE_DERIVED
-    ]
-
-
-class PinnedTemplateEndToEndTests(unittest.TestCase):
-    def test_full_steps_3_to_6_with_real_pinned_template_on_python_313(self) -> None:
-        self.assertEqual(sys.version_info[:2], (3, 13))
-        template = FIXTURES / "GLD_Harmonization_Template.pinned.do"
-        normalized = template.read_text(encoding="utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    def test_the_pinned_template_is_the_one_the_fixtures_were_built_against(self) -> None:
+        normalized = support.TEMPLATE.read_text(encoding="utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
         self.assertEqual(hashlib.sha256(normalized.encode("utf-8")).hexdigest(), PINNED_TEMPLATE_SHA256)
+        self.assertGreaterEqual(sys.version_info[:2], run_pipeline.MINIMUM_PYTHON)
 
-        with tempfile.TemporaryDirectory() as directory:
-            base = Path(directory)
-            root, command = reviewed_survey(base)
-            args = arguments(root, command, base)
+    def test_a_real_harmonization_completes_steps_3_to_6(self) -> None:
+        root = support.reviewed_survey(self.base, questionnaire=True)
+        spec = support.run_spec(self.base, require_in_program=support.PROGRAM_EVIDENCE)
+        command = support.stata_command(self.base, spec)
+        args = arguments(root, command, self.base)
 
-            summary, first_exit = run_pipeline.run(args)
-            self.assertIsNone(summary)
-            self.assertEqual(first_exit, 3)
-            task_path = next(
-                path for path in (root / "Work" / "Pipeline" / "Agent Tasks").glob("step3_*.json")
-                if not path.name.endswith("_response.json")
-            )
-            task = load_json(task_path)
-            self.assertIn(template.resolve(), {Path(item["path"]) for item in task["inputs"]})
-            write_json(Path(task["response_path"]), {
-                "schema_version": "gld-step3-agent-response-1.0",
-                "task_id": task["task_id"],
-                "mapping": {
-                    "schema_version": "gld-harmonization-mapping-draft-1",
-                    "survey": {"countrycode": "TST", "year": 2025, "survey": "DEMO"},
-                    "variables": complete_mapping(),
-                    "user_review_items": [],
-                },
-                "block_payload": {
-                    "schema_version": "gld-harmonization-blocks-draft-1",
-                    "survey": {"countrycode": "TST", "year": 2025, "survey": "DEMO"},
-                    "setup": {
-                        "server": "", "country": "TST", "year": "2025",
-                        "survey": "DEMO", "vermast": "V01", "veralt": "V01",
-                    },
-                    "education_target": "educat7",
-                    "blocks": [],
-                },
-            })
+        summary, first_exit = run_pipeline.run(args)
+        self.assertIsNone(summary)
+        self.assertEqual(first_exit, 3, "the run must pause for the Step 3 response")
+        task = support.pending_task(root)
+        self.assertIn(
+            support.TEMPLATE.resolve(), {Path(item["path"]) for item in task["inputs"]},
+            "the template that decides tag structure must be pinned into the packet",
+        )
+        support.answer(task, support.step3_response(task))
 
-            summary, second_exit = run_pipeline.run(args)
-            self.assertEqual(second_exit, 0)
-            assert summary is not None
-            self.assertFalse(summary["execution_failed"])
-            self.assertEqual(summary["stages"]["step3"]["status"], "completed")
-            self.assertEqual(summary["stages"]["step4"]["status"], "not_applicable")
-            self.assertTrue(summary["stages"]["step5"]["advance_to_step_6"])
-            self.assertFalse(summary["stages"]["step6"]["execution_failed"])
-            validate_packet(Path(summary["outputs"]["summary_json"]))
-            self.assertTrue(Path(summary["outputs"]["report_md"]).is_file())
-            self.assertTrue(Path(summary["outputs"]["workbook"]).is_file())
+        summary, second_exit = run_pipeline.run(args)
+
+        self.assertEqual(second_exit, 0)
+        assert summary is not None
+        self.assertFalse(summary["execution_failed"])
+        validate_packet(Path(summary["outputs"]["summary_json"]))
+        self.assertTrue(Path(summary["outputs"]["report_md"]).is_file())
+        self.assertTrue(Path(summary["outputs"]["workbook"]).is_file())
+
+        stages = summary["stages"]
+        self.assertEqual(stages["step3"]["status"], "completed")
+        self.assertEqual(stages["step4"]["status"], "not_applicable")
+        self.assertTrue(stages["step5"]["advance_to_step_6"])
+        self.assertIn(stages["step5"]["status"], {"completed", "completed_with_findings"})
+        self.assertFalse(stages["step6"]["execution_failed"])
+
+        # Step 3 shipped exactly the decisions a human approved in Step 2.
+        binding = stages["step3"]["decision_binding"]
+        self.assertEqual(binding["unbound"], [])
+        self.assertEqual({check["verdict"] for check in binding["checks"]}, {"agree"})
+        self.assertEqual(binding["approved"]["isic_version"], "isic_4")
+
+        # The harmonization reached Stata as code, not as an empty template.
+        production = Path(stages["step3"]["outputs"]["production_program"])
+        program = production.read_text(encoding="utf-8")
+        for line in support.PROGRAM_EVIDENCE:
+            self.assertIn(line, program)
+
+        # The log gate ran on a real log, because argv[0] is named for Stata.
+        argv = load_json(command)["argv"]
+        self.assertIn("stata", Path(argv[0]).name.casefold())
+        self.assertTrue((root / f"{production.stem}.log").is_file())
+
+        # The semantic gate judged the shipped dataset against the APPROVED ISIC version.
+        gate = load_json(Path(stages["step3"]["outputs"]["semantic_gate"]))
+        self.assertEqual(gate["status"], "passed")
+        self.assertEqual(gate["classifications"]["isic"]["version"], "isic_4")
+        self.assertEqual(gate["classifications"]["isic"]["source"], "argument",
+                         "the version must come from the approved decision, not be guessed")
+        industry = next(check for check in gate["checks"] if check["check"] == "industry_consistency")
+        self.assertEqual(industry["status"], "passed")
+        self.assertGreater(industry["evaluated"], 0, "the gate must have had rows to judge")
+
+        frame = pd.read_stata(Path(stages["step3"]["outputs"]["harmonized_data"]), convert_categoricals=False)
+        manufacturing = frame[frame["industrycat_isic"] == "1010"]
+        self.assertFalse(manufacturing.empty)
+        self.assertEqual(set(manufacturing["industrycat10"]), {3},
+                         "ISIC Rev.4 division 10 is Manufacturing; the Rev.3 bands would demand 2")
+        self.assertEqual(set(frame.loc[frame["occup_isco"] == "2211", "occup"]), {2})
+
+    def test_an_empty_mapping_is_rejected(self) -> None:
+        """A mapping with no variables cannot name the weight variable a human approved,
+        and cannot satisfy --require-complete. Either way the run must not advance."""
+        root = support.reviewed_survey(self.base)
+        spec = support.run_spec(self.base, require_in_program=support.PROGRAM_EVIDENCE)
+        args = arguments(root, support.stata_command(self.base, spec), self.base)
+        run_pipeline.run(args)
+        task = support.pending_task(root)
+        support.answer(task, support.step3_response(task, variables=[], blocks=[]))
+
+        summary, exit_code = run_pipeline.run(args)
+
+        self.assertEqual(exit_code, 2)
+        assert summary is not None
+        step3 = summary["stages"]["step3"]
+        self.assertEqual(step3["status"], "failed")
+        self.assertEqual(step3["outcome"]["class"], "semantic")
+        self.assertEqual(step3["outcome"]["reason_code"], "decision_binding_mismatch")
+        self.assertIn("hhwgt", step3["message"])
+        for step in ("step4", "step5", "step6"):
+            self.assertEqual(summary["stages"][step]["status"], "blocked_by_prior_failure")
+        self.assertFalse((root / "Data" / "Harmonized").exists())
+
+    def test_an_empty_mapping_is_rejected_by_the_validator_when_step2_bound_nothing(self) -> None:
+        """With every Step 2 family unresolved there is nothing to bind against, so this
+        is the mapping validator's verdict alone: an empty mapping is incomplete."""
+        decisions = support.approved_decisions(
+            icls=None, isic=None, isco=None, education="none", weight_variable=None,
+        )
+        root = support.reviewed_survey(self.base, decisions=decisions)
+        spec = support.run_spec(self.base, require_in_program=support.PROGRAM_EVIDENCE)
+        args = arguments(root, support.stata_command(self.base, spec), self.base)
+        run_pipeline.run(args)
+        task = support.pending_task(root)
+        support.answer(task, support.step3_response(task, variables=[], blocks=[]))
+
+        summary, exit_code = run_pipeline.run(args)
+
+        self.assertEqual(exit_code, 2)
+        assert summary is not None
+        step3 = summary["stages"]["step3"]
+        self.assertEqual(step3["outcome"]["reason_code"], "mapping_rejected")
+        self.assertIn("mapping is incomplete for agent-owned GLD targets", step3["message"])
+        self.assertFalse((root / "Data" / "Harmonized").exists())
+
+    @unittest.expectedFailure
+    def test_a_mapping_with_no_sources_and_no_blocks_is_rejected(self) -> None:
+        """KNOWN GAP, TASKS.md T16. This is exactly the payload the replaced e2e asserted
+        exit 0 for: every agent-owned target declared, ``sources: []`` on all of them, and
+        no Stata blocks at all. ``validate_mapping.py`` skips the derivation check when
+        ``sources`` is empty, so nothing rejects it; the Step 2 binding catches it only
+        when a human actually decided something, and here nothing was decided. Expected to
+        fail until T16 deletes the ``.get("sources")`` guards; it will then report an
+        unexpected success and force its own removal.
+        """
+        decisions = support.approved_decisions(
+            icls=None, isic=None, isco=None, education="none", weight_variable=None,
+        )
+        root = support.reviewed_survey(self.base, decisions=decisions)
+        spec = support.run_spec(self.base, columns={"age": [15, 24, 39, 64]})
+        args = arguments(root, support.stata_command(self.base, spec), self.base)
+        run_pipeline.run(args)
+        task = support.pending_task(root)
+        support.answer(task, support.step3_response(
+            task, variables=support.empty_mapping_variables(), blocks=[],
+        ))
+
+        _, exit_code = run_pipeline.run(args)
+
+        self.assertNotEqual(exit_code, 0, "an empty harmonization must not pass all six steps")
 
 
 if __name__ == "__main__":

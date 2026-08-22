@@ -1,0 +1,36 @@
+{
+  "$id": "gld-crosswalk-index-1.0",
+  "title": "Registry of classification crosswalks used by the Step 3 semantic gate",
+  "description": "Maps a GLD classification version token (the value carried in the harmonized variables isic_version and isco_version) to the crosswalk file that defines its consistency rule. A version absent from this registry has no crosswalk and must be rejected loudly, never defaulted.",
+  "classifications": {
+    "isic": {
+      "version_variable": "isic_version",
+      "code_variable": "industrycat_isic",
+      "entries": [
+        {"version": "isic_2", "file": "isic_rev2.json"},
+        {"version": "isic_3", "file": "isic_rev3.json"},
+        {"version": "isic_3.1", "file": "isic_rev3_1.json"},
+        {"version": "isic_4", "file": "isic_rev4.json"}
+      ]
+    },
+    "isco": {
+      "version_variable": "isco_version",
+      "code_variable": "occup_isco",
+      "entries": [
+        {"version": "isco_1968", "file": "isco_1968.json"},
+        {"version": "isco_1988", "file": "isco_1988.json"},
+        {"version": "isco_2008", "file": "isco_2008.json"}
+      ]
+    }
+  },
+  "undetermined_fallback": {
+    "description": "Which crosswalk the gate reports against when the version cannot be determined at all. Using a fallback is ALWAYS accompanied by a version_undetermined violation, so it can never produce a passing gate; it exists so an operator sees the code/category inconsistencies and the missing version in one run instead of two. It is declared here as data so that no default is hidden in code.",
+    "isic": "isic_3",
+    "isco": "isco_1988"
+  },
+  "provenance": {
+    "authority": "GLD harmonization manual, industrycat10 / industrycat4 / occup / occup_skill definitions.",
+    "derived_from": "gld-single-year-validation/scripts/gld_validation/checks_bivariate.py (_correct_isic3, _correct_isic4, isco_map). The Step 3 gate and the Step 5 bivariate check read the same rule from these files so the two gates cannot disagree.",
+    "template_cross_reference": "The industrycat10 -> industrycat4 collapse recorded here matches the recode in the GLD harmonization template: (1 = 1) (2 3 4 5 = 2) (6 7 8 9 = 3) (10 = 4)."
+  }
+}

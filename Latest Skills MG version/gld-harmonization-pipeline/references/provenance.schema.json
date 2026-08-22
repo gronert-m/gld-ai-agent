@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gld-provenance-1.0",
+  "title": "GLD Provenance Block",
+  "description": "Who or what produced an artifact, and against exactly which pinned context. Addresses TASKS.md T8: `additionalProperties: false` on step3_agent_response.schema.json and step4_agent_response.schema.json means a host that wanted to record which model authored a mapping would be REJECTED BY THE SCHEMA for trying, and stage summaries record hashes of their outputs while saying nothing about what produced them. Attach as a `provenance` property on every agent response envelope and on every stage summary. The owners of those two response schemas must add `\"provenance\": {\"$ref\": \"gld-provenance-1.0\"}` to `properties` and to `required`, or additionalProperties:false will keep rejecting it.",
+  "schema_version": "gld-provenance-1.0",
+
+  "type": "object",
+  "$ref": "#/$defs/provenance",
+
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Lowercase hex, as produced by common.sha256_file / common.sha256_json."
+    },
+
+    "provenance": {
+      "title": "Provenance block",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["producer", "model_id", "instruction_set_sha256", "input_set_sha256", "response_schema_id", "template_sha256", "run_id", "attempt"],
+      "properties": {
+        "producer": {
+          "type": "string",
+          "minLength": 1,
+          "description": "REQUIRED. What wrote this artifact: an automation host name, a person, or `gld-harmonization-pipeline` when the runner itself produced it. Free text on purpose - an enum here would force a new host to lie."
+        },
+        "model_id": {
+          "type": ["string", "null"],
+          "description": "REQUIRED key, NULLABLE value. The exact model identifier when a model authored the artifact, verbatim and versioned. null when no model was involved (a human-authored response, or a deterministic runner artifact). null is a claim - 'no model' - not an omission."
+        },
+        "instruction_set_sha256": {
+          "$ref": "#/$defs/sha256",
+          "description": "REQUIRED. sha256 over the ordered `instructions` array of the task packet, i.e. sha256_json([{path, sha256}, ...]) using the packet's own order (which run_pipeline.py:50-58 already sorts casefolded). Answers 'which version of the skill said to do this'."
+        },
+        "input_set_sha256": {
+          "$ref": "#/$defs/sha256",
+          "description": "REQUIRED. sha256 over the ordered `inputs` array of the task packet, computed the same way. Together with instruction_set_sha256 this reproduces the task fingerprint that produced the task_id."
+        },
+        "response_schema_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "REQUIRED. The `$id` of the schema the artifact was validated against, e.g. `gld-step3-agent-response-1.0`. The id, not the path: paths move between machines."
+        },
+        "template_sha256": {
+          "anyOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}],
+          "description": "REQUIRED key, NULLABLE value. sha256 of the harmonization template actually used. This is the T9 hole made visible: _step3_authority_inputs appends the template ONLY when --template-file was passed, and in production template_program.fetch_template pulls it live over the network, so identical inputs on two days can produce two different production programs. null means 'the template was not pinned', which is exactly the fact an auditor needs to see."
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:-]+$",
+          "description": "REQUIRED. Identifies one invocation of the pipeline across its stages and retries. Derive it deterministically from the intake fingerprint - e.g. the first 16 hex of the runtime fingerprint - never from a clock or a random source, or it breaks the determinism rule in pipeline_contract.md."
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "REQUIRED. 1 for the first response written against a task_id, incremented for each subsequent response after a transport or contract rejection. Makes a retry loop visible: three attempts on one task_id is a signal, and today it leaves no trace at all."
+        },
+        "authored_at": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "description": "OPTIONAL, and permitted ONLY on the provenance block of an agent RESPONSE, which is an external input. RFC 3339 wall-clock of when the host authored the response. It MUST NOT appear on any derived artifact (stage summaries, the pipeline summary, the report, the workbook), and it MUST be excluded from every fingerprint, task id and content hash - see the prose companion. A derived artifact carrying a timestamp is a determinism bug; an external input carrying one is evidence."
+        },
+        "host_note": {
+          "type": ["string", "null"],
+          "description": "OPTIONAL. One line from the producing host about anything the fields above cannot express (a fallback that fired, a manual edit). Never parsed."
+        }
+      }
+    },
+
+    "stage_provenance": {
+      "title": "Stage summary provenance",
+      "description": "What a stage summary carries. Same block, plus the hashes of the producing context so a summary claiming `completed` can be checked rather than believed (T10: hashes written but never verified are decoration).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provenance", "context_hashes"],
+      "properties": {
+        "provenance": {"$ref": "#/$defs/provenance"},
+        "context_hashes": {
+          "type": "object",
+          "description": "Absolute path -> sha256 of every file the stage consumed to produce its outputs, sorted by path. Distinct from the existing `hashes` object, which records the stage's OUTPUTS.",
+          "additionalProperties": {"$ref": "#/$defs/sha256"}
+        }
+      }
+    }
+  }
+}

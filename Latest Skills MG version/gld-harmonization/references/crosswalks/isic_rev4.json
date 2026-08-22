@@ -1,0 +1,24 @@
+{
+  "$id": "gld-crosswalk-isic-rev4-1.0",
+  "classification": "isic",
+  "version": "isic_4",
+  "title": "ISIC Rev.4 division/section to GLD industrycat10 and industrycat4",
+  "consistency": "supported",
+  "code_variable": "industrycat_isic",
+  "category_variable": "industrycat10",
+  "aggregate_variable": "industrycat4",
+  "code_token": "First two characters of industrycat_isic. All digits: an ISIC division. A single letter: an ISIC section.",
+  "derived_from": "gld-single-year-validation/scripts/gld_validation/checks_bivariate.py::_correct_isic4",
+  "bands": [
+    {"industrycat10": 1,  "industrycat4": 1, "divisions": [[1, 3]],              "sections": ["A"],                          "label": "Agriculture"},
+    {"industrycat10": 2,  "industrycat4": 2, "divisions": [[5, 9]],              "sections": ["B"],                          "label": "Mining"},
+    {"industrycat10": 3,  "industrycat4": 2, "divisions": [[10, 33]],            "sections": ["C"],                          "label": "Manufacturing"},
+    {"industrycat10": 4,  "industrycat4": 2, "divisions": [[35, 39]],            "sections": ["D", "E"],                     "label": "Public utilities"},
+    {"industrycat10": 5,  "industrycat4": 2, "divisions": [[41, 43]],            "sections": ["F"],                          "label": "Construction"},
+    {"industrycat10": 6,  "industrycat4": 3, "divisions": [[45, 47], [55, 56]],  "sections": ["G", "I"],                     "label": "Commerce"},
+    {"industrycat10": 7,  "industrycat4": 3, "divisions": [[49, 53], [58, 63]],  "sections": ["H", "J"],                     "label": "Transport and Communications"},
+    {"industrycat10": 8,  "industrycat4": 3, "divisions": [[64, 82]],            "sections": ["K", "L", "M", "N"],           "label": "Financial and Business Services"},
+    {"industrycat10": 9,  "industrycat4": 3, "divisions": [[84, 84]],            "sections": ["O"],                          "label": "Public Administration"},
+    {"industrycat10": 10, "industrycat4": 4, "divisions": [[85, 99]],            "sections": ["P", "Q", "R", "S", "T", "U"], "label": "Other Services, Unspecified"}
+  ]
+}

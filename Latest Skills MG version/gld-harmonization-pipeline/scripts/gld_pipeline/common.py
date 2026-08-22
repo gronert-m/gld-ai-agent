@@ -16,7 +16,25 @@ GLD_ROOT_RE = re.compile(
 
 
 class PipelineError(RuntimeError):
-    pass
+    """A pipeline fault, optionally carrying the outcome class that routes it.
+
+    ``PipelineError`` is raised for contract, semantic, environment and execution faults
+    alike, so its type discriminates nothing and the class has to travel on the instance
+    (see ``references/outcome_classes.json`` -> ``exception_binding``, rule 3). A
+    ``PipelineError`` that arrives without a class falls to ``execution``/``unclassified``,
+    which sets ``execution_failed`` -- so an unclassified raise site reports an operator
+    mistake as a failed harmonization. Classify at the raise site.
+    """
+
+    def __init__(self, *args: Any, outcome_class: str | None = None,
+                 reason_code: str | None = None, **detail: Any) -> None:
+        super().__init__(*args)
+        if outcome_class:
+            self.outcome_class = outcome_class
+        if reason_code:
+            self.reason_code = reason_code
+        if detail:
+            self.detail = dict(detail)
 
 
 class ReviewPending(PipelineError):
@@ -26,9 +44,24 @@ class ReviewPending(PipelineError):
 
 
 def identity(root: Path) -> dict[str, Any]:
+    """Resolve the survey identity from the root folder name.
+
+    A root that is absent or misnamed is an ``environment`` fault: the operator pointed
+    the runner somewhere wrong and nothing has been read, let alone harmonized. Left
+    unclassified this exited 2 as an ``execution`` failure, which is a claim about data
+    the run never opened.
+    """
     match = GLD_ROOT_RE.fullmatch(root.name)
-    if not root.is_dir() or not match:
-        raise PipelineError(f"Survey root must be an existing CCC_YYYY_Survey_V##_M_V##_A_GLD folder: {root}")
+    if not root.is_dir():
+        raise PipelineError(
+            f"Survey root must be an existing CCC_YYYY_Survey_V##_M_V##_A_GLD folder: {root}",
+            outcome_class="environment", reason_code="path_missing",
+        )
+    if not match:
+        raise PipelineError(
+            f"Survey root must be an existing CCC_YYYY_Survey_V##_M_V##_A_GLD folder: {root}",
+            outcome_class="environment", reason_code="path_unreadable",
+        )
     return {
         "countrycode": match.group("country"),
         "year": int(match.group("year")),

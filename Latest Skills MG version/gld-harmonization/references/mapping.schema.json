@@ -82,19 +82,22 @@
       "properties": {
         "target": {
           "type": "string",
+          "minLength": 1,
           "description": "Harmonized GLD dictionary variable name."
         },
         "block": {
           "type": "string",
+          "minLength": 1,
           "description": "Dictionary block label, e.g. '8. Labour'."
         },
         "sources": {
           "type": "array",
           "uniqueItems": true,
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
-          "description": "Raw variables consumed to build the target."
+          "description": "Raw variables consumed to build the target. An empty array is a claim - nothing in the source builds this target - and validate_mapping.py:96 skips the derivation check on it, which is the hole TASKS.md T16 closes. An empty string inside the array is not a claim, it is a typo, and is now rejected."
         },
         "value_map": {
           "type": "array",
@@ -109,10 +112,20 @@
             ],
             "properties": {
               "from": {
-                "description": "Raw value or condition."
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "minLength": 1,
+                "description": "Raw value or condition: a raw code (number), a raw string code, or a written condition such as 'codes 4-6'. TASKS.md T13: this used to carry a description and no type at all, so null, {} and [] all validated in the recode table that decides every categorical target. Explicitly not nullable and not a container - an unmapped raw value belongs in unmapped_raw_values, where it is reported rather than guessed."
               },
               "to": {
-                "description": "Harmonized value."
+                "type": [
+                  "string",
+                  "integer"
+                ],
+                "minLength": 1,
+                "description": "Harmonized value: the GLD category code, or a string value for the few string targets. TASKS.md T13: previously untyped. Integer or string only, because validate_mapping.py:104 compares str(value['to']) against the template's label codes, so a float would stringify to '1.0' and silently match nothing."
               },
               "label": {
                 "type": "string",
@@ -132,7 +145,8 @@
         },
         "universe": {
           "type": "string",
-          "description": "Condition under which the variable is defined, e.g. 'age >= minlaborage' or 'lstatus == 1'."
+          "minLength": 1,
+          "description": "Condition under which the variable is defined, e.g. 'age >= minlaborage' or 'lstatus == 1'. Required, but see TASKS.md Tier 4: nothing yet ties this text to the Stata `if` condition that actually decides who is counted."
         },
         "unmapped_raw_values": {
           "type": "array",

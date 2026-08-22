@@ -5,14 +5,20 @@ from typing import Any
 
 from jsonschema import validate
 
-from .common import PipelineError, atomic_json, file_record, load_json, sha256_json
+from . import outcomes
+from .common import atomic_json, file_record, load_json, sha256_json
+
+
+def task_id_for(stage: str, task_kind: str, fingerprint: str) -> str:
+    """The one place a task id is spelled, so a caller can ask what it *would* be."""
+    return f"{stage}_{task_kind}_{fingerprint[:16]}"
 
 
 def create_task(
     stage: str, task_kind: str, objective: str, instruction_paths: list[Path],
     input_paths: list[Path], response_schema: Path, task_dir: Path, fingerprint: str,
 ) -> tuple[dict[str, Any], Path, Path]:
-    task_id = f"{stage}_{task_kind}_{fingerprint[:16]}"
+    task_id = task_id_for(stage, task_kind, fingerprint)
     response_path = task_dir / f"{task_id}_response.json"
     task_path = task_dir / f"{task_id}.json"
     task = {
@@ -40,11 +46,21 @@ def load_response(task: dict[str, Any], response_path: Path, schema_path: Path) 
     schema = load_json(schema_path)
     validate(instance=response, schema=schema)
     if response.get("task_id") != task["task_id"]:
-        raise PipelineError("Agent response task_id does not match the current task.")
-    current_inputs = [file_record(Path(item["path"])) for item in task["inputs"]]
-    current_instructions = [file_record(Path(item["path"])) for item in task["instructions"]]
-    if current_inputs != task["inputs"] or current_instructions != task["instructions"]:
-        raise PipelineError("An agent task input or instruction file changed after the task was created.")
+        raise outcomes.pipeline_error(
+            "Agent response task_id does not match the current task: response says "
+            f"{response.get('task_id')!r}, task is {task['task_id']!r}.",
+            "contract", "task_id_mismatch",
+            response_task_id=response.get("task_id"), expected_task_id=task["task_id"],
+        )
+    drift = outcomes.drift_rows(task)
+    if drift:
+        roles = {row["role"] for row in drift}
+        raise outcomes.pipeline_error(
+            "An agent task input or instruction file changed after the task was created: "
+            + ", ".join(row["path"] for row in drift),
+            "contract", "instruction_drift" if roles == {"instruction"} else "input_drift",
+            drift=drift,
+        )
     return response
 
 

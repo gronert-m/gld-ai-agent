@@ -1,0 +1,248 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gld-consolidated-findings-1.0",
+  "title": "GLD Consolidated Findings Contract",
+  "description": "The shape of one consolidated finding in the Final Review packet, plus the column contract of the Step 5 and Step 6 findings CSVs that feed it. Addresses TASKS.md T5 (report.py drops observed / expected / denominator, so a reviewer reads 'Unemployment rate is outside the range of external benchmarks' with no GLD value and no ILO value) and T6 (`FINAL-{index:03d}` is positional, so one new upstream finding renumbers every later id and last week's reviewer decision now points at a different finding). Severity is deliberately NOT flattened: the native token is preserved, `source_step` says which vocabulary it came from, and `priority` is the single normalised thing a reviewer sorts by.",
+  "schema_version": "gld-consolidated-findings-1.0",
+
+  "type": "object",
+  "$ref": "#/$defs/findings_document",
+
+  "$defs": {
+    "findings_document": {
+      "title": "Consolidated findings document",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "findings"],
+      "properties": {
+        "schema_version": {"const": "gld-consolidated-findings-1.0"},
+        "findings": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/finding"},
+          "description": "Sorted by `$defs/sort_key`. The order is presentation only; nothing may key off position."
+        }
+      }
+    },
+
+    "finding": {
+      "title": "Consolidated finding",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "finding_id", "source_step", "source_id", "topic",
+        "native_severity", "priority", "priority_label",
+        "evidence", "observed", "expected", "denominator",
+        "recommended_action", "human_decision", "human_explanation"
+      ],
+      "properties": {
+        "finding_id": {
+          "$ref": "#/$defs/finding_id",
+          "description": "The durable identity. A reviewer decision is recorded against this, never against a position."
+        },
+        "source_step": {
+          "type": "integer",
+          "enum": [3, 4, 5, 6],
+          "description": "REQUIRED, and required precisely because severity is not flattened: it tells the reader which severity vocabulary `native_severity` belongs to."
+        },
+        "source_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The producing artifact's own identifier, unchanged. Step 3: the mapping target. Step 4: the comparison target. Step 5: `check_id`. Step 6: `issue_id`."
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the finding is about, in the producer's own words. Step 3/4: the target. Step 5: `variable` (falling back to `check_id`). Step 6: `variable`."
+        },
+        "native_severity": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The producer's own token, verbatim and unmapped. See `$defs/severity_vocabularies`. An unrecognised token is a hard error (T5: fail loud, never default to 'warning')."
+        },
+        "priority": {
+          "$ref": "#/$defs/priority",
+          "description": "The ONLY normalised severity field. Derived from (source_step, native_severity) via `$defs/priority_map`. 1 is most urgent."
+        },
+        "priority_label": {"$ref": "#/$defs/priority_label"},
+        "evidence": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The producer's message, verbatim. Prose only - the numbers live in observed / expected / denominator, not inside this sentence."
+        },
+        "observed": {
+          "$ref": "#/$defs/measurement",
+          "description": "REQUIRED key, nullable value. What the harmonized data actually shows. null ONLY when the producing check genuinely has no observed quantity (a Step 3 review flag). Dropping this is the T5 bug."
+        },
+        "expected": {
+          "$ref": "#/$defs/measurement",
+          "description": "REQUIRED key, nullable value. The benchmark, threshold, band or prior-year value the observation was judged against."
+        },
+        "denominator": {
+          "$ref": "#/$defs/measurement",
+          "description": "REQUIRED key, nullable value. The base the observation is a share or rate of. Without it a reviewer cannot tell a 40% gap on 12 people from a 40% gap on 12,000."
+        },
+        "units": {
+          "type": ["string", "null"],
+          "description": "Optional unit for observed / expected, e.g. 'percent', 'percentage_points', 'count', 'ratio'."
+        },
+        "source": {
+          "type": ["string", "null"],
+          "description": "Where the evidence came from. Step 5 emits this column ('python', an external benchmark name); Step 6 carries it as `likely_cause`."
+        },
+        "recommended_action": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Step 5 and Step 6 supply their own; Steps 3 and 4 use the stage default."
+        },
+        "context": {
+          "type": "object",
+          "description": "Producer-specific fields carried through rather than discarded. Step 5: `block`, `context_notes`. Step 6: `year_from`, `year_to`, `category`. Free-form on purpose: dropping a column to fit a schema is the failure this contract exists to prevent.",
+          "additionalProperties": true
+        },
+        "outcome_class": {
+          "type": ["string", "null"],
+          "enum": ["transport", "contract", "semantic", "execution", "environment", null],
+          "description": "Set when the finding was produced by a routed failure rather than by an analytical check; see outcome_classes.json. `semantic` failures are counted as findings."
+        },
+        "display_index": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Positional label for the Markdown report only (the old FINAL-nnn role). Presentation, never identity. Nothing may record a decision against it."
+        },
+        "human_decision": {
+          "type": "string",
+          "enum": ["", "accept", "revise", "custom"],
+          "description": "Empty until a reviewer fills it. One of the two human fields after Steps 3-6."
+        },
+        "human_explanation": {"type": "string"}
+      }
+    },
+
+    "finding_id": {
+      "title": "Stable finding id",
+      "type": "string",
+      "pattern": "^FIND-[0-9a-f]{12}$",
+      "description": "Content-addressed, not positional. Computed as: canonical = json.dumps({'source_step': int(source_step), 'source_id': str(source_id), 'topic': str(topic), 'occurrence': int(occurrence)}, sort_keys=True, separators=(',', ':'), ensure_ascii=False); finding_id = 'FIND-' + hashlib.sha256(canonical.encode('utf-8')).hexdigest()[:12]. `occurrence` is the 0-based ordinal among findings sharing the same (source_step, source_id, topic) triple, assigned after the deterministic sort in `$defs/sort_key`. Honest limitation: ids for a triple shift if the NUMBER of findings under that same triple changes; they do not shift when an unrelated upstream finding is added, which is the T6 failure. Do not include evidence text in the hash - a reworded message must not create a new finding."
+    },
+
+    "occurrence": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "See `$defs/finding_id`. Not stored on the finding; it is an input to the id only."
+    },
+
+    "priority": {
+      "title": "Normalised review priority",
+      "type": "integer",
+      "enum": [1, 2, 3, 4],
+      "description": "1 blocking, 2 high, 3 review, 4 informational. This is the sortable ordering the three native vocabularies do not share. It is a REVIEW ordering, not a severity: it says how soon a person should look, not how bad the number is."
+    },
+
+    "priority_label": {
+      "type": "string",
+      "enum": ["blocking", "high", "review", "informational"],
+      "description": "Ordered enum paired 1:1 with `priority` (1 blocking, 2 high, 3 review, 4 informational)."
+    },
+
+    "measurement": {
+      "type": ["number", "string", "boolean", "null"],
+      "description": "A quantity or a category label. Step 5's Issue dataclass types observed / expected / denominator as Any (results.py:14-16) and they carry rates, counts, category labels and range strings such as '0.04-0.09'. Do not coerce to float; a failed coercion must not become null."
+    },
+
+    "severity_vocabularies": {
+      "title": "The three native severity vocabularies (informational; do not flatten)",
+      "description": "Read alongside `$defs/priority_map`. These are three different things wearing the same word, which is why the contract keeps them apart.",
+      "step_3": {
+        "kind": "review flag, not a severity",
+        "tokens": ["user_review_item"],
+        "source": "mapping.user_review_items, an array of {target, issue} (mapping.schema.json). Every entry means the same thing: an unresolved or low-confidence Step 3 decision.",
+        "contract_change": "report.py:25 hardcodes native_severity 'warning' for these. That is a fabricated severity. Emit the token `user_review_item`."
+      },
+      "step_4": {
+        "kind": "prior-comparison difference flag, not a severity",
+        "tokens": ["prior_difference"],
+        "source": "comparison.comparisons rows where questionnaire_status == 'changed' or code_comparison.same is false.",
+        "contract_change": "report.py:38 hardcodes 'warning'. Emit the token `prior_difference`."
+      },
+      "step_5": {
+        "kind": "within-year contract severity",
+        "tokens": ["error", "warning", "review"],
+        "source": "gld_validation.results.issue(severity=...); emitted values across gld-single-year-validation/scripts/gld_validation/checks_*.py are 'error' (36 sites), 'review' (32 sites, in checks_bivariate, checks_contract, checks_format, checks_external and checks_wage) and 'warning' (checks_format.py:58).",
+        "note": "'review' was missed by the first pass over these modules and had no priority_map entry, so a single review finding -- an invariant weight, a missing labour-status group in an age band -- made report.py raise and the run produced NO Final Review packet at all. It maps to priority 3, the same rank as the Step 3 and Step 4 review flags, because it means the same thing: a human should look, but nothing is provably wrong."
+      },
+      "step_6": {
+        "kind": "time-series-change severity",
+        "tokens": ["error", "warning", "info"],
+        "source": "gld_multi_year.checks; 'error' when an adaptive score or z-score threshold breaks, 'warning' for a flagged change, 'info' for a recorded non-change."
+      }
+    },
+
+    "priority_map": {
+      "title": "Normalisation table",
+      "description": "Total over the native vocabularies. A (source_step, native_severity) pair absent from this table is an ERROR: raise, name the token and the step, and stop. Do not default it - defaulting to 'warning' is how an error became indistinguishable from a note.",
+      "entries": [
+        {"source_step": 3, "native_severity": "user_review_item", "priority": 3, "priority_label": "review"},
+        {"source_step": 4, "native_severity": "prior_difference", "priority": 3, "priority_label": "review"},
+        {"source_step": 5, "native_severity": "error", "priority": 1, "priority_label": "blocking"},
+        {"source_step": 5, "native_severity": "warning", "priority": 2, "priority_label": "high"},
+        {"source_step": 5, "native_severity": "review", "priority": 3, "priority_label": "review"},
+        {"source_step": 6, "native_severity": "error", "priority": 1, "priority_label": "blocking"},
+        {"source_step": 6, "native_severity": "warning", "priority": 2, "priority_label": "high"},
+        {"source_step": 6, "native_severity": "info", "priority": 4, "priority_label": "informational"}
+      ]
+    },
+
+    "sort_key": {
+      "title": "Deterministic ordering",
+      "description": "Sort findings by this tuple before assigning `occurrence` and `display_index`: (priority, source_step, source_id, topic, native_severity, evidence). All components are already present and stable, so the order does not depend on dict iteration or file order. `finding_id` is NOT in the key: the id is derived after the sort, so it cannot influence it.",
+      "components": ["priority", "source_step", "source_id", "topic", "native_severity", "evidence"]
+    },
+
+    "csv_column_contract": {
+      "title": "Required columns of the upstream findings CSVs",
+      "description": "Read the file, assert the column set, fail loud on a missing column. The machinery already exists in gld-multi-year-validation/scripts/validate_multi_year_output.py:16-20 and must be applied to Step 5 too. `required` columns MUST be present; a missing one is a `contract` outcome, not a silently empty field. Today report.py:46-50 reads `issue_id`, `evidence` and `recommended_action` from the Step 5 CSV - none of which Step 5 emits - so every Step 5 finding gets a non-unique id and a boilerplate action.",
+      "step_5": {
+        "producer": "gld-single-year-validation/scripts/run_single_year_validation.py:24 (ISSUE_COLUMNS), rows from gld_validation.results.Issue",
+        "path_key": "outputs.findings_csv",
+        "required": {
+          "const": ["block", "check_id", "variable", "severity", "message", "observed", "expected", "denominator", "source", "context_notes"]
+        },
+        "binding": {
+          "source_id": "check_id",
+          "topic": "variable, falling back to check_id when variable is empty",
+          "native_severity": "severity",
+          "evidence": "message",
+          "observed": "observed",
+          "expected": "expected",
+          "denominator": "denominator",
+          "source": "source",
+          "recommended_action": "<not emitted by Step 5; use the stage default 'Review the Step 5 single-year validation output for this check.'>",
+          "context": {"block": "block", "context_notes": "context_notes"}
+        }
+      },
+      "step_6": {
+        "producer": "gld-multi-year-validation/scripts/gld_multi_year/checks.py:18 (FINDING_COLUMNS), enforced at validate_multi_year_output.py:20",
+        "path_key": "outputs.findings_csv",
+        "required": {
+          "const": ["issue_id", "check_id", "variable", "severity", "year_from", "year_to", "category", "evidence", "likely_cause", "recommended_action", "human_response"]
+        },
+        "binding": {
+          "source_id": "issue_id",
+          "topic": "variable, falling back to check_id when variable is empty",
+          "native_severity": "severity",
+          "evidence": "evidence",
+          "observed": "<not on the findings CSV; join the matching comparisons_csv row on (check_id, variable, year_from, year_to, category) and take value_to>",
+          "expected": "<join as above and take value_from>",
+          "denominator": "<join as above and take adaptive_score's denominator when present, else null>",
+          "source": "likely_cause",
+          "recommended_action": "recommended_action",
+          "context": {"year_from": "year_from", "year_to": "year_to", "category": "category", "check_id": "check_id", "human_response": "human_response"}
+        },
+        "comparisons_columns": {
+          "const": ["check_id", "variable", "universe", "year_from", "year_to", "year_gap", "category", "transition", "metric", "value_from", "value_to", "change_abs", "change_rel", "adaptive_score", "z_score", "status", "severity", "message"],
+          "description": "Step 6 keeps its numbers here rather than on the findings CSV. The join above is how a Step 6 finding gets its observed and expected values; when no comparisons row matches, all three measurement fields are null and that is honest, not a defect."
+        }
+      }
+    }
+  }
+}

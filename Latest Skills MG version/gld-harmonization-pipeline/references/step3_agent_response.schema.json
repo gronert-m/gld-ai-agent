@@ -1,13 +1,59 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "gld-step3-agent-response-1.0",
+  "title": "Step 3 agent response envelope",
+  "description": "The file a host writes at the Step 3 AI boundary, validated by gld_pipeline/tasks.py:41 before anything else touches it. This is a TRANSPORT envelope: it checks that the packet is addressed to the right task, that it carries the two payloads, and that it says who produced it. It deliberately does not restate the mapping or block-payload rules - see the $comment on each of those properties.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "task_id", "mapping", "block_payload"],
+  "required": ["schema_version", "task_id", "mapping", "block_payload", "provenance"],
   "properties": {
     "schema_version": {"const": "gld-step3-agent-response-1.0"},
-    "task_id": {"type": "string", "minLength": 1},
-    "mapping": {"type": "object"},
-    "block_payload": {"type": "object"}
+    "task_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9_-]+$",
+      "description": "Must equal the task packet's task_id, which agent_task.schema.json:9 already constrains to this pattern. The response schema omitted the pattern, so a response could carry a task_id the task schema would have rejected and only fail later on the equality check at tasks.py:42."
+    },
+    "mapping": {
+      "type": "object",
+      "minProperties": 1,
+      "required": ["schema_version"],
+      "properties": {
+        "schema_version": {"type": "string", "minLength": 1}
+      },
+      "$comment": "Transport-level check only. The authoritative shape is gld-harmonization/references/mapping.schema.json, applied by the runner through gld-harmonization/scripts/validate_mapping.py (gld_pipeline/stages.py:123-127). Deliberately NOT inlined here: a copy would be a second source of truth that drifts from the file the validator actually runs, which is the failure class this work exists to close. A cross-folder $ref is not usable either - see x-gld-authoritative-schema.",
+      "x-gld-authoritative-schema": {
+        "path": "../../gld-harmonization/references/mapping.schema.json",
+        "applied_by": "gld-harmonization/scripts/validate_mapping.py",
+        "note": "Annotation, not a validation keyword. jsonschema ignores unknown keywords, so this records where the real schema lives without pretending the envelope can reach it."
+      }
+    },
+    "block_payload": {
+      "type": "object",
+      "minProperties": 1,
+      "required": ["schema_version"],
+      "properties": {
+        "schema_version": {"type": "string", "minLength": 1}
+      },
+      "$comment": "Transport-level check only. The authoritative shape is gld-harmonization/subskills/code-format-review/references/block_payload.schema.json, which the runner already loads and applies directly at gld_pipeline/stages.py:132. Not inlined, for the same reason as `mapping`.",
+      "x-gld-authoritative-schema": {
+        "path": "../../gld-harmonization/subskills/code-format-review/references/block_payload.schema.json",
+        "applied_by": "gld_pipeline/stages.py:132",
+        "note": "Annotation, not a validation keyword."
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "minProperties": 1,
+      "required": ["producer", "model_id", "instruction_set_sha256", "input_set_sha256", "response_schema_id", "template_sha256", "run_id", "attempt"],
+      "description": "REQUIRED. TASKS.md T8: additionalProperties:false with no provenance property meant a host that wanted to record WHICH MODEL authored a mapping was rejected by the schema for trying. Required rather than optional, because an optional provenance block is provenance that will never be there.",
+      "$comment": "The required key list is repeated here, and only the key list, because it is the one thing this envelope can enforce today. The authoritative shape - types, nullability, the sha256 pattern, the authored_at rule - is references/provenance.schema.json ($id gld-provenance-1.0), which the runner should apply the same way it applies block_payload.schema.json at stages.py:132. A $ref to it, relative or by $id, is UNRESOLVABLE under the current call pattern: tasks.py:41 does validate(instance, schema=load_json(path)) with no referencing.Registry, and the $id above is not a resolvable base URI, so any cross-file $ref raises Unresolvable instead of validating.",
+      "x-gld-authoritative-schema": {
+        "path": "provenance.schema.json",
+        "schema_id": "gld-provenance-1.0",
+        "applied_by": "pending: the runner must load and apply it, as stages.py:132 does for block_payload",
+        "note": "Annotation, not a validation keyword."
+      }
+    }
   }
 }

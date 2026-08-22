@@ -7,16 +7,81 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from jsonschema import validate
+from jsonschema import ValidationError, validate
 
+from . import outcomes
 from .common import PipelineError, atomic_json, exactly_one, load_json, run_command, sha256_file
 
 
 SUPPORTED_DATA = {".dta", ".csv", ".parquet", ".feather"}
 
+#: Step 5 and Step 6 both publish a summary schema that the runner never called. TASKS.md T4.
+SUMMARY_SCHEMAS = {
+    5: "gld-single-year-validation/references/validation_output.schema.json",
+    6: "gld-multi-year-validation/references/multi_year_output.schema.json",
+}
+
 
 def _script(repo_root: Path, relative: str) -> str:
     return str((repo_root / relative).resolve())
+
+
+def _stage_command(
+    command: list[str], cwd: Path, outcome_class: str, reason_code: str,
+) -> None:
+    """Run a sub-command and re-raise its failure carrying an outcome class.
+
+    ``run_command`` raises a bare ``PipelineError`` whose type says nothing about whether
+    the mapping was rejected, Stata died, or the disk was full. The call site knows, so
+    the call site names it.
+    """
+    try:
+        run_command(command, cwd)
+    except PipelineError as exc:
+        if getattr(exc, "outcome_class", None):
+            raise
+        raise outcomes.pipeline_error(str(exc), outcome_class, reason_code, command=command[:2]) from exc
+
+
+def _validate_summary(summary: dict[str, Any], schema_path: Path, step: int) -> dict[str, Any]:
+    """Validate a sub-skill summary against the schema that sub-skill already publishes.
+
+    A schema failure here is a distinct, loud ``semantic`` outcome. It must never reach
+    ``run_pipeline`` as a truncated dict whose missing ``advance_to_step_6`` reads as a
+    considered decision not to advance -- that reported a validation *failure* as a
+    validation *decision* and silently deleted Step 6, the only cross-year level-break
+    detector in the system.
+    """
+    try:
+        schema = load_json(schema_path)
+    except OSError as exc:
+        raise outcomes.pipeline_error(
+            f"Step {step} summary schema is unreadable at {schema_path}: {exc}",
+            "environment", "path_missing",
+        ) from exc
+    try:
+        validate(instance=summary, schema=schema)
+    except ValidationError as exc:
+        raise outcomes.pipeline_error(
+            f"Step {step} summary does not satisfy {schema.get('$id', schema_path.name)} "
+            f"at {outcomes.json_pointer(exc.absolute_path) or '(root)'}: {exc.message}",
+            "semantic", "summary_schema_rejected",
+            schema_id=schema.get("$id"),
+            violations=outcomes.schema_violations(schema, summary),
+        ) from exc
+    return summary
+
+
+def _load_stage_summary(work: Path, label: str, repo_root: Path, step: int) -> dict[str, Any]:
+    summary_path = exactly_one(work, "*_Summary.json", label)
+    try:
+        summary = load_json(summary_path)
+    except json.JSONDecodeError as exc:
+        raise outcomes.pipeline_error(
+            f"{label} at {summary_path} is not parseable JSON: {exc}",
+            "semantic", "summary_schema_rejected",
+        ) from exc
+    return _validate_summary(summary, repo_root / SUMMARY_SCHEMAS[step], step)
 
 
 def _validate_step3_identity(response: dict[str, Any], survey: dict[str, Any]) -> None:
@@ -26,7 +91,11 @@ def _validate_step3_identity(response: dict[str, Any], survey: dict[str, Any]) -
         "survey": survey["survey"],
     }
     if response["mapping"].get("survey") != expected:
-        raise PipelineError("Step 3 mapping survey identity does not match the survey folder.")
+        raise outcomes.pipeline_error(
+            "Step 3 mapping survey identity does not match the survey folder.",
+            "semantic", "identity_mismatch",
+            produced=response["mapping"].get("survey"), expected=expected,
+        )
     payload_survey = response["block_payload"].get("survey", {})
     normalized_payload = {
         "countrycode": payload_survey.get("countrycode"),
@@ -34,7 +103,11 @@ def _validate_step3_identity(response: dict[str, Any], survey: dict[str, Any]) -
         "survey": payload_survey.get("survey"),
     }
     if normalized_payload != expected:
-        raise PipelineError("Step 3 block-payload survey identity does not match the survey folder.")
+        raise outcomes.pipeline_error(
+            "Step 3 block-payload survey identity does not match the survey folder.",
+            "semantic", "identity_mismatch",
+            produced=normalized_payload, expected=expected,
+        )
     setup = response["block_payload"].get("setup", {})
     expected_setup = {
         "country": survey["countrycode"],
@@ -47,8 +120,11 @@ def _validate_step3_identity(response: dict[str, Any], survey: dict[str, Any]) -
         key for key, value in expected_setup.items() if setup.get(key) != value
     ]
     if mismatched:
-        raise PipelineError(
-            "Step 3 setup does not match the survey folder for: " + ", ".join(mismatched)
+        raise outcomes.pipeline_error(
+            "Step 3 setup does not match the survey folder for: " + ", ".join(mismatched),
+            "semantic", "identity_mismatch",
+            produced={key: setup.get(key) for key in mismatched},
+            expected={key: expected_setup[key] for key in mismatched},
         )
 
 
@@ -71,9 +147,10 @@ def _validate_source_collisions(payload: dict[str, Any], source_schema: Path) ->
         if target in raw_names and not collision:
             violations.append(str(target))
     if violations:
-        raise PipelineError(
+        raise outcomes.pipeline_error(
             "Raw variables collide with generated GLD targets and lack "
-            "source_name_collision declarations: " + ", ".join(sorted(violations))
+            "source_name_collision declarations: " + ", ".join(sorted(violations)),
+            "semantic", "source_name_collision", targets=sorted(violations),
         )
 
 
@@ -93,13 +170,208 @@ def _validate_stata_log(command: list[str], survey_root: Path, production: Path)
         return
     log_path = survey_root / f"{production.stem}.log"
     if not log_path.is_file():
-        raise PipelineError(f"Stata execution log was not created: {log_path}")
+        raise outcomes.pipeline_error(
+            f"Stata execution log was not created: {log_path}",
+            "execution", "stata_log_missing", log_path=str(log_path),
+        )
     text = log_path.read_text(encoding="utf-8", errors="replace")
     errors = re.findall(r"(?m)^r\(([1-9][0-9]*)\);\s*$", text)
     if errors:
-        raise PipelineError("Stata log contains terminal error code(s): " + ", ".join(errors))
+        raise outcomes.pipeline_error(
+            "Stata log contains terminal error code(s): " + ", ".join(errors),
+            "execution", "stata_log_error", return_codes=errors, log_path=str(log_path),
+        )
     if "end of do-file" not in text:
-        raise PipelineError("Stata log does not contain a completed end-of-do-file marker.")
+        raise outcomes.pipeline_error(
+            "Stata log does not contain a completed end-of-do-file marker.",
+            "execution", "stata_log_incomplete", log_path=str(log_path),
+        )
+
+#: GLD target -> the vocabulary a human can approve for it, longest token first so
+#: `isic_3.1` is never read as `isic_3`. Sourced from gld_schema_seed.yaml allowed_values
+#: (isic_version, isco_version) and the lstatus subskill checker (icls_v).
+BINDING_VOCABULARY: dict[str, tuple[str, ...]] = {
+    "isic_version": ("isic_3.1", "isic_4", "isic_3", "isic_2"),
+    "isco_version": ("isco_1968", "isco_1988", "isco_2008"),
+    "icls_v": ("ICLS-13", "ICLS-19"),
+}
+#: Values that mean "the human did not resolve this", not "the human chose this".
+UNRESOLVED_DECISIONS = {None, "", "none", "mixed", "unclear"}
+WEIGHT_TARGETS = ("weight", "weight_q", "weight_m")
+
+
+def _approved_decisions(survey_root: Path) -> tuple[dict[str, Any], Path]:
+    decisions_path = exactly_one(
+        survey_root / "Work" / "2 - Identification",
+        "*_Identification_Decisions.json", "Step 2 identification decisions",
+    )
+    return load_json(decisions_path), decisions_path
+
+
+def _approved_value(decisions: dict[str, Any], *keys: str) -> str | None:
+    node: Any = decisions
+    for key in keys:
+        if not isinstance(node, dict):
+            return None
+        node = node.get(key)
+    if not isinstance(node, str) or node.strip().casefold() in {
+        value for value in UNRESOLVED_DECISIONS if isinstance(value, str)
+    }:
+        return None
+    return node.strip()
+
+
+def _tokens_in(text: str, vocabulary: tuple[str, ...]) -> set[str]:
+    canonical = {token.casefold(): token for token in vocabulary}
+    pattern = re.compile(
+        r"(?<![0-9A-Za-z_])(" + "|".join(re.escape(token) for token in vocabulary) + r")(?![0-9A-Za-z_])",
+        re.IGNORECASE,
+    )
+    return {canonical[match.casefold()] for match in pattern.findall(text)}
+
+
+def _produced_tokens(response: dict[str, Any], target: str) -> set[str]:
+    """Every vocabulary token the produced harmonization asserts for one GLD target.
+
+    Two surfaces carry it: the mapping's recode table for the target, and the Stata block
+    that generates it. Both are searched; a token found on either surface is a claim.
+    """
+    vocabulary = BINDING_VOCABULARY[target]
+    found: set[str] = set()
+    for variable in response["mapping"].get("variables", []) or []:
+        if not isinstance(variable, dict) or variable.get("target") != target:
+            continue
+        for row in variable.get("value_map", []) or []:
+            if isinstance(row, dict):
+                found |= _tokens_in(f"{row.get('to', '')} {row.get('target_label', '')}", vocabulary)
+    for block in response["block_payload"].get("blocks", []) or []:
+        if not isinstance(block, dict) or block.get("target") != target:
+            continue
+        code = block.get("code", "")
+        found |= _tokens_in(code if isinstance(code, str) else "\n".join(code), vocabulary)
+    return found
+
+
+def _bind_identification_decisions(
+    response: dict[str, Any], survey_root: Path,
+) -> dict[str, Any]:
+    """Assert the produced harmonization agrees with what a human approved in Step 2.
+
+    TASKS.md T2: the pipeline hashes the identification decisions, requires
+    ``status == approved``, hands them to the model and never opens them again, so a human
+    approving ICLS-19 could not stop Step 3 shipping ICLS-13. Five surfaces are bound here
+    -- the ICLS version, the ISIC version, the ISCO version, the education ceiling and the
+    chosen weight variables -- and a disagreement is a ``semantic`` failure naming both
+    values.
+
+    An approval that resolved nothing binds nothing, and is reported as a gap rather than
+    invented into agreement. The presence half of T2 lives in
+    ``identification_decisions.schema.json`` ``$defs/binding_profile``; it cannot be
+    enforced as a hard gate here without failing every survey whose subskills legitimately
+    left a family unresolved, so the gap is surfaced and left to the reviewer.
+    """
+    decisions, decisions_path = _approved_decisions(survey_root)
+    approved = {
+        "icls_v": _approved_value(decisions, "lstatus", "icls_decision", "version"),
+        "isic_version": _approved_value(decisions, "ind_occ_class", "industry", "recommended_version"),
+        "isco_version": _approved_value(decisions, "ind_occ_class", "occupation", "recommended_version"),
+        "education_target": _approved_value(decisions, "education", "highest_safe_target"),
+    }
+    checks: list[dict[str, Any]] = []
+    mismatches: list[str] = []
+    gaps: list[str] = []
+
+    for target in ("icls_v", "isic_version", "isco_version"):
+        expected = approved[target]
+        produced = sorted(_produced_tokens(response, target))
+        verdict = "agree"
+        if expected is None:
+            verdict = "unbound_approval"
+            gaps.append(f"{target} (Step 2 approved no version)")
+        elif not produced:
+            verdict = "unbound_output"
+            gaps.append(f"{target} (Step 3 asserts no version to compare)")
+        elif produced != [expected]:
+            verdict = "mismatch"
+            mismatches.append(
+                f"{target}: Step 2 approved {expected!r} but Step 3 ships {', '.join(repr(token) for token in produced)}"
+            )
+        checks.append({"binding": target, "approved": expected, "produced": produced, "verdict": verdict})
+
+    expected_education = approved["education_target"]
+    produced_education = response["block_payload"].get("education_target")
+    if expected_education is None:
+        education_verdict = "unbound_approval"
+        gaps.append("education_target (Step 2 approved no ceiling)")
+    elif produced_education == expected_education:
+        education_verdict = "agree"
+    else:
+        education_verdict = "mismatch"
+        mismatches.append(
+            f"education_target: Step 2 approved {expected_education!r} but Step 3 ships {produced_education!r}"
+        )
+    checks.append({
+        "binding": "education_target", "approved": expected_education,
+        "produced": produced_education, "verdict": education_verdict,
+    })
+
+    sources_by_target = {
+        variable.get("target"): [str(value) for value in variable.get("sources", []) or []]
+        for variable in response["mapping"].get("variables", []) or []
+        if isinstance(variable, dict)
+    }
+    approved_weights = [
+        entry for entry in ((decisions.get("weights") or {}).get("weights") or [])
+        if isinstance(entry, dict)
+        and entry.get("target") in WEIGHT_TARGETS
+        and str(entry.get("raw_variable") or "").strip().casefold() not in {"", "none"}
+    ]
+    if not approved_weights:
+        gaps.append("weights (Step 2 approved no raw weight variable)")
+        checks.append({"binding": "weights", "approved": None, "produced": None, "verdict": "unbound_approval"})
+    for entry in approved_weights:
+        target = str(entry["target"])
+        raw = str(entry["raw_variable"]).strip()
+        produced_sources = sources_by_target.get(target)
+        if produced_sources is None:
+            verdict = "mismatch"
+            mismatches.append(
+                f"weights: Step 2 approved raw variable {raw!r} for {target!r} but Step 3 maps no {target!r} at all"
+            )
+        elif raw in produced_sources:
+            verdict = "agree"
+        else:
+            verdict = "mismatch"
+            mismatches.append(
+                f"weights: Step 2 approved raw variable {raw!r} for {target!r} but Step 3 builds it from "
+                + (", ".join(repr(value) for value in produced_sources) or "no source at all")
+            )
+        checks.append({
+            "binding": f"weights.{target}", "approved": raw,
+            "produced": produced_sources, "verdict": verdict,
+        })
+
+    binding = {
+        "decisions": str(decisions_path.resolve()),
+        "approved": approved,
+        "checks": checks,
+        "unbound": gaps,
+    }
+    if mismatches:
+        raise outcomes.pipeline_error(
+            "Step 3 disagrees with the approved Step 2 identification decisions: "
+            + "; ".join(mismatches) + f". Approved decisions: {decisions_path}.",
+            "semantic", "decision_binding_mismatch", binding=binding, mismatches=mismatches,
+        )
+    if gaps:
+        print(
+            "STEP 2 BINDING GAP: the approved identification decisions bind nothing for "
+            + ", ".join(gaps)
+            + ". Step 3 was not checked against a human decision for these; a reviewer must.",
+            file=sys.stderr,
+        )
+    return binding
+
 
 def write_step3_response(
     response: dict[str, Any], survey_root: Path, survey: dict[str, Any],
@@ -107,6 +379,7 @@ def write_step3_response(
     production_program: Path | None,
 ) -> dict[str, Any]:
     _validate_step3_identity(response, survey)
+    binding = _bind_identification_decisions(response, survey_root)
     work = survey_root / "Work" / "3 - Harmonization"
     work.mkdir(parents=True, exist_ok=True)
     prefix = survey["prefix"]
@@ -127,9 +400,17 @@ def write_step3_response(
     ]
     if template_file:
         mapping_command.extend(["--template-file", str(template_file.resolve())])
-    run_command(mapping_command, repo_root)
+    _stage_command(mapping_command, repo_root, "semantic", "mapping_rejected")
     block_schema = load_json(repo_root / "gld-harmonization/subskills/code-format-review/references/block_payload.schema.json")
-    validate(instance=response["block_payload"], schema=block_schema)
+    try:
+        validate(instance=response["block_payload"], schema=block_schema)
+    except ValidationError as exc:
+        raise outcomes.pipeline_error(
+            "Step 3 block payload does not satisfy the code-format-review block schema at "
+            f"{outcomes.json_pointer(exc.absolute_path) or '(root)'}: {exc.message}",
+            "semantic", "mapping_rejected",
+            violations=outcomes.schema_violations(block_schema, response["block_payload"]),
+        ) from exc
 
     candidate = work / f"{prefix}_Candidate.do"
     assembly_manifest = work / f"{prefix}_Assembly_Manifest.json"
@@ -140,7 +421,7 @@ def write_step3_response(
     ]
     if template_file:
         assemble.extend(["--template-file", str(template_file.resolve())])
-    run_command(assemble, repo_root)
+    _stage_command(assemble, repo_root, "semantic", "format_review_rejected")
 
     production = production_program or survey_root / "Programs" / f"{survey_root.name}_ALL.do"
     format_dir = work / "Format Review"
@@ -153,20 +434,32 @@ def write_step3_response(
     ]
     if template_file:
         review.extend(["--template-file", str(template_file.resolve())])
-    run_command(review, repo_root)
+    _stage_command(review, repo_root, "semantic", "format_review_rejected")
     review_json = format_dir / f"{prefix}_Format_Review.json"
-    run_command([
+    _stage_command([
         sys.executable,
         _script(repo_root, "gld-harmonization/subskills/code-format-review/scripts/validate_format_review.py"),
         str(review_json), "--require-passed",
-    ], repo_root)
+    ], repo_root, "semantic", "format_review_rejected")
 
     command_spec = load_json(stata_command_json)
     command_schema = load_json(repo_root / "gld-harmonization-pipeline/references/stata_command.schema.json")
-    validate(instance=command_spec, schema=command_schema)
+    # A broken invocation spec is the machine failing to supply an executor, not the
+    # harmonization being wrong: environment, exit 4, no verdict about the data.
+    try:
+        validate(instance=command_spec, schema=command_schema)
+    except ValidationError as exc:
+        raise outcomes.pipeline_error(
+            f"Stata command JSON at {stata_command_json} does not satisfy its schema at "
+            f"{outcomes.json_pointer(exc.absolute_path) or '(root)'}: {exc.message}",
+            "environment", "dependency_missing",
+        ) from exc
     argv = command_spec.get("argv")
     if not isinstance(argv, list) or not argv or not all(isinstance(value, str) and value for value in argv):
-        raise PipelineError("Stata command JSON must contain a nonempty string array named argv.")
+        raise outcomes.pipeline_error(
+            "Stata command JSON must contain a nonempty string array named argv.",
+            "environment", "dependency_missing", path=str(stata_command_json),
+        )
     replacements = {
         "{program}": str(production.resolve()),
         "{survey_root}": str(survey_root.resolve()),
@@ -186,19 +479,30 @@ def write_step3_response(
     if old_log.is_file():
         _archive_existing([old_log], backup_dir, "pre_step3")
 
-    run_command(expanded, survey_root)
+    _stage_command(expanded, survey_root, "execution", "stata_nonzero_exit")
     _validate_stata_log(expanded, survey_root, production)
 
     data_files = sorted(path for path in harmonized.iterdir() if path.is_file() and path.suffix.lower() in SUPPORTED_DATA)
     if len(data_files) != 1:
-        raise PipelineError(f"Expected exactly one freshly created harmonized dataset after Step 3 execution; found {len(data_files)}.")
+        raise outcomes.pipeline_error(
+            f"Expected exactly one freshly created harmonized dataset after Step 3 execution; found {len(data_files)}.",
+            "execution", "dataset_count_mismatch", found=len(data_files), folder=str(harmonized),
+        )
     semantic_gate = work / f"{prefix}_Semantic_Gate.json"
-    run_command([
+    gate_command = [
         sys.executable,
         _script(repo_root, "gld-harmonization/scripts/validate_step3_dataset.py"),
         str(data_files[0]), "--schema", str(repo_root / "gld-schema/gld_schema_seed.yaml"),
         "--out", str(semantic_gate),
-    ], repo_root)
+    ]
+    # The approved classification versions select the crosswalk the gate applies (T1).
+    # Passing them turns "the data says what the data says" into "the data matches what a
+    # human approved": a decision/data disagreement is fatal at the gate by design.
+    for flag, key in (("--isic-version", "isic_version"), ("--isco-version", "isco_version")):
+        approved = binding["approved"].get(key)
+        if approved:
+            gate_command.extend([flag, str(approved)])
+    _stage_command(gate_command, repo_root, "semantic", "semantic_gate_rejected")
     summary = {
         "schema_version": "gld-stage-summary-1.0", "step": 3, "status": "completed",
         "execution_failed": False, "advance": True,
@@ -213,7 +517,15 @@ def write_step3_response(
             "production_program": sha256_file(production), "harmonized_data": sha256_file(data_files[0]),
         },
         "findings": list(response["mapping"].get("user_review_items", [])),
+        "decision_binding": binding,
     }
+    if binding["unbound"]:
+        summary["findings"].append({
+            "target": "identification_decisions",
+            "issue": "Step 3 could not be bound to an approved Step 2 decision for "
+                     + ", ".join(binding["unbound"])
+                     + ". A reviewer must confirm these by hand.",
+        })
     summary_path = work / f"{prefix}_Harmonization_Summary.json"
     summary["outputs"]["summary"] = str(summary_path.resolve())
     atomic_json(summary_path, summary)
@@ -233,14 +545,14 @@ def run_step4_evidence(
     ]
     if corpus_root is not None:
         command.extend(["--corpus-root", str(corpus_root)])
-    run_command(command, repo_root)
+    _stage_command(command, repo_root, "execution", "subprocess_failed")
     output = survey_root / "Work" / "4 - Prior Harmonization Comparison"
     evidence = exactly_one(output, "*_Prior_Harmonization_Comparison.json", "Step 4 evidence JSON")
-    run_command([
+    _stage_command([
         sys.executable,
         _script(repo_root, "gld-prior-harmonization-comparison/scripts/validate_comparison.py"),
         str(evidence),
-    ], repo_root)
+    ], repo_root, "semantic", "summary_schema_rejected")
     return load_json(evidence), evidence
 
 
@@ -268,16 +580,16 @@ def finalize_step4(
     assessment = output / f"{survey['prefix']}_Prior_Harmonization_Assessment.json"
     report = output / f"{survey['prefix']}_Prior_Harmonization_Comparison.md"
     atomic_json(assessment, {"summary": response["summary"], "notes": response["notes"]})
-    run_command([
+    _stage_command([
         sys.executable,
         _script(repo_root, "gld-prior-harmonization-comparison/scripts/render_assessed_report.py"),
         "--evidence-json", str(evidence_path), "--assessment-json", str(assessment), "--out", str(report),
-    ], repo_root)
-    run_command([
+    ], repo_root, "execution", "subprocess_failed")
+    _stage_command([
         sys.executable,
         _script(repo_root, "gld-prior-harmonization-comparison/scripts/validate_comparison.py"),
         str(evidence_path), "--require-assessment",
-    ], repo_root)
+    ], repo_root, "semantic", "summary_schema_rejected")
     summary = {
         "schema_version": "gld-stage-summary-1.0", "step": 4,
         "status": "completed" if context_status == "passed" else "completed_with_findings",
@@ -311,8 +623,11 @@ def run_step5(survey_root: Path, survey: dict[str, Any], repo_root: Path) -> dic
     result = subprocess.run([sys.executable, script, "--survey-root", str(survey_root)], cwd=repo_root, text=True, capture_output=True)
     work = survey_root / "Work" / "5 - Single Year Validation"
     if result.returncode not in {0, 2}:
-        raise PipelineError(result.stderr.strip() or result.stdout.strip() or "Step 5 runner failed without a finalized packet.")
-    return load_json(exactly_one(work, "*_Summary.json", "Step 5 summary JSON"))
+        raise outcomes.pipeline_error(
+            result.stderr.strip() or result.stdout.strip() or "Step 5 runner failed without a finalized packet.",
+            "execution", "subprocess_failed", returncode=result.returncode,
+        )
+    return _load_stage_summary(work, "Step 5 summary JSON", repo_root, 5)
 
 
 def run_step6(
@@ -324,5 +639,8 @@ def run_step6(
     result = subprocess.run(command, cwd=repo_root, text=True, capture_output=True)
     work = survey_root / "Work" / "6 - Multi Year Validation"
     if result.returncode not in {0, 2}:
-        raise PipelineError(result.stderr.strip() or result.stdout.strip() or "Step 6 runner failed without a finalized packet.")
-    return load_json(exactly_one(work, "*_Summary.json", "Step 6 summary JSON"))
+        raise outcomes.pipeline_error(
+            result.stderr.strip() or result.stdout.strip() or "Step 6 runner failed without a finalized packet.",
+            "execution", "subprocess_failed", returncode=result.returncode,
+        )
+    return _load_stage_summary(work, "Step 6 summary JSON", repo_root, 6)

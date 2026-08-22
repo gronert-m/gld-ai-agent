@@ -1,0 +1,13 @@
+{
+  "$id": "gld-crosswalk-isco-1968-1.0",
+  "classification": "isco",
+  "version": "isco_1968",
+  "title": "ISCO-68 — no consistency rule available",
+  "consistency": "not_supported",
+  "code_variable": "occup_isco",
+  "category_variable": "occup",
+  "skill_variable": "occup_skill",
+  "not_applicable_reason": "ISCO-68 major groups do not line up with the ISCO-88/08 first-digit semantics GLD's occup uses. In ISCO-68 the armed forces are major group X (not 0), major group 0/1 is a combined professional/technical group, and there is no skill-level dimension at all, so occup_skill cannot be asserted. Applying the ISCO-88 first-digit table to an ISCO-68 code fabricates a verdict. Step 5 (checks_bivariate) also declines this version.",
+  "consequence": "The Step 3 gate records the occupation consistency check as not_applicable. The code/category relationship for this survey is UNVERIFIED and must be checked by a human reviewer; a not_applicable record is not a passing check.",
+  "prefixes": []
+}

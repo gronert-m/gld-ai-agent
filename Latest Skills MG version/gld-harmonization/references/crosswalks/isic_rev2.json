@@ -1,0 +1,13 @@
+{
+  "$id": "gld-crosswalk-isic-rev2-1.0",
+  "classification": "isic",
+  "version": "isic_2",
+  "title": "ISIC Rev.2 — no consistency rule available",
+  "consistency": "not_supported",
+  "code_variable": "industrycat_isic",
+  "category_variable": "industrycat10",
+  "aggregate_variable": "industrycat4",
+  "not_applicable_reason": "GLD publishes no ISIC Rev.2 division-to-industrycat10 band table. Rev.2 uses one-digit major divisions (0-9) rather than the two-digit divisions the Rev.3 and Rev.4 bands are written against, so applying either band table to a Rev.2 code produces a fabricated verdict. Step 5 (checks_bivariate) also declines this version.",
+  "consequence": "The Step 3 gate records the industry consistency check as not_applicable. The code/category relationship for this survey is UNVERIFIED and must be checked by a human reviewer; a not_applicable record is not a passing check.",
+  "bands": []
+}
