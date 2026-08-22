@@ -463,6 +463,7 @@ def _markdown(summary: dict[str, Any], findings: list[dict[str, Any]]) -> str:
         "## Pipeline outcome", "",
         f"- Status: `{summary['status']}`",
         f"- Execution failure: `{'yes' if summary['execution_failed'] else 'no'}`",
+        f"- Content rejected: `{'yes' if summary.get('content_rejected') else 'no'}`",
         f"- Consolidated findings: {len(findings)}", "", "## Stage status", "",
         "| Step | Status | Execution failure | Message |", "|---:|---|---|---|",
     ]
@@ -531,6 +532,37 @@ def _workbook_rows(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+def _packet_verdict(stages: dict[str, dict[str, Any]]) -> tuple[bool, bool]:
+    """Split "a stage crashed" from "the content was rejected". Two booleans, not one.
+
+    The old roll-up was a single ``failed = any(execution_failed) or
+    any(status == "blocked_by_prior_failure")``, so a purely SEMANTIC stop -- a mapping
+    the validator rejected, or Wave 1's Step 5 content-block channel clearing
+    ``advance_to_step_6`` -- printed "Execution failure: yes" on the reviewer's report
+    even though every process exited cleanly. ``outcome_classes.json`` reserves
+    ``execution_failed`` for the ``execution`` class alone (``sets_execution_failed`` is
+    true for exactly one class) and states that exit 2 covers ``semantic`` OR
+    ``execution`` and "the exit code deliberately does not" separate them. This function
+    brings the packet back into line with that registry; the caller keeps exit 2 for
+    either boolean, so blocking behaviour is unchanged.
+
+    ``content_rejected`` deliberately does NOT fire on a stage that was blocked behind an
+    execution failure. NOTE (declared deviation from the Wave 2 plan snippet, which read
+    ``status == "blocked_by_prior_failure" or (status == "failed" and not
+    execution_failed)``): under that formula a pure Stata crash also reported
+    "Content rejected: yes", because Steps 4-6 are blocked behind it -- the same
+    conflation in mirror image, with no content ever judged. Downstream blockage is
+    attributed to content only when no stage actually failed to execute.
+    """
+    execution_failed = any(bool(stage.get("execution_failed")) for stage in stages.values())
+    rejected = any(
+        stage.get("status") == "failed" and not stage.get("execution_failed")
+        for stage in stages.values()
+    )
+    blocked = any(stage.get("status") == "blocked_by_prior_failure" for stage in stages.values())
+    return execution_failed, rejected or (blocked and not execution_failed)
+
+
 def write_final_packet(survey_root: Path, survey: dict[str, Any], stages: dict[str, dict[str, Any]]) -> dict[str, Any]:
     output = survey_root / "Work" / "Final Review"
     output.mkdir(parents=True, exist_ok=True)
@@ -539,12 +571,15 @@ def write_final_packet(survey_root: Path, survey: dict[str, Any], stages: dict[s
     report_path = output / f"{prefix}_Review_Report.md"
     workbook_path = output / f"{prefix}_Review.xlsx"
     findings = consolidate_findings(stages)
-    failed = any(bool(stage.get("execution_failed")) for stage in stages.values()) or any(stage.get("status") == "blocked_by_prior_failure" for stage in stages.values())
-    status = "completed_with_execution_failure" if failed else "completed_with_findings" if findings else "completed"
+    execution_failed, content_rejected = _packet_verdict(stages)
+    status = ("completed_with_execution_failure" if execution_failed
+              else "completed_with_findings" if (content_rejected or findings)
+              else "completed")
     summary = {
         "schema_version": "gld-harmonization-pipeline-output-1.0",
         "survey": {key: survey[key] for key in ("countrycode", "year", "survey")},
-        "status": status, "execution_failed": failed, "stages": stages,
+        "status": status, "execution_failed": execution_failed,
+        "content_rejected": content_rejected, "stages": stages,
         "finding_count": len(findings),
         "outputs": {"summary_json": str(summary_path.resolve()), "report_md": str(report_path.resolve()), "workbook": str(workbook_path.resolve())},
     }

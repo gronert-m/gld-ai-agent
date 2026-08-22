@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -10,7 +11,8 @@ from jsonschema import ValidationError
 
 from gld_pipeline import outcomes
 from gld_pipeline.common import (
-    PipelineError, ReviewPending, atomic_json, file_record, load_json, sha256_file, sha256_json,
+    PipelineError, ReviewPending, atomic_json, atomic_text, file_record, load_json, sha256_file,
+    sha256_json,
 )
 from gld_pipeline.intake import validate_intake
 from gld_pipeline.outcomes import TaskPause
@@ -21,6 +23,38 @@ from gld_pipeline.stages import (
 )
 from gld_pipeline.tasks import create_task, load_response, task_fingerprint, task_id_for
 from validate_pipeline_output import validate_packet
+
+#: The file that defines what "the official template" means. Reusing its ``fetch_template``
+#: rather than reimplementing the fetch keeps ONE definition of the retry policy, timeout,
+#: BOM handling and line-ending normalization, so the bytes this runner pins are exactly the
+#: bytes the three subprocesses would otherwise have fetched for themselves.
+TEMPLATE_PROGRAM = (
+    Path(__file__).resolve().parents[2]
+    / "gld-harmonization" / "subskills" / "code-format-review" / "scripts" / "template_program.py"
+)
+
+
+def _load_fetch_template() -> Any:
+    """Load ``template_program`` by FILE PATH, never by name off ``sys.path``.
+
+    A ``sys.path`` entry would also let any other module called ``template_program`` answer
+    instead, silently, and this runner would then pin bytes fetched by code it did not mean
+    to run. Naming the file removes the search. A failure here is deferred rather than
+    raised at import time: ``main()`` routes every exception through the outcome taxonomy,
+    and a module-level raise would escape it as a bare traceback with an undefined exit code.
+    """
+    spec = importlib.util.spec_from_file_location("gld_code_format_review_template", TEMPLATE_PROGRAM)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.fetch_template
+
+
+try:
+    fetch_template = _load_fetch_template()
+except Exception:  # pragma: no cover - a broken installation, reported at the call site
+    fetch_template = None
 
 MINIMUM_PYTHON = (3, 11)
 
@@ -369,24 +403,93 @@ def _manual_file_inputs(repo: Path) -> list[Path]:
     return paths
 
 
-def _step3_authority_inputs(repo: Path, template_file: str | None) -> list[Path]:
+def _step3_authority_inputs(repo: Path, template: Path) -> list[Path]:
     """Everything Step 3 treats as AUTHORITY, with the mandatory set actually enforced.
 
-    Mandatory: the schema seed, the crosswalk floor, and ``--template-file`` when one is
-    supplied. Any of these missing or empty is an ``environment`` fault -- exit 4,
-    ``execution_failed`` false, downstream blocked -- because the run then has no opinion
-    about the data, only about the installation.
+    Mandatory: the schema seed, the crosswalk floor, and the harmonization template. Any of
+    these missing or empty is an ``environment`` fault -- exit 4, ``execution_failed``
+    false, downstream blocked -- because the run then has no opinion about the data, only
+    about the installation.
+
+    The template is no longer conditional on ``--template-file``. It used to be appended
+    only when a local file was supplied, which meant the live path -- the one production
+    uses -- fingerprinted every authority EXCEPT the one that decides tag structure and
+    which regions of the production program may be edited. By the time this function runs
+    the template is always a file on disk (``_pinned_template``), so it is always pinned.
 
     Advisory: ``GLD Manual Files/**``. See ``_manual_file_inputs``.
     """
     paths = [_require_authority(repo / "gld-schema" / "gld_schema_seed.yaml", "the GLD schema seed")]
     paths.extend(_crosswalk_floor(repo))
     paths.extend(_manual_file_inputs(repo))
-    if template_file:
-        paths.append(_require_authority(
-            Path(template_file).resolve(), "the pinned --template-file",
-        ))
+    paths.append(_require_authority(
+        Path(template).resolve(), "the pinned harmonization template",
+    ))
     return paths
+
+
+#: Where a run writes the template bytes it pins. Deliberately NOT a ``.do`` file:
+#: ``gld-identification/scripts/query_corpus_by_tag.py:77`` and
+#: ``gld-harmonization/scripts/index_prior_harmonizations.py:90`` both ``rglob("*.do")``
+#: over a GLD root, and the template carries every ``*<_target_>`` tag there is, so a
+#: ``.do`` copy of it would be indexed as though this survey had harmonized everything.
+PINNED_TEMPLATE_NAME = "_pinned_template.do.txt"
+
+
+def _pinned_template(pipeline_work: Path, template_file: str | None) -> Path:
+    """The one copy of the template this run uses, on disk, before anything is fingerprinted.
+
+    The defect this closes (TASKS.md T9). The template was appended to the Step 3 pinned
+    inputs ONLY when ``--template-file`` was passed. In the live path it was pulled from a
+    mutable URL by three separate subprocesses -- ``validate_mapping.py`` (via
+    ``read_template``), ``assemble_harmonization_program.py`` and
+    ``review_harmonization_program.py`` (both via ``fetch_template``) -- and every one of
+    those fetches happened AFTER the response handshake. Two silent consequences: two runs
+    on different days shared a ``task_id`` while running a different program, and the three
+    fetches inside a SINGLE run could disagree with each other, so the file that was
+    reviewed need not have been the file that was assembled.
+
+    Fetching once, here, fixes both. The bytes land in a file, the file joins the Step 3
+    authority manifest and therefore the ``task_fingerprint``, and the same path is handed
+    to all three subprocesses as ``--template-file``, so none of them fetches anything.
+    What was fingerprinted is what ran.
+
+    Why pin the bytes rather than verify the response's ``template_sha256``: that field is
+    self-reported by the agent (``provenance.schema.json``, nullable), it describes what the
+    agent looked at rather than what the subprocesses will execute against, and checking it
+    would still leave the three live fetches free to disagree. Hashing the bytes the run
+    actually uses needs no cooperation from anyone.
+
+    A fetch failure is ``environment``/``authority_input_missing``: the installation could
+    not reach the standard it validates against. It says nothing about the data, exits 4,
+    and finalizes no packet.
+    """
+    if template_file:
+        return Path(template_file).resolve()
+    pinned = pipeline_work / PINNED_TEMPLATE_NAME
+    if fetch_template is None:
+        raise outcomes.pipeline_error(
+            f"This installation has no readable {TEMPLATE_PROGRAM}, so the runner cannot "
+            "fetch the official template and Step 3 has nothing to pin. Reinstall "
+            "gld-harmonization, or pass --template-file.",
+            "environment", "authority_input_missing",
+            authority="the code-format-review template loader", path=str(TEMPLATE_PROGRAM),
+        )
+    try:
+        text, _meta = fetch_template()
+    except Exception as exc:
+        raise outcomes.pipeline_error(
+            "The official GLD harmonization template could not be fetched, so Step 3 has no "
+            f"template to pin and no task packet is issued: {exc}. Supply --template-file to "
+            "run against a known-good local copy.",
+            "environment", "authority_input_missing",
+            authority="the official GLD harmonization template", path=str(pinned),
+        ) from exc
+    # An empty body is written out and then rejected by ``_require_authority`` exactly like
+    # an empty ``--template-file``: a zero-byte authority is the worse failure, because it
+    # looks fetched.
+    atomic_text(pinned, text)
+    return pinned.resolve()
 
 
 def run(args: argparse.Namespace) -> tuple[dict[str, Any] | None, int]:
@@ -427,7 +530,14 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any] | None, int]:
         # not define. Route it through the same taxonomy every other stage fault uses.
         authority: dict[str, Any] | None = None
         try:
-            inputs = list(intake["paths"].values()) + _step3_authority_inputs(repo, args.template_file)
+            # Materialized INSIDE this branch, not beside ``runtime_files`` above, so a run
+            # that reuses a finished Step 3 still needs no network: its outputs are already
+            # hash-verified against the template that produced them, and re-fetching only to
+            # re-derive a fingerprint nothing consults would turn every offline resume into a
+            # network dependency. Template drift that matters is drift on a Step 3 that has
+            # to be redone, and that lands here.
+            template = _pinned_template(pipeline_work, args.template_file)
+            inputs = list(intake["paths"].values()) + _step3_authority_inputs(repo, template)
             fingerprint = task_fingerprint("step3", intake["fingerprint"], inputs + _instruction_paths(repo))
         except Exception as exc:
             authority = step3 = stage_failure(3, exc)
@@ -449,8 +559,10 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any] | None, int]:
                 return _pause(state_path, survey, runtime_fingerprint, stages, "step3", 3, pause)
             try:
                 step3 = write_step3_response(
-                    response, survey_root, survey, repo,
-                    Path(args.template_file).resolve() if args.template_file else None,
+                    # ``template`` and not ``args.template_file``: this is the path that was
+                    # fingerprinted, and handing it to all three subprocesses is what stops
+                    # them fetching the live URL and disagreeing with each other.
+                    response, survey_root, survey, repo, template,
                     Path(args.stata_command_json).resolve(),
                     Path(args.production_program).resolve() if args.production_program else None,
                 )
@@ -545,14 +657,19 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any] | None, int]:
 
     summary = finalize_pipeline(survey_root, survey, stages)
     save_state(state_path, survey, runtime_fingerprint, stages, "finalized")
-    return summary, 2 if summary["execution_failed"] else 0
+    # ``outcome_classes.json`` (exit_codes, "2"): a finalized packet carrying a stage
+    # failure of class `semantic` OR `execution`, and "the exit code deliberately does
+    # not" tell them apart. Reading only ``execution_failed`` here was the reason the
+    # roll-up could not be narrowed to the execution class without a content-blocked run
+    # silently starting to exit 0. Both booleans block; the packet says which one it was.
+    return summary, 2 if (summary["execution_failed"] or summary["content_rejected"]) else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run the provider-neutral GLD Steps 3-6 pipeline.")
     parser.add_argument("--survey-root", required=True)
     parser.add_argument("--stata-command-json", required=True, help="JSON object with an argv array; supports {program}, {survey_root}, and {programs_dir} placeholders.")
-    parser.add_argument("--template-file", help="Pinned template for offline/testing use; omit to require the official live template.")
+    parser.add_argument("--template-file", help="Pinned template for offline/testing use; omit to fetch the official live template once, pin it under Work/Pipeline, and hash it into the Step 3 task.")
     parser.add_argument("--production-program")
     parser.add_argument(
         "--corpus-root",

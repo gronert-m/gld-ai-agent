@@ -100,12 +100,40 @@ class ContentBlockLedgerTests(unittest.TestCase):
             ["passed", "flagged", "not_applicable", "not_accessible", "failed"],
         )
 
-    def test_exactly_one_registered_rule_opts_in_to_blocking(self) -> None:
+    def test_the_declared_blocking_set_is_exactly(self) -> None:
+        """DECLARED CONTRACT CHANGE C1: the blocking set grows from one rule to two.
+
+        Wave 1 shipped ``survey_weight_usable`` as the only rule opted in to the
+        content-block channel. Wave 2 adds ``declared_targets_populated`` (W2-C): a Step 3
+        mapping that declares a target and a harmonized dataset that does not carry it are
+        two artifacts of the same run contradicting each other, with no threshold and no
+        tolerance to argue about. It is the only new blocker in the wave; W2-A, W2-B, W2-D
+        and W2-E are flag-only by construction.
+
+        This assertion is deliberately an EXACT set and must stay one. Its whole value is
+        that a new blocker cannot arrive unannounced -- relaxing it to "at least one" would
+        let the next one land silently. Extending it is a decision to be made and declared,
+        which is what this docstring records.
+        """
         registry = json.loads(
             (S.ROOT / "references" / "validation_rules.json").read_text(encoding="utf-8")
         )
         opted_in = [rule["check_id"] for rule in registry["rules"] if rule.get("content_block")]
-        self.assertEqual(opted_in, ["survey_weight_usable"])
+        self.assertEqual(sorted(opted_in), ["declared_targets_populated", "survey_weight_usable"])
+
+    def test_the_blocker_that_would_contradict_a_shipped_rule_carries_its_exemption(self) -> None:
+        """W2-C blocks on an unpopulated declared target. ``subnatid_previous_populated``
+        requires the reserved ``_prev`` fields to be ENTIRELY missing. Both are shipped
+        rules in one registry, so without the exemption a mapping that declares a ``_prev``
+        field makes them demand opposite things and a CORRECT dataset blocks. The exemption
+        is data on the rule, not code in the check, so it is visible right here."""
+        registry = json.loads(
+            (S.ROOT / "references" / "validation_rules.json").read_text(encoding="utf-8")
+        )
+        rules = {rule["check_id"]: rule for rule in registry["rules"]}
+        reserved = set(rules["subnatid_previous_populated"]["requires_any"])
+        self.assertEqual(reserved, {"subnatid1_prev", "subnatid2_prev", "subnatid3_prev"})
+        self.assertTrue(reserved.issubset(set(rules["declared_targets_populated"]["exempt_targets"])))
 
 
 class OutputValidatorTests(unittest.TestCase):

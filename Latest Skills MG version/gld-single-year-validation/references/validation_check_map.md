@@ -37,10 +37,15 @@ error-severity finding in this skill is advisory. A rule blocks only when it als
 on `flagged` or `failed`. Removing that one field from a rule is the kill switch: the
 check still runs and still reports, it stops halting.
 
-| Rule | `content_block` |
-|---|---|
-| `survey_weight_usable` | yes |
-| every other registered rule | no |
+| Rule | `content_block` | Why it may stop a run |
+|---|---|---|
+| `survey_weight_usable` | yes | Every weighted rate in the packet would otherwise be an unweighted count wearing a population label. |
+| `declared_targets_populated` | yes | The Step 3 mapping and the harmonized dataset contradict each other. No threshold, no tolerance. |
+| every other registered rule | no | |
+
+Two rules, and only two. The list is pinned by
+`tests/test_content_block_channel.py::test_the_declared_blocking_set_is_exactly`, which
+asserts the EXACT set so a third blocker cannot arrive unannounced.
 
 ## Authority and Reconciliation
 
@@ -91,6 +96,57 @@ unusable weight are dropped from weighted sums, medians, and sample sizes.
 - Existing demographic, education, labour, industry, occupation, and wage-distribution checks.
 - Grouped weighted wage statistics record the unweighted analytic sample size used for each group and expose it in the human-readable report.
 - Findings are advisory and non-blocking.
+
+### Output-side checks
+
+Every other family compares the harmonized data against itself or against a schema, which
+cannot catch a dataset that is internally consistent, sits inside every rate band, and is
+still wrong. These families compare the finished data against something outside it:
+artifacts produced earlier in the SAME run and already hash-pinned as Step 3 inputs.
+
+- The Step 3 mapping, `Work/3 - Harmonization/*_mapping.json` — what the run CLAIMED it
+  would produce.
+- The Step 1 source-data schema, `Work/1 - Metadata Comparison/*_source_data_schema.json`
+  — what the raw survey actually contained, including `units[].source.n_obs`.
+
+Both are discovered by globbing the survey root (`gld_validation/artifacts.py`), so Step 5
+still takes only `--survey-root`. Discovery NEVER raises and never decides anything about
+the data: absent, ambiguous, unreadable or malformed all yield `not_applicable` with a
+recorded reason. A standalone Step 5 run against a hand-built survey root therefore
+behaves exactly as it did before these checks existed.
+
+| Check | Family | Compares against | Disposition |
+|---|---|---|---|
+| `external_working_age_population` | `benchmark` | NSO override, else WDI `SP.POP.1564.TO` | flag |
+| `source_n_conservation` | `conservation` | source row counts in the Step 1 schema | flag |
+| `declared_targets_populated` | `declared` | the targets the Step 3 mapping declares | **blocks Step 6** |
+| `wage_hours_distribution` | `distribution` | the raw, untrimmed wage and hours tails | flag |
+| `missingness_profile` | `missingness` | the source's own missingness codes | flag — **not implemented yet** |
+
+`missingness_profile` is registered but has no module behind it. Its ledger row is pinned
+to `not_applicable` by `PENDING_MODULES` in `scripts/run_single_year_validation.py`, so it
+cannot report `passed` for a check that never ran. It reports nothing until W2-E lands.
+
+Only `declared_targets_populated` blocks, and the asymmetry is the point:
+
+- A **level benchmark** is 5-25 percent noisy on correct data, an **N difference** is
+  legitimate whenever a multi-unit source is merged, and an **extreme tail** is often a
+  real high earner. Each of those is a judgement with a tunable threshold, and a judgement
+  does not get to halt a run.
+- A **declared target with no value** is not a judgement. Two artifacts of one run
+  contradict each other, with nothing to tune. That is what makes it blockable.
+
+Because it blocks, its scope is narrowed in the rule entry rather than in code:
+`skip_empty_sources` puts Step 2 constants out of scope, and `exempt_targets` exempts the
+reserved `subnatid*_prev` fields, which `subnatid_previous_populated` requires to be
+entirely missing — without that exemption two shipped rules would demand opposite things
+and a correct dataset would block. Deleting `"content_block"` from the rule is the kill
+switch: the check keeps running and reporting, and stops halting.
+
+The `wage_hours_distribution` family reads the RAW series on purpose. The wage family
+winsorizes 1/99 before it computes anything, so it is structurally blind to a winsorization
+that was declared in the mapping and never applied; this check sees that transformation by
+its effect.
 
 ### External benchmarks
 

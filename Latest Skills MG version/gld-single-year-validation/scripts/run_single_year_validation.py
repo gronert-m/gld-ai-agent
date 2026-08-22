@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 import pandas as pd
 
+from gld_validation import checks_benchmark, checks_conservation, checks_declared, checks_distribution
 from gld_validation.checks_bivariate import run_bivariate_checks
 from gld_validation.checks_external import get_check_events, get_check_failures, run_external_checks
 from gld_validation.checks_format import run_format_checks
@@ -24,6 +25,34 @@ from gld_validation.schema import load_simple_yaml
 CHECK_COLUMNS = ["check_id", "family", "description", "status", "disposition", "variables", "finding_count", "severity", "message", "source", "context_notes", "content_block"]
 ISSUE_COLUMNS = ["block", "check_id", "variable", "severity", "message", "observed", "expected", "denominator", "source", "context_notes"]
 ACCESS_COLUMNS = ["source", "series", "status", "detail"]
+
+#: The Wave-2 output-side families, in run order. Every one of these modules exposes the
+#: SAME three names, which is the shared contract the four owning agents build against:
+#:
+#:     run_<family>_checks(df, survey_root, metadata, rules) -> list[Issue]
+#:     reset_check_events() -> None
+#:     get_check_events() -> list[{"check_id": ..., "status": ...}]
+#:
+#: The family NAME here must equal the ``family`` on that check's rule in
+#: validation_rules.json: ``_run_family`` files a crash under this name and
+#: ``build_check_ledger`` looks the failure up by the rule's family, so a mismatch would
+#: make a crashed check silently report ``passed``.
+#: The entry point is named, not bound, so it is resolved at call time and a test that
+#: patches the module function actually reaches the runner.
+OUTPUT_SIDE_FAMILIES = (
+    ("benchmark", checks_benchmark, "run_benchmark_checks"),
+    ("conservation", checks_conservation, "run_conservation_checks"),
+    ("declared", checks_declared, "run_declared_checks"),
+    ("distribution", checks_distribution, "run_distribution_checks"),
+)
+
+#: Registered rules whose module has not landed yet. A rule with no module behind it would
+#: otherwise be recorded ``passed`` -- claiming a check ran when nothing did -- because the
+#: ledger reports ``passed`` for any applicable rule that produced no finding.
+#: DELETE the entry when the module joins OUTPUT_SIDE_FAMILIES above.
+PENDING_MODULES = {
+    "missingness_profile": "not_applicable",  # W2-E, checks_missingness.py, lands in Wave 2b
+}
 
 
 def _atomic_text(path: Path, text: str) -> None:
@@ -214,13 +243,16 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         metadata = derive_run_metadata(df, survey_root, data_file)
     except Exception as exc:
         failures["input"] = f"{type(exc).__name__}: {exc}"
-        for family in ["weight", "identity", "format", "logic", "contract_logic", "bivariate", "wage", "external"]:
+        # Every registered family, including the ones whose module has not landed yet, so
+        # an input-contract failure marks their checks NOT EXECUTED rather than passed.
+        for family in ["weight", "identity", "format", "logic", "contract_logic", "bivariate", "wage",
+                       "benchmark", "conservation", "declared", "distribution", "missingness", "external"]:
             failures[family] = "Not executed because the input contract failed."
 
     prefix = survey_prefix(metadata, survey_root)
     access_events: list[dict[str, str]] = []
     inaccessible: set[str] = set()
-    status_overrides: dict[str, str] = {}
+    status_overrides: dict[str, str] = dict(PENDING_MODULES)
 
     if not failures:
         assert data_file is not None
@@ -237,13 +269,34 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         _run_family("bivariate", lambda: run_bivariate_checks(df), issues, failures)
         _run_family("wage", lambda: run_wage_checks(df), issues, failures)
         reset_access_events()
+        # The Wave-2 output-side families compare the finished data against artifacts from
+        # EARLIER in the same run, which is the only way to catch a dataset that is
+        # internally consistent and still wrong. They run AFTER reset_access_events() so
+        # the benchmark family's external access attempts survive into the External Access
+        # CSV, and BEFORE the external family so they never depend on network state.
+        for _, module, _entry in OUTPUT_SIDE_FAMILIES:
+            module.reset_check_events()
+        for family, module, entry in OUTPUT_SIDE_FAMILIES:
+            _run_family(
+                family,
+                lambda module=module, entry=entry: getattr(module, entry)(
+                    df, survey_root, metadata, rules
+                ),
+                issues,
+                failures,
+            )
         _run_family("external", lambda: run_external_checks(df, metadata), issues, failures)
         failures.update(get_check_failures())
         access_events = get_access_events()
-        status_overrides = {
+        status_overrides.update({
             str(event["check_id"]): str(event["status"])
             for event in get_check_events()
-        }
+        })
+        for _, module, _entry in OUTPUT_SIDE_FAMILIES:
+            status_overrides.update({
+                str(event["check_id"]): str(event["status"])
+                for event in module.get_check_events()
+            })
 
     applicability_columns = set(columns)
     if metadata.get("countrycode") is None:

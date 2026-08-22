@@ -66,6 +66,8 @@ class RealHarmonizationEndToEndTests(unittest.TestCase):
         self.assertEqual(second_exit, 0)
         assert summary is not None
         self.assertFalse(summary["execution_failed"])
+        # W2-J clean proof: a correct survey trips neither boolean and still exits 0.
+        self.assertFalse(summary["content_rejected"])
         validate_packet(Path(summary["outputs"]["summary_json"]))
         self.assertTrue(Path(summary["outputs"]["report_md"]).is_file())
         self.assertTrue(Path(summary["outputs"]["workbook"]).is_file())
@@ -174,6 +176,11 @@ class RealHarmonizationEndToEndTests(unittest.TestCase):
         empty harmonization no longer passes all six steps. Do not read this as T16 being
         closed. When T16 lands, the stop should move earlier -- to Step 3, with
         ``mapping_rejected`` -- and this test should keep passing for the better reason.
+
+        W2-J extends this test rather than replacing it. This scenario is the pipeline's
+        one live example of a content block that is NOT an execution failure, so it is
+        where the decoupling is proven: the run must still exit 2, and the packet and the
+        rendered report must stop calling it an execution failure.
         """
         decisions = support.approved_decisions(
             icls=None, isic=None, isco=None, education="none", weight_variable=None,
@@ -197,6 +204,16 @@ class RealHarmonizationEndToEndTests(unittest.TestCase):
         self.assertEqual(step5["status"], "completed_with_findings")
         self.assertFalse(step5["execution_failed"], "a content block is not an execution fault")
         self.assertEqual(summary["stages"]["step6"]["status"], "blocked_by_prior_failure")
+
+        # W2-J core proof. The stop is unchanged; the story the packet tells is not.
+        self.assertEqual(exit_code, 2, "a content block must still block, not merely 'not zero'")
+        self.assertFalse(summary["execution_failed"], "the packet must stop claiming a crash")
+        self.assertTrue(summary["content_rejected"])
+        self.assertEqual(summary["status"], "completed_with_findings")
+        validate_packet(Path(summary["outputs"]["summary_json"]))
+        report = Path(summary["outputs"]["report_md"]).read_text(encoding="utf-8")
+        self.assertIn("- Execution failure: `no`", report)
+        self.assertIn("- Content rejected: `yes`", report)
 
 
 if __name__ == "__main__":

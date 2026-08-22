@@ -3,12 +3,13 @@
   "$id": "gld-harmonization-pipeline-output-1.0",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "survey", "status", "execution_failed", "stages", "finding_count", "outputs"],
+  "required": ["schema_version", "survey", "status", "execution_failed", "content_rejected", "stages", "finding_count", "outputs"],
   "properties": {
     "schema_version": {"const": "gld-harmonization-pipeline-output-1.0"},
     "survey": {"type": "object"},
     "status": {"enum": ["completed", "completed_with_findings", "completed_with_execution_failure", "action_required"]},
-    "execution_failed": {"type": "boolean"},
+    "execution_failed": {"type": "boolean", "description": "The `execution` outcome class only: something that was supposed to run, ran and failed. Never set by a semantic rejection - see outcome_classes.json."},
+    "content_rejected": {"type": "boolean", "description": "A stage judged the content and refused it, or a stage was blocked behind such a refusal with nothing having failed to execute. Exit 2 covers this and `execution_failed` alike; the exit code deliberately does not separate them, this field does."},
     "stages": {"type": "object"},
     "finding_count": {"type": "integer", "minimum": 0},
     "outputs": {"type": "object", "additionalProperties": {"type": "string"}}

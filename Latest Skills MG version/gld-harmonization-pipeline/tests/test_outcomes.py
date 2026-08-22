@@ -171,6 +171,11 @@ class ExecutionAndEnvironmentTests(unittest.TestCase):
         self.assertIn("111", step3["message"])
         self.assertEqual(summary["stages"]["step6"]["status"], "blocked_by_prior_failure")
         self.assertEqual(rejection_files(self.root), [], "execution faults must not write a rejection file")
+        # W2-J inverse proof: narrowing the roll-up must not have narrowed it away. A real
+        # crash still says so, and says only so -- Steps 4-6 are blocked behind it, but no
+        # stage ever judged the content, so ``content_rejected`` stays false.
+        self.assertEqual(summary["status"], "completed_with_execution_failure")
+        self.assertFalse(summary["content_rejected"], "nothing was judged and refused; a process died")
 
     def test_a_semantic_failure_blocks_downstream_without_setting_the_flag(self) -> None:
         """A rejected mapping executed perfectly. It still leaves no dataset behind."""
@@ -194,14 +199,22 @@ class ExecutionAndEnvironmentTests(unittest.TestCase):
             self.assertEqual(summary["stages"][step]["status"], "blocked_by_prior_failure")
         self.assertEqual(rejection_files(self.root), [], "a semantic fault is not repairable by the host")
 
-    @unittest.expectedFailure
-    def test_a_packet_with_only_a_semantic_failure_should_not_claim_an_execution_failure(self) -> None:
-        """KNOWN GAP, pre-existing at ``report.py:542``. The packet-level flag is
-        ``any stage execution_failed OR any stage blocked_by_prior_failure``, so a purely
-        semantic Step 3 failure -- a mapping the validator rejected -- prints
-        "Execution failure: yes" on the reviewer's report even though nothing failed to
-        execute. The stage-level flag is correct; only the roll-up is not. Expected to
-        fail until the roll-up honours the taxonomy.
+    def test_a_packet_with_only_a_semantic_failure_does_not_claim_an_execution_failure(self) -> None:
+        """DECLARED CONTRACT CHANGE C2 (W2-J). This test was ``@unittest.expectedFailure``
+        and is the repo's own record of the Wave 1 defect: the packet roll-up at
+        ``report.py:542`` was ``any stage execution_failed OR any stage
+        blocked_by_prior_failure``, so a purely semantic Step 3 failure -- a mapping the
+        validator rejected, nothing having failed to execute -- printed
+        "Execution failure: yes" on the reviewer's report. The stage-level flag was
+        always right; only the roll-up was not.
+
+        The roll-up now splits into two booleans, so the packet can say "rejected" without
+        saying "crashed", and ``execution_failed`` means what ``outcome_classes.json`` has
+        always said it means. The exit code is unchanged, and that is asserted here rather
+        than assumed: exit 2 now comes from ``content_rejected``, per the registry's own
+        ruling that exit 2 covers `semantic` OR `execution` and does not distinguish them.
+        The xfail marker is removed because the gap is closed, not because the assertion
+        was weakened -- it is stronger than the one it replaces.
         """
         spec = support.run_spec(self.base, require_in_program=support.PROGRAM_EVIDENCE)
         variables = support.real_mapping_variables()
@@ -210,10 +223,16 @@ class ExecutionAndEnvironmentTests(unittest.TestCase):
             "universe": "whole sample", "confidence": "high",
         })
 
-        summary, _ = self._run_to_completion(spec, response={"variables": variables})
+        summary, exit_code = self._run_to_completion(spec, response={"variables": variables})
 
         assert summary is not None
-        self.assertFalse(summary["execution_failed"])
+        self.assertFalse(summary["execution_failed"], "the mapping was refused; nothing failed to execute")
+        self.assertTrue(summary["content_rejected"])
+        self.assertEqual(exit_code, 2, "the rejection must still stop the run")
+        self.assertEqual(summary["status"], "completed_with_findings")
+        report = Path(summary["outputs"]["report_md"]).read_text(encoding="utf-8")
+        self.assertIn("- Execution failure: `no`", report)
+        self.assertIn("- Content rejected: `yes`", report)
 
     def test_a_broken_executor_spec_is_an_environment_fault_that_finalizes_nothing(self) -> None:
         """The machine failed to supply an executor. Nothing was judged about the data."""

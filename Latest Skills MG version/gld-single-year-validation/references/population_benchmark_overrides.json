@@ -1,0 +1,24 @@
+{
+  "schema_version": "gld-population-benchmark-overrides-1",
+  "purpose": "National statistics office (NSO) working-age population levels that take precedence over the WDI benchmark in the external_working_age_population check (W2-A). Ships EMPTY on purpose: with no rows, every survey is benchmarked against WDI SP.POP.1564.TO and this file changes nothing. Add a row only when an NSO publishes a 15-64 population level for the exact survey year and that figure is the one a reviewer would actually defend.",
+  "read_by": "scripts/gld_validation/checks_benchmark.py",
+  "matching": "countrycode (ISO3, case-insensitive) AND year, EXACT YEAR ONLY. There is no closest-year fallback on this branch: an NSO figure for a neighbouring year is not automatically better than WDI for the right year. A row whose year does not match the survey year is ignored and WDI is used instead.",
+  "only_this_key_is_read": "overrides",
+  "row_shape": {
+    "countrycode": "ISO3 country code, string, required",
+    "year": "survey year, integer, required, matched exactly",
+    "working_age_population_15_64": "population aged 15-64 as a LEVEL IN PERSONS, not thousands and not a share. Required, must be greater than zero, or the row is ignored.",
+    "source": "human-readable attribution shown in the finding, e.g. 'PSA 2020 Census of Population'. Optional; defaults to 'NSO override'.",
+    "source_url": "optional, for the reviewer who has to check it",
+    "retrieved": "optional YYYY-MM-DD, so a stale hand-entered figure is visible as stale"
+  },
+  "example_row_not_read": {
+    "countrycode": "PHL",
+    "year": 2020,
+    "working_age_population_15_64": 68000000,
+    "source": "Philippine Statistics Authority, 2020 Census of Population and Housing",
+    "source_url": "",
+    "retrieved": "2026-01-01"
+  },
+  "overrides": []
+}

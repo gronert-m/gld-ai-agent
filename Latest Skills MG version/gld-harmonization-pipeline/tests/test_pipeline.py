@@ -10,6 +10,7 @@ imply -- that Steps 3 to 6 really run -- is made and checked in test_pipeline_e2
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import subprocess
@@ -312,9 +313,16 @@ class AuthorityManifestTests(unittest.TestCase):
             path.write_text(body, encoding="utf-8")
         return repo
 
-    def _fault(self, repo: Path, template: str | None = None) -> PipelineError:
+    def _template(self, body: str = "* a pinned template\n") -> Path:
+        """A stand-in for the pinned template. W2-H: the manifest always carries one, so
+        every case that is not ABOUT the template has to supply a healthy one."""
+        path = self.base / f"template{len(list(self.base.glob('template*')))}.do"
+        path.write_text(body, encoding="utf-8")
+        return path
+
+    def _fault(self, repo: Path, template: str | Path | None = None) -> PipelineError:
         with self.assertRaises(PipelineError) as raised:
-            run_pipeline._step3_authority_inputs(repo, template)
+            run_pipeline._step3_authority_inputs(repo, Path(template) if template else self._template())
         error = raised.exception
         self.assertEqual(error.outcome_class, "environment")
         self.assertEqual(error.reason_code, "authority_input_missing")
@@ -348,6 +356,17 @@ class AuthorityManifestTests(unittest.TestCase):
         self._fault(self._repo(), template=str(empty))
         self._fault(self._repo(), template=str(self.base / "absent_template.do"))
 
+    def test_the_template_is_in_the_manifest_even_with_no_template_file_flag(self) -> None:
+        """W2-H, the defect in one assertion. ``_step3_authority_inputs`` used to append the
+        template only when ``--template-file`` was passed, so the live path -- the one
+        production runs -- pinned every authority except the one that decides tag structure.
+        It is now unconditional, and it is last, so the manifest order stays stable."""
+        template = self._template()
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            paths = run_pipeline._step3_authority_inputs(self._repo(), template)
+        self.assertEqual(paths[-1], template.resolve())
+
     def test_the_real_repo_satisfies_its_own_crosswalk_floor(self) -> None:
         """The floor must be met by the checkout as it stands, or every run false-blocks."""
         names = [path.name for path in run_pipeline._crosswalk_floor(REPO)]
@@ -362,11 +381,15 @@ class AuthorityManifestTests(unittest.TestCase):
         """V9's paired test. ``GLD Manual Files`` does not exist in this checkout, so a
         mandatory entry there would false-block every single run."""
         repo = self._repo()
+        template = self._template()
         self.assertFalse((repo / "GLD Manual Files").exists())
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
-            paths = run_pipeline._step3_authority_inputs(repo, None)
-        self.assertEqual([path.name for path in paths], ["gld_schema_seed.yaml", "index.json", "isic_rev4.json"])
+            paths = run_pipeline._step3_authority_inputs(repo, template)
+        self.assertEqual(
+            [path.name for path in paths],
+            ["gld_schema_seed.yaml", "index.json", "isic_rev4.json", template.name],
+        )
         self.assertIn("ADVISORY", stderr.getvalue())
         self.assertIn("does not block the run", stderr.getvalue())
 
@@ -379,12 +402,13 @@ class AuthorityManifestTests(unittest.TestCase):
 
     def test_present_manual_files_enter_the_manifest_in_a_stable_order(self) -> None:
         repo = self._repo(manual={"b.md": "b", "nested/a.md": "a"})
+        template = self._template()
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
-            paths = run_pipeline._step3_authority_inputs(repo, None)
+            paths = run_pipeline._step3_authority_inputs(repo, template)
         self.assertEqual(
             [path.name for path in paths],
-            ["gld_schema_seed.yaml", "index.json", "isic_rev4.json", "b.md", "a.md"],
+            ["gld_schema_seed.yaml", "index.json", "isic_rev4.json", "b.md", "a.md", template.name],
         )
         self.assertNotIn("ADVISORY", stderr.getvalue())
 
@@ -578,6 +602,233 @@ class OutputHashReuseTests(unittest.TestCase):
             tracemalloc.stop()
 
         self.assertLess(peak, big.stat().st_size // 8, "the whole dataset was pulled into RAM to hash it")
+
+
+class PinnedTemplateTests(unittest.TestCase):
+    """TASKS.md T9 / W2-H. The template is pinned into the Step 3 task in the LIVE path.
+
+    The template decides tag structure and which regions of the production program may be
+    edited, and it used to enter the manifest only when ``--template-file`` was supplied.
+    In the live path it was pulled from a mutable URL by three separate subprocesses --
+    ``validate_mapping.py``, ``assemble_harmonization_program.py`` and
+    ``review_harmonization_program.py`` -- every one of them AFTER the response handshake.
+    So two runs on different days shared a ``task_id`` while running a different program,
+    and the three fetches inside a single run could disagree with each other.
+
+    Every test here runs with ``--template-file`` ABSENT, which is the path production
+    takes and the path the old tests never exercised. ``block_network`` is still in force,
+    so any subprocess that reaches for the live URL fails the run rather than passing it.
+    """
+
+    def setUp(self) -> None:
+        block_network(self)
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.base = Path(self.directory.name)
+        self.root = support.reviewed_survey(self.base, questionnaire=True)
+        spec = support.run_spec(self.base, require_in_program=support.PROGRAM_EVIDENCE)
+        self.command = support.stata_command(self.base, spec)
+        #: ``--template-file`` absent: the production path.
+        self.args = arguments(self.root, self.command, self.base, template=None)
+        self.pinned = self.root / "Work" / "Pipeline" / run_pipeline.PINNED_TEMPLATE_NAME
+        self.template_text = support.TEMPLATE.read_text(encoding="utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+
+    def _fetcher(self, *bodies: str) -> tuple[object, list[str]]:
+        """A stand-in for the live fetch that COUNTS its calls and can change its answer.
+
+        Successive calls return successive bodies, so "the URL moved under us mid-run" is
+        modelled rather than assumed away. Nothing here touches the network; the real
+        ``fetch_template`` is replaced, not called.
+        """
+        calls: list[str] = []
+
+        def fetch(*_args: object, **_kwargs: object) -> tuple[str, dict[str, object]]:
+            text = bodies[min(len(calls), len(bodies) - 1)]
+            calls.append(text)
+            return text, {
+                "url": "https://example.invalid/GLD_Harmonization_Template.do",
+                "local_test_file": None,
+                "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            }
+
+        return fetch, calls
+
+    def _run(self, fetch: object) -> tuple[object, int]:
+        stderr = io.StringIO()
+        with patch.object(run_pipeline, "fetch_template", fetch), contextlib.redirect_stderr(stderr):
+            return run_pipeline.run(self.args)
+
+    def _task_ids(self) -> list[str]:
+        return sorted(
+            load_json(path)["task_id"]
+            for path in (self.root / "Work" / "Pipeline" / "Agent Tasks").glob("step3_*.json")
+            if not path.name.endswith(("_response.json", "_rejection.json"))
+        )
+
+    # -- the pin itself ------------------------------------------------------ #
+
+    def test_the_live_path_pins_the_template_into_the_step3_task(self) -> None:
+        """THE defect, stated as one assertion: with no ``--template-file``, the template
+        is in the packet's ``inputs`` with its sha256, and it was fetched exactly once."""
+        fetch, calls = self._fetcher(self.template_text)
+        summary, exit_code = self._run(fetch)
+
+        self.assertIsNone(summary)
+        self.assertEqual(exit_code, 3, "the run pauses for the Step 3 response, as always")
+        self.assertEqual(len(calls), 1, "the live template must be fetched once per run, not per consumer")
+        self.assertTrue(self.pinned.is_file(), "the fetched bytes must land in a file that can be hashed")
+        self.assertEqual(self.pinned.read_text(encoding="utf-8"), self.template_text)
+
+        task = support.pending_task(self.root)
+        records = {item["path"]: item["sha256"] for item in task["inputs"]}
+        self.assertIn(str(self.pinned.resolve()), records)
+        self.assertEqual(
+            records[str(self.pinned.resolve())], run_pipeline.sha256_file(self.pinned),
+            "the packet must pin the bytes on disk, not a self-reported hash",
+        )
+
+    def test_a_changed_template_changes_the_task_id_and_an_unchanged_one_does_not(self) -> None:
+        """The handshake's core promise: same inputs, same task; different inputs,
+        different task. Before W2-H the template could change with neither happening."""
+        first, _ = self._fetcher(self.template_text)
+        self._run(first)
+        original = self._task_ids()
+        self.assertEqual(len(original), 1)
+
+        again, calls = self._fetcher(self.template_text)
+        self._run(again)
+        self.assertEqual(len(calls), 1, "a second run re-fetches, so an unchanged URL is proven unchanged")
+        self.assertEqual(self._task_ids(), original, "identical template bytes must reproduce the task_id")
+
+        moved, _ = self._fetcher(self.template_text + "\n* the maintainer edited the live template\n")
+        self._run(moved)
+        after = self._task_ids()
+        self.assertEqual(len(after), 2, "a changed template must mint a new task, not reuse the old one")
+        self.assertNotEqual(set(after) - set(original), set())
+
+    def test_two_fetch_sites_cannot_disagree_inside_one_run(self) -> None:
+        """The worse half of the defect. ``fetch_template`` is answered with body A once and
+        body B ever after -- a URL that moves mid-run. If any subprocess fetched for itself
+        it would either see B or (network blocked) fail. The finished run proves neither."""
+        moved = self.template_text + "\n* a different template, served after the first read\n"
+        commands: list[list[str]] = []
+        real_stage_command = pipeline_stages._stage_command
+
+        def recording(command: list[str], *args: object, **kwargs: object) -> object:
+            commands.append(list(command))
+            return real_stage_command(command, *args, **kwargs)
+
+        opening, _ = self._fetcher(self.template_text)
+        self._run(opening)
+        task = support.pending_task(self.root)
+        support.answer(task, support.step3_response(task, template=self.pinned))
+        # The resume's fetcher answers the FIRST read with the same bytes and every read
+        # after it with different bytes: a live URL that moves the instant it is read twice.
+        fetch, calls = self._fetcher(self.template_text, moved)
+        with patch.object(pipeline_stages, "_stage_command", recording):
+            summary, exit_code = self._run(fetch)
+
+        self.assertEqual(exit_code, 0, "the live path must complete without any subprocess fetching")
+        self.assertEqual(calls, [self.template_text],
+                         "one read per run: nothing ever got as far as the moved template")
+        templated = [command for command in commands if "--template-file" in command]
+        self.assertEqual(
+            [command[command.index("--template-file") + 1] for command in templated],
+            [str(self.pinned.resolve())] * 3,
+            "validate_mapping, assemble and review must all read the one pinned file",
+        )
+        assert summary is not None
+        self.assertFalse(summary["execution_failed"])
+        self.assertFalse(summary["content_rejected"])
+
+    # -- the failure and false-block halves ---------------------------------- #
+
+    def test_an_unreachable_template_is_an_environment_fault_at_exit_4(self) -> None:
+        """A network the runner cannot reach is a statement about the installation, never
+        about the survey: exit 4, no packet, no task packet issued."""
+        def unreachable(*_args: object, **_kwargs: object) -> tuple[str, dict[str, object]]:
+            raise OSError("the live GLD template host did not answer")
+
+        stderr = io.StringIO()
+        with patch.object(run_pipeline, "fetch_template", unreachable), contextlib.redirect_stderr(stderr):
+            summary, exit_code = run_pipeline.run(self.args)
+
+        self.assertIsNone(summary, "an environment fault finalizes no packet")
+        self.assertEqual(exit_code, 4)
+        self.assertIn("ENVIRONMENT FAULT", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
+        state = load_json(self.root / "Work" / "Pipeline" / f"{support.PREFIX}_Pipeline_State.json")
+        self.assertEqual(state["status"], "environment_failed")
+        step3 = state["stages"]["step3"]
+        self.assertEqual(step3["outcome"]["class"], "environment")
+        self.assertEqual(step3["outcome"]["reason_code"], "authority_input_missing")
+        self.assertFalse(step3["execution_failed"], "the network failed, the data was never judged")
+        self.assertEqual(self._task_ids(), [], "no task may be issued against a template nobody has")
+
+    def test_the_template_loader_is_the_named_file_and_a_broken_install_says_so(self) -> None:
+        """``template_program`` is loaded by path, so no other module of that name can
+        answer instead; and if the file is gone the run is an environment fault with a
+        message naming it, not an ImportError traceback at module scope."""
+        self.assertTrue(run_pipeline.TEMPLATE_PROGRAM.is_file())
+        self.assertIsNotNone(run_pipeline.fetch_template)
+        stderr = io.StringIO()
+        with patch.object(run_pipeline, "fetch_template", None), contextlib.redirect_stderr(stderr):
+            summary, exit_code = run_pipeline.run(self.args)
+        self.assertIsNone(summary)
+        self.assertEqual(exit_code, 4)
+        self.assertIn(str(run_pipeline.TEMPLATE_PROGRAM), stderr.getvalue())
+
+    def test_supplying_a_template_file_never_reaches_for_the_network(self) -> None:
+        """The offline kill switch, still armed. ``--template-file`` must short-circuit the
+        fetch entirely -- not fetch and discard -- or every offline run breaks."""
+        def forbidden(*_args: object, **_kwargs: object) -> tuple[str, dict[str, object]]:
+            raise AssertionError("--template-file was supplied and the runner fetched anyway")
+
+        args = arguments(self.root, self.command, self.base)
+        stderr = io.StringIO()
+        with patch.object(run_pipeline, "fetch_template", forbidden), contextlib.redirect_stderr(stderr):
+            summary, exit_code = run_pipeline.run(args)
+
+        self.assertIsNone(summary)
+        self.assertEqual(exit_code, 3)
+        self.assertFalse(self.pinned.exists(), "a supplied template is pinned where it lies")
+        task = support.pending_task(self.root)
+        self.assertIn(str(support.TEMPLATE.resolve()), {item["path"] for item in task["inputs"]})
+
+    def test_an_answered_task_whose_template_moved_is_refused_as_input_drift(self) -> None:
+        """DECLARED OPERATIONAL HAZARD C5, proven rather than described. A run paused
+        awaiting a Step 3 response is answered, the live template then moves, and the
+        answer is refused with a rejection artifact naming the drift -- it is not silently
+        accepted against a program nobody fingerprinted, and it is not discarded in
+        silence either."""
+        fetch, _ = self._fetcher(self.template_text)
+        self._run(fetch)
+        task = support.pending_task(self.root)
+        support.answer(task, support.step3_response(task, template=self.pinned))
+
+        moved, _ = self._fetcher(self.template_text + "\n* the live template moved overnight\n")
+        summary, exit_code = self._run(moved)
+
+        self.assertIsNone(summary)
+        self.assertEqual(exit_code, 3, "a contract fault pauses the run; it does not finalize a verdict")
+        rejections = sorted((self.root / "Work" / "Pipeline" / "Agent Tasks").glob("*_rejection.json"))
+        self.assertEqual(len(rejections), 1)
+        rejection = load_json(rejections[0])
+        self.assertEqual(rejection["outcome"]["class"], "contract")
+        self.assertEqual(rejection["outcome"]["reason_code"], "input_drift")
+        successor = rejection["outcome"]["detail"]["superseded_by"]
+        self.assertTrue(successor.startswith("step3_harmonization_payload_"))
+        self.assertNotEqual(successor, task["task_id"], "the moved template must mint a new task")
+        self.assertIn(str(self.pinned.resolve()), rejection["outcome"]["message"],
+                      "the operator must be told WHICH input moved, by name")
+        self.assertEqual(
+            [row["path"] for row in rejection["outcome"]["detail"]["drift"]],
+            [str(self.pinned.resolve())],
+        )
+        self.assertEqual(
+            self._task_ids(), [task["task_id"]],
+            "the successor is named in the rejection and NOT written over the answered packet",
+        )
 
 
 class RealReuseEndToEndTests(unittest.TestCase):
