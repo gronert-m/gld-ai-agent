@@ -5,6 +5,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from .checks_weight import usable_weight
 from .results import Issue, issue
 
 
@@ -20,9 +21,15 @@ def _resolve_wage_columns(df: pd.DataFrame) -> tuple[str, str, str] | None:
 
 
 def _weight_series(df: pd.DataFrame) -> pd.Series:
-    if "weight" in df.columns and df["weight"].notna().any():
-        return df["weight"].fillna(1.0)
-    return pd.Series(1.0, index=df.index)
+    """Return the survey weight. NEVER a fabricated one.
+
+    This used to return a series of ones, or fill each missing weight with one, which
+    produced *unweighted* wage medians presented as weighted ones. ``_weighted_median`` and
+    ``_group_weighted_statistics`` already require ``notna() & (w > 0)``, so an unusable
+    weight now removes its row from the median and from the reported sample size instead
+    of silently entering it with a fabricated weight of one.
+    """
+    return usable_weight(df)
 
 
 def _hourly_wage(df: pd.DataFrame, wage_col: str, unit_col: str, hour_col: str) -> pd.Series:

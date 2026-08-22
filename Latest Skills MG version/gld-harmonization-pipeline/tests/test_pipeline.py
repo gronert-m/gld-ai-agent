@@ -9,9 +9,13 @@ imply -- that Steps 3 to 6 really run -- is made and checked in test_pipeline_e2
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import subprocess
+import sys
 import tempfile
+import tracemalloc
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -268,6 +272,401 @@ class DependencyGraphTests(unittest.TestCase):
         blocked = summary["stages"]["step6"]["message"]
         self.assertNotIn("did not approve advancement", blocked)
         self.assertIn("not a decision", blocked)
+
+
+class AuthorityManifestTests(unittest.TestCase):
+    """TASKS.md T3. What Step 3 pins as AUTHORITY, and what happens when it is not there.
+
+    The manifest used to name a ``GLD Manual Files`` folder that does not exist in this
+    checkout, ``rglob`` it, and say nothing when it yielded nothing -- so a Step 3 packet
+    shipped with zero reference authorities and no crosswalk table, and the model was left
+    to guess industry and occupation codes for the whole dataset. A uniform confident guess
+    produces a file that looks completely normal, which is why silence was the bug.
+    """
+
+    def setUp(self) -> None:
+        block_network(self)
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.base = Path(self.directory.name)
+
+    def _repo(
+        self, *, index: str | None = '{"crosswalks": []}',
+        tables: dict[str, str] | None = None, seed: str | None = "variable_order: []\n",
+        manual: dict[str, str] | None = None,
+    ) -> Path:
+        """A synthetic repo root, so no test ever mutates the real one."""
+        repo = self.base / f"repo{len(list(self.base.glob('repo*')))}"
+        crosswalks = repo / "gld-harmonization" / "references" / "crosswalks"
+        crosswalks.mkdir(parents=True)
+        (repo / "gld-schema").mkdir(parents=True)
+        if seed is not None:
+            (repo / "gld-schema" / "gld_schema_seed.yaml").write_text(seed, encoding="utf-8")
+        if index is not None:
+            (crosswalks / "index.json").write_text(index, encoding="utf-8")
+        for name, body in ({"isic_rev4.json": '{"rows": []}'} if tables is None else tables).items():
+            (crosswalks / name).write_text(body, encoding="utf-8")
+        for name, body in (manual or {}).items():
+            path = repo / "GLD Manual Files" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+        return repo
+
+    def _fault(self, repo: Path, template: str | None = None) -> PipelineError:
+        with self.assertRaises(PipelineError) as raised:
+            run_pipeline._step3_authority_inputs(repo, template)
+        error = raised.exception
+        self.assertEqual(error.outcome_class, "environment")
+        self.assertEqual(error.reason_code, "authority_input_missing")
+        return error
+
+    # -- the mandatory floor ------------------------------------------------ #
+
+    def test_a_missing_crosswalk_index_is_an_environment_fault(self) -> None:
+        error = self._fault(self._repo(index=None))
+        self.assertIn("crosswalk index", str(error))
+        self.assertIn("missing", str(error))
+
+    def test_an_empty_crosswalk_directory_is_an_environment_fault(self) -> None:
+        self._fault(self._repo(index=None, tables={}))
+
+    def test_an_index_with_no_crosswalk_table_beside_it_is_an_environment_fault(self) -> None:
+        """The folder is installed and the index is there, and there is still nothing to
+        map against. Requiring the directory alone would have called this healthy."""
+        error = self._fault(self._repo(tables={"crosswalk.schema.json": '{"$id": "x"}'}))
+        self.assertIn("no non-empty crosswalk table", str(error))
+
+    def test_a_zero_byte_authority_counts_as_missing(self) -> None:
+        error = self._fault(self._repo(index=""))
+        self.assertIn("empty", str(error))
+        self._fault(self._repo(seed=""))
+        self._fault(self._repo(tables={"isic_rev4.json": ""}))
+
+    def test_a_supplied_template_file_is_mandatory_and_must_carry_bytes(self) -> None:
+        empty = self.base / "empty_template.do"
+        empty.write_text("", encoding="utf-8")
+        self._fault(self._repo(), template=str(empty))
+        self._fault(self._repo(), template=str(self.base / "absent_template.do"))
+
+    def test_the_real_repo_satisfies_its_own_crosswalk_floor(self) -> None:
+        """The floor must be met by the checkout as it stands, or every run false-blocks."""
+        names = [path.name for path in run_pipeline._crosswalk_floor(REPO)]
+        self.assertEqual(names[0], "index.json")
+        self.assertIn("isic_rev4.json", names)
+        self.assertNotIn("crosswalk.schema.json", names)
+        self.assertEqual(names, sorted(names, key=str.casefold))
+
+    # -- the advisory entry: the paired false-block test --------------------- #
+
+    def test_absent_manual_files_are_advisory_and_never_block(self) -> None:
+        """V9's paired test. ``GLD Manual Files`` does not exist in this checkout, so a
+        mandatory entry there would false-block every single run."""
+        repo = self._repo()
+        self.assertFalse((repo / "GLD Manual Files").exists())
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            paths = run_pipeline._step3_authority_inputs(repo, None)
+        self.assertEqual([path.name for path in paths], ["gld_schema_seed.yaml", "index.json", "isic_rev4.json"])
+        self.assertIn("ADVISORY", stderr.getvalue())
+        self.assertIn("does not block the run", stderr.getvalue())
+
+    def test_the_real_repo_has_no_manual_files_and_says_so_out_loud(self) -> None:
+        self.assertFalse((REPO / "GLD Manual Files").exists())
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            self.assertEqual(run_pipeline._manual_file_inputs(REPO), [])
+        self.assertIn("ADVISORY", stderr.getvalue())
+
+    def test_present_manual_files_enter_the_manifest_in_a_stable_order(self) -> None:
+        repo = self._repo(manual={"b.md": "b", "nested/a.md": "a"})
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            paths = run_pipeline._step3_authority_inputs(repo, None)
+        self.assertEqual(
+            [path.name for path in paths],
+            ["gld_schema_seed.yaml", "index.json", "isic_rev4.json", "b.md", "a.md"],
+        )
+        self.assertNotIn("ADVISORY", stderr.getvalue())
+
+
+class AuthorityRoutingTests(unittest.TestCase):
+    """TASKS.md T3, the trap: the manifest is built outside every stage handler.
+
+    A raise there escaped ``run()`` as a bare traceback and an exit code the outcome
+    contract does not define. It must arrive as exit 4, ``environment``, with a stage
+    summary and no stack dump.
+    """
+
+    def setUp(self) -> None:
+        block_network(self)
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.base = Path(self.directory.name)
+        self.root = support.reviewed_survey(self.base)
+        spec = support.run_spec(self.base, require_in_program=support.PROGRAM_EVIDENCE)
+        self.command = support.stata_command(self.base, spec)
+
+    def test_a_missing_crosswalk_floor_stops_the_run_at_exit_4(self) -> None:
+        """The real floor check, at the real call site, against a real floorless folder.
+        Only the repo root it looks under is redirected."""
+        floorless = self.base / "floorless"
+        (floorless / "gld-harmonization" / "references" / "crosswalks").mkdir(parents=True)
+        real_floor = run_pipeline._crosswalk_floor
+        args = arguments(self.root, self.command, self.base)
+        stderr = io.StringIO()
+
+        with patch.object(run_pipeline, "_crosswalk_floor", lambda _repo: real_floor(floorless)), \
+                contextlib.redirect_stderr(stderr):
+            summary, exit_code = run_pipeline.run(args)
+
+        self.assertIsNone(summary, "an environment fault finalizes no packet")
+        self.assertEqual(exit_code, 4)
+        self.assertIn("ENVIRONMENT FAULT", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
+        state = load_json(self.base / support.PREFIX / support.ROOT_NAME / "Work" / "Pipeline" / f"{support.PREFIX}_Pipeline_State.json")
+        self.assertEqual(state["status"], "environment_failed")
+        step3 = state["stages"]["step3"]
+        self.assertEqual(step3["outcome"]["class"], "environment")
+        self.assertEqual(step3["outcome"]["reason_code"], "authority_input_missing")
+        self.assertFalse(step3["execution_failed"], "the machine failed, the data was never judged")
+        self.assertEqual(step3["outcome"]["exit_code"], 4)
+        self.assertFalse(
+            list((self.root / "Work" / "Pipeline" / "Agent Tasks").glob("step3_*.json")),
+            "no task packet may be issued without the authorities it would be judged against",
+        )
+
+    def test_the_cli_exits_4_without_a_traceback(self) -> None:
+        """No patching at all: an empty ``--template-file`` is a real missing authority,
+        so this is the whole taxonomy route through ``main()`` in a real process."""
+        empty = self.base / "empty_template.do"
+        empty.write_text("", encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, str(REPO / "gld-harmonization-pipeline" / "scripts" / "run_pipeline.py"),
+             "--survey-root", str(self.root), "--stata-command-json", str(self.command),
+             "--template-file", str(empty), "--corpus-root", str(self.base / "empty-corpus"),
+             "--archive-root", str(self.base / "unused-archive")],
+            capture_output=True, text=True,
+        )
+
+        self.assertEqual(result.returncode, 4, result.stderr)
+        self.assertIn("authority_input_missing", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_a_healthy_run_is_untouched_by_the_new_floor(self) -> None:
+        """V10's paired test: the manifest now carries the crosswalk floor and the run that
+        was fine before is still fine."""
+        args = arguments(self.root, self.command, self.base)
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            summary, exit_code = run_pipeline.run(args)
+
+        self.assertIsNone(summary)
+        self.assertEqual(exit_code, 3, "the run pauses for the Step 3 response, as always")
+        task = support.pending_task(self.root)
+        pinned = {Path(item["path"]).name for item in task["inputs"]}
+        self.assertIn("index.json", pinned)
+        self.assertIn("isic_rev4.json", pinned)
+        self.assertIn("isco_2008.json", pinned)
+        self.assertIn("gld_schema_seed.yaml", pinned)
+        self.assertIn("ADVISORY", stderr.getvalue())
+
+
+class OutputHashReuseTests(unittest.TestCase):
+    """TASKS.md T5. ``reusable()`` accepted a finished stage on file existence alone.
+
+    Step 3 records the sha256 of its mapping, block payload, production program and
+    harmonized dataset and nothing ever re-read them, so a dataset edited after Step 3
+    finished was reused as if it had been validated and every later verdict described a
+    file no gate had seen.
+    """
+
+    def _stage(self, **extra: object) -> dict[str, object]:
+        stage = {"step": 3, "status": "completed", "execution_failed": False, "outputs": {}, "hashes": {}}
+        stage.update(extra)
+        return stage
+
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.base = Path(self.directory.name)
+        self.data = self.base / "TST_2025_DEMO.dta"
+        self.data.write_bytes(b"harmonized bytes")
+        self.digest = run_pipeline.sha256_file(self.data)
+
+    def test_an_unchanged_output_is_still_reusable(self) -> None:
+        """The false-positive test. Without it every run redoes Step 3 forever."""
+        self.assertTrue(run_pipeline.reusable(self._stage(
+            outputs={"harmonized_data": str(self.data)}, hashes={"harmonized_data": self.digest},
+        )))
+
+    def test_an_edited_output_is_refused_as_output_drift(self) -> None:
+        stage = self._stage(outputs={"harmonized_data": str(self.data)}, hashes={"harmonized_data": self.digest})
+        self.data.write_bytes(b"harmonized byteS")
+
+        with self.assertRaises(PipelineError) as raised:
+            run_pipeline.reusable(stage)
+
+        self.assertEqual(raised.exception.outcome_class, "contract")
+        self.assertEqual(raised.exception.reason_code, "output_drift")
+        self.assertIn(self.digest, str(raised.exception))
+
+    def test_a_truncated_output_is_refused_too(self) -> None:
+        stage = self._stage(outputs={"harmonized_data": str(self.data)}, hashes={"harmonized_data": self.digest})
+        self.data.write_bytes(b"")
+
+        with self.assertRaises(PipelineError) as raised:
+            run_pipeline.reusable(stage)
+
+        self.assertEqual(raised.exception.reason_code, "output_drift")
+
+    def test_a_hash_recording_step_with_no_hashes_refuses_rather_than_claiming_verification(self) -> None:
+        """The legacy summary. The choice made here is REFUSE REUSE: a summary from a step
+        that records hashes and carries none cannot be checked, and reusing it would assert
+        a verification that never happened. The repair costs one re-run of Step 3."""
+        stage = self._stage(outputs={"harmonized_data": str(self.data)})
+        del stage["hashes"]
+
+        with self.assertRaises(PipelineError) as raised:
+            run_pipeline.reusable(stage)
+
+        self.assertEqual(raised.exception.outcome_class, "contract")
+        self.assertEqual(raised.exception.reason_code, "output_hash_unverifiable")
+        self.assertIn("verification that never happened", str(raised.exception))
+
+    def test_a_hash_with_no_matching_output_path_is_unverifiable(self) -> None:
+        stage = self._stage(
+            outputs={"harmonized_data": str(self.data)},
+            hashes={"harmonized_data": self.digest, "production_program": self.digest},
+        )
+
+        with self.assertRaises(PipelineError) as raised:
+            run_pipeline.reusable(stage)
+
+        self.assertEqual(raised.exception.reason_code, "output_hash_unverifiable")
+        self.assertIn("production_program", str(raised.exception))
+
+    def test_a_step_that_never_records_hashes_is_not_false_blocked(self) -> None:
+        """Steps 4, 5 and 6 write no ``hashes`` object at all. Demanding one there would
+        refuse every resumed run for a promise nobody ever made."""
+        for step in (4, 5, 6):
+            stage = self._stage(step=step, outputs={"summary": str(self.data)})
+            del stage["hashes"]
+            self.assertTrue(run_pipeline.reusable(stage), f"step {step} must still reuse")
+        self.assertEqual(run_pipeline.HASH_RECORDING_STEPS, {3})
+
+    def test_an_unfinished_or_missing_stage_never_reaches_the_hash_check(self) -> None:
+        self.assertFalse(run_pipeline.reusable({}))
+        self.assertFalse(run_pipeline.reusable(self._stage(status="failed")))
+        self.assertFalse(run_pipeline.reusable(self._stage(execution_failed=True)))
+        self.assertFalse(
+            run_pipeline.reusable(self._stage(outputs={"harmonized_data": str(self.base / "gone.dta")})),
+            "a deleted output is work to redo, not drift to report",
+        )
+
+    def test_the_recheck_streams_the_file_instead_of_loading_it(self) -> None:
+        big = self.base / "big.dta"
+        with big.open("wb") as handle:
+            for _ in range(128):
+                handle.write(b"\xab" * 65536)          # 8 MiB
+        stage = self._stage(outputs={"harmonized_data": str(big)}, hashes={"harmonized_data": run_pipeline.sha256_file(big)})
+
+        tracemalloc.start()
+        try:
+            self.assertTrue(run_pipeline.reusable(stage))
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+        self.assertLess(peak, big.stat().st_size // 8, "the whole dataset was pulled into RAM to hash it")
+
+
+class RealReuseEndToEndTests(unittest.TestCase):
+    """The reuse path on a real finished pipeline, not a hand-built stage dict."""
+
+    def setUp(self) -> None:
+        block_network(self)
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.base = Path(self.directory.name)
+        self.root = support.reviewed_survey(self.base, questionnaire=True)
+        spec = support.run_spec(self.base, require_in_program=support.PROGRAM_EVIDENCE)
+        self.args = arguments(self.root, support.stata_command(self.base, spec), self.base)
+        self.state_path = self.root / "Work" / "Pipeline" / f"{support.PREFIX}_Pipeline_State.json"
+        with contextlib.redirect_stderr(io.StringIO()):
+            _, first = run_pipeline.run(self.args)
+        self.assertEqual(first, 3)
+        task = support.pending_task(self.root)
+        support.answer(task, support.step3_response(task))
+        with contextlib.redirect_stderr(io.StringIO()):
+            summary, second = run_pipeline.run(self.args)
+        self.assertEqual(second, 0, "the fixture harmonization must complete before reuse is tested")
+        assert summary is not None
+        self.harmonized = Path(summary["stages"]["step3"]["outputs"]["harmonized_data"])
+
+    def _rerun(self) -> tuple[object, int, str]:
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            summary, exit_code = run_pipeline.run(self.args)
+        return summary, exit_code, stderr.getvalue()
+
+    def test_an_untouched_rerun_reuses_step3_without_reissuing_a_task(self) -> None:
+        """V7's paired false-block test. If this breaks, every resumed run redoes Step 3."""
+        with patch.object(run_pipeline, "create_task", side_effect=AssertionError("step3 was re-tasked")), \
+                patch.object(run_pipeline, "write_step3_response", side_effect=AssertionError("step3 was re-run")):
+            summary, exit_code, _ = self._rerun()
+
+        self.assertEqual(exit_code, 0)
+        assert summary is not None
+        self.assertEqual(summary["stages"]["step3"]["status"], "completed")
+
+    def test_editing_one_byte_of_the_harmonized_dataset_refuses_the_reuse(self) -> None:
+        recorded = load_json(self.state_path)["stages"]["step3"]["hashes"]["harmonized_data"]
+        with self.harmonized.open("r+b") as handle:
+            handle.seek(-1, 2)
+            last = handle.read(1)
+            handle.seek(-1, 2)
+            handle.write(bytes([last[0] ^ 0x01]))
+
+        with self.assertRaises(PipelineError) as raised:
+            self._rerun()
+
+        self.assertEqual(raised.exception.outcome_class, "contract")
+        self.assertEqual(raised.exception.reason_code, "output_drift")
+        self.assertIn("harmonized_data", str(raised.exception))
+        self.assertIn(recorded, str(raised.exception))
+
+    def test_the_drifted_rerun_exits_3_through_main_without_a_traceback(self) -> None:
+        with self.harmonized.open("ab") as handle:
+            handle.write(b"\x00")
+        argv = [
+            "run_pipeline.py", "--survey-root", str(self.root),
+            "--stata-command-json", self.args.stata_command_json,
+            "--template-file", self.args.template_file,
+            "--corpus-root", self.args.corpus_root, "--archive-root", self.args.archive_root,
+            "--series-root", self.args.series_root,
+        ]
+        stderr = io.StringIO()
+
+        with patch.object(sys, "argv", argv), contextlib.redirect_stderr(stderr), \
+                self.assertRaises(SystemExit) as raised:
+            run_pipeline.main()
+
+        self.assertEqual(raised.exception.code, 3)
+        self.assertIn("PIPELINE CONTRACT FAILURE [output_drift]", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
+        self.assertEqual(load_json(self.state_path)["status"], "finalized",
+                         "a refused reuse finalizes no new packet and rewrites no verdict")
+
+    def test_a_legacy_summary_with_its_hashes_stripped_refuses_the_reuse(self) -> None:
+        state = load_json(self.state_path)
+        del state["stages"]["step3"]["hashes"]
+        write_json(self.state_path, state)
+
+        with self.assertRaises(PipelineError) as raised:
+            self._rerun()
+
+        self.assertEqual(raised.exception.reason_code, "output_hash_unverifiable")
+        self.assertNotIn("verified", str(raised.exception).casefold())
 
 
 if __name__ == "__main__":

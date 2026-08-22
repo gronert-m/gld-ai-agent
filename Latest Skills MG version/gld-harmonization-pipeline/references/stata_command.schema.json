@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://worldbank.org/gld/stata-command.schema.json",
   "title": "GLD Stata execution command",
+  "description": "How Step 3 invokes the harmonization program. Stata exits 0 even after an internal r() error, so the log is the only reliable completion signal: the runner gates on it unless `engine` explicitly declares a non-Stata executor. An ABSENT `engine` means the gate RUNS -- backward compatibility must not mean silently skipping the only check that can see a failed do-file.",
   "type": "object",
   "additionalProperties": false,
   "required": ["argv"],
@@ -10,6 +11,16 @@
       "type": "array",
       "minItems": 1,
       "items": {"type": "string", "minLength": 1}
+    },
+    "engine": {
+      "type": "string",
+      "enum": ["stata", "other"],
+      "description": "Declares what argv actually launches. Omit it, or say \"stata\", and the execution log is gated. Say \"other\" and the gate is skipped and the skip is reported loudly on stderr, so the bypass is visible in the record. The value set is closed on purpose: a typo must be rejected by this schema (an environment fault) rather than silently read as \"not Stata\" and disable the gate."
+    },
+    "log_path": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Where the executor writes its execution log. Supports the same {program}, {survey_root} and {programs_dir} token expansion as argv; a relative path is resolved against the survey root. Omit it and the runner uses <survey_root>/<program stem>.log. The resolved path is the one the pre-run archival clears AND the one the gate reads, so a stale log from a previous run can never satisfy the gate."
     }
   }
 }

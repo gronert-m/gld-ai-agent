@@ -41,12 +41,14 @@
       "finalizes_packet": false,
       "writes_rejection_file": "required",
       "stage_status": "action_required",
-      "reason_codes": ["schema_violation", "task_id_mismatch", "input_drift", "instruction_drift", "unknown_field"],
-      "notes": "The rejection file is `{task_id}_rejection.json` written next to the task packet, shaped by `$defs/rejection_file`. Input drift stays a rejection, not a silent re-task: the runner MUST NOT rebuild the task packet to make the drift go away, because that is how a changed input becomes an unrecorded input.",
+      "reason_codes": ["schema_violation", "task_id_mismatch", "input_drift", "instruction_drift", "unknown_field", "output_drift", "output_hash_unverifiable"],
+      "notes": "The rejection file is `{task_id}_rejection.json` written next to the task packet, shaped by `$defs/rejection_file`. Input drift stays a rejection, not a silent re-task: the runner MUST NOT rebuild the task packet to make the drift go away, because that is how a changed input becomes an unrecorded input. `output_drift` and `output_hash_unverifiable` are the same principle pointed the other way, at stage REUSE (TASKS.md T5): `reusable()` accepted a stage's recorded outputs on existence alone, so an output edited or truncated after the stage finished was silently reused. `output_drift` means a recorded sha256 no longer matches the file on disk; `output_hash_unverifiable` means the recorded summary carries no hash for an output (a legacy summary), or carries a hash for a key that has no path, so no comparison is possible. Both refuse the reuse rather than claiming a verification that did not happen. Neither is an execution failure and neither blocks downstream: the repair is to re-run the stage.",
       "examples": [
         "jsonschema.ValidationError raised at tasks.py:41 (today this escapes the try block entirely and exits 1 with a raw traceback).",
         "PipelineError 'Agent response task_id does not match the current task.' (tasks.py:43), today exit 2 with no packet.",
-        "PipelineError 'An agent task input or instruction file changed after the task was created.' (tasks.py:47)."
+        "PipelineError 'An agent task input or instruction file changed after the task was created.' (tasks.py:47).",
+        "A completed step3 is re-run after one byte of the harmonized .dta changed: the recorded `hashes.harmonized_data` no longer matches, so reuse is refused as `output_drift`.",
+        "A state file written before hashes were recorded is resumed: nothing can be compared, so reuse is refused as `output_hash_unverifiable`."
       ],
       "never": "Never set execution_failed, and never reuse exit 2. Exit 2 means a finalized packet carrying an execution failure; a contract rejection finalizes nothing."
     },
@@ -105,12 +107,13 @@
       "finalizes_packet": false,
       "writes_rejection_file": "forbidden",
       "stage_status": "environment_failed",
-      "reason_codes": ["path_missing", "path_unreadable", "permission_denied", "disk_full", "dependency_missing", "python_version_unsupported"],
-      "notes": "Exit 4 is new and deliberate: it says 'no verdict was produced'. Where the pipeline contract already declares an input nonblocking - Step 4 country-context fetch, `not_accessible` - the environment fault is instead recorded on the stage as `stage_status: not_accessible` with `advance: true` and does not end the run. That exception is narrow and must be named in the stage, never inferred.",
+      "reason_codes": ["path_missing", "path_unreadable", "permission_denied", "disk_full", "dependency_missing", "python_version_unsupported", "authority_input_missing"],
+      "notes": "`path_missing` and `dependency_missing` already cover the generic cases and MUST be reused for them; do not invent a third synonym. `authority_input_missing` is narrower and means something specific: a file the run treats as AUTHORITY -- the schema seed, the crosswalk floor, a supplied --template-file -- is absent or empty, so the mapping would be judged against an incomplete standard (TASKS.md T3). It is separate from `path_missing` because the operator's repair is different: not 'fix the path you passed' but 'this installation is missing part of the standard it validates against'. An entry declared ADVISORY (today: `GLD Manual Files/**`, which does not exist in this tree) is logged loudly and MUST NOT raise it. Exit 4 is new and deliberate: it says 'no verdict was produced'. Where the pipeline contract already declares an input nonblocking - Step 4 country-context fetch, `not_accessible` - the environment fault is instead recorded on the stage as `stage_status: not_accessible` with `advance: true` and does not end the run. That exception is narrow and must be named in the stage, never inferred.",
       "examples": [
         "--archive-root points at the hardcoded `C:\\Users\\wb529026\\WBG\\GLD - GLD Files` default on a machine that is not that machine (run_pipeline.py:226).",
         "OSError errno 28 while writing the workbook in report.py.",
-        "sys.version_info below the 3.11 minimum (run_pipeline.py:74)."
+        "sys.version_info below the 3.11 minimum (run_pipeline.py:74).",
+        "The Step 3 authority manifest cannot find gld-harmonization/references/crosswalks/index.json, so no ISIC/ISCO crosswalk floor exists to validate against: `authority_input_missing`."
       ],
       "never": "Never let this masquerade as an analytical failure. Today a bad --archive-root becomes failed_stage(4) and blocks Step 6 - the only cross-year level-break detector - as if the data were bad."
     }
@@ -153,10 +156,10 @@
       "type": "string",
       "enum": [
         "response_absent", "response_unparseable",
-        "schema_violation", "task_id_mismatch", "input_drift", "instruction_drift", "unknown_field",
+        "schema_violation", "task_id_mismatch", "input_drift", "instruction_drift", "unknown_field", "output_drift", "output_hash_unverifiable",
         "identity_mismatch", "source_name_collision", "mapping_rejected", "format_review_rejected", "semantic_gate_rejected", "decision_binding_mismatch", "summary_schema_rejected",
         "stata_nonzero_exit", "stata_log_error", "stata_log_incomplete", "stata_log_missing", "dataset_count_mismatch", "subprocess_failed", "unclassified",
-        "path_missing", "path_unreadable", "permission_denied", "disk_full", "dependency_missing", "python_version_unsupported"
+        "path_missing", "path_unreadable", "permission_denied", "disk_full", "dependency_missing", "python_version_unsupported", "authority_input_missing"
       ]
     },
     "stage_status": {

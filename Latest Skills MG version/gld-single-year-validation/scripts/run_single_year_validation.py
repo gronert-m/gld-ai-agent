@@ -15,12 +15,13 @@ from gld_validation.checks_identity import run_identity_checks
 from gld_validation.checks_contract import run_contract_checks
 from gld_validation.checks_logic import run_logic_checks
 from gld_validation.checks_wage import run_wage_checks
+from gld_validation.checks_weight import run_weight_checks
 from gld_validation.external import get_access_events, reset_access_events
 from gld_validation.io import derive_run_metadata, ensure_work_folder, find_harmonized_file, read_harmonized_data, resolve_survey_root, survey_prefix
 from gld_validation.results import CheckRecord, Issue, build_check_ledger, summarize_run
 from gld_validation.schema import load_simple_yaml
 
-CHECK_COLUMNS = ["check_id", "family", "description", "status", "disposition", "variables", "finding_count", "severity", "message", "source", "context_notes"]
+CHECK_COLUMNS = ["check_id", "family", "description", "status", "disposition", "variables", "finding_count", "severity", "message", "source", "context_notes", "content_block"]
 ISSUE_COLUMNS = ["block", "check_id", "variable", "severity", "message", "observed", "expected", "denominator", "source", "context_notes"]
 ACCESS_COLUMNS = ["source", "series", "status", "detail"]
 
@@ -66,6 +67,12 @@ def _report_markdown(summary: dict[str, Any], records: list[CheckRecord], issues
         "",
         f"- Status: `{summary['status']}`",
         f"- Advance to Step 6: `{'yes' if summary['advance_to_step_6'] else 'no'}`",
+        f"- Content block: `{'yes' if summary.get('content_block') else 'no'}`"
+        + (
+            f" ({', '.join(summary.get('content_blocking_checks', []))})"
+            if summary.get("content_block")
+            else ""
+        ),
         f"- Survey: `{metadata.get('countrycode')}_{metadata.get('year')}_{metadata.get('survname') or metadata.get('survey')}`",
         f"- Input: `{metadata.get('data_file', 'unavailable')}`",
         f"- Registered checks: {summary['check_count']}",
@@ -207,7 +214,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         metadata = derive_run_metadata(df, survey_root, data_file)
     except Exception as exc:
         failures["input"] = f"{type(exc).__name__}: {exc}"
-        for family in ["identity", "format", "logic", "contract_logic", "bivariate", "wage", "external"]:
+        for family in ["weight", "identity", "format", "logic", "contract_logic", "bivariate", "wage", "external"]:
             failures[family] = "Not executed because the input contract failed."
 
     prefix = survey_prefix(metadata, survey_root)
@@ -217,6 +224,12 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
 
     if not failures:
         assert data_file is not None
+        # The weight family runs FIRST and depends on nothing but ``df``. It is
+        # deliberately not part of the external family: ``run_external_checks`` returns []
+        # when countrycode or year is missing, before it reaches any of its own data
+        # integrity slots, so a guard placed there is skipped on exactly the malformed
+        # surveys that need it most.
+        _run_family("weight", lambda: run_weight_checks(df), issues, failures)
         _run_family("identity", lambda: run_identity_checks(df, survey_root, data_file), issues, failures)
         _run_family("format", lambda: run_format_checks(df, schema), issues, failures)
         _run_family("logic", lambda: run_logic_checks(df), issues, failures)
@@ -254,7 +267,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     summary = run(build_parser().parse_args())
     print(json.dumps(summary, indent=2))
-    if summary.get("execution_failed"):
+    # Exit 2 covers BOTH an execution failure and a content block. It stays 2 on purpose:
+    # the pipeline runner accepts only {0, 2} from this step, so a new exit code would be
+    # re-labelled as a subprocess failure -- an execution fault -- which is exactly the
+    # mislabel the content-block channel exists to prevent.
+    if summary.get("execution_failed") or summary.get("content_block"):
         raise SystemExit(2)
 
 

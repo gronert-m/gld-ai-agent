@@ -156,15 +156,24 @@ class RealHarmonizationEndToEndTests(unittest.TestCase):
         self.assertIn("mapping is incomplete for agent-owned GLD targets", step3["message"])
         self.assertFalse((root / "Data" / "Harmonized").exists())
 
-    @unittest.expectedFailure
     def test_a_mapping_with_no_sources_and_no_blocks_is_rejected(self) -> None:
-        """KNOWN GAP, TASKS.md T16. This is exactly the payload the replaced e2e asserted
-        exit 0 for: every agent-owned target declared, ``sources: []`` on all of them, and
-        no Stata blocks at all. ``validate_mapping.py`` skips the derivation check when
-        ``sources`` is empty, so nothing rejects it; the Step 2 binding catches it only
-        when a human actually decided something, and here nothing was decided. Expected to
-        fail until T16 deletes the ``.get("sources")`` guards; it will then report an
-        unexpected success and force its own removal.
+        """This is exactly the payload the replaced e2e asserted exit 0 for: every
+        agent-owned target declared, ``sources: []`` on all of them, and no Stata blocks
+        at all.
+
+        It was ``@unittest.expectedFailure`` (TASKS.md T16) and now passes. Read the
+        reason carefully, because T16 IS STILL OPEN: ``validate_mapping.py`` still skips
+        the derivation check when ``sources`` is empty, so Step 3 still ACCEPTS this
+        mapping and still reports ``completed``. What stops the run is downstream --
+        Wave 1's Step 5 survey-weight guard. A mapping that builds nothing from nothing
+        produces a dataset with no ``weight`` column, ``survey_weight_usable`` opts in to
+        the content-block channel, ``advance_to_step_6`` is cleared with
+        ``execution_failed`` false, and Step 6 is blocked. Exit 2.
+
+        So the assertion below is now true, and it is true for a legitimate reason: an
+        empty harmonization no longer passes all six steps. Do not read this as T16 being
+        closed. When T16 lands, the stop should move earlier -- to Step 3, with
+        ``mapping_rejected`` -- and this test should keep passing for the better reason.
         """
         decisions = support.approved_decisions(
             icls=None, isic=None, isco=None, education="none", weight_variable=None,
@@ -178,9 +187,16 @@ class RealHarmonizationEndToEndTests(unittest.TestCase):
             task, variables=support.empty_mapping_variables(), blocks=[],
         ))
 
-        _, exit_code = run_pipeline.run(args)
+        summary, exit_code = run_pipeline.run(args)
 
         self.assertNotEqual(exit_code, 0, "an empty harmonization must not pass all six steps")
+        # Pin WHERE it stops, so a future change that moves the stop is visible rather
+        # than silently absorbed by a bare "not zero".
+        assert summary is not None
+        step5 = summary["stages"]["step5"]
+        self.assertEqual(step5["status"], "completed_with_findings")
+        self.assertFalse(step5["execution_failed"], "a content block is not an execution fault")
+        self.assertEqual(summary["stages"]["step6"]["status"], "blocked_by_prior_failure")
 
 
 if __name__ == "__main__":

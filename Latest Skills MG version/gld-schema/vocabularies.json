@@ -1,0 +1,52 @@
+{
+  "$id": "gld-vocabularies-1.0",
+  "schema_version": "gld-vocabularies-1.0",
+  "title": "GLD Controlled Vocabularies",
+
+  "description": "The single source of truth for the closed value sets of the GLD standard/classification columns. It exists because the same vocabulary was written down in four places that could drift apart: gld_schema_seed.yaml `variables[].allowed_values`, gld-harmonization-pipeline stages.py `BINDING_VOCABULARY`, gld-identification lstatus_decision_check.py `VALID_ICLS`, and identification_decisions.schema.json's `icls_decision.version` enum. Every consumer reads this file; nothing copies a list out of it.",
+
+  "layers": {
+    "description": "Every vocabulary has TWO layers, and the distinction is the whole point of the file. Reading the union of them is a bug, not a convenience.",
+    "shippable": "Values that may appear in a HARMONIZED DATASET. This is what a dataset validator, a Step 3 semantic gate, or anything asserting 'this column is valid' must read. A value outside `shippable` in a shipped column is a semantic failure.",
+    "decision_only": "Values that are legal in a STEP 2 IDENTIFICATION DECISION and ILLEGAL in a harmonized dataset. They mean the human did not resolve the question ('mixed', 'unclear'), which is an honest thing for a decision sidecar to say and a silent falsehood for a dataset column to carry. A decision-only value reaching a dataset means an unresolved question was shipped as if it were an answer.",
+    "never": "Never validate a dataset against `shippable + decision_only`. Never validate a Step 2 sidecar against `shippable` alone. The two boundaries are different and the file is layered so a consumer must choose one on purpose."
+  },
+
+  "consumption": {
+    "overlay_not_seed": "For `icls_v` this registry is an OVERLAY, not a restatement. gld_schema_seed.yaml declares `icls_v` as {type: string, invariant: true} with NO `allowed_values` at all, so a validator that only reads the seed enforces nothing for it. The registry supplies the allowed set the seed lacks. Do NOT fix this by copying the list into the seed; the seed is not edited, and the registry stays the one place the set is written.",
+    "precedence": "Registry beats seed. When a variable appears here AND carries `allowed_values` in gld_schema_seed.yaml (isic_version, isco_version, isced_version), the registry's `shippable` list wins. That keeps the registry genuinely authoritative instead of merely agreeing with the seed by luck.",
+    "ordering": "The lists are stored as plain sets in the order a human would read them. Any consumer that does TOKEN MATCHING inside free text must sort longest-token-first on read, or `isic_3.1` is matched as `isic_3` and the trailing `.1` is silently dropped. Ordering is a consumer concern; the registry does not encode it.",
+    "matching": "Values are compared as exact strings after stripping surrounding whitespace. An empty string and a missing value are neither shippable nor decision-only: they are absence, and a membership check must not report them as violations.",
+    "resolution": "gld-harmonization/scripts/*.py reach this file as Path(__file__).resolve().parents[2] / 'gld-schema' / 'vocabularies.json' -- the same pattern already used for gld_schema_seed.yaml at validate_mapping.py:130. gld-harmonization-pipeline reaches it as repo / 'gld-schema' / 'vocabularies.json', matching run_pipeline.py:233."
+  },
+
+  "vocabularies": {
+    "icls_v": {
+      "title": "ICLS labour-status standard",
+      "shippable": ["ICLS-13", "ICLS-19"],
+      "decision_only": ["mixed", "unclear"],
+      "note": "The four-value set in gld-identification (lstatus_decision_check.py:11 VALID_ICLS, identification_decisions.schema.json icls_decision.version) is CORRECT for a Step 2 sidecar and WRONG for a dataset. A consumer that imports that set wholesale lets `mixed` ship. `icls_v` has no `allowed_values` in the seed, so this entry is the only thing that constrains the shipped column.",
+      "seed_declares_allowed_values": false
+    },
+    "isic_version": {
+      "title": "ISIC industry classification revision",
+      "shippable": ["isic_2", "isic_3", "isic_3.1", "isic_4"],
+      "decision_only": [],
+      "note": "Token-matching consumers MUST sort longest-first: `isic_3.1` before `isic_3`.",
+      "seed_declares_allowed_values": true
+    },
+    "isco_version": {
+      "title": "ISCO occupation classification revision",
+      "shippable": ["isco_1968", "isco_1988", "isco_2008"],
+      "decision_only": [],
+      "seed_declares_allowed_values": true
+    },
+    "isced_version": {
+      "title": "ISCED education classification revision",
+      "shippable": ["isced_1976", "isced_1997", "isced_2011"],
+      "decision_only": [],
+      "note": "Enforced for the first time in Wave 1 as a consequence of string `allowed_values` becoming enforceable. Announced as contract change CC4: a dataset carrying an off-list isced_version that shipped before will now be rejected.",
+      "seed_declares_allowed_values": true
+    }
+  }
+}

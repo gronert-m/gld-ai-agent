@@ -19,6 +19,16 @@ with no crosswalk file is a hard error. A version whose crosswalk declares no
 rule (``isic_2``, ``isco_1968``) produces an explicit ``not_applicable`` record,
 never a silent skip. A version that stays undetermined while the check's inputs
 are present is a violation, so the gate cannot pass without one.
+
+Controlled vocabularies (``icls_v``, ``isic_version``, ``isco_version``,
+``isced_version``) are enforced against ``gld-schema/vocabularies.json``, the one
+registry that owns those value sets. The registry is an OVERLAY, not a
+restatement: ``icls_v`` carries no ``allowed_values`` in the seed at all, so
+without it the gate constrains nothing for the column that decides which labour
+standard the dataset claims to follow. Only the registry's ``shippable`` layer is
+read. Its ``decision_only`` layer (``mixed``, ``unclear``) records that a human
+did not resolve a Step 2 question; that is honest in an identification sidecar
+and a silent falsehood in a shipped dataset, so those values are REJECTED here.
 """
 
 from __future__ import annotations
@@ -26,6 +36,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -33,10 +44,16 @@ import pandas as pd
 
 SCHEMA_VERSION = "gld-step3-semantic-gate-1.1"
 CROSSWALK_DIR = Path(__file__).resolve().parents[1] / "references" / "crosswalks"
+VOCABULARY_FILE = Path(__file__).resolve().parents[2] / "gld-schema" / "vocabularies.json"
+MAX_REPORTED_OFFENDERS = 5
 
 
 class CrosswalkError(ValueError):
     """A classification version cannot be resolved to a crosswalk."""
+
+
+class VocabularyError(ValueError):
+    """The controlled-vocabulary registry is absent, malformed, or contradicts the seed."""
 
 
 def load_json(path: Path) -> dict[str, Any]:
@@ -57,6 +74,125 @@ def read_data(path: Path) -> pd.DataFrame:
 
 def numeric(series: pd.Series) -> pd.Series:
     return pd.to_numeric(series, errors="coerce").dropna()
+
+
+# --------------------------------------------------------------------------- #
+# Controlled-vocabulary registry                                              #
+# --------------------------------------------------------------------------- #
+
+@lru_cache(maxsize=None)
+def _read_vocabularies(path_str: str, _mtime_ns: int, _size: int) -> dict[str, dict[str, tuple[str, ...]]]:
+    """Parse the registry into {name: {"shippable": (...), "decision_only": (...)}}.
+
+    Keyed on (path, mtime, size) so an edited registry is re-read rather than
+    served stale from the cache.
+    """
+    path = Path(path_str)
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        raise VocabularyError(f"The controlled-vocabulary registry could not be parsed: {path} ({exc})") from exc
+    if not isinstance(payload, dict):
+        raise VocabularyError(f"The controlled-vocabulary registry is not a JSON object: {path}")
+    vocabularies = payload.get("vocabularies")
+    if not isinstance(vocabularies, dict) or not vocabularies:
+        raise VocabularyError(
+            f"The controlled-vocabulary registry declares no vocabularies: {path}. The gate will not "
+            f"fall back to 'no constraint'; an empty registry silently unenforces every value set."
+        )
+    resolved: dict[str, dict[str, tuple[str, ...]]] = {}
+    for name, entry in vocabularies.items():
+        if not isinstance(entry, dict):
+            raise VocabularyError(f"Vocabulary '{name}' is not a JSON object in {path}")
+        shippable = entry.get("shippable")
+        decision_only = entry.get("decision_only") or []
+        for label, values in (("shippable", shippable), ("decision_only", decision_only)):
+            if not isinstance(values, list) or not all(isinstance(item, str) for item in values):
+                raise VocabularyError(f"Vocabulary '{name}' has a malformed '{label}' list in {path}")
+        if not shippable:
+            raise VocabularyError(
+                f"Vocabulary '{name}' declares an empty 'shippable' layer in {path}. A vocabulary that "
+                f"permits nothing cannot be distinguished from one that permits everything; fix the registry."
+            )
+        both = sorted(set(shippable) & set(decision_only))
+        if both:
+            raise VocabularyError(
+                f"Vocabulary '{name}' lists {', '.join(repr(v) for v in both)} in BOTH 'shippable' and "
+                f"'decision_only' in {path}. A value cannot be simultaneously legal and illegal in a dataset."
+            )
+        resolved[name] = {"shippable": tuple(shippable), "decision_only": tuple(decision_only)}
+    return resolved
+
+
+def load_vocabularies(path: Path | None = None) -> dict[str, dict[str, tuple[str, ...]]]:
+    """Load the shippable/decision-only layers, or raise loudly.
+
+    Fail-closed: a missing registry stops the gate. Treating it as "no constraint"
+    would turn the loss of one file into a silent unenforcement of every value set.
+    """
+    path = Path(path) if path is not None else VOCABULARY_FILE
+    try:
+        stamp = path.stat()
+    except OSError as exc:
+        raise VocabularyError(
+            f"The controlled-vocabulary registry is absent or unreadable: {path} ({exc}). The Step 3 gate "
+            f"will not validate a dataset without it, because doing so would silently stop enforcing "
+            f"icls_v, isic_version, isco_version and isced_version."
+        ) from exc
+    return _read_vocabularies(str(path), stamp.st_mtime_ns, stamp.st_size)
+
+
+def resolve_allowed_values(name: str, rule: dict[str, Any],
+                           vocabularies: dict[str, dict[str, tuple[str, ...]]]
+                           ) -> tuple[tuple[str, ...], tuple[str, ...], str]:
+    """Return (allowed, decision_only, origin) for one variable's string membership rule.
+
+    Precedence, per gld-schema/vocabularies.json `consumption.precedence`:
+      1. the registry's `shippable` layer  -- this is what gives icls_v an allowed
+         set at all, since the seed declares none for it;
+      2. else the seed rule's own `allowed_values`;
+      3. else no membership constraint.
+    """
+    entry = vocabularies.get(name)
+    if entry is not None:
+        if rule.get("type") == "numeric":
+            raise VocabularyError(
+                f"The controlled-vocabulary registry declares string values for '{name}', but the schema "
+                f"declares it numeric. The registry and the seed disagree about the storage of a "
+                f"vocabulary-bearing column; a human must reconcile them before the gate can enforce it."
+            )
+        return entry["shippable"], entry["decision_only"], "registry"
+    if rule.get("type") == "string" and rule.get("allowed_values"):
+        return tuple(str(item) for item in rule["allowed_values"]), (), "seed"
+    return (), (), "none"
+
+
+def membership_violation(name: str, series: pd.Series, allowed: tuple[str, ...],
+                         decision_only: tuple[str, ...]) -> str | None:
+    """Return a violation message for off-list nonmissing values, or None.
+
+    Missing values and blank strings are absence, not violations (registry rule
+    `consumption.matching`), and comparison is exact after stripping.
+    """
+    present = series.astype("string").dropna()
+    present = present[present.str.strip() != ""].str.strip()
+    if present.empty:
+        return None
+    bad = ~present.isin(allowed)
+    if not bad.any():
+        return None
+    offenders = sorted({str(value) for value in present[bad]})
+    shown = ", ".join(repr(value) for value in offenders[:MAX_REPORTED_OFFENDERS])
+    if len(offenders) > MAX_REPORTED_OFFENDERS:
+        shown += f", ... ({len(offenders)} distinct values)"
+    message = f"{name}: values outside allowed set: {shown} (allowed: {', '.join(allowed)})"
+    unresolved = [value for value in offenders if value in decision_only]
+    if unresolved:
+        message += (
+            f"; {', '.join(repr(value) for value in unresolved)} is a decision-only value that records an "
+            f"UNRESOLVED Step 2 question and must never ship in a harmonized dataset"
+        )
+    return message
 
 
 # --------------------------------------------------------------------------- #
@@ -377,13 +513,24 @@ def check_occupation(frame: pd.DataFrame, version: str | None, source: str,
 def validate(frame: pd.DataFrame, schema: dict[str, Any], isic_version: str | None = None,
              isco_version: str | None = None, crosswalk_dir: Path | None = None,
              checks: list[dict[str, Any]] | None = None,
-             classifications: dict[str, Any] | None = None) -> list[str]:
+             classifications: dict[str, Any] | None = None,
+             vocabulary_file: Path | None = None) -> list[str]:
     """Return the violation messages. ``checks`` and ``classifications``, if given,
     are filled with the structured records for the JSON sidecar."""
     violations: list[str] = []
-    for name, rule in schema.get("variables", {}).items():
+    vocabularies = load_vocabularies(vocabulary_file)
+    rules = schema.get("variables", {})
+    # Registry-declared variables are walked even when the seed forgets them, so a
+    # dropped seed entry cannot quietly unenforce a controlled vocabulary.
+    names = list(rules) + [name for name in vocabularies if name not in rules]
+    for name in names:
         if name not in frame: continue
+        rule = rules.get(name, {"type": "string"})
         series = frame[name]
+        allowed, decision_only, _origin = resolve_allowed_values(name, rule, vocabularies)
+        if allowed:
+            message = membership_violation(name, series, allowed, decision_only)
+            if message: violations.append(message)
         if rule.get("type") == "string" and rule.get("allowed_string_lengths"):
             present = series.astype("string").dropna()
             present = present[present.str.strip() != ""]
@@ -474,9 +621,10 @@ def main() -> int:
         if violations: raise ValueError("; ".join(violations))
         for note in unverified:
             print(f"STEP 3 SEMANTIC GATE UNVERIFIED: {note}; a human must check it", file=sys.stderr)
-    except CrosswalkError as exc:
+    except (CrosswalkError, VocabularyError) as exc:
         result["status"] = "failed"
-        result["violations"] = [f"crosswalk selection failed: {exc}"]
+        label = "crosswalk selection" if isinstance(exc, CrosswalkError) else "controlled vocabulary"
+        result["violations"] = [f"{label} failed: {exc}"]
         try: write_result(args.out, result)
         except OSError: pass
         print(f"STEP 3 SEMANTIC GATE FAILED: {exc}", file=sys.stderr); return 2

@@ -164,11 +164,70 @@ def _archive_existing(paths: list[Path], backup_dir: Path, label: str) -> None:
         path.replace(destination)
 
 
-def _validate_stata_log(command: list[str], survey_root: Path, production: Path) -> None:
-    executable = Path(command[0]).name.casefold()
-    if "stata" not in executable:
+#: The one declared engine whose log the gate reads. Anything else must say so.
+STATA_ENGINE = "stata"
+
+
+def _expand_command_tokens(value: str, replacements: dict[str, str]) -> str:
+    for token, replacement in replacements.items():
+        value = value.replace(token, replacement)
+    return value
+
+
+def _resolve_stata_log_path(
+    command_spec: dict[str, Any], survey_root: Path, production: Path,
+    replacements: dict[str, str] | None = None,
+) -> Path:
+    """The single answer to "where is this run's log?".
+
+    Called once by ``run_step3`` and its result handed to *both* the pre-run archival and
+    the gate. Two independent resolutions is exactly how a stale log survives: the
+    archival clears ``<survey_root>/<program>.log`` while a wrapper writes somewhere else,
+    and the gate then reads a previous run's clean log and passes a run that failed.
+    """
+    declared = command_spec.get("log_path")
+    if isinstance(declared, str) and declared.strip():
+        expanded = _expand_command_tokens(declared.strip(), replacements or {})
+        path = Path(expanded)
+        return path if path.is_absolute() else survey_root / path
+    return survey_root / f"{production.stem}.log"
+
+
+def _validate_stata_log(
+    command: list[str], survey_root: Path, production: Path,
+    *, engine: str | None = None, log_path: Path | None = None,
+) -> None:
+    """Assert the do-file actually completed, whatever the executor is called.
+
+    Stata exits 0 even after a terminal ``r(nnn)`` error, so the log is the only reliable
+    signal that the program ran to the end. This used to be gated on ``"stata" in
+    Path(argv[0]).name`` -- an inference from a filename -- so a wrapper called anything
+    else (``runner``, ``batch.sh``, ``sbatch``) silently disabled every log check and a
+    failed harmonization advanced looking exactly like a successful one.
+
+    The gate now reads a *declaration*, fail-closed-optional:
+
+    * ``engine == "stata"``  -> gate runs;
+    * ``engine`` present and not ``"stata"`` -> gate skipped, and the skip is reported
+      loudly on stderr so the bypass is in the record rather than inferred from a filename;
+    * ``engine`` absent -> gate **runs**. Backward compatibility must not mean silently
+      skipping; an undeclared executor is treated as Stata.
+
+    ``log_path`` is the resolved path from ``_resolve_stata_log_path``; absent, the default
+    ``<survey_root>/<program stem>.log`` is used so a direct caller need not resolve it.
+    """
+    declared_engine = engine.strip().casefold() if isinstance(engine, str) else ""
+    if declared_engine and declared_engine != STATA_ENGINE:
+        print(
+            f"STATA LOG GATE SKIPPED: the executor spec declares engine "
+            f"'{declared_engine}', so no execution log was checked for "
+            f"{Path(command[0]).name if command else '(no argv)'}. Nothing verified that "
+            f"{production.name} ran to completion.",
+            file=sys.stderr,
+        )
         return
-    log_path = survey_root / f"{production.stem}.log"
+    if log_path is None:
+        log_path = survey_root / f"{production.stem}.log"
     if not log_path.is_file():
         raise outcomes.pipeline_error(
             f"Stata execution log was not created: {log_path}",
@@ -187,14 +246,44 @@ def _validate_stata_log(command: list[str], survey_root: Path, production: Path)
             "execution", "stata_log_incomplete", log_path=str(log_path),
         )
 
-#: GLD target -> the vocabulary a human can approve for it, longest token first so
-#: `isic_3.1` is never read as `isic_3`. Sourced from gld_schema_seed.yaml allowed_values
-#: (isic_version, isco_version) and the lstatus subskill checker (icls_v).
-BINDING_VOCABULARY: dict[str, tuple[str, ...]] = {
-    "isic_version": ("isic_3.1", "isic_4", "isic_3", "isic_2"),
-    "isco_version": ("isco_1968", "isco_1988", "isco_2008"),
-    "icls_v": ("ICLS-13", "ICLS-19"),
-}
+#: The single registry of shippable vocabularies, shared with the Step 3 dataset gate in
+#: gld-harmonization. stages.py is four levels down from the repo root:
+#: <repo>/gld-harmonization-pipeline/scripts/gld_pipeline/stages.py
+VOCABULARIES_PATH = Path(__file__).resolve().parents[3] / "gld-schema" / "vocabularies.json"
+
+#: The GLD targets whose approved Step 2 decision this module binds Step 3 against.
+BOUND_VOCABULARY_TARGETS = ("isic_version", "isco_version", "icls_v")
+
+
+def _load_binding_vocabulary(path: Path = VOCABULARIES_PATH) -> dict[str, tuple[str, ...]]:
+    """GLD target -> the vocabulary a human can approve for it, longest token first.
+
+    Longest-first is load-bearing: the alternation in ``_tokens_in`` is first-match-wins,
+    and ``isic_3`` would otherwise swallow ``isic_3.1`` (``.`` satisfies the trailing
+    ``(?![0-9A-Za-z_])`` lookahead).
+
+    Read from ``gld-schema/vocabularies.json`` rather than kept as a literal here. A copy
+    is a copy: the previous literal was sourced partly from the seed and partly from the
+    lstatus subskill checker, and the subskill's set legitimately contains ``mixed`` and
+    ``unclear`` -- decision-only values that must never reach a dataset. Only the
+    ``shippable`` layer is read; the union is a bug. A missing or malformed registry is a
+    loud failure, never a fallback to a literal, because a fallback is the drift.
+    """
+    try:
+        registry = load_json(path)["vocabularies"]
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise RuntimeError(
+            f"The shared vocabulary registry is unreadable at {path}: {exc}. Step 3 cannot "
+            "bind classification versions without it, and this module will not fall back "
+            "to a private copy.",
+        ) from exc
+    return {
+        target: tuple(sorted(registry[target]["shippable"], key=len, reverse=True))
+        for target in BOUND_VOCABULARY_TARGETS
+    }
+
+
+BINDING_VOCABULARY: dict[str, tuple[str, ...]] = _load_binding_vocabulary()
 #: Values that mean "the human did not resolve this", not "the human chose this".
 UNRESOLVED_DECISIONS = {None, "", "none", "mixed", "unclear"}
 WEIGHT_TARGETS = ("weight", "weight_q", "weight_m")
@@ -465,22 +554,24 @@ def write_step3_response(
         "{survey_root}": str(survey_root.resolve()),
         "{programs_dir}": str((survey_root / "Programs").resolve()),
     }
-    expanded = []
-    for value in argv:
-        for token, replacement in replacements.items():
-            value = value.replace(token, replacement)
-        expanded.append(value)
+    expanded = [_expand_command_tokens(value, replacements) for value in argv]
     harmonized = survey_root / "Data" / "Harmonized"
     harmonized.mkdir(parents=True, exist_ok=True)
     old_data = sorted(path for path in harmonized.iterdir() if path.is_file() and path.suffix.lower() in SUPPORTED_DATA)
     backup_dir = work / "Execution Backups"
     _archive_existing(old_data, backup_dir, "pre_step3")
-    old_log = survey_root / f"{production.stem}.log"
-    if old_log.is_file():
-        _archive_existing([old_log], backup_dir, "pre_step3")
+    # Resolved once and used for BOTH the archival and the gate. If the archival cleared a
+    # different path from the one the gate reads, a previous run's clean log would still be
+    # sitting there and would pass a run that produced no log at all.
+    log_path = _resolve_stata_log_path(command_spec, survey_root, production, replacements)
+    if log_path.is_file():
+        _archive_existing([log_path], backup_dir, "pre_step3")
 
     _stage_command(expanded, survey_root, "execution", "stata_nonzero_exit")
-    _validate_stata_log(expanded, survey_root, production)
+    _validate_stata_log(
+        expanded, survey_root, production,
+        engine=command_spec.get("engine"), log_path=log_path,
+    )
 
     data_files = sorted(path for path in harmonized.iterdir() if path.is_file() and path.suffix.lower() in SUPPORTED_DATA)
     if len(data_files) != 1:

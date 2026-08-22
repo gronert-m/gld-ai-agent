@@ -34,6 +34,7 @@ class CheckRecord:
     message: str = ""
     source: str = "python"
     context_notes: str = ""
+    content_block: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -147,6 +148,7 @@ def build_check_ledger(
             message=message,
             source=str(rule.get("source", "python")),
             context_notes=str(rule.get("notes", "")),
+            content_block=bool(rule.get("content_block", False)),
         ))
 
     for check_id in sorted(set(findings) - registered):
@@ -166,7 +168,45 @@ def build_check_ledger(
     return records
 
 
-def summarize_run(records: list[CheckRecord], issues: list[Issue]) -> dict[str, Any]:
+#: A registered check only blocks Step 6 when its rule opts in AND it landed in one of
+#: these ledger statuses. ``not_applicable`` / ``not_accessible`` / ``passed`` never block.
+CONTENT_BLOCKING_STATUSES = frozenset({"flagged", "failed"})
+
+
+def content_blocking_checks(
+    records: list[CheckRecord],
+    opted_in: set[str] | None = None,
+) -> list[str]:
+    """Return the sorted check_ids whose finding must stop the run.
+
+    Membership is an EXPLICIT OPT-IN, carried by ``"content_block": true`` on the rule in
+    ``validation_rules.json`` (or, for a synthetic ledger, by ``opted_in``). It is never
+    "any severity=error": every existing error-severity finding in this skill is advisory
+    and blanket-blocking them would false-fail runs that are correct today.
+    """
+    blocking: set[str] = set()
+    for record in records:
+        if record.status not in CONTENT_BLOCKING_STATUSES:
+            continue
+        if record.content_block or (opted_in is not None and record.check_id in opted_in):
+            blocking.add(record.check_id)
+    return sorted(blocking)
+
+
+def summarize_run(
+    records: list[CheckRecord],
+    issues: list[Issue],
+    opted_in: set[str] | None = None,
+) -> dict[str, Any]:
+    """Summarize the ledger, separating a CONTENT block from an EXECUTION failure.
+
+    ``execution_failed`` keeps its original meaning exactly: a check, the input contract,
+    or an output write crashed. ``content_block`` is a distinct channel for "the data is
+    wrong", and it clears ``advance_to_step_6`` WITHOUT claiming an execution fault --
+    mislabelling a semantic fault as an execution fault is the failure this channel
+    exists to prevent. Neither the run ``status`` enum nor the process exit code gains a
+    new value, because the pipeline runner accepts only the existing ones.
+    """
     status_counts: dict[str, int] = {}
     for record in records:
         status_counts[record.status] = status_counts.get(record.status, 0) + 1
@@ -174,7 +214,10 @@ def summarize_run(records: list[CheckRecord], issues: list[Issue]) -> dict[str, 
     base["check_count"] = len(records)
     base["status_counts"] = status_counts
     base["execution_failed"] = status_counts.get("failed", 0) > 0
-    base["advance_to_step_6"] = not base["execution_failed"]
+    blocking = content_blocking_checks(records, opted_in)
+    base["content_block"] = bool(blocking)
+    base["content_blocking_checks"] = blocking
+    base["advance_to_step_6"] = not base["execution_failed"] and not base["content_block"]
     base["status"] = (
         "completed_with_execution_failure"
         if base["execution_failed"]

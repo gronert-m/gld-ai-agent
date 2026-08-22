@@ -10,6 +10,8 @@ contract promises and that nothing was checking.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import shutil
 import sys
@@ -265,7 +267,10 @@ class MainExitCodeTests(unittest.TestCase):
 
 class StataLogGateTests(unittest.TestCase):
     """``_validate_stata_log`` had zero coverage: both suites passed ``sys.executable`` as
-    argv[0], and the gate returns early unless argv[0] is named for Stata."""
+    argv[0], and the gate used to return early unless argv[0] was named for Stata. Stata
+    exits 0 after an internal ``r()`` error, so the log is the only thing that can tell a
+    completed do-file from a failed one, and the gate now runs on a declared engine rather
+    than on what somebody called the wrapper."""
 
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
@@ -319,19 +324,107 @@ class StataLogGateTests(unittest.TestCase):
             pipeline_stages._validate_stata_log(self.command, self.root, self.production)
         self.assertEqual(raised.exception.reason_code, "stata_log_missing")
 
-    @unittest.expectedFailure
     def test_the_gate_must_not_depend_on_what_argv0_is_called(self) -> None:
-        """KNOWN GAP, TASKS.md T12. ``stages.py:169`` returns early unless ``"stata"``
-        appears in ``Path(argv[0]).name``, so a wrapper named anything else disables all
-        log checking silently. This test asserts the behaviour the contract wants; it is
-        expected to fail until T12 lands, and will report an unexpected success -- and so
-        force its own removal -- the moment it does.
+        """TASKS.md T12, closed. The gate used to return early unless ``"stata"`` appeared
+        in ``Path(argv[0]).name``, so a wrapper named anything else disabled all log
+        checking silently. The gate now reads a declared ``engine``, not a filename, and an
+        absent declaration means it runs.
         """
         self._write_log(". do program\nr(111);\n\nend of do-file\n")
         with self.assertRaises(PipelineError):
             pipeline_stages._validate_stata_log(
                 [sys.executable, "-c", "pass"], self.root, self.production,
             )
+
+    def test_an_undeclared_wrapper_is_still_log_checked(self) -> None:
+        """V1. ``/usr/bin/myrunner`` names nothing; the log still decides the stage."""
+        self._write_log(
+            ". do program\n. replace industrycat10 = 3 if isic\n"
+            "variable isic not found\nr(111);\n\nend of do-file\n"
+        )
+        with self.assertRaises(PipelineError) as raised:
+            pipeline_stages._validate_stata_log(
+                ["/usr/bin/myrunner", "-b", "do", str(self.production)], self.root, self.production,
+            )
+        self.assertEqual(raised.exception.outcome_class, "execution")
+        self.assertEqual(raised.exception.reason_code, "stata_log_error")
+        self.assertIn("111", str(raised.exception))
+
+    def test_an_undeclared_wrapper_with_no_log_at_all_does_not_pass(self) -> None:
+        """V2. Absent engine means Stata. No log is a hard fail, not a free pass."""
+        with self.assertRaises(PipelineError) as raised:
+            pipeline_stages._validate_stata_log(
+                ["/opt/hpc/sbatch", str(self.production)], self.root, self.production,
+            )
+        self.assertEqual(raised.exception.outcome_class, "execution")
+        self.assertEqual(raised.exception.reason_code, "stata_log_missing")
+
+    def test_a_declared_stata_engine_runs_the_gate(self) -> None:
+        self._write_log(". do program\nr(198);\n\nend of do-file\n")
+        with self.assertRaises(PipelineError) as raised:
+            pipeline_stages._validate_stata_log(
+                ["/usr/bin/wrapper"], self.root, self.production, engine="stata",
+            )
+        self.assertEqual(raised.exception.reason_code, "stata_log_error")
+
+    def test_a_declared_other_engine_skips_the_gate_and_says_so_loudly(self) -> None:
+        """V1's paired false-block test. The escape hatch exists, and it is never silent:
+        a bypass nobody hears about is the failure this gate exists to prevent."""
+        self._write_log(". do program\nr(111);\n\nend of do-file\n")
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            pipeline_stages._validate_stata_log(
+                ["/usr/local/bin/r-batch"], self.root, self.production, engine="other",
+            )
+        reported = stderr.getvalue()
+        self.assertIn("STATA LOG GATE SKIPPED", reported)
+        self.assertIn("other", reported)
+        self.assertIn(self.production.name, reported)
+
+    def test_a_declared_log_path_is_the_one_the_gate_reads(self) -> None:
+        """V3/DoD 4. The default location is clean; the declared one is where the run
+        really wrote, and it is the declared one that decides."""
+        self._write_log(". do program\n\nend of do-file\n")
+        declared = self.root / "Logs" / "run.log"
+        declared.parent.mkdir(parents=True)
+        declared.write_text(". do program\nr(601);\n\nend of do-file\n", encoding="utf-8")
+
+        pipeline_stages._validate_stata_log(self.command, self.root, self.production)
+
+        with self.assertRaises(PipelineError) as raised:
+            pipeline_stages._validate_stata_log(
+                self.command, self.root, self.production, log_path=declared,
+            )
+        self.assertEqual(raised.exception.reason_code, "stata_log_error")
+        self.assertIn("601", str(raised.exception))
+
+    def test_the_log_path_resolver_is_one_function_with_token_expansion(self) -> None:
+        """The archival and the gate must not resolve the log independently -- that is how
+        a stale log survives. One helper, exercised here on every shape it accepts."""
+        replacements = {
+            "{program}": str(self.production.resolve()),
+            "{survey_root}": str(self.root.resolve()),
+            "{programs_dir}": str((self.root / "Programs").resolve()),
+        }
+        resolve = pipeline_stages._resolve_stata_log_path
+
+        self.assertEqual(resolve({"argv": ["x"]}, self.root, self.production), self.log)
+        self.assertEqual(
+            resolve({"log_path": "Logs/run.log"}, self.root, self.production, replacements),
+            self.root / "Logs" / "run.log",
+        )
+        self.assertEqual(
+            resolve({"log_path": "{survey_root}/Logs/run.log"}, self.root, self.production, replacements),
+            self.root.resolve() / "Logs" / "run.log",
+        )
+        self.assertEqual(
+            resolve({"log_path": "{programs_dir}/batch.log"}, self.root, self.production, replacements),
+            self.root.resolve() / "Programs" / "batch.log",
+        )
+        self.assertEqual(
+            resolve({"log_path": "   "}, self.root, self.production, replacements), self.log,
+            "an empty declaration is an absent declaration, not an empty path",
+        )
 
 
 class Step5SummaryTests(unittest.TestCase):
@@ -347,9 +440,13 @@ class Step5SummaryTests(unittest.TestCase):
         return pipeline_stages._load_stage_summary(self.work, "Step 5 summary JSON", REPO, 5)
 
     def test_a_valid_summary_loads(self) -> None:
+        # ``content_block`` is required by ``validation_output.schema.json`` as of Wave 1
+        # CC2 (Agent B, T0): a Step 5 summary that omits it can no longer read as "nothing
+        # blocked". This fixture carries it for that reason, not decoratively.
         loaded = self._summary({
             "schema_version": "gld-single-year-validation-output-1.0",
             "status": "completed", "advance_to_step_6": True, "execution_failed": False,
+            "content_block": False, "content_blocking_checks": [],
             "metadata": {}, "status_counts": {}, "issue_count": 0, "check_count": 85,
             "outputs": {},
         })
@@ -569,3 +666,204 @@ class BindingThroughTheRunnerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VocabularyRegistryTests(unittest.TestCase):
+    """One registry, no private copies.
+
+    ``stages.BINDING_VOCABULARY`` was a literal sourced partly from
+    ``gld_schema_seed.yaml`` and partly from the lstatus subskill's ``VALID_ICLS``. That
+    subskill's set legitimately contains ``mixed`` and ``unclear`` -- a Step 2 sidecar may
+    say "the human did not resolve this", a shipped dataset may not -- so any consumer that
+    copies it wholesale lets ``mixed`` ship. The registry at ``gld-schema/vocabularies.json``
+    separates the two layers and this test is what keeps the pipeline honest to it.
+
+    Agent A's Step 3 dataset gate reads the same registry and cites this test rather than
+    duplicating it: two tests asserting the same equality would drift as readily as two
+    literals.
+    """
+
+    def setUp(self) -> None:
+        self.registry = load_json(pipeline_stages.VOCABULARIES_PATH)["vocabularies"]
+
+    def test_the_binding_vocabulary_is_the_registry_and_not_a_copy_of_it(self) -> None:
+        self.assertEqual(
+            sorted(pipeline_stages.BINDING_VOCABULARY),
+            sorted(pipeline_stages.BOUND_VOCABULARY_TARGETS),
+        )
+        for target, produced in pipeline_stages.BINDING_VOCABULARY.items():
+            with self.subTest(target=target):
+                self.assertEqual(
+                    produced,
+                    tuple(sorted(self.registry[target]["shippable"], key=len, reverse=True)),
+                )
+
+    def test_no_decision_only_value_is_reachable_from_the_binding_vocabulary(self) -> None:
+        """The headline property. ``mixed`` and ``unclear`` must never be bindable."""
+        for target, produced in pipeline_stages.BINDING_VOCABULARY.items():
+            for value in self.registry[target]["decision_only"]:
+                with self.subTest(target=target, value=value):
+                    self.assertNotIn(value, produced)
+        self.assertNotIn("mixed", pipeline_stages.BINDING_VOCABULARY["icls_v"])
+        self.assertNotIn("unclear", pipeline_stages.BINDING_VOCABULARY["icls_v"])
+
+    def test_editing_the_registry_moves_the_pipeline(self) -> None:
+        """The anti-drift proof: if a literal were still in ``stages.py`` this would fail."""
+        with tempfile.TemporaryDirectory() as directory:
+            edited = Path(directory) / "vocabularies.json"
+            payload = load_json(pipeline_stages.VOCABULARIES_PATH)
+            payload["vocabularies"]["icls_v"]["shippable"] = ["ICLS-13", "ICLS-19", "ICLS-21"]
+            write_json(edited, payload)
+
+            rebuilt = pipeline_stages._load_binding_vocabulary(edited)
+
+        self.assertIn("ICLS-21", rebuilt["icls_v"])
+        self.assertNotIn("ICLS-21", pipeline_stages.BINDING_VOCABULARY["icls_v"])
+
+    def test_longest_token_first_survives_the_rebuild(self) -> None:
+        """``isic_3`` would swallow ``isic_3.1``: ``.`` satisfies the trailing lookahead."""
+        isic = pipeline_stages.BINDING_VOCABULARY["isic_version"]
+        self.assertLess(isic.index("isic_3.1"), isic.index("isic_3"))
+        self.assertEqual(
+            pipeline_stages._tokens_in('gen isic_version = "isic_3.1"', isic), {"isic_3.1"},
+        )
+
+    def test_an_unreadable_registry_is_loud_and_never_falls_back_to_a_literal(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            absent = Path(directory) / "vocabularies.json"
+            with self.assertRaises(RuntimeError) as raised:
+                pipeline_stages._load_binding_vocabulary(absent)
+            self.assertIn(str(absent), str(raised.exception))
+
+            absent.write_text("{}", encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                pipeline_stages._load_binding_vocabulary(absent)
+
+
+class StaleLogThroughTheRunnerTests(unittest.TestCase):
+    """The gate is only as good as the log it reads, and a log outlives the run.
+
+    A wrapper that writes its log somewhere other than the default left the pre-run
+    archival clearing one path while the gate read another. The gate then read a
+    *previous* run's clean log and passed a run that produced no log at all -- a
+    confident-looking success on top of a harmonization nobody verified.
+    """
+
+    def setUp(self) -> None:
+        block_network(self)
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.base = Path(self.directory.name)
+        self.root = support.reviewed_survey(self.base)
+        self.spec = support.run_spec(self.base, require_in_program=support.PROGRAM_EVIDENCE)
+        self.backups = self.root / "Work" / "3 - Harmonization" / "Execution Backups"
+
+    def _command(self, **extra: object) -> Path:
+        command = support.stata_command(self.base, self.spec)
+        write_json(command, {**load_json(command), **extra})
+        return command
+
+    def _answered_run(self, command: Path) -> tuple[dict | None, int]:
+        args = arguments(self.root, command, self.base)
+        run_pipeline.run(args)
+        task = support.pending_task(self.root)
+        support.answer(task, support.step3_response(task))
+        return run_pipeline.run(args)
+
+    def test_a_stale_clean_log_cannot_satisfy_the_gate_for_a_run_that_wrote_none(self) -> None:
+        """The trap. The stand-in writes its log at the default location; the spec declares
+        a different one, so this run genuinely produces no log where the gate looks. A
+        clean log planted there by a previous run must not rescue it."""
+        stale = self.root / "Logs" / "run.log"
+        stale.parent.mkdir(parents=True, exist_ok=True)
+        stale.write_text(
+            ". do program\n. a previous run that really did finish\n\nend of do-file\n",
+            encoding="utf-8",
+        )
+
+        summary, exit_code = self._answered_run(self._command(log_path="{survey_root}/Logs/run.log"))
+
+        self.assertEqual(exit_code, 2)
+        assert summary is not None
+        step3 = summary["stages"]["step3"]
+        self.assertEqual(step3["outcome"]["class"], "execution")
+        self.assertEqual(step3["outcome"]["reason_code"], "stata_log_missing")
+        self.assertTrue(step3["execution_failed"])
+        self.assertIn("Logs/run.log", step3["message"])
+        self.assertFalse(stale.exists(), "the stale log must have been archived out of the way")
+        archived = list(self.backups.glob("run.pre_step3.*.log"))
+        self.assertEqual(len(archived), 1, "archived, not deleted -- the evidence is kept")
+        self.assertIn("a previous run", archived[0].read_text(encoding="utf-8"))
+
+    def test_a_normal_runs_own_log_is_archived_and_re_created(self) -> None:
+        """The paired false-block test: clearing the stale log must not break the ordinary
+        case, where the executor writes its log exactly where the gate reads it."""
+        live = self.root / f"{self.root.name}_ALL.log"
+        live.write_text(". do program\n. last week's run\n\nend of do-file\n", encoding="utf-8")
+
+        self._answered_run(self._command())
+
+        step3 = state_of(self.root)["stages"]["step3"]
+        self.assertEqual(step3["status"], "completed", step3.get("message", ""))
+        self.assertTrue(live.is_file(), "the run wrote its own log where the gate reads it")
+        text = live.read_text(encoding="utf-8")
+        self.assertIn("end of do-file", text)
+        self.assertNotIn("last week's run", text, "the fresh log is not the stale one")
+        archived = list(self.backups.glob(f"{live.stem}.pre_step3.*.log"))
+        self.assertEqual(len(archived), 1)
+        self.assertIn("last week's run", archived[0].read_text(encoding="utf-8"))
+
+
+class EngineDeclarationThroughTheRunnerTests(unittest.TestCase):
+    """``engine`` is the one sanctioned way past the log gate, and it is never quiet."""
+
+    def setUp(self) -> None:
+        block_network(self)
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.base = Path(self.directory.name)
+        self.root = support.reviewed_survey(self.base)
+
+    def _command(self, spec: Path, **extra: object) -> Path:
+        command = support.stata_command(self.base, spec)
+        write_json(command, {**load_json(command), **extra})
+        return command
+
+    def test_declaring_a_non_stata_engine_is_the_kill_switch_and_it_is_reported(self) -> None:
+        """A run whose log carries ``r(111)`` completes Step 3 once the spec declares the
+        executor is not Stata -- and stderr says so, so the bypass is in the record."""
+        spec = support.run_spec(
+            self.base, log="error", exit_code=0, require_in_program=support.PROGRAM_EVIDENCE,
+        )
+        args = arguments(self.root, self._command(spec, engine="other"), self.base)
+        run_pipeline.run(args)
+        task = support.pending_task(self.root)
+        support.answer(task, support.step3_response(task))
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            run_pipeline.run(args)
+
+        step3 = state_of(self.root)["stages"]["step3"]
+        self.assertEqual(step3["status"], "completed", step3.get("message", ""))
+        self.assertIn("STATA LOG GATE SKIPPED", stderr.getvalue())
+        self.assertIn("other", stderr.getvalue())
+
+    def test_a_misspelled_engine_is_rejected_rather_than_read_as_not_stata(self) -> None:
+        """The value set is closed on purpose. If ``engine`` were a free string, ``stata17``
+        would not equal ``stata`` and would silently disable the gate -- a typo would be a
+        bypass. It is an environment fault instead, and nothing is judged about the data."""
+        spec = support.run_spec(self.base, require_in_program=support.PROGRAM_EVIDENCE)
+        args = arguments(self.root, self._command(spec, engine="stata17"), self.base)
+        run_pipeline.run(args)
+        task = support.pending_task(self.root)
+        support.answer(task, support.step3_response(task))
+
+        summary, exit_code = run_pipeline.run(args)
+
+        self.assertIsNone(summary, "an environment fault must not finalize a packet")
+        self.assertEqual(exit_code, 4)
+        step3 = state_of(self.root)["stages"]["step3"]
+        self.assertEqual(step3["outcome"]["class"], "environment")
+        self.assertFalse(step3["execution_failed"])
+        self.assertIn("engine", step3["message"])

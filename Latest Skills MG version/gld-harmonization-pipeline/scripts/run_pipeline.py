@@ -9,7 +9,9 @@ from typing import Any
 from jsonschema import ValidationError
 
 from gld_pipeline import outcomes
-from gld_pipeline.common import PipelineError, ReviewPending, atomic_json, file_record, load_json, sha256_json
+from gld_pipeline.common import (
+    PipelineError, ReviewPending, atomic_json, file_record, load_json, sha256_file, sha256_json,
+)
 from gld_pipeline.intake import validate_intake
 from gld_pipeline.outcomes import TaskPause
 from gld_pipeline.report import write_final_packet
@@ -107,10 +109,72 @@ def finalize_pipeline(survey_root: Path, survey: dict[str, Any], stages: dict[st
     return summary
 
 
+#: Steps whose producer records a ``hashes`` object beside ``outputs``. Today only Step 3
+#: does (``stages.write_step3_response``), and it records one for every output whose
+#: content a later stage relies on. A summary from one of these steps that carries no
+#: hashes was written by an older runner or edited by hand: it cannot be checked, so its
+#: reuse is refused rather than granted on trust. A step that never recorded hashes claims
+#: no verification in the first place, so requiring them there would false-block every
+#: resumed run for a promise nobody made.
+HASH_RECORDING_STEPS = {3}
+
+
 def reusable(stage: dict[str, Any]) -> bool:
+    """Can the next run stand on this finished stage, or must the stage be redone?
+
+    Existence was the entire test until TASKS.md T5. ``stages.write_step3_response``
+    records the sha256 of the mapping, the block payload, the production program and the
+    harmonized dataset, and nothing ever re-read them, so a ``.dta`` edited, truncated or
+    swapped after Step 3 finished was reused as though it had been validated -- and Steps
+    5 and 6 then delivered verdicts about a dataset no gate had ever seen. Every recorded
+    hash is now recomputed against the file on disk.
+
+    A hash failure RAISES instead of returning False. Returning False would re-run the
+    stage, which for Step 3 means minting a fresh task packet -- the "rebuild the packet
+    to make the drift go away" the outcome contract forbids for input drift. The same rule
+    applies pointed at outputs: the drift is reported, not erased. The ``contract`` outcome
+    travels on the exception to ``main()``, which exits 3 and finalizes no packet.
+
+    A missing output file still returns False, unchanged: nothing drifted, the stage simply
+    has work to redo.
+    """
     if stage.get("execution_failed") or stage.get("status") not in {"completed", "completed_with_findings", "not_applicable"}:
         return False
-    return all(Path(path).is_file() for path in stage.get("outputs", {}).values())
+    outputs = stage.get("outputs", {})
+    if not all(Path(path).is_file() for path in outputs.values()):
+        return False
+    hashes = stage.get("hashes") or {}
+    step = stage.get("step")
+    if not hashes:
+        if step in HASH_RECORDING_STEPS:
+            raise outcomes.pipeline_error(
+                f"Step {step} recorded no output hashes, so reusing its outputs would claim a "
+                "verification that never happened. This summary predates output hashing or was "
+                "edited by hand. Delete the stage from the pipeline state file to re-run it.",
+                "contract", "output_hash_unverifiable", step=step, outputs=sorted(outputs),
+            )
+        return True
+    for key in sorted(hashes):
+        path = outputs.get(key)
+        if path is None:
+            raise outcomes.pipeline_error(
+                f"Step {step} recorded a hash for {key!r} but no output path of that name, so "
+                "nothing can be compared and the reuse cannot be verified. Delete the stage from "
+                "the pipeline state file to re-run it.",
+                "contract", "output_hash_unverifiable", step=step, key=key, outputs=sorted(outputs),
+            )
+        observed = sha256_file(Path(path))
+        if observed != hashes[key]:
+            raise outcomes.pipeline_error(
+                f"The Step {step} output {key!r} at {path} changed after the stage recorded it: "
+                f"expected sha256 {hashes[key]}, found {observed}. It is not being reused, because "
+                "every later verdict would describe a file no gate has seen. Restore the recorded "
+                "file, or delete the stage from the pipeline state file to re-run it.",
+                "contract", "output_drift",
+                step=step, key=key, path=str(path),
+                expected_sha256=hashes[key], observed_sha256=observed,
+            )
+    return True
 
 
 def save_state(path: Path, survey: dict[str, Any], fingerprint: str, stages: dict[str, Any], status: str, active_task: str | None = None) -> None:
@@ -146,7 +210,8 @@ def _environment_exit(
     """
     faulted = next(stage for stage in stages.values() if _is_environment(stage))
     save_state(state_path, survey, fingerprint, stages, "environment_failed")
-    print(f"ENVIRONMENT FAULT: {faulted['message']}", file=sys.stderr)
+    reason = faulted.get("outcome", {}).get("reason_code", "unclassified")
+    print(f"ENVIRONMENT FAULT ({reason}): {faulted['message']}", file=sys.stderr)
     print("No packet was finalized and no claim was made about the data.", file=sys.stderr)
     return None, outcomes.exit_code("environment")
 
@@ -229,15 +294,98 @@ def superseded_task(stage: str, task_dir: Path, task_id: str) -> None:
         raise TaskPause(stage, path, response_path, outcome)
 
 
-def _step3_authority_inputs(repo: Path, template_file: str | None) -> list[Path]:
-    paths = [repo / "gld-schema" / "gld_schema_seed.yaml"]
+#: Files in the crosswalk folder that are not themselves crosswalk tables.
+CROSSWALK_NON_TABLES = {"index.json", "crosswalk.schema.json"}
+
+
+def _require_authority(path: Path, role: str) -> Path:
+    """One mandatory authority file: it must exist and it must carry bytes.
+
+    An empty file is treated exactly like a missing one. A zero-byte crosswalk is the worse
+    of the two failures, because it looks installed.
+    """
+    if not path.is_file() or path.stat().st_size == 0:
+        raise outcomes.pipeline_error(
+            f"The Step 3 authority manifest requires {role} at {path}, and it is "
+            f"{'empty' if path.is_file() else 'missing'}. Without it the mapping would be judged "
+            "against an incomplete standard, so no task packet is issued. This installation is "
+            "missing part of the standard it validates against.",
+            "environment", "authority_input_missing", authority=role, path=str(path),
+        )
+    return path
+
+
+def _crosswalk_floor(repo: Path) -> list[Path]:
+    """The ISIC/ISCO crosswalk tables the Step 3 packet must pin, or a hard stop.
+
+    This is the floor, not the inventory: ``index.json`` plus at least one non-empty
+    crosswalk table. Naming all eight tables would false-block a legitimate rename or a new
+    revision; accepting the bare folder would let an empty directory pass as an authority.
+
+    Silence here is the failure this exists to end. With no crosswalk attached the model is
+    free to guess industry and occupation codes for the whole dataset, and a uniform,
+    confident guess produces a file that looks entirely normal downstream.
+    """
+    directory = repo / "gld-harmonization" / "references" / "crosswalks"
+    index = _require_authority(directory / "index.json", "the ISIC/ISCO crosswalk index")
+    tables = sorted(
+        (
+            path for path in directory.glob("*.json")
+            if path.name not in CROSSWALK_NON_TABLES and path.is_file() and path.stat().st_size > 0
+        ),
+        key=lambda path: path.name.casefold(),
+    )
+    if not tables:
+        raise outcomes.pipeline_error(
+            f"The ISIC/ISCO crosswalk floor at {directory} carries an index but no non-empty "
+            "crosswalk table, so Step 3 would map industry and occupation codes against nothing. "
+            "Restore the crosswalk tables before running Step 3.",
+            "environment", "authority_input_missing",
+            authority="the ISIC/ISCO crosswalk tables", path=str(directory),
+        )
+    return [index, *tables]
+
+
+def _manual_file_inputs(repo: Path) -> list[Path]:
+    """The GLD Manual Files, ADVISORY by owner decision: logged loudly, never blocking.
+
+    The folder does not exist in this checkout, so requiring it would false-block every
+    run. What it must not do is stay silent, which is what it did before: the manifest was
+    quietly short and nothing said so.
+    """
     manual_root = repo / "GLD Manual Files"
-    paths.extend(sorted(
+    paths = sorted(
         (path for path in manual_root.rglob("*") if path.is_file()),
         key=lambda path: str(path).casefold(),
-    ))
+    ) if manual_root.is_dir() else []
+    if not paths:
+        print(
+            f"ADVISORY: the Step 3 authority manifest pinned no manual reference files from "
+            f"{manual_root} (the folder is absent or holds no files). The packet ships without "
+            "the GLD Manual Files, so the model has no manual text to cite. This is advisory and "
+            "does not block the run.",
+            file=sys.stderr,
+        )
+    return paths
+
+
+def _step3_authority_inputs(repo: Path, template_file: str | None) -> list[Path]:
+    """Everything Step 3 treats as AUTHORITY, with the mandatory set actually enforced.
+
+    Mandatory: the schema seed, the crosswalk floor, and ``--template-file`` when one is
+    supplied. Any of these missing or empty is an ``environment`` fault -- exit 4,
+    ``execution_failed`` false, downstream blocked -- because the run then has no opinion
+    about the data, only about the installation.
+
+    Advisory: ``GLD Manual Files/**``. See ``_manual_file_inputs``.
+    """
+    paths = [_require_authority(repo / "gld-schema" / "gld_schema_seed.yaml", "the GLD schema seed")]
+    paths.extend(_crosswalk_floor(repo))
+    paths.extend(_manual_file_inputs(repo))
     if template_file:
-        paths.append(Path(template_file).resolve())
+        paths.append(_require_authority(
+            Path(template_file).resolve(), "the pinned --template-file",
+        ))
     return paths
 
 
@@ -274,32 +422,40 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any] | None, int]:
 
     step3 = stages.get("step3", {})
     if not reusable(step3):
-        inputs = list(intake["paths"].values()) + _step3_authority_inputs(repo, args.template_file)
-        fingerprint = task_fingerprint("step3", intake["fingerprint"], inputs + _instruction_paths(repo))
+        # The authority manifest is assembled here, outside the stage handlers below, so a
+        # raise would leave the run as a bare traceback and an exit code the contract does
+        # not define. Route it through the same taxonomy every other stage fault uses.
+        authority: dict[str, Any] | None = None
         try:
-            superseded_task("step3", task_dir, task_id_for("step3", "harmonization_payload", fingerprint))
-        except TaskPause as pause:
-            return _pause(state_path, survey, runtime_fingerprint, stages, "step3", 3, pause)
-        task, task_path, response_path = create_task(
-            "step3", "harmonization_payload",
-            "Apply the approved Step 1 metadata resolutions and Step 2 identification resolutions. Produce only a schema-valid mapping and structured block payload; do not write a free-form production program.",
-            _instruction_paths(repo), inputs,
-            repo / "gld-harmonization-pipeline/references/step3_agent_response.schema.json",
-            task_dir, fingerprint,
-        )
-        try:
-            response = await_response(task, task_path, response_path, task_dir, 3)
-        except TaskPause as pause:
-            return _pause(state_path, survey, runtime_fingerprint, stages, "step3", 3, pause)
-        try:
-            step3 = write_step3_response(
-                response, survey_root, survey, repo,
-                Path(args.template_file).resolve() if args.template_file else None,
-                Path(args.stata_command_json).resolve(),
-                Path(args.production_program).resolve() if args.production_program else None,
-            )
+            inputs = list(intake["paths"].values()) + _step3_authority_inputs(repo, args.template_file)
+            fingerprint = task_fingerprint("step3", intake["fingerprint"], inputs + _instruction_paths(repo))
         except Exception as exc:
-            step3 = stage_failure(3, exc)
+            authority = step3 = stage_failure(3, exc)
+        if authority is None:
+            try:
+                superseded_task("step3", task_dir, task_id_for("step3", "harmonization_payload", fingerprint))
+            except TaskPause as pause:
+                return _pause(state_path, survey, runtime_fingerprint, stages, "step3", 3, pause)
+            task, task_path, response_path = create_task(
+                "step3", "harmonization_payload",
+                "Apply the approved Step 1 metadata resolutions and Step 2 identification resolutions. Produce only a schema-valid mapping and structured block payload; do not write a free-form production program.",
+                _instruction_paths(repo), inputs,
+                repo / "gld-harmonization-pipeline/references/step3_agent_response.schema.json",
+                task_dir, fingerprint,
+            )
+            try:
+                response = await_response(task, task_path, response_path, task_dir, 3)
+            except TaskPause as pause:
+                return _pause(state_path, survey, runtime_fingerprint, stages, "step3", 3, pause)
+            try:
+                step3 = write_step3_response(
+                    response, survey_root, survey, repo,
+                    Path(args.template_file).resolve() if args.template_file else None,
+                    Path(args.stata_command_json).resolve(),
+                    Path(args.production_program).resolve() if args.production_program else None,
+                )
+            except Exception as exc:
+                step3 = stage_failure(3, exc)
         stages["step3"] = step3
         save_state(state_path, survey, runtime_fingerprint, stages, "running")
         if _is_environment(step3):

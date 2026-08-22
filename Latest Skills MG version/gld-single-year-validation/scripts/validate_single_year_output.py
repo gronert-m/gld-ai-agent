@@ -26,7 +26,7 @@ def validate(summary_path: Path, checks_path: Path | None = None, schema_path: P
     except Exception as exc:
         errors.append(f"Cannot apply output JSON Schema: {exc}")
 
-    required = {"schema_version", "status", "advance_to_step_6", "execution_failed", "metadata", "status_counts", "issue_count", "check_count", "outputs"}
+    required = {"schema_version", "status", "advance_to_step_6", "execution_failed", "content_block", "metadata", "status_counts", "issue_count", "check_count", "outputs"}
     missing = sorted(required - set(payload))
     if missing:
         errors.append(f"Missing summary fields: {', '.join(missing)}")
@@ -38,8 +38,24 @@ def validate(summary_path: Path, checks_path: Path | None = None, schema_path: P
         errors.append("advance_to_step_6 must be boolean")
     if not isinstance(payload.get("execution_failed"), bool):
         errors.append("execution_failed must be boolean")
-    if payload.get("advance_to_step_6") == payload.get("execution_failed"):
-        errors.append("advance_to_step_6 must be the inverse of execution_failed")
+    # advance_to_step_6 is no longer the strict inverse of execution_failed: a CONTENT
+    # block stops Step 6 without claiming an execution fault. The coherence guard is
+    # replaced, not deleted -- these three flags must still agree with one another.
+    if not isinstance(payload.get("content_block"), bool):
+        errors.append("content_block must be boolean")
+    elif payload.get("advance_to_step_6") != (
+        not payload.get("execution_failed") and not payload.get("content_block")
+    ):
+        errors.append(
+            "advance_to_step_6 must equal (not execution_failed and not content_block)"
+        )
+    blocking = payload.get("content_blocking_checks", [])
+    if not isinstance(blocking, list) or not all(isinstance(item, str) for item in blocking):
+        errors.append("content_blocking_checks must be a list of strings")
+    elif payload.get("content_block") is True and not blocking:
+        errors.append("content_block=true requires a non-empty content_blocking_checks")
+    elif payload.get("content_block") is False and blocking:
+        errors.append("content_blocking_checks must be empty when content_block is false")
     if payload.get("status") == "completed_with_execution_failure" and not payload.get("execution_failed"):
         errors.append("Execution-failure status requires execution_failed=true")
 

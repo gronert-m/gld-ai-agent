@@ -76,8 +76,29 @@ def sha256_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
 
+#: Bytes read per digest update. A harmonized .dta is routinely gigabytes; ``read_bytes``
+#: loaded the whole file into RAM to hash it, so hashing a large survey could fail with
+#: MemoryError -- which the taxonomy routes to ``environment``/``dependency_missing``, a
+#: verdict about the machine, on a file the runner could have read perfectly well.
+SHA256_CHUNK_BYTES = 64 * 1024
+
+
 def sha256_file(path: Path) -> str:
-    return sha256_bytes(path.read_bytes())
+    """The sha256 of a file's bytes, read in chunks rather than all at once.
+
+    Byte-identical to ``sha256_bytes(path.read_bytes())`` for every input, including the
+    empty file; only the memory profile changes. Raises the same OSErrors as before
+    (``FileNotFoundError``, ``IsADirectoryError``, ``PermissionError``), which matters
+    because ``outcomes.drift_rows`` catches ``OSError`` to record a deleted pinned input.
+    """
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(SHA256_CHUNK_BYTES)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def sha256_json(value: Any) -> str:

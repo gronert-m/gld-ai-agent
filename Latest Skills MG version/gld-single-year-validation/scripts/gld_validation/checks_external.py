@@ -16,6 +16,7 @@ from .external import (
     pick_closest_year,
     record_access_event,
 )
+from .checks_weight import usable_weight
 from .results import Issue, issue
 
 log = logging.getLogger(__name__)
@@ -40,10 +41,18 @@ def get_check_failures() -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 def _w(df: pd.DataFrame) -> pd.Series:
-    """Return weight series (1.0 if weight column absent or all-missing)."""
-    if "weight" in df.columns and df["weight"].notna().any():
-        return df["weight"].fillna(1.0)
-    return pd.Series(1.0, index=df.index)
+    """Return the survey weight. NEVER a fabricated one.
+
+    This used to return a series of ones when the weight column was absent or all-missing,
+    and to fill each missing weight with one otherwise. That turned an unweighted count
+    into a population
+    estimate that still landed inside the ILO bands, so a survey with no usable weights
+    passed every external benchmark. Unusable weights now stay NaN and their rows drop
+    out of ``.sum()``; when nothing is usable the weighted totals are 0.0 and the callers'
+    own ``den == 0`` guards decline to report a comparison. The run itself is stopped by
+    the ``survey_weight_usable`` content block, not by this helper.
+    """
+    return usable_weight(df)
 
 
 def _make_issue(

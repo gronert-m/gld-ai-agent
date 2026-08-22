@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pandas as pd
 
+from .checks_weight import usable_weight
 from .results import Issue, issue
 
 
@@ -10,9 +11,18 @@ def _has(df: pd.DataFrame, *cols: str) -> bool:
 
 
 def _wtd_share(df: pd.DataFrame, row_col: str, col_col: str, weight_col: str | None) -> pd.DataFrame:
-    """Weighted percentage crosstab: rows=row_col, cols=col_col (0–100 scale)."""
-    w = df[weight_col].fillna(1.0) if (weight_col and weight_col in df.columns) else pd.Series(1.0, index=df.index)
-    tmp = df.assign(_w=w).dropna(subset=[row_col, col_col])
+    """Weighted percentage crosstab: rows=row_col, cols=col_col (0-100 scale).
+
+    The weight is NEVER fabricated. This used to fill each missing weight with one and to
+    fall back to a series of ones, so a survey with no usable weights produced unweighted
+    shares that still satisfied every plausibility band. Rows with an unusable weight are
+    now dropped from the crosstab exactly as rows with a missing row/column value are,
+    and a frame with nothing left yields an empty crosstab rather than a fabricated one.
+    """
+    w = usable_weight(df, weight_col)
+    tmp = df.assign(_w=w).dropna(subset=[row_col, col_col, "_w"])
+    if tmp.empty:
+        return pd.DataFrame()
     ct = tmp.groupby([row_col, col_col])["_w"].sum().unstack(fill_value=0.0)
     row_totals = ct.sum(axis=1)
     return ct.div(row_totals, axis=0).mul(100)
