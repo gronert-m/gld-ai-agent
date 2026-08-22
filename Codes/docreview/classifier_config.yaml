@@ -1,0 +1,145 @@
+# Default configuration for the document classifier.
+#
+# This file is the committed default and it is deliberately FIXTURE mode: the
+# conventional invocation can never become a paid model run by accident. Live
+# mode is opt-in, in a separate file passed with --model-config.
+#
+# Every value below equals the loader's built-in default, so deleting this file
+# changes nothing: classifier_config.load_classifier_config(None) returns the
+# same object. The loader rejects unknown keys, wrong types and out-of-range
+# values; it never silently falls back to a default for a key you typo'd.
+#
+# There is NO temperature key (and no top_p / top_k / budget_tokens). The
+# current Claude models reject sampling parameters with HTTP 400, so the loader
+# refuses the key outright rather than letting a run die at the first call.
+
+# int. Default 1. Config schema version; the loader accepts only 1.
+version: 1
+
+# str, one of: fixture | live. Default "fixture". Which provider is built.
+# "fixture" reads canned answers and never touches the network; "live" calls
+# the model and costs money.
+mode: fixture
+
+fixture:
+  # path (relative to this file). Default "fixtures/responses.json".
+  # The canned classifier answers used in fixture mode. Ignored when live.
+  responses_path: fixtures/responses.json
+
+model:
+  # str. Default "claude-opus-5". The exact model id, used verbatim and
+  # recorded in the run attribution. A floating alias (an id ending in
+  # "-latest") is rejected, because an unpinned model makes a run unreproducible.
+  id: claude-opus-5
+
+  # int, 2000..128000. Default 16000. Cap on the response. Generous on purpose:
+  # thinking tokens share this budget and a truncated reply costs a repair round.
+  max_tokens: 16000
+
+  # str, one of: adaptive | off. Default "adaptive". "adaptive" sends
+  # thinking={"type": "adaptive"}; "off" sends {"type": "disabled"} and is
+  # rejected together with effort xhigh/max, which the API 400s.
+  thinking: adaptive
+
+  # str, one of: low | medium | high | xhigh | max. Default "medium".
+  # Sent as output_config.effort. This is a classification judgment on a short
+  # document, not deep reasoning, so medium is the right starting point.
+  # RAISING THIS COSTS MORE: effort drives thinking depth and total token spend,
+  # so every step up increases the price of every file in the run.
+  effort: medium
+
+  # int, 0..0. Default 0. The SDK's own max_retries. The ONLY accepted value is
+  # 0, because this module does its own bounded retries; the SDK default of 2
+  # would silently triple every send and hide transport failures from the audit.
+  max_retries_sdk: 0
+
+  # str. Default "ANTHROPIC_API_KEY". NAME of the environment variable holding
+  # the credential. The key itself is never written here, never logged, never
+  # put in the audit.
+  api_key_env: ANTHROPIC_API_KEY
+
+  # float, > 0 and <= 3600. Default 600.0. Per-call wall-clock timeout in
+  # SECONDS (the Python SDK's unit). Exceeding it is a transient failure, and a
+  # transient failure costs up to transient_attempts+1 fully billed generations
+  # for nothing - the server finishes and bills work we then throw away. 600 is
+  # the SDK's own default and leaves room for a slow multi-page PDF at high
+  # effort. Lower it only if you would rather abandon a slow file than wait.
+  timeout_seconds: 600.0
+
+  # bool. Default true. Constrain generation to the output schema through
+  # output_config.format (a sanitized copy of the frozen schema: the API's
+  # structured-output decoder accepts only part of JSON Schema, so pattern /
+  # min* / max* / if / then are stripped before sending). Set to false if the
+  # API ever rejects the format - the frozen schema still validates every
+  # answer afterwards, which is the gate that actually decides anything.
+  structured_outputs: true
+
+prompt:
+  # str. Default "p2". Prompt version label, recorded per run so the audit can
+  # name what was actually sent. In LIVE mode the loader checks that this label
+  # has a row in PROMPT_VERSIONS.md (beside the prompt file) and that the
+  # sha256 on that row matches the prompt on disk. A mismatch stops the run.
+  # p2 is the three-value certainty prompt (sure / review / not_applicable).
+  version: p2
+
+  # path (relative to this file). Default "classifier_prompt.txt".
+  # Where the fixed prompt text lives. Only read in live mode.
+  path: classifier_prompt.txt
+
+pages:
+  # int, 1..100. Default 12. Hard ceiling on pages sent per document.
+  max_pages: 12
+
+  # str, one of: first_and_last | all. Default "first_and_last".
+  # "first_and_last" sends the leading pages plus the last one (type signals are
+  # front-loaded; the tail catches codebook and appendix pages). "all" sends the
+  # whole document. Either way max_pages is the ceiling, and a document that
+  # fits under max_pages is sent whole.
+  strategy: first_and_last
+
+retry:
+  # int, 0..3. Default 1. EXTRA calls after the first when the answer is not
+  # valid JSON / fails the schema, each carrying the validator's own errors.
+  # 0 disables repair. After the cap the last invalid object is returned so the
+  # existing schema_validation_failed -> block_batch path fires. A passing
+  # object is never fabricated.
+  repair_attempts: 1
+
+  # int, 0..5. Default 2. EXTRA calls after the first for a transport failure
+  # (network error, rate limit, timeout). Total calls = this + 1.
+  transient_attempts: 2
+
+  # float, > 0 and <= 300. Default 2.0. Base backoff in seconds between
+  # transient retries.
+  backoff_seconds: 2.0
+
+concurrency:
+  # int, 1..16. Default 4. Worker pool size for per-file model calls.
+  # 1 makes the run fully sequential.
+  max_workers: 4
+
+cost:
+  # int, 1..10000. Default 50. Guard: a run with more model-bound files than
+  # this is REFUSED before any call, rather than silently spending.
+  max_files_per_run: 50
+
+  # int, 1..1000000. Default max_files_per_run * (repair_attempts + 1) *
+  # (transient_attempts + 1) = 50 * 2 * 3 = 300. The ceiling on BILLABLE SENDS,
+  # which is a different number from the file count: one document can cost
+  # several sends across repair rounds and transient retries. When it is
+  # reached the run stops calling; it never silently keeps spending.
+  max_total_model_calls: 300
+
+cache:
+  # bool. Default true. Prompt caching on the stable prefix (the output schema
+  # and the taxonomy), which is identical for every file in a run. This is the
+  # API-side prompt cache ONLY; it has nothing to do with responses_path below.
+  enabled: true
+
+  # path (relative to this file), optional. Default: unset, meaning no answer
+  # cache is read or written. When set, model ANSWERS are cached on disk keyed
+  # by file hash + model id + prompt version + page policy, and are flushed
+  # even when the run later fails - so a transport failure on file 40 of 50
+  # does not throw away the 39 answers already paid for. Delete the file (or
+  # unset this key) to force fresh answers.
+  # responses_path: out/model_answers.json

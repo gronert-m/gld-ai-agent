@@ -1,0 +1,50 @@
+# This is the fixed list of readability statuses. When the review opens a file
+# in a survey's Doc folder, it first tries to read the file and records how far
+# it got, using one of the codes below. We keep the list short and fixed so that
+# every run tags a file the same way, and so the later steps know what to do with
+# it. Some of these statuses stop the file from being renamed and moved on its
+# own, and the notes below say when that happens.
+
+version: 1
+
+statuses:
+  # The file opened and its text came out cleanly, so the reader could work with
+  # the words directly.
+  - code: machine_readable
+    meaning: The file opened and its text was extracted directly, with no scanning or guessing needed.
+    handling: This is the normal path. No special reading step is required.
+
+  # The file is a picture of a page, such as a scan, so the words are locked in
+  # the image and are not available as plain text.
+  - code: image_scan
+    meaning: The file is a scanned image or picture of a page, so the words are not available as plain text.
+    handling: The reader may need to run OCR or read the image, but only when ordinary text extraction is not available.
+
+  # Some of the file could be read, but not all of it, so parts of the content
+  # are missing or came out incomplete.
+  - code: partial
+    meaning: Only part of the file could be read, so some of the content is missing or incomplete.
+    handling: The workplan states no fixed consequence for this status on its own.
+
+  # The file is locked and cannot be opened without a password or key, so its
+  # content cannot be reached.
+  - code: encrypted
+    meaning: The file is locked or password protected and cannot be opened, so no content can be read.
+    handling: This counts as unreadable. The certainty for such a file is not_applicable, because nothing was judged, and automatic renaming and moving is blocked.
+
+  # The file is damaged and will not open properly, so no usable content can be
+  # taken from it.
+  - code: corrupted
+    meaning: The file is damaged and will not open properly, so no usable content can be read.
+    handling: This counts as unreadable. The certainty for such a file is not_applicable, because nothing was judged, and automatic renaming and moving is blocked.
+
+  # The file is in a format the reader does not support, so it cannot be opened
+  # at all.
+  - code: unsupported
+    meaning: The file is in a format the reader does not support, so it cannot be opened.
+    handling: This counts as unreadable. The certainty for such a file is not_applicable, because nothing was judged, and automatic renaming and moving is blocked.
+
+  # The file has no content in it, so there is nothing to read or classify.
+  - code: empty
+    meaning: The file has no content in it, so there is nothing to read or classify.
+    handling: This counts as unreadable. The certainty for such a file is not_applicable, because nothing was judged, and automatic renaming and moving is blocked.

@@ -1,0 +1,227 @@
+# This file describes the audit log for the document review step. The audit log
+# is the record of every action the tool took on the files in a survey's Doc
+# folder. We keep it so that a person can look back later and see what was filed,
+# copied to the harmonized side, or sent to a human, and why. Filing includes any
+# rename: the before and after names are kept in from_name and to_name, so there
+# is no separate rename action. It is the trail that makes the automatic filing
+# reviewable and reversible.
+#
+# Each run of the review writes one log. The log is a list of entries. Each entry
+# records one action on one file. This file defines the fields of a single entry
+# and the rules for the log as a whole. It grounds in the workplan (sections 30,
+# 34, and 36), the blocking condition codes in blocking_conditions.yaml, the
+# destinations and version rules in gffs_folder_schema.yaml, the document types
+# in document_taxonomy.yaml, and the readability codes in readability_statuses.yaml.
+# Anything the sources leave open is marked "To be confirmed."
+
+version: 1
+
+# ---------------------------------------------------------------------------
+# Rules for the log as a whole.
+# ---------------------------------------------------------------------------
+log:
+  # We only ever add entries. We never change or delete an entry once it is
+  # written. This is what makes the log a trustworthy record: a reader can be
+  # sure it shows what really happened, in the order it happened.
+  append_only: true
+
+  # One entry records one action on one file. A file that is filed and then
+  # copied to the harmonized side produces two entries, not one.
+  one_entry_per_action: true
+
+  # A batch stop is itself recorded. When a blocking condition forces the whole
+  # batch to stop (see the block_batch actions in blocking_conditions.yaml), we
+  # write an entry for that stop, so the reader can see the run halted, which
+  # condition halted it, and which file triggered it. Nothing else moves after a
+  # batch stop until a person looks.
+  batch_stop_recorded: true
+
+  # The run starts in dry-run mode by default (workplan section 34). A dry-run
+  # entry records what the tool would have done without moving any file. We mark
+  # this with the mode field on each entry, below.
+  # The log file itself follows the workplan naming: doc_actions_YYYYMMDD_HHMMSS.log
+  # (workplan section 36), written alongside the review CSV and the evidence JSON.
+  file_name_pattern: "doc_actions_YYYYMMDD_HHMMSS.log"
+
+# ---------------------------------------------------------------------------
+# The set of actions an entry may record. This set is drawn from what the
+# workflow actually does, not from a general list. Each action has a stable code
+# so the log and a reader point to the same thing by name.
+# ---------------------------------------------------------------------------
+actions:
+  # We renamed a file and placed it into its Doc subfolder in the master folder.
+  # In the workflow, renaming and placing happen together as one filing action.
+  # The file operation underneath is copy, then verify, then remove the original
+  # (workplan section 34), and the verification field below records that it landed.
+  - code: filed
+    when: A file passed all checks and the model was sure about its proposal, so we renamed it and placed it in Doc/Questionnaires or Doc/Technical.
+
+  # We copied an already-filed document from the master side to the matching
+  # harmonized Doc folder, so both copies stay in step. When the run is live, the
+  # workflow requires that we confirm each copy actually landed, so the
+  # verification field is filled for this action in live mode. In a dry run no
+  # file moves, so it is empty.
+  - code: copied_to_harmonized
+    when: We copied a filed document from the master Doc folder to the matching harmonized Doc folder.
+
+  # Note on out-of-sync copies: when a master or harmonized Doc copy is found to
+  # be out of step with its counterpart, we flag it but never overwrite it. The
+  # flag is recorded on the copied_to_harmonized or skipped entry through the
+  # review_reason field, so a person can see it and decide. To be confirmed:
+  # whether a dedicated action is wanted for this instead of a review_reason note.
+
+  # We did not file the file. We sent it to the "needs a human" holding area for
+  # a person to decide. This is the per-file hand-off from blocking_conditions.yaml
+  # (the route_to_human_review action), and it also covers any file the certainty
+  # value and the risk of its document type did not clear for automatic filing.
+  - code: routed_to_human
+    when: The file could not be filed on its own, so we sent it to the human review holding area with its evidence and any alternative classification.
+
+  # We left the file where it was and did not act on it. This covers a file that
+  # is already correctly filed inside Doc/Questionnaires or Doc/Technical, and the
+  # mandatory ReadMe, which we never rename or move.
+  - code: skipped
+    when: We left the file in place and took no action on it, for example a file already filed in a subfolder, or the mandatory ReadMe.
+
+  # The whole batch stopped and nothing else moved. This happens in two ways.
+  # First, a named blocking condition fired, and the blocking_conditions field
+  # names the code. Second, a file operation failed its check, for example a copy
+  # that did not land at the destination; in that case blocking_conditions can be
+  # empty, the verification field reads failed, and the error field carries the
+  # message. Either way this is the log's record of a batch stop (see
+  # log.batch_stop_recorded above).
+  - code: blocked
+    when: The whole batch stopped and no further file was moved until a person looked, either because a blocking condition fired or because a file operation failed its check.
+
+# ---------------------------------------------------------------------------
+# The fields of one log entry. Each records one action on one file.
+# ---------------------------------------------------------------------------
+entry:
+  - field: timestamp
+    required: true
+    description: When the action happened, written in ISO 8601 with the time zone, for example 2026-08-21T14:03:22Z.
+
+  - field: run_id
+    required: true
+    description: The identifier of the run this entry belongs to, so all entries from one run can be read together. It matches the timestamp in the log file name.
+
+  - field: survey_id
+    required: true
+    description: The survey identifier taken from the survey folder, for example GEO_2024_LFS. It is never inferred from the file itself.
+
+  - field: folder_context
+    required: true
+    description: Whether the run is working on the master folder or a harmonized folder.
+    values: [master, harmonized]
+
+  - field: file
+    required: true
+    description: The name of the file that was acted on, as it stood before the action.
+
+  - field: original_path
+    required: true
+    description: The full path of the file that was acted on, so the exact file is identifiable and the action can be traced or undone.
+
+  - field: file_hash
+    required: false
+    description: A hash of the file content, recorded so a reader can confirm the file that landed is the same file that was picked up. This supports the verify step and makes the action reversible. Grounded in workplan section 36.
+
+  - field: readability_status
+    required: false
+    description: How far the reader got when it opened the file, using a code from readability_statuses.yaml, for example machine_readable or encrypted.
+    values: [machine_readable, image_scan, partial, encrypted, corrupted, unsupported, empty]
+
+  - field: document_type
+    required: false
+    description: The document type the file was classified as, using a type_code from document_taxonomy.yaml, for example questionnaire or codebook. Empty when the file was not classified, such as an unreadable file.
+
+  - field: action
+    required: true
+    description: What the tool did, using one of the codes from the actions list above.
+    values: [filed, copied_to_harmonized, routed_to_human, skipped, blocked]
+
+  - field: mode
+    required: true
+    description: Whether the entry records a real action or a dry-run. In dry-run the tool records what it would have done and moves no file. The run is dry-run by default (workplan section 34).
+    values: [dry_run, live]
+
+  - field: from_name
+    required: false
+    description: The file name before the action. Filled for a rename or filing. Empty when there is no name change.
+
+  - field: to_name
+    required: false
+    description: The file name after the action, built by the deterministic filename rules. Filled for a rename or filing. Empty when there is no name change.
+
+  - field: destination
+    required: false
+    description: The full path where the file landed, for example Doc/Technical. For filing this is one of the two allowed Doc subfolders. Empty for actions that move nothing, such as a skip or a batch stop.
+
+  - field: certainty
+    required: false
+    description: How sure the model was about its proposal at the moment of the decision. It is "sure" only when the model was confident about every part that affects the filename (destination, document type, descriptor if used, language if used, and the classification version when a classification version is used). It is "review" when the model read the file but was not certain about one of those parts, so a person should check it, which covers a file whose type is Unknown after the model read it. It is "not_applicable" when the model could not judge the file at all, because the file was unreadable or empty or because the information was simply not there, which is always the case for an unreadable file.
+    values: [sure, review, not_applicable]
+
+  - field: blocking_conditions
+    required: false
+    description: The list of codes from blocking_conditions.yaml that fired for this file or this batch, for example [readme_missing]. Empty when none fired. A code here overrides the certainty field whatever its value is.
+
+  - field: decided_by
+    required: true
+    description: Who decided this action. auto means the deterministic code decided it. human means a person did.
+    values: [auto, human]
+
+  - field: verification
+    required: false
+    description: >
+      Whether the tool confirmed the file actually landed at the destination
+      after a copy. The workflow requires this confirmation for the copied to
+      harmonized step, so this field is filled for copied_to_harmonized and for
+      filed only when mode is live. In a dry run no file moves, so it is empty,
+      and it is also empty for any action that moves no file. passed means the
+      copy was found at the destination and matched. failed means it was not
+      confirmed, which stops the batch.
+    values: [passed, failed]
+
+  - field: review_reason
+    required: false
+    description: A short plain reason the file was sent to a human, or a batch was stopped, or a file was filed while the certainty was not sure, so a reviewer sees why without rereading the whole entry. A low risk document is filed even when the certainty is review, and that entry must still say what the doubt was, because it is the entry someone will come back to. Empty only when the file was filed on a certainty of sure, where there is no doubt to record.
+
+  - field: error
+    required: false
+    description: The error or warning message when a file operation failed, for example a failed copy that stopped the batch. Empty when the action succeeded.
+
+  - field: versions
+    required: true
+    description: >
+      The versions of the rule files that were used for this entry, so the entry
+      can be reproduced later. We record the document taxonomy version and the
+      folder schema version at least, because the same file could be named or
+      placed differently under a different version of these rules.
+    subfields:
+      - name: taxonomy_version
+        description: The version of document_taxonomy.yaml used. Currently 1.
+      - name: folder_schema_version
+        description: The version of gffs_folder_schema.yaml used. Currently 1.
+      - name: blocking_conditions_version
+        description: The version of blocking_conditions.yaml used. Currently 1. Included so a fired code can be read against the right set.
+      - name: classification_versions_version
+        description: The version of the classification version list used. Included because it affects the filename, so the same file could be named differently under a different version.
+      - name: languages_version
+        description: The version of the languages list used. Included because the language affects the filename, so the same file could be named differently under a different version.
+      - name: readability_statuses_version
+        description: To be confirmed. The version of readability_statuses.yaml used, if the readability status is recorded. Currently 1.
+
+# ---------------------------------------------------------------------------
+# Points the sources do not fully settle. A reader should treat these with care.
+# ---------------------------------------------------------------------------
+to_be_confirmed:
+  - The workplan lists the audit record fields (section 36) but does not fix
+    their exact names or their order in the log. The names here follow the
+    workplan wording and the review table fields.
+  - The workplan does not state a fixed format for the log file itself, only its
+    name. We describe the fields of one entry and leave the on-disk format, for
+    example JSON lines or a table, to be confirmed.
+  - The workplan does not say whether a human override after review is written
+    as a new entry or as a note on the original entry. Because the log is
+    append-only, we assume a new entry with decided_by set to human.

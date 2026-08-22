@@ -1,0 +1,36 @@
+{
+  "GEO_2024_LFS_household_questionnaire.pdf": {
+    "current_file_name": "GEO_2024_LFS_household_questionnaire.pdf",
+    "readability_status": "machine_readable",
+    "survey_identifier_determined": true,
+    "survey_identifier": "GEO_2024_LFS",
+    "type_code": "questionnaire",
+    "destination": "Questionnaires",
+    "descriptor": "Household",
+    "certainty": "sure",
+    "evidence": [
+      {
+        "decision": "type_code",
+        "location": "page 1",
+        "finding": "Numbered survey questions put to respondents."
+      }
+    ]
+  },
+  "GEO_2024_LFS_annual_report.pdf": {
+    "current_file_name": "GEO_2024_LFS_annual_report.pdf",
+    "readability_status": "machine_readable",
+    "survey_identifier_determined": true,
+    "survey_identifier": "GEO_2024_LFS",
+    "type_code": "annual_report",
+    "destination": "Technical",
+    "descriptor": "Main",
+    "certainty": "sure",
+    "evidence": [
+      {
+        "decision": "type_code",
+        "location": "page 1",
+        "finding": "Titled Annual Report 2024 with yearly findings."
+      }
+    ]
+  }
+}

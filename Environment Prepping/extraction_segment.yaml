@@ -1,0 +1,162 @@
+# Extraction segment schema
+#
+# This file describes one extraction segment for the GLD document-review step.
+# A delivered file can hold more than one document inside it. For example, a
+# report PDF can carry the questionnaire bundled in its pages. When that
+# happens, we describe the part we want to lift out as a segment: what kind of
+# document it is, and which pages of the host file it covers. The extractor code
+# reads these segments and cuts each one out into its own correctly named file,
+# so nothing is lost inside a bundle.
+#
+# This is the input contract for the extractor in
+# Codes/extract_embedded_docs.py. The fields below match the real
+# EmbeddedSegment dataclass one for one, and the rules match how
+# extract_embedded_documents uses them.
+
+version: 1
+
+# What one segment is.
+#
+# A file that bundles several documents is a blocking condition in the document
+# review. It routes to a human instead of being filed automatically. The
+# segments are how that split is written down once a person or the AI has looked
+# at the host file and marked the page ranges. The extractor never decides the
+# ranges on its own. It receives them and does the deterministic cut.
+segment:
+
+  # The fields of one segment. These are the four fields of the EmbeddedSegment
+  # dataclass in the code.
+  fields:
+
+    type_code:
+      description: The kind of document this segment is, taken from the document taxonomy. For example "questionnaire", "annual_report", or "methodology".
+      type: string
+      required: true
+      source: A type_code listed in document_taxonomy.yaml.
+      notes: >
+        The extractor looks this code up in the taxonomy to find the filename
+        prefix and the destination folder. An unknown code stops the whole
+        extraction run with an error, so no later segment is processed.
+
+    first_page:
+      description: The first page of the segment inside the host file, counted from 1 and included in the cut.
+      type: integer
+      required: true
+      notes: The count is 1-based, so the first page of the file is page 1.
+
+    last_page:
+      description: The last page of the segment inside the host file, counted from 1 and included in the cut.
+      type: integer
+      required: true
+      notes: >
+        The range runs from first_page to last_page and both ends are included.
+        The extractor checks that 1 is at or below first_page, first_page is at
+        or below last_page, and last_page is at or below the number of pages in
+        the host file. A range outside these bounds stops the whole extraction run
+        with an error, so no later segment is processed.
+
+    descriptor:
+      description: The short label added to the end of the extracted file's name, so files of the same type can be told apart.
+      type: string
+      required: false
+      default: Main
+      notes: >
+        The descriptor becomes the tail of the filename, right after the
+        taxonomy prefix. With the default, a questionnaire segment becomes a
+        file named like GEO_2024_LFS_Q-Main.pdf.
+
+  # How the extractor builds the output file from a segment. This is not a field
+  # a person sets. It is shown here so the contract is complete. The name and
+  # the destination come from the taxonomy, not from hard-coded rules.
+  output:
+    filename_pattern: "{survey_id}_{filename_prefix}{descriptor}{extension}"
+    filename_example: GEO_2024_LFS_Q-Main.pdf
+    destination_pattern: "{doc_root}/{taxonomy_destination}/{filename}"
+    notes: >
+      The survey_id is passed in, for example GEO_2024_LFS. The filename_prefix
+      and the destination folder are read from the taxonomy entry for the
+      segment's type_code. The extension is copied from the host file in lower
+      case. The destination folder is one of the two Doc subfolders,
+      Questionnaires or Technical. The extractor does not add a language suffix
+      to the extracted file's name, even though the main filing path can add
+      one, so the two paths are different on purpose.
+
+# The rules that surround a segment. These come from the extractor code and from
+# the document-review workplan. The extractor follows them exactly.
+rules:
+
+  - name: Extract only when the type is missing
+    detail: >
+      A segment is cut only when there is no standalone file of that type
+      already in the survey. If a standalone file of the segment's type is
+      already present, the extractor skips the segment and cuts nothing. This
+      stops us from making a second copy of a document that already stands on
+      its own.
+
+  - name: The host file is read only
+    detail: >
+      The host file is never changed. The extractor reads its pages and writes a
+      new file. It does not remove the pages from the host or alter it in any
+      way. The host file keeps its own type and its own place.
+
+  - name: The name and destination come from the taxonomy
+    detail: >
+      The output filename and the destination folder are built from the taxonomy
+      entry for the segment's type, not from rules written into the code. The
+      taxonomy gives the filename prefix and the destination for each type. The
+      extractor uses the prefix exactly as written, so it handles every type
+      whose prefix is a literal, such as a questionnaire, a report, or a
+      codebook, without special cases.
+    note: >
+      Two standard classification types carry templated prefixes, not literal
+      ones. ISIC uses ISIC-R#-, where the # stands for the revision, and ISCO
+      uses ISCO-####-, where the four digits stand for the version year. The
+      extractor copies the prefix as it is and has no step to fill in the
+      revision or the year, so a segment of one of these types would produce a
+      literal, wrong name like GEO_2024_LFS_ISCO-####-Main.pdf. For this reason
+      the two classification types (ISIC and ISCO) are effectively out of scope
+      for embedded extraction for now.
+
+  - name: The page range is decided upstream
+    detail: >
+      A person or the AI decides the page range and passes it in through the
+      segment. The extractor does the deterministic cut of those exact pages. It
+      does not read the host file to guess where one document ends and the next
+      begins.
+
+  - name: Dry run by default
+    detail: >
+      Extraction is a dry run unless it is turned off. In a dry run the extractor
+      reports the file it would create and where it would go, but writes nothing.
+
+  - name: Never overwrite
+    detail: >
+      The extractor never overwrites a file that already exists at the output
+      path. If a file is already there, it stops the cut with an error rather
+      than replacing it.
+
+  - name: Page-based, so PDFs for now
+    detail: >
+      The cut works on pages, so it works on PDFs. A document embedded in a Word
+      file or held inside a scanned image needs a different kind of cut and is
+      out of scope for now.
+
+# How a segment fits the wider document review.
+context:
+  blocking_condition: >
+    A single file that bundles several distinct documents that may need
+    splitting is a blocking condition in the document review. Its stable code
+    name is file_bundles_multiple_documents in blocking_conditions.yaml, and its
+    action is route_to_human_review. It does not get filed automatically. It is
+    sent to a human instead.
+  role_of_segments: >
+    Segments are how that split is described once a person or the AI has marked
+    the page ranges. Each segment names a type and a page range. The extractor
+    then turns each segment into its own standalone file, but only for the types
+    that do not already have a standalone file.
+
+# Points left open, to be confirmed.
+to_be_confirmed:
+  - The code sets no upper limit on the number of segments passed for one host file. Whether a practical limit is wanted is to be confirmed.
+  - The code does not check that two segments of different types have non-overlapping page ranges. Whether overlapping ranges should be allowed or flagged is to be confirmed.
+  - The taxonomy marks some type prefixes, such as Methodology-, Sampling-, Manual-, and Codebook-, as "To be confirmed" against the GFFS convention. A segment may use these types, so their final prefixes are to be confirmed.

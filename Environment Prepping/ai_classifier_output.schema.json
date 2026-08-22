@@ -1,0 +1,337 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gld.ai-agent/schemas/ai_classifier_output.schema.json",
+  "title": "GLD document-review AI classifier output",
+  "description": "This is the structured object the AI model returns for one document file it is shown in the GLD document-review step. It is a propose-then-verify contract. The model proposes the parts that make up a filename, a destination folder, a plain certainty judgment, and the evidence it used. It does NOT return a finished filename. Deterministic code takes these parts and assembles the final name as survey_identifier + '_' + prefix + descriptor + language-suffix + extension, and then validates that name against the GFFS rules. The model must therefore never output a proposed_file_name, proposed filename, or any assembled name; additionalProperties is false so any such extra field makes the object fail validation. A failed validation is the blocking condition schema_validation_failed and stops the whole batch. There is no confidence number and no numeric threshold in this object, and there never will be one. The model reports certainty as one of three plain values. It is sure when it is confident about every part that affects the filename. It is review when it looked at the file but is not certain, so a person should check. It is not_applicable when it could not judge the file at all, because the file is unreadable or empty or because the information is simply not there. Deterministic code decides filing later from the certainty value and the risk of the document type. A low-risk type is auto-filed on sure or review, because a wrong choice there is a cheap rename inside the same folder. A high-risk type is auto-filed only on sure, because a wrong choice there is costly and can quietly corrupt a harmonization. A certainty of not_applicable always goes to a person, and so do the unknown and unreadable escape hatches. A blocking condition still overrides all of this. The model also reports document_year_stated, the year the document states about itself. That is the document's own year, never a copy of the folder year, and deterministic code checks it against the survey folder year to catch an instrument from the wrong survey round.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "current_file_name",
+    "readability_status",
+    "survey_identifier_determined",
+    "survey_identifier",
+    "type_code",
+    "destination",
+    "descriptor",
+    "certainty",
+    "evidence"
+  ],
+  "properties": {
+    "current_file_name": {
+      "description": "The name of the file exactly as it was deposited in the Doc folder, including its extension. The model echoes this back so each output can be matched to its input file.",
+      "type": "string",
+      "minLength": 1
+    },
+    "readability_status": {
+      "description": "How far the reader got when it opened the file, taken from the fixed readability_statuses list. encrypted, corrupted, unsupported, and empty all count as unreadable, which forces type_code to unreadable, sets certainty to not_applicable, and blocks automatic filing.",
+      "type": "string",
+      "enum": [
+        "machine_readable",
+        "image_scan",
+        "partial",
+        "encrypted",
+        "corrupted",
+        "unsupported",
+        "empty"
+      ]
+    },
+    "survey_identifier": {
+      "description": "The survey identifier CCC_YYYY_SurveyName (for example GEO_2024_LFS) echoed back from the folder context. The model must not invent or change it; it only repeats the value it was given. It is null when survey_identifier_determined is false.",
+      "type": ["string", "null"],
+      "pattern": "^[A-Za-z]{3}_[0-9]{4}_[A-Za-z0-9-]+$"
+    },
+    "survey_identifier_determined": {
+      "description": "True when the survey identifier was supplied and read from the folder context. False flags that it could not be determined, which maps to the blocking condition survey_identifier_unparseable and sends the file to a human.",
+      "type": "boolean"
+    },
+    "document_year_stated": {
+      "description": "The four-digit year the DOCUMENT ITSELF states, read from its own cover page, title block, or text. This is the document's OWN year and it is NOT the folder year. The model must never copy the year out of the survey identifier or the folder context into this field; it reports only a year the document states about itself, for example a cover page reading 'Labour Force Survey 2023'. It is null when the document states no year of its own. Deterministic code compares this value against the survey folder year, and a disagreement raises the blocking condition document_year_mismatch, which sends that one file to a human without stopping the batch. This field is not in the required list, so an output that omits it still validates; an absent value is treated the same as null and no year check runs.",
+      "type": ["integer", "null"],
+      "minimum": 1000,
+      "maximum": 9999
+    },
+    "source_context": {
+      "description": "Whether the file sits in a master folder or a harmonized folder. This helps the later synchronization step. It is null when the model cannot tell.",
+      "type": ["string", "null"],
+      "enum": ["master", "harmonized", null]
+    },
+    "destination": {
+      "description": "The Doc subfolder the file belongs in, one of the two allowed destinations. The model returns only the bare subfolder name, Questionnaires or Technical, and deterministic code maps it to the Doc/ path (Questionnaires becomes Doc/Questionnaires, Technical becomes Doc/Technical), so this value reads differently from the review table and the audit log on purpose. It is null when the destination is unknown, for example when the type_code is unknown or unreadable. For every standard type_code the model returns the destination the frozen document_taxonomy gives that type. The escape hatch other is the exception: the taxonomy deliberately leaves its folder open, so the model picks Questionnaires or Technical from what it read, and Technical is only the fallback when the choice is unclear. No conditional in this schema pins any type_code to one folder, which is what lets an other file go to Questionnaires.",
+      "type": ["string", "null"],
+      "enum": ["Questionnaires", "Technical", null]
+    },
+    "type_code": {
+      "description": "The document type, taken from the frozen document_taxonomy type_codes, including the three escape hatches other, unknown, and unreadable. This is the single field the deterministic code turns into the filename prefix, so the model returns the type, not the prefix. Two of these types sit on the questionnaire side without being the questionnaire: data_layout maps questionnaire items to dataset variables and their positions, and questionnaire_support covers questionnaire-adjacent field instruments such as refusal sheets, show and flash cards, listing and control sheets, and skip-logic or survey-flow diagrams. Neither ever takes the Q- prefix, and a full interviewer or enumerator manual stays the manual type in Technical.",
+      "type": "string",
+      "enum": [
+        "questionnaire",
+        "data_layout",
+        "questionnaire_support",
+        "annual_report",
+        "quarterly_report",
+        "monthly_report",
+        "methodology",
+        "sampling",
+        "manual",
+        "codebook",
+        "industry_classification_isic",
+        "industry_classification_other",
+        "occupation_classification_isco",
+        "occupation_classification_other",
+        "subnational_classification",
+        "other",
+        "unknown",
+        "unreadable"
+      ]
+    },
+    "descriptor": {
+      "description": "The short English label that becomes the free-text detail part of the filename, for example Main or Household. It is null when no descriptor applies or when one is required but cannot be determined; a required descriptor that cannot be found maps to the blocking condition descriptor_undeterminable.",
+      "type": ["string", "null"],
+      "pattern": "^[A-Za-z0-9-]+$"
+    },
+    "language": {
+      "description": "The document language as a code from the frozen languages list. It is included only when relevant, and it is null otherwise. Deterministic code decides whether a language suffix is actually added to the filename, and it adds one only when two otherwise equal files differ by language.",
+      "type": ["string", "null"],
+      "enum": ["en", "es", "fr", "ar", "hi", "bn", "id", "am", "ka", "hy", null]
+    },
+    "is_language_suffix_required": {
+      "description": "The model's provisional view on whether a language suffix is needed to tell this file apart from another. This is only a hint. The final decision is made by deterministic code after it has seen the whole batch. It is null when the model has no view.",
+      "type": ["boolean", "null"]
+    },
+    "classification_version": {
+      "description": "The ISIC or ISCO version token from the frozen classification_versions list. It is filled only for the two standard classification types (industry_classification_isic uses an ISIC token, occupation_classification_isco uses an ISCO token) and is null for every other type. It becomes part of the prefix for those types, so it affects the filename.",
+      "type": ["string", "null"],
+      "enum": [
+        "ISIC-R2-",
+        "ISIC-R3-",
+        "ISIC-R3.1-",
+        "ISIC-R4-",
+        "ISCO-1968-",
+        "ISCO-1988-",
+        "ISCO-2008-",
+        null
+      ]
+    },
+    "certainty": {
+      "description": "A plain three-value judgment, with no number and no threshold. sure means the model is confident about every part that affects the filename: destination, type_code, descriptor when a descriptor is used, language when a language suffix is used, and classification_version when a classification version is used. review means the model read the file and made a proposal, but it is not certain about at least one of those parts, so a person should check it. not_applicable means the model could not judge the file at all, because the file is unreadable or empty or because the information it needed is simply not in the file. An unreadable file is always not_applicable. An Unknown classification is never sure; it is review when the model read the file and still could not choose between types, and not_applicable when there was nothing to judge. Deterministic code decides filing later from this value together with the risk of the document type in document_taxonomy, and a blocking condition overrides it whatever it says.",
+      "type": "string",
+      "enum": ["sure", "review", "not_applicable"]
+    },
+    "uncertain_fields": {
+      "description": "The names of the filename-affecting fields the model is not certain about. This replaces the old per-field scores and tells the reviewer exactly what to check. It must be empty when certainty is sure. It may be filled when certainty is review, which is the usual case, and it may also be filled when certainty is not_applicable, where it names the parts the model had nothing to judge. Each item is one of the filename-affecting fields.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string",
+        "enum": [
+          "destination",
+          "type_code",
+          "descriptor",
+          "language",
+          "classification_version"
+        ]
+      }
+    },
+    "evidence": {
+      "description": "The short pieces of evidence the model used to decide, so a human can see why each classification was proposed. At least one entry is required. Each entry says what the model found and, where useful, where it found it and which decision it supports.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["finding"],
+        "properties": {
+          "decision": {
+            "description": "Which decision this evidence supports. Optional, but helpful when evidence is tied to one field.",
+            "type": ["string", "null"],
+            "enum": [
+              "readability",
+              "destination",
+              "type_code",
+              "descriptor",
+              "language",
+              "classification_version",
+              "other",
+              null
+            ]
+          },
+          "location": {
+            "description": "Where in the file the evidence was found, for example 'page 1' or 'pages 2-40'. Optional.",
+            "type": ["string", "null"]
+          },
+          "finding": {
+            "description": "A short, plain description of what the model found.",
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "alternative_classification": {
+      "description": "A second classification that stayed plausible, when the model was not sure. Null when there is no real alternative. When two or more types stay equally plausible the model should use type_code unknown instead, which sends the file to a human.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["type_code"],
+      "properties": {
+        "type_code": {
+          "type": "string",
+          "enum": [
+            "questionnaire",
+            "data_layout",
+            "questionnaire_support",
+            "annual_report",
+            "quarterly_report",
+            "monthly_report",
+            "methodology",
+            "sampling",
+            "manual",
+            "codebook",
+            "industry_classification_isic",
+            "industry_classification_other",
+            "occupation_classification_isco",
+            "occupation_classification_other",
+            "subnational_classification",
+            "other",
+            "unknown",
+            "unreadable"
+          ]
+        },
+        "destination": {
+          "type": ["string", "null"],
+          "enum": ["Questionnaires", "Technical", null]
+        },
+        "note": {
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "review_reason": {
+      "description": "A short plain-text reason to send this file to a human, when the model believes it should not be filed automatically. Null when the model raises no reason.",
+      "type": ["string", "null"]
+    },
+    "blocking_flags": {
+      "description": "The hard-stop conditions the model can detect by reading the file, each with a stable code from the blocking_conditions list and a short note. This covers only the conditions a model can see from one file; deterministic and batch-level conditions (duplicate names, existing target, schema failure, ReadMe rules, master and harmonized conflict, and the document_year_mismatch check that compares document_year_stated with the folder year) are raised later by code, not here. An empty list means the model raised no blocking flag.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code"],
+        "properties": {
+          "code": {
+            "description": "The blocking condition the model detected.",
+            "type": "string",
+            "enum": [
+              "file_unreadable",
+              "classified_unknown",
+              "file_unrelated_to_survey",
+              "file_bundles_multiple_documents",
+              "descriptor_undeterminable"
+            ]
+          },
+          "note": {
+            "description": "A short plain note explaining the flag.",
+            "type": ["string", "null"]
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "$comment": "An unreadable file cannot be judged at all, so its destination is null and its certainty is not_applicable.",
+      "if": {
+        "properties": { "type_code": { "const": "unreadable" } },
+        "required": ["type_code"]
+      },
+      "then": {
+        "properties": {
+          "certainty": { "const": "not_applicable" },
+          "destination": { "const": null }
+        }
+      }
+    },
+    {
+      "$comment": "An encrypted, corrupted, unsupported, or empty file counts as unreadable, so type_code must be unreadable. Combined with the branch above, it can never validate as a sure, auto-filed document.",
+      "if": {
+        "properties": {
+          "readability_status": {
+            "enum": ["encrypted", "corrupted", "unsupported", "empty"]
+          }
+        },
+        "required": ["readability_status"]
+      },
+      "then": {
+        "properties": {
+          "type_code": { "const": "unreadable" }
+        },
+        "required": ["type_code"]
+      }
+    },
+    {
+      "$comment": "When the model is sure, there are no fields left to check, so uncertain_fields must be empty.",
+      "if": {
+        "properties": { "certainty": { "const": "sure" } },
+        "required": ["certainty"]
+      },
+      "then": {
+        "properties": {
+          "uncertain_fields": { "maxItems": 0 }
+        }
+      }
+    },
+    {
+      "$comment": "An ISIC industry classification must carry a real ISIC version token.",
+      "if": {
+        "properties": { "type_code": { "const": "industry_classification_isic" } },
+        "required": ["type_code"]
+      },
+      "then": {
+        "properties": {
+          "classification_version": {
+            "type": "string",
+            "enum": ["ISIC-R2-", "ISIC-R3-", "ISIC-R3.1-", "ISIC-R4-"]
+          }
+        },
+        "required": ["classification_version"]
+      }
+    },
+    {
+      "$comment": "An ISCO occupation classification must carry a real ISCO version token.",
+      "if": {
+        "properties": { "type_code": { "const": "occupation_classification_isco" } },
+        "required": ["type_code"]
+      },
+      "then": {
+        "properties": {
+          "classification_version": {
+            "type": "string",
+            "enum": ["ISCO-1968-", "ISCO-1988-", "ISCO-2008-"]
+          }
+        },
+        "required": ["classification_version"]
+      }
+    },
+    {
+      "$comment": "Every type that is not a standard ISIC or ISCO classification must leave classification_version null.",
+      "if": {
+        "properties": {
+          "type_code": {
+            "not": {
+              "enum": [
+                "industry_classification_isic",
+                "occupation_classification_isco"
+              ]
+            }
+          }
+        },
+        "required": ["type_code"]
+      },
+      "then": {
+        "properties": {
+          "classification_version": { "const": null }
+        }
+      }
+    }
+  ]
+}

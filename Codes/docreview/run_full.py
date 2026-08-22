@@ -1,0 +1,283 @@
+"""Step 2.9 - Full-path orchestrator (read path + optional WRITE path).
+
+Runs the read path (2.1 -> 2.7) and then the filing write path (2.9). Dry-run is
+the DEFAULT: with no ``--live`` flag the tool reports the intended moves and
+touches no survey file. ``--live`` actually renames and files the ``auto_file``
+documents into their Doc subfolders, safely (copy -> verify -> remove, never
+overwrite), and stops on the first failure.
+
+The audit log reuses the review/audit shapes from ``review.render`` and patches
+the ``mode`` and ``verification`` fields to reflect what really happened:
+  * mode: 'live' vs 'dry_run'
+  * action 'filed' + verification 'passed' on files actually filed in live mode
+  * dry-run leaves verification empty (nothing moved)
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import sys
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from contracts import load_contracts, DEFAULT_CONTRACTS_DIR
+import classifier_config as classifier_config_mod
+import filing as filing_mod
+import run_read_path
+from vendored import atomic_text, atomic_json
+
+MODULE_DIR = Path(__file__).resolve().parent
+
+
+_DEFAULT_HALT_REASON = "Batch halted before filing; nothing moved."
+
+
+def _halt_reason(base_entries: list[dict[str, Any]]) -> str:
+    """Name the batch stop for a halted-run's downgraded auto_file rows.
+
+    The render appends one batch-stop entry (``action: blocked`` with an empty
+    ``from_name``) carrying the "Batch halted: <codes>" reason. Reuse that so the
+    downgraded rows name the same stop; fall back to a generic message if it is
+    absent.
+    """
+    for entry in base_entries:
+        if entry.get("action") == "blocked" and not entry.get("from_name"):
+            reason = entry.get("review_reason")
+            if reason:
+                return str(reason)
+    return _DEFAULT_HALT_REASON
+
+
+def build_audit(
+    base_entries: list[dict[str, Any]],
+    filing_report: filing_mod.FilingReport,
+    live: bool,
+    attribution: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Patch the dry-run audit entries to reflect the filing outcome.
+
+    ``base_entries`` come from ``review.render`` (mode dry_run, verification
+    empty). We copy them and set:
+      * mode -> 'live' or 'dry_run'
+      * for a 'filed' entry whose source was actually filed in live mode,
+        verification -> 'passed'
+      * when a live batch HALTED (``filing_report.halted``): the batch never
+        filed anything, so every would-be 'filed' entry becomes a 'blocked'
+        entry with verification empty and a review_reason naming the batch
+        stop. Nothing moved, so nothing may claim ``action: filed``.
+      * when a live per-file filing FAILED mid-batch (``filing_report.failed``):
+        - the failing file's entry becomes a 'blocked' entry carrying
+          verification 'failed' and the error message (the batch-stop record);
+        - the auto_file files that were never attempted
+          (``filing_report.not_attempted``) become 'skipped': they were left in
+          place and no action was taken.
+    Everything else (from_name, to_name, destination, blocking_conditions,
+    versions, ...) is already correct from the render.
+
+    ``attribution`` is the classifier provenance (mode, model id, prompt
+    version, page policy, config hash). It is stamped on every entry beside the
+    contract ``versions`` block, because "which rules were used" and "which
+    model and prompt produced this answer" are the same question a year from
+    now, and neither is recoverable after the fact.
+    """
+    mode = "live" if live else "dry_run"
+    filed_files = filing_report.filed_files  # empty in dry-run / halted
+    failed = filing_report.failed if live else None
+    failed_name = failed["from_name"] if failed else None
+    not_attempted = set(filing_report.not_attempted) if live else set()
+    halted = bool(filing_report.halted) and live
+    halt_reason = _halt_reason(base_entries) if halted else ""
+    entries = copy.deepcopy(base_entries)
+    for entry in entries:
+        entry["mode"] = mode
+        if attribution:
+            entry["classifier"] = dict(attribution)
+        if entry.get("action") != "filed":
+            continue
+        name = entry.get("file")
+        if halted:
+            # The batch halted before filing: nothing moved, so this would-be
+            # 'filed' row is blocked, not filed. Left in place, no verification.
+            entry["action"] = "blocked"
+            entry["verification"] = ""
+            entry["to_name"] = ""
+            entry["destination"] = ""
+            entry["review_reason"] = halt_reason
+        elif live and name in filed_files:
+            entry["verification"] = "passed"
+        elif failed is not None and name == failed_name:
+            # The file whose filing failed: one blocked entry, verification
+            # failed, with the error message. It was left in place.
+            entry["action"] = "blocked"
+            entry["verification"] = "failed"
+            entry["error"] = failed["error"]
+            entry["to_name"] = ""
+            entry["destination"] = ""
+            entry["review_reason"] = "Filing operation failed its check; batch stopped."
+        elif name in not_attempted:
+            # Never attempted because the batch stopped first: left in place.
+            entry["action"] = "skipped"
+            entry["verification"] = ""
+            entry["to_name"] = ""
+            entry["destination"] = ""
+        else:
+            # dry-run, halted, or non-filed entries keep verification empty.
+            entry["verification"] = ""
+    return entries
+
+
+def _write_outputs(
+    result: run_read_path.ReadPathResult,
+    audit_entries: list[dict[str, Any]],
+    out_dir: Path,
+    run_id: str,
+) -> dict[str, Path]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    md_path = out_dir / "review_table.md"
+    csv_path = out_dir / "review_table.csv"
+    log_path = out_dir / f"doc_actions_{run_id}.log"
+    atomic_text(md_path, result.render.markdown)
+    atomic_text(csv_path, result.render.csv)
+    atomic_json(log_path, audit_entries)
+    return {"markdown": md_path, "csv": csv_path, "audit": log_path}
+
+
+def run_full(
+    doc_dir: Path | str,
+    responses_path: Path | str | None,
+    contracts: Any,
+    run_id: str,
+    timestamp: str,
+    live: bool,
+    config: Any = None,
+    provider: Any = None,
+) -> dict[str, Any]:
+    """Run the read path then the filing write path.
+
+    ``doc_root`` (where files land) is the parent of ``doc_dir`` (the Doc
+    folder's survey root). Returns a dict with the read-path result, the filing
+    report, and the patched audit entries.
+
+    ``live`` is FILING only. It is deliberately a different switch from the
+    classifier's mode: a live classifier run reads documents and proposes
+    names, and still moves nothing unless ``live`` is set here. The two are
+    never derived from one another.
+    """
+    result = run_read_path.run_read_path(
+        doc_dir, responses_path, contracts, run_id, timestamp,
+        config=config, provider=provider,
+    )
+    doc_root = Path(doc_dir).resolve().parent
+
+    filing_report = filing_mod.run_filing(
+        result.rows,
+        blocking_halt=result.blocking.halt,
+        doc_root=doc_root,
+        live=live,
+    )
+    audit_entries = build_audit(
+        result.render.audit_entries,
+        filing_report,
+        live,
+        attribution=result.summary.get("attribution"),
+    )
+    return {
+        "result": result,
+        "filing": filing_report,
+        "audit_entries": audit_entries,
+    }
+
+
+def _print_summary(bundle: dict[str, Any], paths: dict[str, Path], live: bool) -> None:
+    result = bundle["result"]
+    filing_report: filing_mod.FilingReport = bundle["filing"]
+    s = result.summary
+    mode = "LIVE" if live else "DRY RUN"
+    print(f"=== GLD document-review FULL PATH ({mode}) ===")
+    print(f"Survey: {result.manifest.survey_id}  context: {result.manifest.folder_context}")
+    # Two independent switches, printed together so nobody confuses them.
+    run_read_path.print_classifier_banner(s)
+    print(f"Filing: {'LIVE (files will move)' if live else 'dry run (nothing moves)'}")
+    print(f"Intake files: {s['total_files']}")
+    print(f"  auto_file   : {s['auto_file']}")
+    print(f"  needs_human : {s['needs_human']}")
+    print(f"Batch halted: {s['halted']}")
+    if s["batch_conditions"]:
+        print(f"  batch conditions: {', '.join(s['batch_conditions'])}")
+    if filing_report.halted:
+        print("Filing: NOTHING moved (batch halted).")
+    elif live:
+        print(f"Filing (live): {len(filing_report.filed_files)} file(s) renamed and moved:")
+        for rec in filing_report.records:
+            print(f"  filed  {rec['from_name']}  ->  {rec['to']}  (verified)")
+        if filing_report.failed:
+            print(f"  FAILED {filing_report.failed['from_name']}: {filing_report.failed['error']}")
+            if filing_report.not_attempted:
+                print(f"  not attempted (left in place): {', '.join(filing_report.not_attempted)}")
+    else:
+        print(f"Filing (dry run): {len(filing_report.records)} intended move(s), nothing moved:")
+        for rec in filing_report.records:
+            print(f"  would file  {rec['from_name']}  ->  {rec['to']}")
+    print(f"Review table (md) : {paths['markdown']}")
+    print(f"Review table (csv): {paths['csv']}")
+    print(f"Audit log         : {paths['audit']}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="GLD document-review full path (dry run by default; --live files)."
+    )
+    parser.add_argument("--doc-dir", required=True, help="Path to a survey Doc folder.")
+    parser.add_argument("--responses", default=None,
+                        help="Path to responses.json (fixture mode). Ignored in live mode.")
+    parser.add_argument("--model-config", default=None,
+                        help="Path to a classifier config YAML. Omitted means the committed "
+                             "fixture-mode default, which never calls a model. A live config "
+                             "makes the CLASSIFIER call a model; it does NOT file anything, "
+                             "which still needs --live.")
+    parser.add_argument("--contracts-dir", default=str(DEFAULT_CONTRACTS_DIR),
+                        help="Path to the frozen contracts (Environment Prepping).")
+    parser.add_argument("--out", default=str(MODULE_DIR / "out"),
+                        help="Output directory (inside the module; never the survey folder).")
+    parser.add_argument("--run-id", default="RUN_LOCAL", help="Injected run id (deterministic).")
+    parser.add_argument("--timestamp", default="1970-01-01T00:00:00Z",
+                        help="Injected ISO timestamp (deterministic).")
+    parser.add_argument("--live", action="store_true",
+                        help="Actually file the documents. Default is dry-run (move nothing). "
+                             "This is the FILING switch only; it never turns the classifier on.")
+    args = parser.parse_args(argv)
+
+    contracts = load_contracts(args.contracts_dir)
+    try:
+        config = classifier_config_mod.load_classifier_config(args.model_config)
+    except classifier_config_mod.ConfigError as exc:
+        print(f"ERROR: classifier config: {exc}", file=sys.stderr)
+        return 2
+    run_read_path.warn_if_responses_ignored(args.responses, config)
+    try:
+        bundle = run_full(
+            args.doc_dir, args.responses, contracts, args.run_id, args.timestamp,
+            live=args.live, config=config,
+        )
+    except run_read_path.CostGuardExceeded as exc:
+        # Before any model call and before any file moved.
+        print(f"REFUSED: {exc}", file=sys.stderr)
+        return 2
+    except run_read_path.classifier_errors() as exc:
+        # The classifier failed, so the read path never finished. Filing runs
+        # only on a completed read path, so nothing moved.
+        print(f"ERROR: the classifier failed; nothing was filed: {exc}", file=sys.stderr)
+        return 3
+    paths = _write_outputs(bundle["result"], bundle["audit_entries"], Path(args.out), args.run_id)
+    _print_summary(bundle, paths, live=args.live)
+    # A live per-file failure is a nonzero exit, but only AFTER outputs (audit
+    # log + review table) are written, so the failure is never silent.
+    if bundle["filing"].failed:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

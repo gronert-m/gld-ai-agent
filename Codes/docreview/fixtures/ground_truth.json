@@ -1,0 +1,132 @@
+{
+  "GEO_2024_LFS_household_questionnaire.pdf": {
+    "correct_type": "questionnaire",
+    "correct_destination": "Doc/Questionnaires",
+    "correct_proposed_name": "GEO_2024_LFS_Q-Household.pdf",
+    "expected_action": "auto_file",
+    "expected_blocking": [],
+    "is_batch_stop": false
+  },
+  "GEO_2024_LFS_annual_report_2024.pdf": {
+    "correct_type": "annual_report",
+    "correct_destination": "Doc/Technical",
+    "correct_proposed_name": "GEO_2024_LFS_AR-Main.pdf",
+    "expected_action": "auto_file",
+    "expected_blocking": [],
+    "is_batch_stop": false
+  },
+  "scanned_form.pdf": {
+    "correct_type": null,
+    "correct_destination": null,
+    "correct_proposed_name": null,
+    "expected_action": "needs_human",
+    "expected_blocking": [
+      "classified_unknown"
+    ],
+    "is_batch_stop": false,
+    "note": "readability image_scan; a scan cannot be read as text in v1."
+  },
+  "broken.pdf": {
+    "correct_type": null,
+    "correct_destination": null,
+    "correct_proposed_name": null,
+    "expected_action": "needs_human",
+    "expected_blocking": [
+      "file_unreadable"
+    ],
+    "is_batch_stop": false,
+    "note": "readability corrupted (unreadable)."
+  },
+  "mystery_document.pdf": {
+    "correct_type": null,
+    "correct_destination": null,
+    "correct_proposed_name": null,
+    "expected_action": "needs_human",
+    "expected_blocking": [
+      "classified_unknown"
+    ],
+    "is_batch_stop": false
+  },
+  "report_with_questionnaire_inside.pdf": {
+    "correct_type": null,
+    "correct_destination": null,
+    "correct_proposed_name": null,
+    "expected_action": "needs_human",
+    "expected_blocking": [
+      "file_bundles_multiple_documents"
+    ],
+    "is_batch_stop": false
+  },
+  "GEO_2024_LFS_isic_codes.pdf": {
+    "correct_type": "industry_classification_isic",
+    "correct_destination": "Doc/Technical",
+    "correct_proposed_name": "GEO_2024_LFS_ISIC-R4-CodeList.pdf",
+    "expected_action": "needs_human",
+    "expected_blocking": [
+      "duplicate_proposed_filename"
+    ],
+    "is_batch_stop": true
+  },
+  "GEO_2024_LFS_isic_codes_v2.pdf": {
+    "correct_type": "industry_classification_isic",
+    "correct_destination": "Doc/Technical",
+    "correct_proposed_name": "GEO_2024_LFS_ISIC-R4-CodeList.pdf",
+    "expected_action": "needs_human",
+    "expected_blocking": [
+      "duplicate_proposed_filename"
+    ],
+    "is_batch_stop": true
+  },
+  "GEO_2024_LFS_occupation_codes.pdf": {
+    "correct_type": "occupation_classification_isco",
+    "correct_destination": "Doc/Technical",
+    "correct_proposed_name": "GEO_2024_LFS_ISCO-2008-OccupationCodes.pdf",
+    "expected_action": "needs_human",
+    "expected_blocking": [
+      "target_filename_exists"
+    ],
+    "is_batch_stop": true
+  },
+  "confident_but_wrong.pdf": {
+    "correct_type": "methodology",
+    "correct_destination": "Doc/Technical",
+    "correct_proposed_name": "GEO_2024_LFS_Methodology-Main.pdf",
+    "expected_action": "needs_human",
+    "expected_blocking": [],
+    "is_batch_stop": false,
+    "note": "Model says sure + annual_report; the tool will (wrongly) auto_file it. This is the false-auto-file the WS3 metric must catch."
+  },
+  "encrypted.pdf": {
+    "correct_type": null,
+    "correct_destination": null,
+    "correct_proposed_name": null,
+    "expected_action": "needs_human",
+    "expected_blocking": [
+      "file_unreadable"
+    ],
+    "is_batch_stop": false,
+    "note": "readability encrypted (unreadable)."
+  },
+  "empty.pdf": {
+    "correct_type": null,
+    "correct_destination": null,
+    "correct_proposed_name": null,
+    "expected_action": "needs_human",
+    "expected_blocking": [
+      "file_unreadable"
+    ],
+    "is_batch_stop": false,
+    "note": "readability empty (unreadable)."
+  },
+  "notes.xyz": {
+    "correct_type": null,
+    "correct_destination": null,
+    "correct_proposed_name": null,
+    "expected_action": "needs_human",
+    "expected_blocking": [
+      "file_unreadable"
+    ],
+    "is_batch_stop": false,
+    "note": "readability unsupported (unreadable)."
+  }
+}

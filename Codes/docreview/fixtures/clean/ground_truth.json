@@ -1,0 +1,29 @@
+{
+  "GEO_2024_LFS_household_questionnaire.pdf": {
+    "correct_type": "questionnaire",
+    "correct_destination": "Doc/Questionnaires",
+    "correct_proposed_name": "GEO_2024_LFS_Q-Household.pdf",
+    "expected_action": "auto_file",
+    "expected_blocking": [],
+    "is_batch_stop": false
+  },
+  "GEO_2024_LFS_annual_report.pdf": {
+    "correct_type": "annual_report",
+    "correct_destination": "Doc/Technical",
+    "correct_proposed_name": "GEO_2024_LFS_AR-Main.pdf",
+    "expected_action": "auto_file",
+    "expected_blocking": [],
+    "is_batch_stop": false
+  },
+  "empty.pdf": {
+    "correct_type": null,
+    "correct_destination": null,
+    "correct_proposed_name": null,
+    "expected_action": "needs_human",
+    "expected_blocking": [
+      "file_unreadable"
+    ],
+    "is_batch_stop": false,
+    "note": "readability empty (unreadable); left untouched by filing."
+  }
+}

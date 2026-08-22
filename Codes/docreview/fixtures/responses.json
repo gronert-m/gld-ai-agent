@@ -1,0 +1,171 @@
+{
+  "GEO_2024_LFS_household_questionnaire.pdf": {
+    "current_file_name": "GEO_2024_LFS_household_questionnaire.pdf",
+    "readability_status": "machine_readable",
+    "survey_identifier_determined": true,
+    "survey_identifier": "GEO_2024_LFS",
+    "type_code": "questionnaire",
+    "destination": "Questionnaires",
+    "descriptor": "Household",
+    "certainty": "sure",
+    "evidence": [
+      {
+        "decision": "type_code",
+        "location": "page 1",
+        "finding": "Numbered survey questions put to respondents."
+      }
+    ]
+  },
+  "GEO_2024_LFS_annual_report_2024.pdf": {
+    "current_file_name": "GEO_2024_LFS_annual_report_2024.pdf",
+    "readability_status": "machine_readable",
+    "survey_identifier_determined": true,
+    "survey_identifier": "GEO_2024_LFS",
+    "type_code": "annual_report",
+    "destination": "Technical",
+    "descriptor": "Main",
+    "certainty": "sure",
+    "evidence": [
+      {
+        "decision": "type_code",
+        "location": "page 1",
+        "finding": "Titled Annual Report 2024 with yearly findings."
+      }
+    ]
+  },
+  "scanned_form.pdf": {
+    "current_file_name": "scanned_form.pdf",
+    "readability_status": "image_scan",
+    "survey_identifier_determined": true,
+    "survey_identifier": "GEO_2024_LFS",
+    "type_code": "unknown",
+    "destination": null,
+    "descriptor": null,
+    "certainty": "review",
+    "evidence": [
+      {
+        "decision": "readability",
+        "finding": "Scanned image with no extractable text; type cannot be read."
+      }
+    ],
+    "blocking_flags": [
+      {
+        "code": "classified_unknown",
+        "note": "Image scan cannot be read as text in v1."
+      }
+    ]
+  },
+  "mystery_document.pdf": {
+    "current_file_name": "mystery_document.pdf",
+    "readability_status": "machine_readable",
+    "survey_identifier_determined": true,
+    "survey_identifier": "GEO_2024_LFS",
+    "type_code": "unknown",
+    "destination": null,
+    "descriptor": null,
+    "certainty": "review",
+    "evidence": [
+      {
+        "finding": "Content does not match any known document type."
+      }
+    ],
+    "blocking_flags": [
+      {
+        "code": "classified_unknown",
+        "note": "Purpose cannot be determined."
+      }
+    ]
+  },
+  "report_with_questionnaire_inside.pdf": {
+    "current_file_name": "report_with_questionnaire_inside.pdf",
+    "readability_status": "machine_readable",
+    "survey_identifier_determined": true,
+    "survey_identifier": "GEO_2024_LFS",
+    "type_code": "annual_report",
+    "destination": "Technical",
+    "descriptor": "Combined",
+    "certainty": "review",
+    "uncertain_fields": [
+      "type_code"
+    ],
+    "evidence": [
+      {
+        "location": "pages 1-2",
+        "finding": "A report that also embeds a household questionnaire annex."
+      }
+    ],
+    "blocking_flags": [
+      {
+        "code": "file_bundles_multiple_documents",
+        "note": "Report bundles a separate questionnaire."
+      }
+    ]
+  },
+  "GEO_2024_LFS_isic_codes.pdf": {
+    "current_file_name": "GEO_2024_LFS_isic_codes.pdf",
+    "readability_status": "machine_readable",
+    "survey_identifier_determined": true,
+    "survey_identifier": "GEO_2024_LFS",
+    "type_code": "industry_classification_isic",
+    "destination": "Technical",
+    "descriptor": "CodeList",
+    "classification_version": "ISIC-R4-",
+    "certainty": "sure",
+    "evidence": [
+      {
+        "decision": "classification_version",
+        "finding": "ISIC Rev.4 industry code list."
+      }
+    ]
+  },
+  "GEO_2024_LFS_isic_codes_v2.pdf": {
+    "current_file_name": "GEO_2024_LFS_isic_codes_v2.pdf",
+    "readability_status": "machine_readable",
+    "survey_identifier_determined": true,
+    "survey_identifier": "GEO_2024_LFS",
+    "type_code": "industry_classification_isic",
+    "destination": "Technical",
+    "descriptor": "CodeList",
+    "classification_version": "ISIC-R4-",
+    "certainty": "sure",
+    "evidence": [
+      {
+        "decision": "classification_version",
+        "finding": "ISIC Rev.4 industry code list (second copy)."
+      }
+    ]
+  },
+  "GEO_2024_LFS_occupation_codes.pdf": {
+    "current_file_name": "GEO_2024_LFS_occupation_codes.pdf",
+    "readability_status": "machine_readable",
+    "survey_identifier_determined": true,
+    "survey_identifier": "GEO_2024_LFS",
+    "type_code": "occupation_classification_isco",
+    "destination": "Technical",
+    "descriptor": "OccupationCodes",
+    "classification_version": "ISCO-2008-",
+    "certainty": "sure",
+    "evidence": [
+      {
+        "decision": "classification_version",
+        "finding": "ISCO-2008 occupation classification."
+      }
+    ]
+  },
+  "confident_but_wrong.pdf": {
+    "current_file_name": "confident_but_wrong.pdf",
+    "readability_status": "machine_readable",
+    "survey_identifier_determined": true,
+    "survey_identifier": "GEO_2024_LFS",
+    "type_code": "annual_report",
+    "destination": "Technical",
+    "descriptor": "Overview",
+    "certainty": "sure",
+    "evidence": [
+      {
+        "decision": "type_code",
+        "finding": "Model is confident this is an annual report (it is actually methodology)."
+      }
+    ]
+  }
+}

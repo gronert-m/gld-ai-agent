@@ -1,0 +1,100 @@
+# This is the list of hard stops for the document review step. When any one of
+# these is true, the file is not filed automatically. A hard stop is a hard stop.
+# It overrides the certainty value whatever that value is, so a file the model
+# called sure is stopped just like one it called review or not_applicable, and it
+# overrides the auto_file_risk level of the document type as well. There is no
+# number anywhere in this decision. Each condition has a stable code so the review
+# table and the audit log can point to the same reason by name. The action is
+# either to send
+# the single file to a person, or to stop the whole batch so nothing else moves
+# until a person looks. The batch stops are the cases that could overwrite or lose
+# a good file, or that touch the protected ReadMe. Everything else is a per-file
+# hand-off to a reviewer. This grounds in section 33 of the workplan, and the
+# batch stops follow the safe file operation rules in section 34.
+
+version: 1
+overrides_certainty: true
+actions: [route_to_human_review, block_batch]
+
+conditions:
+  # We cannot open or read the file at all, so we cannot classify it.
+  - code: file_unreadable
+    when: The file is corrupt, encrypted, empty, or in a format we cannot open, so no content can be read.
+    action: route_to_human_review
+
+  # We can read the file but we cannot tell what it is, or two types fit equally.
+  - code: classified_unknown
+    when: The file is classified as Unknown because its purpose cannot be determined or two types remain equally plausible.
+    action: route_to_human_review
+
+  # The document states a year of its own, and it is not the year of the folder
+  # we are filing into. This is the wrong-round trap. A statistics office reuses
+  # the same questionnaire and the same manual for years, and someone hands us
+  # the 2019 form when we are building the 2023 round. The file looks right, it
+  # reads right, and nothing else in the name would ever show the difference,
+  # because the folder year is what goes into the filename. If we file it
+  # quietly, the whole country-year is documented with the wrong instrument, and
+  # anyone who later checks a variable against that form is reading the wrong
+  # paper. So a person looks at this one file. We do not stop the batch for it,
+  # because one file from the wrong year says nothing about the rest of the run,
+  # and holding up the other files would cost more than it saves.
+  - code: document_year_mismatch
+    when: The document states its own year and that year is not the year of the survey folder it is being filed into.
+    action: route_to_human_review
+
+  # We cannot read the survey identifier from the file, so we cannot name it.
+  - code: survey_identifier_unparseable
+    when: The survey identifier needed for the filename cannot be parsed.
+    action: route_to_human_review
+
+  # The AI returned output that does not fit the required schema. Validation runs
+  # on the whole batch at once, so a failure means no field of any file in the
+  # batch can be trusted, and the whole batch is stopped.
+  - code: schema_validation_failed
+    when: The AI output does not pass schema validation.
+    action: block_batch
+
+  # Two files in the same run would be given the exact same new name.
+  - code: duplicate_proposed_filename
+    when: Two files receive the same proposed filename in the same run.
+    action: block_batch
+
+  # A file with the proposed new name is already there, and we never overwrite.
+  - code: target_filename_exists
+    when: A file with the proposed target filename already exists at the destination.
+    action: block_batch
+
+  # The chosen folder is not one of the two folders we are allowed to write to.
+  - code: destination_outside_allowed
+    when: The proposed destination is outside the Questionnaires or Technical folders.
+    action: route_to_human_review
+
+  # The required ReadMe file would have its name changed by the run.
+  - code: readme_would_be_renamed
+    when: The mandatory ReadMe file would be renamed.
+    action: block_batch
+
+  # The required ReadMe file is not present where it should be.
+  - code: readme_missing
+    when: The mandatory ReadMe file is missing.
+    action: block_batch
+
+  # The file does not seem to belong to this survey at all.
+  - code: file_unrelated_to_survey
+    when: A file appears to be unrelated to the survey.
+    action: route_to_human_review
+
+  # The file holds several separate documents that may each need their own name.
+  - code: file_bundles_multiple_documents
+    when: A file contains several distinct documents that may need to be split.
+    action: route_to_human_review
+
+  # We cannot work out a descriptor that the filename rules require.
+  - code: descriptor_undeterminable
+    when: A required descriptor cannot be determined.
+    action: route_to_human_review
+
+  # A master and a harmonized copy disagree in a way that could overwrite a good file.
+  - code: master_harmonized_conflict
+    when: Master and harmonized versions conflict in a way that could overwrite a valid file.
+    action: block_batch
