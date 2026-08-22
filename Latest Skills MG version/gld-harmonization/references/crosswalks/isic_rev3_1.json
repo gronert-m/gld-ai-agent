@@ -9,17 +9,17 @@
   "aggregate_variable": "industrycat4",
   "code_token": "First two characters of industrycat_isic. All digits: an ISIC division. A single letter: an ISIC section.",
   "derived_from": "gld-single-year-validation/scripts/gld_validation/checks_bivariate.py::_correct_isic3 (Step 5 applies one branch to isic_3 and isic_3.1).",
-  "note": "Rev.3.1 revised class and group detail below the division level but left the division and section boundaries used by the GLD industrycat10 grouping unchanged, so the bands are identical to Rev.3. The file is kept separate rather than aliased so that a future divergence is a data edit, not a code edit.",
+  "note": "Rev.3.1 revised class and group detail below the division level but left the division and section boundaries used by the GLD industrycat10 grouping unchanged, so the bands are identical to Rev.3. Kept separate rather than aliased so a future divergence is a data edit, not a code edit. Fishing (section B, division 5) maps to GLD 1 Agriculture, not to mining.",
   "bands": [
-    {"industrycat10": 1,  "industrycat4": 1, "divisions": [[1, 5]],   "sections": ["A", "B"],                "label": "Agriculture"},
-    {"industrycat10": 2,  "industrycat4": 2, "divisions": [[10, 14]], "sections": ["C"],                     "label": "Mining"},
-    {"industrycat10": 3,  "industrycat4": 2, "divisions": [[15, 37]], "sections": ["D"],                     "label": "Manufacturing"},
-    {"industrycat10": 4,  "industrycat4": 2, "divisions": [[40, 41]], "sections": ["E"],                     "label": "Public utilities"},
-    {"industrycat10": 5,  "industrycat4": 2, "divisions": [[45, 45]], "sections": ["F"],                     "label": "Construction"},
-    {"industrycat10": 6,  "industrycat4": 3, "divisions": [[50, 55]], "sections": ["G", "H"],                "label": "Commerce"},
-    {"industrycat10": 7,  "industrycat4": 3, "divisions": [[60, 64]], "sections": ["I"],                     "label": "Transport and Communications"},
-    {"industrycat10": 8,  "industrycat4": 3, "divisions": [[65, 74]], "sections": ["J", "K"],                "label": "Financial and Business Services"},
-    {"industrycat10": 9,  "industrycat4": 3, "divisions": [[75, 75]], "sections": ["L"],                     "label": "Public Administration"},
-    {"industrycat10": 10, "industrycat4": 4, "divisions": [[80, 99]], "sections": ["M", "N", "O", "P", "Q"], "label": "Other Services, Unspecified"}
+    {"industrycat10": 1,  "industrycat4": 1, "divisions": [[1, 2], [5, 5]],                        "sections": ["A", "B"],                "label": "Agriculture"},
+    {"industrycat10": 2,  "industrycat4": 2, "divisions": [[10, 14]],                              "sections": ["C"],                     "label": "Mining"},
+    {"industrycat10": 3,  "industrycat4": 2, "divisions": [[15, 37]],                              "sections": ["D"],                     "label": "Manufacturing"},
+    {"industrycat10": 4,  "industrycat4": 2, "divisions": [[40, 41]],                              "sections": ["E"],                     "label": "Public utilities"},
+    {"industrycat10": 5,  "industrycat4": 2, "divisions": [[45, 45]],                              "sections": ["F"],                     "label": "Construction"},
+    {"industrycat10": 6,  "industrycat4": 3, "divisions": [[50, 52], [55, 55]],                    "sections": ["G", "H"],                "label": "Commerce"},
+    {"industrycat10": 7,  "industrycat4": 3, "divisions": [[60, 64]],                              "sections": ["I"],                     "label": "Transport and Communications"},
+    {"industrycat10": 8,  "industrycat4": 3, "divisions": [[65, 67], [70, 74]],                    "sections": ["J", "K"],                "label": "Financial and Business Services"},
+    {"industrycat10": 9,  "industrycat4": 3, "divisions": [[75, 75]],                              "sections": ["L"],                     "label": "Public Administration"},
+    {"industrycat10": 10, "industrycat4": 4, "divisions": [[80, 80], [85, 85], [90, 93], [95, 95], [99, 99]], "sections": ["M", "N", "O", "P", "Q"], "label": "Other Services, Unspecified"}
   ]
 }

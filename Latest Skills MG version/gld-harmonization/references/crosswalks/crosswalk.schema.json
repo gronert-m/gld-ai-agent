@@ -1,0 +1,288 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.gld.worldbank.org/gld-harmonization/crosswalk-1.0.json",
+  "title": "GLD classification crosswalk",
+  "description": "Schema every crosswalk file in this directory must satisfy: the per-version ISIC band tables (isic_rev*.json) that map industrycat_isic -> industrycat10 -> industrycat4, and the per-version ISCO prefix tables (isco_*.json) that map occup_isco -> occup -> occup_skill. validate_step3_dataset.py re-derives the aggregate category from the raw classification code by reading these files, so a file's tables ARE the authoritative mapping. A crosswalk carries EXACTLY the dictionary's ranges: see $defs/division_range for the rule that a band's `divisions` must list each section's OWN range and must NEVER collapse across division numbers the GLD variable dictionary (VAR-industrycat10.md) did not list.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$id",
+    "classification",
+    "version",
+    "title",
+    "consistency",
+    "code_variable",
+    "category_variable"
+  ],
+  "properties": {
+    "$id": {
+      "type": "string",
+      "pattern": "^gld-crosswalk-",
+      "description": "Stable identifier for this crosswalk file, e.g. gld-crosswalk-isic-rev4-1.0."
+    },
+    "classification": {
+      "enum": ["isic", "isco"],
+      "description": "Which classification family this file belongs to. isic files carry `bands`; isco files carry `prefixes`."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(isic|isco)_[0-9][0-9a-z._]*$",
+      "description": "The version token carried in the harmonized isic_version / isco_version variable, e.g. isic_2, isic_3, isic_3.1, isic_4, isco_1968, isco_1988, isco_2008. Must be registered in index.json."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "consistency": {
+      "enum": ["supported", "not_applicable"],
+      "description": "supported: the file carries a table and the Step 3 gate applies it. not_applicable: GLD publishes no rule for this version; the table is empty and the gate emits a not_applicable record (an UNVERIFIED relationship, not a passing check). Note: legacy files may still carry the value 'not_supported' — that value is NOT valid under this schema and must be updated to 'not_applicable'."
+    },
+    "code_variable": {
+      "type": "string",
+      "description": "The harmonized variable holding the raw classification code: industrycat_isic for isic, occup_isco for isco."
+    },
+    "category_variable": {
+      "type": "string",
+      "description": "The harmonized category re-derived from the code: industrycat10 for isic, occup for isco."
+    },
+    "aggregate_variable": {
+      "type": "string",
+      "description": "isic only: the broad collapse of category_variable, i.e. industrycat4. Absent on isco files."
+    },
+    "skill_variable": {
+      "type": "string",
+      "description": "isco only: the skill-level variable derived alongside occup, i.e. occup_skill. Absent on isic files."
+    },
+    "code_token": {
+      "type": "string",
+      "description": "Prose describing how the classification code is reduced to the token the table is keyed on (e.g. first two characters of industrycat_isic; first character of occup_isco). Required when consistency == supported."
+    },
+    "derived_from": {
+      "type": "string",
+      "description": "Optional provenance: the Step 5 checks_bivariate.py function this table mirrors, so the two gates stay one rule."
+    },
+    "note": {
+      "type": "string",
+      "description": "Optional free-text note about this version (e.g. why Rev.3.1 bands equal Rev.3)."
+    },
+    "not_applicable_reason": {
+      "type": "string",
+      "description": "Required when consistency == not_applicable: why GLD publishes no rule for this version."
+    },
+    "consequence": {
+      "type": "string",
+      "description": "Required when consistency == not_applicable: what the gate records and that the relationship is UNVERIFIED and needs a human."
+    },
+    "bands": {
+      "type": "array",
+      "description": "isic only. One band per GLD industrycat10 code (1..10). Each band lists the ISIC divisions and sections that map to that code. See $defs/isic_band and $defs/division_range for the exact-range rule.",
+      "items": {"$ref": "#/$defs/isic_band"}
+    },
+    "prefixes": {
+      "type": "array",
+      "description": "isco only. One row per ISCO major-group first digit, mapping it to occup and occup_skill.",
+      "items": {"$ref": "#/$defs/isco_prefix"}
+    }
+  },
+  "allOf": [
+    {
+      "$comment": "ISIC structural branch: variable names are fixed, bands is the table, isco-only keys are forbidden.",
+      "if": {
+        "required": ["classification"],
+        "properties": {"classification": {"const": "isic"}}
+      },
+      "then": {
+        "required": ["aggregate_variable", "bands"],
+        "properties": {
+          "code_variable": {"const": "industrycat_isic"},
+          "category_variable": {"const": "industrycat10"},
+          "aggregate_variable": {"const": "industrycat4"},
+          "skill_variable": false,
+          "prefixes": false
+        }
+      }
+    },
+    {
+      "$comment": "ISCO structural branch: variable names are fixed, prefixes is the table, isic-only keys are forbidden.",
+      "if": {
+        "required": ["classification"],
+        "properties": {"classification": {"const": "isco"}}
+      },
+      "then": {
+        "required": ["skill_variable", "prefixes"],
+        "properties": {
+          "code_variable": {"const": "occup_isco"},
+          "category_variable": {"const": "occup"},
+          "skill_variable": {"const": "occup_skill"},
+          "aggregate_variable": false,
+          "bands": false
+        }
+      }
+    },
+    {
+      "$comment": "ISIC + supported: bands must cover industrycat10 1..10 exactly once each; code_token required.",
+      "if": {
+        "required": ["classification", "consistency"],
+        "properties": {
+          "classification": {"const": "isic"},
+          "consistency": {"const": "supported"}
+        }
+      },
+      "then": {
+        "required": ["code_token"],
+        "properties": {
+          "bands": {
+            "type": "array",
+            "minItems": 10,
+            "maxItems": 10,
+            "allOf": [
+              {"contains": {"properties": {"industrycat10": {"const": 1}},  "required": ["industrycat10"]}, "minContains": 1, "maxContains": 1},
+              {"contains": {"properties": {"industrycat10": {"const": 2}},  "required": ["industrycat10"]}, "minContains": 1, "maxContains": 1},
+              {"contains": {"properties": {"industrycat10": {"const": 3}},  "required": ["industrycat10"]}, "minContains": 1, "maxContains": 1},
+              {"contains": {"properties": {"industrycat10": {"const": 4}},  "required": ["industrycat10"]}, "minContains": 1, "maxContains": 1},
+              {"contains": {"properties": {"industrycat10": {"const": 5}},  "required": ["industrycat10"]}, "minContains": 1, "maxContains": 1},
+              {"contains": {"properties": {"industrycat10": {"const": 6}},  "required": ["industrycat10"]}, "minContains": 1, "maxContains": 1},
+              {"contains": {"properties": {"industrycat10": {"const": 7}},  "required": ["industrycat10"]}, "minContains": 1, "maxContains": 1},
+              {"contains": {"properties": {"industrycat10": {"const": 8}},  "required": ["industrycat10"]}, "minContains": 1, "maxContains": 1},
+              {"contains": {"properties": {"industrycat10": {"const": 9}},  "required": ["industrycat10"]}, "minContains": 1, "maxContains": 1},
+              {"contains": {"properties": {"industrycat10": {"const": 10}}, "required": ["industrycat10"]}, "minContains": 1, "maxContains": 1}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "$comment": "ISIC + not_applicable: bands empty; reason and consequence required.",
+      "if": {
+        "required": ["classification", "consistency"],
+        "properties": {
+          "classification": {"const": "isic"},
+          "consistency": {"const": "not_applicable"}
+        }
+      },
+      "then": {
+        "required": ["not_applicable_reason", "consequence"],
+        "properties": {
+          "bands": {"type": "array", "maxItems": 0}
+        }
+      }
+    },
+    {
+      "$comment": "ISCO + supported: prefixes non-empty; code_token required.",
+      "if": {
+        "required": ["classification", "consistency"],
+        "properties": {
+          "classification": {"const": "isco"},
+          "consistency": {"const": "supported"}
+        }
+      },
+      "then": {
+        "required": ["code_token"],
+        "properties": {
+          "prefixes": {"type": "array", "minItems": 1}
+        }
+      }
+    },
+    {
+      "$comment": "ISCO + not_applicable: prefixes empty; reason and consequence required.",
+      "if": {
+        "required": ["classification", "consistency"],
+        "properties": {
+          "classification": {"const": "isco"},
+          "consistency": {"const": "not_applicable"}
+        }
+      },
+      "then": {
+        "required": ["not_applicable_reason", "consequence"],
+        "properties": {
+          "prefixes": {"type": "array", "maxItems": 0}
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "industrycat4_map": {
+      "title": "Canonical industrycat10 -> industrycat4 collapse",
+      "description": "The ONE shared collapse from the ten-category industrycat10 to the four-category industrycat4, taken verbatim from VAR-industrycat4.md (Stata recode: (1 = 1) (2 3 4 5 = 2) (6 7 8 9 = 3) (10 = 4)). Every isic band's `industrycat4` MUST equal industrycat4_map[str(industrycat10)]. This is enforced structurally on each band (see $defs/isic_band); it is published here so all three ISIC version agents read one identical mapping instead of re-deriving it. Keys are the industrycat10 value as a string; values are the industrycat4 value.",
+      "type": "object",
+      "const": {
+        "1": 1,
+        "2": 2,
+        "3": 2,
+        "4": 2,
+        "5": 2,
+        "6": 3,
+        "7": 3,
+        "8": 3,
+        "9": 3,
+        "10": 4
+      }
+    },
+    "division_range": {
+      "title": "Inclusive ISIC division range [lo, hi]",
+      "description": "A two-element array of non-negative integers [lo, hi], inclusive, where lo <= hi. CRITICAL: list each contributing section's OWN division range as its own [lo, hi] pair. NEVER collapse across division numbers the GLD dictionary (VAR-industrycat10.md) did not list. Example: Rev.4 GLD 8 is [[64,66],[68],[69,75],[77,82]] written as [[64,66],[68,68],[69,75],[77,82]] — it is NEVER a single [64,82], because divisions 67, 76 and others are not in scope. NOTE: JSON Schema 2020-12 cannot compare two positional array items, so the lo <= hi rule is NOT machine-enforced here; the loader (validate_step3_dataset.py) and the version agents MUST enforce it.",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "prefixItems": [
+        {"type": "integer", "minimum": 0},
+        {"type": "integer", "minimum": 0}
+      ],
+      "items": false
+    },
+    "isic_band": {
+      "title": "One GLD industrycat10 band",
+      "description": "Maps one GLD industrycat10 code (and its industrycat4 collapse) to the exact ISIC divisions and sections that fall under it for this ISIC version. `industrycat4` is constrained to equal industrycat4_map[industrycat10].",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["industrycat10", "industrycat4", "divisions", "sections", "label"],
+      "properties": {
+        "industrycat10": {"type": "integer", "minimum": 1, "maximum": 10},
+        "industrycat4": {"type": "integer", "minimum": 1, "maximum": 4},
+        "divisions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/division_range"},
+          "description": "One inclusive [lo, hi] pair per contributing section's own division range. See $defs/division_range: never collapse across gaps."
+        },
+        "sections": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9]$"},
+          "description": "The ISIC section token(s) this band draws from: a single letter for Rev.3/3.1/4 (A..U), or a single digit for Rev.2 major divisions (0..9)."
+        },
+        "label": {"type": "string", "minLength": 1}
+      },
+      "allOf": [
+        {
+          "$comment": "Enforce industrycat4 == industrycat4_map[industrycat10]. Each allowed (industrycat10, industrycat4) pair is one anyOf branch; a mismatched pair matches none and fails.",
+          "anyOf": [
+            {"properties": {"industrycat10": {"const": 1},  "industrycat4": {"const": 1}}},
+            {"properties": {"industrycat10": {"const": 2},  "industrycat4": {"const": 2}}},
+            {"properties": {"industrycat10": {"const": 3},  "industrycat4": {"const": 2}}},
+            {"properties": {"industrycat10": {"const": 4},  "industrycat4": {"const": 2}}},
+            {"properties": {"industrycat10": {"const": 5},  "industrycat4": {"const": 2}}},
+            {"properties": {"industrycat10": {"const": 6},  "industrycat4": {"const": 3}}},
+            {"properties": {"industrycat10": {"const": 7},  "industrycat4": {"const": 3}}},
+            {"properties": {"industrycat10": {"const": 8},  "industrycat4": {"const": 3}}},
+            {"properties": {"industrycat10": {"const": 9},  "industrycat4": {"const": 3}}},
+            {"properties": {"industrycat10": {"const": 10}, "industrycat4": {"const": 4}}}
+          ]
+        }
+      ]
+    },
+    "isco_prefix": {
+      "title": "One ISCO major-group prefix row",
+      "description": "Maps one ISCO major-group first digit to occup and occup_skill. occup_skill is null where undefined (armed forces).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["major_digit", "occup", "occup_skill", "label"],
+      "properties": {
+        "major_digit": {"type": "string", "pattern": "^[0-9]$"},
+        "occup": {"type": "integer", "minimum": 1, "maximum": 10},
+        "occup_skill": {"type": ["integer", "null"], "minimum": 1, "maximum": 4},
+        "label": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

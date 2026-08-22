@@ -3,7 +3,7 @@
   "classification": "isco",
   "version": "isco_1968",
   "title": "ISCO-68 — no consistency rule available",
-  "consistency": "not_supported",
+  "consistency": "not_applicable",
   "code_variable": "occup_isco",
   "category_variable": "occup",
   "skill_variable": "occup_skill",

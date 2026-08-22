@@ -2,24 +2,30 @@
   "$id": "gld-crosswalk-index-1.0",
   "title": "Registry of classification crosswalks used by the Step 3 semantic gate",
   "description": "Maps a GLD classification version token (the value carried in the harmonized variables isic_version and isco_version) to the crosswalk file that defines its consistency rule. A version absent from this registry has no crosswalk and must be rejected loudly, never defaulted.",
+  "crosswalk_schema": "crosswalk.schema.json",
+  "crosswalk_schema_note": "Every file named in `entries[].file` must validate against crosswalk.schema.json (JSON Schema 2020-12). The one shared industrycat10 -> industrycat4 collapse lives in that schema at $defs/industrycat4_map and is the single source all three ISIC version files must reproduce.",
+  "consistency_values": {
+    "supported": "The file carries a populated table and the Step 3 gate applies it.",
+    "not_applicable": "GLD publishes no rule for this version; the table is empty and the gate emits a not_applicable record (UNVERIFIED relationship, never a passing check)."
+  },
   "classifications": {
     "isic": {
       "version_variable": "isic_version",
       "code_variable": "industrycat_isic",
       "entries": [
-        {"version": "isic_2", "file": "isic_rev2.json"},
-        {"version": "isic_3", "file": "isic_rev3.json"},
-        {"version": "isic_3.1", "file": "isic_rev3_1.json"},
-        {"version": "isic_4", "file": "isic_rev4.json"}
+        {"version": "isic_2", "file": "isic_rev2.json", "consistency": "not_applicable"},
+        {"version": "isic_3", "file": "isic_rev3.json", "consistency": "supported"},
+        {"version": "isic_3.1", "file": "isic_rev3_1.json", "consistency": "supported"},
+        {"version": "isic_4", "file": "isic_rev4.json", "consistency": "supported"}
       ]
     },
     "isco": {
       "version_variable": "isco_version",
       "code_variable": "occup_isco",
       "entries": [
-        {"version": "isco_1968", "file": "isco_1968.json"},
-        {"version": "isco_1988", "file": "isco_1988.json"},
-        {"version": "isco_2008", "file": "isco_2008.json"}
+        {"version": "isco_1968", "file": "isco_1968.json", "consistency": "not_applicable"},
+        {"version": "isco_1988", "file": "isco_1988.json", "consistency": "supported"},
+        {"version": "isco_2008", "file": "isco_2008.json", "consistency": "supported"}
       ]
     }
   },

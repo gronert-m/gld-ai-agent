@@ -131,6 +131,27 @@ def resolve_version(frame: pd.DataFrame, column: str, explicit: str | None) -> t
 # Crosswalk application                                                       #
 # --------------------------------------------------------------------------- #
 
+def _validate_isic_crosswalk(crosswalk: dict[str, Any]) -> None:
+    """Fail loudly on a malformed supported ISIC crosswalk before applying it.
+
+    JSON Schema 2020-12 cannot compare two positional items, so the [lo, hi]
+    ordering rule for a division range (see crosswalk.schema.json
+    $defs/division_range) is delegated to this loader. A band whose range is
+    reversed (lo > hi) would silently match no code in ``isic_band`` -- every
+    observation would count as ``codes_outside_crosswalk`` and a genuinely
+    inconsistent industrycat10 could slip through unchecked -- so a reversed or
+    ill-shaped range is a hard CrosswalkError, never a silent no-match.
+    """
+    for band in crosswalk.get("bands", []):
+        for bounds in band.get("divisions", []):
+            if len(bounds) != 2 or bounds[0] > bounds[1]:
+                raise CrosswalkError(
+                    f"crosswalk '{crosswalk.get('$id')}' band "
+                    f"industrycat10={band.get('industrycat10')} carries a malformed division "
+                    f"range {bounds}: a division range must be [lo, hi] with lo <= hi"
+                )
+
+
 def isic_band(code: str, crosswalk: dict[str, Any]) -> dict[str, Any] | None:
     """Match on the first two characters: a numeric division or a letter section."""
     token = code[:2]
@@ -218,6 +239,7 @@ def check_industry(frame: pd.DataFrame, version: str | None, source: str,
             unverified=True,
             consequence=crosswalk.get("consequence"),
         )
+    _validate_isic_crosswalk(crosswalk)
 
     has_cat4 = "industrycat4" in frame
     columns = ("industrycat10", "industrycat4") if has_cat4 else ("industrycat10",)

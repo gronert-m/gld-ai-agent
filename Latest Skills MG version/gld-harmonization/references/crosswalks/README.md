@@ -14,10 +14,12 @@ silently defaulted to another version's table.
 Every file declares `consistency`:
 
 - `supported` — the file carries a rule and the gate applies it.
-- `not_supported` — GLD has no published rule for this version. The gate emits
-  an explicit `not_applicable` record naming the version and the reason. A
-  `not_applicable` record is not a passing check: the relationship is
-  unverified and needs a human.
+- `not_applicable` — the gate does not auto-verify this version, either because
+  GLD has no usable rule for it or because auto-verifying it here would make
+  Step 3 and Step 5 disagree for the whole version. The gate emits an explicit
+  `not_applicable` record naming the version and the reason. A `not_applicable`
+  record is not a passing check: the relationship is unverified and needs a
+  human. The file states its reason in `not_applicable_reason`.
 
 The rules are the same ones Step 5 applies in
 `gld-single-year-validation/scripts/gld_validation/checks_bivariate.py`

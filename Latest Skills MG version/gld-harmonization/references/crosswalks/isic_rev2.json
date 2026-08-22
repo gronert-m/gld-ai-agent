@@ -2,12 +2,12 @@
   "$id": "gld-crosswalk-isic-rev2-1.0",
   "classification": "isic",
   "version": "isic_2",
-  "title": "ISIC Rev.2 — no consistency rule available",
-  "consistency": "not_supported",
+  "title": "ISIC Rev.2 — mapping known, not auto-verified in this pipeline",
+  "consistency": "not_applicable",
   "code_variable": "industrycat_isic",
   "category_variable": "industrycat10",
   "aggregate_variable": "industrycat4",
-  "not_applicable_reason": "GLD publishes no ISIC Rev.2 division-to-industrycat10 band table. Rev.2 uses one-digit major divisions (0-9) rather than the two-digit divisions the Rev.3 and Rev.4 bands are written against, so applying either band table to a Rev.2 code produces a fabricated verdict. Step 5 (checks_bivariate) also declines this version.",
-  "consequence": "The Step 3 gate records the industry consistency check as not_applicable. The code/category relationship for this survey is UNVERIFIED and must be checked by a human reviewer; a not_applicable record is not a passing check.",
-  "bands": []
+  "bands": [],
+  "not_applicable_reason": "The GLD dictionary (VAR-industrycat10.md) does give an ISIC Rev.2 to industrycat10 mapping, so a Rev.2 code CAN be mapped. We still record the Step 3 industry check as not_applicable for Rev.2 on purpose. Step 5 (checks_bivariate) implements only Rev.3, Rev.3.1 and Rev.4, so auto-verifying Rev.2 at Step 3 alone would make the two gates disagree for the whole version, which is the exact problem this crosswalk work exists to remove. Rev.2 is also a 1968-vintage classification that current GLD surveys almost never use, and its one-digit major-division code structure is a tokeniser path the Step 3 gate has not been exercised on.",
+  "consequence": "The Step 3 gate records the industry consistency check as not_applicable. The industrycat_isic to industrycat10 relationship for a Rev.2 survey is UNVERIFIED and must be checked by a human reviewer; a not_applicable record is not a passing check. To enable auto-verification later, transcribe the Rev.2 column of VAR-industrycat10.md into bands (it is 1->div 11-13; 2->21-23,29; 3->31-39; 4->41-42; 5->50; 6->61-63; 7->71-72; 8->81-83; 9->91; 10->92-96 and 000) and set consistency to supported once Step 5 also covers Rev.2."
 }
