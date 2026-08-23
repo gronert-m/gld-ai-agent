@@ -114,6 +114,12 @@ class ContentBlockLedgerTests(unittest.TestCase):
         that a new blocker cannot arrive unannounced -- relaxing it to "at least one" would
         let the next one land silently. Extending it is a decision to be made and declared,
         which is what this docstring records.
+
+        Wave 2b adds no blocker: C1 NARROWS ``declared_targets_populated`` through registry
+        data and its advisory half carries no ``content_block``; W2-F, W2-G and W2-I block
+        at Step 3 through semantic rejection in the harmonization skill, not through this
+        channel. There are exactly two blocking mechanisms in this pipeline and Wave 2b
+        invented neither.
         """
         registry = json.loads(
             (S.ROOT / "references" / "validation_rules.json").read_text(encoding="utf-8")
@@ -134,6 +140,161 @@ class ContentBlockLedgerTests(unittest.TestCase):
         reserved = set(rules["subnatid_previous_populated"]["requires_any"])
         self.assertEqual(reserved, {"subnatid1_prev", "subnatid2_prev", "subnatid3_prev"})
         self.assertTrue(reserved.issubset(set(rules["declared_targets_populated"]["exempt_targets"])))
+
+
+def _registry() -> dict:
+    return json.loads((S.ROOT / "references" / "validation_rules.json").read_text(encoding="utf-8"))
+
+
+def _rules_by_id() -> dict:
+    return {rule["check_id"]: rule for rule in _registry()["rules"]}
+
+
+class UniverseGateRegistryTests(unittest.TestCase):
+    """C1, Wave 2b. The exemption is REGISTRY DATA, and these are its invariants.
+
+    The check this data narrows exists to catch "the AI claimed a target and never
+    populated it", and the Step 3 mapping is written by the AI being checked. A
+    mapping-authored ``expected_empty`` field would therefore hand the exemption pen to the
+    party being checked. Gates live here instead: in the repo, curated in a diff, evaluated
+    against the run's own harmonized data.
+
+    The evaluator lives in ``checks_declared.py`` and is another agent's file. What is
+    provable HERE is the shape of the contract both sides read, and every assertion below
+    is one an evaluator bug or a careless edit would break.
+    """
+
+    GATE_FORMS = ({"column", "equals"}, {"column", "at_least"}, {"column", "nonmissing"})
+
+    def setUp(self) -> None:
+        self.rules = _rules_by_id()
+        self.declared = self.rules["declared_targets_populated"]
+        self.gates = self.declared["universe_gates"]
+
+    def test_the_advisory_rule_exists_and_carries_no_content_block_key(self) -> None:
+        """The exemption's visible half must never be able to stop a run.
+
+        Asserted as "the key is absent", not "the key is false": ``content_block: false``
+        would read as a decision that could be flipped, and the shipped kill switch for
+        the other two rules is DELETING the key. Absence is the same statement in the
+        same vocabulary.
+        """
+        advisory = self.rules["declared_target_universe_exempt"]
+        self.assertNotIn("content_block", advisory)
+        self.assertEqual(advisory["family"], "declared")
+        self.assertEqual(advisory["finding_ids"], ["declared_target_universe_exempt"])
+
+    def test_the_exemption_finding_can_never_be_matched_by_the_blocking_rule(self) -> None:
+        """THE HARD INVARIANT. If ``declared_target_universe_exempt`` appeared in the
+        blocker's ``finding_ids``, ``build_check_ledger`` would match the advisory finding
+        to ``declared_targets_populated``, flag it, and the exemption would block the very
+        run it exists to release. Same for the prefix and block sweeps.
+        """
+        self.assertNotIn("declared_target_universe_exempt", self.declared["finding_ids"])
+        self.assertEqual(self.declared["finding_ids"], ["declared_target_absent", "declared_target_all_missing"])
+        for rule in _registry()["rules"]:
+            if not rule.get("content_block"):
+                continue
+            self.assertNotIn("declared_target_universe_exempt", rule.get("finding_ids", []))
+            for prefix in rule.get("finding_prefixes", []):
+                self.assertFalse("declared_target_universe_exempt".startswith(prefix), rule["check_id"])
+            self.assertNotIn("7. Declared targets", rule.get("finding_blocks", []))
+
+    def test_every_gate_uses_one_of_exactly_three_forms(self) -> None:
+        """The vocabulary must not grow. Anything outside it is malformed, and malformed
+        means the block stands -- so an unrecognised form is a silent false block waiting
+        to happen, not a silent exemption. Catch it here instead."""
+        for target, gate in self.gates.items():
+            self.assertIsInstance(gate, dict, target)
+            self.assertIn(set(gate), self.GATE_FORMS, f"{target}: {gate}")
+            self.assertIsInstance(gate["column"], str, target)
+            if "equals" in gate:
+                self.assertIsInstance(gate["equals"], (int, float, str), target)
+                self.assertNotIsInstance(gate["equals"], bool, target)
+            if "at_least" in gate:
+                self.assertIsInstance(gate["at_least"], (int, float), target)
+                self.assertNotIsInstance(gate["at_least"], bool, target)
+            if "nonmissing" in gate:
+                self.assertIs(gate["nonmissing"], True, target)
+
+    def test_no_target_gates_on_itself(self) -> None:
+        """Self-gating is forgery with extra steps: an empty target would testify that its
+        own universe is empty."""
+        for target, gate in self.gates.items():
+            self.assertNotEqual(gate["column"], target)
+
+    def test_no_gate_column_is_itself_a_gated_target(self) -> None:
+        """No chains. A gate has to be corroborated by data the run really carries; if the
+        gate column could itself be exempted for being empty, the corroboration is
+        circular. The anti-forgery rule already blocks an unpopulated gate at run time --
+        this keeps the DATA from suggesting otherwise."""
+        columns = {gate["column"] for gate in self.gates.values()}
+        self.assertEqual(columns & set(self.gates), set())
+
+    def test_no_gate_column_is_an_exempt_target(self) -> None:
+        """A gate column that the blocker is forbidden to look at cannot corroborate
+        anything."""
+        self.assertEqual(
+            {gate["column"] for gate in self.gates.values()} & set(self.declared["exempt_targets"]),
+            set(),
+        )
+
+    def test_every_gated_target_and_gate_column_is_a_real_gld_variable(self) -> None:
+        """A typo fails CLOSED -- the gate names a column the data does not have, so the
+        block stands. That is safe and invisible, which is the problem: the entry looks
+        like a safeguard and is inert. The GLD schema is the spelling authority."""
+        seed = json.loads(S.SEED.read_text(encoding="utf-8"))
+        known = set(seed["variable_order"])
+        unknown = sorted(
+            {t for t in self.gates if t not in known}
+            | {gate["column"] for gate in self.gates.values() if gate["column"] not in known}
+        )
+        self.assertEqual(unknown, [])
+
+    def test_the_seeded_universes_are_the_ones_the_contract_family_already_encodes(self) -> None:
+        """Nothing invented. Every gate mirrors a universe ``checks_contract`` enforces in
+        the other direction: it flags a follow-up POPULATED outside its universe, and these
+        gates excuse the same follow-up being EMPTY when that universe is empty."""
+        from gld_validation import checks_contract
+
+        for target in checks_contract.MIGRATION_FOLLOWUPS:
+            self.assertEqual(self.gates[target], {"column": "migrated_binary", "equals": 1}, target)
+        for target in checks_contract.TRAINING_FOLLOWUPS:
+            self.assertEqual(self.gates[target], {"column": "vocational", "equals": 1}, target)
+        self.assertEqual(self.gates["nlfreason"], {"column": "lstatus", "equals": 3})
+        self.assertEqual(self.gates["nlfreason_year"], {"column": "lstatus_year", "equals": 3})
+        self.assertEqual(self.gates["unempldur_l"], {"column": "lstatus", "equals": 2})
+        self.assertEqual(self.gates["unempldur_u_year"], {"column": "lstatus_year", "equals": 2})
+        for target in [name for name in checks_contract.JOB_WEEK if name.endswith("_2")]:
+            self.assertEqual(self.gates[target], {"column": "njobs", "at_least": 2}, target)
+
+    def test_the_primary_job_universe_is_deliberately_not_gated(self) -> None:
+        """A gate on ``lstatus == 1`` would never fire in a labour force survey -- the
+        employed count is never zero -- and a gate that never fires is a line of data
+        pretending to be a safeguard. The omission is recorded, not accidental."""
+        for target in ("empstat", "whours", "wage_total", "occup"):
+            self.assertNotIn(target, self.gates)
+        self.assertIn("lstatus == 1", self.declared["universe_gates_not_seeded"])
+
+    def test_the_fail_closed_rule_and_the_anti_forgery_rule_are_written_down(self) -> None:
+        """The evaluator is another agent's file. This string is the contract it reads, so
+        the two rules that make the design safe have to be stated in the data itself."""
+        reason = self.declared["universe_gates_reason"]
+        self.assertIn("ANTI-FORGERY", reason)
+        self.assertIn("declared_target_absent", reason)
+        self.assertIn("MUST NOT GROW", reason)
+        self.assertIn("declared_target_universe_exempt", reason)
+
+    def test_emptying_the_gates_is_the_kill_switch(self) -> None:
+        """A data-level switch, not a code revert: the check keeps running and reporting,
+        it stops exempting. Proven by construction -- the gates are a plain object on the
+        rule and nothing else in the registry references them."""
+        self.assertIsInstance(self.gates, dict)
+        others = [
+            rule["check_id"] for rule in _registry()["rules"]
+            if rule["check_id"] != "declared_targets_populated" and "universe_gates" in rule
+        ]
+        self.assertEqual(others, [])
 
 
 class OutputValidatorTests(unittest.TestCase):

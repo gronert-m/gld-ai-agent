@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import struct
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 from unittest.mock import patch
 
+import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,6 +53,12 @@ PEOPLE = [
 
 MAPPING_FOLDER = "3 - Harmonization"
 SOURCE_SCHEMA_FOLDER = "1 - Metadata Comparison"
+
+#: A weight that ``survey_weight_usable`` accepts: present, numeric, strictly positive and
+#: not a fabricated unit constant. Any fixture that needs the run to reach ``exit 0`` must
+#: carry one, because the weight guard is the FIRST content block and it fires before
+#: anything else in the ledger is interesting.
+USABLE_WEIGHTS = [float(10 + index) for index in range(len(PEOPLE))]
 
 
 def frame(weights: list[Any] | None) -> pd.DataFrame:
@@ -101,6 +109,253 @@ def survey_root_with(base: Path, data: pd.DataFrame, name: str = "TST_2025_DEMO"
 
 def survey_root(base: Path, weights: list[Any] | None, name: str = "TST_2025_DEMO") -> Path:
     return survey_root_with(base, frame(weights), name)
+
+
+def frame_with_universe(
+    gate_column: str,
+    gate_values: Any,
+    *,
+    empty_targets: Iterable[str] = (),
+    weights: list[Any] | None = None,
+    **columns: Any,
+) -> pd.DataFrame:
+    """A frame where a UNIVERSE GATE variable is populated and gated targets are empty.
+
+    This is C1's shape, and the three cases it has to tell apart are all built from it by
+    varying ``gate_values`` alone:
+
+        frame_with_universe("migrated_binary", 0, empty_targets=["migrated_ref_time"])
+            gate populated, nobody qualifies -> the empty target is LEGITIMATELY empty
+        frame_with_universe("migrated_binary", [1] + [0] * 13, empty_targets=[...])
+            one record qualifies and carries nothing -> the block must STAND
+        frame_with_universe("migrated_binary", None, empty_targets=[...])
+            the gate is itself unpopulated -> the block must STAND (anti-forgery)
+
+    ``gate_values`` is a scalar broadcast over all rows or a sequence of exactly as many
+    values as ``PEOPLE``; ``None`` broadcasts to an entirely missing gate column.
+    ``empty_targets`` are written as all-missing columns, which is what "the mapping ran
+    and produced nothing" looks like in the data. ``weights`` defaults to
+    ``USABLE_WEIGHTS`` so the weight guard does not block first and mask the result; pass
+    an explicit list to override, and note that ``weights=[]`` is not the same thing --
+    only ``frame(None)`` omits the column entirely.
+
+    Nothing here touches ``PEOPLE``, so every existing fixture is unaffected.
+    """
+    built = frame_with(USABLE_WEIGHTS if weights is None else weights, **columns)
+    rows = len(built)
+    if isinstance(gate_values, (str, bytes)) or not isinstance(gate_values, (Sequence, pd.Series)):
+        built[gate_column] = [gate_values] * rows
+    else:
+        values = list(gate_values)
+        if len(values) != rows:
+            raise ValueError(f"gate column '{gate_column}' has {len(values)} values, expected {rows}")
+        built[gate_column] = values
+    for target in empty_targets:
+        built[target] = [None] * rows
+    return built
+
+
+# ---------------------------------------------------------------------------
+# Stata fixtures: the ONLY .dta fixtures in this suite
+# ---------------------------------------------------------------------------
+#
+# Every other fixture in this file is CSV, which is why the extended-missing half of
+# W2-E is ``not_applicable`` on all of them -- correct graceful degradation, and the
+# reason a real .dta fixture is mandatory rather than nice to have.
+
+#: Stata's byte (int8) storage: 0-100 are data, 101 is plain ``.``, and 102-127 are the
+#: extended missing codes ``.a`` through ``.z``. Only BYTE columns are patchable by the
+#: recipe below; wider types encode their missing values differently.
+STATA_BYTE_MAX = 100
+EXTENDED_MISSING_BYTES = {".": 101, **{f".{chr(ord('a') + i)}": 102 + i for i in range(26)}}
+
+#: ``<variable_types>`` codes in a dta 117/118 header, and the width each one occupies in
+#: every observation record. Anything else (str## is its own length, strL is 32768) is
+#: handled explicitly in ``_stata_widths``.
+STATA_TYPE_WIDTHS = {65526: 8, 65527: 4, 65528: 4, 65529: 2, 65530: 1}
+
+
+def _stata_widths(raw: bytes, n_vars: int) -> list[int]:
+    """Per-variable record widths, read from the file's own ``<variable_types>`` block.
+
+    Read rather than inferred from dtypes on purpose: a string column's width is the
+    longest value pandas found, which no dtype tells you, and guessing it would silently
+    patch the wrong byte.
+    """
+    start = raw.find(b"<variable_types>")
+    end = raw.find(b"</variable_types>")
+    if start < 0 or end < 0:
+        raise ValueError("not a dta 117/118 file: no <variable_types> block")
+    start += len(b"<variable_types>")
+    codes = struct.unpack(f"<{n_vars}H", raw[start:end])
+    widths = []
+    for code in codes:
+        if code == 32768:
+            raise ValueError("strL columns cannot be byte-patched; use short fixed strings")
+        widths.append(STATA_TYPE_WIDTHS.get(code, code))
+    return widths
+
+
+def dta_with_extended_missing(
+    path: Path,
+    columns: Mapping[str, Sequence[Any]],
+    extra: pd.DataFrame | Mapping[str, Sequence[Any]] | None = None,
+    version: int = 118,
+) -> dict[str, dict[str, int]]:
+    """Write a ``.dta`` whose byte columns really carry Stata extended missing codes.
+
+    THE PROBLEM THIS SOLVES. pandas cannot write ``.a`` directly: an int8 array holding
+    102 is upcast to int16 on the way out, which changes the storage type and destroys the
+    marker. So there is no pandas-only path to a fixture carrying extended missings, and
+    without one the whole extended-missing half of W2-E is untestable in a suite that has
+    no Stata.
+
+    THE RECIPE, measured on pandas 2.2.3:
+      1. build each patched column as ``numpy.int8`` using IN-RANGE sentinels (100, 99,
+         98, ... -- all <= 100, so pandas keeps the byte type), one sentinel per marker;
+      2. ``df.to_stata(path, write_index=False, version=118)``;
+      3. reopen the file as a ``bytearray``, take the slice between ``<data>`` and
+         ``</data>``, and overwrite each sentinel with its real Stata code at the EXACT
+         byte offset of that column inside each observation record. Offsets come from the
+         file's own ``<variable_types>`` block, never from a scan for the sentinel value:
+         a blind scan would corrupt any float or string byte that happened to equal it.
+
+    Round-trip, asserted in ``tests/test_hours_ledger.py``:
+      ``read_stata(convert_missing=False)``  -> float64, plain ``NaN``  (the SHIPPED read)
+      ``read_stata(convert_missing=True)``   -> object, ``StataMissingValue`` with
+                                                ``.string == ".a"``
+    That difference is the entire point: the shipped read cannot see these codes, so a
+    check that wants them must read the file again itself.
+
+    ``columns`` is ``{name: values}``. Each value is an ``int`` in 0-100 (real data), or
+    ``None`` / ``"."`` (plain missing), or ``".a"`` .. ``".z"``. THESE COLUMNS ARE BYTE
+    COLUMNS -- that is a hard limit of the recipe, not a simplification. A real value above
+    100 raises rather than silently upcasting.
+
+    ``extra`` adds unpatched columns of any type (the weight, ``age``, ``lstatus``, ...) so
+    the file can be a plausible harmonized dataset rather than three byte columns.
+
+    Returns the marker census actually written, ``{column: {".a": 2, ".": 1}}``, so a test
+    asserts against what the file holds rather than against what it meant to hold.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    frames: dict[str, Any] = {}
+    census: dict[str, dict[str, int]] = {}
+    patches: dict[str, dict[int, int]] = {}
+    for name, values in columns.items():
+        listed = list(values)
+        markers: list[str] = []
+        real: list[int] = []
+        for value in listed:
+            if value is None:
+                markers.append(".")
+            elif isinstance(value, str):
+                markers.append(value)
+            elif isinstance(value, bool):
+                raise ValueError(f"column '{name}': booleans are ambiguous here; use 0/1")
+            elif isinstance(value, (int, np.integer)):
+                real.append(int(value))
+            else:
+                raise ValueError(
+                    f"column '{name}': {value!r} is neither a byte value nor a missing "
+                    f"marker. Byte columns hold ints 0-100, None, '.', or '.a'..'.z'."
+                )
+        if real and (max(real) > STATA_BYTE_MAX or min(real) < -127):
+            raise ValueError(
+                f"column '{name}': byte columns hold -127..100. pandas upcasts anything "
+                f"larger to int16 and the extended-missing marker is lost."
+            )
+        unknown = sorted({m for m in markers if m not in EXTENDED_MISSING_BYTES})
+        if unknown:
+            raise ValueError(f"column '{name}': not Stata missing markers: {unknown}")
+        used = set(real)
+        sentinel_for: dict[str, int] = {}
+        candidate = STATA_BYTE_MAX
+        for marker in dict.fromkeys(markers):
+            while candidate in used:
+                candidate -= 1
+            if candidate < 0:
+                raise ValueError(f"column '{name}': no free byte sentinel left")
+            sentinel_for[marker] = candidate
+            used.add(candidate)
+            candidate -= 1
+        frames[name] = np.array(
+            [sentinel_for["." if v is None else v] if (v is None or isinstance(v, str)) else int(v)
+             for v in listed],
+            dtype=np.int8,
+        )
+        patches[name] = {sentinel: EXTENDED_MISSING_BYTES[marker] for marker, sentinel in sentinel_for.items()}
+        counts: dict[str, int] = {}
+        for marker in markers:
+            counts[marker] = counts.get(marker, 0) + 1
+        census[name] = counts
+
+    built = pd.DataFrame(frames)
+    if extra is not None:
+        addition = extra if isinstance(extra, pd.DataFrame) else pd.DataFrame(dict(extra))
+        if len(addition) != len(built):
+            raise ValueError(f"extra has {len(addition)} rows, patched columns have {len(built)}")
+        built = pd.concat([built, addition.reset_index(drop=True)], axis=1)
+
+    built.to_stata(path, write_index=False, version=version)
+
+    raw = bytearray(path.read_bytes())
+    start = raw.find(b"<data>")
+    end = raw.find(b"</data>")
+    if start < 0 or end < 0:
+        raise ValueError("not a dta 117/118 file: no <data> block")
+    start += len(b"<data>")
+    widths = _stata_widths(bytes(raw), len(built.columns))
+    record = sum(widths)
+    observations = len(built)
+    if record * observations != end - start:
+        raise ValueError(
+            f"computed record length {record} x {observations} observations does not match "
+            f"the {end - start}-byte data section; simplify the frame rather than guessing"
+        )
+    offsets = {}
+    running = 0
+    for name, width in zip(built.columns, widths):
+        offsets[name] = running
+        running += width
+    for name, mapping in patches.items():
+        offset = offsets[name]
+        for row in range(observations):
+            position = start + row * record + offset
+            replacement = mapping.get(raw[position])
+            if replacement is not None:
+                raw[position] = replacement
+    path.write_bytes(bytes(raw))
+    return census
+
+
+def survey_root_dta(
+    base: Path,
+    data: pd.DataFrame,
+    name: str = "TST_2025_DEMO",
+    extended_missing: Mapping[str, Sequence[Any]] | None = None,
+) -> Path:
+    """``survey_root_with``, but the one harmonized file is ``.dta`` instead of ``.csv``.
+
+    ``io.find_harmonized_file`` demands EXACTLY ONE data file under ``Data/Harmonized``,
+    so a root is either the CSV kind or this kind, never both.
+
+    With ``extended_missing`` the file is built by ``dta_with_extended_missing`` -- those
+    columns become byte columns carrying real ``.a``/``.b`` codes and ``data`` supplies the
+    rest. The marker census is not returned here; call ``dta_with_extended_missing``
+    directly when a test needs it.
+    """
+    root = base / name
+    harmonized = root / "Data" / "Harmonized"
+    harmonized.mkdir(parents=True, exist_ok=True)
+    target = harmonized / f"{name}_harmonized.dta"
+    if extended_missing:
+        dta_with_extended_missing(target, extended_missing, extra=data)
+    else:
+        data.to_stata(target, write_index=False, version=118)
+    return root
 
 
 # ---------------------------------------------------------------------------

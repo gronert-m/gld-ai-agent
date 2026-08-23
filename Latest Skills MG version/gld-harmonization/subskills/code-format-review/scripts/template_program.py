@@ -1,4 +1,40 @@
-"""Deterministic GLD template assembly and structural-review primitives."""
+"""Deterministic GLD template assembly and structural-review primitives.
+
+Denied Stata commands: DEFENCE IN DEPTH, NOT A SECURITY BOUNDARY
+----------------------------------------------------------------
+`validate_payload` refuses a payload whose agent-written Stata text puts a denied
+command at command position: commands that delete files, launch another program,
+leave Stata for another language, or write outside the run folder. The list is
+DATA -- `references/denied_commands.json` -- so the kill switch is emptying that
+array, not reverting code. With an empty array this module behaves exactly as it
+did before the check existed.
+
+What it catches: a literal denied command at command position, after comments are
+stripped and after Stata command prefixes (`capture`, `quietly`, `bysort ...:`)
+are skipped. That is the accident case -- a debugging `erase`, a stray `shell`, a
+`save` pointed at an absolute path.
+
+What it does NOT catch, and what no token scan over Stata can catch:
+  * macro expansion. `local x "sh" + "ell"` and then `` `x' rm -rf / `` rebuilds a
+    denied token at runtime, long after this scan has run. There is no fix for
+    this inside a token scanner.
+  * `#delimit ;`, which redefines what a line even is. `#delimit` is itself denied,
+    which closes that particular mode switch, not the idea behind it.
+  * any other string building: a command name assembled from pieces, a denied
+    command reached through a legitimately named do-file, Mata's `stata()`.
+  * a path assembled from a macro. `save "`outdir'/x.dta"` is accepted here and can
+    still resolve to an absolute path at runtime.
+It raises the cost of an accident. It does not stop an adversary. Any reviewer who
+reads this as a sandbox has been misled.
+
+TRUE FILESYSTEM CONFINEMENT IS OUT OF SCOPE AND STAYS OUT. The executor under test
+is `gld-harmonization-pipeline/tests/fixtures/fake_stata.py`, a Python stub, so a
+before/after filesystem diff would prove the stub behaves, not that Stata is
+contained. Confinement is a build -- a container or a per-run temp root, a rewrite
+of the {survey_root}/{programs_dir} token contract, and a change to the closed
+`stata_command.schema.json` -- and it needs a real Stata in the loop. It gets its
+own plan or it does not happen.
+"""
 
 from __future__ import annotations
 
@@ -225,6 +261,11 @@ def preamble_field_names(template: str) -> set[str]:
 
 
 def validate_payload(payload: dict[str, Any], template: str) -> None:
+    # The denied-command scan lives here, and only here. validate_payload is
+    # reachable only through assemble_template, which BOTH the assembler and the
+    # reviewer call, so one implementation is enforced at both seams. A second copy
+    # in review_harmonization_program.py would add drift, not enforcement.
+    denied = load_denied_commands()
     if payload.get("schema_version") != PAYLOAD_VERSION:
         raise ContractError(f"schema_version must be {PAYLOAD_VERSION}")
     survey = payload.get("survey")
@@ -260,6 +301,7 @@ def validate_payload(payload: dict[str, Any], template: str) -> None:
         raise ContractError("database_assembly must be a string")
     if "*<_" in database_assembly or "/*%%" in database_assembly:
         raise ContractError("database_assembly cannot contain tags or section dividers")
+    reject_denied_commands(database_assembly, denied, "database_assembly")
     blocks = payload.get("blocks")
     if not isinstance(blocks, list):
         raise ContractError("blocks must be an array")
@@ -302,6 +344,11 @@ def validate_payload(payload: dict[str, Any], template: str) -> None:
             raise ContractError(
                 f"Block code cannot contain tags or section dividers: {target}"
             )
+        # Code and note together, as the tag check already treats them: the note is
+        # rendered as `* Note:` comments today, but the scan does not depend on that
+        # staying true. Cost: a note whose first word is a lowercase Stata command is
+        # rejected. Reword the note.
+        reject_denied_commands(supplied_text, denied, f"block {target}")
         seen.add(target)
 
 
@@ -587,6 +634,152 @@ TOKEN = re.compile(
     r'(?:\d+(?:\.\d*)?|\.\d+)|==|!=|<=|>=|~=|'
     r'[`\'{}()\[\],.:;+\-*/=<>$#@&|!?%\\]'
 )
+
+
+# --------------------------------------------------------------------------
+# Denied Stata commands. Read the module docstring before trusting this.
+# The policy (what is denied) is data. The grammar (what "command position"
+# means in Stata) is code, because it is a fact about the language, not a
+# choice about this pipeline.
+# --------------------------------------------------------------------------
+
+DENIED_COMMANDS_FILE = Path(__file__).resolve().parents[1] / "references" / "denied_commands.json"
+DENIED_MATCH_MODES = ("head", "path_argument")
+
+# Prefixes that may sit in front of the real command. Without skipping these,
+# `capture erase "x.dta"` -- ordinary Stata, and a real accident path -- reads as
+# the harmless command `capture`. Skipping only ever moves the head forward, so it
+# can widen what is seen, never narrow it.
+SIMPLE_COMMAND_PREFIXES = frozenset({
+    "capture", "cap", "quietly", "qui", "noisily", "noi", "nobreak",
+})
+COLON_COMMAND_PREFIXES = frozenset({
+    "by", "bysort", "statsby", "svy", "mi", "xi", "version",
+    "bootstrap", "jackknife", "permute", "simulate", "rolling",
+    "nestreg", "stepwise", "fp",
+})
+
+ABSOLUTE_PATH = re.compile(r"^(?:/|\\\\|~[/\\]|[A-Za-z]:[\\/])")
+PARENT_SEGMENT = re.compile(r"(?:^|[/\\])\.\.(?:[/\\]|$)")
+LINE_WORD = re.compile(r'"[^"\n]*"|\S+')
+
+
+def load_denied_commands(path: Path | None = None) -> list[dict[str, Any]]:
+    """Load the denied-command policy. Missing or malformed fails CLOSED.
+
+    An empty array is the documented kill switch. A missing file is not: silently
+    dropping a guard because someone forgot to ship a data file is the failure this
+    refuses to have.
+    """
+    source = DENIED_COMMANDS_FILE if path is None else path
+    try:
+        entries = json.loads(source.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ContractError(f"Denied-command list is unreadable: {source}: {exc}") from exc
+    if not isinstance(entries, list):
+        raise ContractError(f"Denied-command list must be a JSON array: {source}")
+    parsed: list[dict[str, Any]] = []
+    for entry in entries:
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("command"), str)
+            or entry.get("match") not in DENIED_MATCH_MODES
+        ):
+            raise ContractError(
+                f"Each denied-command entry needs command and match "
+                f"({' or '.join(DENIED_MATCH_MODES)}): {entry!r}"
+            )
+        tokens = tuple(TOKEN.findall(entry["command"]))
+        if not tokens:
+            raise ContractError(f"Denied command is not a Stata token: {entry['command']!r}")
+        parsed.append({"command": entry["command"], "match": entry["match"], "tokens": tokens})
+    return parsed
+
+
+def command_head_tokens(tokens: list[str]) -> list[str]:
+    """Drop Stata command prefixes so the real command head is first."""
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token in SIMPLE_COMMAND_PREFIXES:
+            index += 1
+            if index < len(tokens) and tokens[index] == ":":
+                index += 1
+            continue
+        if token in COLON_COMMAND_PREFIXES and ":" in tokens[index:]:
+            index += tokens[index:].index(":") + 1
+            continue
+        break
+    return tokens[index:]
+
+
+def escaping_path(line: str) -> str | None:
+    """Return the first word on the line that leaves the run folder, if any."""
+    for word in LINE_WORD.findall(line):
+        candidate = word[1:-1] if len(word) >= 2 and word.startswith('"') and word.endswith('"') else word
+        candidate = candidate.strip()
+        if not candidate:
+            continue
+        if ABSOLUTE_PATH.match(candidate) or PARENT_SEGMENT.search(candidate):
+            return candidate
+    return None
+
+
+def denied_command_findings(text: str, denied: list[dict[str, Any]]) -> list[str]:
+    """Report denied commands at command position in agent-written Stata text.
+
+    Comments are stripped first with the same scanner the fingerprint uses, so a
+    denied word inside `/* */` or after `*` or `//` is not a finding, and matching
+    is on whole tokens at command position, so a variable *label* containing the
+    word "shell" is not a finding either. Matching is case sensitive because Stata
+    is: `Copy` is not the `copy` command.
+
+    Known over-rejection: a `///` continuation line is scanned as its own command
+    line, because comment stripping has already consumed the `///`. A continuation
+    line whose first token is exactly a denied command is rejected even though it is
+    not at command position. Reformat the line; do not weaken the scan.
+    """
+    if not denied:
+        return []
+    findings: list[str] = []
+    cleaned = normalize_line_endings(strip_stata_comments(normalize_line_endings(text)))
+    for number, line in enumerate(cleaned.splitlines(), start=1):
+        tokens = TOKEN.findall(line)
+        if not tokens:
+            continue
+        head = command_head_tokens(tokens)
+        for entry in denied:
+            width = len(entry["tokens"])
+            if tuple(head[:width]) != entry["tokens"]:
+                continue
+            if entry["match"] == "head":
+                findings.append(f"line {number}: {entry['command']}")
+                break
+            offending = escaping_path(line)
+            if offending is not None:
+                findings.append(
+                    f"line {number}: {entry['command']} writes outside the run folder: {offending}"
+                )
+                break
+    return findings
+
+
+def reject_denied_commands(text: str, denied: list[dict[str, Any]], where: str) -> None:
+    """Raise on a denied command. Empty policy means no scan at all, by design."""
+    if not denied:
+        return
+    try:
+        findings = denied_command_findings(text, denied)
+    except ContractError as exc:
+        raise ContractError(
+            f"{where} cannot be scanned for denied Stata commands and is refused: {exc}"
+        ) from exc
+    if findings:
+        raise ContractError(
+            f"Denied Stata command in {where}: "
+            + "; ".join(findings)
+            + " (see references/denied_commands.json)"
+        )
 
 
 def executable_fingerprint(text: str) -> str:

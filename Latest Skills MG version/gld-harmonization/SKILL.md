@@ -141,8 +141,17 @@ those labels mechanically; do not infer target-code meanings from memory.
 
 Follow `references/derivation_contract.json`. When a populated canonical parent
 exists, derive its child from that parent (for example, international detailed
-classification to broad classification). Depart only with a documented
-`derivation_override` approved by the reviewer.
+classification to broad classification). A child that declares `sources: []`
+while its canonical parent is populated is rejected: the survey cannot both code
+the detailed classification and build nothing from it. Depart only with a
+`derivation_override` object recording `parent_target` (the canonical parent
+being departed from), `reviewer`, and `reason` in free prose. An override whose
+`parent_target` is not the contract's `preferred_parent` is rejected.
+
+`sources: []` is still the right claim when the survey carries no item for the
+concept, and it is honoured when the canonical parent is unbuilt too. What is
+not accepted is a whole mapping in which no row names any source: that builds
+nothing from anything and is not a harmonization.
 
 Compare Step 1 raw names with generated targets. Declare every collision through
 `source_name_collision`; the assembler performs the rename before block code.

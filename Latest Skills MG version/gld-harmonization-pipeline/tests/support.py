@@ -170,13 +170,56 @@ def approved_decisions(
 SOURCE_VARIABLES = ["hh_id", "p_id", "hhwgt", "urb", "age", "p_sex", "p_act", "p_ind", "p_occ"]
 
 
-def source_data_schema(variables: Iterable[str] = SOURCE_VARIABLES) -> dict[str, Any]:
+#: Raw value labels the Step 1 metadata read off the source file, for the coded raw
+#: variables behind ``urban``, ``male`` and ``lstatus``. C3/W2-F: without these the
+#: value-map coverage check has nothing to check and reports not-applicable on every
+#: target of the one end-to-end run in the repo, which is how ``unmapped_raw_values``
+#: kept its zero readers. ``age`` and the identifiers are deliberately unlabelled --
+#: they are continuous or free-form, and a value-labelled ``age`` would be a fiction.
+SOURCE_VALUE_LABELS: dict[str, dict[str, str]] = {
+    "urb": {"1": "Urban area", "2": "Rural area"},
+    "p_sex": {"1": "Male", "2": "Female"},
+    "p_act": {"1": "Worked last week", "2": "Looked for work", "3": "Neither"},
+}
+
+
+def source_data_schema(
+    variables: Iterable[str] = SOURCE_VARIABLES, *,
+    n_obs: int | None = None,
+    value_labels: dict[str, dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    """The Step 1 source-data schema, in the shape the contract actually publishes.
+
+    C3. This used to emit ``{"unit": ..., "variables": [{"name", "label"}]}`` and nothing
+    else, which is not the contract
+    (``gld-metadata-comparison/references/source_data_schema_contract.md``): the real
+    artifact carries ``unit_id``, ``source.n_obs`` written from ``int(len(df))``, and
+    ``value_labels`` per variable. Two Wave 2 checks read exactly those fields, so on the
+    repo's own end-to-end fixture both were inert -- ``source_n_conservation`` reported
+    ``not_applicable`` for want of ``n_obs`` and W2-F's value-map coverage reported
+    ``not_applicable`` for want of ``value_labels``.
+
+    ``n_obs`` defaults to the row count the fixture harmonization actually produces
+    (``len(PEOPLE)``), so the conservation ledger row reads ``passed`` rather than
+    matching by luck. Pass it explicitly to model a source the harmonization lost rows
+    from.
+    """
+    labels = SOURCE_VALUE_LABELS if value_labels is None else value_labels
     return {
         "schema_version": "source-data-schema-draft-1",
         "survey": {"countrycode": "TST", "year": "2025", "survey": "DEMO"},
         "units": [{
-            "unit": "person",
-            "variables": [{"name": name, "label": f"raw {name}"} for name in variables],
+            "unit_id": "person",
+            "authoritative_file": f"{PREFIX}_person.dta",
+            "source": {"kind": "data", "n_obs": len(PEOPLE) if n_obs is None else n_obs},
+            "variables": [
+                {
+                    "name": name,
+                    "label": f"raw {name}",
+                    "value_labels": dict(labels.get(name, {})),
+                }
+                for name in variables
+            ],
         }],
     }
 
@@ -289,6 +332,28 @@ def harmonized_columns() -> dict[str, list[object]]:
         columns["occup"].append(occup)
     order = {target: position for position, target in enumerate(SEED["variable_order"])}
     return {name: columns[name] for name in sorted(columns, key=lambda name: order[name])}
+
+
+def weightless_columns() -> dict[str, list[object]]:
+    """The same real harmonization, except the survey weight never reached the dataset.
+
+    This exists to keep an end-to-end proof that Wave 1's content-block channel is NOT an
+    execution failure. That proof used to ride on the empty mapping -- every target
+    declared, nothing behind any of them -- which reached Step 5 only because Step 3
+    accepted a mapping that builds nothing from anything. W2-G now rejects that mapping at
+    Step 3, so the run stops before Step 5 and the decoupling would have gone unproven end
+    to end.
+
+    The stop is re-homed here rather than deleted, on a mapping that is real in every other
+    respect: real sources, real recode tables, real Stata blocks, a dataset the semantic
+    gate can judge. The only defect is the one being tested -- ``survey_weight_usable`` has
+    no ``weight`` column to judge, opts in to the content-block channel, and clears
+    ``advance_to_step_6`` with ``execution_failed`` false. It is a better fixture than the
+    one it replaces: the block is now the *only* thing wrong with the run.
+    """
+    columns = harmonized_columns()
+    columns.pop("weight")
+    return columns
 
 
 def run_spec(

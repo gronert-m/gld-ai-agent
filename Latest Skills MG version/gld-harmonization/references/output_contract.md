@@ -71,9 +71,19 @@ One record per harmonized target variable:
 
 `confidence: low` or any unresolved issue must also appear in
 `user_review_items`. Categorical mappings require the exact current-template
-`target_label`. Populated dependent targets must follow
+`target_label`. Dependent targets must follow
 `references/derivation_contract.json` unless `derivation_override` records an
-approved exception.
+approved exception as an object carrying `parent_target`, `reviewer` and
+`reason`. A dependent target declaring `sources: []` while its canonical parent
+is populated is rejected, as is a mapping in which no row names any source.
+
+When `--source-schema` is supplied, a target with exactly one source whose
+Step 1 `value_labels` are recorded must account for every one of those raw
+codes: map it in `value_map`, or list it in `unmapped_raw_values`, where it is
+reported rather than silently dropped to missing. Targets whose `value_map.from`
+is a written condition rather than a code are recorded not-applicable. The
+per-target record, including every check that declined and why, is written to
+`--report`.
 
 Validate this artifact with `scripts/validate_mapping.py --require-complete`.
 Completeness means one record for every variable in the ordered `gld-schema`

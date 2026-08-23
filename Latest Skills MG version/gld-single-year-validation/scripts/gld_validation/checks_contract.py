@@ -1,9 +1,29 @@
-﻿from __future__ import annotations
+﻿"""Deterministic GLD contract-logic checks (family ``contract_logic``).
+
+C2, Wave 2b -- THE LEDGER MUST NOT CLAIM A CHECK RAN WHEN ITS BODY DID NOT.
+
+``build_check_ledger`` reports ``passed`` for any applicable rule that produced no
+finding, and applicability is decided from the rule's ``requires_any`` / ``requires_all``
+column lists alone. When a rule's real guard is NARROWER than its declared columns, the
+ledger reports ``passed`` for a body that never executed. ``hours_over_168`` is exactly
+that shape: its rule declares ``requires_any: [whours, whours_year]``, but the body needs
+BOTH halves of a pair (``_has`` is an ``all()``), so a survey carrying ``whours`` and no
+``whours_2`` was recorded ``passed`` on a combined-hours test that never ran.
+
+The fix is this module's ``CheckEvents`` channel -- the same one ``checks_declared`` uses,
+merged into ``status_overrides`` by ``run_single_year_validation.run``. A recorded status
+loses to a real finding and to a real crash, both decided first
+(``results.build_check_ledger:114-124``), so declaring ``not_applicable`` can never mask a
+flag or a failure.
+"""
+
+from __future__ import annotations
 
 from typing import Any, Iterable
 
 import pandas as pd
 
+from .artifacts import CheckEvents
 from .results import Issue, issue
 
 HH_LEVEL = "int_year int_month weight strata wave psu urban subnatid1 subnatid2 subnatid3 subnatid1_prev subnatid2_prev subnatid3_prev gaul_adm1_code gaul_adm2_code gaul_adm3_code hsize".split()
@@ -14,6 +34,21 @@ MIGRATION_FOLLOWUPS = "migrated_years migrated_from_urban migrated_from_cat migr
 TRAINING_FOLLOWUPS = "vocational_type vocational_length_l vocational_length_u vocational_field_orig vocational_financed".split()
 JOB_WEEK = "empstat ocusec industry_orig industrycat_isic industrycat10 industrycat4 occup_orig occup_isco occup wage_no_compen unitwage whours wmonths wage_total contract healthins socialsec union firmsize_l firmsize_u empstat_2 ocusec_2 industry_orig_2 industrycat_isic_2 industrycat10_2 industrycat4_2 occup_orig_2 occup_isco_2 occup_2 wage_no_compen_2 unitwage_2 whours_2 wmonths_2 wage_total_2 firmsize_l_2 firmsize_u_2 t_hours_others t_wage_nocompen_others t_wage_others t_hours_total t_wage_nocompen_total t_wage_total".split()
 JOB_YEAR = [f"{name}_year" for name in JOB_WEEK if not name.endswith("_2")] + ["empstat_2_year", "ocusec_2_year", "industry_orig_2_year", "industrycat_isic_2_year", "industrycat10_2_year", "industrycat4_2_year", "occup_orig_2_year", "occup_isco_2_year", "occup_2_year", "wage_no_compen_2_year", "unitwage_2_year", "whours_2_year", "wmonths_2_year", "wage_total_2_year", "firmsize_l_2_year", "firmsize_u_2_year"]
+
+
+#: The pairs ``hours_over_168`` actually needs. Its rule declares only the LEFT column of
+#: each pair in ``requires_any``, which is why the ledger needed a truth channel (C2).
+HOURS_PAIRS = [("whours", "whours_2"), ("whours_year", "whours_2_year")]
+
+EVENTS = CheckEvents()
+
+
+def reset_check_events() -> None:
+    EVENTS.reset()
+
+
+def get_check_events() -> list[dict[str, str]]:
+    return EVENTS.events()
 
 
 def _has(df: pd.DataFrame, *columns: str) -> bool:
@@ -178,7 +213,14 @@ def run_contract_checks(df: pd.DataFrame, schema: dict[str, Any]) -> list[Issue]
                 if component in df.columns:
                     _flag(issues, "8. Labour", "job_total_relationship", f"{total} {component}", "Reported total is missing or smaller than a populated component", df[component].notna() & (df[total].isna() | df[total].lt(df[component])), f"{total} >= {component}")
 
-    for first, second in [("whours", "whours_2"), ("whours_year", "whours_2_year")]:
+    # C2. Record ONCE, and only when the ledger would otherwise have read ``passed``:
+    # at least one declared column present (so the rule is applicable) and no pair complete
+    # (so the body below never ran). If any pair is complete the body speaks for itself and
+    # nothing is recorded -- a declared status must never pre-empt a real finding.
+    _declared = {column for pair in HOURS_PAIRS for column in pair[:1]}
+    if any(column in df.columns for column in _declared) and not any(_has(df, *pair) for pair in HOURS_PAIRS):
+        EVENTS.record("hours_over_168", "not_applicable")
+    for first, second in HOURS_PAIRS:
         if _has(df, first, second):
             combined = df[[first, second]].fillna(0).sum(axis=1)
             _flag(issues, "8. Labour", "hours_over_168", f"{first} {second}", "Combined primary and secondary weekly hours exceed 168", combined > 168, "combined hours <= 168")

@@ -1,0 +1,24 @@
+[
+  {"command": "shell", "match": "head", "why": "runs an arbitrary operating-system command"},
+  {"command": "winexec", "match": "head", "why": "launches an arbitrary program and returns immediately"},
+  {"command": "!", "match": "head", "why": "Stata shorthand for shell"},
+  {"command": "erase", "match": "head", "why": "deletes a file"},
+  {"command": "rm", "match": "head", "why": "deletes a file; not a Stata command, so its only way in is a shell habit typed by accident"},
+  {"command": "rmdir", "match": "head", "why": "removes a directory"},
+  {"command": "mkdir", "match": "head", "why": "creates a directory the assembled program never declared"},
+  {"command": "cd", "match": "head", "why": "moves the working directory, so every later relative path silently means something else"},
+  {"command": "copy", "match": "head", "why": "copies a file, including from a URL, to any writable path"},
+  {"command": "run", "match": "head", "why": "executes another do-file that this review never saw"},
+  {"command": "do", "match": "head", "why": "executes another do-file that this review never saw"},
+  {"command": "python", "match": "head", "why": "leaves Stata for Python, where none of these rules apply; covers python:, python script.py"},
+  {"command": "java", "match": "head", "why": "leaves Stata for Java; covers java:"},
+  {"command": "mata", "match": "head", "why": "leaves Stata for Mata, whose unlink() erases files and stata() runs commands; covers mata:"},
+  {"command": "#delimit", "match": "head", "why": "redefines what a line is, and one line one command is the assumption this whole scan rests on"},
+
+  {"command": "save", "match": "path_argument", "why": "writes a dataset; a relative path stays in the run folder, an absolute one or a .. does not"},
+  {"command": "saveold", "match": "path_argument", "why": "writes a dataset in a legacy format; same path rule as save"},
+  {"command": "export", "match": "path_argument", "why": "export delimited/excel/sasxport writes a file; same path rule as save"},
+  {"command": "outfile", "match": "path_argument", "why": "writes a raw text dump; same path rule as save"},
+  {"command": "outsheet", "match": "path_argument", "why": "writes a raw text dump; same path rule as save"},
+  {"command": "file", "match": "path_argument", "why": "file open/write writes arbitrary bytes; same path rule as save"}
+]

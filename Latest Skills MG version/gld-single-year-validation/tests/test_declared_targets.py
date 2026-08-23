@@ -211,9 +211,17 @@ class DeclaredTargetsScopingTests(unittest.TestCase):
         """``sources: []`` is Step 3's question, asked by validate_mapping.py (W2-G)."""
         issues = self._issues(S.frame_with(WEIGHTS), {"icls_v": None, "vermast": None})
         self.assertEqual(issues, [])
+        # DECLARED CONTRACT CHANGE D5a (Wave 2b, C1). This list grew by one entry. When the
+        # check cannot run at all, the advisory rule ``declared_target_universe_exempt``
+        # must read ``not_applicable`` too -- no in-scope target means no exemption
+        # analysis was performed, and ``passed`` on that row would claim one was. The
+        # contract is stated in that rule's own ``notes`` in validation_rules.json.
         self.assertEqual(
             checks_declared.get_check_events(),
-            [{"check_id": "declared_targets_populated", "status": "not_applicable"}],
+            [
+                {"check_id": "declared_targets_populated", "status": "not_applicable"},
+                {"check_id": "declared_target_universe_exempt", "status": "not_applicable"},
+            ],
         )
 
     def test_g3_the_exemption_is_read_from_the_registry_not_hard_coded(self) -> None:
@@ -274,6 +282,279 @@ class DeclaredTargetsScopingTests(unittest.TestCase):
             sorted(item.check_id for item in issues), sorted(checks_declared.FINDING_IDS)
         )
         self.assertTrue(all(item.severity == "error" for item in issues))
+
+
+class UniverseGateExemptionTests(unittest.TestCase):
+    """C1. A legitimately empty universe must not block -- and must not be forgeable.
+
+    Every case here is an EXECUTED run against a real survey root, because the thing being
+    proved is a verdict (``content_block`` / the process exit code), not a helper's return
+    value. The three headline cases differ in ONE input: the values in the gate column.
+
+        gate all 0            nobody is in the universe        -> exempt, exit 0
+        gate has one 1        somebody is, and carries nothing -> BLOCKS
+        gate entirely missing the universe was never measured  -> BLOCKS  <-- anti-forgery
+
+    The third is the load-bearing one. If an empty mapping could silence itself by gating
+    an empty target on another empty column, the exemption would be a hole rather than a
+    narrowing, and every one of these tests would be theatre. Do not weaken it.
+    """
+
+    GATED_TARGET = "migrated_ref_time"
+    GATE_COLUMN = "migrated_binary"
+    MAPPING = {
+        "migrated_ref_time": {"sources": ["p_mig_ref"]},
+        "migrated_binary": {"sources": ["p_mig"]},
+    }
+
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.base = Path(self.directory.name)
+        S.no_network(self)
+
+    def _run(self, gate_values, *, mapping: dict | None = None, **columns) -> tuple[dict, Path]:
+        data = S.frame_with_universe(
+            self.GATE_COLUMN, gate_values, empty_targets=[self.GATED_TARGET],
+            weights=WEIGHTS, **columns,
+        )
+        root = S.survey_root_with(self.base, data)
+        S.with_mapping(root, self.MAPPING if mapping is None else mapping)
+        return S.run_validation(root), root
+
+    # -- the three headline cases -----------------------------------------
+
+    def test_a_legitimately_empty_universe_does_not_block_and_exits_zero(self) -> None:
+        """THE OBSERVED DEFECT, fixed. Measured before C1: this run blocked.
+
+        ``migrated_binary`` is present and populated with 14 zeros -- nobody in this survey
+        migrated -- so ``migrated_ref_time`` being entirely missing is the dataset agreeing
+        with itself, not a mapping that failed.
+        """
+        summary, root = self._run(0)
+        self.assertFalse(summary["content_block"])
+        self.assertEqual(summary["content_blocking_checks"], [])
+        self.assertTrue(summary["advance_to_step_6"])
+        self.assertFalse(summary["execution_failed"])
+        self.assertEqual(S.run_cli(root).returncode, 0)
+
+        found = S.findings(summary)
+        exempt = found[found["check_id"] == "declared_target_universe_exempt"]
+        self.assertEqual(list(exempt["variable"]), [self.GATED_TARGET])
+        self.assertEqual(list(exempt["severity"]), ["review"])
+        self.assertIn("migrated_binary == 1", str(exempt.iloc[0]["message"]))
+        self.assertIn("14 populated", str(exempt.iloc[0]["message"]))
+        self.assertTrue(found[found["check_id"] == "declared_target_all_missing"].empty)
+
+        self.assertEqual(S.record(summary, "declared_targets_populated")["status"], "passed")
+        self.assertEqual(
+            S.record(summary, "declared_target_universe_exempt")["status"], "flagged"
+        )
+
+    def test_anti_forgery_a_qualifying_record_with_no_value_still_blocks(self) -> None:
+        """Step 6. One person migrated and carries no reference time: a real failure."""
+        summary, root = self._run([1] + [0] * 13)
+        self.assertTrue(summary["content_block"])
+        self.assertEqual(summary["content_blocking_checks"], ["declared_targets_populated"])
+        self.assertFalse(summary["advance_to_step_6"])
+        self.assertFalse(summary["execution_failed"], "a wrong dataset is not a crashed run")
+        self.assertEqual(S.run_cli(root).returncode, 2)
+
+        found = S.findings(summary)
+        blocking = found[found["check_id"] == "declared_target_all_missing"]
+        self.assertEqual(list(blocking["variable"]), [self.GATED_TARGET])
+        # The message must name the qualifying count, or a reviewer cannot tell a real
+        # failure from a gate that was simply never consulted.
+        self.assertIn("1 records satisfy the declared universe", str(blocking.iloc[0]["message"]))
+        self.assertTrue(found[found["check_id"] == "declared_target_universe_exempt"].empty)
+
+    def test_anti_forgery_an_unpopulated_gate_grants_nothing(self) -> None:
+        """STEP 4, THE LOAD-BEARING RULE, AND THE REASON THE DESIGN IS SAFE.
+
+        This is exactly how a mapping that produced nothing would silence itself: declare a
+        gated target, leave it empty, and leave the gate column empty too. An unpopulated
+        gate has measured no universe, so it proves nothing and grants nothing. BOTH
+        targets block, which is the pre-C1 answer, unchanged.
+        """
+        summary, root = self._run(None)
+        self.assertTrue(summary["content_block"])
+        self.assertFalse(summary["advance_to_step_6"])
+        self.assertEqual(S.run_cli(root).returncode, 2)
+
+        found = S.findings(summary)
+        blocking = found[found["check_id"] == "declared_target_all_missing"]
+        self.assertEqual(
+            sorted(blocking["variable"]), ["migrated_binary", "migrated_ref_time"]
+        )
+        self.assertIn("is itself entirely missing", str(
+            blocking[blocking["variable"] == self.GATED_TARGET].iloc[0]["message"]
+        ))
+        self.assertTrue(found[found["check_id"] == "declared_target_universe_exempt"].empty)
+
+    def test_a_target_with_no_gate_at_all_still_blocks(self) -> None:
+        """Step 1. ``wage_no_compen`` has no entry in ``universe_gates``."""
+        summary, _ = self._run(
+            0,
+            mapping={**self.MAPPING, "wage_no_compen": {"sources": ["p_wage"]}},
+            wage_no_compen=[None] * 14,
+        )
+        self.assertTrue(summary["content_block"])
+        found = S.findings(summary)
+        blocking = found[found["check_id"] == "declared_target_all_missing"]
+        self.assertEqual(list(blocking["variable"]), ["wage_no_compen"])
+        self.assertIn("no universe gate is recorded", str(blocking.iloc[0]["message"]))
+        # ...while the gated target in the same run is still exempted. One run, both answers.
+        self.assertEqual(
+            list(found[found["check_id"] == "declared_target_universe_exempt"]["variable"]),
+            [self.GATED_TARGET],
+        )
+
+    def test_declared_target_absent_blocks_even_with_a_satisfied_empty_gate(self) -> None:
+        """The exemption must not leak onto the OTHER diagnosis.
+
+        ``migrated_ref_time`` has a gate and the gate is empty, but the column was never
+        written at all. A universe argument explains an empty column; it cannot explain a
+        column that does not exist.
+        """
+        data = S.frame_with_universe(self.GATE_COLUMN, 0, weights=WEIGHTS)
+        self.assertNotIn(self.GATED_TARGET, data.columns)
+        root = S.survey_root_with(self.base, data)
+        S.with_mapping(root, self.MAPPING)
+        summary = S.run_validation(root)
+
+        self.assertTrue(summary["content_block"])
+        self.assertFalse(summary["advance_to_step_6"])
+        found = S.findings(summary)
+        self.assertEqual(
+            list(found[found["check_id"] == "declared_target_absent"]["variable"]),
+            [self.GATED_TARGET],
+        )
+        self.assertTrue(found[found["check_id"] == "declared_target_universe_exempt"].empty)
+
+    # -- fail-closed: every malformed shape leaves the block standing ------
+
+    def test_every_malformed_gate_fails_closed_without_crashing(self) -> None:
+        """Step 2 and step 3, over the whole space of ways a curated list goes wrong.
+
+        A typo in the registry must never silence a blocker. The key set is matched
+        EXACTLY against the three legal forms, so an extra key is as fatal as a missing
+        one, and ``True`` is rejected as a threshold because ``isinstance(True, int)``.
+        """
+        malformed = {
+            "not an object": "migrated_binary == 1",
+            "unknown key": {"column": "migrated_binary", "eq": 1},
+            "extra key": {"column": "migrated_binary", "equals": 1, "at_least": 2},
+            "missing column": {"equals": 1},
+            "empty column": {"column": "   ", "equals": 1},
+            "column wrong type": {"column": 7, "equals": 1},
+            "equals wrong type": {"column": "migrated_binary", "equals": [1]},
+            "at_least not a number": {"column": "migrated_binary", "at_least": "2"},
+            "at_least is a bool": {"column": "migrated_binary", "at_least": True},
+            "nonmissing false": {"column": "migrated_binary", "nonmissing": False},
+        }
+        for label, gate in malformed.items():
+            with self.subTest(label):
+                self.assertTrue(checks_declared.malformed_reason(gate), label)
+        # And the two legal-but-unevaluable shapes, which are not malformed and still block.
+        frame = S.frame_with_universe(self.GATE_COLUMN, 0, empty_targets=[self.GATED_TARGET],
+                                      weights=WEIGHTS)
+        for label, gate in {
+            "gate column absent": {"column": "no_such_column", "equals": 1},
+            "at_least on a non-numeric column": {"column": "hhid", "at_least": 2},
+        }.items():
+            with self.subTest(label):
+                verdict = checks_declared.evaluate_gate(
+                    frame, self.GATED_TARGET, {self.GATED_TARGET: gate}
+                )
+                self.assertFalse(verdict.exempt, label)
+                self.assertTrue(verdict.reason)
+
+    def test_a_malformed_gate_blocks_the_run_it_would_have_exempted(self) -> None:
+        """The same fixture that exits 0 with the shipped gate, run with a broken one."""
+        broken = [
+            {**rule, "universe_gates": {self.GATED_TARGET: {"column": "migrated_binary", "eq": 1}}}
+            if rule.get("check_id") == checks_declared.CHECK_ID else rule
+            for rule in REGISTRY
+        ]
+        data = S.frame_with_universe(self.GATE_COLUMN, 0, empty_targets=[self.GATED_TARGET],
+                                     weights=WEIGHTS)
+        root = S.survey_root_with(self.base, data)
+        S.with_mapping(root, self.MAPPING)
+        checks_declared.reset_check_events()
+        issues = checks_declared.run_declared_checks(data, root, {}, broken)
+        self.assertEqual([item.check_id for item in issues], ["declared_target_all_missing"])
+        self.assertIn("malformed", issues[0].message)
+
+    # -- the kill switch ---------------------------------------------------
+
+    def test_emptying_the_gates_restores_the_pre_c1_answer_exactly(self) -> None:
+        """The data-level kill switch (§8). No code change, no revert."""
+        killed = [
+            {**rule, "universe_gates": {}}
+            if rule.get("check_id") == checks_declared.CHECK_ID else rule
+            for rule in REGISTRY
+        ]
+        data = S.frame_with_universe(self.GATE_COLUMN, 0, empty_targets=[self.GATED_TARGET],
+                                     weights=WEIGHTS)
+        root = S.survey_root_with(self.base, data)
+        S.with_mapping(root, self.MAPPING)
+        checks_declared.reset_check_events()
+        issues = checks_declared.run_declared_checks(data, root, {}, killed)
+        self.assertEqual(
+            [(item.check_id, item.variable) for item in issues],
+            [("declared_target_all_missing", self.GATED_TARGET)],
+        )
+
+    # -- the registry contract the evaluator depends on ---------------------
+
+    def test_the_exemption_can_never_block(self) -> None:
+        """The hard invariant. If the advisory id were reachable from the blocking rule,
+        the exemption would block the very run it exists to release."""
+        blocker = checks_declared.rule_options(REGISTRY, checks_declared.CHECK_ID)
+        advisory = checks_declared.rule_options(REGISTRY, checks_declared.EXEMPT_CHECK_ID)
+        self.assertTrue(blocker.get("content_block"))
+        self.assertNotIn("content_block", advisory)
+        self.assertNotIn(checks_declared.EXEMPT_CHECK_ID, blocker["finding_ids"])
+        self.assertNotIn(checks_declared.EXEMPT_CHECK_ID, checks_declared.FINDING_IDS)
+        for prefix in blocker.get("finding_prefixes", []):
+            self.assertFalse(checks_declared.EXEMPT_CHECK_ID.startswith(prefix))
+        self.assertNotIn(checks_declared.BLOCK, blocker.get("finding_blocks", []))
+        self.assertEqual(advisory["finding_ids"], [checks_declared.EXEMPT_CHECK_ID])
+
+    def test_the_nonmissing_form_is_legal_and_inert_and_that_is_recorded(self) -> None:
+        """A measured property of the vocabulary, pinned so nobody seeds one by mistake.
+
+        ``{"column": X, "nonmissing": true}`` says the universe is "records where X has a
+        value". Step 4 demands X be populated and step 5 demands the universe be empty, and
+        those cannot both hold. So the form is well-formed, fail-closed, and can never
+        exempt anything. Nothing in the seed uses it.
+        """
+        gate = {"column": self.GATE_COLUMN, "nonmissing": True}
+        self.assertEqual(checks_declared.malformed_reason(gate), "", "the form is legal")
+        for values in (0, [1] + [0] * 13, [1] * 14):
+            frame = S.frame_with_universe(self.GATE_COLUMN, values,
+                                          empty_targets=[self.GATED_TARGET], weights=WEIGHTS)
+            verdict = checks_declared.evaluate_gate(
+                frame, self.GATED_TARGET, {self.GATED_TARGET: gate}
+            )
+            self.assertFalse(verdict.exempt, values)
+        self.assertNotIn(
+            "nonmissing",
+            json.dumps(checks_declared.universe_gates(REGISTRY)),
+            "the seed must not carry an inert gate",
+        )
+
+    def test_the_gate_vocabulary_is_exactly_three_forms_and_the_seed_obeys_it(self) -> None:
+        gates = checks_declared.universe_gates(REGISTRY)
+        self.assertEqual(len(checks_declared.GATE_FORMS), 3)
+        self.assertTrue(gates, "the seeded registry must carry gates")
+        for target, gate in gates.items():
+            with self.subTest(target):
+                self.assertEqual(checks_declared.malformed_reason(gate), "")
+                # No chains and no self-corroboration: a gate column that is itself a gated
+                # target could be exempted, and an exempted column is one nobody checked.
+                self.assertNotEqual(gate["column"], target)
+                self.assertNotIn(gate["column"], gates)
 
 
 if __name__ == "__main__":

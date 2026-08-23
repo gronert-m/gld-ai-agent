@@ -100,10 +100,11 @@ WORKING_AGE_HIGH = 64
 # ``external.is_flagged`` is deliberately NOT reused: its band is implicit in the
 # arithmetic and would silently contradict whatever number this module declares.
 #
-# HUMAN SIGN-OFF REQUIRED on: (a) 15 percent, versus reconciling both level checks to the
-# existing ~10.5 percent; (b) 50 percent as the escalation point; (c) 5 years as the
-# staleness annotation point. Until then this check is FLAG ONLY, so a wrong threshold
-# costs a reviewer one line of report, never a blocked run.
+# SIGNED OFF on 2026-08-22 by the GLD owner: 15 percent stands, and the two population
+# level checks keep different tolerances for the reasons given above. 50 percent as the
+# escalation point and 5 years as the staleness annotation point were accepted with it.
+# The check stays FLAG ONLY, so a threshold that later proves wrong costs a reviewer one
+# line of report, never a blocked run.
 
 #: Absolute percentage divergence from the benchmark at or above which a finding is filed.
 FLAG_DIVERGENCE_PCT = 15.0
@@ -116,7 +117,7 @@ ESCALATED_DIVERGENCE_PCT = 50.0
 #: benchmark. Annotation only: it never changes the verdict.
 STALE_BENCHMARK_YEARS = 5
 
-_TOLERANCE_STATUS = "pending human sign-off (OQ-1)"
+_TOLERANCE_STATUS = "signed off 2026-08-22"
 
 EVENTS = CheckEvents()
 

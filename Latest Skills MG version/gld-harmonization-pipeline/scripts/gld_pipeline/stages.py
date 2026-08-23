@@ -486,6 +486,12 @@ def write_step3_response(
     mapping_command = [
         sys.executable, mapping_validator, str(mapping_path),
         "--require-complete", "--validate-target-labels",
+        # W2-F. The value-map coverage check is inactive without the source-data schema, so
+        # dropping this one argument is its kill switch: the validator keeps running and
+        # keeps reporting, it just stops judging raw value coverage. The schema is already
+        # resolved above for the collision check, so this costs nothing to pass.
+        "--source-schema", str(source_schema),
+        "--report", str(work / f"{prefix}_Mapping_Validation.json"),
     ]
     if template_file:
         mapping_command.extend(["--template-file", str(template_file.resolve())])

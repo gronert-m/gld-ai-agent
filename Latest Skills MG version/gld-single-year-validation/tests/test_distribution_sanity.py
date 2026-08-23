@@ -172,13 +172,18 @@ class RawHoursTailTests(unittest.TestCase):
 
         self.assertEqual(list(found[found["check_id"] == "hours_over_168"]["check_id"]), [])
         self.assertEqual(list(found[found["check_id"] == "normal_hours_share_low"]["check_id"]), [])
-        # ``hours_over_168``'s ledger row reads "passed" here, and its body never ran: the
-        # loop at checks_contract.py:181-184 needs ``whours_2`` and this survey has none,
-        # while its rule's ``requires_any`` is satisfied by ``whours`` alone. That gap
-        # belongs to another owner's rule -- it is reported, not patched here -- and it is
-        # exactly why this finding must not defer to that rule for the upper tail.
+        # DECLARED CONTRACT CHANGE D2 (Wave 2b, C2), landed by S1. This assertion used to
+        # read "passed" and the comment above it recorded that as a gap belonging to
+        # another owner's rule: ``hours_over_168``'s body needs ``whours_2`` and this
+        # survey has none, while its rule's ``requires_any`` is satisfied by ``whours``
+        # alone, so the ledger claimed a check that never executed. C2 closed it -- the row
+        # now reads ``not_applicable``, declared by ``checks_contract.EVENTS``. The BODY was
+        # deliberately not widened: ``hours_extreme_tail`` above already covers the
+        # single-column extreme case at 112h, stricter than 168. Everything this test
+        # asserts about ``hours_extreme_tail`` is unchanged, which is the point -- the
+        # finding still must not defer to that rule for the upper tail.
         self.assertNotIn("whours_2", frame.columns)
-        self.assertEqual(S.record(summary, "hours_over_168")["status"], "passed")
+        self.assertEqual(S.record(summary, "hours_over_168")["status"], "not_applicable")
         self.assertTrue(summary["advance_to_step_6"])
 
     def test_a_normal_working_week_does_not_flag(self) -> None:

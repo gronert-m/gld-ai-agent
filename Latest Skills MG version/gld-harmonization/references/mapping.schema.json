@@ -97,7 +97,7 @@
             "type": "string",
             "minLength": 1
           },
-          "description": "Raw variables consumed to build the target. An empty array is a claim - nothing in the source builds this target - and validate_mapping.py:96 skips the derivation check on it, which is the hole TASKS.md T16 closes. An empty string inside the array is not a claim, it is a typo, and is now rejected."
+          "description": "Raw variables consumed to build the target. An empty array is a claim - nothing in the source builds this target. TASKS.md T16: that claim used to skip the derivation consistency check unconditionally. It no longer does. validate_mapping.py:161 rejects an empty array on a derived target whose canonical parent IS built from something, and validate_mapping.py:175 rejects a mapping in which NO row names any source at all - a mapping that builds nothing from anything is not a harmonization. An empty array is still honoured where it is honest: when the canonical parent is unbuilt too, the survey genuinely carries no module for that concept. An empty string inside the array is not a claim, it is a typo, and is rejected."
         },
         "value_map": {
           "type": "array",
@@ -117,7 +117,7 @@
                   "number"
                 ],
                 "minLength": 1,
-                "description": "Raw value or condition: a raw code (number), a raw string code, or a written condition such as 'codes 4-6'. TASKS.md T13: this used to carry a description and no type at all, so null, {} and [] all validated in the recode table that decides every categorical target. Explicitly not nullable and not a container - an unmapped raw value belongs in unmapped_raw_values, where it is reported rather than guessed."
+                "description": "Raw value or condition: a raw code (number), a raw string code, or a written condition such as 'codes 4-6'. TASKS.md T13: this used to carry a description and no type at all, so null, {} and [] all validated in the recode table that decides every categorical target. Explicitly not nullable and not a container - an unmapped raw value belongs in unmapped_raw_values, where it is reported rather than guessed. W2-F: when this target has exactly one source and that source records value_labels, validate_mapping.py:185 requires every recorded raw code to appear here or in unmapped_raw_values. A written condition is not a code, so a target whose from values are prose is recorded not-applicable rather than judged."
               },
               "to": {
                 "type": [
@@ -125,7 +125,7 @@
                   "integer"
                 ],
                 "minLength": 1,
-                "description": "Harmonized value: the GLD category code, or a string value for the few string targets. TASKS.md T13: previously untyped. Integer or string only, because validate_mapping.py:104 compares str(value['to']) against the template's label codes, so a float would stringify to '1.0' and silently match nothing."
+                "description": "Harmonized value: the GLD category code, or a string value for the few string targets. TASKS.md T13: previously untyped. Integer or string only, because validate_mapping.py:329 compares str(value['to']) against the template's label codes, so a float would stringify to '1.0' and silently match nothing."
               },
               "label": {
                 "type": "string",
@@ -166,9 +166,31 @@
           ]
         },
         "derivation_override": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Reviewer-approved reason for not deriving from the canonical populated parent."
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "parent_target",
+            "reviewer",
+            "reason"
+          ],
+          "description": "Reviewer-approved departure from the canonical populated parent. W2-G/D4: this was free prose read for truthiness alone, so an override said nothing about WHICH derivation it excused or WHO approved it, and one string silenced every dependency on the row. It is now attributable. validate_mapping.py:143 rejects an override whose parent_target is not the canonical parent named in derivation_contract.json.",
+          "properties": {
+            "parent_target": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The canonical parent being departed from. Must equal the preferred_parent that derivation_contract.json records for this target."
+            },
+            "reviewer": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Who approved the departure. An unattributed override is an anonymous exemption from a consistency check."
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Why this survey cannot derive the target from its canonical parent. Free prose on purpose: PIPE TASKS.md:17 ruled against a controlled vocabulary here, and that ruling stands."
+            }
+          }
         }
       }
     }

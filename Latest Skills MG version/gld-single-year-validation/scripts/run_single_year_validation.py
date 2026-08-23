@@ -8,7 +8,14 @@ from typing import Any, Callable
 
 import pandas as pd
 
-from gld_validation import checks_benchmark, checks_conservation, checks_declared, checks_distribution
+from gld_validation import (
+    checks_benchmark,
+    checks_conservation,
+    checks_contract,
+    checks_declared,
+    checks_distribution,
+    checks_missingness,
+)
 from gld_validation.checks_bivariate import run_bivariate_checks
 from gld_validation.checks_external import get_check_events, get_check_failures, run_external_checks
 from gld_validation.checks_format import run_format_checks
@@ -44,15 +51,34 @@ OUTPUT_SIDE_FAMILIES = (
     ("conservation", checks_conservation, "run_conservation_checks"),
     ("declared", checks_declared, "run_declared_checks"),
     ("distribution", checks_distribution, "run_distribution_checks"),
+    ("missingness", checks_missingness, "run_missingness_checks"),
+)
+
+#: Input-side families that ALSO declare ledger statuses for themselves. Same channel as
+#: OUTPUT_SIDE_FAMILIES -- reset before the run, merged into ``status_overrides`` after --
+#: but these run earlier and take different arguments, so they are listed separately and
+#: invoked by their existing calls rather than through the generic loop.
+#:
+#: C2: ``checks_contract`` is here because ``hours_over_168``'s rule declares
+#: ``requires_any: [whours, whours_year]`` while its body needs BOTH halves of a pair. On a
+#: survey with ``whours`` and no ``whours_2`` the rule was applicable, produced no finding,
+#: and the ledger therefore reported ``passed`` for a body that never executed.
+SELF_DECLARING_FAMILIES = (
+    ("contract_logic", checks_contract),
 )
 
 #: Registered rules whose module has not landed yet. A rule with no module behind it would
 #: otherwise be recorded ``passed`` -- claiming a check ran when nothing did -- because the
 #: ledger reports ``passed`` for any applicable rule that produced no finding.
 #: DELETE the entry when the module joins OUTPUT_SIDE_FAMILIES above.
-PENDING_MODULES = {
-    "missingness_profile": "not_applicable",  # W2-E, checks_missingness.py, lands in Wave 2b
-}
+#:
+#: EMPTY IS NOT THE SAME AS GONE. Unpinning a rule is TWO moves: delete the entry here AND
+#: make the arriving module declare its own status through ``CheckEvents``. Deleting this
+#: entry alone makes the row read ``passed`` -- the exact lie the pin exists to prevent
+#: (``results.build_check_ledger:136-138``). ``missingness_profile`` was unpinned that way
+#: in Wave 2b: ``checks_missingness`` records ``not_applicable`` for itself. The constant
+#: and this docstring stay as the pattern for the next rule registered ahead of its module.
+PENDING_MODULES: dict[str, str] = {}
 
 
 def _atomic_text(path: Path, text: str) -> None:
@@ -261,6 +287,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         # when countrycode or year is missing, before it reaches any of its own data
         # integrity slots, so a guard placed there is skipped on exactly the malformed
         # surveys that need it most.
+        for _family, module in SELF_DECLARING_FAMILIES:
+            module.reset_check_events()
         _run_family("weight", lambda: run_weight_checks(df), issues, failures)
         _run_family("identity", lambda: run_identity_checks(df, survey_root, data_file), issues, failures)
         _run_family("format", lambda: run_format_checks(df, schema), issues, failures)
@@ -293,6 +321,15 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             for event in get_check_events()
         })
         for _, module, _entry in OUTPUT_SIDE_FAMILIES:
+            status_overrides.update({
+                str(event["check_id"]): str(event["status"])
+                for event in module.get_check_events()
+            })
+        # C2. Same channel, same precedence: ``status_overrides`` is consulted only after a
+        # real crash and a real finding have been ruled out, so a self-declared
+        # ``not_applicable`` can never mask a flag or a failure
+        # (``results.build_check_ledger:114-124``).
+        for _family, module in SELF_DECLARING_FAMILIES:
             status_overrides.update({
                 str(event["check_id"]): str(event["status"])
                 for event in module.get_check_events()

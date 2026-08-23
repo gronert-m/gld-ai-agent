@@ -106,6 +106,37 @@ class RealHarmonizationEndToEndTests(unittest.TestCase):
         self.assertEqual(industry["status"], "passed")
         self.assertGreater(industry["evaluated"], 0, "the gate must have had rows to judge")
 
+        # W2-G / W2-F, read off the artifact the shipped run wrote rather than a re-run of
+        # the validator. THE FALSE-BLOCK PROOF: the six pairs below are the exact rejections
+        # the un-narrowed guard would have produced against this CORRECT mapping. They are
+        # named one by one so a future widening of the guard fails here instead of in
+        # production.
+        record = load_json(
+            root / "Work" / "3 - Harmonization" / f"{support.PREFIX}_Mapping_Validation.json"
+        )
+        derivations = {item["target"]: item for item in record["derivations"]}
+        for target in ("industrycat10_2", "industrycat10_year", "industrycat10_2_year",
+                       "occup_2", "occup_year", "occup_2_year"):
+            self.assertEqual(derivations[target]["status"], "not_applicable", target)
+            self.assertIn("neither", derivations[target]["reason"], target)
+        for target in ("industrycat10", "occup"):
+            self.assertEqual(derivations[target]["status"], "passed", target)
+
+        coverage = {item["target"]: item for item in record["value_coverage"]}
+        self.assertEqual(
+            [name for name, item in coverage.items() if item["status"] == "passed"],
+            ["urban", "male", "lstatus"],
+            "C3: without value_labels in the source schema this check was inert on the one "
+            "end-to-end run in the repo",
+        )
+        for target in ("industrycat10", "occup"):
+            self.assertEqual(coverage[target]["status"], "not_applicable", target)
+
+        # C3: the Step 5 N-conservation check has a source count to reconcile against.
+        checks = pd.read_csv(Path(stages["step5"]["outputs"]["checks_csv"]))
+        conservation = checks.loc[checks["check_id"] == "source_n_conservation"].iloc[0]
+        self.assertEqual(conservation["status"], "passed")
+
         frame = pd.read_stata(Path(stages["step3"]["outputs"]["harmonized_data"]), convert_categoricals=False)
         manufacturing = frame[frame["industrycat_isic"] == "1010"]
         self.assertFalse(manufacturing.empty)
@@ -163,24 +194,25 @@ class RealHarmonizationEndToEndTests(unittest.TestCase):
         agent-owned target declared, ``sources: []`` on all of them, and no Stata blocks
         at all.
 
-        It was ``@unittest.expectedFailure`` (TASKS.md T16) and now passes. Read the
-        reason carefully, because T16 IS STILL OPEN: ``validate_mapping.py`` still skips
-        the derivation check when ``sources`` is empty, so Step 3 still ACCEPTS this
-        mapping and still reports ``completed``. What stops the run is downstream --
-        Wave 1's Step 5 survey-weight guard. A mapping that builds nothing from nothing
-        produces a dataset with no ``weight`` column, ``survey_weight_usable`` opts in to
-        the content-block channel, ``advance_to_step_6`` is cleared with
-        ``execution_failed`` false, and Step 6 is blocked. Exit 2.
+        DECLARED CONTRACT CHANGE, W2-G. **The assertions below changed, and the change is
+        the point.** Until now this run reached Step 5 and was stopped there by Wave 1's
+        survey-weight guard, because ``validate_mapping.py`` skipped the derivation check
+        whenever ``sources`` was empty and so ACCEPTED a mapping that builds nothing from
+        anything. TASKS.md T16 is now closed: the stop has moved to Step 3, with
+        ``mapping_rejected``, which is where the plan always said it belonged.
 
-        So the assertion below is now true, and it is true for a legitimate reason: an
-        empty harmonization no longer passes all six steps. Do not read this as T16 being
-        closed. When T16 lands, the stop should move earlier -- to Step 3, with
-        ``mapping_rejected`` -- and this test should keep passing for the better reason.
+        What moved it is not the per-pair guard. Measured against both fixtures, rejecting
+        a child whose parent is also unbuilt would reject the repo's own CORRECT mapping on
+        six pairs, so that shape is still skipped. What this mapping fails is the guard one
+        level up: no row anywhere names a source, so every derivation consistency check
+        skipped for want of a populated parent, and a harmonization that builds nothing from
+        anything is not a harmonization.
 
-        W2-J extends this test rather than replacing it. This scenario is the pipeline's
-        one live example of a content block that is NOT an execution failure, so it is
-        where the decoupling is proven: the run must still exit 2, and the packet and the
-        rendered report must stop calling it an execution failure.
+        The Step 5 content-block proof this test used to carry has NOT been deleted. It was
+        the pipeline's only end-to-end evidence that a content block is not an execution
+        failure, and losing it would have been the real cost of closing T16. It now lives in
+        ``test_a_content_block_is_not_an_execution_failure`` below, on a fixture that is
+        real in every respect except the one being tested.
         """
         decisions = support.approved_decisions(
             icls=None, isic=None, isco=None, education="none", weight_variable=None,
@@ -196,16 +228,131 @@ class RealHarmonizationEndToEndTests(unittest.TestCase):
 
         summary, exit_code = run_pipeline.run(args)
 
-        self.assertNotEqual(exit_code, 0, "an empty harmonization must not pass all six steps")
+        self.assertEqual(exit_code, 2, "an empty harmonization must not pass all six steps")
         # Pin WHERE it stops, so a future change that moves the stop is visible rather
         # than silently absorbed by a bare "not zero".
         assert summary is not None
+        step3 = summary["stages"]["step3"]
+        self.assertEqual(step3["status"], "failed")
+        self.assertEqual(step3["outcome"]["class"], "semantic")
+        self.assertEqual(step3["outcome"]["reason_code"], "mapping_rejected")
+        self.assertIn("no variable in this mapping is built from any source", step3["message"])
+        for step in ("step4", "step5", "step6"):
+            self.assertEqual(summary["stages"][step]["status"], "blocked_by_prior_failure")
+        self.assertFalse(
+            (root / "Data" / "Harmonized").exists(),
+            "nothing may be written for a mapping that was rejected before execution",
+        )
+
+    def test_a_derived_target_built_from_nothing_beside_a_populated_parent_is_rejected(self) -> None:
+        """W2-G's per-pair guard, on the real fixture with one row changed.
+
+        The mapping says the survey codes four-digit ISIC and, in the very next row, that
+        nothing builds the one-digit grouping derived from it. No fixture in the repo had
+        that shape, which is why the guard was unproven until this test existed."""
+        root = support.reviewed_survey(self.base)
+        spec = support.run_spec(self.base, require_in_program=support.PROGRAM_EVIDENCE)
+        args = arguments(root, support.stata_command(self.base, spec), self.base)
+        run_pipeline.run(args)
+        task = support.pending_task(root)
+        support.answer(task, support.step3_response(task, variables=support.real_mapping_variables(
+            {"industrycat10": {"sources": [], "value_map": []}},
+        )))
+
+        summary, exit_code = run_pipeline.run(args)
+
+        self.assertEqual(exit_code, 2)
+        assert summary is not None
+        step3 = summary["stages"]["step3"]
+        self.assertEqual(step3["outcome"]["class"], "semantic")
+        self.assertEqual(step3["outcome"]["reason_code"], "mapping_rejected")
+        self.assertIn("industrycat10 declares no sources", step3["message"])
+        self.assertIn("industrycat_isic", step3["message"])
+        self.assertFalse((root / "Data" / "Harmonized").exists())
+
+    def test_a_raw_code_the_mapping_forgot_is_rejected(self) -> None:
+        """W2-F, through the seam Step 3 actually uses. ``p_act`` records three raw codes
+        in the Step 1 source-data schema; this mapping recodes two of them, so the third
+        would become missing data with nothing anywhere saying so."""
+        root = support.reviewed_survey(self.base)
+        spec = support.run_spec(self.base, require_in_program=support.PROGRAM_EVIDENCE)
+        args = arguments(root, support.stata_command(self.base, spec), self.base)
+        run_pipeline.run(args)
+        task = support.pending_task(root)
+        forgetful = support.REAL_ROWS["lstatus"]["value_map"][:2]
+        support.answer(task, support.step3_response(task, variables=support.real_mapping_variables(
+            {"lstatus": {"value_map": forgetful}},
+        )))
+
+        summary, exit_code = run_pipeline.run(args)
+
+        self.assertEqual(exit_code, 2)
+        assert summary is not None
+        step3 = summary["stages"]["step3"]
+        self.assertEqual(step3["outcome"]["reason_code"], "mapping_rejected")
+        self.assertIn("lstatus does not account for every raw value", step3["message"])
+        self.assertIn("p_act", step3["message"])
+        self.assertIn("Neither", step3["message"])
+
+    def test_the_same_forgotten_code_listed_in_unmapped_raw_values_is_accepted(self) -> None:
+        """The escape hatch, end to end, and the entire reason rejecting is defensible
+        here: a truthful author can always satisfy the check without inventing a recode.
+        The code is reported rather than silently dropped, and the run completes."""
+        root = support.reviewed_survey(self.base, questionnaire=True)
+        spec = support.run_spec(self.base, require_in_program=support.PROGRAM_EVIDENCE)
+        args = arguments(root, support.stata_command(self.base, spec), self.base)
+        run_pipeline.run(args)
+        task = support.pending_task(root)
+        support.answer(task, support.step3_response(task, variables=support.real_mapping_variables(
+            {"lstatus": {
+                "value_map": support.REAL_ROWS["lstatus"]["value_map"][:2],
+                "unmapped_raw_values": [3],
+            }},
+        )))
+
+        summary, exit_code = run_pipeline.run(args)
+
+        self.assertEqual(exit_code, 0, "an accounted-for raw code must not stop the run")
+        assert summary is not None
+        self.assertEqual(summary["stages"]["step3"]["status"], "completed")
+
+    def test_a_content_block_is_not_an_execution_failure(self) -> None:
+        """W2-J's end-to-end proof, re-homed.
+
+        This proof used to ride on the empty mapping, which reached Step 5 only because
+        Step 3 accepted a harmonization that builds nothing from anything. W2-G now stops
+        that at Step 3, so the evidence was moved here rather than lost.
+
+        Everything about this run is real -- real sources, real recode tables, real Stata
+        blocks, a dataset the Step 3 semantic gate judges on its merits -- except that the
+        survey weight never reached the harmonized file. ``survey_weight_usable`` opts in to
+        Wave 1's content-block channel, clears ``advance_to_step_6`` with
+        ``execution_failed`` false, and Step 6 is blocked. Exit 2. It is a better fixture
+        than the one it replaces: the content block is now the ONLY thing wrong with the
+        run, so nothing else can be quietly doing the blocking."""
+        root = support.reviewed_survey(self.base, questionnaire=True)
+        spec = support.run_spec(
+            self.base, columns=support.weightless_columns(),
+            require_in_program=support.PROGRAM_EVIDENCE,
+        )
+        args = arguments(root, support.stata_command(self.base, spec), self.base)
+        run_pipeline.run(args)
+        task = support.pending_task(root)
+        support.answer(task, support.step3_response(task))
+
+        summary, exit_code = run_pipeline.run(args)
+
+        assert summary is not None
+        self.assertEqual(summary["stages"]["step3"]["status"], "completed",
+                         "the mapping is correct; only the shipped data is short a column")
         step5 = summary["stages"]["step5"]
         self.assertEqual(step5["status"], "completed_with_findings")
         self.assertFalse(step5["execution_failed"], "a content block is not an execution fault")
+        self.assertFalse(step5["advance_to_step_6"])
+        self.assertIn("survey_weight_usable", step5["content_blocking_checks"])
         self.assertEqual(summary["stages"]["step6"]["status"], "blocked_by_prior_failure")
 
-        # W2-J core proof. The stop is unchanged; the story the packet tells is not.
+        # W2-J core proof. The run stops; the story the packet tells is not a crash.
         self.assertEqual(exit_code, 2, "a content block must still block, not merely 'not zero'")
         self.assertFalse(summary["execution_failed"], "the packet must stop claiming a crash")
         self.assertTrue(summary["content_rejected"])

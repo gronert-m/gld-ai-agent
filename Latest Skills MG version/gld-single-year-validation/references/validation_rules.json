@@ -39,7 +39,7 @@
     {"check_id":"industrycat10_4_concordance","family":"contract_logic","description":"Industrycat10 and industrycat4 categories agree.","source":"validation_rules.json","disposition":"contract","requires_any":["industrycat10","industrycat10_2","industrycat10_year","industrycat10_2_year"]},
     {"check_id":"job_wage_descending","family":"contract_logic","description":"Primary, secondary, and other-job wages follow the expected descending relationship.","source":"validation_rules.json","disposition":"contract","requires_any":["wage_total","wage_total_year"]},
     {"check_id":"job_total_relationship","family":"contract_logic","description":"Reported wage and hours totals are not smaller than their populated components.","source":"validation_rules.json","disposition":"contract","requires_any":["t_hours_total","t_hours_total_year","t_wage_total","t_wage_total_year"]},
-    {"check_id":"hours_over_168","family":"contract_logic","description":"Combined primary and secondary weekly hours do not exceed 168.","source":"validation_rules.json","disposition":"contract","requires_any":["whours","whours_year"]},
+    {"check_id":"hours_over_168","family":"contract_logic","description":"Combined primary and secondary weekly hours do not exceed 168.","source":"validation_rules.json","disposition":"contract","requires_any":["whours","whours_year"],"notes":"DECLARED CONTRACT CHANGE D2, Wave 2b (C2). This rule's ledger status changes from 'passed' to 'not_applicable' on a survey carrying whours (or whours_year) without its _2 partner. The rule declares requires_any: [whours, whours_year], but the check body needs BOTH halves of a pair (checks_contract._has is an all()), so such a survey was recorded 'passed' for a combined-hours test that never executed. A ledger that says passed when nothing was checked is worse than no ledger. checks_contract.py now declares 'not_applicable' for itself through the CheckEvents channel, which run_single_year_validation merges into status_overrides after real findings and real crashes are decided, so it can never mask either. THE BODY WAS DELIBERATELY NOT WIDENED to test whours alone: that would change what a shipped rule means and would newly flag surveys, and the single-column extreme case is already covered - and covered more strictly - by wage_hours_distribution's hours_extreme_tail at 112 hours (W2-D). This is a lie being corrected, not a policy change. Kill switch: revert the one EVENTS.record branch in checks_contract.py; there is no data-level switch, because it is a correctness fix."},
     {"check_id":"normal_hours_share_low","family":"contract_logic","description":"At least 70 percent of populated main-job hours lie between 15 and 65.","source":"validation_rules.json","disposition":"contract","requires_any":["whours","whours_year"]},
     {"check_id":"labour_income_smaller_than_wages","family":"contract_logic","description":"Aggregate labour income is not smaller than wage totals.","source":"validation_rules.json","disposition":"contract","requires_any":["linc_nc","laborincome"]},
     {"check_id":"industry_original_without_category","family":"contract_logic","description":"Populated original industry has a populated ten-category or four-category harmonized industry output.","source":"validation_rules.json","disposition":"contract","requires_any":["industry_orig","industry_orig_2","industry_orig_year","industry_orig_2_year"]},
@@ -54,11 +54,182 @@
     {"check_id":"wage_unit_pair","family":"contract_logic","description":"Wage and wage-unit variables occur in pairs.","source":"validation_rules.json","disposition":"contract","requires_any":["wage_no_compen","unitwage","wage_no_compen_year","unitwage_year"],"finding_ids":["wage_without_unit","unit_without_wage"]},
     {"check_id":"bivariate_plausibility","family":"bivariate","description":"Demographic, education, labour, industry, and occupation bivariate distributions are plausible.","source":"GLD validation","disposition":"python","finding_blocks":["4. Bivariate"]},
     {"check_id":"wage_plausibility","family":"wage","description":"Weighted wage patterns by education, occupation, industry, and age are plausible.","source":"GLD validation","disposition":"python","requires_any":["wage_no_compen","wage_no_compen_year"],"finding_blocks":["5. Wage"]},
-    {"check_id":"external_working_age_population","family":"benchmark","description":"Weighted working-age (15-64) population level compared with an NSO override or WDI benchmark.","source":"NSO override / WDI SP.POP.1564.TO","disposition":"python","requires_all":["countrycode","year","age","weight"],"finding_ids":["working_age_population_divergent"],"notes":"W2-A. FLAG ONLY by construction: this rule carries no \"content_block\" key and must not gain one. A weighted population LEVEL is 5-25 percent noisy on correct data - closest-year drift, institutional and remote population exclusions, 15+ versus 15-64 denominators, benchmark revisions - so blocking on it would false-fail correct runs. Its family is 'benchmark' and not 'external' on purpose: a crash in the new module is then attributed to this check alone instead of marking every external rule failed. Thresholds are PENDING HUMAN SIGN-OFF (OQ-1) and are looser than the roughly 10 percent band external_total_population already applies to a population level."},
+    {"check_id":"external_working_age_population","family":"benchmark","description":"Weighted working-age (15-64) population level compared with an NSO override or WDI benchmark.","source":"NSO override / WDI SP.POP.1564.TO","disposition":"python","requires_all":["countrycode","year","age","weight"],"finding_ids":["working_age_population_divergent"],"notes":"W2-A. FLAG ONLY by construction: this rule carries no \"content_block\" key and must not gain one. A weighted population LEVEL is 5-25 percent noisy on correct data - closest-year drift, institutional and remote population exclusions, 15+ versus 15-64 denominators, benchmark revisions - so blocking on it would false-fail correct runs. Its family is 'benchmark' and not 'external' on purpose: a crash in the new module is then attributed to this check alone instead of marking every external rule failed. Thresholds were SIGNED OFF on 2026-08-22 (flag at 15 percent, escalate at 50 percent, annotate a benchmark more than 5 years stale). They are deliberately looser than the roughly 10 percent band external_total_population applies to a population level, because this check compares an age-bounded subset against a single source rather than a total against several."},
     {"check_id":"source_n_conservation","family":"conservation","description":"Harmonized row count reconciled against the source row counts recorded in the Step 1 source-data schema.","source":"Step 1 source_data_schema.json units[].source.n_obs","disposition":"python","finding_ids":["n_conservation_unmatched","n_conservation_shrunk"],"notes":"W2-B. FLAG ONLY by construction: this rule carries no \"content_block\" key. The expected harmonized N is genuinely unknown - a person-level file drawn from a multi-unit source legitimately loses rows to merging and to dropped proxy records, and gains rows to quarter stacking - so there is no defensible universal equality to block on. What it buys is that silent disappearance becomes visible disappearance. It declares no requires_all because applicability depends on whether the Step 1 source-data schema is discoverable, which the check reports for itself as not_applicable."},
-    {"check_id":"declared_targets_populated","family":"declared","description":"Every target the Step 3 mapping declares with at least one source is present in the harmonized data and carries at least one non-missing value.","source":"Step 3 mapping.json","disposition":"python","content_block":true,"finding_ids":["declared_target_absent","declared_target_all_missing"],"exempt_targets":["subnatid1_prev","subnatid2_prev","subnatid3_prev"],"exempt_reason":"MANDATORY. subnatid_previous_populated in this same registry requires the reserved previous-subnational fields to remain ENTIRELY missing. Without this exemption, a mapping that declares them makes two shipped rules demand opposite things and a CORRECT dataset blocks. The list lives here, as data, so it can be changed without touching Python.","skip_empty_sources":true,"skip_empty_sources_reason":"A target whose mapping row declares \"sources\": [] is a Step 2 constant (icls_v, countrycode, year, vermast, veralt). Whether a constant may be empty is Step 3's question, asked by validate_mapping.py, not Step 5's.","notes":"W2-C. The SECOND rule in this skill to opt in to the content-block channel; survey_weight_usable is the first. Blocking is defensible here because there is no threshold and no tolerance: a mapping that claims a target and produces zero non-missing values is two artifacts of the same run contradicting each other. A finding clears advance_to_step_6 without setting execution_failed. Removing \"content_block\" from this rule is the kill switch - the check keeps running and reporting, it stops halting. Known residual risk (OQ-3): a target whose universe is legitimately empty in this survey, such as migrated_years where nobody migrated, will block; the kill switch is the answer, not a new schema field."},
+    {
+      "check_id": "declared_targets_populated",
+      "family": "declared",
+      "description": "Every target the Step 3 mapping declares with at least one source is present in the harmonized data and carries at least one non-missing value.",
+      "source": "Step 3 mapping.json",
+      "disposition": "python",
+      "content_block": true,
+      "finding_ids": [
+        "declared_target_absent",
+        "declared_target_all_missing"
+      ],
+      "exempt_targets": [
+        "subnatid1_prev",
+        "subnatid2_prev",
+        "subnatid3_prev"
+      ],
+      "exempt_reason": "MANDATORY. subnatid_previous_populated in this same registry requires the reserved previous-subnational fields to remain ENTIRELY missing. Without this exemption, a mapping that declares them makes two shipped rules demand opposite things and a CORRECT dataset blocks. The list lives here, as data, so it can be changed without touching Python.",
+      "skip_empty_sources": true,
+      "skip_empty_sources_reason": "A target whose mapping row declares \"sources\": [] is a Step 2 constant (icls_v, countrycode, year, vermast, veralt). Whether a constant may be empty is Step 3's question, asked by validate_mapping.py, not Step 5's.",
+      "notes": "W2-C. The SECOND rule in this skill to opt in to the content-block channel; survey_weight_usable is the first. Blocking is defensible here because there is no threshold and no tolerance: a mapping that claims a target and produces zero non-missing values is two artifacts of the same run contradicting each other. A finding clears advance_to_step_6 without setting execution_failed. Removing \"content_block\" from this rule is the kill switch - the check keeps running and reporting, it stops halting. Known residual risk (OQ-3): a target whose universe is legitimately empty in this survey, such as migrated_years where nobody migrated, will block; the kill switch is the answer, not a new schema field.",
+      "universe_gates": {
+        "migrated_years": {
+          "column": "migrated_binary",
+          "equals": 1
+        },
+        "migrated_from_urban": {
+          "column": "migrated_binary",
+          "equals": 1
+        },
+        "migrated_from_cat": {
+          "column": "migrated_binary",
+          "equals": 1
+        },
+        "migrated_from_code": {
+          "column": "migrated_binary",
+          "equals": 1
+        },
+        "migrated_from_country": {
+          "column": "migrated_binary",
+          "equals": 1
+        },
+        "migrated_reason": {
+          "column": "migrated_binary",
+          "equals": 1
+        },
+        "migrated_ref_time": {
+          "column": "migrated_binary",
+          "equals": 1
+        },
+        "vocational_type": {
+          "column": "vocational",
+          "equals": 1
+        },
+        "vocational_length_l": {
+          "column": "vocational",
+          "equals": 1
+        },
+        "vocational_length_u": {
+          "column": "vocational",
+          "equals": 1
+        },
+        "vocational_field_orig": {
+          "column": "vocational",
+          "equals": 1
+        },
+        "vocational_financed": {
+          "column": "vocational",
+          "equals": 1
+        },
+        "nlfreason": {
+          "column": "lstatus",
+          "equals": 3
+        },
+        "nlfreason_year": {
+          "column": "lstatus_year",
+          "equals": 3
+        },
+        "unempldur_l": {
+          "column": "lstatus",
+          "equals": 2
+        },
+        "unempldur_u": {
+          "column": "lstatus",
+          "equals": 2
+        },
+        "unempldur_l_year": {
+          "column": "lstatus_year",
+          "equals": 2
+        },
+        "unempldur_u_year": {
+          "column": "lstatus_year",
+          "equals": 2
+        },
+        "empstat_2": {
+          "column": "njobs",
+          "at_least": 2
+        },
+        "ocusec_2": {
+          "column": "njobs",
+          "at_least": 2
+        },
+        "industry_orig_2": {
+          "column": "njobs",
+          "at_least": 2
+        },
+        "industrycat_isic_2": {
+          "column": "njobs",
+          "at_least": 2
+        },
+        "industrycat10_2": {
+          "column": "njobs",
+          "at_least": 2
+        },
+        "industrycat4_2": {
+          "column": "njobs",
+          "at_least": 2
+        },
+        "occup_orig_2": {
+          "column": "njobs",
+          "at_least": 2
+        },
+        "occup_isco_2": {
+          "column": "njobs",
+          "at_least": 2
+        },
+        "occup_2": {
+          "column": "njobs",
+          "at_least": 2
+        },
+        "wage_no_compen_2": {
+          "column": "njobs",
+          "at_least": 2
+        },
+        "unitwage_2": {
+          "column": "njobs",
+          "at_least": 2
+        },
+        "whours_2": {
+          "column": "njobs",
+          "at_least": 2
+        },
+        "wmonths_2": {
+          "column": "njobs",
+          "at_least": 2
+        },
+        "wage_total_2": {
+          "column": "njobs",
+          "at_least": 2
+        },
+        "firmsize_l_2": {
+          "column": "njobs",
+          "at_least": 2
+        },
+        "firmsize_u_2": {
+          "column": "njobs",
+          "at_least": 2
+        }
+      },
+      "universe_gates_reason": "C1, Wave 2b. THIS IS REGISTRY DATA, NOT A MAPPING FIELD, AND THAT IS THE WHOLE DESIGN. The failure declared_targets_populated exists to catch is 'the AI claimed a target and never populated it', and the Step 3 mapping is written by the AI being checked, so any exemption the AI can author is an exemption the AI can use to silence its own failure. These gates live in the repo, are curated in a diff, and are evaluated against THIS RUN'S OWN harmonized data, so every exemption is corroborated by the shipped dataset. SCOPE: evaluation applies ONLY to declared_target_all_missing and NEVER to declared_target_absent - a universe argument cannot make a required GLD column absent; if a survey genuinely carries nothing for a concept the mapping declares \"sources\": [] and skip_empty_sources already puts it out of scope. FAIL CLOSED AT EVERY STEP: (1) the target has no entry here -> the block stands; (2) the gate is malformed - an unknown key, a missing key, a wrong type, or anything other than exactly the two allowed keys -> the block stands, because a typo must never silence a blocker; (3) the gate column is not present in the harmonized data -> the block stands; (4) ANTI-FORGERY RULE, THE LOAD-BEARING ONE: the gate column is itself unpopulated (zero non-missing values) -> the block stands. An unpopulated gate proves nothing, and gating target X on a column that was also left empty is exactly how an empty mapping would otherwise silence itself; (5) the gate column is populated and ZERO records satisfy the condition -> EXEMPT, and the exemption MUST emit a declared_target_universe_exempt finding (the separate advisory rule in this registry) naming the target, the gate column, the gate condition and the gate's own populated count - an exemption that fires silently is a hole; (6) the gate column is populated and N > 0 records satisfy the condition -> the block stands and its message must name N: 'N records satisfy the declared universe (migrated_binary == 1) and none of them carries a value.' VOCABULARY - exactly three forms, and it MUST NOT GROW: {\"column\", \"equals\": number|string}, {\"column\", \"at_least\": number}, {\"column\", \"nonmissing\": true}. Anything else is case (2). 'equals' compares numerically when both sides read as numbers, so a float 1.0 column satisfies equals 1. GROUNDING: every gate below mirrors a universe checks_contract.py already encodes - migration on migrated_binary == 1 (checks_contract.py migration_universe and migration_reference_window), training on vocational == 1 (training_universe), NLF on lstatus == 3 and unemployed on lstatus == 2 (nlf_followup_universe / unemployed_followup_universe / nlfreason_partial_missing), and the secondary-job targets on njobs >= 2 (JOB_WEEK). Nothing is invented. KILL SWITCH: emptying this object disables the exemption entirely and restores pre-Wave-2b behaviour exactly. COST, stated up front (OQ-3): this is a curated list and it will drift. A target that grows a universe and does not get a gate here will false-block. That failure is loud and the fix is one line in this file, which is the point, but somebody has to own the list.",
+      "universe_gates_not_seeded": "Deliberately NOT gated, each for a stated reason. (a) The primary-job JOB_WEEK family on lstatus == 1: in a labour force survey the employed count is never zero, so the gate would never fire, and a gate that never fires is a line of data pretending to be a safeguard. (b) The annual secondary-job targets (empstat_2_year, whours_2_year, ...): njobs is the only job-count variable in the GLD schema and it is the SEVEN-DAY count, so gating an annual target on it could exempt a target that a person with two jobs during the year and one in the reference week should have populated. Those targets block, loudly, and the fix is one line here once a survey proves the case. (c) occup_skill_2: the secondary-job universe is obvious but checks_contract.py's JOB_WEEK does not encode it, and this list is seeded only from universes that module already encodes. (d) Anything survey-specific ('this province was not enumerated this year'): no gate variable exists, so it still blocks. That is the known residual (OQ-2); the answer is the kill switch plus a captured fixture, not a mapping-authored field."
+    },
+    {
+      "check_id": "declared_target_universe_exempt",
+      "family": "declared",
+      "description": "A declared target is entirely missing and its declared universe is empty in this survey; recorded, not blocked.",
+      "source": "Step 3 mapping.json",
+      "disposition": "python",
+      "finding_ids": [
+        "declared_target_universe_exempt"
+      ],
+      "notes": "C1, Wave 2b. THE VISIBLE HALF OF THE EXEMPTION. This rule carries NO \"content_block\" key and must never gain one. It exists so that an exemption granted by declared_targets_populated's universe_gates is never invisible: every exemption that fires emits one finding here, severity review, naming the target, the gate column, the gate condition and the gate's own populated count, so a reviewer reading the Findings CSV sees exactly what was let through and why. HARD INVARIANT, asserted in tests/test_content_block_channel.py: 'declared_target_universe_exempt' must NEVER appear in declared_targets_populated's finding_ids. If it did, the blocking rule would match the advisory finding and the exemption would block the very run it exists to release. Two rules in one family is the shipped survey_weight_usable / survey_weight_advisory pattern - no new mechanism, and no new BLOCKING mechanism: there are exactly two in this pipeline and C1 uses the existing content-block channel on declared_targets_populated, unchanged. LEDGER CONTRACT for the module that emits this finding (checks_declared.py): whenever that module records not_applicable for declared_targets_populated - no registry entry, no mapping, no in-scope target - it must record not_applicable for this check_id too. No mapping means no exemption analysis was performed, and 'passed' would claim that one was."
+    },
     {"check_id":"wage_hours_distribution","family":"distribution","description":"Raw, untrimmed hourly-wage and weekly-hours tails, which the winsorized wage family cannot see.","source":"GLD validation","disposition":"python","requires_any":["wage_no_compen","wage_no_compen_year","whours","whours_year"],"finding_ids":["wage_extreme_tail","wage_implausible_zero_or_negative","hours_extreme_tail"],"notes":"W2-D. FLAG ONLY by construction: this rule carries no \"content_block\" key. It infers that a declared winsorization was never applied by observing its EFFECT on the raw series, and an effect-based inference is not proof, so it does not get to block; a fat right tail is often real. Its thresholds are tuning, not contract. It must not duplicate hours_over_168 or normal_hours_share_low, which already ship."},
-    {"check_id":"missingness_profile","family":"missingness","description":"Per-variable missingness profile, including Stata extended missing codes .a-.z where the input carries them.","source":"GLD validation","disposition":"python","finding_ids":["extended_missing_collapsed"],"notes":"W2-E, Wave 2b. FLAG ONLY by construction: a missingness rate has no defensible universal bound, so this check describes rather than concludes. Registered now so this registry is edited once, but its module (checks_missingness.py) lands in Wave 2b: until it is registered in run_single_year_validation.py, that script pins this row not_applicable via PENDING_MODULES, because a rule with no module behind it must never read 'passed'."},
+    {"check_id":"missingness_profile","family":"missingness","description":"Per-variable missingness profile, including Stata extended missing codes .a-.z where the input carries them.","source":"GLD validation","disposition":"python","finding_ids":["extended_missing_collapsed"],"notes":"W2-E, Wave 2b. FLAG ONLY by construction: a missingness rate has no defensible universal bound, so this check describes rather than concludes. It writes {prefix}_Missingness_Profile.csv into the Step 5 work folder; that file is NOT registered in the run summary's outputs, so nothing validates that it exists (OQ-4). LEDGER: this row reads not_applicable only when checks_missingness.py could not run at all - the run recorded no data file, the file vanished or could not be re-read, the frame is empty, or this rule is not in the registry the run was handed. A .csv/.parquet/.feather input reads PASSED: the profile is built and those formats cannot carry Stata extended missing codes, so the extended-missing half has nothing to miss; the degradation is written per row into the profile's extended_missing_scan column. The PENDING_MODULES pin this rule shipped under is gone - the module is registered in run_single_year_validation.py's OUTPUT_SIDE_FAMILIES and declares its own status."},
     {"check_id":"external_total_population","family":"external","description":"Total population compared with live external benchmarks.","source":"WDI/ILOSTAT","disposition":"python","requires_all":["countrycode","year"]},
     {"check_id":"external_female_share","family":"external","description":"Female population share compared with live external benchmarks.","source":"WDI/ILOSTAT","disposition":"python","requires_all":["countrycode","year"]},
     {"check_id":"external_urban_share","family":"external","description":"Urban population share compared with live external benchmarks.","source":"WDI/ILOSTAT","disposition":"python","requires_all":["countrycode","year"]},
