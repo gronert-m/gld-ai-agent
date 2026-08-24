@@ -1,1664 +1,353 @@
 metadata:
   name: docreview-ontology
-  version: 0.1.0
+  version: 0.2.0
   status: draft
-  namespace: gld:docreview
   description: >
-    Machine-readable contract for the documentary entities, workflow records,
-    structured child values, relations, and controlled concepts used by
-    docreview. This is an application ontology, not an OWL or RDF model.
+    Canonical object, link, action, and function model for reviewing survey
+    documentation. Pipeline traces remain in the provenance layer.
 
-structured_values:
-  ContentLocator:
-    description: >
-      A location within a file. The fields relevant to the selected kind are
-      populated; for example, page_start and page_end are used for pages.
-    attributes:
-      kind:
-        type: vocabulary
-        reference: vocabulary:locator_kind
-        required: true
-        cardinality: "1"
-        description: The coordinate system used by this locator.
-      page_start:
-        type: integer
-        required: false
-        cardinality: "0..1"
-        description: First one-based page covered by a pages locator.
-      page_end:
-        type: integer
-        required: false
-        cardinality: "0..1"
-        description: Last one-based page covered by a pages locator, inclusive.
-      sheet_name:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Worksheet name covered by a sheets locator.
-      cell_range:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Optional spreadsheet range, such as A1:F30.
-      section_label:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Printed heading, bookmark, or other section identifier.
-      section_index:
-        type: integer
-        required: false
-        cardinality: "0..1"
-        description: Optional one-based order of the section in the file.
-      character_start:
-        type: integer
-        required: false
-        cardinality: "0..1"
-        description: First zero-based character offset in converted text.
-      character_end:
-        type: integer
-        required: false
-        cardinality: "0..1"
-        description: Exclusive character offset ending a converted-text region.
+struct_types:
+  Locator:
+    description: A location inside a File.
+    fields:
+      kind: {type: vocabulary, vocabulary: locator_kind, required: true}
+      page_start: {type: integer}
+      page_end: {type: integer}
+      sheet_name: {type: string}
+      cell_range: {type: string}
+      section_label: {type: string}
+      character_start: {type: integer}
+      character_end: {type: integer}
 
   Coverage:
-    description: >
-      Format-aware account of which source content a HandoverPacket includes.
-      Locators describe pages, sheets and cell ranges, sections, or characters.
-    attributes:
-      included_locators:
-        type: array
-        required: false
-        cardinality: "0..*"
-        description: Source regions represented in the packet.
-        items:
-          type: structured
-          reference: structured_value:ContentLocator
-      total_pages:
-        type: integer
-        required: false
-        cardinality: "0..1"
-        description: Total source pages when the format exposes page count.
-      total_sheets:
-        type: integer
-        required: false
-        cardinality: "0..1"
-        description: Total source worksheets when the format is a workbook.
-      total_characters:
-        type: integer
-        required: false
-        cardinality: "0..1"
-        description: Total converted characters before any character limit.
-      completeness:
-        type: vocabulary
-        reference: vocabulary:coverage_completeness
-        required: true
-        cardinality: "1"
-        description: Whether all substantive source content is represented.
-      truncated:
-        type: boolean
-        required: true
-        cardinality: "1"
-        description: Whether a preparation limit shortened selected content.
-      reason:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Why coverage is partial, absent, or uncertain.
+    description: What portion of a File the classifier received.
+    fields:
+      completeness: {type: vocabulary, vocabulary: coverage_completeness, required: true}
+      included: {type: list, items: {type: struct, struct: Locator}}
+      total_pages: {type: integer}
+      total_sheets: {type: integer}
+      total_characters: {type: integer}
+      truncated: {type: boolean, required: true}
+      reason: {type: string}
 
-  ManifestEntry:
-    description: >
-      Immutable observation of one File at intake time. Later renames or moves
-      update File state without changing this manifest snapshot.
-    attributes:
-      file_id:
-        type: reference
-        reference: entity:File
-        required: true
-        cardinality: "1"
-        description: File instance observed at intake.
-      observed_name:
-        type: string
-        required: true
-        cardinality: "1"
-        description: Filename observed when intake ran.
-      observed_path:
-        type: path
-        required: true
-        cardinality: "1"
-        description: File path observed when intake ran.
-      observed_sha256:
-        type: sha256
-        required: true
-        cardinality: "1"
-        description: SHA-256 digest observed when intake ran.
-      observed_size_bytes:
-        type: integer
-        required: true
-        cardinality: "1"
-        description: File size observed when intake ran.
-      observed_extension:
-        type: string
-        required: true
-        cardinality: "1"
-        description: Lowercase extension observed when intake ran.
-      location_role:
-        type: vocabulary
-        reference: vocabulary:location_role
-        required: true
-        cardinality: "1"
-        description: Semantic location within Doc at intake time.
-      is_review_candidate:
-        type: boolean
-        required: true
-        cardinality: "1"
-        description: Whether intake selected the File for classification.
-      is_readme:
-        type: boolean
-        required: true
-        cardinality: "1"
-        description: Whether the File is the required provenance ReadMe.
+  Evidence:
+    description: A source observation supporting a proposed value or decision.
+    fields:
+      statement: {type: string, required: true}
+      locator: {type: struct, struct: Locator}
+      supports_property: {type: string}
 
-  EvidenceItem:
-    description: >
-      A child record that explains an assertion without giving the evidence an
-      independent lifecycle outside its parent assessment or finding.
-    attributes:
-      finding:
-        type: string
-        required: true
-        cardinality: "1"
-        description: Concise statement of what was observed in the source.
-      locator:
-        type: structured
-        reference: structured_value:ContentLocator
-        required: false
-        cardinality: "0..1"
-        description: Where the supporting content occurs in the source file.
-      supports_attribute:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Attribute or decision that this evidence supports.
-      source_excerpt:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Short source excerpt when retaining one is permitted.
-      confidence:
-        type: number
-        required: false
-        cardinality: "0..1"
-        description: Optional confidence from zero through one.
+  Finding:
+    description: A policy condition affecting review or filing.
+    fields:
+      code: {type: vocabulary, vocabulary: finding_code, required: true}
+      scope: {type: vocabulary, vocabulary: finding_scope, required: true}
+      evidence: {type: list, items: {type: struct, struct: Evidence}}
 
-  ProposedSplitOutput:
-    description: >
-      One proposed output of splitting a compound file. It remains a child of
-      SplitProposal until an approved SplitActivity creates a new File.
-    attributes:
-      candidate_id:
-        type: reference
-        reference: workflow:DocumentCandidate
-        required: true
-        cardinality: "1"
-        description: Candidate document that the proposed output would contain.
-      locators:
-        type: array
-        required: true
-        cardinality: "1..*"
-        description: Source-file regions to place in this output.
-        items:
-          type: structured
-          reference: structured_value:ContentLocator
-      proposed_filename:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Proposed name for the derived file when determinable.
-      destination_role:
-        type: vocabulary
-        reference: vocabulary:destination_role
-        required: false
-        cardinality: "0..1"
-        description: Proposed destination folder role for the derived file.
+  FilingPlan:
+    description: Proposed filing state; it does not mean filing occurred.
+    fields:
+      proposed_filename: {type: string, required: true}
+      destination_role: {type: vocabulary, vocabulary: destination_role, required: true}
+      status: {type: vocabulary, vocabulary: plan_status, required: true}
 
-  SplitActivityOutput:
-    description: File and checksum produced by an attempted split.
-    attributes:
-      output_file_id:
-        type: reference
-        reference: entity:File
-        required: true
-        cardinality: "1"
-        description: Derived File registered for this output.
-      output_sha256:
-        type: sha256
-        required: true
-        cardinality: "1"
-        description: Verified SHA-256 digest of the derived file.
-      output_path:
-        type: path
-        required: true
-        cardinality: "1"
-        description: Path written for the derived file.
+  SplitOutput:
+    description: One proposed output from a compound File.
+    fields:
+      candidate_id: {type: reference, object: DocumentCandidate, required: true}
+      locators: {type: list, items: {type: struct, struct: Locator}, required: true}
+      proposed_filename: {type: string}
+      destination_role: {type: vocabulary, vocabulary: destination_role}
 
-entity_types:
+  SplitPlan:
+    description: Proposed split state; it does not mean a split occurred.
+    fields:
+      outputs: {type: list, items: {type: struct, struct: SplitOutput}, required: true}
+      rationale: {type: string, required: true}
+      status: {type: vocabulary, vocabulary: plan_status, required: true}
+
+object_types:
   SurveyRound:
-    description: A particular survey carried out for a particular reference year.
-    identity: [survey_round_id]
-    attributes:
-      survey_round_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Stable identifier assigned to this survey round.
-      survey_identifier:
-        type: string
-        required: true
-        cardinality: "1"
-        description: GLD identifier used in folders and filenames.
-      country_code:
-        type: string
-        required: true
-        cardinality: "1"
-        description: Country code represented by the survey identifier.
-      reference_year:
-        type: integer
-        required: true
-        cardinality: "1"
-        description: Survey reference year represented by the package.
-      survey_name:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Human-readable survey name when known.
+    description: One survey for one reference period.
+    key: survey_round_id
+    properties:
+      survey_round_id: {type: identifier, required: true}
+      survey_identifier: {type: string, required: true}
+      country_code: {type: string, required: true}
+      reference_year: {type: integer, required: true}
+      survey_name: {type: string}
 
   SurveyPackage:
-    description: >
-      One observed survey-folder package. It exists even when its folder name is
-      malformed and no SurveyRound can be resolved.
-    identity: [package_id]
-    attributes:
-      package_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Stable identifier for this observed package.
-      survey_round_id:
-        type: reference
-        reference: entity:SurveyRound
-        required: false
-        cardinality: "0..1"
-        description: Resolved survey round, absent when parsing or resolution fails.
-      observed_root_path:
-        type: path
-        required: true
-        cardinality: "1"
-        description: Package root path observed by intake.
-      observed_folder_name:
-        type: string
-        required: true
-        cardinality: "1"
-        description: Package folder name exactly as observed.
-      package_context:
-        type: vocabulary
-        reference: vocabulary:survey_package_context
-        required: true
-        cardinality: "1"
-        description: Master, harmonized, or unknown observed package lineage.
-      parsed_version_number:
-        type: integer
-        required: false
-        cardinality: "0..1"
-        description: Numeric version parsed from a conforming folder name.
-      parsed_version_label:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Version or lineage token parsed from the folder name.
+    description: The master or harmonized folder presented to intake.
+    key: package_id
+    properties:
+      package_id: {type: identifier, required: true}
+      survey_round_id: {type: reference, object: SurveyRound}
+      root_path: {type: path, required: true}
+      folder_name: {type: string, required: true}
+      package_context: {type: vocabulary, vocabulary: package_context, required: true}
 
   File:
-    description: >
-      One concrete digital file instance. Its checksum identifies the bytes;
-      file_id distinguishes separate copies that happen to have identical bytes.
-    identity: [file_id]
-    attributes:
-      file_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Stable identifier for this file instance.
-      package_id:
-        type: reference
-        reference: entity:SurveyPackage
-        required: true
-        cardinality: "1"
-        description: Observed package that contains this file instance.
-      current_name:
-        type: string
-        required: true
-        cardinality: "1"
-        description: Filename at the time represented by this record.
-      current_path:
-        type: path
-        required: true
-        cardinality: "1"
-        description: File location at the time represented by this record.
-      current_location_role:
-        type: vocabulary
-        reference: vocabulary:location_role
-        required: true
-        cardinality: "1"
-        description: Current semantic location within the package's Doc folder.
-      sha256:
-        type: sha256
-        required: true
-        cardinality: "1"
-        description: SHA-256 digest of the file bytes.
-      size_bytes:
-        type: integer
-        required: true
-        cardinality: "1"
-        description: File size in bytes.
-      extension:
-        type: string
-        required: true
-        cardinality: "1"
-        description: Lowercase filename extension including the leading dot.
-      media_type:
-        type: media_type
-        required: false
-        cardinality: "0..1"
-        description: Detected media type when available.
+    description: One concrete digital file in a SurveyPackage.
+    key: file_id
+    properties:
+      file_id: {type: identifier, required: true}
+      package_id: {type: reference, object: SurveyPackage, required: true}
+      current_name: {type: string, required: true}
+      current_path: {type: path, required: true}
+      current_location_role: {type: vocabulary, vocabulary: location_role, required: true}
+      sha256: {type: sha256, required: true}
+      size_bytes: {type: integer, required: true}
+      extension: {type: string, required: true}
+      media_type: {type: string}
+      derived_from_file_id: {type: reference, object: File}
 
   Document:
-    description: >
-      Independently meaningful documentary content, regardless of which file
-      carries it. A report and a complete questionnaire appendix are separate
-      Documents when each can be identified and used independently.
-    identity: [document_id]
-    attributes:
-      document_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Stable identifier for the accepted documentary unit.
-      descriptive_label:
-        type: string
-        required: true
-        cardinality: "1"
-        description: Human-readable label used even when no title is printed.
-      title:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Title stated by the document itself; it is not invented.
-      primary_genre:
-        type: vocabulary
-        reference: vocabulary:document_genre
-        required: false
-        cardinality: "0..1"
-        description: Main documentary form, omitted when not yet determined.
-      purposes:
-        type: array
-        required: false
-        cardinality: "0..*"
-        description: Functions the document serves; more than one may apply.
-        items:
-          type: vocabulary
-          reference: vocabulary:document_purpose
-      subjects:
-        type: array
-        required: false
-        cardinality: "0..*"
-        description: Topics substantially addressed by the document.
-        items:
-          type: vocabulary
-          reference: vocabulary:document_subject
-      reporting_frequency:
-        type: vocabulary
-        reference: vocabulary:reporting_frequency
-        required: false
-        cardinality: "0..1"
-        description: Publication frequency when the document is a results report.
-      classification_domain:
-        type: vocabulary
-        reference: vocabulary:classification_domain
-        required: false
-        cardinality: "0..1"
-        description: Domain of a classification code list when applicable.
-      classification_standard:
-        type: vocabulary
-        reference: vocabulary:classification_standard
-        required: false
-        cardinality: "0..1"
-        description: Named classification standard when applicable.
-      classification_version:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Edition or revision of the named classification standard.
-      language_tags:
-        type: array
-        required: false
-        cardinality: "0..*"
-        description: BCP 47 language tags for substantive document content.
-        items:
-          type: language_tag
-      stated_year:
-        type: integer
-        required: false
-        cardinality: "0..1"
-        description: Year explicitly stated by the document.
-      issuing_body:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Organization credited with issuing the document.
+    description: Independently meaningful documentary content.
+    key: document_id
+    properties:
+      document_id: {type: identifier, required: true}
+      descriptive_label: {type: string, required: true}
+      stated_title: {type: string}
+      primary_genre: {type: vocabulary, vocabulary: document_genre}
+      purposes: {type: list, items: {type: vocabulary, vocabulary: document_purpose}}
+      subjects: {type: list, items: {type: vocabulary, vocabulary: document_subject}}
+      reporting_frequency: {type: vocabulary, vocabulary: reporting_frequency}
+      classification_domain: {type: vocabulary, vocabulary: classification_domain}
+      classification_standard: {type: vocabulary, vocabulary: classification_standard}
+      classification_version: {type: string}
+      language_tags: {type: list, items: {type: string}}
+      stated_year: {type: integer}
 
   DocumentOccurrence:
-    description: >
-      The occurrence of one Document in one File. This is where location and
-      primary or embedded status belong because those facts can differ across
-      files carrying the same Document.
-    identity: [occurrence_id]
-    attributes:
-      occurrence_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Stable identifier for this document-in-file occurrence.
-      file_id:
-        type: reference
-        reference: entity:File
-        required: true
-        cardinality: "1"
-        description: File that carries this occurrence.
-      document_id:
-        type: reference
-        reference: entity:Document
-        required: true
-        cardinality: "1"
-        description: Accepted Document represented by this occurrence.
-      locators:
-        type: array
-        required: true
-        cardinality: "1..*"
-        description: One or more regions occupied by the Document in the File.
-        items:
-          type: structured
-          reference: structured_value:ContentLocator
-      occurrence_role:
-        type: vocabulary
-        reference: vocabulary:occurrence_role
-        required: true
-        cardinality: "1"
-        description: Whether this is the primary, embedded, or attached content.
-      boundary_certainty:
-        type: vocabulary
-        reference: vocabulary:boundary_certainty
-        required: true
-        cardinality: "1"
-        description: Confidence that the recorded boundaries are correct.
-      completeness:
-        type: vocabulary
-        reference: vocabulary:document_completeness
-        required: true
-        cardinality: "1"
-        description: Whether the occurrence contains the complete Document.
+    description: Where one confirmed Document appears in one File.
+    key: occurrence_id
+    properties:
+      occurrence_id: {type: identifier, required: true}
+      file_id: {type: reference, object: File, required: true}
+      document_id: {type: reference, object: Document, required: true}
+      locators: {type: list, items: {type: struct, struct: Locator}, required: true}
+      role: {type: vocabulary, vocabulary: occurrence_role, required: true}
+      boundary_certainty: {type: vocabulary, vocabulary: boundary_certainty, required: true}
+      completeness: {type: vocabulary, vocabulary: document_completeness, required: true}
 
-workflow_record_types:
-  DocReviewRun:
-    description: One execution of the docreview workflow against an observed package.
-    identity: [run_id]
-    attributes:
-      run_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Unique identifier for this execution.
-      package_id:
-        type: reference
-        reference: entity:SurveyPackage
-        required: true
-        cardinality: "1"
-        description: Observed package reviewed by this execution.
-      survey_round_id:
-        type: reference
-        reference: entity:SurveyRound
-        required: false
-        cardinality: "0..1"
-        description: Resolved survey round, absent for an unresolved package.
-      started_at:
-        type: datetime
-        required: true
-        cardinality: "1"
-        description: UTC timestamp at which the run began.
-      completed_at:
-        type: datetime
-        required: false
-        cardinality: "0..1"
-        description: UTC timestamp at which the run ended.
-      classifier_mode:
-        type: vocabulary
-        reference: vocabulary:classifier_mode
-        required: true
-        cardinality: "1"
-        description: Whether classification uses fixtures or a live provider.
-      filing_mode:
-        type: vocabulary
-        reference: vocabulary:filing_mode
-        required: true
-        cardinality: "1"
-        description: Whether filing operations are simulated or executed.
-      status:
-        type: vocabulary
-        reference: vocabulary:run_status
-        required: true
-        cardinality: "1"
-        description: Current overall run status.
-      ontology_version:
-        type: string
-        required: true
-        cardinality: "1"
-        description: Ontology contract version used by the run.
-      configuration_digest:
-        type: sha256
-        required: true
-        cardinality: "1"
-        description: Digest of the complete effective run configuration.
-      contract_versions:
-        type: array
-        required: true
-        cardinality: "1..*"
-        description: Versions or digests of operational contracts used by the run.
-        items:
-          type: string
-
-  IntakeManifest:
-    description: Immutable snapshot of files discovered in a package at intake time.
-    identity: [manifest_id]
-    attributes:
-      manifest_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Unique identifier for the manifest snapshot.
-      run_id:
-        type: reference
-        reference: workflow:DocReviewRun
-        required: true
-        cardinality: "1"
-        description: Run that created the manifest.
-      package_id:
-        type: reference
-        reference: entity:SurveyPackage
-        required: true
-        cardinality: "1"
-        description: Observed package represented by the manifest.
-      survey_round_id:
-        type: reference
-        reference: entity:SurveyRound
-        required: false
-        cardinality: "0..1"
-        description: Resolved survey round, absent when the package is unresolved.
-      created_at:
-        type: datetime
-        required: true
-        cardinality: "1"
-        description: UTC timestamp at which the snapshot was created.
-      entries:
-        type: array
-        required: false
-        cardinality: "0..*"
-        description: Intake-time observations for every discovered File.
-        items:
-          type: structured
-          reference: structured_value:ManifestEntry
-
-  ReadabilityAssessment:
-    description: Repeatable assessment of whether and how a File can be read.
-    identity: [readability_assessment_id]
-    attributes:
-      readability_assessment_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Unique identifier for this assessment.
-      run_id:
-        type: reference
-        reference: workflow:DocReviewRun
-        required: true
-        cardinality: "1"
-        description: Run in which the assessment was made.
-      file_id:
-        type: reference
-        reference: entity:File
-        required: true
-        cardinality: "1"
-        description: File assessed for readability.
-      status:
-        type: vocabulary
-        reference: vocabulary:readability_status
-        required: true
-        cardinality: "1"
-        description: Readability outcome assigned to the File.
-      assessed_at:
-        type: datetime
-        required: true
-        cardinality: "1"
-        description: UTC timestamp at which the assessment was made.
-      assessor_version:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Tool and version that produced the status.
-      evidence:
-        type: array
-        required: false
-        cardinality: "0..*"
-        description: Observations supporting the readability outcome.
-        items:
-          type: structured
-          reference: structured_value:EvidenceItem
-
-  HandoverPacket:
-    description: >
-      Temporary representation prepared from a File for classification. Coverage
-      fields state whether the classifier saw all or only part of the source.
-    identity: [packet_id]
-    attributes:
-      packet_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Unique identifier for this prepared representation.
-      run_id:
-        type: reference
-        reference: workflow:DocReviewRun
-        required: true
-        cardinality: "1"
-        description: Run that prepared the packet.
-      file_id:
-        type: reference
-        reference: entity:File
-        required: true
-        cardinality: "1"
-        description: Source File represented by the packet.
-      readability_assessment_id:
-        type: reference
-        reference: workflow:ReadabilityAssessment
-        required: true
-        cardinality: "1"
-        description: Readability assessment used to select the representation.
-      representation_kind:
-        type: vocabulary
-        reference: vocabulary:representation_kind
-        required: true
-        cardinality: "1"
-        description: Native PDF, converted text, or no usable representation.
-      coverage:
-        type: structured
-        reference: structured_value:Coverage
-        required: true
-        cardinality: "1"
-        description: Format-aware extent and completeness of represented content.
-      preparation_policy_version:
-        type: string
-        required: true
-        cardinality: "1"
-        description: Version of page, sheet, and text limits used for preparation.
-      content_digest:
-        type: sha256
-        required: false
-        cardinality: "0..1"
-        description: Digest of the representation supplied for classification.
-      buildable:
-        type: boolean
-        required: true
-        cardinality: "1"
-        description: Whether a usable representation was successfully prepared.
-      failure_reason:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Reason no usable representation could be prepared.
-
-  ClassificationAssessment:
-    description: Classification result for one File and the representation examined.
-    identity: [classification_assessment_id]
-    attributes:
-      classification_assessment_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Unique identifier for this classification attempt.
-      run_id:
-        type: reference
-        reference: workflow:DocReviewRun
-        required: true
-        cardinality: "1"
-        description: Run in which classification occurred.
-      file_id:
-        type: reference
-        reference: entity:File
-        required: true
-        cardinality: "1"
-        description: File whose documentary content was assessed.
-      packet_id:
-        type: reference
-        reference: workflow:HandoverPacket
-        required: false
-        cardinality: "0..1"
-        description: Prepared representation examined, absent when classification was skipped.
-      schema_valid:
-        type: boolean
-        required: true
-        cardinality: "1"
-        description: Whether the classifier response matched its output contract.
-      assessment_outcome:
-        type: vocabulary
-        reference: vocabulary:assessment_outcome
-        required: true
-        cardinality: "1"
-        description: Overall classification outcome for this File.
-      certainty:
-        type: vocabulary
-        reference: vocabulary:certainty
-        required: true
-        cardinality: "1"
-        description: Classifier certainty after schema validation.
-      candidate_ids:
-        type: array
-        required: false
-        cardinality: "0..*"
-        description: Proposed documentary units found in the File.
-        items:
-          type: reference
-          reference: workflow:DocumentCandidate
-      uncertain_attributes:
-        type: array
-        required: false
-        cardinality: "0..*"
-        description: Candidate attributes that could not be determined confidently.
-        items:
-          type: string
-      evidence:
-        type: array
-        required: false
-        cardinality: "0..*"
-        description: Evidence supporting file-level classification conclusions.
-        items:
-          type: structured
-          reference: structured_value:EvidenceItem
-      review_reason:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Concise reason human review is needed.
-      model_id:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Model or fixture provider responsible for the response.
-      prompt_version:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Prompt version used for this classification attempt.
+  DocumentReviewCase:
+    description: The operational review state for one File.
+    key: review_case_id
+    properties:
+      review_case_id: {type: identifier, required: true}
+      file_id: {type: reference, object: File, required: true}
+      status: {type: vocabulary, vocabulary: review_status, required: true}
+      readability_status: {type: vocabulary, vocabulary: readability_status, required: true}
+      representation_kind: {type: vocabulary, vocabulary: representation_kind, required: true}
+      coverage: {type: struct, struct: Coverage, required: true}
+      assessment_outcome: {type: vocabulary, vocabulary: assessment_outcome, required: true}
+      findings: {type: list, items: {type: struct, struct: Finding}}
+      recommended_action: {type: vocabulary, vocabulary: decision_action, required: true}
+      filing_plan: {type: struct, struct: FilingPlan}
+      split_plan: {type: struct, struct: SplitPlan}
+      configuration_digest: {type: sha256, required: true}
+      legacy_type_code: {type: string}
 
   DocumentCandidate:
-    description: >
-      A proposed documentary unit identified during classification. It is not an
-      accepted Document until review or policy promotes it.
-    identity: [candidate_id]
-    attributes:
-      candidate_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Unique identifier for this proposed documentary unit.
-      classification_assessment_id:
-        type: reference
-        reference: workflow:ClassificationAssessment
-        required: true
-        cardinality: "1"
-        description: Assessment that proposed this candidate.
-      source_file_id:
-        type: reference
-        reference: entity:File
-        required: true
-        cardinality: "1"
-        description: File in which the candidate was identified.
-      descriptive_label:
-        type: string
-        required: true
-        cardinality: "1"
-        description: Human-readable label, including when no title is stated.
-      stated_title:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Title printed by the candidate content itself.
-      primary_genre:
-        type: vocabulary
-        reference: vocabulary:document_genre
-        required: false
-        cardinality: "0..1"
-        description: Proposed main documentary form.
-      purposes:
-        type: array
-        required: false
-        cardinality: "0..*"
-        description: Proposed documentary functions.
-        items:
-          type: vocabulary
-          reference: vocabulary:document_purpose
-      subjects:
-        type: array
-        required: false
-        cardinality: "0..*"
-        description: Proposed substantive subjects.
-        items:
-          type: vocabulary
-          reference: vocabulary:document_subject
-      reporting_frequency:
-        type: vocabulary
-        reference: vocabulary:reporting_frequency
-        required: false
-        cardinality: "0..1"
-        description: Proposed reporting frequency when applicable.
-      classification_domain:
-        type: vocabulary
-        reference: vocabulary:classification_domain
-        required: false
-        cardinality: "0..1"
-        description: Proposed classification domain when applicable.
-      classification_standard:
-        type: vocabulary
-        reference: vocabulary:classification_standard
-        required: false
-        cardinality: "0..1"
-        description: Proposed classification standard when applicable.
-      classification_version:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Proposed standard edition or revision.
-      candidate_disposition:
-        type: vocabulary
-        reference: vocabulary:candidate_disposition
-        required: true
-        cardinality: "1"
-        description: Whether the candidate is proposed, accepted, or rejected.
-      certainty:
-        type: vocabulary
-        reference: vocabulary:certainty
-        required: true
-        cardinality: "1"
-        description: Certainty assigned specifically to this candidate.
-      uncertain_attributes:
-        type: array
-        required: false
-        cardinality: "0..*"
-        description: Candidate attributes that could not be determined confidently.
-        items:
-          type: string
-      locators:
-        type: array
-        required: true
-        cardinality: "1..*"
-        description: Regions in the source File occupied by this candidate.
-        items:
-          type: structured
-          reference: structured_value:ContentLocator
-      occurrence_role:
-        type: vocabulary
-        reference: vocabulary:occurrence_role
-        required: true
-        cardinality: "1"
-        description: Proposed role of the candidate within the source File.
-      boundary_certainty:
-        type: vocabulary
-        reference: vocabulary:boundary_certainty
-        required: true
-        cardinality: "1"
-        description: Certainty of the proposed candidate boundaries.
-      completeness:
-        type: vocabulary
-        reference: vocabulary:document_completeness
-        required: true
-        cardinality: "1"
-        description: Whether the candidate appears to contain a complete Document.
-      evidence:
-        type: array
-        required: true
-        cardinality: "1..*"
-        description: Evidence supporting the candidate and its attributes.
-        items:
-          type: structured
-          reference: structured_value:EvidenceItem
-      resulting_document_id:
-        type: reference
-        reference: entity:Document
-        required: false
-        cardinality: "0..1"
-        description: Accepted Document created or matched after review.
-      resulting_occurrence_id:
-        type: reference
-        reference: entity:DocumentOccurrence
-        required: false
-        cardinality: "0..1"
-        description: Accepted occurrence created when this candidate is promoted.
+    description: A proposed Document found during review; not confirmed truth.
+    key: candidate_id
+    properties:
+      candidate_id: {type: identifier, required: true}
+      review_case_id: {type: reference, object: DocumentReviewCase, required: true}
+      descriptive_label: {type: string, required: true}
+      stated_title: {type: string}
+      primary_genre: {type: vocabulary, vocabulary: document_genre}
+      purposes: {type: list, items: {type: vocabulary, vocabulary: document_purpose}}
+      subjects: {type: list, items: {type: vocabulary, vocabulary: document_subject}}
+      reporting_frequency: {type: vocabulary, vocabulary: reporting_frequency}
+      classification_domain: {type: vocabulary, vocabulary: classification_domain}
+      classification_standard: {type: vocabulary, vocabulary: classification_standard}
+      classification_version: {type: string}
+      locators: {type: list, items: {type: struct, struct: Locator}, required: true}
+      role: {type: vocabulary, vocabulary: occurrence_role, required: true}
+      boundary_certainty: {type: vocabulary, vocabulary: boundary_certainty, required: true}
+      completeness: {type: vocabulary, vocabulary: document_completeness, required: true}
+      certainty: {type: vocabulary, vocabulary: certainty, required: true}
+      disposition: {type: vocabulary, vocabulary: candidate_disposition, required: true}
+      evidence: {type: list, items: {type: struct, struct: Evidence}, required: true}
+      confirmed_document_id: {type: reference, object: Document}
+      confirmed_occurrence_id: {type: reference, object: DocumentOccurrence}
 
-  FilingProposal:
-    description: Proposed name and destination for filing a source File.
-    identity: [filing_proposal_id]
-    attributes:
-      filing_proposal_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Unique identifier for this filing proposal.
-      run_id:
-        type: reference
-        reference: workflow:DocReviewRun
-        required: true
-        cardinality: "1"
-        description: Run that produced the proposal.
-      source_file_id:
-        type: reference
-        reference: entity:File
-        required: true
-        cardinality: "1"
-        description: File to be renamed or moved.
-      candidate_ids:
-        type: array
-        required: false
-        cardinality: "0..*"
-        description: Document candidates considered when creating the proposal.
-        items:
-          type: reference
-          reference: workflow:DocumentCandidate
-      proposed_filename:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Proposed target filename when one can be determined.
-      destination_role:
-        type: vocabulary
-        reference: vocabulary:destination_role
-        required: false
-        cardinality: "0..1"
-        description: Proposed target folder role.
-      descriptor:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Descriptive filename component generated under filing policy.
-      policy_version:
-        type: string
-        required: true
-        cardinality: "1"
-        description: Naming and routing policy version used for the proposal.
-      status:
-        type: vocabulary
-        reference: vocabulary:proposal_status
-        required: true
-        cardinality: "1"
-        description: Lifecycle state of the filing proposal.
-
-  PolicyFinding:
-    description: One triggered review or batch-blocking condition.
-    identity: [policy_finding_id]
-    attributes:
-      policy_finding_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Unique identifier for this occurrence of a policy condition.
-      run_id:
-        type: reference
-        reference: workflow:DocReviewRun
-        required: true
-        cardinality: "1"
-        description: Run in which the condition was triggered.
-      code:
-        type: vocabulary
-        reference: vocabulary:policy_finding_code
-        required: true
-        cardinality: "1"
-        description: Stable code identifying the condition.
-      scope:
-        type: vocabulary
-        reference: vocabulary:finding_scope
-        required: true
-        cardinality: "1"
-        description: Level at which the condition applies.
-      subject_type:
-        type: string
-        required: true
-        cardinality: "1"
-        description: Ontology type of the record that triggered the condition.
-      subject_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Identifier of the record that triggered the condition.
-      action:
-        type: vocabulary
-        reference: vocabulary:policy_action
-        required: true
-        cardinality: "1"
-        description: Action required by the triggered policy condition.
-      evidence:
-        type: array
-        required: false
-        cardinality: "0..*"
-        description: Evidence explaining why the policy condition was triggered.
-        items:
-          type: structured
-          reference: structured_value:EvidenceItem
-      policy_version:
-        type: string
-        required: true
-        cardinality: "1"
-        description: Blocking-policy version used to produce the finding.
-
-  ReviewDecision:
-    description: Typed recommendation or approval grounded in assessments and findings.
-    identity: [review_decision_id]
-    attributes:
-      review_decision_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Unique identifier for this decision.
-      run_id:
-        type: reference
-        reference: workflow:DocReviewRun
-        required: true
-        cardinality: "1"
-        description: Run in which the decision was recorded.
-      decision_kind:
-        type: vocabulary
-        reference: vocabulary:decision_kind
-        required: true
-        cardinality: "1"
-        description: Whether this record recommends an action or authorizes one.
-      actor_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Identifier of the person or rule engine making the decision.
-      action:
-        type: vocabulary
-        reference: vocabulary:decision_action
-        required: true
-        cardinality: "1"
-        description: Recommendation, approval, rejection, or no-action disposition.
-      decided_by:
-        type: vocabulary
-        reference: vocabulary:decision_actor
-        required: true
-        cardinality: "1"
-        description: Whether a rule engine or human made the decision.
-      classification_assessment_ids:
-        type: array
-        required: false
-        cardinality: "0..*"
-        description: Classification assessments considered by this decision.
-        items:
-          type: reference
-          reference: workflow:ClassificationAssessment
-      finding_ids:
-        type: array
-        required: false
-        cardinality: "0..*"
-        description: Policy findings considered by this decision.
-        items:
-          type: reference
-          reference: workflow:PolicyFinding
-      filing_proposal_id:
-        type: reference
-        reference: workflow:FilingProposal
-        required: false
-        cardinality: "0..1"
-        description: Filing proposal recommended, approved, or rejected.
-      split_proposal_id:
-        type: reference
-        reference: workflow:SplitProposal
-        required: false
-        cardinality: "0..1"
-        description: Split proposal recommended, approved, or rejected.
-      supersedes_decision_id:
-        type: reference
-        reference: workflow:ReviewDecision
-        required: false
-        cardinality: "0..1"
-        description: Earlier decision replaced by this decision.
-      decided_at:
-        type: datetime
-        required: true
-        cardinality: "1"
-        description: UTC timestamp at which the decision was recorded.
-      reasons:
-        type: array
-        required: true
-        cardinality: "1..*"
-        description: Human-readable reasons or finding codes supporting the decision.
-        items:
-          type: string
-
-  FilingActivity:
-    description: Attempt to implement an approved FilingProposal without splitting.
-    identity: [filing_activity_id]
-    attributes:
-      filing_activity_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Unique identifier for this filing attempt.
-      run_id:
-        type: reference
-        reference: workflow:DocReviewRun
-        required: true
-        cardinality: "1"
-        description: Run that performed or simulated the activity.
-      filing_proposal_id:
-        type: reference
-        reference: workflow:FilingProposal
-        required: true
-        cardinality: "1"
-        description: Approved proposal implemented by the activity.
-      review_decision_id:
-        type: reference
-        reference: workflow:ReviewDecision
-        required: true
-        cardinality: "1"
-        description: Approval authorizing the activity or its dry-run simulation.
-      source_file_id:
-        type: reference
-        reference: entity:File
-        required: true
-        cardinality: "1"
-        description: File acted upon.
-      source_path:
-        type: path
-        required: true
-        cardinality: "1"
-        description: File location before the activity.
-      target_path:
-        type: path
-        required: true
-        cardinality: "1"
-        description: Proposed or actual location after the activity.
-      filing_mode:
-        type: vocabulary
-        reference: vocabulary:filing_mode
-        required: true
-        cardinality: "1"
-        description: Whether the move was simulated or executed.
-      status:
-        type: vocabulary
-        reference: vocabulary:filing_activity_status
-        required: true
-        cardinality: "1"
-        description: Outcome of the filing attempt.
-      verification_status:
-        type: vocabulary
-        reference: vocabulary:verification_status
-        required: true
-        cardinality: "1"
-        description: Not performed for dry runs, otherwise passed or failed.
-      source_hash:
-        type: sha256
-        required: false
-        cardinality: "0..1"
-        description: Source checksum captured when verification was performed.
-      target_hash:
-        type: sha256
-        required: false
-        cardinality: "0..1"
-        description: Target checksum captured after a live operation.
-      started_at:
-        type: datetime
-        required: true
-        cardinality: "1"
-        description: UTC timestamp at which the activity began.
-      completed_at:
-        type: datetime
-        required: false
-        cardinality: "0..1"
-        description: UTC timestamp at which the activity ended.
-      error:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Failure detail when the activity did not succeed.
-
-  SplitProposal:
-    description: >
-      Reviewable proposal to derive multiple files from a compound source File.
-      Creating this record does not alter the source.
-    identity: [split_proposal_id]
-    attributes:
-      split_proposal_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Unique identifier for this proposed split.
-      run_id:
-        type: reference
-        reference: workflow:DocReviewRun
-        required: true
-        cardinality: "1"
-        description: Run that proposed the split.
-      source_file_id:
-        type: reference
-        reference: entity:File
-        required: true
-        cardinality: "1"
-        description: Compound File that would be split.
-      outputs:
-        type: array
-        required: true
-        cardinality: "2..*"
-        description: Proposed derived files and their source regions.
-        items:
-          type: structured
-          reference: structured_value:ProposedSplitOutput
-      status:
-        type: vocabulary
-        reference: vocabulary:proposal_status
-        required: true
-        cardinality: "1"
-        description: Lifecycle state of the split proposal.
-      rationale:
-        type: string
-        required: true
-        cardinality: "1"
-        description: Why separate files are proposed instead of one compound file.
-
-  SplitActivity:
-    description: Actual approved attempt to derive files while preserving the source.
-    identity: [split_activity_id]
-    attributes:
-      split_activity_id:
-        type: identifier
-        required: true
-        cardinality: "1"
-        description: Unique identifier for this split attempt.
-      run_id:
-        type: reference
-        reference: workflow:DocReviewRun
-        required: true
-        cardinality: "1"
-        description: Run that attempted the split.
-      split_proposal_id:
-        type: reference
-        reference: workflow:SplitProposal
-        required: true
-        cardinality: "1"
-        description: Approved proposal implemented by the activity.
-      approval_decision_id:
-        type: reference
-        reference: workflow:ReviewDecision
-        required: true
-        cardinality: "1"
-        description: Approval decision authorizing this split attempt.
-      source_file_id:
-        type: reference
-        reference: entity:File
-        required: true
-        cardinality: "1"
-        description: Original compound File, which is retained for provenance.
-      outputs:
-        type: array
-        required: false
-        cardinality: "0..*"
-        description: Per-output File and checksum records produced by the attempt.
-        items:
-          type: structured
-          reference: structured_value:SplitActivityOutput
-      status:
-        type: vocabulary
-        reference: vocabulary:split_activity_status
-        required: true
-        cardinality: "1"
-        description: Outcome of the split attempt.
-      verification_status:
-        type: vocabulary
-        reference: vocabulary:verification_status
-        required: true
-        cardinality: "1"
-        description: Whether output and source verification passed or failed.
-      source_hash:
-        type: sha256
-        required: true
-        cardinality: "1"
-        description: Checksum of the retained source File.
-      executed_at:
-        type: datetime
-        required: true
-        cardinality: "1"
-        description: UTC timestamp at which the split attempt began.
-      tool_name:
-        type: string
-        required: true
-        cardinality: "1"
-        description: Name of the tool that attempted the split.
-      tool_version:
-        type: string
-        required: true
-        cardinality: "1"
-        description: Version of the tool that attempted the split.
-      error:
-        type: string
-        required: false
-        cardinality: "0..1"
-        description: Failure detail when the split did not succeed.
-
-relations:
-  survey_package_resolves_to_survey_round:
-    description: A parseable SurveyPackage may resolve to one SurveyRound.
-    domain: entity:SurveyPackage
-    range: entity:SurveyRound
-    cardinality:
-      objects_per_subject: "0..1"
-      subjects_per_object: "0..*"
-  survey_package_has_file:
-    description: An observed SurveyPackage contains a File instance.
-    domain: entity:SurveyPackage
-    range: entity:File
-    cardinality:
-      objects_per_subject: "0..*"
-      subjects_per_object: "1"
-  file_contains_document_occurrence:
-    description: A File carries zero or more accepted Document occurrences.
-    domain: entity:File
-    range: entity:DocumentOccurrence
-    cardinality:
-      objects_per_subject: "0..*"
-      subjects_per_object: "1"
+link_types:
+  package_represents_round:
+    from: SurveyPackage
+    to: SurveyRound
+    cardinality: many_to_zero_or_one
+  package_contains_file:
+    from: SurveyPackage
+    to: File
+    cardinality: one_to_many
+  file_has_review_case:
+    from: File
+    to: DocumentReviewCase
+    cardinality: one_to_many
+  review_case_proposes_candidate:
+    from: DocumentReviewCase
+    to: DocumentCandidate
+    cardinality: one_to_many
+  file_contains_occurrence:
+    from: File
+    to: DocumentOccurrence
+    cardinality: one_to_many
   occurrence_realizes_document:
-    description: A DocumentOccurrence realizes exactly one accepted Document.
-    domain: entity:DocumentOccurrence
-    range: entity:Document
-    cardinality:
-      objects_per_subject: "1"
-      subjects_per_object: "1..*"
-  run_reviews_survey_package:
-    description: A DocReviewRun reviews exactly one observed SurveyPackage.
-    domain: workflow:DocReviewRun
-    range: entity:SurveyPackage
-    cardinality:
-      objects_per_subject: "1"
-      subjects_per_object: "0..*"
-  run_resolves_to_survey_round:
-    description: A DocReviewRun may resolve its package to one SurveyRound.
-    domain: workflow:DocReviewRun
-    range: entity:SurveyRound
-    cardinality:
-      objects_per_subject: "0..1"
-      subjects_per_object: "0..*"
-  manifest_snapshots_survey_package:
-    description: An IntakeManifest snapshots exactly one SurveyPackage.
-    domain: workflow:IntakeManifest
-    range: entity:SurveyPackage
-    cardinality:
-      objects_per_subject: "1"
-      subjects_per_object: "0..*"
-  manifest_records_file:
-    description: An IntakeManifest records each discovered File.
-    domain: workflow:IntakeManifest
-    range: entity:File
-    cardinality:
-      objects_per_subject: "0..*"
-      subjects_per_object: "0..*"
-  readability_assessment_assesses_file:
-    description: A ReadabilityAssessment assesses one File at one point in time.
-    domain: workflow:ReadabilityAssessment
-    range: entity:File
-    cardinality:
-      objects_per_subject: "1"
-      subjects_per_object: "0..*"
-  handover_packet_represents_file:
-    description: A HandoverPacket is a temporary representation of one File.
-    domain: workflow:HandoverPacket
-    range: entity:File
-    cardinality:
-      objects_per_subject: "1"
-      subjects_per_object: "0..*"
-  classification_assessment_uses_packet:
-    description: A ClassificationAssessment may use one HandoverPacket.
-    domain: workflow:ClassificationAssessment
-    range: workflow:HandoverPacket
-    cardinality:
-      objects_per_subject: "0..1"
-      subjects_per_object: "0..*"
-  classification_assessment_proposes_candidate:
-    description: A ClassificationAssessment proposes zero or more DocumentCandidates.
-    domain: workflow:ClassificationAssessment
-    range: workflow:DocumentCandidate
-    cardinality:
-      objects_per_subject: "0..*"
-      subjects_per_object: "1"
-  document_candidate_describes_file_content:
-    description: A DocumentCandidate proposes a documentary unit within one File.
-    domain: workflow:DocumentCandidate
-    range: entity:File
-    cardinality:
-      objects_per_subject: "1"
-      subjects_per_object: "0..*"
-  document_candidate_promotes_to_document:
-    description: An accepted DocumentCandidate may create or match one Document.
-    domain: workflow:DocumentCandidate
-    range: entity:Document
-    cardinality:
-      objects_per_subject: "0..1"
-      subjects_per_object: "0..*"
-  document_candidate_promotes_to_occurrence:
-    description: An accepted DocumentCandidate may create one DocumentOccurrence.
-    domain: workflow:DocumentCandidate
-    range: entity:DocumentOccurrence
-    cardinality:
-      objects_per_subject: "0..1"
-      subjects_per_object: "0..1"
-  filing_proposal_targets_file:
-    description: A FilingProposal proposes a name and destination for one File.
-    domain: workflow:FilingProposal
-    range: entity:File
-    cardinality:
-      objects_per_subject: "1"
-      subjects_per_object: "0..*"
-  filing_activity_implements_proposal:
-    description: A FilingActivity implements one approved FilingProposal.
-    domain: workflow:FilingActivity
-    range: workflow:FilingProposal
-    cardinality:
-      objects_per_subject: "1"
-      subjects_per_object: "0..1"
-  review_decision_authorizes_filing_activity:
-    description: One approval ReviewDecision authorizes a FilingActivity.
-    domain: workflow:ReviewDecision
-    range: workflow:FilingActivity
-    cardinality:
-      objects_per_subject: "0..*"
-      subjects_per_object: "1"
-  split_proposal_partitions_file:
-    description: A SplitProposal describes how one compound File could be partitioned.
-    domain: workflow:SplitProposal
-    range: entity:File
-    cardinality:
-      objects_per_subject: "1"
-      subjects_per_object: "0..*"
-  split_activity_implements_proposal:
-    description: A SplitActivity implements one approved SplitProposal.
-    domain: workflow:SplitActivity
-    range: workflow:SplitProposal
-    cardinality:
-      objects_per_subject: "1"
-      subjects_per_object: "0..1"
-  review_decision_authorizes_split_activity:
-    description: One approval ReviewDecision authorizes a SplitActivity attempt.
-    domain: workflow:ReviewDecision
-    range: workflow:SplitActivity
-    cardinality:
-      objects_per_subject: "0..*"
-      subjects_per_object: "1"
-  split_activity_derives_file:
-    description: A successful SplitActivity creates derived Files from the source.
-    domain: workflow:SplitActivity
-    range: entity:File
-    cardinality:
-      objects_per_subject: "0..*"
-      subjects_per_object: "0..1"
+    from: DocumentOccurrence
+    to: Document
+    cardinality: many_to_one
+  candidate_confirms_document:
+    from: DocumentCandidate
+    to: Document
+    cardinality: many_to_zero_or_one
+  candidate_confirms_occurrence:
+    from: DocumentCandidate
+    to: DocumentOccurrence
+    cardinality: one_to_zero_or_one
+  file_derived_from_file:
+    from: File
+    to: File
+    cardinality: many_to_zero_or_one
 
-controlled_vocabularies:
+action_types:
+  review_file:
+    target: File
+    description: Assess a File and create or refresh its DocumentReviewCase.
+    functions: [assess_readability, prepare_representation, classify_contents, calculate_findings]
+  confirm_candidate:
+    target: DocumentCandidate
+    description: Confirm a candidate and create or link its Document and DocumentOccurrence.
+    effects:
+      - set disposition to accepted
+      - link confirmed Document
+      - create and link DocumentOccurrence
+  reject_candidate:
+    target: DocumentCandidate
+    description: Reject a candidate without creating confirmed documentary objects.
+    effects: [set disposition to rejected]
+  route_to_human_review:
+    target: DocumentReviewCase
+    description: Mark a case for human judgment and preserve the reasons.
+    effects: [set status to needs_human]
+  propose_filing:
+    target: DocumentReviewCase
+    description: Add a proposed filename and destination to the case.
+    effects: [set filing_plan]
+  approve_filing:
+    target: DocumentReviewCase
+    description: Approve the current FilingPlan.
+    effects: [set filing_plan status to approved]
+  file_document:
+    target: DocumentReviewCase
+    description: Apply an approved FilingPlan and update the File location.
+    functions: [validate_filing]
+    effects: [update File name, update File path, update File location role]
+  propose_split:
+    target: DocumentReviewCase
+    description: Add proposed output boundaries without changing the source File.
+    effects: [set split_plan]
+  approve_split:
+    target: DocumentReviewCase
+    description: Approve the current SplitPlan.
+    effects: [set split_plan status to approved]
+  execute_split:
+    target: DocumentReviewCase
+    description: Create derived Files from an approved SplitPlan and preserve the source.
+    effects: [create derived Files, link derived Files to source File]
+
+function_types:
+  assess_readability:
+    description: Determine whether File content can be read or converted.
+    reads: [File]
+  prepare_representation:
+    description: Select native PDF or converted text and calculate Coverage.
+    reads: [File]
+  classify_contents:
+    description: Propose zero or more DocumentCandidates from the representation.
+    reads: [File, DocumentReviewCase]
+  calculate_findings:
+    description: Apply deterministic review and blocking policy.
+    reads: [File, DocumentReviewCase, DocumentCandidate]
+  validate_filing:
+    description: Validate filename, destination, collisions, and batch conditions.
+    reads: [File, DocumentReviewCase]
+
+controlled_values:
+  package_context: [master, harmonized, unknown]
+  location_role: [doc_root, questionnaires, technical, other]
   document_genre:
-    description: Primary documentary form; operational outcomes are excluded.
-    values:
-      - questionnaire
-      - data_layout
-      - questionnaire_support
-      - report
-      - methodology_note
-      - sampling_note
-      - manual
-      - codebook
-      - classification_code_list
+    - questionnaire
+    - data_layout
+    - questionnaire_support
+    - report
+    - methodology_note
+    - sampling_note
+    - manual
+    - codebook
+    - classification_code_list
   document_purpose:
-    description: Function served by a Document; multiple values may apply.
-    values:
-      - collect_responses
-      - support_questionnaire_use
-      - map_questions_to_variables
-      - publish_results
-      - explain_methodology
-      - describe_sampling
-      - guide_fieldwork
-      - document_variables
-      - define_codes
+    - collect_responses
+    - support_questionnaire_use
+    - map_questions_to_variables
+    - publish_results
+    - explain_methodology
+    - describe_sampling
+    - guide_fieldwork
+    - document_variables
+    - define_codes
   document_subject:
-    description: Topic substantially addressed by a Document.
-    values:
-      - survey_instrument
-      - survey_results
-      - methodology
-      - fieldwork
-      - sampling
-      - weighting
-      - variables
-      - industry
-      - occupation
-      - subnational_geography
-  reporting_frequency:
-    description: Frequency of a results-report series, separate from report genre.
-    values: [annual, quarterly, monthly, irregular, not_applicable]
-  classification_domain:
-    description: Subject domain governed by a classification code list.
-    values: [industry, occupation, subnational_geography, other, not_applicable]
-  classification_standard:
-    description: Named family of classification codes, separate from its version.
-    values: [isic, isco, national, other, not_applicable]
-  assessment_outcome:
-    description: File-level outcome of a ClassificationAssessment.
-    values: [classified, unmapped, unknown, not_assessed, invalid]
-  candidate_disposition:
-    description: Lifecycle disposition of a DocumentCandidate.
-    values: [proposed, accepted, rejected]
-  representation_kind:
-    description: Form in which file content is handed to the classifier.
-    values: [native_pdf, converted_text, none]
+    - survey_instrument
+    - survey_results
+    - methodology
+    - fieldwork
+    - sampling
+    - weighting
+    - variables
+    - industry
+    - occupation
+    - subnational_geography
+  reporting_frequency: [annual, quarterly, monthly, irregular, not_applicable]
+  classification_domain: [industry, occupation, subnational_geography, other, not_applicable]
+  classification_standard: [isic, isco, national, other, not_applicable]
+  occurrence_role: [primary, embedded, attachment, unknown]
+  boundary_certainty: [exact, approximate, unknown]
+  document_completeness: [complete, incomplete, unknown]
+  certainty: [sure, review, not_applicable]
+  review_status: [new, in_review, needs_human, approved, filed, closed]
+  representation_kind: [native_pdf, converted_text, none]
+  coverage_completeness: [complete, partial, none, unknown]
+  assessment_outcome: [classified, unmapped, unknown, not_assessed, invalid]
+  candidate_disposition: [proposed, accepted, rejected]
+  decision_action: [auto_file, needs_human, block_batch, no_action]
+  destination_role: [questionnaires, technical]
+  plan_status: [proposed, approved, rejected, executed]
+  finding_scope: [file, batch, candidate, filing, split]
+  locator_kind: [whole_file, pages, sheets, section, characters]
   readability_status:
-    description: Outcome of assessing whether content can be read or converted.
-    values: [machine_readable, image_scan, encrypted, corrupted, unsupported, empty, partial]
-  occurrence_role:
-    description: Role of a Document occurrence within a particular File.
-    values: [primary, embedded, attachment, unknown]
-  boundary_certainty:
-    description: Certainty of a DocumentOccurrence or candidate boundary.
-    values: [exact, approximate, unknown]
-  document_completeness:
-    description: Whether an occurrence or candidate contains a complete Document.
-    values: [complete, incomplete, unknown]
-  coverage_completeness:
-    description: Whether a handover representation covers substantive source content.
-    values: [complete, partial, none, unknown]
-  locator_kind:
-    description: Coordinate system used to locate content within a File.
-    values: [whole_file, pages, sheets, section, characters]
-  certainty:
-    description: Existing classifier certainty scale retained for workflow records.
-    values: [sure, review, not_applicable]
-  survey_package_context:
-    description: Package lineage in which a survey round is being reviewed.
-    values: [master, harmonized, unknown]
-  destination_role:
-    description: Allowed semantic role of the destination folder.
-    values: [questionnaires, technical]
-  location_role:
-    description: Observed position of a File within the Doc folder.
-    values: [doc_root, questionnaires, technical, other]
-  classifier_mode:
-    description: Whether classification uses committed fixtures or a live provider.
-    values: [fixture, live]
-  run_status:
-    description: Lifecycle state of a DocReviewRun.
-    values: [planned, running, completed, failed, halted]
-  proposal_status:
-    description: Lifecycle state shared by filing and split proposals.
-    values: [proposed, approved, rejected, executed]
-  finding_scope:
-    description: Level at which a PolicyFinding applies.
-    values: [file, batch, filing_proposal, document_candidate, split_proposal]
-  policy_action:
-    description: Mandatory action attached to a triggered policy condition.
-    values: [route_to_human_review, block_batch]
-  decision_action:
-    description: Action recommended or authorized by a ReviewDecision.
-    values:
-      - auto_file
-      - needs_human
-      - block_batch
-      - approve_filing
-      - reject_filing
-      - approve_split
-      - reject_split
-      - no_action
-  decision_kind:
-    description: Whether a ReviewDecision recommends or authorizes an action.
-    values: [recommendation, approval]
-  decision_actor:
-    description: Kind of actor responsible for a ReviewDecision.
-    values: [rule_engine, human]
-  filing_mode:
-    description: Whether a filing activity is simulated or executed.
-    values: [dry_run, live]
-  filing_activity_status:
-    description: Outcome of a live or dry-run FilingActivity.
-    values: [simulated, succeeded, failed, not_attempted]
-  split_activity_status:
-    description: Outcome of an actual SplitActivity attempt.
-    values: [succeeded, failed]
-  verification_status:
-    description: Outcome of post-operation checksum and file verification.
-    values: [not_performed, passed, failed]
-  policy_finding_code:
-    description: Stable blocking-condition codes currently used by docreview.
-    values:
-      - file_unreadable
-      - classified_unknown
-      - document_year_mismatch
-      - survey_identifier_unparseable
-      - schema_validation_failed
-      - duplicate_proposed_filename
-      - target_filename_exists
-      - destination_outside_allowed
-      - readme_would_be_renamed
-      - readme_missing
-      - file_unrelated_to_survey
-      - file_bundles_multiple_documents
-      - descriptor_undeterminable
-      - master_harmonized_conflict
+    source: ../../../Environment Prepping/readability_statuses.yaml
+  finding_code:
+    source: ../../../Environment Prepping/blocking_conditions.yaml
+
+provenance_layer:
+  description: Stored in audit data, not modeled as operational object types.
+  records:
+    - DocReviewRun
+    - IntakeManifest
+    - ManifestEntry
+    - HandoverPacket
+    - ModelInvocation
+    - ReviewDecision
+    - FilingActivity
+    - SplitActivity
+
+compatibility:
+  payload_kind:
+    ontology_property: DocumentReviewCase.representation_kind
+    value_map: {document: native_pdf, text: converted_text, none: none}
+  type_code:
+    rule: >
+      Preserve as legacy_type_code while genre, frequency, domain, standard,
+      and assessment outcome are modeled separately.
