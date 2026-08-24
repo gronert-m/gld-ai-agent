@@ -1,0 +1,1967 @@
+#!/usr/bin/env python3
+"""Data check: does every dataset exist as a .dta, and do the copies agree?
+
+Harmonization only ever reads .dta files. Two things can go wrong before it
+starts, and nothing else in this repo checks either one.
+
+1. The statistics office sent SPSS, CSV or Excel and nobody converted it, so
+   harmonization has nothing to read.
+2. The same dataset exists in two formats and the two copies do not actually
+   agree. A .dta sitting next to a .sav is somebody's assertion that the
+   conversion was faithful. A bad conversion is silent: it does not crash, it
+   produces a harmonized dataset with wrong numbers in it.
+
+WHAT THIS CHECK DOES, IN THE ORDER IT DOES IT
+
+1. Is there at least one .dta in Data/Stata? If not, harmonization does not
+   start, and the report says so. A .sav sitting in Data/Stata is still an
+   unconverted source, because a folder name is not a format. Both folders
+   empty means nothing was delivered and the run stops there.
+2. Decide which of three situations applies: data only in Data/Stata, only in
+   Data/Original, or in both.
+3. Only in Data/Stata: done, it is already in Stata format.
+4. Only in Data/Original: every file needs converting to a .dta of the same
+   name. Where one dataset arrives in several formats (income.csv and
+   income.sav both becoming income.dta), the versions are compared.
+5. Data in both: one combined list of every file in both folders, names matched
+   case-insensitively, each name sorted into a bucket. Only a .dta, nothing to
+   do. A .dta plus other formats, compare them. A non-.dta with no .dta twin,
+   it needs converting.
+
+A DISAGREEMENT IS RECORDED AND THE RUN CONTINUES. Deciding which of two
+disagreeing files is the correct one is a separate process and not this check's
+job, so no file is nominated as the reference in the output and no verdict is
+graded. The review table has one row per dataset NAME and says which formats
+are present and which of them agree with each other.
+
+THIS VERSION IS REPORT ONLY. It converts nothing. It never writes into Data/,
+never creates or touches a .dta, and never modifies anything inside the raw _M
+folder. The only thing it writes is the report files in Work/ai_run/metadata/.
+Where the design says "convert", this version records "conversion needed" and
+reports it, and a later version will wire the conversion in. If you are reading
+this because you expected Data/Stata to have gained a file, it did not, and
+that is on purpose.
+
+All reading and comparing lives in dataset_profile.py. That module knows about
+pyreadstat, pandas and openpyxl and reduces any file to a small profile object
+so two datasets are never held in memory at once. This module is the plumbing
+around it: gate, inventory, routing, output. It never imports pyreadstat.
+
+Usage:
+    python3 app/scripts/data_check.py <survey_dir> [--metadata-dir DIR]
+
+Exit codes:
+    0  the check ran and wrote its report, whatever it found
+    1  nothing was delivered at all (both Data folders empty), which is a
+       deliberate answer and not a failure of this script
+    2  the check itself failed and wrote nothing. Never read this as a finding
+       about the data.
+
+Disagreements, unreadable files and outstanding conversions are all findings to
+report, and none of them stops the run.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+# The intake pipeline runs each step as `python3 <abs path to script> <survey>`
+# from the repo root, so the scripts folder is not automatically importable.
+# Put it on the path before the sibling imports below.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from dataset_profile import (  # noqa: E402
+    DatasetProfile,
+    ComparisonResult,
+    READABLE_EXTENSIONS,
+    profile_file,
+    file_digest,
+    compare_profiles,
+)
+
+# Reuse rather than redefine. If somebody adds a junk filename or a helper token
+# in ensure_stata_inputs.py, this check picks it up for free. Two copies of a
+# filter list drift apart, and the drift is invisible until a run disagrees with
+# itself.
+from ensure_stata_inputs import (  # noqa: E402
+    JUNK_NAMES,
+    RICHNESS_ORDER,
+    SUPPORTED_EXTENSIONS,
+    is_helper,
+    infer_folders,
+    stem_key,
+)
+
+
+# Extensions the Stata conversion step in ensure_stata_inputs.py can hand to
+# Stata. A file with one of these can be converted later even if our own readers
+# cannot open it, which is the difference between a conversion somebody can
+# automate and one that has to be done by hand.
+CONVERTIBLE_EXTENSIONS = set(SUPPORTED_EXTENSIONS)
+
+# KNOWN_DATA_EXTENSIONS USED TO LIVE HERE and it is gone because it was dead.
+# It named .dat and .por on top of the convertible set, but list_top_level()
+# already keeps every extension that is not in NON_DATA_EXTENSIONS, so those two
+# were never treated differently and the gate condition that mentioned the set
+# was always true. Do not add it back to document formats: NON_DATA_EXTENSIONS
+# below is the only list that changes behaviour.
+
+# Everything else in Data/Original is treated as a dataset candidate of unknown
+# format, because that is how real ones arrive: GEO folders contain .nesstar
+# exports, and a whitelist would silently drop the one file nobody can read,
+# which is exactly the file a reviewer needs to hear about. This short list is
+# the exception: documentation and images that land in Data/ by accident and are
+# obviously not datasets.
+NON_DATA_EXTENSIONS = {
+    ".pdf", ".doc", ".docx", ".ppt", ".pptx", ".rtf", ".md", ".html", ".htm",
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff",
+    ".zip", ".rar", ".7z", ".gz", ".tar",
+    ".do", ".ado", ".log", ".smcl", ".py", ".r", ".sps",
+}
+
+# RICHNESS_ORDER, imported above, ranks the file formats by how much information
+# each one can hold, richest first. Richest means most detail: a .sav stores the
+# variable and value labels alongside the data, while a .csv holds only the raw
+# numbers, so .sav outranks .csv. Here we use that ranking for one job: when a
+# dataset has no .dta, we pick the richest format present as an internal baseline
+# to compare the others against. The baseline is
+# never presented as the correct file. ensure_stata_inputs.py uses the same list
+# to decide which of a dataset's formats is the one it converts, and the two
+# answers have to agree: a report that says a conversion should start from the
+# .sav, beside a conversion step that started from the .csv, is one run
+# disagreeing with itself.
+
+# The method column, and the only place its words are defined. A value here is a
+# claim about WHAT THIS RUN ACTUALLY DID, so `not_read` has to mean exactly one
+# thing: no file was opened for this name. The old code broke that promise: five
+# 16 MB files that the cross-name search (see rescue_links) HAD opened still came
+# out labelled `not_read` in dataset_profiles.json, so the report contradicted
+# its own evidence.
+METHOD_LEGEND = {
+    "digest": "the files are identical byte for byte",
+    "profile": (
+        "the summary criteria compare_profiles checks (row and column counts, "
+        "and per-column figures such as the mean and the count of missing values) "
+        "were measured and matched"
+    ),
+    "read_failed": "the file was opened and could not be read",
+    "read_not_compared": (
+        "the file was opened, by the search for a partner under another name, "
+        "and had nothing to be compared against"
+    ),
+    "not_read": "no file was opened for this name",
+}
+
+# STRUCTURAL_REASONS, is_structural() AND escalate() USED TO LIVE HERE. They
+# sorted a disagreement into blocking or warning, which is a judgment about
+# which file is right, and that is a separate process. A disagreement is now
+# recorded and the run continues. The only thing that stops a run is an empty
+# Data/Original and an empty Data/Stata, meaning nothing was delivered at all.
+
+
+# ---------------------------------------------------------------------------
+# Data structures
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class FileRef:
+    """One file in Data/Original or Data/Stata, plus the facts routing needs.
+
+    `folder` records which folder the file sits in, and that is a statement
+    about FORMAT and nothing else. Data/Stata means "files in Stata format",
+    whoever produced them, and Data/Original means "files in the format they
+    arrived in". THIS FIELD MUST NOT BE READ AS PROVENANCE. An earlier version
+    inferred who produced a file from where it sat, and there is no basis for
+    that: a .dta in Data/Stata may have been sent by the statistics office or
+    converted by hand last Tuesday, and the folder cannot tell you which.
+    """
+
+    path: Path
+    folder: str  # "Original" or "Stata", meaning the FORMAT family, not the source
+    ext: str
+    key: str  # hardened stem key, see stem_key()
+    size: int
+    likely_helper: bool
+    readable: bool  # our readers can open this extension
+    convertible: bool  # Stata can import this extension
+
+    @property
+    def name(self) -> str:
+        return self.path.name
+
+
+@dataclass
+class FormatOutcome:
+    """One file compared against this dataset's internal baseline.
+
+    The baseline is not recorded here on purpose. It is scaffolding for running
+    the comparison and it never reaches the report, because naming it would be
+    naming the file we think is correct.
+    """
+
+    file: FileRef
+    verdict: str  # "agrees" | "disagrees" | "not_checked"
+    reason: str   # why it did not agree, "" when it agrees
+    method: str   # see METHOD_LEGEND
+    sheet: str
+    # weak_reasons holds differences we actually measured but chose NOT to fail
+    # the comparison on. For example, one format shows a missing value where the
+    # other format cannot store missing values at all, so the gap is real but
+    # expected. We keep them so a row that otherwise agreed can still mention them.
+    weak_reasons: list[str] = field(default_factory=list)
+    # scope says which file the reason is about. "pair" means this format, while
+    # "baseline" means the file every format on the row was compared against was
+    # the one that could not be read, so the reason belongs to the whole row
+    # rather than to this one format.
+    scope: str = "pair"
+
+
+@dataclass
+class Row:
+    """ONE LINE PER DATASET NAME. Not one line per comparison pair.
+
+    A pair-per-line table has to put some file in the left-hand column, and a
+    reader takes the left-hand column to be the correct one. These five columns
+    describe a name and say nothing about which of its files is right.
+    """
+
+    filename: str      # the dataset name, best available spelling of the stem
+    extensions: str    # formats present, e.g. ".dta, .csv"
+    equivalence: str   # which formats agree with each other, e.g. ".dta, .sav"
+    reasons: str       # why a format did not agree
+    method: str        # how agreement was established: digest, profile, not_read
+
+
+@dataclass
+class StemRecord:
+    """Everything known about one dataset. Its files are grouped by a single key
+    made from the filename with the extension dropped and punctuation and case
+    stripped, so "survey data.sav" and "survey_data.dta" count as the same
+    dataset.
+    """
+
+    key: str
+    files: list[FileRef]
+    bucket: str = ""
+    # Internal only. Every non-.dta format is compared against this file, so
+    # something has to hold still while the others are measured against it. It
+    # is deliberately absent from every output.
+    baseline: FileRef | None = None
+    outcomes: list[FormatOutcome] = field(default_factory=list)
+    conversion_needed: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    # One line per file of this name that is byte-identical to a file filed
+    # under a DIFFERENT name. See duplicate_groups. It goes in the reasons
+    # column rather than in notes, because the CSV has no notes section and a
+    # duplicate has to reach a reader who only opens the CSV.
+    duplicate_notes: list[str] = field(default_factory=list)
+
+    @property
+    def dta_files(self) -> list[FileRef]:
+        return [f for f in self.files if f.ext == ".dta"]
+
+    @property
+    def other_files(self) -> list[FileRef]:
+        return [f for f in self.files if f.ext != ".dta"]
+
+    @property
+    def has_stata_dta(self) -> bool:
+        """Is there a .dta in Data/Stata for this name right now?
+
+        This is what the conversion log reports, and it is a statement about the
+        current state of the folder rather than about anything we did.
+        """
+        return any(f.ext == ".dta" and f.folder == "Stata" for f in self.files)
+
+    @property
+    def display_name(self) -> str:
+        """A readable name for the report, since the stem key is squashed.
+
+        The stem key strips punctuation and case so `survey data.sav` and
+        `survey_data.dta` group together, which makes it unreadable. Prefer the
+        .dta's stem, because that is the name harmonization will look for, and
+        otherwise the baseline's.
+        """
+        for f in self.files:
+            if f.ext == ".dta" and f.folder == "Stata":
+                return f.path.stem
+        for f in self.files:
+            if f.ext == ".dta":
+                return f.path.stem
+        if self.baseline is not None:
+            return self.baseline.path.stem
+        return self.key
+
+
+# ---------------------------------------------------------------------------
+# Gate and inventory
+# ---------------------------------------------------------------------------
+
+
+def list_top_level(folder: Path) -> list[Path]:
+    """Files directly inside `folder`, never recursive.
+
+    This is not a style preference. GEO_2023_LFS/.../Data/Stata/archive/ holds
+    five files from 2022, including LFS_ECSTAT_ENG_2022.dta. A recursive walk
+    pulls last year's data into this year's inventory, profiles it, and may
+    compare something against it, so the 2023 run ends up reporting on 2022
+    data. That is the single easiest way to make this check produce a
+    confidently wrong answer, so rglob is not offered as an option.
+    """
+    if not folder.exists():
+        return []
+    return sorted(
+        p
+        for p in folder.iterdir()
+        if p.is_file()
+        and p.name not in JUNK_NAMES
+        and not p.name.startswith("._")  # macOS resource forks
+        and p.suffix.lower() not in NON_DATA_EXTENSIONS
+    )
+
+
+def skipped_subdirectories(folder: Path) -> list[dict[str, Any]]:
+    """The subfolders list_top_level walked past, with a file count each.
+
+    Not recursing is right, for the archive/ reason above. Saying nothing about
+    what was walked past is not. A `Data/Original/2024_delivery/` folder holding
+    the real datasets is invisible to the inventory, and the report reads clean
+    while every dataset in the survey is unaccounted for. One line per skipped
+    folder is the cheapest possible defence against that.
+
+    The count is every file underneath, of any type, because the point is to
+    tell a reader there is something in there worth looking at, and filtering
+    the count would understate a folder full of formats we do not recognise.
+    """
+    if not folder.exists():
+        return []
+    skipped: list[dict[str, Any]] = []
+    for sub in sorted(p for p in folder.iterdir() if p.is_dir()):
+        n_files = sum(1 for p in sub.rglob("*") if p.is_file())
+        skipped.append({"folder": str(sub), "name": sub.name, "file_count": n_files})
+    return skipped
+
+
+def build_file_ref(path: Path, folder: str) -> FileRef:
+    ext = path.suffix.lower()
+    return FileRef(
+        path=path,
+        folder=folder,
+        ext=ext,
+        key=stem_key(path.name),
+        size=path.stat().st_size,
+        # Helpers are flagged, never dropped. nace2_isic4_crosswalk.dta appears
+        # in eight of the ten Georgia folders and is a mapping table rather than
+        # survey data, but a reviewer has to be able to see it and overrule us.
+        likely_helper=is_helper(path),
+        readable=ext in READABLE_EXTENSIONS,
+        convertible=ext in CONVERTIBLE_EXTENSIONS,
+    )
+
+
+def inventory(original_dir: Path, stata_dir: Path) -> dict[str, StemRecord]:
+    """Group both folders' top-level files into one record per dataset."""
+    records: dict[str, StemRecord] = {}
+    for folder_name, folder in (("Original", original_dir), ("Stata", stata_dir)):
+        for path in list_top_level(folder):
+            ref = build_file_ref(path, folder_name)
+            records.setdefault(ref.key, StemRecord(key=ref.key, files=[])).files.append(ref)
+    return records
+
+
+@dataclass
+class Gate:
+    """The three ways a folder can arrive, and what each one means."""
+
+    proceed: bool
+    harmonization_can_begin: bool
+    situation: str  # "stata_only" | "original_only" | "both" | "nothing_delivered"
+    message: str
+    # IS THERE A .dta IN Data/Stata? This, and not "is Data/Stata non-empty", is
+    # what harmonization_can_begin keys on, because a .dta is what harmonization
+    # opens. See gate().
+    stata_dta_present: bool = False
+
+
+def gate(original_dir: Path, stata_dir: Path) -> Gate:
+    """Decide whether to run, and which of the three situations this folder is in.
+
+    There is one precondition and it is the spec's first line: harmonization
+    does not begin until Data/Stata holds at least one .dta. A file in
+    Data/Stata is not enough, see stata_dta below. The three cases:
+
+      Data/Stata has files                proceed, and route by where the data
+                                          sits (stata_only or both).
+                                          harmonization_can_begin only when at
+                                          least one of those files is a .dta
+      Data/Stata empty, Original has      proceed with the check and report
+      files                               every name as conversion needed.
+                                          Harmonization cannot begin yet. This
+                                          is outstanding work rather than an
+                                          error, and fixture S2 is exactly it
+      both empty                          stop. Nothing has been delivered
+
+    The last case is worded as a delivery that has not happened, because that is
+    what it is. Calling an empty folder a data-quality failure sends a reviewer
+    looking for a problem in files that do not exist.
+
+    list_top_level() has already dropped junk and NON_DATA_EXTENSIONS, so
+    anything it returns counts. Unknown formats are deliberately included: a
+    .nesstar that vanished from the inventory would leave a genuinely missing
+    dataset unreported, and silence is the failure mode this check exists to
+    prevent.
+    """
+    stata_files = list_top_level(stata_dir)
+    original_files = list_top_level(original_dir)
+    # HARMONIZATION OPENS A .dta, SO A .dta IS THE PRECONDITION, not a non-empty
+    # Data/Stata. One .sav and no .dta in Data/Stata used to report
+    # harmonization_can_begin=true and print "All data is in Data/Stata. It is
+    # already in Stata format and nothing needs converting", while the table
+    # below it listed the conversion as outstanding. A .sav sitting in
+    # Data/Stata is still an unconverted source, whichever folder it sits in.
+    stata_dta = [p for p in stata_files if p.suffix.lower() == ".dta"]
+
+    if stata_files:
+        situation = "both" if original_files else "stata_only"
+        message = (
+            f"{len(stata_files)} file(s) in Data/Stata "
+            f"({len(stata_dta)} of them .dta), "
+            f"{len(original_files)} in Data/Original"
+        )
+        if not stata_dta:
+            message += (
+                ". No .dta in Data/Stata, so harmonization cannot begin until "
+                "these are converted."
+            )
+        return Gate(
+            proceed=True,
+            harmonization_can_begin=bool(stata_dta),
+            situation=situation,
+            message=message,
+            stata_dta_present=bool(stata_dta),
+        )
+
+    if original_files:
+        return Gate(
+            proceed=True,
+            harmonization_can_begin=False,
+            situation="original_only",
+            message=(
+                f"Data/Stata is empty and Data/Original holds {len(original_files)} file(s). "
+                "Every dataset still needs converting, and harmonization cannot begin "
+                "until Data/Stata has a .dta."
+            ),
+        )
+
+    return Gate(
+        proceed=False,
+        harmonization_can_begin=False,
+        situation="nothing_delivered",
+        message=(
+            f"No files have been delivered. Both {original_dir} and {stata_dir} are empty, "
+            "so there is nothing to check yet."
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Routing
+# ---------------------------------------------------------------------------
+
+
+def richest(files: list[FileRef]) -> FileRef:
+    """Pick the source carrying the most information (.sav > .xlsx > delimited).
+
+    Richest means most metadata, not most correct. It is used to pick a baseline
+    when there is no .dta, and to say which source a conversion should start
+    from, because converting the CSV when a .sav was available throws variable
+    and value labels away for nothing.
+    """
+
+    def rank(f: FileRef) -> tuple[int, str]:
+        order = RICHNESS_ORDER.index(f.ext) if f.ext in RICHNESS_ORDER else len(RICHNESS_ORDER)
+        return (order, f.path.name)
+
+    return sorted(files, key=rank)[0]
+
+
+def route(record: StemRecord) -> None:
+    """Assign a bucket and pick the internal baseline for one stem.
+
+    A1  exactly one .dta and nothing else            nothing to do
+    A2  two or more .dta and no other format         compare them
+        (usually the same file in Data/Original and Data/Stata, which is the
+        case this bucket was written for, but the rule is by count and not by
+        folder, so two .dta sharing a stem key inside one folder land here too)
+    B   a .dta plus one or more other formats        compare each against the .dta
+    C   a single non-.dta, no .dta                   conversion needed
+    D   several non-.dta, no .dta                    compare, then convert the richest
+
+    THE BASELINE IS INTERNAL SCAFFOLDING. Comparing N files needs something to
+    compare them against, so the .dta is used when there is one, and the richest
+    source otherwise. That choice carries no claim that the baseline is correct,
+    and it never appears in the report. When a comparison fails, the report says
+    which formats disagreed and leaves the adjudication to a human.
+    """
+    dtas = record.dta_files
+    others = record.other_files
+
+    if dtas:
+        in_stata = [f for f in dtas if f.folder == "Stata"]
+        record.baseline = in_stata[0] if in_stata else dtas[0]
+        if others:
+            record.bucket = "B"
+        elif len(dtas) == 1:
+            record.bucket = "A1"
+        else:
+            record.bucket = "A2"
+        return
+
+    record.baseline = richest(others) if others else None
+    record.bucket = "C" if len(others) == 1 else "D"
+
+
+# ---------------------------------------------------------------------------
+# Comparison
+# ---------------------------------------------------------------------------
+
+
+class ProfileCache:
+    """Profile each file at most once per run.
+
+    The rescue pass (see rescue_links) profiles candidate .dta files to look for
+    a content match, and the ordinary comparison pass may then profile the same
+    file again. Reading PHL_LFS_2024.dta twice costs about a gigabyte of churn
+    for no new information.
+    """
+
+    def __init__(self) -> None:
+        self._profiles: dict[Path, list[DatasetProfile]] = {}
+        self._digests: dict[Path, str] = {}
+
+        self._errors: dict[Path, str] = {}
+
+    def profiles(self, path: Path) -> list[DatasetProfile]:
+        if path not in self._profiles:
+            try:
+                self._profiles[path] = list(profile_file(path))
+            except Exception as exc:
+                # profile_file already turns a bad file into an unreadable
+                # profile. This catches the case it cannot: a reader that raises
+                # something it does not expect. An exploding reader is a finding
+                # about one file, never a reason for the whole run to die.
+                self._profiles[path] = []
+                self._errors[path] = f"{type(exc).__name__}: {exc}"
+        return self._profiles[path]
+
+    def error(self, path: Path) -> str:
+        return self._errors.get(path, "")
+
+    def all_profiles(self) -> dict[Path, list[DatasetProfile]]:
+        """Every file that was opened this run, for dataset_profiles.json.
+
+        A comparison is not the only thing that opens a file: rescue_links opens
+        candidates and pool .dta files while looking for a partner under another
+        name. Nothing is opened in order to fill this in, and that is a different
+        statement from "only files a comparison needed are here".
+        """
+        return dict(self._profiles)
+
+    def opened(self) -> set[Path]:
+        """Paths this run opened, whether or not the read succeeded.
+
+        This is the ground truth behind the method column, and it was sitting
+        here unused while the report claimed files it had opened were not read.
+        """
+        return set(self._profiles)
+
+    def digest(self, path: Path) -> str:
+        if path not in self._digests:
+            try:
+                self._digests[path] = file_digest(path)
+            except Exception:
+                self._digests[path] = ""
+        return self._digests[path]
+
+
+def readable_profiles(cache: ProfileCache, ref: FileRef) -> list[DatasetProfile]:
+    """Return only the profiles that were read successfully.
+
+    A profile is the small summary that dataset_profile.py builds for one table
+    of data: its row count, column count, and per-column numbers. A plain .dta
+    gives one profile, while a spreadsheet gives one per sheet, because each
+    sheet is its own table. We drop the ones that failed to read, so the caller
+    only handles data it can actually compare.
+    """
+    return [p for p in cache.profiles(ref.path) if getattr(p, "read_ok", False)]
+
+
+def first_error(cache: ProfileCache, ref: FileRef) -> str:
+    for p in cache.profiles(ref.path):
+        if not getattr(p, "read_ok", False) and getattr(p, "error", ""):
+            return str(p.error)
+    return "no readable content"
+
+
+def describe_failure(result: ComparisonResult) -> str:
+    """Why these two did not agree, hard evidence first. This is the reasons
+    column. "Hard" reasons are the differences that made the comparison fail,
+    and "weak" reasons are differences we measured but chose not to fail on (see
+    weak_reasons on FormatOutcome). Both are printed here, but only the hard ones
+    set the verdict.
+
+    Notes are deliberately left out. A note is a thing that is fine, such as a
+    predicted Stata rename, and it belongs in the notes section rather than in a
+    column headed "why a format did not agree".
+
+    The `weak:` section is the same evidence build_row labels "noted, did not
+    fail" on an agreeing row. It did not set this verdict either; the `hard:`
+    section did. Only the wording differs, because on a failing row the reader
+    already knows something failed.
+    """
+    parts: list[str] = []
+    if getattr(result, "reason", ""):
+        parts.append(str(result.reason))
+    for label, key in (("hard", "hard_reasons"), ("weak", "weak_reasons")):
+        items = list(getattr(result, key, []) or [])
+        if items:
+            parts.append(f"{label}: " + "; ".join(str(i) for i in items))
+    return " | ".join(parts) if parts else "difference not recorded"
+
+
+@dataclass
+class PairOutcome:
+    verdict: str
+    reason: str            # "" when it agrees
+    notes: list[str]       # things that are fine and worth recording
+    sheet: str
+    method: str            # see METHOD_LEGEND
+    # Differences that were measured and deliberately did not set the verdict:
+    # a missing-count gap against a format that cannot carry a missing value, or
+    # a distinct-value count. compare_profiles has always computed these and
+    # this field is how they reach the report. They used to be dropped on the
+    # floor on the agree path, so a run whose only difference was
+    # `missing_count: flat 1 vs 0` mentioned "missing" in NONE of its four
+    # output files. A difference that is reported but does not fail has to
+    # actually be reported. See build_row for how they are labelled.
+    weak_reasons: list[str] = field(default_factory=list)
+    # Which file the reason is about. "pair" means this format; "baseline" means
+    # the file every format on this row was being compared against could not be
+    # read, so the reason belongs to the row and not to this format. Without it
+    # the row for a good g.csv beside a corrupt g.dta read
+    #   g.csv: could not check (unreadable: read_failed:ValueError (g.dta))
+    # which points a reader at the wrong file, once per sibling format.
+    scope: str = "pair"
+
+
+def compare_pair(cache: ProfileCache, base: FileRef, other: FileRef) -> PairOutcome:
+    """Compare one file against the internal baseline, cheapest evidence first.
+
+    `base` is scaffolding, see route(). Nothing here treats it as the correct
+    file, and the returned outcome is about `other` only.
+    """
+
+    # Byte-digest shortcut. GEO_LFS_2022_A_original.dta sits in both
+    # Data/Original and Data/Stata at 2,911,691 bytes with the same digest, and
+    # several Georgia folders repeat that duplication. Two identical files agree
+    # by definition, so there is nothing to learn from profiling them.
+    #
+    # Be precise about what this saves, because an earlier version of this
+    # comment said "before any file is read" and that is wrong. Both files ARE
+    # read, end to end, because a digest is computed from every byte. What is
+    # skipped is the far slower work of parsing them into DataFrames and
+    # measuring every column. Size is checked first because that costs a stat
+    # call rather than a full read of the bytes.
+    #
+    # The shortcut is REPORTED, through the method field. An agreement from
+    # identical bytes and an agreement from a profile comparison are different
+    # claims: the first says the two files are the same file, the second says
+    # six summary criteria matched. A reader has to be able to tell which.
+    if base.size == other.size and base.size > 0:
+        d_base = cache.digest(base.path)
+        if d_base and d_base == cache.digest(other.path):
+            return PairOutcome("agrees", "", ["identical bytes, so no profile was needed"], "", "digest")
+
+    # The baseline is checked FIRST and separately, and its failures are marked
+    # scope="baseline". When the baseline is the broken file, every format on the
+    # row fails for the same one reason, and repeating that reason under each
+    # other format's name reads as though those files were the problem.
+    if not base.readable:
+        return PairOutcome(
+            "not_checked",
+            f"{base.name} could not be read (unsupported_format:{base.ext or 'none'})",
+            [], "", "not_read", scope="baseline",
+        )
+    base_profiles = readable_profiles(cache, base)
+    if not base_profiles:
+        # read_failed, not not_read: this file was opened and the reader gave up
+        # on it. The two are different facts and a reviewer chasing a bad file
+        # needs to know which one happened.
+        return PairOutcome(
+            "not_checked",
+            f"{base.name} could not be read ({first_error(cache, base)})",
+            [], "", "read_failed", scope="baseline",
+        )
+
+    if not other.readable:
+        return PairOutcome(
+            "not_checked", f"unsupported_format:{other.ext or 'none'} ({other.name})", [], "", "not_read"
+        )
+    other_profiles = readable_profiles(cache, other)
+    if not other_profiles:
+        return PairOutcome(
+            "not_checked", f"unreadable: {first_error(cache, other)} ({other.name})", [], "", "read_failed"
+        )
+
+    # A workbook is several datasets, so profile_file returns one profile per
+    # sheet. The baseline is normally a .dta with exactly one profile; if it is
+    # a workbook we use its first readable sheet and say so, rather than running
+    # a cross product of sheets that no reviewer could interpret.
+    base_profile = base_profiles[0]
+    base_sheet_note: list[str] = []
+    if len(base_profiles) > 1:
+        base_sheet_note = [
+            f"compared against sheet {getattr(base_profile, 'sheet', '') or '1'} "
+            f"of {len(base_profiles)} in {base.name}"
+        ]
+
+    results: list[tuple[DatasetProfile, ComparisonResult]] = []
+    for prof in other_profiles:
+        try:
+            results.append((prof, compare_profiles(base_profile, prof)))
+        except Exception as exc:
+            return PairOutcome(
+                "not_checked", f"comparison_error: {type(exc).__name__}: {exc}", [], "", "profile"
+            )
+
+    agreeing = [(p, r) for p, r in results if r.verdict == "agrees"]
+
+    # Exactly one sheet, not at least one. If two sheets both agree we do not
+    # know which one corresponds to the .dta, and a reviewer should look at that
+    # rather than have the check pick one.
+    if len(agreeing) == 1:
+        prof, res = agreeing[0]
+        # res.weak_reasons travels with the agreement. It used to be read only
+        # on the failure path, through describe_failure, so a difference the
+        # comparison deliberately chose not to fail on was computed and then
+        # thrown away.
+        return PairOutcome(
+            "agrees",
+            "",
+            list(res.notes) + base_sheet_note,
+            sheet_of(prof),
+            "profile",
+            weak_reasons=list(res.weak_reasons or []),
+        )
+    if len(agreeing) > 1:
+        names = ", ".join(sheet_of(p) or "?" for p, _ in agreeing)
+        return PairOutcome(
+            "not_checked",
+            f"ambiguous_sheet_match: {len(agreeing)} sheets agree ({names}), so none was accepted",
+            base_sheet_note,
+            "",
+            "profile",
+        )
+
+    # Nothing agreed. Report the closest sheet, meaning the one with the fewest
+    # hard reasons, so a workbook is judged on its best candidate sheet instead
+    # of on whichever sheet happened to be first.
+    def hard_count(item: tuple[DatasetProfile, ComparisonResult]) -> int:
+        return len(list(getattr(item[1], "hard_reasons", []) or []))
+
+    prof, res = sorted(results, key=hard_count)[0]
+    verdict = res.verdict if res.verdict in {"disagrees", "not_checked"} else "disagrees"
+    return PairOutcome(
+        verdict,
+        describe_failure(res),
+        list(res.notes) + base_sheet_note,
+        sheet_of(prof),
+        "profile",
+        # describe_failure already prints these inside the reason on this path,
+        # so they are carried but not re-printed by build_row. See build_row.
+        weak_reasons=list(res.weak_reasons or []),
+    )
+
+
+def sheet_of(profile: DatasetProfile) -> str:
+    return str(getattr(profile, "sheet", "") or "")
+
+
+# ---------------------------------------------------------------------------
+# The content-based rescue
+# ---------------------------------------------------------------------------
+
+
+def rescue_links(records: dict[str, StemRecord], cache: ProfileCache) -> list[tuple[str, str, str]]:
+    """Find sources that were already converted under a different filename.
+
+    Buckets C and D say "no .dta for this stem, so it needs converting". That is
+    wrong often enough to matter, because the conversion may already exist under
+    a name no stem key can reach. GEO_2018 holds LFS_Demograpics.sav (the office
+    dropped the h) next to LFS_Demographics.dta, the same data. GEO_2023 holds
+    two long-named .sav files whose conversions somebody named add_1.dta and
+    add_2.dta; no filename rule on earth connects those, only content does.
+    GEO_2019 already contains LFS_Demograpics.dta and LFS_Demographics.dta side
+    by side, both 1,786,369 bytes, which is what this mistake looks like after
+    somebody makes it.
+
+    Candidates are matched only against .dta files that no other comparison has
+    claimed, and only when the row count matches exactly and the full profile
+    comparison agrees. Exactly one match is required: two datasets with the same
+    shape are a state a human should resolve. Returns the merges made as
+    (candidate stem key, absorbed .dta stem key, matched .dta name).
+
+    This is the one place a .dta with no same-name partner gets opened, and it
+    is opened to look for a partner rather than to harvest its numbers. A single
+    .dta that this pass never reaches is never read at all.
+    """
+    # Pool: .dta files whose own stem group holds no other format, so no
+    # comparison has claimed them. A .dta already sitting beside its .sav is
+    # accounted for and must not be stolen by another stem.
+    pool = [
+        (key, rec.dta_files[0])
+        for key, rec in records.items()
+        if rec.bucket == "A1" and rec.dta_files and rec.dta_files[0].folder == "Stata"
+    ]
+    merges: list[tuple[str, str, str]] = []
+
+    # sorted(records) IS A SNAPSHOT AND THE DICT SHRINKS UNDER IT. A successful
+    # match pops the absorbed .dta's own stem record, and that key may sort after
+    # the key we matched from, so the loop later walks onto a key that no longer
+    # exists. `records[key]` raised KeyError on roughly half of all content
+    # matches, decided by nothing but alphabetical accident:
+    #
+    #   Data/Original/aaa.sav + Data/Stata/zzz.dta, same data
+    #   -> KeyError: 'zzz', no CSV, no Markdown, no JSON, no conversion log
+    #
+    # Fixture S4 survived only because "lfsdemograpics" sorts before
+    # "lfsdemographics"; inverting the typo killed it. Look the key up and skip
+    # it when an earlier merge already absorbed it.
+    for key in sorted(records):
+        rec = records.get(key)
+        if rec is None:
+            continue
+        if rec.bucket not in {"C", "D"} or rec.baseline is None:
+            continue
+        candidate = rec.baseline
+        if not candidate.readable:
+            continue
+        cand_profiles = readable_profiles(cache, candidate)
+        if not cand_profiles:
+            continue
+
+        matches: list[tuple[str, FileRef, str]] = []
+        for dta_key, dta in pool:
+            if any(m[1] == dta_key for m in merges):
+                continue
+            dta_profiles = readable_profiles(cache, dta)
+            if not dta_profiles:
+                continue
+            dta_profile = dta_profiles[0]
+            for prof in cand_profiles:
+                # Row count is the prefilter for the COMPARISON, and not for the
+                # read. Be clear about that, because the wording here used to
+                # imply otherwise: readable_profiles above has already opened and
+                # measured every .dta in the pool by the time we reach this line.
+                # In a folder with twelve .dta files an exact row-count match
+                # usually leaves one or two candidates, so compare_profiles runs
+                # twice instead of twelve times, while all twelve were read
+                # either way. Moving the saving to the read would mean asking the
+                # reader for a row count without building a full profile, which
+                # this module has no path for today.
+                if getattr(prof, "n_rows", None) != getattr(dta_profile, "n_rows", None):
+                    continue
+                try:
+                    result = compare_profiles(dta_profile, prof)
+                except Exception:
+                    continue
+                if result.verdict == "agrees":
+                    matches.append((dta_key, dta, sheet_of(prof)))
+                    break
+
+        if len(matches) == 1:
+            dta_key, dta, sheet = matches[0]
+            absorbed = records.pop(dta_key)
+            rec.files.extend(absorbed.files)
+            rec.notes.append(
+                f"content match: {candidate.name} was already converted as {dta.name} "
+                f"(names do not match, contents do)"
+            )
+            if sheet:
+                rec.notes.append(f"matched sheet: {sheet}")
+            route(rec)  # now that it owns a .dta, it is bucket B
+            merges.append((key, dta_key, dta.name))
+        elif len(matches) > 1:
+            names = ", ".join(m[1].name for m in matches)
+            rec.notes.append(
+                f"content match ambiguous: {candidate.name} matches {len(matches)} .dta files ({names}), "
+                "so no link was recorded"
+            )
+
+    return merges
+
+
+def duplicate_groups(records: dict[str, StemRecord], cache: ProfileCache) -> list[dict[str, Any]]:
+    """Files holding identical bytes under two different names.
+
+    rescue_links only ever looks at names with no .dta, so two lone .dta files
+    are never compared to each other however identical they are. That is the
+    confusion this check exists to prevent. Downstream, harmonization that picks
+    up both processes the same records twice, and harmonization that picks one
+    has silently chosen between two files nobody knows to be the same. Fixture S8
+    is the case this catches: two .dta of 3,924 bytes with the same digest.
+
+    AND HERE IS THE LIMIT, because an earlier version of this docstring named a
+    case that this function does not actually catch. GEO_2019 holds
+    LFS_Demograpics.dta and LFS_Demographics.dta side by side, both 1,786,369
+    bytes, the office having dropped the h and somebody having converted both.
+    They are the same SIZE and they hold the same data (77,005 rows by 18
+    columns, and compare_profiles returns agrees with no reasons at all), and
+    their BYTES differ, in the header region where Stata records when a file was
+    saved. So their digests differ and this function stays silent about them.
+    It catches a plain copy and misses a re-save, and a re-save is the more
+    common way one dataset ends up in a folder twice. Closing that would mean
+    profiling every unpaired .dta and comparing summaries, which costs a full
+    read of every one of them, so it is a real trade rather than an oversight.
+
+    Size first, digest only when the sizes match, so a folder of a hundred files
+    of different sizes costs a hundred stat calls that were made during the
+    inventory anyway and not one hash.
+
+    SAME NAME IN BOTH FOLDERS IS NOT A FINDING. Data/Original and Data/Stata
+    holding one GEO_LFS_2022_A_original.dta each is the ordinary duplication
+    routing already handles as bucket A2, and reporting it here would bury the
+    real case under it.
+    """
+    by_size: dict[int, list[FileRef]] = {}
+    for record in records.values():
+        for ref in record.files:
+            if ref.size > 0:
+                by_size.setdefault(ref.size, []).append(ref)
+
+    groups: list[dict[str, Any]] = []
+    for size in sorted(by_size):
+        candidates = by_size[size]
+        if len(candidates) < 2 or len({f.name for f in candidates}) < 2:
+            continue
+        by_digest: dict[str, list[FileRef]] = {}
+        for ref in candidates:
+            digest = cache.digest(ref.path)
+            if digest:
+                by_digest.setdefault(digest, []).append(ref)
+        for digest in sorted(by_digest):
+            same = sorted(by_digest[digest], key=lambda f: (f.name, f.folder))
+            if len({f.name for f in same}) < 2:
+                continue
+            groups.append(
+                {
+                    "size_bytes": size,
+                    "sha256": digest,
+                    "files": [
+                        {"name": f.name, "folder": f.folder, "path": str(f.path)} for f in same
+                    ],
+                }
+            )
+    return groups
+
+
+def attach_duplicate_notes(records: dict[str, StemRecord], groups: list[dict[str, Any]]) -> None:
+    """Put each duplicate on the row of every name it involves.
+
+    Two files with different names are two rows of a table keyed by name, so the
+    finding belongs to neither row alone. Each row gets a note pointing at the
+    other file, and the Markdown gets a section listing the group once. The row
+    note is what carries this into the CSV, which has no sections.
+    """
+    by_path = {f.path: (key, rec) for key, rec in records.items() for f in rec.files}
+    for group in groups:
+        names = [entry["name"] for entry in group["files"]]
+        for entry in group["files"]:
+            found = by_path.get(Path(entry["path"]))
+            if found is None:
+                continue
+            _, record = found
+            others = ", ".join(n for n in names if n != entry["name"])
+            record.duplicate_notes.append(
+                f"{entry['name']}: identical bytes to {others} "
+                f"({group['size_bytes']} bytes, same sha256), so this is one dataset delivered twice"
+            )
+
+
+# ---------------------------------------------------------------------------
+# The human conversion note
+#
+# ORIGINS ARE GONE FROM THIS FILE. assign_origins() used to label every .dta
+# "delivered", "human_converted", "pipeline_converted" or "unknown", and it
+# reached "delivered" by looking at which folder the file sat in. Data/Stata
+# means "files in Stata format", whoever produced them, and Data/Original means
+# "files in the format they arrived in". Neither folder records a source, so
+# inferring provenance from location has no basis. load_conversion_log() and
+# pipeline_conversion_for() went with it: they existed only to feed origins, and
+# this version converts nothing, so there was never a log for them to read.
+#
+# What survives is manual_conversions.json, DEMOTED. A valid entry now produces
+# a note on the row, saying a human recorded converting this file. It feeds no
+# grade and no category, because there are no grades left. The hash check stays,
+# for the reason in load_manual_conversions.
+# ---------------------------------------------------------------------------
+
+
+def load_manual_conversions(metadata_dir: Path, fallback_dir: Path) -> list[dict[str, Any]]:
+    """Human attestations: "I converted this source into that .dta".
+
+    This is the ONLY human-authored input the check reads, and the Markdown
+    report tells reviewers to write it, so the format is documented here.
+    Write it to <_A_GLD>/Work/ai_run/metadata/manual_conversions.json:
+
+        {
+          "manual_conversions": [
+            {
+              "stem": "legacy",
+              "source_file": "Data/Original/legacy.nesstar",
+              "source_sha256": "1901da1c9f699b...",
+              "produced": "Data/Stata/legacy.dta",
+              "tool": "Nesstar Publisher 4.0",
+              "converted_by": "A. Santos",
+              "converted_on": "2026-08-08",
+              "notes": "Exported to Stata from the NSD package."
+            }
+          ]
+        }
+
+    A bare list without the wrapper key also works. Alternative key names are
+    accepted for the three that matter (target for produced, source for
+    source_file, sha256 for source_sha256), because people writing this by hand
+    guess differently.
+
+    RELATIVE PATHS RESOLVE AGAINST THE RAW _M FOLDER, not the metadata folder
+    and not the working directory.
+
+    WHY THE HASH: the attestation is re-checked against the source file on every
+    run. If the office later ships a corrected source, the hash stops matching
+    and the note says the attestation is void instead of repeating it. An
+    attestation that is not bound to content is a permanent silencer, and a note
+    somebody wrote a year ago would keep vouching for a file it no longer
+    describes.
+
+    A malformed file is swallowed and treated as no attestations at all, which
+    is silent, so check this file first if a name you attested shows no note.
+    """
+    for folder in (metadata_dir, fallback_dir):
+        path = folder / "manual_conversions.json"
+        if path.exists():
+            try:
+                blob = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                return []
+            if isinstance(blob, dict):
+                return list(blob.get("manual_conversions", []))
+            if isinstance(blob, list):
+                return list(blob)
+    return []
+
+
+def resolve_under(raw_folder: Path, value: str) -> Path:
+    p = Path(value)
+    return p if p.is_absolute() else (raw_folder / p)
+
+
+def attestation_for(
+    dta: FileRef, entries: list[dict[str, Any]], raw_folder: Path, cache: ProfileCache
+) -> tuple[str, str]:
+    """Match a .dta to a manual_conversions entry and verify it still holds.
+
+    An attestation names a source file and the sha256 that source had when the
+    conversion was made. If the source on disk no longer hashes to that value,
+    somebody replaced the source after the conversion, the .dta was made from
+    something that is no longer there, and the attestation is void. Returning a
+    stale attestation as if it were valid would be worse than having none,
+    because it would look like evidence.
+
+    The result is a NOTE on the row and nothing more. It changes no verdict and
+    no count. A human saying they converted a file is worth recording next to
+    the file, and it is not a measurement of the data.
+
+    Returns (status, note) where status is "valid", "void" or "none".
+    """
+    for entry in entries:
+        produced = str(entry.get("produced") or entry.get("target") or "")
+        entry_stem = str(entry.get("stem") or "")
+        matches = False
+        if produced and resolve_under(raw_folder, produced).resolve() == dta.path.resolve():
+            matches = True
+        elif entry_stem and stem_key(entry_stem) == dta.key:
+            matches = True
+        if not matches:
+            continue
+
+        source_value = str(entry.get("source_file") or entry.get("source") or "")
+        recorded = str(entry.get("source_sha256") or entry.get("sha256") or "").strip().lower()
+        if not source_value or not recorded:
+            return "void", "attestation incomplete: no source file or no recorded hash"
+        source_path = resolve_under(raw_folder, source_value)
+        if not source_path.exists():
+            return "void", f"attested source missing from disk: {source_value}"
+        actual = (cache.digest(source_path) or "").strip().lower()
+        if actual != recorded:
+            return "void", (
+                f"attestation void: {source_path.name} no longer hashes to the recorded value, "
+                "so this .dta was made from a source that has since changed"
+            )
+        who = str(entry.get("converted_by") or "unrecorded")
+        when = str(entry.get("converted_on") or "unrecorded")
+        return "valid", f"human conversion attested by {who} on {when}, source hash verified"
+    return "none", ""
+
+
+# ---------------------------------------------------------------------------
+# The run
+# ---------------------------------------------------------------------------
+
+
+def process_stem(
+    record: StemRecord,
+    cache: ProfileCache,
+    manual_entries: list[dict[str, Any]],
+    raw_folder: Path,
+) -> None:
+    """Compare every other format against the internal baseline for one name.
+
+    The baseline is compared against and never reported. What comes out is a
+    list of FormatOutcome, one per other file, which build_row turns into a
+    single line of the review table.
+    """
+    base = record.baseline
+    if base is None:
+        return
+
+    if record.bucket in {"A2", "B"}:
+        # Every file that is not the baseline, including a second .dta.
+        to_compare = [f for f in record.files if f.path != base.path]
+    elif record.bucket == "D":
+        # Spec item 4's extra check: one dataset delivered in several formats,
+        # income.csv and income.sav both destined to become income.dta. Compare
+        # them. If they all agree, no action. If any differ, the reader is
+        # pointed at the reasons column.
+        to_compare = [f for f in record.other_files if f.path != base.path]
+    else:
+        # A1 and C get no comparison, and A1 in particular IS NEVER OPENED. A
+        # single .dta with nothing to compare against is bucket A, nothing to do.
+        to_compare = []
+
+    for other in to_compare:
+        outcome = compare_pair(cache, base, other)
+        record.outcomes.append(
+            FormatOutcome(
+                file=other,
+                verdict=outcome.verdict,
+                reason=outcome.reason,
+                method=outcome.method,
+                sheet=outcome.sheet,
+                weak_reasons=list(outcome.weak_reasons),
+                scope=outcome.scope,
+            )
+        )
+        record.notes.extend(f"{other.name}: {n}" for n in outcome.notes)
+        if outcome.sheet:
+            # A workbook holds several datasets. Which sheet matched is the
+            # thing a reviewer needs in order to reproduce the answer, and the
+            # five review columns have no room for it.
+            record.notes.append(f"{other.name}: matched on sheet {outcome.sheet}")
+
+    if record.bucket in {"C", "D"}:
+        # No .dta anywhere for this name, so a conversion is outstanding. In a
+        # version that converts, this is where the conversion would fire.
+        record.conversion_needed.append(str(base.path))
+        if not base.convertible:
+            record.notes.append(
+                f"{base.name}: format {base.ext or 'none'} is one the Stata conversion step "
+                "does not handle, so this conversion needs doing by hand"
+            )
+
+    # The human conversion note, demoted from a grade to a note. See
+    # attestation_for and the section comment above load_manual_conversions.
+    for dta in record.dta_files:
+        status, note = attestation_for(dta, manual_entries, raw_folder, cache)
+        if status in {"valid", "void"}:
+            record.notes.append(f"{dta.name}: {note}")
+
+
+# ---------------------------------------------------------------------------
+# One row per dataset name
+# ---------------------------------------------------------------------------
+
+
+def format_labels(record: StemRecord) -> dict[Path, str]:
+    """A short label per file, for the extensions and equivalence columns.
+
+    Normally the extension is enough and is what the author asked for. When two
+    files of a name share an extension, which happens when the same .dta sits in
+    both folders, the bare extension would name two different files, so the
+    folder and filename are appended to tell them apart.
+    """
+    counts: dict[str, int] = {}
+    for f in record.files:
+        counts[f.ext] = counts.get(f.ext, 0) + 1
+    return {
+        f.path: (f.ext if counts[f.ext] == 1 else f"{f.ext} ({f.folder}/{f.name})")
+        for f in record.files
+    }
+
+
+def _extension_sort_key(ext: str) -> tuple[int, str]:
+    # .dta first, because it is the format harmonization reads and the reader is
+    # looking for it. Everything else alphabetical.
+    return (0 if ext == ".dta" else 1, ext)
+
+
+def build_row(record: StemRecord, opened: set[Path]) -> Row:
+    """Turn one dataset name into one line of the review table.
+
+    equivalence is COMPUTED, not asserted. Every file that agreed with the
+    baseline is in the same equivalence group as the baseline, and the group is
+    printed as its formats. Grouping the agreeing files together relies on the
+    six criteria being equalities, so agreeing with the same baseline within
+    tolerance makes them agree with each other within tolerance. Files that
+    disagreed, or that could not be read, are simply not in the group, and the
+    reasons column says which and why.
+    """
+    labels = format_labels(record)
+
+    extensions = ", ".join(
+        sorted({f.ext for f in record.files}, key=_extension_sort_key)
+    )
+
+    # --- equivalence -------------------------------------------------------
+    if record.baseline is None:
+        equivalence = "not compared"
+    else:
+        agreeing = [o.file for o in record.outcomes if o.verdict == "agrees"]
+        if not record.outcomes:
+            # Nothing to compare it against. Bucket A1 and bucket C. When a
+            # duplicate under another name was found, "only one file" would
+            # contradict the reasons cell on the same row, so the phrase says
+            # what is actually true: one file of THIS name.
+            equivalence = (
+                "not compared, only one file of this name"
+                if record.duplicate_notes
+                else "not compared, only one file"
+            )
+        elif agreeing:
+            members = [record.baseline] + agreeing
+            equivalence = ", ".join(
+                sorted({labels[f.path] for f in members}, key=_extension_sort_key)
+            )
+        elif any(o.verdict == "disagrees" for o in record.outcomes):
+            equivalence = "none agree"
+        else:
+            # Every comparison came back not_checked, so nothing was measured.
+            # "none agree" would read as a finding, and failing to look is not a
+            # finding. This is the S5 .nesstar and fake.csv case.
+            equivalence = "not compared, could not read"
+
+    # --- reasons -----------------------------------------------------------
+    reasons: list[str] = []
+    if record.bucket in {"C", "D"}:
+        reasons.append("no .dta in Data/Stata, conversion needed")
+
+    # A scope="baseline" reason is about the file every format on this row was
+    # measured against, so it is stated ONCE at row level and never repeated
+    # under each format's name. Before this, a good g.csv beside a corrupt g.dta
+    # read "g.csv: could not check (unreadable: read_failed:ValueError (g.dta))",
+    # and a reader scanning the reasons column acted on the wrong file.
+    row_level = list(dict.fromkeys(o.reason for o in record.outcomes if o.scope == "baseline"))
+    for reason in row_level:
+        reasons.append(f"could not check any format: {reason}")
+
+    for outcome in record.outcomes:
+        if outcome.scope == "baseline":
+            continue  # already stated once above
+        if outcome.verdict == "agrees":
+            # A difference that was measured and deliberately did not fail is
+            # still a difference, and it has to appear somewhere a reader looks.
+            # The marker matters as much as the text: this row agreed.
+            for weak in outcome.weak_reasons:
+                reasons.append(f"{outcome.file.name}: noted, did not fail: {weak}")
+            continue
+        if outcome.verdict == "not_checked":
+            # NEVER "disagrees". Failing to look is not the same as looking and
+            # finding a difference, and a check that reports a difference it
+            # never measured teaches a reviewer to ignore its output.
+            reasons.append(f"{outcome.file.name}: could not check ({outcome.reason})")
+        else:
+            # describe_failure already folds weak_reasons into this text, so
+            # they are not appended a second time here.
+            reasons.append(f"{outcome.file.name}: {outcome.reason}")
+
+    reasons.extend(record.duplicate_notes)
+
+    # --- method ------------------------------------------------------------
+    # Which evidence produced the answer, so a reader can tell an agreement from
+    # identical bytes apart from an agreement from a profile comparison. With no
+    # comparison on the row the answer is whether anything was opened, and the
+    # cache is the only thing that knows. See METHOD_LEGEND.
+    methods = sorted({o.method for o in record.outcomes})
+    if methods:
+        method = ", ".join(methods)
+    elif any(f.path in opened for f in record.files):
+        method = "read_not_compared"
+    else:
+        method = "not_read"
+
+    return Row(
+        filename=record.display_name,
+        extensions=extensions,
+        equivalence=equivalence,
+        reasons=" | ".join(reasons),
+        method=method,
+    )
+
+
+def counts_of(records: dict[str, StemRecord]) -> dict[str, int]:
+    """Plain counts of dataset names. No grades, no scores, no fractions of proof.
+
+    An earlier version sorted every name into one of five assurance categories
+    and printed a headline fraction. Those categories rested on knowing where
+    each .dta came from, which nothing on disk records, so they were inference
+    dressed as measurement. These numbers are things that were observed.
+
+    "WE TRIED AND COULD NOT" AND "THERE WAS NOTHING TO COMPARE" ARE DIFFERENT
+    FACTS AND ARE COUNTED SEPARATELY. names_not_checked used to be
+    names_total - names_compared, which folded them together, so a lone .dta
+    counted as a shortfall. A lone .dta is spec item 3, the done case: fixture
+    S7 is three good .dta files and an empty Data/Original and it reported
+    "3 not checked" with findings. Real survey folders hold several lone .dta
+    each, so every real run reported findings forever, and a status that cannot
+    change tells a reviewer nothing.
+
+    names_compared + names_not_checked + names_nothing_to_compare = names_total,
+    and names_agreed + names_disagreed = names_compared. conversions_needed is
+    separate from all of them, because a name can be compared and still be
+    waiting for a .dta. formats_not_read and names_with_a_format_not_read are
+    separate too, and overlap the others on purpose, see the comment below.
+    """
+    names_total = len(records)
+    compared = agreed = disagreed = 0
+    not_checked = nothing_to_compare = 0
+    formats_not_read = 0
+    names_with_a_format_not_read = 0
+    for record in records.values():
+        verdicts = {o.verdict for o in record.outcomes}
+        if verdicts & {"agrees", "disagrees"}:
+            compared += 1
+            if "disagrees" in verdicts:
+                disagreed += 1
+            else:
+                agreed += 1
+        elif record.outcomes:
+            # Comparisons ran and every one of them came back not_checked, so
+            # something on this row could not be read. This is the finding.
+            not_checked += 1
+        else:
+            # No comparison was even possible: one file of this name, and
+            # nothing to hold it against. Bucket A1 (a lone .dta, done) and
+            # bucket C (a lone source, already counted under conversions
+            # needed). Neither is a problem with the check or the data.
+            nothing_to_compare += 1
+        # A NAME WITH AN UNREADABLE FORMAT IS NOT FULLY CHECKED, even when a
+        # sibling format agreed. A name with .dta, .sav and an unreadable .txt
+        # reported "1 agreed, 0 disagreed, 0 not checked" and status success:
+        # the row itself was honest, the counts were not, because names_agreed
+        # and names_not_checked both key on the name as a whole and the .sav's
+        # agreement swallowed the .txt.
+        #
+        # These are SEPARATE counts and the ones above keep their meanings, so
+        # names_agreed + names_disagreed still equals names_compared.
+        unread = sum(1 for o in record.outcomes if o.verdict == "not_checked")
+        formats_not_read += unread
+        if unread:
+            names_with_a_format_not_read += 1
+    return {
+        "names_total": names_total,
+        "names_compared": compared,
+        "names_agreed": agreed,
+        "names_disagreed": disagreed,
+        "names_not_checked": not_checked,
+        "names_nothing_to_compare": nothing_to_compare,
+        "conversions_needed": sum(len(r.conversion_needed) for r in records.values()),
+        "formats_not_read": formats_not_read,
+        "names_with_a_format_not_read": names_with_a_format_not_read,
+    }
+
+
+def name_summary(record: StemRecord) -> dict[str, Any]:
+    """The per-name detail behind one row of the review table.
+
+    No baseline here either. The comparison needed one, the reader does not.
+    """
+    return {
+        "filename": record.display_name,
+        "stem_key": record.key,
+        "bucket": record.bucket,
+        "files": [
+            {
+                "name": f.name,
+                "folder": f.folder,
+                "extension": f.ext,
+                "size_bytes": f.size,
+                "likely_helper": "Yes" if f.likely_helper else "No",
+            }
+            for f in record.files
+        ],
+        "comparisons": [
+            {
+                "file": o.file.name,
+                "verdict": o.verdict,
+                "reason": o.reason,
+                # Differences that were measured and deliberately did not set the
+                # verdict. Present on agreeing comparisons too, which is the
+                # point: they used to be computed and then dropped.
+                "noted_did_not_fail": o.weak_reasons,
+                "reason_is_about": o.scope,  # "pair" or "baseline"
+                "method": o.method,
+                "sheet": o.sheet,
+            }
+            for o in record.outcomes
+        ],
+        "conversion_needed": record.conversion_needed,
+        "notes": record.notes,
+    }
+
+
+def conversion_log_entries(records: dict[str, StemRecord]) -> list[dict[str, str]]:
+    """The two columns of the conversion log: filename, and converted yes or no.
+
+    "Converted: yes" means A MATCHING FILE EXISTS IN Data/Stata RIGHT NOW. That
+    is a statement about the current state of the folder, not a claim that this
+    run produced anything, which is why this version can write the log honestly
+    while converting nothing.
+
+    Matching is by the hardened stem key, so LFS_Demograpics.sav counts as
+    converted when LFS_Demographics.dta is present. That is the point of the
+    key, see stem_key.
+    """
+    entries: list[dict[str, str]] = []
+    for key in sorted(records):
+        record = records[key]
+        converted = "yes" if record.has_stata_dta else "no"
+        for f in sorted(record.other_files, key=lambda x: x.name):
+            entries.append({"filename": f.name, "converted": converted})
+    return entries
+
+
+def dataset_profiles_payload(cache: ProfileCache) -> dict[str, Any]:
+    """The per-variable numbers already computed, keyed by path and sheet.
+
+    THIS OPENS NOTHING. It reads the cache of files this run opened, which is
+    the files a comparison needed PLUS the files rescue_links opened while
+    looking for a partner under another name. A file can therefore be listed
+    here and have no comparison in data_check.json. Reading a file just to fill
+    this in would be a second metadata step, and the project already has one,
+    the Stata step that writes raw_variable_metadata.csv.
+
+    Deliberately absent: variable labels, value labels and storage types. The
+    Stata metadata step owns those, and two producers of the same facts drift
+    apart. `kind` here is the coarse numeric/text/datetime/empty class the
+    comparison uses to decide which checks to run, and it is not a Stata storage
+    type.
+    """
+    profiles: dict[str, Any] = {}
+    for path, profile_list in sorted(cache.all_profiles().items(), key=lambda kv: str(kv[0])):
+        by_sheet: dict[str, Any] = {}
+        for profile in profile_list:
+            if not getattr(profile, "read_ok", False):
+                continue
+            by_sheet[str(getattr(profile, "sheet", "") or "")] = {
+                "n_rows": profile.n_rows,
+                "n_cols": profile.n_cols,
+                "variables": [
+                    {
+                        "name": c.name,
+                        "kind": c.kind,
+                        "n_missing": c.n_missing,
+                        "mean": c.mean,
+                        "median": c.median,
+                        "min": c.vmin,
+                        "max": c.vmax,
+                        "len_p25": c.len_p25,
+                        "len_p50": c.len_p50,
+                        "len_p75": c.len_p75,
+                        "n_distinct": c.n_distinct,
+                    }
+                    for c in profile.columns
+                ],
+            }
+        if by_sheet:
+            profiles[str(path)] = by_sheet
+    return {
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "note": (
+            "Per-variable numbers for every file this run opened and could read. That is "
+            "the files a comparison needed, plus files opened by the search for a partner "
+            "under another name, so a file can appear here with no comparison against it in "
+            "data_check.json. No file was opened in order to fill this in. Variable and "
+            "value labels come from the Stata metadata step, not from here."
+        ),
+        "profiles": profiles,
+    }
+
+
+def run_data_check(survey_dir: Path, metadata_dir_override: Path | None = None) -> dict[str, Any]:
+    """The whole check. Returns the summary that gets written to JSON."""
+    raw_folder, harm_folder = infer_folders(survey_dir)
+    original_dir = raw_folder / "Data" / "Original"
+    stata_dir = raw_folder / "Data" / "Stata"
+    default_metadata_dir = harm_folder / "Work" / "ai_run" / "metadata"
+    metadata_dir = metadata_dir_override or default_metadata_dir
+    # The only directory this script is allowed to create. Data/Stata is
+    # deliberately not created here, because creating it would be a change to
+    # the raw folder and this version changes nothing there.
+    metadata_dir.mkdir(parents=True, exist_ok=True)
+
+    skipped = skipped_subdirectories(original_dir) + skipped_subdirectories(stata_dir)
+
+    summary: dict[str, Any] = {
+        "survey_id": survey_dir.name,
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "report_only": True,
+        "raw_folder": str(raw_folder),
+        "harmonized_folder": str(harm_folder),
+        "original_dir": str(original_dir),
+        "stata_dir": str(stata_dir),
+        "skipped_subdirectories": skipped,
+    }
+
+    decision = gate(original_dir, stata_dir)
+    summary["gate"] = decision.message
+    summary["situation"] = decision.situation
+    summary["harmonization_can_begin"] = decision.harmonization_can_begin
+    summary["stata_dta_present"] = decision.stata_dta_present
+
+    if not decision.proceed:
+        # Nothing was delivered. This is the one condition that stops the run.
+        summary.update(
+            {
+                "status": "no_source_datasets",
+                "counts": {
+                    "names_total": 0,
+                    "names_compared": 0,
+                    "names_agreed": 0,
+                    "names_disagreed": 0,
+                    "names_not_checked": 0,
+                    "names_nothing_to_compare": 0,
+                    "conversions_needed": 0,
+                    "formats_not_read": 0,
+                    "names_with_a_format_not_read": 0,
+                    "duplicate_file_groups": 0,
+                },
+                "rows": [],
+                "names": [],
+                "content_matches": [],
+                "duplicate_files": [],
+                "conversions_needed": [],
+                "conversion_log": [],
+            }
+        )
+        return summary
+
+    records = inventory(original_dir, stata_dir)
+    for record in records.values():
+        route(record)
+
+    cache = ProfileCache()
+    merges = rescue_links(records, cache)
+
+    manual_entries = load_manual_conversions(metadata_dir, default_metadata_dir)
+
+    for key in sorted(records):
+        process_stem(records[key], cache, manual_entries, raw_folder)
+
+    # After routing and after the rescue merges, so a pair already reunited into
+    # one row is not also reported as two files that happen to match.
+    duplicates = duplicate_groups(records, cache)
+    attach_duplicate_notes(records, duplicates)
+
+    opened = cache.opened()
+    rows = [build_row(records[key], opened) for key in sorted(records)]
+    counts = counts_of(records)
+    counts["duplicate_file_groups"] = len(duplicates)
+
+    # A disagreement is recorded and the run continues, so status describes what
+    # was found rather than whether to stop.
+    #
+    # names_nothing_to_compare IS DELIBERATELY ABSENT. A lone .dta is the spec's
+    # done case, and counting it here pinned every real folder at
+    # completed_with_findings forever. See counts_of.
+    has_findings = bool(
+        counts["names_disagreed"]
+        or counts["names_not_checked"]
+        or counts["conversions_needed"]
+        # A format nobody could read is a finding even when a sibling format
+        # agreed, and "success" over the top of one is the same lie the counts
+        # used to tell. See counts_of.
+        or counts["formats_not_read"]
+        # One dataset delivered twice under two names is a finding: whoever
+        # harmonizes next either processes it twice or silently picks one.
+        or counts["duplicate_file_groups"]
+    )
+    status = "completed_with_findings" if has_findings else "success"
+
+    # Written here rather than in main() because this is the only place holding
+    # the cache, and the point of the file is that the numbers in it were
+    # already computed. It goes in the metadata folder like everything else.
+    (metadata_dir / "dataset_profiles.json").write_text(
+        json.dumps(dataset_profiles_payload(cache), indent=2), encoding="utf-8"
+    )
+
+    summary.update(
+        {
+            "status": status,
+            "counts": counts,
+            "rows": [row.__dict__ for row in rows],
+            "names": [name_summary(records[key]) for key in sorted(records)],
+            "content_matches": [
+                {"source_stem": a, "absorbed_stem": b, "matched_dta": c} for a, b, c in merges
+            ],
+            "duplicate_files": duplicates,
+            "conversions_needed": [
+                p for key in sorted(records) for p in records[key].conversion_needed
+            ],
+            "conversion_log": conversion_log_entries(records),
+        }
+    )
+    return summary
+
+
+# ---------------------------------------------------------------------------
+# Output: the same content three ways, per the repo convention, plus the
+# conversion log and the saved profiles. Everything lands in
+# <_A_GLD>/Work/ai_run/metadata/ and nothing is ever written into the raw _M
+# folder.
+# ---------------------------------------------------------------------------
+
+
+# The author's four columns plus one he approved. Without `reasons` a
+# disagreement is visible and not actionable, and `method` is what tells a
+# reader whether an agreement came from identical bytes or from comparing six
+# summary criteria.
+CSV_FIELDS = ["filename", "extensions", "equivalence", "reasons", "method"]
+
+# How many differences the reasons cell shows before it points at the JSON. A
+# dataset with 134 columns and a bad conversion puts the mean, median, min and
+# max of every differing column into one cell, thousands of characters wide,
+# which is unreadable in a table and unreadable in a spreadsheet.
+REASONS_SHOWN = 3
+
+
+def cap_reasons(text: str) -> str:
+    """Trim the reasons cell for the CSV, and NOWHERE ELSE.
+
+    This function is called from write_csv and from nowhere else. An earlier
+    version of this docstring claimed it trimmed the Markdown too, which was
+    never true: write_markdown prints the reasons cell in full. If you ever want
+    the Markdown trimmed as well, you have to call this from there, and think
+    first about whether a reader of the readable report is better served by the
+    whole list.
+
+    This is a render-layer cap. data_check.json keeps the full list, because it
+    is the machine-readable record and a truncated record is destroyed evidence.
+    The pieces are split back out on the separators this file joined them with,
+    ` | ` between reasons and `; ` inside a hard or weak section.
+    """
+    if not text:
+        return text
+    items = [piece for section in text.split(" | ") for piece in section.split("; ")]
+    if len(items) <= REASONS_SHOWN:
+        return text
+    return (
+        " | ".join(items[:REASONS_SHOWN])
+        + f" | and {len(items) - REASONS_SHOWN} more, see data_check.json"
+    )
+
+
+def write_csv(path: Path, summary: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
+        writer.writeheader()
+        for row in summary.get("rows", []):
+            values = {k: row.get(k, "") for k in CSV_FIELDS}
+            values["reasons"] = cap_reasons(str(values.get("reasons", "")))
+            writer.writerow(values)
+
+
+SITUATION_TEXT = {
+    "stata_only": "All data is in Data/Stata. It is already in Stata format and nothing needs converting.",
+    "original_only": (
+        "All data is in Data/Original and Data/Stata is empty. Every dataset still needs "
+        "converting to a .dta of the same name. **Harmonization cannot begin until Data/Stata "
+        "has a .dta.** This is outstanding work, not a fault in the data."
+    ),
+    "both": "Data sits in both Data/Original and Data/Stata, so the two folders are compared name by name.",
+    "nothing_delivered": "Neither Data/Original nor Data/Stata holds any file. Nothing has been delivered yet.",
+}
+
+# What to say instead when Data/Stata holds files but not one .dta among them.
+# The stata_only line above claims the data "is already in Stata format and
+# nothing needs converting", and with one .sav and no .dta in Data/Stata that
+# contradicted the table directly underneath it, which listed the conversion as
+# outstanding. Which FOLDER a file sits in says nothing about its FORMAT.
+SITUATION_TEXT_NO_DTA = {
+    "stata_only": (
+        "All files sit in Data/Stata and Data/Original is empty, but none of those files is a "
+        ".dta. Harmonization reads .dta files, so these are still unconverted sources. "
+        "**Harmonization cannot begin until Data/Stata has a .dta.**"
+    ),
+    "both": (
+        "Data sits in both Data/Original and Data/Stata, so the two folders are compared name "
+        "by name. No file in Data/Stata is a .dta, so **harmonization cannot begin until "
+        "Data/Stata has a .dta.**"
+    ),
+}
+
+
+def situation_text(summary: dict[str, Any]) -> str:
+    """The sentence under the header, which must agree with the table below it."""
+    situation = summary.get("situation", "")
+    if not summary.get("harmonization_can_begin", False) and situation in SITUATION_TEXT_NO_DTA:
+        return SITUATION_TEXT_NO_DTA[situation]
+    return SITUATION_TEXT.get(situation, "")
+
+
+def _escape_cell(value: Any) -> str:
+    # Reasons carry a pipe between their sections, and a raw pipe inside a
+    # Markdown table cell silently splits the row into extra columns.
+    return str(value).replace("|", "\\|")
+
+
+def write_markdown(path: Path, summary: dict[str, Any]) -> None:
+    counts = summary.get("counts", {})
+    lines = [
+        "# Data Check",
+        "",
+        "This check is report only. It converted nothing and changed nothing in the raw _M folder.",
+        "",
+        f"- Survey: `{summary['survey_id']}`",
+        f"- Status: `{summary['status']}`",
+        f"- Where the data sits: `{summary.get('situation', 'unknown')}`",
+        f"- Harmonization can begin: "
+        f"`{'yes' if summary.get('harmonization_can_begin') else 'no'}` "
+        f"(a .dta in Data/Stata is what it opens)",
+        "",
+        situation_text(summary),
+        "",
+        "## Counts",
+        "",
+        "| Count | Dataset names |",
+        "|---|---:|",
+        f"| Names in total | {counts.get('names_total', 0)} |",
+        f"| Compared against another format | {counts.get('names_compared', 0)} |",
+        f"| Agreed | {counts.get('names_agreed', 0)} |",
+        f"| Disagreed | {counts.get('names_disagreed', 0)} |",
+        f"| Tried to check and could not | {counts.get('names_not_checked', 0)} |",
+        f"| Nothing to compare against, only one file of that name | "
+        f"{counts.get('names_nothing_to_compare', 0)} |",
+        f"| Conversions outstanding | {counts.get('conversions_needed', 0)} |",
+        f"| Names with at least one format nobody could read | "
+        f"{counts.get('names_with_a_format_not_read', 0)} |",
+        f"| Formats that could not be read | {counts.get('formats_not_read', 0)} |",
+        f"| Files duplicated under another name | {counts.get('duplicate_file_groups', 0)} |",
+        "",
+        "A disagreement is recorded and the run continues. Which of two disagreeing files is "
+        "the correct one is a separate decision and this check does not make it.",
+        "",
+        "\"Nothing to compare against\" is not a shortfall. A dataset delivered as a single "
+        ".dta is already in the format harmonization reads, and there is no second copy to "
+        "hold it against. It is counted apart from \"tried to check and could not\" because "
+        "only the second is something to act on.",
+        "",
+        "The last three rows overlap the others on purpose. A name can be counted under Agreed "
+        "and still have a format nobody could open, and the rows above them on their own would "
+        "hide that.",
+        "",
+    ]
+
+    skipped = summary.get("skipped_subdirectories", []) or []
+    if skipped:
+        lines.extend(
+            [
+                "## Subfolders that were not looked in",
+                "",
+                "This check reads the top level of Data/Original and Data/Stata and does not "
+                "recurse, so a subfolder's contents are not in the inventory below. If real "
+                "datasets are in one of these, move them up a level.",
+                "",
+                "| Subfolder | Files inside |",
+                "|---|---:|",
+            ]
+        )
+        lines.extend(f"| `{s['folder']}` | {s['file_count']} |" for s in skipped)
+        lines.append("")
+
+    lines.extend(
+        [
+            "## Review",
+            "",
+            "| Filename | Extensions | Equivalence | Reasons | Method |",
+            "|---|---|---|---|---|",
+        ]
+    )
+    for row in summary.get("rows", []):
+        lines.append(
+            f"| `{row['filename']}` | {_escape_cell(row['extensions'])} | "
+            f"{_escape_cell(row['equivalence'])} | {_escape_cell(row['reasons'])} | "
+            f"{row['method']} |"
+        )
+    lines.extend(
+        [
+            "",
+            "Equivalence lists the formats that agree with each other. Method says how: "
+            "`digest` means the files are identical byte for byte, `profile` means the six "
+            "comparison criteria were measured and matched, `not_read` means no file was opened.",
+            "",
+        ]
+    )
+
+    notes = [
+        (name["filename"], note)
+        for name in summary.get("names", [])
+        for note in name.get("notes", [])
+    ]
+    if notes:
+        lines.extend(["## Notes", ""])
+        lines.extend(f"- `{name}`: {note}" for name, note in notes)
+        lines.append("")
+
+    conversions = summary.get("conversions_needed", [])
+    if conversions:
+        lines.extend(
+            [
+                "## Conversions outstanding",
+                "",
+                "These datasets have no .dta. This version reports them and does not convert them. "
+                "See `conversion_log.md` for the file-by-file state.",
+                "",
+            ]
+        )
+        lines.extend(f"- `{p}`" for p in conversions)
+        lines.append("")
+
+    lines.extend(
+        [
+            "## Recording a conversion you did by hand",
+            "",
+            "Write `manual_conversions.json` in this folder naming the source, its sha256 and "
+            "the .dta it produced. It appears as a note above, with the hash re-checked on "
+            "every run so a note cannot outlive the file it describes.",
+            "",
+        ]
+    )
+
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def write_conversion_log(path: Path, summary: dict[str, Any]) -> None:
+    """The two-column conversion log: filename, converted yes or no.
+
+    Yes means a matching file exists in Data/Stata right now. See
+    conversion_log_entries.
+    """
+    lines = [
+        "# Conversion log",
+        "",
+        f"Survey `{summary['survey_id']}`. One line per non-.dta file found in Data/Original "
+        "or Data/Stata. `yes` means a matching .dta exists in Data/Stata right now. This "
+        "version converts nothing, so every `yes` here was somebody else's work.",
+        "",
+        "| Filename | Converted |",
+        "|---|---|",
+    ]
+    entries = summary.get("conversion_log", []) or []
+    if not entries:
+        lines.append("| (no non-.dta files) | n/a |")
+    else:
+        lines.extend(f"| `{e['filename']}` | {e['converted']} |" for e in entries)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+# Exit codes. THESE TWO MUST STAY DIFFERENT. Both used to be 1, so a caller
+# could not tell "the folder is empty, which is a real and expected answer" from
+# "the check blew up and wrote nothing". The rescue-pass KeyError (see
+# rescue_links) exited 1 with no CSV, no Markdown, no JSON and no conversion log,
+# reading to a caller exactly like an empty folder.
+EXIT_NOTHING_DELIVERED = 1  # deliberate: status == "no_source_datasets"
+EXIT_RUN_FAILED = 2         # a bug in this check, nothing was written
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("survey_dir", type=Path, help="Path to COUNTRY_YEAR_SURVEY folder")
+    parser.add_argument(
+        "--metadata-dir",
+        type=Path,
+        default=None,
+        help="Write outputs here instead of <_A_GLD>/Work/ai_run/metadata",
+    )
+    args = parser.parse_args()
+
+    survey_dir = args.survey_dir.resolve()
+    _, harm_folder = infer_folders(survey_dir)
+    override = args.metadata_dir.resolve() if args.metadata_dir else None
+    metadata_dir = override or harm_folder / "Work" / "ai_run" / "metadata"
+
+    try:
+        summary = run_data_check(survey_dir, override)
+    except Exception:
+        # Say plainly that the RUN failed rather than letting a traceback and an
+        # exit code shared with the empty-folder case imply a finding about the
+        # data. The traceback still goes to stderr for whoever has to fix it.
+        import traceback  # noqa: PLC0415 - only needed on this path
+
+        traceback.print_exc()
+        print(
+            f"Data check for {survey_dir.name}: RUN FAILED. This is a fault in the check "
+            "itself, not a finding about the data. No report was written, so nothing below "
+            "should be read as a result.",
+            file=sys.stderr,
+        )
+        raise SystemExit(EXIT_RUN_FAILED) from None
+
+    write_csv(metadata_dir / "data_check.csv", summary)
+    write_markdown(metadata_dir / "data_check.md", summary)
+    write_conversion_log(metadata_dir / "conversion_log.md", summary)
+    (metadata_dir / "data_check.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+
+    counts = summary.get("counts", {})
+    print(f"Data check for {survey_dir.name}: {summary['status']}")
+    print(summary["gate"])
+    print(
+        f"{counts.get('names_total', 0)} dataset name(s): "
+        f"{counts.get('names_agreed', 0)} agreed, "
+        f"{counts.get('names_disagreed', 0)} disagreed, "
+        f"{counts.get('names_not_checked', 0)} not checked, "
+        f"{counts.get('conversions_needed', 0)} conversion(s) outstanding, "
+        f"{counts.get('formats_not_read', 0)} format(s) nobody could read"
+    )
+    for entry in summary.get("skipped_subdirectories", []) or []:
+        print(f"Not looked in: {entry['folder']} ({entry['file_count']} file(s) inside)")
+    print(f"See {metadata_dir / 'data_check.md'}")
+
+    # Non-zero only when nothing was delivered. A disagreement, an unreadable
+    # file and an outstanding conversion are all findings to report, and the run
+    # completes so the reviewer gets the whole picture instead of the first
+    # problem. A crash exits EXIT_RUN_FAILED above, never this code.
+    if summary["status"] == "no_source_datasets":
+        raise SystemExit(EXIT_NOTHING_DELIVERED)
+
+
+if __name__ == "__main__":
+    main()

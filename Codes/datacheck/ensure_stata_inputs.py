@@ -1,0 +1,785 @@
+#!/usr/bin/env python3
+"""Ensure a raw GLD survey folder has Stata inputs.
+
+Every supported file in Data/Original is decided on its own. A source that
+already has a corresponding .dta in Data/Stata is left alone; the rest are
+written into a raw-folder conversion do-file and run through Stata, ONE PER
+DATASET rather than one per file, because a dataset delivered as both a CSV and
+an SPSS file has one conversion between them. See choose_conversion_sources.
+
+THE TRIGGER USED TO BE ALL-OR-NOTHING AND IT COULD NOT SEE A GAP
+----------------------------------------------------------------
+The old rule was ``if not stata_before``: if Data/Stata held even one .dta the
+script reported "already_stata_available" and converted nothing, whatever was
+sitting unconverted next to it. It answered a question about the folder when the
+question is about each dataset.
+
+Measured over GLD/ with --dry-run, GEO_2018 and GEO_2019 each hold eight sources
+in Data/Original of which seven correspond to a .dta and one, the
+``GEO_LFS_YYYY_A_original.dta`` beside them, corresponds to nothing in
+Data/Stata. The old trigger reported success on both folders and never mentioned
+it. That is the failure mode: a report that says nothing is the same as a report
+that says everything is fine.
+
+WHY THE OBVIOUS PER-FILE FIX IS WORSE THAN THE BUG
+--------------------------------------------------
+"Convert every source whose ``<stem>.dta`` is missing" writes duplicates, and a
+second copy of a dataset under a third name is harder to recover from than a
+missing one. Real folders hold conversions saved under a name the source's stem
+never predicts, and the per-file rule would convert every one of them again:
+
+  GEO_2018   LFS_Demograpics.sav   (the office dropped the h)
+             LFS_Demographics.dta  (the conversion, spelled correctly)
+  GEO_2023   LFS_Geo_additional variables _main questionnaire, 2023.sav
+             LFS_Geo_questions 15 -18_demographic questionnaire, 2023.sav
+             saved by somebody as add_1.dta and add_2.dta. Nothing about those
+             names connects them to their sources; only 58,398 x 27 and
+             72,825 x 10 do.
+
+So a source is only converted after two guards have failed to find its .dta:
+
+  1. NAME, forgivingly. Both sides are reduced by stem_key, which casefolds and
+     drops everything that is not alphanumeric, so "survey data.sav" and
+     "survey_data.dta" are one dataset. stem_key is DEFINED in this file and
+     data_check.py imports it from here, so the two scripts cannot group files
+     differently. The direction is deliberate and nothing may ever flow the
+     other way: this script has to keep working when the pandas stack that
+     data_check.py needs is missing. An earlier version of this note said the
+     function was duplicated here rather than imported, which described an
+     arrangement that no longer exists.
+  2. CONTENT, where names cannot reach. A source with the same row count and
+     column count as an existing .dta that nothing else claims is treated as
+     already converted. This is what rescues LFS_Demograpics.sav, whose name is
+     one letter from its conversion, and add_1.dta / add_2.dta, whose names are
+     connected to their sources by nothing at all.
+
+When neither guard can run, because the source cannot be opened for a shape
+comparison while unmatched .dta files are sitting in the folder, the source is
+HELD BACK rather than converted, and the run says so per file. Holding back a
+file loudly is recoverable. Writing a duplicate quietly is not.
+
+``--dry-run`` prints the whole plan and writes nothing at all, not the do-file,
+not the metadata outputs, not even a directory. That is the way to check this
+against a real survey folder before trusting it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import os
+import subprocess
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+
+DEFAULT_STATA = "/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp"
+SUPPORTED_EXTENSIONS = {".sav", ".csv", ".tsv", ".tab", ".txt", ".xlsx", ".xls", ".dta"}
+DATA_EXTENSIONS = SUPPORTED_EXTENSIONS | {".dat", ".por"}
+HELPER_TOKENS = ("crosswalk", "lookup", "codelist", "code_list", "helper")
+JUNK_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini"}
+
+# Which source format carries the most information, best first. A .sav carries
+# variable labels, value labels and declared types; a CSV carries none of those.
+# Used here to pick the ONE source converted when a dataset arrives in several
+# formats, see choose_conversion_sources. data_check.py imports this list rather
+# than keeping a second copy, so the two never disagree about which source a
+# conversion should start from.
+RICHNESS_ORDER = [".sav", ".xlsx", ".xls", ".csv", ".tsv", ".tab", ".txt"]
+
+# A .dta source is copied verbatim rather than imported, so nothing can be a
+# more faithful starting point than it, and it sits ahead of everything
+# RICHNESS_ORDER ranks. RICHNESS_ORDER itself deliberately has no .dta entry:
+# data_check.py uses it only where there is no .dta to begin with.
+_CONVERSION_PRIORITY = [".dta", *RICHNESS_ORDER]
+
+# What was decided about one source file. These strings land in the `action`
+# column of stata_input_preparation.csv.
+#
+# ACTION_NAME_MATCH keeps the old vocabulary's "already_stata_available" so a
+# folder where every source is already converted reads exactly as it did before.
+ACTION_CONVERT = "convert_to_stata"
+ACTION_NAME_MATCH = "already_stata_available"
+ACTION_CONTENT_MATCH = "already_stata_available_content_match"
+ACTION_CONTENT_AMBIGUOUS = "already_stata_available_content_ambiguous"
+ACTION_HELD_BACK = "held_back_unverifiable"
+ACTION_UNSUPPORTED = "unsupported_manual_conversion"
+# One dataset delivered in several formats. Every one of them would be written
+# to the same `<stem>.dta`, so one is converted and the rest say so.
+ACTION_SUPERSEDED = "not_converted_richer_format_used"
+
+# A skip is a source we are confident is already converted. An ambiguous match
+# is not one of those, so it counts once, as held back.
+_SKIP_ACTIONS = {ACTION_NAME_MATCH, ACTION_CONTENT_MATCH}
+_HELD_BACK_ACTIONS = {ACTION_HELD_BACK, ACTION_CONTENT_AMBIGUOUS}
+
+
+@dataclass
+class Decision:
+    """One source file and what is going to happen to it."""
+
+    source: Path
+    action: str
+    matched: Path | None = None   # the existing .dta this source corresponds to
+    note: str = ""                # why, in words, naming the file it matched
+
+
+def infer_folders(survey_dir: Path) -> tuple[Path, Path]:
+    raw_folders = sorted(p for p in survey_dir.iterdir() if p.is_dir() and p.name.endswith("_M"))
+    harm_folders = sorted(p for p in survey_dir.iterdir() if p.is_dir() and p.name.endswith("_A_GLD"))
+    if not raw_folders:
+        raise SystemExit(f"No raw *_M folder found in {survey_dir}")
+    if not harm_folders:
+        raise SystemExit(f"No harmonized *_A_GLD folder found in {survey_dir}")
+    return raw_folders[-1], harm_folders[-1]
+
+
+def is_helper(path: Path) -> bool:
+    return any(token in path.name.lower() for token in HELPER_TOKENS)
+
+
+def list_data_files(folder: Path, extensions: set[str]) -> list[Path]:
+    if not folder.exists():
+        return []
+    return sorted(
+        path
+        for path in folder.iterdir()
+        if path.is_file()
+        and path.name not in JUNK_NAMES
+        and not path.name.startswith("._")
+        and path.suffix.lower() in extensions
+        and not is_helper(path)
+    )
+
+
+# ---------------------------------------------------------------------------
+# First check: match by name
+# Before converting anything we look for an existing .dta whose name, once
+# simplified, is the same as the source's.
+# ---------------------------------------------------------------------------
+
+def stem_key(name: str) -> str:
+    """Turn a file name into a simplified matching key, so the same dataset saved
+    under slightly different names still lines up.
+
+    We drop the file extension, lower-case everything, squeeze any run of spaces
+    down to one, and then keep only letters and numbers, throwing away spaces,
+    underscores, and punctuation. That
+    makes "survey data.sav", "survey_data.dta" and "Survey-Data.dta" one dataset,
+    and it is what GEO_2021 needs, where Data/Original holds both
+    `2020-2022_LFS_New_ Standards.sav` and `2020-2022_LFS_New_Standards.sav`
+    (note the space after `New_`) at the same byte size.
+
+    It deliberately does NOT bridge a spelling difference: "lfsdemograpics" and
+    "lfsdemographics" stay apart, because a rule loose enough to join them would
+    also join genuinely different datasets. That pair is what the second check,
+    matching by size, is for.
+    """
+    s = Path(name).stem.casefold().strip()
+    s = " ".join(s.split())
+    return "".join(ch for ch in s if ch.isalnum())
+
+
+# ---------------------------------------------------------------------------
+# Second check: match by size, for the names the first check cannot join
+# When two files hold one dataset but their names are too different to match,
+# we fall back to comparing how many rows and columns each has. This compares
+# only those counts, not the variable names or the data itself.
+# ---------------------------------------------------------------------------
+
+def load_profiler() -> Callable[[Path], list[Any]] | None:
+    """Load and return the profile_file helper that measures a dataset's size,
+    or return None if it cannot be loaded.
+
+    We import it here inside the function, wrapped in a try/except, because it
+    depends on pandas and numpy, and this script must keep running on machines
+    where those libraries are not installed. When it is missing, the size check
+    cannot run, which does not make converting safe: see the held-back branch in
+    plan_conversions for what happens instead.
+    """
+    try:
+        from dataset_profile import profile_file  # noqa: PLC0415 - deliberate
+    except Exception:
+        return None
+    return profile_file
+
+
+def read_shapes(
+    path: Path,
+    cache: dict[Path, set[tuple[int, int]] | None],
+    profiler: Callable[[Path], list[Any]] | None,
+) -> set[tuple[int, int]] | None:
+    """Read one file and report its size as a set of (row count, column count)
+    pairs, or return None when the file cannot be read.
+
+    This is what the size check relies on: a source that has the same number of
+    rows and columns as an existing .dta is treated as already converted. Note
+    it compares only those counts, never the variable names and never the
+    values, so two unrelated datasets that happen to be the same size look
+    identical here.
+
+    We return a set rather than a single pair because one .xlsx workbook can
+    hold several sheets, each its own small dataset, and if any one sheet matches
+    the .dta's size that is evidence the workbook was already converted. Reading
+    stays cheap because the profiler loads each file only once, keeps a few
+    hundred bytes per column as a summary, and then throws the loaded table away,
+    so even a 126 MB file is affordable. Results are cached because every
+    unmatched source is compared against every leftover .dta.
+    """
+    if path in cache:
+        return cache[path]
+    shapes: set[tuple[int, int]] | None = None
+    if profiler is not None:
+        try:
+            profiles = profiler(path)
+        except Exception:
+            profiles = []
+        found = {
+            (int(p.n_rows), int(p.n_cols))
+            for p in profiles
+            if getattr(p, "read_ok", False)
+        }
+        shapes = found or None
+    cache[path] = shapes
+    return shapes
+
+
+def plan_conversions(sources: list[Path], existing_dta: list[Path]) -> list[Decision]:
+    """Decide, for each source file, whether its .dta already exists. This plans
+    the work but converts nothing itself.
+
+    Kept separate from main() so the decision can be inspected on its own, which
+    is all --dry-run does.
+
+    Both checks group files by dataset name rather than judging each file on its
+    own, and this grouping is essential to getting the answer right. Files that
+    reduce to one simplified name are one dataset delivered in several formats,
+    and they all convert to the same ``<stem>.dta``. An earlier draft let the
+    size check claim a .dta for the single source that matched it, and the
+    sibling then found nothing left to match and converted:
+
+        Data/Original/income.csv, income.sav      Data/Stata/add_9.dta
+        -> income.csv content-matches add_9.dta, income.sav converts
+        -> add_9.dta and a fresh income.dta, the same records twice
+
+    So a match found for any member of a group settles the whole group.
+    """
+    decisions: dict[Path, Decision] = {}
+    claimed: set[Path] = set()
+
+    dta_by_key: dict[str, list[Path]] = {}
+    for dta in existing_dta:
+        dta_by_key.setdefault(stem_key(dta.name), []).append(dta)
+
+    groups: dict[str, list[Path]] = {}
+    for source in sources:
+        groups.setdefault(stem_key(source.name), []).append(source)
+
+    def settle(members: list[Path], action: str, matched: Path | None, note: str) -> None:
+        for member in members:
+            decisions[member] = Decision(member, action, matched, note)
+
+    # --- guard 1: the name, casefolded and stripped of punctuation ----------
+    pending: list[list[Path]] = []
+    for key, members in groups.items():
+        matches = dta_by_key.get(key, [])
+        if matches:
+            claimed.update(matches)
+            settle(
+                members, ACTION_NAME_MATCH, matches[0],
+                f"name match: Data/Stata/{matches[0].name} already corresponds to this "
+                f"source (matched ignoring case, punctuation and spacing)",
+            )
+        else:
+            pending.append(members)
+
+    if pending:
+        unclaimed = [dta for dta in existing_dta if dta not in claimed]
+        if not unclaimed:
+            # Nothing in Data/Stata is unaccounted for, so there is no file a
+            # conversion could duplicate. This is the path an empty Data/Stata
+            # takes, and it opens no data file at all.
+            for members in pending:
+                settle(members, ACTION_CONVERT, None,
+                       "no .dta in Data/Stata corresponds to this source")
+        else:
+            _content_pass(pending, unclaimed, settle)
+
+    # Emit in the order the caller listed the sources, so the CSV, the Markdown
+    # and the do-file all read in folder order.
+    return [decisions[source] for source in sources]
+
+
+def _content_pass(
+    pending: list[list[Path]],
+    unclaimed: list[Path],
+    settle: Callable[[list[Path], str, Path | None, str], None],
+) -> None:
+    """The second and last check for whether a source has already been converted.
+    It runs only on the sources whose names the first check could not match to a
+    .dta.
+
+    It compares the size of each leftover source against the .dta files in
+    Data/Stata that no source has matched yet, where size means only the number
+    of rows and the number of columns, not the variable names and not the values.
+    So a leftover source with, say, 58,398 rows and 27 columns that exactly
+    matches one leftover .dta is treated as already converted under a name that
+    does not match.
+
+    This step is only reached when there really are unmatched .dta files sitting
+    in Data/Stata, which is what keeps it cheap: a folder whose Data/Stata is
+    empty, or whose every .dta already has a source matched to it by name, never
+    opens a data file.
+    """
+    profiler = load_profiler()
+    cache: dict[Path, set[tuple[int, int]] | None] = {}
+
+    for members in pending:
+        shapes: set[tuple[int, int]] = set()
+        for member in members:
+            shapes |= read_shapes(member, cache, profiler) or set()
+
+        if not shapes:
+            why = ("the profiler (pandas) is unavailable" if profiler is None
+                   else "it could not be read")
+            settle(
+                members, ACTION_HELD_BACK, None,
+                f"held back: {why}, so this source cannot be compared against the "
+                f"{len(unclaimed)} unmatched .dta file(s) in Data/Stata "
+                f"({', '.join(d.name for d in unclaimed)}). Converting it now could write "
+                f"a second copy of data that is already there. Confirm by hand.",
+            )
+            continue
+
+        matches = [
+            dta for dta in unclaimed
+            if (dta_shapes := read_shapes(dta, cache, profiler)) and (shapes & dta_shapes)
+        ]
+
+        if len(matches) == 1:
+            unclaimed.remove(matches[0])
+            rows, cols = sorted(shapes)[0]
+            settle(
+                members, ACTION_CONTENT_MATCH, matches[0],
+                f"content match: Data/Stata/{matches[0].name} holds the same shape "
+                f"({rows} rows, {cols} columns) and no other source claims it, so this "
+                f"source is already converted under a name that does not match",
+            )
+            continue
+
+        if len(matches) > 1:
+            # When a source has the same size as two or more of the leftover
+            # .dta files, we cannot tell which one is its conversion, and only a
+            # person can. We refuse to convert here, because converting would add
+            # yet a third copy of the same data, and a duplicate is the one
+            # mistake that reading the folder cannot undo.
+            settle(
+                members, ACTION_CONTENT_AMBIGUOUS, None,
+                f"held back: this source has the same shape as {len(matches)} unmatched "
+                f".dta files ({', '.join(d.name for d in matches)}), so which one is its "
+                f"conversion cannot be decided here. Not converted, to avoid a third copy.",
+            )
+            continue
+
+        unreadable = [dta for dta in unclaimed if not read_shapes(dta, cache, profiler)]
+        if unreadable:
+            settle(
+                members, ACTION_HELD_BACK, None,
+                f"held back: no unmatched .dta has this shape, but "
+                f"{len(unreadable)} unmatched .dta file(s) could not be read "
+                f"({', '.join(d.name for d in unreadable)}), so one of them may already be "
+                f"this conversion. Confirm by hand.",
+            )
+            continue
+
+        settle(
+            members, ACTION_CONVERT, None,
+            f"no .dta in Data/Stata corresponds to this source by name, and none of the "
+            f"{len(unclaimed)} unmatched .dta file(s) holds its shape",
+        )
+
+
+# ---------------------------------------------------------------------------
+# One conversion per dataset NAME, not per source FILE
+# ---------------------------------------------------------------------------
+
+def choose_conversion_sources(decisions: list[Decision]) -> None:
+    """Reduce each group of convertible sources to the single one to convert.
+
+    When one dataset arrives in several formats whose names reduce to the same
+    key, each of them would be saved to the very same file (income.dta, say), so
+    only one may actually be converted. Emitting one conversion per source file
+    therefore wrote two sources
+    into one file and let the second overwrite the first, without a word about
+    it. Fixture S2 holds income.csv and income.sav and produced:
+
+        import delimited using ".../income.csv", varnames(1) clear
+        save ".../income.dta", replace
+        import spss using ".../income.sav", clear
+        save ".../income.dta", replace
+
+    which is the CSV converted, discarded, and replaced by the SPSS file. The
+    surviving copy was decided by folder order rather than by anything about the
+    data, and the run reported converting two datasets when it converted one.
+
+    plan_conversions already reasons about a whole stem group jointly; this is
+    the same grouping applied to the emission step. The survivor is the richest
+    format, because converting the CSV when a .sav sits beside it throws variable
+    and value labels away for nothing. The others keep their row in the CSV and
+    their line in the printed plan, saying which file was used instead.
+
+    This edits the decision records directly rather than returning new ones, and
+    it only touches the ones that were set to be converted.
+    """
+    groups: dict[str, list[Decision]] = {}
+    for decision in decisions:
+        if decision.action == ACTION_CONVERT:
+            groups.setdefault(stem_key(decision.source.name), []).append(decision)
+
+    def rank(decision: Decision) -> tuple[int, str]:
+        ext = decision.source.suffix.lower()
+        order = (
+            _CONVERSION_PRIORITY.index(ext)
+            if ext in _CONVERSION_PRIORITY
+            else len(_CONVERSION_PRIORITY)
+        )
+        return (order, decision.source.name)
+
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        chosen, *superseded = sorted(members, key=rank)
+        others = ", ".join(d.source.name for d in superseded)
+        chosen.note = (
+            f"{chosen.note}. The same dataset was also delivered as {others}, and "
+            f"converting every format would write the same records into Data/Stata more "
+            f"than once, so this file was converted as the richest of them"
+        ).lstrip(". ")
+        for member in superseded:
+            member.action = ACTION_SUPERSEDED
+            member.note = (
+                f"not converted, a richer format of the same dataset was used "
+                f"({chosen.source.name} -> {chosen.source.stem}.dta). Converting this "
+                f"file as well would put the same records into Data/Stata twice"
+            )
+
+
+# ---------------------------------------------------------------------------
+# The do-file
+# ---------------------------------------------------------------------------
+
+def stata_import_lines(source: Path) -> list[str]:
+    suffix = source.suffix.lower()
+    raw_ref = f'`path_in_other\'/{source.name}'
+    dta_ref = f'`path_in_stata\'/{source.stem}.dta'
+
+    if suffix == ".sav":
+        return [
+            f'import spss using "{raw_ref}", clear',
+            f'save "{dta_ref}", replace',
+        ]
+    if suffix == ".csv":
+        return [
+            f'import delimited using "{raw_ref}", varnames(1) clear',
+            f'save "{dta_ref}", replace',
+        ]
+    if suffix in {".tsv", ".tab"}:
+        return [
+            f'import delimited using "{raw_ref}", delimiter(tab) varnames(1) clear',
+            f'save "{dta_ref}", replace',
+        ]
+    if suffix == ".txt":
+        return [
+            f'import delimited using "{raw_ref}", varnames(1) clear',
+            f'save "{dta_ref}", replace',
+        ]
+    if suffix in {".xlsx", ".xls"}:
+        return [
+            f'import excel using "{raw_ref}", firstrow clear',
+            f'save "{dta_ref}", replace',
+        ]
+    if suffix == ".dta":
+        return [
+            f'copy "{raw_ref}" "{dta_ref}", replace',
+        ]
+    return []
+
+
+def write_conversion_dofile(raw_folder: Path, sources: list[Path]) -> Path:
+    programs_dir = raw_folder / "Programs"
+    programs_dir.mkdir(parents=True, exist_ok=True)
+    dofile = programs_dir / f"{raw_folder.name}_raw_to_stata.do"
+    original_dir = raw_folder / "Data" / "Original"
+    stata_dir = raw_folder / "Data" / "Stata"
+
+    lines = [
+        "version 16.0",
+        "clear all",
+        "set more off",
+        "set varabbrev off",
+        "",
+        f'local path_in_other "{str(original_dir).replace(chr(92), "/")}"',
+        f'local path_in_stata "{str(stata_dir).replace(chr(92), "/")}"',
+        "",
+        'capture mkdir "`path_in_stata\'"',
+        "",
+    ]
+    for source in sources:
+        lines.extend(
+            [
+                f'display as text "Converting {source.name}"',
+                *stata_import_lines(source),
+                "",
+            ]
+        )
+    dofile.write_text("\n".join(lines), encoding="utf-8")
+    return dofile
+
+
+# ---------------------------------------------------------------------------
+# Outputs
+# ---------------------------------------------------------------------------
+
+def write_csv(path: Path, rows: list[dict[str, str]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fieldnames = [
+        "source_file",
+        "source_format",
+        "expected_stata_file",
+        "action",
+        "matched_stata_file",
+        "note",
+    ]
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def write_markdown(path: Path, summary: dict[str, Any], rows: list[dict[str, str]]) -> None:
+    lines = [
+        "# Stata Input Preparation",
+        "",
+        f"- Survey: `{summary['survey_id']}`",
+        f"- Status: `{summary['status']}`",
+        f"- Stata files before: `{summary['stata_files_before']}`",
+        f"- Stata files after: `{summary['stata_files_after']}`",
+        f"- Sources converted: `{summary['converted_count']}`",
+        f"- Sources already converted: `{summary['skipped_count']}`",
+        f"- Sources held back for review: `{summary['held_back_count']}`",
+        f"- Sources not converted because a richer format of the same dataset was: "
+        f"`{summary.get('superseded_count', 0)}`",
+        f"- Conversion do-file: `{summary.get('conversion_dofile', '')}`",
+        "",
+        "| Source file | Format | Expected Stata file | Action | Matched existing file |",
+        "|---|---:|---|---|---|",
+    ]
+    for row in rows:
+        matched = Path(row["matched_stata_file"]).name if row["matched_stata_file"] else ""
+        lines.append(
+            f"| `{Path(row['source_file']).name}` | `{row['source_format']}` | "
+            f"`{Path(row['expected_stata_file']).name}` | `{row['action']}` | `{matched}` |"
+        )
+
+    notes = [row for row in rows if row["note"]]
+    if notes:
+        lines.extend(["", "## Why", ""])
+        lines.extend(f"- `{Path(row['source_file']).name}`: {row['note']}" for row in notes)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def decision_rows(decisions: list[Decision], stata_dir: Path) -> list[dict[str, str]]:
+    """One CSV row per source.
+
+    `expected_stata_file` means "the .dta this source corresponds to". When a
+    guard found that file it is the real one, so a content match reports
+    `add_1.dta` rather than a path that will never exist. Otherwise it is where
+    the conversion would land.
+    """
+    return [
+        {
+            "source_file": str(d.source),
+            "source_format": d.source.suffix.lower().lstrip("."),
+            "expected_stata_file": str(d.matched or stata_dir / f"{d.source.stem}.dta"),
+            "action": d.action,
+            "matched_stata_file": str(d.matched) if d.matched else "",
+            "note": d.note,
+        }
+        for d in decisions
+    ]
+
+
+def print_plan(decisions: list[Decision], unsupported: list[Path]) -> None:
+    """One line per source, naming the file a skip matched.
+
+    A skip that does not name what it matched is indistinguishable from the bug
+    this script used to have, so the match is always in the line.
+    """
+    for d in decisions:
+        verb = {
+            ACTION_CONVERT: "convert  ",
+            ACTION_NAME_MATCH: "skip     ",
+            ACTION_CONTENT_MATCH: "skip     ",
+            ACTION_CONTENT_AMBIGUOUS: "hold back",
+            ACTION_HELD_BACK: "hold back",
+            ACTION_SUPERSEDED: "supersede",
+        }.get(d.action, d.action)
+        print(f"  {verb}  {d.source.name}: {d.note}")
+    for source in unsupported:
+        print(f"  manual     {source.name}: no generic conversion exists for this format")
+
+
+# ---------------------------------------------------------------------------
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("survey_dir", type=Path, help="Path to COUNTRY_YEAR_SURVEY folder")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report what would be converted and what would be skipped, then stop. "
+             "Writes nothing: no do-file, no metadata outputs, no directories.",
+    )
+    args = parser.parse_args()
+
+    survey_dir = args.survey_dir.resolve()
+    raw_folder, harm_folder = infer_folders(survey_dir)
+    original_dir = raw_folder / "Data" / "Original"
+    stata_dir = raw_folder / "Data" / "Stata"
+    metadata_dir = harm_folder / "Work" / "ai_run" / "metadata"
+    if not args.dry_run:
+        stata_dir.mkdir(parents=True, exist_ok=True)
+        metadata_dir.mkdir(parents=True, exist_ok=True)
+
+    stata_before = list_data_files(stata_dir, {".dta"})
+    all_sources = list_data_files(original_dir, DATA_EXTENSIONS)
+    supported_sources = [path for path in all_sources if path.suffix.lower() in SUPPORTED_EXTENSIONS]
+    unsupported_sources = [path for path in all_sources if path.suffix.lower() not in SUPPORTED_EXTENSIONS]
+
+    decisions = plan_conversions(supported_sources, stata_before)
+    # One conversion per dataset name, not per source file. See
+    # choose_conversion_sources: the do-file's target is `<stem>.dta`, so this
+    # is what stops one dataset's CSV and SPSS copies both being converted.
+    choose_conversion_sources(decisions)
+    to_convert = [d.source for d in decisions if d.action == ACTION_CONVERT]
+    skipped = [d for d in decisions if d.action in _SKIP_ACTIONS]
+    held_back = [d for d in decisions if d.action in _HELD_BACK_ACTIONS]
+    superseded = [d for d in decisions if d.action == ACTION_SUPERSEDED]
+
+    conversion_dofile = ""
+    returncode = 0
+    stdout = ""
+    stderr = ""
+
+    if not supported_sources:
+        # A folder whose datasets are all already .dta reads as it always did.
+        if stata_before:
+            status = "already_stata_available"
+        elif unsupported_sources:
+            status = "unsupported_sources_only"
+        else:
+            status = "no_source_datasets"
+    elif to_convert:
+        if args.dry_run:
+            status = "stata_created_partial" if skipped else "stata_created"
+        else:
+            conversion_dofile = str(write_conversion_dofile(raw_folder, to_convert))
+            stata_exe = os.environ.get("STATA_EXE", DEFAULT_STATA)
+            result = subprocess.run(
+                [stata_exe, "-b", "do", conversion_dofile],
+                text=True,
+                capture_output=True,
+            )
+            returncode = result.returncode
+            stdout = result.stdout.strip()
+            stderr = result.stderr.strip()
+            if result.returncode != 0:
+                status = "conversion_failed"
+            elif skipped:
+                # This status did not exist under the old rule. The old
+                # vocabulary had no way to say "part of this folder was already
+                # converted and the rest was converted just now", which is
+                # exactly the state GEO_2023 is in, and exactly the state the
+                # old all-or-nothing rule could not see.
+                status = "stata_created_partial"
+            else:
+                status = "stata_created"
+    else:
+        status = "already_stata_available"
+
+    if held_back and status not in {"conversion_failed"}:
+        # This status also did not exist before. Nothing was lost and nothing
+        # was duplicated, but a person still has to look. Staying silent here
+        # would be the original bug wearing a new hat.
+        status = "conversion_held_back"
+
+    if args.dry_run:
+        print(f"DRY RUN for {survey_dir.name}: nothing converted, nothing written.")
+        print(f"  Data/Original: {len(supported_sources)} supported source(s), "
+              f"{len(unsupported_sources)} unsupported")
+        print(f"  Data/Stata:    {len(stata_before)} existing .dta")
+        print_plan(decisions, unsupported_sources)
+        print(f"  would convert {len(to_convert)}, skip {len(skipped)}, "
+              f"hold back {len(held_back)}, supersede {len(superseded)}")
+        print(f"Stata input preparation for {survey_dir.name}: would be {status}")
+        return
+
+    rows = decision_rows(decisions, stata_dir)
+    rows.extend(
+        {
+            "source_file": str(source),
+            "source_format": source.suffix.lower().lstrip("."),
+            "expected_stata_file": "",
+            "action": ACTION_UNSUPPORTED,
+            "matched_stata_file": "",
+            "note": "no generic conversion exists for this format",
+        }
+        for source in unsupported_sources
+    )
+
+    stata_after = list_data_files(stata_dir, {".dta"})
+    summary = {
+        "survey_id": survey_dir.name,
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "status": status,
+        "raw_folder": str(raw_folder),
+        "harmonized_folder": str(harm_folder),
+        "stata_files_before": len(stata_before),
+        "stata_files_after": len(stata_after),
+        "supported_source_count": len(supported_sources),
+        "unsupported_source_count": len(unsupported_sources),
+        "converted_count": len(to_convert),
+        "skipped_count": len(skipped),
+        "held_back_count": len(held_back),
+        "superseded_count": len(superseded),
+        # The actual file paths behind each count, because a count alone cannot
+        # be acted on. run_intake_pipeline.py reads these to name the affected
+        # files in
+        # issues.json, which is what carries a held-back conversion to a human;
+        # a count of "1 held back" tells a reviewer there is a decision to make
+        # and not which file it is about.
+        "converted_files": [str(path) for path in to_convert],
+        "already_present_files": [str(d.source) for d in skipped],
+        "held_back_files": [str(d.source) for d in held_back],
+        "superseded_files": [str(d.source) for d in superseded],
+        "conversion_dofile": conversion_dofile,
+        "returncode": returncode,
+        "stdout": stdout,
+        "stderr": stderr,
+    }
+
+    write_csv(metadata_dir / "stata_input_preparation.csv", rows)
+    write_markdown(metadata_dir / "stata_input_preparation.md", summary, rows)
+    (metadata_dir / "stata_input_preparation.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+
+    print_plan(decisions, unsupported_sources)
+    print(f"Stata input preparation for {survey_dir.name}: {status}")
+    if status == "conversion_failed":
+        raise SystemExit(returncode or 1)
+
+
+if __name__ == "__main__":
+    main()
