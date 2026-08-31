@@ -258,6 +258,9 @@ class TestAnthropicLoop(unittest.TestCase):
         results = calls[1][2]["content"]
         self.assertEqual(results[0]["type"], "tool_result")
         self.assertEqual(results[0]["tool_use_id"], "tu_cut")
+        # A truncated call is answered so the history stays valid, but its
+        # input may be incomplete, so it must not be executed.
+        self.assertIn("not executed", results[0]["content"])
 
 
 class TestCompanyAuth(unittest.TestCase):

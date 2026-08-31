@@ -68,6 +68,18 @@ class TestSurveyTools(unittest.TestCase):
         self.assertIn("bytes", out)
         self.assertIn("is not a folder", self.tools.list_files("Nope"))
 
+    def test_list_files_hides_hidden_trees_and_escaping_symlinks(self):
+        git = self.survey / ".git"
+        git.mkdir()
+        (git / "config").write_text("secret")
+        outside = Path(self._tmp.name) / "outside.txt"
+        outside.write_text("outside")
+        (self.survey / "Doc" / "escape2.txt").symlink_to(outside)
+        out = self.tools.list_files(".")
+        self.assertNotIn(".git", out)
+        self.assertNotIn("config", out)
+        self.assertNotIn("escape2.txt", out)
+
     def test_profile_dataset(self):
         out = json.loads(self.tools.profile_dataset("Data/Stata/a.csv"))
         self.assertEqual(out[0]["rows"], 3)
@@ -100,6 +112,16 @@ class TestSurveyTools(unittest.TestCase):
         self.assertIn("## Fix income", text)
         self.assertIn("## Second", text)
         self.assertIn("Nothing here has been executed", text)
+
+    def test_proposal_body_cannot_forge_entries_and_is_capped(self):
+        self.tools.log_proposal("Real", "## Injected entry\nnot a heading")
+        text = (self.meta / PROPOSALS_FILENAME).read_text()
+        # every body line is blockquoted, so no injected heading at entry level
+        self.assertIn("> ## Injected entry", text)
+        self.assertNotIn("\n## Injected entry", text)
+        self.tools.log_proposal("Big", "x" * 100_000)
+        text = (self.meta / PROPOSALS_FILENAME).read_text()
+        self.assertLess(len(text), 20_000)
 
     def test_chat_dispatch_carries_the_survey_tools(self):
         tools, dispatch = rc.build_tools(self.meta, None, survey_root=self.survey)

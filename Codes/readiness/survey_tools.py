@@ -26,6 +26,7 @@ from pathlib import Path
 _DATACHECK_DIR = Path(__file__).resolve().parent.parent / "datacheck"
 
 MAX_TEXT_CHARS = 20_000
+MAX_PROPOSAL_CHARS = 4_000
 MAX_LIST_ENTRIES = 200
 MAX_PDF_PAGES = 10
 PROPOSALS_FILENAME = "chat_proposals.md"
@@ -70,15 +71,32 @@ class SurveyTools:
 
     # -- tools ------------------------------------------------------------
     def list_files(self, subfolder: str = ".") -> str:
-        """Names and sizes under one subfolder. Not recursive past two levels."""
+        """Names and sizes under one subfolder, two levels deep at most.
+
+        The walk itself is pruned to two levels (rglob would materialise a
+        whole deep tree before any cap could bite), hidden folders hide their
+        contents too, and a symlink whose target resolves outside the survey
+        is skipped rather than described.
+        """
         folder = self._inside(subfolder)
         if not folder.is_dir():
             return f"{subfolder!r} is not a folder in this survey."
+
+        def two_levels(root: Path):
+            for child in sorted(root.iterdir()):
+                yield child
+                if child.is_dir() and not child.is_symlink():
+                    yield from sorted(child.iterdir())
+
         rows = []
-        for child in sorted(folder.rglob("*")):
+        for child in two_levels(folder):
             rel = child.relative_to(folder)
-            if len(rel.parts) > 2 or child.name.startswith("."):
+            if any(part.startswith(".") for part in rel.parts):
                 continue
+            if child.is_symlink():
+                resolved = child.resolve()
+                if resolved != self.root and self.root not in resolved.parents:
+                    continue
             if child.is_file():
                 rows.append(f"{rel}  ({child.stat().st_size:,} bytes)")
             elif child.is_dir():
@@ -182,7 +200,14 @@ class SurveyTools:
                 document = docx.Document(str(target))
                 body = "\n".join(p.text for p in document.paragraphs)
             elif ext in {".txt", ".csv", ".tsv", ".md", ".log", ".json"}:
-                body = target.read_text(errors="replace")
+                # Bound the READ, not just the reply: a multi-gigabyte log
+                # must not be pulled into memory to be thrown away.
+                with target.open("rb") as handle:
+                    raw = handle.read(MAX_TEXT_CHARS * 4)
+                    truncated_read = bool(handle.read(1))
+                body = raw.decode("utf-8", errors="replace")
+                if truncated_read:
+                    body += "\n[file continues beyond the read cap]"
             else:
                 return (f"no reader for {ext!r}. This tool opens .pdf, .docx, "
                         "and plain-text files.")
@@ -206,7 +231,12 @@ class SurveyTools:
                     "instead.")
         title = " ".join(str(title).split())[:120]
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-        entry = f"\n## {title}\n\n- proposed by the readiness chat, {stamp}\n\n{proposal}\n"
+        # Blockquote every body line so a proposal cannot forge entry-level
+        # structure in the log, and cap it so one call cannot flood the file.
+        capped = str(proposal)[:MAX_PROPOSAL_CHARS]
+        body = "\n".join("> " + line for line in capped.splitlines()).strip()
+        body = body or "> (empty proposal)"
+        entry = f"\n## {title}\n\n- proposed by the readiness chat, {stamp}\n\n{body}\n"
         path = self.metadata_dir / PROPOSALS_FILENAME
         with path.open("a", encoding="utf-8") as handle:
             if handle.tell() == 0:

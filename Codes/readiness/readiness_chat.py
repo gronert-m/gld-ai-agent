@@ -274,17 +274,26 @@ def turn_anthropic(client, model, messages, tools, dispatch,
         # Key on the presence of tool_use blocks, not on stop_reason. A turn
         # cut off by max_tokens can still end in a tool_use block, and every
         # appended tool_use must get a tool_result in the next user message or
-        # the history is poisoned and every later request returns a 400. Both
-        # tools are read-only and dispatch traps exceptions, so answering a
-        # truncated call is safe.
+        # the history is poisoned and every later request returns a 400.
+        #
+        # A truncated call is ANSWERED but not EXECUTED: its input may be
+        # incomplete, and the tool set includes one write (log_proposal), so
+        # running a half-built call is not safe. The model is told and asks
+        # again with the full call.
         tool_uses = [b for b in resp.content if b.type == "tool_use"]
         if not tool_uses:
             return "".join(b.text for b in resp.content if b.type == "text")
+        truncated = resp.stop_reason == "max_tokens"
         results = [
             {
                 "type": "tool_result",
                 "tool_use_id": block.id,
-                "content": dispatch(block.name, block.input or {}),
+                "content": (
+                    "this tool call was cut off before it finished and was "
+                    "not executed; make the call again"
+                    if truncated
+                    else dispatch(block.name, block.input or {})
+                ),
             }
             for block in tool_uses
         ]
