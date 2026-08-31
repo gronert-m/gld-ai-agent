@@ -305,51 +305,74 @@ class TestResponsesLoop(unittest.TestCase):
 
     @staticmethod
     def _call_item(call_id, name, arguments):
+        # Real output items carry bookkeeping fields (status, id) that the
+        # gateway rejects when echoed back as input - a live 400 proved it.
         return SimpleNamespace(
             type="function_call", call_id=call_id, name=name,
-            arguments=arguments,
-            model_dump=lambda: {"type": "function_call", "call_id": call_id,
-                                "name": name, "arguments": arguments},
+            arguments=arguments, status="completed", id="fc_item_1",
         )
 
     @staticmethod
     def _message_item(text):
         block = SimpleNamespace(type="output_text", text=text)
-        return SimpleNamespace(
-            type="message", content=[block],
-            model_dump=lambda: {"type": "message",
-                                "content": [{"type": "output_text", "text": text}]},
-        )
+        return SimpleNamespace(type="message", content=[block],
+                               status="completed", id="msg_item_1")
 
-    def test_function_call_round_trip(self):
-        calls = []
+    @staticmethod
+    def _state(mode="server"):
+        return {"instructions": rc.SYSTEM, "previous_id": None, "mode": mode,
+                "input": [{"role": "user", "content": "problems?"}]}
+
+    def _client(self, calls, second_reply="income disagrees."):
+        outer = self
 
         class FakeResponses:
-            def create(inner, model, instructions, input, tools):
-                calls.append([dict(i) if isinstance(i, dict) else i for i in input])
+            def create(inner, model, instructions, input, tools, **kwargs):
+                calls.append({"input": [dict(i) if isinstance(i, dict) else i
+                                        for i in input], **kwargs})
                 if len(calls) == 1:
                     return SimpleNamespace(
-                        output=[self._call_item("fc_1", "list_problems", "{}")],
+                        id="resp_1", status="completed",
+                        output=[outer._call_item("fc_1", "list_problems", "{}")],
                         output_text=None,
                     )
                 return SimpleNamespace(
-                    output=[self._message_item("income disagrees.")],
-                    output_text="income disagrees.",
+                    id="resp_2", status="completed",
+                    output=[outer._message_item(second_reply)],
+                    output_text=second_reply,
                 )
 
-        client = SimpleNamespace(responses=FakeResponses())
-        state = {"instructions": rc.SYSTEM,
-                 "input": [{"role": "user", "content": "problems?"}]}
-        reply = rc.turn_responses(client, "gpt-5.6-sol", state,
+        return SimpleNamespace(responses=FakeResponses())
+
+    def test_server_state_round_trip(self):
+        calls = []
+        state = self._state("server")
+        reply = rc.turn_responses(self._client(calls), "gpt-5.6-sol", state,
                                   self.tools, self.dispatch)
         self.assertEqual(reply, "income disagrees.")
-        # The second request must carry the echoed function_call and its
-        # function_call_output keyed by the same call_id.
-        second = calls[1]
-        self.assertEqual(second[1]["type"], "function_call")
-        self.assertEqual(second[2]["type"], "function_call_output")
-        self.assertEqual(second[2]["call_id"], "fc_1")
-        self.assertIn("income", second[2]["output"])
+        # The second request continues by id and sends ONLY the new items:
+        # the function output, never an echo of the model's own output.
+        self.assertEqual(calls[1]["previous_response_id"], "resp_1")
+        second_input = calls[1]["input"]
+        self.assertEqual(len(second_input), 1)
+        self.assertEqual(second_input[0]["type"], "function_call_output")
+        self.assertEqual(second_input[0]["call_id"], "fc_1")
+        self.assertIn("income", second_input[0]["output"])
+        self.assertEqual(state["previous_id"], "resp_2")
+
+    def test_client_state_never_echoes_bookkeeping_fields(self):
+        calls = []
+        state = self._state("client")
+        rc.turn_responses(self._client(calls), "gpt-5.6-sol", state,
+                          self.tools, self.dispatch)
+        self.assertNotIn("previous_response_id", calls[1])
+        for item in calls[1]["input"]:
+            self.assertIsInstance(item, dict)
+            self.assertNotIn("status", item)  # the field the gateway 400ed on
+            self.assertNotIn("id", item)
+        kinds = [i.get("type") or i.get("role") for i in calls[1]["input"]]
+        self.assertIn("function_call", kinds)
+        self.assertIn("function_call_output", kinds)
 
     def test_flat_tool_schema(self):
         converted = rc.to_responses_tools(self.tools)
@@ -360,51 +383,53 @@ class TestResponsesLoop(unittest.TestCase):
     def test_malformed_arguments_are_not_executed(self):
         executed = []
         calls = []
+        outer = self
 
         class FakeResponses:
-            def create(inner, model, instructions, input, tools):
-                calls.append(True)
+            def create(inner, model, instructions, input, tools, **kwargs):
+                calls.append([dict(i) if isinstance(i, dict) else i
+                              for i in input])
                 if len(calls) == 1:
                     return SimpleNamespace(
-                        output=[self._call_item("fc_x", "log_proposal",
-                                                '{"title": "waive dat')],
-                        output_text=None, status="completed",
+                        id="r1", status="completed",
+                        output=[outer._call_item("fc_x", "log_proposal",
+                                                 '{"title": "waive dat')],
+                        output_text=None,
                     )
-                return SimpleNamespace(output=[], output_text="ok",
-                                       status="completed")
+                return SimpleNamespace(id="r2", status="completed",
+                                       output=[], output_text="ok")
 
         client = SimpleNamespace(responses=FakeResponses())
-        state = {"instructions": rc.SYSTEM,
-                 "input": [{"role": "user", "content": "x"}]}
-        rc.turn_responses(client, "m", state,
+        rc.turn_responses(client, "m", self._state(),
                           self.tools, lambda n, a: executed.append(n) or "ran")
         self.assertEqual(executed, [])  # the half-built call never ran
-        outputs = [i for i in state["input"]
+        outputs = [i for i in calls[1]
                    if isinstance(i, dict) and i.get("type") == "function_call_output"]
         self.assertIn("not executed", outputs[0]["output"])
 
     def test_truncated_turn_calls_are_not_executed(self):
         executed = []
         calls = []
+        outer = self
 
         class FakeResponses:
-            def create(inner, model, instructions, input, tools):
-                calls.append(True)
+            def create(inner, model, instructions, input, tools, **kwargs):
+                calls.append([dict(i) if isinstance(i, dict) else i
+                              for i in input])
                 if len(calls) == 1:
                     return SimpleNamespace(
-                        output=[self._call_item("fc_y", "list_problems", "{}")],
-                        output_text=None, status="incomplete",
+                        id="r1", status="incomplete",
+                        output=[outer._call_item("fc_y", "list_problems", "{}")],
+                        output_text=None,
                     )
-                return SimpleNamespace(output=[], output_text="ok",
-                                       status="completed")
+                return SimpleNamespace(id="r2", status="completed",
+                                       output=[], output_text="ok")
 
         client = SimpleNamespace(responses=FakeResponses())
-        state = {"instructions": rc.SYSTEM,
-                 "input": [{"role": "user", "content": "x"}]}
-        rc.turn_responses(client, "m", state,
+        rc.turn_responses(client, "m", self._state(),
                           self.tools, lambda n, a: executed.append(n) or "ran")
         self.assertEqual(executed, [])
-        outputs = [i for i in state["input"]
+        outputs = [i for i in calls[1]
                    if isinstance(i, dict) and i.get("type") == "function_call_output"]
         self.assertIn("cut off", outputs[0]["output"])
 

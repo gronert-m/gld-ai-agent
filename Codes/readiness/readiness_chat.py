@@ -426,27 +426,68 @@ def to_responses_tools(tools) -> list[dict]:
     ]
 
 
+def _sanitized_replay(items) -> list[dict]:
+    """Model output items reduced to the fields a gateway accepts as input.
+
+    Echoing raw output items back verbatim fails on real gateways: they carry
+    bookkeeping fields (status, ids) that the input side rejects with 400
+    unknown_parameter. Only the minimal replayable core survives; reasoning
+    items are not replayed at all.
+    """
+    out: list[dict] = []
+    for item in items:
+        kind = getattr(item, "type", None)
+        if kind == "function_call":
+            out.append({
+                "type": "function_call",
+                "call_id": getattr(item, "call_id", None),
+                "name": getattr(item, "name", None),
+                "arguments": getattr(item, "arguments", "") or "",
+            })
+        elif kind == "message":
+            texts = [
+                {"type": "output_text", "text": getattr(block, "text", "") or ""}
+                for block in getattr(item, "content", None) or []
+                if getattr(block, "type", None) == "output_text"
+            ]
+            if texts:
+                out.append({"role": "assistant", "content": texts})
+    return out
+
+
 def turn_responses(client, model, state, tools, dispatch) -> str:
     """One user turn against the OpenAI Responses protocol.
 
     This is the API the bank's own sample code calls, so it is the default
-    transport for the company provider. ``state`` carries ``instructions``
-    (the system text) and ``input`` (the running conversation): the model's
-    own output items are echoed back into ``input`` each round, and every
-    function_call gets a function_call_output keyed by its call_id.
+    transport for the company provider. Two ways of carrying the history:
+
+      * server state (the default): each reply's id goes back as
+        previous_response_id and only NEW items are sent - the user turn,
+        then the function_call_output items. Nothing the model produced is
+        ever echoed, which is what a real gateway rejected outright.
+      * client state (MAIFACTORY_STATE=client): the whole conversation is
+        resent each round, with the model's output items reduced to the
+        minimal replayable form by _sanitized_replay.
     """
     oa_tools = to_responses_tools(tools)
+    server_state = state.get("mode", "server") != "client"
     for _ in range(MAX_TOOL_ROUNDS):
-        resp = client.responses.create(
+        kwargs = dict(
             model=model,
             instructions=state["instructions"],
-            input=state["input"],
+            input=list(state["input"]),
             tools=oa_tools,
         )
+        if server_state and state.get("previous_id"):
+            kwargs["previous_response_id"] = state["previous_id"]
+        resp = client.responses.create(**kwargs)
         items = list(getattr(resp, "output", None) or [])
-        for item in items:
-            dump = item.model_dump() if hasattr(item, "model_dump") else item
-            state["input"].append(dump)
+        if server_state:
+            state["previous_id"] = getattr(resp, "id", None) or state.get("previous_id")
+            state["input"][:] = []  # the server holds the history now
+        else:
+            state["input"].extend(_sanitized_replay(items))
+
         calls = [i for i in items if getattr(i, "type", None) == "function_call"]
         if not calls:
             text = getattr(resp, "output_text", None)
@@ -460,6 +501,7 @@ def turn_responses(client, model, state, tools, dispatch) -> str:
                             parts.append(getattr(block, "text", "") or "")
                 text = "".join(parts)
             return text or "(the gateway returned an empty reply)"
+
         truncated = getattr(resp, "status", None) == "incomplete"
         for call in calls:
             output = None
@@ -524,7 +566,12 @@ def main() -> None:
                 client, model, messages, tools, dispatch
             )
         else:
-            state = {"instructions": system_text, "input": []}
+            state = {
+                "instructions": system_text,
+                "input": [],
+                "previous_id": None,
+                "mode": os.environ.get("MAIFACTORY_STATE", "server").strip().lower(),
+            }
             messages = state["input"]  # user turns are appended here
             run_turn = lambda text: turn_responses(
                 client, model, state, tools, dispatch
