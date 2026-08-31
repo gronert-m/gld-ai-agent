@@ -1,0 +1,10 @@
+# Everything the readiness pipeline needs, one install:
+#   pip install -r requirements.txt
+openai          # the bank gateway speaks the OpenAI protocol
+pandas          # dataset profiling and comparison
+pyreadstat      # bounded .sav reading
+jsonschema      # doc-review's frozen schema gate
+pypdf           # PDF handover and document reading
+pyyaml          # classifier config files
+python-docx     # Word document conversion
+# anthropic     # only for --provider anthropic, off the bank network

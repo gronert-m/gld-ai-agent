@@ -96,9 +96,9 @@ chat; it signs in again.
 ## Dependencies
 
 ```bash
-pip install openai        # the gateway speaks this protocol
-pip install anthropic     # only for --provider anthropic
+pip install -r requirements.txt
 # itsai comes from the bank's internal index, on bank machines only
+# anthropic only for --provider anthropic, off the bank network
 ```
 
 ## Tests
