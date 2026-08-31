@@ -16,7 +16,10 @@ Two rules shape every function:
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import shutil
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,7 +32,16 @@ MAX_TEXT_CHARS = 20_000
 MAX_PROPOSAL_CHARS = 4_000
 MAX_LIST_ENTRIES = 200
 MAX_PDF_PAGES = 10
+MAX_SEARCH_PAGES = 500
+MAX_SEARCH_MATCHES = 12
+MAX_TAB_VALUES = 30
+PREVIEW_ROWS = 15
+PREVIEW_COLS = 25
+RERUN_TIMEOUT_SECONDS = 900
 PROPOSALS_FILENAME = "chat_proposals.md"
+WAIVERS_FILENAME = "waivers.json"
+ASSESSMENT_FILENAME = "readiness_assessment.json"
+HISTORY_DIRNAME = "history"
 
 DATA_EXTENSIONS = {".dta", ".sav", ".csv", ".tsv", ".tab", ".txt", ".xlsx", ".xls"}
 
@@ -40,6 +52,47 @@ def _load_dataset_profile():
     import dataset_profile  # noqa: PLC0415 - lazy so the chat runs without pandas
 
     return dataset_profile
+
+
+def _read_frame(target: Path, columns: list[str] | None = None, nrows: int | None = None):
+    """Read one dataset into a DataFrame, bounded where the format allows.
+
+    A small reader of its own on purpose: dataset_profile's readers are
+    internal to the comparison engine, and tabulate/preview need column and
+    row bounds the engine never wants.
+    """
+    import pandas as pd  # noqa: PLC0415
+
+    ext = target.suffix.lower()
+    if ext == ".dta":
+        if nrows is not None:
+            with pd.read_stata(target, columns=columns, chunksize=nrows) as reader:
+                return next(iter(reader))
+        return pd.read_stata(target, columns=columns)
+    if ext == ".sav":
+        frame = pd.read_spss(target)  # no row bound in this reader
+    elif ext in {".csv", ".txt"}:
+        frame = pd.read_csv(target, usecols=columns, nrows=nrows)
+    elif ext in {".tsv", ".tab"}:
+        frame = pd.read_csv(target, sep="\t", usecols=columns, nrows=nrows)
+    elif ext in {".xlsx", ".xls"}:
+        frame = pd.read_excel(target, usecols=columns, nrows=nrows)
+    else:
+        raise ValueError(f"no reader for {ext!r}")
+    if columns:
+        keep = [c for c in frame.columns if c in set(columns)]
+        frame = frame[keep]
+    if nrows is not None:
+        frame = frame.head(nrows)
+    return frame
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 class SurveyTools:
@@ -246,6 +299,348 @@ class SurveyTools:
             handle.write(entry)
         return f"logged to {PROPOSALS_FILENAME} as {title!r}. A person decides."
 
+    # -- the review-loop tools --------------------------------------------
+    def _waivers_path(self) -> Path | None:
+        return self.metadata_dir / WAIVERS_FILENAME if self.metadata_dir else None
+
+    def load_waivers(self) -> list[dict]:
+        path = self._waivers_path()
+        if path is None or not path.exists():
+            return []
+        try:
+            blob = json.loads(path.read_text())
+        except ValueError:
+            return []
+        return list(blob.get("waivers", []))
+
+    def waiver_status(self, entry: dict) -> str:
+        """"active" while the waived file still matches its fingerprint.
+
+        A waiver bound to content cannot outlive the file it describes: ship a
+        corrected file and the waiver voids itself instead of silencing a
+        finding about data nobody has looked at.
+        """
+        try:
+            target = self._inside(entry.get("target", ""))
+        except (PermissionError, OSError):
+            return "void (target unusable)"
+        if not target.is_file():
+            return "void (file is gone)"
+        if _sha256(target) != entry.get("sha256"):
+            return "void (file changed since the waiver)"
+        return "active"
+
+    def waive(self, target: str, reason: str, confirm=input) -> str:
+        """Record "a person looked at this file's finding; not relevant".
+
+        The one gated verb: it asks the person at the keyboard to type yes
+        before anything is written. The waiver is bound to the file's sha256,
+        and read back by list_problems and assess_readiness.
+        """
+        path = self._waivers_path()
+        if path is None:
+            return "no metadata folder was given, so waivers cannot be recorded."
+        resolved = self._inside(target)
+        if not resolved.is_file():
+            return f"{target!r} is not a file in this survey; a waiver binds to a file."
+        reason = " ".join(str(reason).split())[:500]
+        if not reason:
+            return "a waiver needs a reason; give one."
+        rel = str(resolved.relative_to(self.root))
+        print(f"\n  The chat proposes to WAIVE findings about {rel}:")
+        print(f"    reason: {reason}")
+        answer = confirm("  Type yes to record this waiver: ").strip().lower()
+        if answer != "yes":
+            return "the person at the keyboard did not confirm; nothing was recorded."
+        waivers = self.load_waivers()
+        waivers.append({
+            "target": rel,
+            "sha256": _sha256(resolved),
+            "reason": reason,
+            "recorded_via": "readiness chat",
+            "recorded_on": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        })
+        path.write_text(json.dumps({"waivers": waivers}, indent=2))
+        return f"waiver recorded for {rel}. It voids itself if the file changes."
+
+    def read_proposals(self) -> str:
+        """What was already proposed and waived, so a session starts informed."""
+        if self.metadata_dir is None:
+            return "no metadata folder was given."
+        parts = []
+        proposals = self.metadata_dir / PROPOSALS_FILENAME
+        if proposals.exists():
+            parts.append(proposals.read_text(errors="replace"))
+        else:
+            parts.append("(no proposals logged yet)")
+        waivers = self.load_waivers()
+        if waivers:
+            parts.append("WAIVERS:")
+            for entry in waivers:
+                parts.append(json.dumps({**entry, "status": self.waiver_status(entry)}))
+        else:
+            parts.append("(no waivers recorded)")
+        return _capped("\n\n".join(parts))
+
+    def rerun_check(self) -> str:
+        """Re-run data-check on this survey so the reports refresh.
+
+        The current data_check.json is snapshotted into metadata/history/
+        first, which is what diff_reports compares against. data-check is
+        report-only, so this is safe to run at will; it just takes a moment.
+        """
+        if self.metadata_dir is None:
+            return "no metadata folder was given, so there is nowhere to write."
+        current = self.metadata_dir / "data_check.json"
+        if current.exists():
+            history = self.metadata_dir / HISTORY_DIRNAME
+            history.mkdir(exist_ok=True)
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            shutil.copy2(current, history / f"data_check_{stamp}.json")
+        script = _DATACHECK_DIR / "data_check.py"
+        result = subprocess.run(
+            [sys.executable, str(script), str(self.root),
+             "--metadata-dir", str(self.metadata_dir)],
+            capture_output=True, text=True, timeout=RERUN_TIMEOUT_SECONDS,
+        )
+        tail = (result.stdout + result.stderr).strip()[-1500:]
+        if result.returncode != 0:
+            return f"data-check failed (exit {result.returncode}):\n{tail}"
+        return f"data-check reran. Its summary:\n{tail}"
+
+    def diff_reports(self) -> str:
+        """Current data_check.json against the newest snapshot in history/."""
+        if self.metadata_dir is None:
+            return "no metadata folder was given."
+        current_path = self.metadata_dir / "data_check.json"
+        if not current_path.exists():
+            return "there is no data_check.json yet; run the check first."
+        history = sorted((self.metadata_dir / HISTORY_DIRNAME).glob("data_check_*.json"))
+        if not history:
+            return ("no history snapshot exists yet. rerun_check saves one "
+                    "before each rerun, so run it once and there will be "
+                    "something to compare.")
+        old = json.loads(history[-1].read_text())
+        new = json.loads(current_path.read_text())
+
+        def reasons_by_name(blob):
+            return {r.get("filename"): (r.get("reasons") or "").strip()
+                    for r in blob.get("rows", [])}
+
+        before, after = reasons_by_name(old), reasons_by_name(new)
+        diff = {
+            "compared_against": history[-1].name,
+            "status": {"before": old.get("status"), "after": new.get("status")},
+            "harmonization_can_begin": {
+                "before": old.get("harmonization_can_begin"),
+                "after": new.get("harmonization_can_begin"),
+            },
+            "findings_cleared": sorted(
+                n for n, r in before.items() if r and not after.get(n, "")
+            ),
+            "findings_new": sorted(
+                n for n, r in after.items() if r and not before.get(n, "")
+            ),
+            "findings_changed": sorted(
+                n for n in before
+                if before[n] and after.get(n) and before[n] != after[n]
+            ),
+            "counts_before": old.get("counts", {}),
+            "counts_after": new.get("counts", {}),
+        }
+        return _capped(json.dumps(diff, indent=2))
+
+    def assess_readiness(self) -> str:
+        """Assemble the one verdict: ready, not_ready, or needs_human.
+
+        Joins the data check, the conversion state, the doc review, and the
+        active waivers into a single record, writes it to
+        readiness_assessment.json, and returns it. Deterministic rules:
+
+          ready       harmonization_can_begin, and no unwaived finding
+                      anywhere, and the doc review (when present) holds
+                      nothing for a person
+          needs_human something is unresolved but a person can settle it
+          not_ready   no usable .dta, or the data check itself failed
+        """
+        if self.metadata_dir is None:
+            return "no metadata folder was given."
+        data_path = self.metadata_dir / "data_check.json"
+        if not data_path.exists():
+            return "there is no data_check.json; run the check first."
+        data = json.loads(data_path.read_text())
+
+        waived_targets = {
+            entry["target"] for entry in self.load_waivers()
+            if self.waiver_status(entry) == "active"
+        }
+
+        def is_waived(name: str) -> bool:
+            return any(name and name in target for target in waived_targets)
+
+        unresolved: list[str] = []
+        for row in data.get("rows", []):
+            reason = (row.get("reasons") or "").strip()
+            if reason and not is_waived(row.get("filename", "")):
+                unresolved.append(f"data: {row.get('filename')}: {reason[:160]}")
+        for conv in data.get("conversions_needed", []):
+            if not is_waived(str(conv)):
+                unresolved.append(f"conversion outstanding: {conv}")
+
+        prep_path = self.metadata_dir / "stata_input_preparation.json"
+        if prep_path.exists():
+            prep = json.loads(prep_path.read_text())
+            for held in prep.get("held_back_files", []):
+                if not is_waived(str(held)):
+                    unresolved.append(f"conversion held back: {held}")
+
+        docs_note = "doc review not present"
+        docs_pending = 0
+        docs_path = self.metadata_dir.parent / "docreview" / "review_table.csv"
+        if docs_path.exists():
+            import csv as _csv  # noqa: PLC0415
+
+            with docs_path.open(newline="", encoding="utf-8") as handle:
+                rows = list(_csv.DictReader(handle))
+            pending = [
+                r for r in rows
+                if (r.get("recommended_action") or "").strip() != "auto_file"
+                and not is_waived(r.get("original_filename", ""))
+            ]
+            docs_pending = len(pending)
+            docs_note = f"{len(rows)} documents, {docs_pending} waiting on a person"
+
+        can_begin = bool(data.get("harmonization_can_begin"))
+        if not can_begin:
+            verdict = "not_ready"
+        elif unresolved or docs_pending:
+            verdict = "needs_human"
+        else:
+            verdict = "ready"
+
+        assessment = {
+            "survey_id": data.get("survey_id"),
+            "assessed_on": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+            "verdict": verdict,
+            "harmonization_can_begin": can_begin,
+            "unresolved": unresolved,
+            "documents": docs_note,
+            "waivers_active": sorted(waived_targets),
+            "rule": ("ready = a usable .dta, no unwaived finding, and no "
+                     "document waiting on a person"),
+        }
+        (self.metadata_dir / ASSESSMENT_FILENAME).write_text(
+            json.dumps(assessment, indent=2)
+        )
+        return json.dumps(assessment, indent=2)
+
+    # -- deeper data and document tools -----------------------------------
+    def tabulate_column(self, path: str, column: str) -> str:
+        """A frequency table of one column, like Stata's tab."""
+        target = self._inside(path)
+        if not target.is_file():
+            return f"{path!r} is not a file in this survey."
+        try:
+            frame = _read_frame(target, columns=[column])
+        except Exception as exc:
+            # Some readers reject an unknown column before we can check it.
+            # Read the header alone so the answer can name the real columns.
+            try:
+                header = _read_frame(target, nrows=0)
+                return (f"no column {column!r} in {path!r}. Columns: "
+                        f"{list(header.columns)[:40]}")
+            except Exception:
+                return f"could not read {path!r}: {type(exc).__name__}: {exc}"
+        if column not in frame.columns:
+            return (f"no column {column!r} in {path!r}. Columns: "
+                    f"{list(frame.columns)[:40]}")
+        series = frame[column]
+        counts = series.value_counts(dropna=False).head(MAX_TAB_VALUES)
+        total = len(series)
+        lines = [f"{column} in {target.name}: {total:,} rows, "
+                 f"{series.nunique(dropna=True)} distinct values"]
+        for value, count in counts.items():
+            share = 100.0 * count / total if total else 0.0
+            lines.append(f"  {value!r}: {count:,}  ({share:.1f}%)")
+        if series.nunique(dropna=False) > MAX_TAB_VALUES:
+            lines.append(f"  ... only the top {MAX_TAB_VALUES} values shown")
+        return _capped("\n".join(lines))
+
+    def preview_rows(self, path: str) -> str:
+        """The first rows of a dataset, actual values.
+
+        This sends raw microdata values to the model provider, which the
+        operator approved for this deployment. Row and column counts are
+        capped hard.
+        """
+        target = self._inside(path)
+        if not target.is_file():
+            return f"{path!r} is not a file in this survey."
+        try:
+            frame = _read_frame(target, nrows=PREVIEW_ROWS)
+        except Exception as exc:
+            return f"could not read {path!r}: {type(exc).__name__}: {exc}"
+        clipped = frame.iloc[:PREVIEW_ROWS, :PREVIEW_COLS]
+        note = ""
+        if len(frame.columns) > PREVIEW_COLS:
+            note = f"\n[{len(frame.columns) - PREVIEW_COLS} more columns not shown]"
+        return _capped(
+            f"first {len(clipped)} rows of {target.name}:\n"
+            + clipped.to_string(max_colwidth=24) + note
+        )
+
+    def search_document(self, path: str, phrase: str) -> str:
+        """Find a phrase in a document, with page numbers for PDFs."""
+        target = self._inside(path)
+        if not target.is_file():
+            return f"{path!r} is not a file in this survey."
+        phrase = str(phrase).strip()
+        if not phrase:
+            return "give a phrase to search for."
+        needle = phrase.lower()
+        matches: list[str] = []
+        ext = target.suffix.lower()
+        try:
+            if ext == ".pdf":
+                from pypdf import PdfReader  # noqa: PLC0415
+
+                reader = PdfReader(str(target))
+                for number, page in enumerate(reader.pages[:MAX_SEARCH_PAGES], start=1):
+                    text = (page.extract_text() or "")
+                    low = text.lower()
+                    start = 0
+                    while (hit := low.find(needle, start)) != -1:
+                        snippet = " ".join(
+                            text[max(0, hit - 80): hit + len(phrase) + 80].split()
+                        )
+                        matches.append(f"page {number}: ...{snippet}...")
+                        start = hit + len(phrase)
+                        if len(matches) >= MAX_SEARCH_MATCHES:
+                            break
+                    if len(matches) >= MAX_SEARCH_MATCHES:
+                        break
+                scanned = min(len(reader.pages), MAX_SEARCH_PAGES)
+                where = f"{scanned} of {len(reader.pages)} pages scanned"
+            else:
+                body = self.read_document(path)
+                text = body
+                low = text.lower()
+                start = 0
+                while (hit := low.find(needle, start)) != -1:
+                    snippet = " ".join(
+                        text[max(0, hit - 80): hit + len(phrase) + 80].split()
+                    )
+                    matches.append(f"...{snippet}...")
+                    start = hit + len(phrase)
+                    if len(matches) >= MAX_SEARCH_MATCHES:
+                        break
+                where = "within the readable text"
+        except Exception as exc:
+            return f"could not search {path!r}: {type(exc).__name__}: {exc}"
+        if not matches:
+            return f"{phrase!r} was not found in {target.name} ({where})."
+        return _capped(f"{phrase!r} in {target.name} ({where}):\n" + "\n".join(matches))
+
 
 def _capped(text: str) -> str:
     if len(text) > MAX_TEXT_CHARS:
@@ -306,8 +701,7 @@ def tool_schemas() -> list[dict]:
         {
             "name": "log_proposal",
             "description": "Append one proposal to chat_proposals.md in the "
-                           "metadata folder so a person can act on it later. "
-                           "The only write this chat can perform.",
+                           "metadata folder so a person can act on it later.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -315,6 +709,89 @@ def tool_schemas() -> list[dict]:
                     "proposal": {"type": "string"},
                 },
                 "required": ["title", "proposal"],
+            },
+        },
+        {
+            "name": "waive",
+            "description": "Record that a person reviewed a file's finding and "
+                           "it is not relevant to the GLD. Asks the person at "
+                           "the keyboard to confirm before writing, and the "
+                           "waiver voids itself if the file later changes. Use "
+                           "only when the user explicitly asks to waive.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string",
+                               "description": "the file the finding is about"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["target", "reason"],
+            },
+        },
+        {
+            "name": "read_proposals",
+            "description": "What was already proposed and waived in earlier "
+                           "sessions, so nothing is rediscovered.",
+            "input_schema": {"type": "object", "properties": {}, "required": []},
+        },
+        {
+            "name": "rerun_check",
+            "description": "Re-run data-check on this survey so the reports "
+                           "refresh. Snapshots the old report first for "
+                           "diff_reports. Report-only and safe; takes a moment.",
+            "input_schema": {"type": "object", "properties": {}, "required": []},
+        },
+        {
+            "name": "diff_reports",
+            "description": "Compare the current data_check.json against the "
+                           "newest snapshot: findings cleared, new, changed.",
+            "input_schema": {"type": "object", "properties": {}, "required": []},
+        },
+        {
+            "name": "assess_readiness",
+            "description": "Assemble the one verdict for this survey - ready, "
+                           "needs_human, or not_ready - from the data check, "
+                           "the conversion state, the doc review, and the "
+                           "active waivers. Writes readiness_assessment.json.",
+            "input_schema": {"type": "object", "properties": {}, "required": []},
+        },
+        {
+            "name": "tabulate_column",
+            "description": "A frequency table of one column in a dataset, "
+                           "like Stata's tab: each value with its count and "
+                           "share. The right tool for code and label checks.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "column": {"type": "string"},
+                },
+                "required": ["path", "column"],
+            },
+        },
+        {
+            "name": "preview_rows",
+            "description": "The first rows of a dataset with actual values, "
+                           "capped in rows and columns. Sends raw microdata "
+                           "values to the model provider.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+        },
+        {
+            "name": "search_document",
+            "description": "Find a phrase inside a document, with page "
+                           "numbers for PDFs. Searches the whole file, unlike "
+                           "read_document's first-pages cap.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "phrase": {"type": "string"},
+                },
+                "required": ["path", "phrase"],
             },
         },
     ]

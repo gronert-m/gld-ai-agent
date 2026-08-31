@@ -161,3 +161,99 @@ class TestPipeline(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestReviewLoopTools(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.survey = make_survey(tmp)
+        self.meta = tmp / "metadata"
+        self.meta.mkdir()
+        (self.meta / "data_check.json").write_text(json.dumps({
+            "survey_id": "SCN_2024_LFS_V01_M",
+            "status": "completed_with_findings",
+            "harmonization_can_begin": True,
+            "counts": {"names_disagreed": 1},
+            "rows": [
+                {"filename": "a", "reasons": "numeric_summary: wage mean 10 vs 99"},
+                {"filename": "roster", "reasons": ""},
+            ],
+            "conversions_needed": [],
+        }))
+        self.tools = SurveyTools(self.survey, metadata_dir=self.meta)
+
+    def test_waive_needs_the_keyboard_yes(self):
+        out = self.tools.waive("Data/Stata/a.csv", "test data, not GLD",
+                               confirm=lambda _: "no")
+        self.assertIn("did not confirm", out)
+        self.assertEqual(self.tools.load_waivers(), [])
+        out = self.tools.waive("Data/Stata/a.csv", "test data, not GLD",
+                               confirm=lambda _: "yes")
+        self.assertIn("waiver recorded", out)
+        entries = self.tools.load_waivers()
+        self.assertEqual(entries[0]["target"], "Data/Stata/a.csv")
+        self.assertEqual(self.tools.waiver_status(entries[0]), "active")
+
+    def test_a_waiver_voids_itself_when_the_file_changes(self):
+        self.tools.waive("Data/Stata/a.csv", "reviewed", confirm=lambda _: "yes")
+        (self.survey / "Data" / "Stata" / "a.csv").write_text("id,wage\n9,9\n")
+        entry = self.tools.load_waivers()[0]
+        self.assertIn("void", self.tools.waiver_status(entry))
+
+    def test_assess_readiness_applies_waivers(self):
+        first = json.loads(self.tools.assess_readiness())
+        self.assertEqual(first["verdict"], "needs_human")
+        self.assertTrue(any("wage mean" in u for u in first["unresolved"]))
+        self.tools.waive("Data/Stata/a.csv", "known benign", confirm=lambda _: "yes")
+        second = json.loads(self.tools.assess_readiness())
+        self.assertEqual(second["verdict"], "ready")
+        self.assertEqual(second["unresolved"], [])
+        self.assertIn("Data/Stata/a.csv", second["waivers_active"])
+        self.assertTrue((self.meta / "readiness_assessment.json").exists())
+
+    def test_read_proposals_reports_both_stores(self):
+        self.assertIn("no proposals logged yet", self.tools.read_proposals())
+        self.tools.log_proposal("Fix a", "do the thing")
+        self.tools.waive("Data/Stata/a.csv", "benign", confirm=lambda _: "yes")
+        out = self.tools.read_proposals()
+        self.assertIn("Fix a", out)
+        self.assertIn("WAIVERS:", out)
+        self.assertIn("active", out)
+
+    def test_tabulate_column(self):
+        out = self.tools.tabulate_column("Data/Stata/c.csv", "wage")
+        self.assertIn("3 rows", out)
+        self.assertIn("99", out)
+        self.assertIn("100.0%", out)
+        self.assertIn("no column", self.tools.tabulate_column("Data/Stata/c.csv", "nope"))
+
+    def test_preview_rows(self):
+        out = self.tools.preview_rows("Data/Stata/a.csv")
+        self.assertIn("first 3 rows", out)
+        self.assertIn("wage", out)
+        self.assertIn("10", out)
+
+    def test_search_document(self):
+        out = self.tools.search_document("Doc/note.txt", "questionnaire")
+        self.assertIn("questionnaire", out)
+        self.assertIn("not found", self.tools.search_document("Doc/note.txt", "zebra"))
+
+    def test_rerun_then_diff_on_the_fixture_survey(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            container = Path(tmp) / "SCN_2024_LFS"
+            shutil.copytree(FIXTURE_SURVEY, container / "SCN_2024_LFS_V01_M")
+            (container / "SCN_2024_LFS_V01_M_A_GLD").mkdir()
+            meta = container / "SCN_2024_LFS_V01_M_A_GLD" / "Work" / "hr" / "metadata"
+            meta.mkdir(parents=True)
+            tools = SurveyTools(container, metadata_dir=meta)
+            self.assertIn("run the check first", tools.diff_reports())
+            out = tools.rerun_check()
+            self.assertIn("data-check reran", out)
+            self.assertTrue((meta / "data_check.json").exists())
+            self.assertIn("no history snapshot", tools.diff_reports())
+            out = tools.rerun_check()  # now a snapshot exists
+            diff = json.loads(tools.diff_reports())
+            self.assertEqual(diff["findings_cleared"], [])
+            self.assertEqual(diff["findings_new"], [])

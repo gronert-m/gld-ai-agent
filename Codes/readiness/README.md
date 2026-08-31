@@ -24,12 +24,20 @@ The chat can also be run on its own against existing reports:
 python3 readiness_chat.py --data <survey>/Work/ai_run/metadata --docs <docreview out>
 ```
 
-When started through the one command it also carries survey tools: list the
-survey's files, open a dataset's profile, compare two datasets with
-data-check's own six-criteria engine, read a document's text, and log a
-proposal. All of it read-only and confined to the survey folder. The one
-write is `log_proposal`, which appends to `chat_proposals.md` in the metadata
-folder so review proposals survive the session. Ask things like:
+When started through the one command it also carries survey tools, all
+confined to the survey folder and size-capped:
+
+- **look**: `list_files`, `profile_dataset`, `compare_datasets` (data-check's
+  own six-criteria engine), `tabulate_column`, `preview_rows` (raw values,
+  capped), `read_document`, `search_document`
+- **review loop**: `rerun_check` re-runs data-check; `diff_reports` shows what
+  a rerun cleared or added; `read_proposals` recalls earlier sessions
+- **record**: `log_proposal` appends to `chat_proposals.md`; `waive` records a
+  human dismissal (asks the person at the keyboard to type yes, and voids
+  itself if the file changes); `assess_readiness` writes the one verdict,
+  `readiness_assessment.json`: ready, needs_human, or not_ready
+
+Ask things like:
 
 ```
 you> open Data/Stata/income.dta and check the wage column
