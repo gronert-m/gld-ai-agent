@@ -42,7 +42,10 @@ import wb_auth
 
 ANTHROPIC_MODEL = "claude-opus-4-8"
 MAX_REPORT_CHARS = 40_000
-MAX_TOOL_ROUNDS = 8
+# A filing session legitimately chains many gated actions in one turn (a
+# batch of renames and moves, each with its own typed yes), so the runaway
+# guard sits well above real use.
+MAX_TOOL_ROUNDS = 24
 
 # The only files the chat may read: the pipeline's report files. Data-check
 # and doc-review write most of them; ensure_stata_inputs.py (the converter)
@@ -359,7 +362,9 @@ def turn_anthropic(client, model, messages, tools, dispatch,
             for block in tool_uses
         ]
         messages.append({"role": "user", "content": results})
-    return "(stopped: too many tool rounds in one turn)"
+    return (f"(paused after {MAX_TOOL_ROUNDS} tool rounds in one turn; "
+            "every action above DID complete and is recorded. Say 'continue' "
+            "to keep going.)")
 
 
 def to_openai_tools(tools) -> list[dict]:
@@ -427,7 +432,9 @@ def turn_openai(client, model, messages, tools, dispatch) -> str:
                     "content": output,
                 }
             )
-    return "(stopped: too many tool rounds in one turn)"
+    return (f"(paused after {MAX_TOOL_ROUNDS} tool rounds in one turn; "
+            "every action above DID complete and is recorded. Say 'continue' "
+            "to keep going.)")
 
 
 def to_responses_tools(tools) -> list[dict]:
@@ -538,7 +545,9 @@ def turn_responses(client, model, state, tools, dispatch) -> str:
                 "call_id": call.call_id,
                 "output": output,
             })
-    return "(stopped: too many tool rounds in one turn)"
+    return (f"(paused after {MAX_TOOL_ROUNDS} tool rounds in one turn; "
+            "every action above DID complete and is recorded. Say 'continue' "
+            "to keep going.)")
 
 
 # ---------------------------------------------------------------------------

@@ -194,7 +194,8 @@ class TestOpenAILoop(unittest.TestCase):
         messages = [{"role": "system", "content": rc.SYSTEM},
                     {"role": "user", "content": "loop forever"}]
         reply = rc.turn_openai(client, "gpt-4o", messages, self.tools, self.dispatch)
-        self.assertIn("too many tool rounds", reply)
+        self.assertIn("tool rounds in one turn", reply)
+        self.assertIn("DID complete", reply)
 
 
 class TestAnthropicLoop(unittest.TestCase):
