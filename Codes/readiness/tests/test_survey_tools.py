@@ -391,6 +391,31 @@ class TestUnfileWiring(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout)
 
 
+class TestConvertGate(unittest.TestCase):
+    def test_convert_shows_the_plan_but_needs_a_typed_yes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            container = Path(tmp) / "SCN_2024_LFS"
+            shutil.copytree(
+                Path(FIXTURE_SURVEY).parents[1] / "S2_convert_needed"
+                / "SCN_2024_LFS_V01_M",
+                container / "SCN_2024_LFS_V01_M")
+            (container / "SCN_2024_LFS_V01_M_A_GLD").mkdir()
+            stata = container / "SCN_2024_LFS_V01_M" / "Data" / "Stata"
+            before = sorted(p.name for p in stata.iterdir()) if stata.is_dir() else []
+            result = subprocess.run(
+                [sys.executable,
+                 str(Path(__file__).resolve().parents[1] / "run_readiness.py"),
+                 str(container), "--convert", "--no-chat"],
+                capture_output=True, text=True, input="no\n",
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("conversion plan (dry run)", result.stdout)
+            self.assertIn("would convert", result.stdout)
+            self.assertIn("conversion skipped: not confirmed", result.stdout)
+            after = sorted(p.name for p in stata.iterdir()) if stata.is_dir() else []
+            self.assertEqual(before, after)  # nothing was written
+
+
 class TestDependencyPreflight(unittest.TestCase):
     def test_mapping_matches_requirements_txt(self):
         import run_readiness

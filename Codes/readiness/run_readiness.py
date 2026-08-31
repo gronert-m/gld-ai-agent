@@ -11,6 +11,9 @@ Runs the checks on one survey, in order, and then opens the chat over the
 results:
 
   1. data-check      compares the dataset copies, reports what needs converting
+                     (--convert then offers to run the conversion: the plan is
+                     shown, a person types yes, Stata converts, and data-check
+                     re-runs so the fresh .dta files are verified at once)
   2. doc-review      first pulls mis-named files back OUT of the
                      Doc/Questionnaires and Doc/Technical subfolders (files
                      whose names do not follow the GFFS standard cannot be
@@ -123,6 +126,10 @@ def main() -> None:
     parser.add_argument("survey_dir", type=Path,
                         help="the survey container folder, e.g. GEO_2024_LFS "
                              "(holding the *_M and *_A_GLD pair)")
+    parser.add_argument("--convert", action="store_true",
+                        help="after data-check, offer to convert what is "
+                             "missing from Data/Stata (shows the plan, asks "
+                             "for a typed yes, needs Stata via STATA_EXE)")
     parser.add_argument("--docs-live", action="store_true",
                         help="also run doc-review against the live classifier "
                              "(bank gateway when WB_TEAM_NAME is set, else "
@@ -155,6 +162,45 @@ def main() -> None:
     if code != 0:
         print("data-check failed; the chat can still open whatever reports "
               "exist, but fix the failure first if this is unexpected.")
+
+    # -- step 1b: conversion, gated on a typed yes -------------------------
+    if args.convert:
+        converter = CODES / "datacheck" / "ensure_stata_inputs.py"
+        # The plan costs nothing and needs no Stata: it only decides what
+        # would be converted and what already has its .dta.
+        run_step("conversion plan (dry run)",
+                 [str(converter), str(survey), "--dry-run"])
+        try:
+            answer = input("Type yes to run this conversion for real: ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() != "yes":
+            print("conversion skipped: not confirmed.")
+        else:
+            stata_exe = os.environ.get("STATA_EXE", "")
+            if stata_exe and not Path(stata_exe).exists():
+                print(f"conversion skipped: STATA_EXE points at {stata_exe}, "
+                      "which does not exist.")
+            elif not stata_exe and not Path(
+                "/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp"
+            ).exists():
+                print("conversion skipped: Stata was not found. Point "
+                      "STATA_EXE at your Stata executable, for example:\n"
+                      '  $env:STATA_EXE = "C:\\Program Files\\Stata18\\'
+                      'StataMP-64.exe"\nand run again.')
+            else:
+                code = run_step("conversion",
+                                [str(converter), str(survey)])
+                if code == 0:
+                    # Re-check immediately: the converter proves only that
+                    # Stata exited cleanly, and data-check comparing the new
+                    # .dta against its source is what proves the conversion
+                    # is CORRECT.
+                    run_step(
+                        "data-check (verifying the conversion)",
+                        [str(CODES / "datacheck" / "data_check.py"),
+                         str(survey), "--metadata-dir", str(metadata_dir)],
+                    )
 
     # -- step 2: doc-review (needs a model backend) ------------------------
     doc_dir = None
