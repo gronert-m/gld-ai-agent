@@ -38,10 +38,16 @@ the client is the `openai` SDK.
 | `WB_TEAM_NAME` | yes | - | the team the gateway bills to |
 | `WB_AUTH_ENV` | no | `DEV_DESKTOP` | the DesktopToken environment |
 | `MAIFACTORY_BASE_URL` | no | the DEV gateway | switch to PROD without an edit |
-| `MAIFACTORY_MODEL` | no | `gpt-4o` | ask the platform team for the model names the gateway serves |
+| `MAIFACTORY_MODEL` | no | `gpt-5.6` | confirm with the platform team that the gateway serves this name |
 
 Off the bank network, `--provider anthropic` uses a personal Anthropic key
 (`ANTHROPIC_API_KEY`, or an `ant auth login` profile) with `claude-opus-4-8`.
+That path sends report content to Anthropic outside the bank network; confirm
+that is allowed under bank data policy before using it.
+
+Answering a question sends the text of the readiness reports, up to 40,000
+characters per file, to whichever provider is selected. The chat says so in
+its banner.
 
 Tokens are short-lived. If a long session starts returning 401, restart the
 chat; it signs in again.

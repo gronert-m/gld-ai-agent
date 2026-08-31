@@ -21,8 +21,8 @@ Environment variables:
   WB_TEAM_NAME          required - the team name the gateway bills to
   WB_AUTH_ENV           default "DEV_DESKTOP" - the DesktopToken environment
   MAIFACTORY_BASE_URL   default the DEV gateway URL below
-  MAIFACTORY_MODEL      default "gpt-4o" - ask the platform team which model
-                        names the gateway serves; this code does not guess
+  MAIFACTORY_MODEL      default "gpt-5.6" - confirm with the platform team
+                        that the gateway serves this name
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ import os
 
 DEFAULT_BASE_URL = "https://azapimdev.worldbank.org/maifactory/openai/"
 DEFAULT_AUTH_ENV = "DEV_DESKTOP"
-DEFAULT_MODEL = "gpt-4o"
+DEFAULT_MODEL = "gpt-5.6"
 
 
 class CompanyAuthError(RuntimeError):
@@ -72,8 +72,18 @@ def company_client():
             "openai SDK even though the model behind it may vary."
         ) from exc
 
-    credential = DesktopToken()
-    token = credential.get_token(env=os.environ.get("WB_AUTH_ENV", DEFAULT_AUTH_ENV))
+    auth_env = os.environ.get("WB_AUTH_ENV", DEFAULT_AUTH_ENV)
+    try:
+        credential = DesktopToken()
+        token = credential.get_token(env=auth_env)
+    except Exception as exc:
+        # itsai's own exception types cannot be imported off the bank network,
+        # so every sign-in failure is folded into the one error the chat knows.
+        raise CompanyAuthError(
+            f"the bank sign-in failed ({type(exc).__name__}: {exc}). Check "
+            f"that you are on the bank network and that WB_AUTH_ENV "
+            f"({auth_env!r}) is an environment DesktopToken accepts."
+        ) from exc
     # Some versions hand back the raw string, some an object carrying .token.
     token = getattr(token, "token", token)
 
