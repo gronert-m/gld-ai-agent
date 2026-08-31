@@ -1,0 +1,14 @@
+{
+  "manual_conversions": [
+    {
+      "stem": "legacy",
+      "source_file": "Data/Original/legacy.nesstar",
+      "source_sha256": "1901da1c9f699b48f6b2636e65cbf73abf99d0441ef67f5c540a42f7051dec6f",
+      "produced": "Data/Stata/legacy.dta",
+      "tool": "Nesstar Publisher 4.0",
+      "converted_by": "A. Santos",
+      "converted_on": "2026-08-08",
+      "notes": "Exported to Stata from the NSD package. Value labels retained."
+    }
+  ]
+}
