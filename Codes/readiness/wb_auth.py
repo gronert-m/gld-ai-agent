@@ -21,7 +21,7 @@ Environment variables:
   WB_TEAM_NAME          required - the team name the gateway bills to
   WB_AUTH_ENV           default "DEV_DESKTOP" - the DesktopToken environment
   MAIFACTORY_BASE_URL   default the DEV gateway URL below
-  MAIFACTORY_MODEL      default "gpt-5.6" - confirm with the platform team
+  MAIFACTORY_MODEL      default "gpt-5.6-sol" - confirm with the platform team
                         that the gateway serves this name
 """
 from __future__ import annotations
@@ -30,7 +30,7 @@ import os
 
 DEFAULT_BASE_URL = "https://azapimdev.worldbank.org/maifactory/openai/"
 DEFAULT_AUTH_ENV = "DEV_DESKTOP"
-DEFAULT_MODEL = "gpt-5.6"
+DEFAULT_MODEL = "gpt-5.6-sol"
 
 
 class CompanyAuthError(RuntimeError):

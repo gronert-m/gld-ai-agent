@@ -176,7 +176,7 @@ class TestOpenAILoop(unittest.TestCase):
         client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
         messages = [{"role": "system", "content": rc.SYSTEM},
                     {"role": "user", "content": "hello"}]
-        reply = rc.turn_openai(client, "gpt-5.6", messages, self.tools, self.dispatch)
+        reply = rc.turn_openai(client, "gpt-5.6-sol", messages, self.tools, self.dispatch)
         self.assertEqual(reply, "(the gateway returned an empty reply)")
         self.assertEqual(messages[-1]["content"], "")
         self.assertIsNotNone(messages[-1]["content"])

@@ -38,7 +38,7 @@ the client is the `openai` SDK.
 | `WB_TEAM_NAME` | yes | - | the team the gateway bills to |
 | `WB_AUTH_ENV` | no | `DEV_DESKTOP` | the DesktopToken environment |
 | `MAIFACTORY_BASE_URL` | no | the DEV gateway | switch to PROD without an edit |
-| `MAIFACTORY_MODEL` | no | `gpt-5.6` | confirm with the platform team that the gateway serves this name |
+| `MAIFACTORY_MODEL` | no | `gpt-5.6-sol` | confirm with the platform team that the gateway serves this name |
 
 Off the bank network, `--provider anthropic` uses a personal Anthropic key
 (`ANTHROPIC_API_KEY`, or an `ant auth login` profile) with `claude-opus-4-8`.
