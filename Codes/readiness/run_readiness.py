@@ -11,8 +11,11 @@ Runs the checks on one survey, in order, and then opens the chat over the
 results:
 
   1. data-check      compares the dataset copies, reports what needs converting
-  2. doc-review      names and files the documents (only when a model backend
-                     is available; see --docs-live below)
+  2. doc-review      first pulls mis-named files back OUT of the
+                     Doc/Questionnaires and Doc/Technical subfolders (files
+                     whose names do not follow the GFFS standard cannot be
+                     trusted as filed), then classifies everything at the top
+                     of Doc (only when a model backend is available)
   3. the chat        a conversation over everything the checks wrote, with
                      read-only tools that can open the survey's own files
 
@@ -187,6 +190,16 @@ def main() -> None:
         # canned answers, so --docs-live writes a live-mode config naming the
         # backend and the committed prompt, and passes it explicitly.
         docreview_dir.mkdir(parents=True, exist_ok=True)
+        # Step 2a: unfile. Files already inside the GFFS destinations whose
+        # names do not follow the standard are moved back to the top of Doc,
+        # where intake sees them and the classifier files them properly.
+        # Correctly named files and the ReadMe stay exactly where they are,
+        # and the moves are recorded in unfiled_documents.json.
+        run_step(
+            "doc-review: unfile mis-named documents",
+            [str(CODES / "docreview" / "unfile.py"),
+             "--doc-dir", str(doc_dir), "--record-dir", str(docreview_dir)],
+        )
         live_config = docreview_dir / "live_config.yaml"
         prompt_path = (CODES / "docreview" / "classifier_prompt.txt").resolve()
         # json.dumps, not bare f-string quoting: a JSON string is a valid

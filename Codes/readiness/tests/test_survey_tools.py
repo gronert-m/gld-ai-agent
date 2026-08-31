@@ -355,6 +355,42 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class TestUnfileWiring(unittest.TestCase):
+    def test_misnamed_nested_docs_are_unfiled_before_doc_review(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            container = Path(tmp) / "SCN_2024_LFS"
+            shutil.copytree(FIXTURE_SURVEY, container / "SCN_2024_LFS_V01_M")
+            (container / "SCN_2024_LFS_V01_M_A_GLD").mkdir()
+            doc = container / "SCN_2024_LFS_V01_M" / "Doc"
+            q = doc / "Questionnaires"
+            q.mkdir(parents=True)
+            (q / "SCN_2024_LFS_Q-Main.pdf").write_bytes(b"%PDF filed correctly")
+            (q / "final questionnaire.pdf").write_bytes(b"%PDF mis-named")
+            env = dict(os.environ, WB_TEAM_NAME="gld-test")
+            result = subprocess.run(
+                [sys.executable,
+                 str(Path(__file__).resolve().parents[1] / "run_readiness.py"),
+                 str(container), "--docs-live", "--no-chat"],
+                capture_output=True, text=True, env=env,
+            )
+            # the mis-named file was pulled out; the aligned one stayed
+            self.assertTrue((doc / "final questionnaire.pdf").exists(),
+                            result.stdout + result.stderr)
+            self.assertTrue((q / "SCN_2024_LFS_Q-Main.pdf").exists())
+            out_root = (container / "SCN_2024_LFS_V01_M_A_GLD" / "Work"
+                        / "harmonization-readiness")
+            record = json.loads(
+                (out_root / "docreview" / "unfiled_documents.json").read_text())
+            self.assertEqual(record["moved"],
+                             [{"from": "Doc/Questionnaires/final questionnaire.pdf",
+                               "to": "final questionnaire.pdf"}])
+            self.assertIn("unfile mis-named documents", result.stdout)
+            # doc-review itself then fails on this machine (no itsai), which
+            # the pipeline reports without dying
+            self.assertEqual(result.returncode, 0, result.stdout)
+
+
 class TestDependencyPreflight(unittest.TestCase):
     def test_mapping_matches_requirements_txt(self):
         import run_readiness
