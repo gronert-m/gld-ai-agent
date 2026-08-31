@@ -1,0 +1,87 @@
+"""World Bank model access for the readiness chat.
+
+The bank's gateway (maifactory) speaks the OpenAI protocol behind Azure API
+Management, and authenticates with a short-lived token from the internal
+``itsai`` package instead of a personal API key. This module owns that setup
+and nothing else, so no other file needs to know how the bank signs a request.
+
+Three rules:
+
+  * No secret in code, in argv, or in a log. The token is fetched at runtime
+    by ``DesktopToken`` (which runs the bank's own sign-in) and goes straight
+    into the client.
+  * Everything an operator may vary is an environment variable, so the same
+    code runs in DEV today and PROD later without an edit.
+  * ``itsai`` and ``openai`` are imported lazily. The module imports fine on a
+    machine without them (a laptop at home, CI), and only ``company_client``
+    needs them installed.
+
+Environment variables:
+
+  WB_TEAM_NAME          required - the team name the gateway bills to
+  WB_AUTH_ENV           default "DEV_DESKTOP" - the DesktopToken environment
+  MAIFACTORY_BASE_URL   default the DEV gateway URL below
+  MAIFACTORY_MODEL      default "gpt-4o" - ask the platform team which model
+                        names the gateway serves; this code does not guess
+"""
+from __future__ import annotations
+
+import os
+
+DEFAULT_BASE_URL = "https://azapimdev.worldbank.org/maifactory/openai/"
+DEFAULT_AUTH_ENV = "DEV_DESKTOP"
+DEFAULT_MODEL = "gpt-4o"
+
+
+class CompanyAuthError(RuntimeError):
+    """Company access could not be set up. The message says what to fix."""
+
+
+def company_model() -> str:
+    return os.environ.get("MAIFACTORY_MODEL", DEFAULT_MODEL)
+
+
+def company_client():
+    """An OpenAI-protocol client signed in through the bank.
+
+    Returns a fresh client with a fresh token. Tokens are short-lived, so a
+    long chat session that starts getting 401s should simply call this again
+    rather than try to refresh anything in place.
+    """
+    team = os.environ.get("WB_TEAM_NAME", "").strip()
+    if not team:
+        raise CompanyAuthError(
+            "WB_TEAM_NAME is not set. The gateway requires a team name on "
+            "every request. Set it once, for example: export WB_TEAM_NAME=gld"
+        )
+
+    try:
+        from itsai.platform.authentication import DesktopToken
+    except ImportError as exc:
+        raise CompanyAuthError(
+            "the itsai package is not installed. It is the bank's internal "
+            "auth library; install it from the internal index on a bank "
+            "machine. On a machine without it, run with --provider anthropic."
+        ) from exc
+    try:
+        from openai import OpenAI
+    except ImportError as exc:
+        raise CompanyAuthError(
+            "the openai package is not installed (pip install openai). The "
+            "bank gateway speaks the OpenAI protocol, so the client is the "
+            "openai SDK even though the model behind it may vary."
+        ) from exc
+
+    credential = DesktopToken()
+    token = credential.get_token(env=os.environ.get("WB_AUTH_ENV", DEFAULT_AUTH_ENV))
+    # Some versions hand back the raw string, some an object carrying .token.
+    token = getattr(token, "token", token)
+
+    return OpenAI(
+        base_url=os.environ.get("MAIFACTORY_BASE_URL", DEFAULT_BASE_URL),
+        api_key=token,
+        default_headers={
+            "x-source-type": "interactive",
+            "x-team-name": team,
+        },
+    )

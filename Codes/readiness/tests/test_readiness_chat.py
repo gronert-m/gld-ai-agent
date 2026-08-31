@@ -1,0 +1,227 @@
+"""Offline tests for the readiness chat.
+
+No network is touched and no model is called. The two provider loops are
+exercised with fake clients that return canned responses, which proves the
+message assembly each protocol requires: Anthropic's tool_result blocks in a
+user turn, and OpenAI's role-"tool" entries keyed by tool_call_id. The live
+gateway needs a bank machine and a sign-in, so it cannot be tested here.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import readiness_chat as rc
+import wb_auth
+
+
+def make_metadata(tmp: Path) -> Path:
+    meta = tmp / "Work" / "ai_run" / "metadata"
+    meta.mkdir(parents=True)
+    (meta / "data_check.json").write_text(json.dumps({
+        "survey_id": "SCN_2024_LFS_V01_M",
+        "status": "completed_with_findings",
+        "situation": "both",
+        "harmonization_can_begin": True,
+        "counts": {"names_total": 2, "names_disagreed": 1},
+        "rows": [
+            {"filename": "income", "extensions": ".dta, .csv", "equivalence": "",
+             "reasons": "numeric_summary: wage mean 48210 vs 41880", "method": "profile"},
+            {"filename": "roster", "extensions": ".dta", "equivalence": ".dta",
+             "reasons": "", "method": "digest"},
+        ],
+        "conversions_needed": ["Data/Original/x.csv"],
+        "duplicate_files": [],
+    }))
+    return meta
+
+
+def make_docs(tmp: Path) -> Path:
+    docs = tmp / "out"
+    docs.mkdir(parents=True)
+    (docs / "review_table.csv").write_text(
+        "original_filename,recommended_action,review_reason\n"
+        "q.pdf,auto_file,\n"
+        "mystery.pdf,needs_human,classified_unknown\n"
+    )
+    return docs
+
+
+class TestTools(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.tools, self.dispatch = rc.build_tools(make_metadata(tmp), make_docs(tmp))
+
+    def test_list_problems_carries_both_checks(self):
+        out = json.loads(self.dispatch("list_problems", {}))
+        self.assertTrue(out["data_check"]["harmonization_can_begin"])
+        self.assertEqual(len(out["data_check"]["problem_datasets"]), 1)
+        self.assertEqual(out["data_check"]["problem_datasets"][0]["filename"], "income")
+        self.assertEqual(out["doc_review"]["needs_human_count"], 1)
+        self.assertEqual(
+            out["doc_review"]["needs_human"][0]["original_filename"], "mystery.pdf"
+        )
+
+    def test_read_report_refuses_unknown_files(self):
+        self.assertIn("not a readiness report",
+                      self.dispatch("read_report", {"name": "../../etc/passwd"}))
+        self.assertIn("not a readiness report",
+                      self.dispatch("read_report", {"name": "secrets.txt"}))
+
+    def test_read_report_reads_a_known_file(self):
+        text = self.dispatch("read_report", {"name": "data_check.json"})
+        self.assertIn("SCN_2024_LFS_V01_M", text)
+
+    def test_a_tool_error_is_returned_not_raised(self):
+        # A dispatch call must never crash the chat loop.
+        self.assertIn("unknown tool", self.dispatch("nope", {}))
+
+
+class TestOpenAILoop(unittest.TestCase):
+    """The bank gateway speaks the OpenAI protocol; prove the loop shape."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.tools, self.dispatch = rc.build_tools(make_metadata(tmp), None)
+
+    @staticmethod
+    def _tool_call(call_id, name, arguments):
+        return SimpleNamespace(
+            id=call_id,
+            function=SimpleNamespace(name=name, arguments=arguments),
+            model_dump=lambda: {
+                "id": call_id, "type": "function",
+                "function": {"name": name, "arguments": arguments},
+            },
+        )
+
+    def test_tool_round_trip(self):
+        calls = []
+
+        class FakeCompletions:
+            def create(inner, model, messages, tools):
+                calls.append([dict(m) for m in messages])
+                if len(calls) == 1:
+                    msg = SimpleNamespace(
+                        content=None,
+                        tool_calls=[self._tool_call("call_1", "list_problems", "{}")],
+                    )
+                else:
+                    msg = SimpleNamespace(content="income disagrees on the mean.",
+                                          tool_calls=None)
+                return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+
+        client = SimpleNamespace(
+            chat=SimpleNamespace(completions=FakeCompletions())
+        )
+        messages = [{"role": "system", "content": rc.SYSTEM},
+                    {"role": "user", "content": "what are the problems?"}]
+        reply = rc.turn_openai(client, "gpt-4o", messages, self.tools, self.dispatch)
+
+        self.assertEqual(reply, "income disagrees on the mean.")
+        # Second request must carry: assistant-with-tool_calls, then the tool
+        # result keyed by the same id. Splitting or re-keying breaks the API.
+        second = calls[1]
+        self.assertEqual(second[2]["role"], "assistant")
+        self.assertEqual(second[2]["tool_calls"][0]["id"], "call_1")
+        self.assertEqual(second[3]["role"], "tool")
+        self.assertEqual(second[3]["tool_call_id"], "call_1")
+        self.assertIn("income", second[3]["content"])
+
+    def test_tool_schema_converts_to_function_format(self):
+        converted = rc.to_openai_tools(self.tools)
+        self.assertEqual(converted[0]["type"], "function")
+        self.assertEqual(converted[0]["function"]["name"], "list_problems")
+        self.assertIn("parameters", converted[0]["function"])
+
+    def test_runaway_tool_loop_is_bounded(self):
+        class FakeCompletions:
+            def create(inner, model, messages, tools):
+                msg = SimpleNamespace(
+                    content=None,
+                    tool_calls=[self._tool_call("c", "list_problems", "{}")],
+                )
+                return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+
+        client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+        messages = [{"role": "system", "content": rc.SYSTEM},
+                    {"role": "user", "content": "loop forever"}]
+        reply = rc.turn_openai(client, "gpt-4o", messages, self.tools, self.dispatch)
+        self.assertIn("too many tool rounds", reply)
+
+
+class TestAnthropicLoop(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.tools, self.dispatch = rc.build_tools(make_metadata(tmp), None)
+
+    def test_tool_round_trip(self):
+        calls = []
+
+        class FakeMessages:
+            def create(inner, **kwargs):
+                calls.append(kwargs["messages"][:])
+                if len(calls) == 1:
+                    content = [SimpleNamespace(type="tool_use", id="tu_1",
+                                               name="list_problems", input={})]
+                    return SimpleNamespace(content=content, stop_reason="tool_use")
+                content = [SimpleNamespace(type="text",
+                                           text="income disagrees on the mean.")]
+                return SimpleNamespace(content=content, stop_reason="end_turn")
+
+        client = SimpleNamespace(messages=FakeMessages())
+        messages = [{"role": "user", "content": "what are the problems?"}]
+        reply = rc.turn_anthropic(client, "claude-opus-4-8", messages,
+                                  self.tools, self.dispatch)
+
+        self.assertEqual(reply, "income disagrees on the mean.")
+        second = calls[1]
+        results = second[2]["content"]
+        self.assertEqual(results[0]["type"], "tool_result")
+        self.assertEqual(results[0]["tool_use_id"], "tu_1")
+        self.assertIn("income", results[0]["content"])
+
+
+class TestCompanyAuth(unittest.TestCase):
+    def test_missing_team_name_fails_with_the_fix(self):
+        import os
+        old = os.environ.pop("WB_TEAM_NAME", None)
+        try:
+            with self.assertRaises(wb_auth.CompanyAuthError) as caught:
+                wb_auth.company_client()
+            self.assertIn("WB_TEAM_NAME", str(caught.exception))
+        finally:
+            if old is not None:
+                os.environ["WB_TEAM_NAME"] = old
+
+    def test_missing_itsai_names_the_package_and_the_fallback(self):
+        import os
+        os.environ["WB_TEAM_NAME"] = "gld-test"
+        try:
+            try:
+                import itsai  # noqa: F401
+                self.skipTest("itsai installed on this machine")
+            except ImportError:
+                pass
+            with self.assertRaises(wb_auth.CompanyAuthError) as caught:
+                wb_auth.company_client()
+            self.assertIn("itsai", str(caught.exception))
+            self.assertIn("anthropic", str(caught.exception))
+        finally:
+            os.environ.pop("WB_TEAM_NAME", None)
+
+
+if __name__ == "__main__":
+    unittest.main()

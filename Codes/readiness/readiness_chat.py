@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+"""A chatbox over one survey's readiness reports.
+
+Run it after the checks. It reads what data-check and doc-review wrote and
+answers questions: what is ready, what the problems are, why a dataset
+disagreed, which documents were held for a person. It is READ-ONLY. It never
+converts, waives, files, or changes anything. It reads and explains, and
+proposes work for a person to approve.
+
+    python3 readiness_chat.py --data <survey>/Work/ai_run/metadata \\
+                              --docs <docreview out folder>
+
+Either folder may be omitted; the chat covers whichever reports exist.
+
+Providers:
+  --provider company     (default) the World Bank gateway. OpenAI protocol,
+                         token minted at runtime by the bank's itsai package.
+                         Needs WB_TEAM_NAME set; see wb_auth.py.
+  --provider anthropic   a personal Anthropic key (ANTHROPIC_API_KEY or an
+                         `ant auth login` profile), for work off the bank
+                         network.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import wb_auth
+
+ANTHROPIC_MODEL = "claude-opus-4-8"
+MAX_REPORT_CHARS = 40_000
+MAX_TOOL_ROUNDS = 8
+
+# The only files the chat may read: what the two checks write, nothing else.
+DATA_REPORTS = {
+    "data_check.json",
+    "data_check.md",
+    "data_check.csv",
+    "conversion_log.md",
+    "stata_input_preparation.json",
+    "stata_input_preparation.md",
+    "stata_input_preparation.csv",
+    "dataset_profiles.json",
+    "manual_conversions.json",
+}
+DOC_REPORTS = {
+    "review_table.md",
+    "review_table.csv",
+}
+
+SYSTEM = """You are a readiness assistant for one survey in the World Bank GLD.
+
+Two checks have already run and written reports. Data-check compares the copies
+of each dataset and says whether harmonization can begin. Doc-review names and
+files the survey's documents and says which need a person. You help a
+harmonizer read those reports. You are READ-ONLY: you never convert, waive,
+file, or change anything. When the user wants an action taken, describe exactly
+what you would do and say a person must run it.
+
+Vocabulary you must use correctly:
+- harmonization_can_begin: yes only when Data/Stata holds a real .dta.
+- A data comparison verdict is agrees, disagrees, or not_checked. not_checked
+  means a file could not be opened, which is NOT the same as a disagreement.
+- A "held back" conversion means the tool would not convert a file because it
+  could not be sure, and a person must look.
+- column_wiped means a column has values on one side and is empty on the other.
+  That is the exact silent-bad-conversion data-check exists to catch.
+- In doc-review, certainty is sure / review / not_applicable. There is no
+  numeric confidence anywhere. needs_human means a person decides.
+
+Answer plainly and briefly. Lead with the answer. When you state a problem,
+name the dataset or document and quote the reason from the report, not a
+guess."""
+
+
+# ---------------------------------------------------------------------------
+# tools (shared by both providers)
+# ---------------------------------------------------------------------------
+
+
+def build_tools(data_dir: Path | None, docs_dir: Path | None):
+    """Tool schemas plus a dispatch function, scoped to the given folders."""
+
+    known: dict[str, Path] = {}
+    if data_dir:
+        for name in DATA_REPORTS:
+            known[name] = data_dir / name
+    if docs_dir:
+        for name in DOC_REPORTS:
+            known[name] = docs_dir / name
+        for log in sorted(docs_dir.glob("doc_actions_*.log")):
+            known[log.name] = log
+
+    def list_problems() -> str:
+        out: dict = {"reports_available": sorted(k for k, v in known.items() if v.exists())}
+
+        data_path = known.get("data_check.json")
+        if data_path and data_path.exists():
+            d = json.loads(data_path.read_text())
+            out["data_check"] = {
+                "survey_id": d.get("survey_id"),
+                "status": d.get("status"),
+                "situation": d.get("situation"),
+                "harmonization_can_begin": d.get("harmonization_can_begin"),
+                "counts": d.get("counts", {}),
+                "problem_datasets": [
+                    {
+                        "filename": row.get("filename"),
+                        "extensions": row.get("extensions"),
+                        "equivalence": row.get("equivalence"),
+                        "reasons": reason,
+                        "method": row.get("method"),
+                    }
+                    for row in d.get("rows", [])
+                    if (reason := (row.get("reasons") or "").strip())
+                ],
+                "conversions_needed": d.get("conversions_needed", []),
+                "duplicate_files": d.get("duplicate_files", []),
+            }
+        else:
+            out["data_check"] = "no data_check.json found"
+
+        prep_path = known.get("stata_input_preparation.json")
+        if prep_path and prep_path.exists():
+            p = json.loads(prep_path.read_text())
+            out["conversion"] = {
+                "status": p.get("status"),
+                "converted_count": p.get("converted_count"),
+                "held_back_files": p.get("held_back_files", []),
+                "returncode": p.get("returncode"),
+            }
+
+        docs_path = known.get("review_table.csv")
+        if docs_path and docs_path.exists():
+            import csv as _csv
+
+            with docs_path.open(newline="", encoding="utf-8") as handle:
+                rows = list(_csv.DictReader(handle))
+            needs_human = [
+                {k: row.get(k) for k in row if row.get(k)}
+                for row in rows
+                if (row.get("recommended_action") or "").strip() != "auto_file"
+            ]
+            out["doc_review"] = {
+                "documents_total": len(rows),
+                "needs_human_count": len(needs_human),
+                "needs_human": needs_human[:30],
+            }
+        return json.dumps(out, indent=2, default=str)
+
+    def read_report(name: str) -> str:
+        if name not in known:
+            return f"'{name}' is not a readiness report. Known: {sorted(known)}"
+        path = known[name]
+        if not path.exists():
+            return f"{name} was not produced for this survey."
+        text = path.read_text(errors="replace")
+        if len(text) > MAX_REPORT_CHARS:
+            return text[:MAX_REPORT_CHARS] + (
+                f"\n\n[truncated, {len(text) - MAX_REPORT_CHARS} more characters]"
+            )
+        return text
+
+    tools = [
+        {
+            "name": "list_problems",
+            "description": "The survey's readiness picture in one call: the "
+                           "data verdict, every dataset with a finding, "
+                           "conversion state, and the documents waiting on a "
+                           "person. Start here for 'what are the problems'.",
+            "input_schema": {"type": "object", "properties": {}, "required": []},
+        },
+        {
+            "name": "read_report",
+            "description": "Read the full text of one readiness report file, "
+                           "for detail list_problems does not carry.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "required": ["name"],
+            },
+        },
+    ]
+
+    def dispatch(name: str, args: dict) -> str:
+        try:
+            if name == "list_problems":
+                return list_problems()
+            if name == "read_report":
+                return read_report(str(args.get("name", "")))
+            return f"unknown tool: {name}"
+        except Exception as exc:  # surfaced to the model, never crashes the chat
+            return f"tool {name} failed: {type(exc).__name__}: {exc}"
+
+    return tools, dispatch
+
+
+# ---------------------------------------------------------------------------
+# the two provider loops
+# ---------------------------------------------------------------------------
+
+
+def turn_anthropic(client, model, messages, tools, dispatch) -> str:
+    """One user turn against the Anthropic protocol. Mutates ``messages``."""
+    for _ in range(MAX_TOOL_ROUNDS):
+        resp = client.messages.create(
+            model=model,
+            max_tokens=16000,
+            system=SYSTEM,
+            tools=tools,
+            thinking={"type": "adaptive"},
+            messages=messages,
+        )
+        messages.append({"role": "assistant", "content": resp.content})
+        if resp.stop_reason != "tool_use":
+            return "".join(b.text for b in resp.content if b.type == "text")
+        results = [
+            {
+                "type": "tool_result",
+                "tool_use_id": block.id,
+                "content": dispatch(block.name, block.input or {}),
+            }
+            for block in resp.content
+            if block.type == "tool_use"
+        ]
+        messages.append({"role": "user", "content": results})
+    return "(stopped: too many tool rounds in one turn)"
+
+
+def to_openai_tools(tools) -> list[dict]:
+    """The same tool set in the OpenAI protocol's function format."""
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": t["name"],
+                "description": t["description"],
+                "parameters": t["input_schema"],
+            },
+        }
+        for t in tools
+    ]
+
+
+def turn_openai(client, model, messages, tools, dispatch) -> str:
+    """One user turn against the OpenAI protocol (the bank gateway).
+
+    ``messages`` here is OpenAI-shaped: the system prompt is messages[0] and
+    tool results are role "tool" entries keyed by tool_call_id.
+    """
+    oa_tools = to_openai_tools(tools)
+    for _ in range(MAX_TOOL_ROUNDS):
+        resp = client.chat.completions.create(
+            model=model,
+            messages=messages,
+            tools=oa_tools,
+        )
+        choice = resp.choices[0]
+        msg = choice.message
+        messages.append(
+            {
+                "role": "assistant",
+                "content": msg.content,
+                **(
+                    {"tool_calls": [tc.model_dump() for tc in msg.tool_calls]}
+                    if msg.tool_calls
+                    else {}
+                ),
+            }
+        )
+        if not msg.tool_calls:
+            return msg.content or ""
+        for call in msg.tool_calls:
+            try:
+                args = json.loads(call.function.arguments or "{}")
+            except ValueError:
+                args = {}
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "content": dispatch(call.function.name, args),
+                }
+            )
+    return "(stopped: too many tool rounds in one turn)"
+
+
+# ---------------------------------------------------------------------------
+# main
+# ---------------------------------------------------------------------------
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, default=None,
+                        help="the data-check metadata folder "
+                             "(<survey>/Work/ai_run/metadata)")
+    parser.add_argument("--docs", type=Path, default=None,
+                        help="the doc-review output folder (review_table.*)")
+    parser.add_argument("--provider", choices=("company", "anthropic"),
+                        default="company")
+    args = parser.parse_args()
+
+    if not args.data and not args.docs:
+        parser.error("give at least one of --data / --docs")
+    for label, folder in (("--data", args.data), ("--docs", args.docs)):
+        if folder and not folder.is_dir():
+            parser.error(f"{label}: not a folder: {folder}")
+
+    tools, dispatch = build_tools(args.data, args.docs)
+
+    if args.provider == "company":
+        try:
+            client = wb_auth.company_client()
+        except wb_auth.CompanyAuthError as exc:
+            sys.exit(f"company access failed: {exc}")
+        model = wb_auth.company_model()
+        messages: list[dict] = [{"role": "system", "content": SYSTEM}]
+        run_turn = lambda text: turn_openai(client, model, messages, tools, dispatch)
+    else:
+        import anthropic
+
+        client = anthropic.Anthropic()
+        model = ANTHROPIC_MODEL
+        messages = []
+        run_turn = lambda text: turn_anthropic(client, model, messages, tools, dispatch)
+
+    print(f"Readiness chat ({args.provider}, {model}). Ask a question, or 'exit'.\n")
+    while True:
+        try:
+            user = input("you> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if user.lower() in {"exit", "quit"}:
+            break
+        if not user:
+            continue
+        messages.append({"role": "user", "content": user})
+        try:
+            reply = run_turn(user)
+        except Exception as exc:
+            print(f"\n[error] {type(exc).__name__}: {exc}\n"
+                  "If this is a 401, the bank token has expired - restart the "
+                  "chat to sign in again.\n")
+            continue
+        print(f"\n{reply}\n")
+
+
+if __name__ == "__main__":
+    main()
