@@ -186,6 +186,18 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                 "needs_human_count": len(needs_human),
                 "needs_human": needs_human[:30],
             }
+
+        if survey is not None:
+            waivers, store_error = survey._load_waivers_or_error()
+            if store_error:
+                out["waivers"] = store_error
+            elif waivers:
+                out["waivers"] = [
+                    {"target": entry.get("target"),
+                     "reason": entry.get("reason"),
+                     "status": survey.waiver_status(entry)}
+                    for entry in waivers
+                ]
         return json.dumps(out, indent=2, default=str)
 
     def read_report(name: str) -> str:
@@ -226,7 +238,9 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
 
     survey = None
     if survey_root is not None:
-        survey = survey_tools_mod.SurveyTools(survey_root, metadata_dir=data_dir)
+        survey = survey_tools_mod.SurveyTools(
+            survey_root, metadata_dir=data_dir, docs_dir=docs_dir
+        )
         tools = tools + survey_tools_mod.tool_schemas()
 
     def dispatch(name: str, args: dict) -> str:

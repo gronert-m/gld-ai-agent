@@ -257,3 +257,97 @@ class TestReviewLoopTools(unittest.TestCase):
             diff = json.loads(tools.diff_reports())
             self.assertEqual(diff["findings_cleared"], [])
             self.assertEqual(diff["findings_new"], [])
+
+
+class TestReviewFixes(unittest.TestCase):
+    """Regression pins for the adversarial-review findings."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.survey = make_survey(tmp)
+        self.meta = tmp / "metadata"
+        self.meta.mkdir()
+        (self.meta / "data_check.json").write_text(json.dumps({
+            "survey_id": "S", "status": "completed_with_findings",
+            "harmonization_can_begin": True, "counts": {},
+            "rows": [{"filename": "a", "reasons": "numeric_summary: wage 10 vs 99"}],
+            "conversions_needed": [],
+        }))
+        self.tools = SurveyTools(self.survey, metadata_dir=self.meta)
+
+    def test_a_waiver_on_one_file_cannot_silence_another(self):
+        # The unanchored substring bug: waiving clean b.csv used to clear the
+        # finding on dataset "a", because "a" appears inside "Data/Stata".
+        self.tools.waive("Data/Stata/b.csv", "b is fine", confirm=lambda _: "yes")
+        out = json.loads(self.tools.assess_readiness())
+        self.assertEqual(out["verdict"], "needs_human")
+        self.assertTrue(any("wage" in u for u in out["unresolved"]))
+        # waiving the right file still works
+        self.tools.waive("Data/Stata/a.csv", "a reviewed", confirm=lambda _: "yes")
+        out = json.loads(self.tools.assess_readiness())
+        self.assertEqual(out["verdict"], "ready")
+
+    def test_control_characters_never_reach_the_prompt_or_the_record(self):
+        evil = "benign\x1b[1A\x1b[2K\x1b[Gforged target line"
+        self.tools.waive("Data/Stata/a.csv", evil, confirm=lambda _: "yes")
+        stored = self.tools.load_waivers()[0]["reason"]
+        self.assertNotIn("\x1b", stored)
+        self.assertIn("benign", stored)
+
+    def test_a_corrupt_waiver_store_is_never_overwritten(self):
+        path = self.meta / "waivers.json"
+        path.write_text('{"waivers": [{"target": "Data/Stata/a.csv"')  # truncated
+        out = self.tools.waive("Data/Stata/b.csv", "x", confirm=lambda _: "yes")
+        self.assertIn("refusing to write", out)
+        self.assertIn("corrupt", out)
+        # the broken bytes are still there, untouched, for a person to fix
+        self.assertIn('"Data/Stata/a.csv"', path.read_text())
+        self.assertIn("corrupt", self.tools.read_proposals())
+        out = json.loads(self.tools.assess_readiness())
+        self.assertTrue(any("waivers" in u for u in out["unresolved"]))
+
+    def test_search_refuses_unknown_formats_and_never_matches_its_own_wrapper(self):
+        self.assertIn("cannot be searched",
+                      self.tools.search_document("Doc/odd.xyz", "reader"))
+        # "<document" is this module's wrapper, not file content
+        self.assertIn("not found",
+                      self.tools.search_document("Doc/note.txt", "<document"))
+        out = self.tools.search_document("Doc/note.txt", "questionnaire")
+        self.assertIn("the whole file", out)
+
+    def test_zero_row_dta_previews_instead_of_erroring(self):
+        import pandas as pd
+        empty = self.survey / "Data" / "Stata" / "empty.dta"
+        pd.DataFrame({"id": pd.Series(dtype="int32")}).to_stata(empty, write_index=False)
+        out = self.tools.preview_rows("Data/Stata/empty.dta")
+        self.assertNotIn("could not read", out)
+        self.assertIn("first 0 rows", out)
+
+    def test_assess_honours_an_explicit_docs_dir(self):
+        docs = Path(self._tmp.name) / "somewhere_else"
+        docs.mkdir()
+        (docs / "review_table.csv").write_text(
+            "original_filename,recommended_action,evidence_summary\n"
+            "m.pdf,needs_human,classified as Unknown\n"
+        )
+        tools = SurveyTools(self.survey, metadata_dir=self.meta, docs_dir=docs)
+        out = json.loads(tools.assess_readiness())
+        self.assertIn("1 waiting on a person", out["documents"])
+
+    def test_list_problems_reports_waivers(self):
+        self.tools.waive("Data/Stata/a.csv", "reviewed", confirm=lambda _: "yes")
+        import readiness_chat as rc_mod
+        _, dispatch = rc_mod.build_tools(self.meta, None, survey_root=self.survey)
+        out = json.loads(dispatch("list_problems", {}))
+        self.assertEqual(out["waivers"][0]["target"], "Data/Stata/a.csv")
+        self.assertEqual(out["waivers"][0]["status"], "active")
+
+    def test_diff_states_its_rename_limitation(self):
+        history = self.meta / "history"
+        history.mkdir()
+        (history / "data_check_20260101T000000Z.json").write_text(
+            (self.meta / "data_check.json").read_text())
+        diff = json.loads(self.tools.diff_reports())
+        self.assertIn("renamed", diff["note"])

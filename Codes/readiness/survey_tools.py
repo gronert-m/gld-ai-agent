@@ -2,9 +2,14 @@
 
 These are the hands the chat gets when it is given a survey root: list the
 files, open a dataset's profile, compare two datasets, read a document's text,
-and log a proposal for a person to act on. Every tool is read-only except
-log_proposal, which appends to exactly one file in the metadata folder and
-touches nothing else. Nothing here converts, renames, moves, or deletes.
+tabulate and preview values, search documents, and run the review loop.
+
+Four tools write, all of them inside the metadata folder only: log_proposal
+appends to the proposals log, waive records a human-confirmed dismissal in
+waivers.json, assess_readiness writes readiness_assessment.json, and
+rerun_check snapshots the old report into history/ before refreshing it.
+Nothing here converts, renames, moves, or deletes, and nothing ever writes
+into the Data or Doc folders.
 
 Two rules shape every function:
 
@@ -66,11 +71,26 @@ def _read_frame(target: Path, columns: list[str] | None = None, nrows: int | Non
     ext = target.suffix.lower()
     if ext == ".dta":
         if nrows is not None:
-            with pd.read_stata(target, columns=columns, chunksize=nrows) as reader:
-                return next(iter(reader))
+            try:
+                with pd.read_stata(target, columns=columns,
+                                   chunksize=max(1, nrows)) as reader:
+                    return next(iter(reader)).head(max(0, nrows))
+            except StopIteration:
+                # a valid zero-row file yields no chunk at all
+                return pd.read_stata(target, columns=columns)
         return pd.read_stata(target, columns=columns)
     if ext == ".sav":
-        frame = pd.read_spss(target)  # no row bound in this reader
+        try:
+            import pyreadstat  # noqa: PLC0415 - bounds the read at the source
+
+            kwargs = {}
+            if columns:
+                kwargs["usecols"] = list(columns)
+            if nrows is not None:
+                kwargs["row_limit"] = max(1, nrows)
+            frame, _ = pyreadstat.read_sav(str(target), **kwargs)
+        except ImportError:
+            frame = pd.read_spss(target)  # unbounded fallback
     elif ext in {".csv", ".txt"}:
         frame = pd.read_csv(target, usecols=columns, nrows=nrows)
     elif ext in {".tsv", ".tab"}:
@@ -81,7 +101,11 @@ def _read_frame(target: Path, columns: list[str] | None = None, nrows: int | Non
         raise ValueError(f"no reader for {ext!r}")
     if columns:
         keep = [c for c in frame.columns if c in set(columns)]
-        frame = frame[keep]
+        # An empty keep means the requested column does not exist. Hand back
+        # the unfiltered frame so the caller can name the REAL columns
+        # instead of reporting "Columns: []".
+        if keep:
+            frame = frame[keep]
     if nrows is not None:
         frame = frame.head(nrows)
     return frame
@@ -98,11 +122,14 @@ def _sha256(path: Path) -> str:
 class SurveyTools:
     """The tool set for one survey folder. Construct once per chat session."""
 
-    def __init__(self, survey_root: Path, metadata_dir: Path | None = None) -> None:
+    def __init__(self, survey_root: Path, metadata_dir: Path | None = None,
+                 docs_dir: Path | None = None) -> None:
         self.root = Path(survey_root).resolve()
         if not self.root.is_dir():
             raise NotADirectoryError(f"not a folder: {self.root}")
         self.metadata_dir = Path(metadata_dir).resolve() if metadata_dir else None
+        self.docs_dir = Path(docs_dir).resolve() if docs_dir else None
+        self._sha_cache: dict[tuple, str] = {}
 
     # -- confinement ------------------------------------------------------
     def _inside(self, raw: str) -> Path:
@@ -303,15 +330,27 @@ class SurveyTools:
     def _waivers_path(self) -> Path | None:
         return self.metadata_dir / WAIVERS_FILENAME if self.metadata_dir else None
 
-    def load_waivers(self) -> list[dict]:
+    def _load_waivers_or_error(self) -> tuple[list[dict], str | None]:
+        """The waivers plus an error string when the file is unusable.
+
+        A corrupt waivers.json must never read as "no waivers": it holds
+        human decisions, and treating it as empty would let the next waive()
+        overwrite it and silently destroy them.
+        """
         path = self._waivers_path()
         if path is None or not path.exists():
-            return []
+            return [], None
         try:
             blob = json.loads(path.read_text())
-        except ValueError:
-            return []
-        return list(blob.get("waivers", []))
+        except ValueError as exc:
+            return [], f"waivers.json is corrupt ({exc}); fix or remove it by hand"
+        if not isinstance(blob, dict) or not isinstance(blob.get("waivers"), list):
+            return [], "waivers.json does not hold a {\"waivers\": [...]} object"
+        return list(blob["waivers"]), None
+
+    def load_waivers(self) -> list[dict]:
+        waivers, _ = self._load_waivers_or_error()
+        return waivers
 
     def waiver_status(self, entry: dict) -> str:
         """"active" while the waived file still matches its fingerprint.
@@ -326,7 +365,13 @@ class SurveyTools:
             return "void (target unusable)"
         if not target.is_file():
             return "void (file is gone)"
-        if _sha256(target) != entry.get("sha256"):
+        stat = target.stat()
+        key = (str(target), stat.st_mtime_ns, stat.st_size)
+        digest = self._sha_cache.get(key)
+        if digest is None:
+            digest = _sha256(target)
+            self._sha_cache[key] = digest
+        if digest != entry.get("sha256"):
             return "void (file changed since the waiver)"
         return "active"
 
@@ -335,7 +380,8 @@ class SurveyTools:
 
         The one gated verb: it asks the person at the keyboard to type yes
         before anything is written. The waiver is bound to the file's sha256,
-        and read back by list_problems and assess_readiness.
+        and read back by assess_readiness, read_proposals, and the waivers
+        section of list_problems.
         """
         path = self._waivers_path()
         if path is None:
@@ -343,16 +389,24 @@ class SurveyTools:
         resolved = self._inside(target)
         if not resolved.is_file():
             return f"{target!r} is not a file in this survey; a waiver binds to a file."
-        reason = " ".join(str(reason).split())[:500]
+        # Strip control characters: an ANSI escape smuggled into the reason
+        # (or a hostile filename) could rewrite the already-printed prompt on
+        # a real terminal, so the human would confirm something they never
+        # saw. Only printable characters reach print() or the record.
+        reason = " ".join(str(reason).split())
+        reason = "".join(ch for ch in reason if ch.isprintable())[:500]
         if not reason:
             return "a waiver needs a reason; give one."
         rel = str(resolved.relative_to(self.root))
-        print(f"\n  The chat proposes to WAIVE findings about {rel}:")
+        shown_rel = "".join(ch for ch in rel if ch.isprintable())
+        waivers, store_error = self._load_waivers_or_error()
+        if store_error:
+            return f"refusing to write: {store_error}."
+        print(f"\n  The chat proposes to WAIVE findings about {shown_rel}:")
         print(f"    reason: {reason}")
         answer = confirm("  Type yes to record this waiver: ").strip().lower()
         if answer != "yes":
             return "the person at the keyboard did not confirm; nothing was recorded."
-        waivers = self.load_waivers()
         waivers.append({
             "target": rel,
             "sha256": _sha256(resolved),
@@ -373,8 +427,10 @@ class SurveyTools:
             parts.append(proposals.read_text(errors="replace"))
         else:
             parts.append("(no proposals logged yet)")
-        waivers = self.load_waivers()
-        if waivers:
+        waivers, store_error = self._load_waivers_or_error()
+        if store_error:
+            parts.append(f"WAIVERS: {store_error}")
+        elif waivers:
             parts.append("WAIVERS:")
             for entry in waivers:
                 parts.append(json.dumps({**entry, "status": self.waiver_status(entry)}))
@@ -447,6 +503,8 @@ class SurveyTools:
             ),
             "counts_before": old.get("counts", {}),
             "counts_after": new.get("counts", {}),
+            "note": ("rows are compared by dataset name, so a renamed "
+                     "dataset reads as one cleared plus one new"),
         }
         return _capped(json.dumps(diff, indent=2))
 
@@ -470,15 +528,32 @@ class SurveyTools:
             return "there is no data_check.json; run the check first."
         data = json.loads(data_path.read_text())
 
+        waivers, store_error = self._load_waivers_or_error()
         waived_targets = {
-            entry["target"] for entry in self.load_waivers()
+            entry["target"] for entry in waivers
             if self.waiver_status(entry) == "active"
         }
 
         def is_waived(name: str) -> bool:
-            return any(name and name in target for target in waived_targets)
+            """Anchored match only: the full path, the filename, or the stem.
+
+            An unanchored substring test let a waiver on one file silence
+            findings about any dataset whose short name appeared anywhere in
+            the waived path, which defeated the per-file sha256 binding.
+            """
+            if not name:
+                return False
+            name_path = Path(str(name))
+            for target in waived_targets:
+                t = Path(target)
+                if (str(name) == target or name_path.name == t.name
+                        or name_path.stem == t.stem):
+                    return True
+            return False
 
         unresolved: list[str] = []
+        if store_error:
+            unresolved.append(f"waivers: {store_error}")
         for row in data.get("rows", []):
             reason = (row.get("reasons") or "").strip()
             if reason and not is_waived(row.get("filename", "")):
@@ -496,7 +571,10 @@ class SurveyTools:
 
         docs_note = "doc review not present"
         docs_pending = 0
-        docs_path = self.metadata_dir.parent / "docreview" / "review_table.csv"
+        if self.docs_dir is not None:
+            docs_path = self.docs_dir / "review_table.csv"
+        else:
+            docs_path = self.metadata_dir.parent / "docreview" / "review_table.csv"
         if docs_path.exists():
             import csv as _csv  # noqa: PLC0415
 
@@ -554,15 +632,20 @@ class SurveyTools:
         if column not in frame.columns:
             return (f"no column {column!r} in {path!r}. Columns: "
                     f"{list(frame.columns)[:40]}")
+        import pandas as pd  # noqa: PLC0415
+
         series = frame[column]
-        counts = series.value_counts(dropna=False).head(MAX_TAB_VALUES)
+        # One scan: every later number is derived from this value_counts.
+        all_counts = series.value_counts(dropna=False)
+        has_missing = any(pd.isna(value) for value in all_counts.index)
+        distinct = len(all_counts) - (1 if has_missing else 0)
         total = len(series)
         lines = [f"{column} in {target.name}: {total:,} rows, "
-                 f"{series.nunique(dropna=True)} distinct values"]
-        for value, count in counts.items():
+                 f"{distinct} distinct values"]
+        for value, count in all_counts.head(MAX_TAB_VALUES).items():
             share = 100.0 * count / total if total else 0.0
             lines.append(f"  {value!r}: {count:,}  ({share:.1f}%)")
-        if series.nunique(dropna=False) > MAX_TAB_VALUES:
+        if len(all_counts) > MAX_TAB_VALUES:
             lines.append(f"  ... only the top {MAX_TAB_VALUES} values shown")
         return _capped("\n".join(lines))
 
@@ -590,7 +673,13 @@ class SurveyTools:
         )
 
     def search_document(self, path: str, phrase: str) -> str:
-        """Find a phrase in a document, with page numbers for PDFs."""
+        """Find a phrase in a document, with page numbers for PDFs.
+
+        Searches the raw content, never this module's own wrappers or error
+        text. PDFs are scanned page by page up to MAX_SEARCH_PAGES; other
+        readable files are searched within the same byte bound read_document
+        uses, and the answer says how much was searched.
+        """
         target = self._inside(path)
         if not target.is_file():
             return f"{path!r} is not a file in this survey."
@@ -600,46 +689,62 @@ class SurveyTools:
         needle = phrase.lower()
         matches: list[str] = []
         ext = target.suffix.lower()
+
+        def collect(text: str, prefix: str = "") -> None:
+            low = text.lower()
+            start = 0
+            while (hit := low.find(needle, start)) != -1:
+                snippet = " ".join(
+                    text[max(0, hit - 80): hit + len(phrase) + 80].split()
+                )
+                matches.append(f"{prefix}...{snippet}...")
+                start = hit + len(phrase)
+                if len(matches) >= MAX_SEARCH_MATCHES:
+                    return
+
         try:
             if ext == ".pdf":
                 from pypdf import PdfReader  # noqa: PLC0415
 
                 reader = PdfReader(str(target))
-                for number, page in enumerate(reader.pages[:MAX_SEARCH_PAGES], start=1):
-                    text = (page.extract_text() or "")
-                    low = text.lower()
-                    start = 0
-                    while (hit := low.find(needle, start)) != -1:
-                        snippet = " ".join(
-                            text[max(0, hit - 80): hit + len(phrase) + 80].split()
-                        )
-                        matches.append(f"page {number}: ...{snippet}...")
-                        start = hit + len(phrase)
-                        if len(matches) >= MAX_SEARCH_MATCHES:
-                            break
+                scanned = 0
+                for number, page in enumerate(
+                    reader.pages[:MAX_SEARCH_PAGES], start=1
+                ):
+                    scanned = number
+                    collect(page.extract_text() or "", prefix=f"page {number}: ")
                     if len(matches) >= MAX_SEARCH_MATCHES:
                         break
-                scanned = min(len(reader.pages), MAX_SEARCH_PAGES)
                 where = f"{scanned} of {len(reader.pages)} pages scanned"
+            elif ext == ".docx":
+                import docx  # noqa: PLC0415
+
+                document = docx.Document(str(target))
+                collect("\n".join(p.text for p in document.paragraphs))
+                where = "the whole document"
+            elif ext in {".txt", ".csv", ".tsv", ".md", ".log", ".json"}:
+                with target.open("rb") as handle:
+                    raw = handle.read(MAX_TEXT_CHARS * 4)
+                    more = bool(handle.read(1))
+                collect(raw.decode("utf-8", errors="replace"))
+                where = ("the first part of the file; it continues past the "
+                         "search bound" if more else "the whole file")
             else:
-                body = self.read_document(path)
-                text = body
-                low = text.lower()
-                start = 0
-                while (hit := low.find(needle, start)) != -1:
-                    snippet = " ".join(
-                        text[max(0, hit - 80): hit + len(phrase) + 80].split()
-                    )
-                    matches.append(f"...{snippet}...")
-                    start = hit + len(phrase)
-                    if len(matches) >= MAX_SEARCH_MATCHES:
-                        break
-                where = "within the readable text"
+                return (f"no reader for {ext!r}, so it cannot be searched. "
+                        "This tool searches .pdf, .docx, and plain-text files.")
         except Exception as exc:
             return f"could not search {path!r}: {type(exc).__name__}: {exc}"
+
+        capped_note = (
+            f" (stopped at {MAX_SEARCH_MATCHES} matches)"
+            if len(matches) >= MAX_SEARCH_MATCHES else ""
+        )
         if not matches:
             return f"{phrase!r} was not found in {target.name} ({where})."
-        return _capped(f"{phrase!r} in {target.name} ({where}):\n" + "\n".join(matches))
+        return _capped(
+            f"{phrase!r} in {target.name} ({where}){capped_note}:\n"
+            + "\n".join(matches)
+        )
 
 
 def _capped(text: str) -> str:
@@ -783,8 +888,9 @@ def tool_schemas() -> list[dict]:
         {
             "name": "search_document",
             "description": "Find a phrase inside a document, with page "
-                           "numbers for PDFs. Searches the whole file, unlike "
-                           "read_document's first-pages cap.",
+                           "numbers for PDFs. Scans far more than "
+                           "read_document shows, and says how much of the "
+                           "file was searched.",
             "input_schema": {
                 "type": "object",
                 "properties": {
