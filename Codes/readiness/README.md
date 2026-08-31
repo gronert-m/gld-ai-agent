@@ -39,6 +39,10 @@ confined to the survey folder and size-capped:
   human dismissal (asks the person at the keyboard to type yes, and voids
   itself if the file changes); `assess_readiness` writes the one verdict,
   `readiness_assessment.json`: ready, needs_human, or not_ready
+- **act**: `rename_file` and `move_file` change real files inside the survey.
+  Each one prints exactly what will happen and waits for a typed yes; nothing
+  is ever overwritten or deleted, the provenance ReadMe can never be touched,
+  and every change lands in `chat_changes.json`
 
 Ask things like:
 

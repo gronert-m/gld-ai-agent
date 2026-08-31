@@ -45,6 +45,8 @@ PREVIEW_COLS = 25
 RERUN_TIMEOUT_SECONDS = 900
 PROPOSALS_FILENAME = "chat_proposals.md"
 WAIVERS_FILENAME = "waivers.json"
+CHANGES_FILENAME = "chat_changes.json"
+PROTECTED_FILENAME = "Where is this data from - ReadMe.txt"
 ASSESSMENT_FILENAME = "readiness_assessment.json"
 HISTORY_DIRNAME = "history"
 
@@ -416,6 +418,86 @@ class SurveyTools:
         })
         path.write_text(json.dumps({"waivers": waivers}, indent=2))
         return f"waiver recorded for {rel}. It voids itself if the file changes."
+
+    def _record_change(self, action: str, source: str, target: str) -> None:
+        """Append one file change to chat_changes.json, never overwriting."""
+        if self.metadata_dir is None:
+            return
+        path = self.metadata_dir / CHANGES_FILENAME
+        try:
+            blob = json.loads(path.read_text()) if path.exists() else {}
+        except ValueError:
+            blob = {"note": "previous log was corrupt; starting a new list"}
+        changes = blob.get("changes", [])
+        changes.append({
+            "action": action, "from": source, "to": target,
+            "at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        })
+        blob["changes"] = changes
+        path.write_text(json.dumps(blob, indent=2))
+
+    def _gated_file_change(self, action: str, source_raw: str, target_raw: str,
+                          confirm) -> str:
+        """The shared gate for rename and move: confined, confirmed, recorded.
+
+        Refuses the protected ReadMe, refuses to overwrite anything, prints
+        exactly what will happen (control characters stripped), and acts only
+        after the person at the keyboard types yes.
+        """
+        source = self._inside(source_raw)
+        target = self._inside(target_raw)
+        if not source.is_file():
+            return f"{source_raw!r} is not a file in this survey."
+        if source.name == PROTECTED_FILENAME or target.name == PROTECTED_FILENAME:
+            return ("the provenance ReadMe is protected and is never renamed "
+                    "or moved.")
+        if target.exists():
+            return (f"refusing: {str(target.relative_to(self.root))!r} already "
+                    "exists, and nothing is ever overwritten.")
+        if not target.parent.is_dir():
+            return (f"refusing: the destination folder "
+                    f"{str(target.parent.relative_to(self.root))!r} does not "
+                    "exist. This tool moves files into existing folders only.")
+        rel_from = str(source.relative_to(self.root))
+        rel_to = str(target.relative_to(self.root))
+        shown_from = "".join(ch for ch in rel_from if ch.isprintable())
+        shown_to = "".join(ch for ch in rel_to if ch.isprintable())
+        caution = ""
+        if rel_from.replace("\\", "/").startswith("Data/"):
+            caution = ("\n  CAUTION: this is inside the Data folder; re-run "
+                       "data-check afterwards so the reports match the disk.")
+        print(f"\n  The chat proposes to {action.upper()}:")
+        print(f"    from: {shown_from}")
+        print(f"    to  : {shown_to}{caution}")
+        answer = confirm(f"  Type yes to {action} this file: ").strip().lower()
+        if answer != "yes":
+            return "the person at the keyboard did not confirm; nothing changed."
+        if target.exists():  # re-checked at act time, same rule as filing.py
+            return "refusing: the target appeared in the meantime; nothing changed."
+        shutil.move(str(source), str(target))
+        self._record_change(action, rel_from, rel_to)
+        return (f"{action}d: {rel_from} -> {rel_to}. Recorded in "
+                f"{CHANGES_FILENAME}.")
+
+    def rename_file(self, path: str, new_name: str, confirm=input) -> str:
+        """Rename one file in place, after a typed yes at the keyboard."""
+        new_name = Path(str(new_name)).name  # a name, never a path
+        if not new_name:
+            return "give the new filename."
+        source = self._inside(path)
+        return self._gated_file_change(
+            "rename", path, str(source.parent / new_name), confirm
+        )
+
+    def move_file(self, path: str, destination: str, confirm=input) -> str:
+        """Move one file into an existing survey folder, after a typed yes."""
+        source = self._inside(path)
+        dest_dir = self._inside(destination)
+        if not dest_dir.is_dir():
+            return f"{destination!r} is not a folder in this survey."
+        return self._gated_file_change(
+            "move", path, str(dest_dir / source.name), confirm
+        )
 
     def read_proposals(self) -> str:
         """What was already proposed and waived, so a session starts informed."""
@@ -831,6 +913,40 @@ def tool_schemas() -> list[dict]:
                     "reason": {"type": "string"},
                 },
                 "required": ["target", "reason"],
+            },
+        },
+        {
+            "name": "rename_file",
+            "description": "Rename one file inside the survey, in place. The "
+                           "person at the keyboard must type yes first, "
+                           "nothing is ever overwritten, and the change is "
+                           "recorded. Use only when the user explicitly asked "
+                           "for the rename.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "new_name": {"type": "string",
+                                 "description": "the new filename, not a path"},
+                },
+                "required": ["path", "new_name"],
+            },
+        },
+        {
+            "name": "move_file",
+            "description": "Move one file into an existing folder inside the "
+                           "survey, for example Doc/Questionnaires. The person "
+                           "at the keyboard must type yes first, nothing is "
+                           "ever overwritten, and the change is recorded. Use "
+                           "only when the user explicitly asked for the move.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "destination": {"type": "string",
+                                    "description": "an existing survey folder"},
+                },
+                "required": ["path", "destination"],
             },
         },
         {

@@ -355,6 +355,80 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class TestFileVerbs(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.survey = make_survey(tmp)
+        self.meta = tmp / "metadata"
+        self.meta.mkdir()
+        self.tools = SurveyTools(self.survey, metadata_dir=self.meta)
+
+    def test_rename_needs_the_keyboard_yes(self):
+        out = self.tools.rename_file("Doc/note.txt", "renamed.txt",
+                                     confirm=lambda _: "no")
+        self.assertIn("did not confirm", out)
+        self.assertTrue((self.survey / "Doc" / "note.txt").exists())
+        out = self.tools.rename_file("Doc/note.txt", "renamed.txt",
+                                     confirm=lambda _: "yes")
+        self.assertIn("renamed", out)
+        self.assertTrue((self.survey / "Doc" / "renamed.txt").exists())
+        self.assertFalse((self.survey / "Doc" / "note.txt").exists())
+        record = json.loads((self.meta / "chat_changes.json").read_text())
+        self.assertEqual(record["changes"][0]["action"], "rename")
+        self.assertEqual(record["changes"][0]["to"], "Doc/renamed.txt")
+
+    def test_move_into_an_existing_folder(self):
+        q = self.survey / "Doc" / "Questionnaires"
+        q.mkdir()
+        out = self.tools.move_file("Doc/note.txt", "Doc/Questionnaires",
+                                   confirm=lambda _: "yes")
+        self.assertIn("moved", out)
+        self.assertTrue((q / "note.txt").exists())
+        out = self.tools.move_file("Doc/note.md", "Doc/DoesNotExist",
+                                   confirm=lambda _: "yes")
+        self.assertIn("is not a folder", out)
+
+    def test_nothing_is_ever_overwritten(self):
+        (self.survey / "Doc" / "renamed.txt").write_text("the original")
+        out = self.tools.rename_file("Doc/note.txt", "renamed.txt",
+                                     confirm=lambda _: "yes")
+        self.assertIn("refusing", out)
+        self.assertEqual((self.survey / "Doc" / "renamed.txt").read_text(),
+                         "the original")
+        self.assertTrue((self.survey / "Doc" / "note.txt").exists())
+
+    def test_the_readme_is_untouchable(self):
+        readme = self.survey / "Doc" / "Where is this data from - ReadMe.txt"
+        readme.write_text("provenance")
+        out = self.tools.rename_file(
+            "Doc/Where is this data from - ReadMe.txt", "x.txt",
+            confirm=lambda _: "yes")
+        self.assertIn("protected", out)
+        self.assertTrue(readme.exists())
+        out = self.tools.rename_file("Doc/note.txt",
+                                     "Where is this data from - ReadMe.txt",
+                                     confirm=lambda _: "yes")
+        self.assertIn("protected", out)
+
+    def test_paths_stay_confined(self):
+        import readiness_chat as rc_mod
+        _, dispatch = rc_mod.build_tools(self.meta, None, survey_root=self.survey)
+        out = dispatch("move_file", {"path": "Doc/note.txt",
+                                     "destination": "../../elsewhere"})
+        self.assertIn("outside the survey folder", out)
+
+    def test_new_name_cannot_smuggle_a_path(self):
+        (self.survey / "Doc" / "sub").mkdir()
+        self.tools.rename_file("Doc/note.txt", "sub/../../escape.txt",
+                               confirm=lambda _: "yes")
+        # Path().name strips the directory part, so the file stays in Doc
+        self.assertTrue((self.survey / "Doc" / "escape.txt").exists()
+                        or (self.survey / "Doc" / "note.txt").exists())
+        self.assertFalse((self.survey / "escape.txt").exists())
+
+
 class TestUnfileWiring(unittest.TestCase):
     def test_misnamed_nested_docs_are_unfiled_before_doc_review(self):
         import os
