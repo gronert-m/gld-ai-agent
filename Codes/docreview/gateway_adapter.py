@@ -185,6 +185,16 @@ class GatewayAdapter(ModelAdapter):
         usage = self._usage_from(response)
         with self._usage_lock:
             self._usage_total = self._usage_total + usage
+        try:
+            # The operator's daily meter, shared with the readiness chat.
+            # A ledger problem must never break a paid call that succeeded.
+            if str(_READINESS_DIR) not in sys.path:
+                sys.path.insert(0, str(_READINESS_DIR))
+            import usage_ledger  # noqa: PLC0415
+
+            usage_ledger.add(usage.input_tokens, usage.output_tokens)
+        except Exception:
+            pass
 
         return CallOutcome(
             raw=raw,

@@ -38,6 +38,7 @@ import sys
 from pathlib import Path
 
 import survey_tools as survey_tools_mod
+import usage_ledger
 import wb_auth
 
 ANTHROPIC_MODEL = "claude-opus-4-8"
@@ -56,23 +57,27 @@ def _tally(usage) -> None:
     SESSION_USAGE["requests"] += 1
     # The chat-completions protocol says prompt/completion; Responses and
     # Anthropic say input/output. Read whichever is present.
+    counted = {"input_tokens": 0, "output_tokens": 0}
     for ours, theirs in (("input_tokens", ("input_tokens", "prompt_tokens")),
                          ("output_tokens", ("output_tokens", "completion_tokens"))):
         for name in theirs:
             value = getattr(usage, name, None)
             if value is not None:
                 try:
-                    SESSION_USAGE[ours] += int(value)
+                    counted[ours] = int(value)
                 except (TypeError, ValueError):
-                    pass
+                    counted[ours] = 0
+                SESSION_USAGE[ours] += counted[ours]
                 break
+    usage_ledger.add(counted["input_tokens"], counted["output_tokens"])
 
 
 def usage_line() -> str:
     u = SESSION_USAGE
     return (f"session usage: {u['requests']} model request(s), "
             f"{u['input_tokens']:,} input tokens, "
-            f"{u['output_tokens']:,} output tokens")
+            f"{u['output_tokens']:,} output tokens\n"
+            + usage_ledger.today_line())
 # A filing session legitimately chains many gated actions in one turn (a
 # batch of renames and moves, each with its own typed yes), so the runaway
 # guard sits well above real use.

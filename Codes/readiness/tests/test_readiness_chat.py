@@ -458,3 +458,34 @@ class TestResponsesLoop(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestUsageLedger(unittest.TestCase):
+    def test_the_day_accumulates_across_sessions(self):
+        import os
+        import usage_ledger
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["GLD_USAGE_LEDGER"] = str(Path(tmp) / "ledger.json")
+            try:
+                usage_ledger.add(100, 5)
+                usage_ledger.add(200, 10)   # a "second session"
+                day = usage_ledger.today()
+                self.assertEqual(day["requests"], 2)
+                self.assertEqual(day["input_tokens"], 300)
+                self.assertEqual(day["output_tokens"], 15)
+                self.assertIn("today so far", usage_ledger.today_line())
+            finally:
+                os.environ.pop("GLD_USAGE_LEDGER", None)
+
+    def test_a_corrupt_ledger_never_breaks_a_call(self):
+        import os
+        import usage_ledger
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ledger.json"
+            path.write_text("{broken json")
+            os.environ["GLD_USAGE_LEDGER"] = str(path)
+            try:
+                usage_ledger.add(50, 2)  # must not raise
+                self.assertEqual(usage_ledger.today()["input_tokens"], 50)
+            finally:
+                os.environ.pop("GLD_USAGE_LEDGER", None)
