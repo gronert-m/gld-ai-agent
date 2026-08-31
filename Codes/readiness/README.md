@@ -1,5 +1,9 @@
 # Harmonization readiness: one command, then a chat
 
+First time on a machine? Follow [SETUP.md](SETUP.md): it walks every step
+from download to first run, with the fixes for every error seen in real
+setups (Windows commands, the team name, finding Stata, the new-window rule).
+
 The whole pipeline is one command. Give it the survey container folder, the
 one holding the `*_M` and `*_A_GLD` pair:
 
