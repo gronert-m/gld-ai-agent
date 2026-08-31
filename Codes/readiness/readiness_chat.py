@@ -42,6 +42,37 @@ import wb_auth
 
 ANTHROPIC_MODEL = "claude-opus-4-8"
 MAX_REPORT_CHARS = 40_000
+
+# Session-wide token tally, filled from every reply's usage block. Input
+# tokens grow with the conversation (the history is resent or referenced
+# each round), so the input total is the honest billable figure, not the
+# length of the final prompt.
+SESSION_USAGE = {"requests": 0, "input_tokens": 0, "output_tokens": 0}
+
+
+def _tally(usage) -> None:
+    if usage is None:
+        return
+    SESSION_USAGE["requests"] += 1
+    # The chat-completions protocol says prompt/completion; Responses and
+    # Anthropic say input/output. Read whichever is present.
+    for ours, theirs in (("input_tokens", ("input_tokens", "prompt_tokens")),
+                         ("output_tokens", ("output_tokens", "completion_tokens"))):
+        for name in theirs:
+            value = getattr(usage, name, None)
+            if value is not None:
+                try:
+                    SESSION_USAGE[ours] += int(value)
+                except (TypeError, ValueError):
+                    pass
+                break
+
+
+def usage_line() -> str:
+    u = SESSION_USAGE
+    return (f"session usage: {u['requests']} model request(s), "
+            f"{u['input_tokens']:,} input tokens, "
+            f"{u['output_tokens']:,} output tokens")
 # A filing session legitimately chains many gated actions in one turn (a
 # batch of renames and moves, each with its own typed yes), so the runaway
 # guard sits well above real use.
@@ -334,6 +365,7 @@ def turn_anthropic(client, model, messages, tools, dispatch,
             thinking={"type": "adaptive"},
             messages=messages,
         )
+        _tally(getattr(resp, "usage", None))
         messages.append({"role": "assistant", "content": resp.content})
         # Key on the presence of tool_use blocks, not on stop_reason. A turn
         # cut off by max_tokens can still end in a tool_use block, and every
@@ -395,6 +427,7 @@ def turn_openai(client, model, messages, tools, dispatch) -> str:
             messages=messages,
             tools=oa_tools,
         )
+        _tally(getattr(resp, "usage", None))
         choice = resp.choices[0]
         msg = choice.message
         messages.append(
@@ -505,6 +538,7 @@ def turn_responses(client, model, state, tools, dispatch) -> str:
         if server_state and state.get("previous_id"):
             kwargs["previous_response_id"] = state["previous_id"]
         resp = client.responses.create(**kwargs)
+        _tally(getattr(resp, "usage", None))
         items = list(getattr(resp, "output", None) or [])
         if server_state:
             state["previous_id"] = getattr(resp, "id", None) or state.get("previous_id")
@@ -627,7 +661,12 @@ def main() -> None:
             print()
             break
         if user.lower() in {"exit", "quit"}:
+            print(usage_line())
             break
+        if user.lower() in {"usage", "tokens"}:
+            # Answered locally: costs nothing and sends nothing.
+            print(f"\n{usage_line()}\n")
+            continue
         if not user:
             continue
         messages.append({"role": "user", "content": user})

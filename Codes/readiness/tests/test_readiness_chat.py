@@ -375,6 +375,27 @@ class TestResponsesLoop(unittest.TestCase):
         self.assertIn("function_call", kinds)
         self.assertIn("function_call_output", kinds)
 
+    def test_session_usage_accumulates(self):
+        from types import SimpleNamespace as NS
+        before = dict(rc.SESSION_USAGE)
+        calls = []
+
+        class FakeResponses:
+            def create(inner, model, instructions, input, tools, **kwargs):
+                calls.append(True)
+                return NS(id="r", status="completed", output=[],
+                          output_text="ok",
+                          usage=NS(input_tokens=100, output_tokens=7))
+
+        client = NS(responses=FakeResponses())
+        rc.turn_responses(client, "m", self._state(), self.tools, self.dispatch)
+        self.assertEqual(rc.SESSION_USAGE["requests"], before["requests"] + 1)
+        self.assertEqual(rc.SESSION_USAGE["input_tokens"],
+                         before["input_tokens"] + 100)
+        self.assertEqual(rc.SESSION_USAGE["output_tokens"],
+                         before["output_tokens"] + 7)
+        self.assertIn("input tokens", rc.usage_line())
+
     def test_flat_tool_schema(self):
         converted = rc.to_responses_tools(self.tools)
         self.assertEqual(converted[0]["type"], "function")
