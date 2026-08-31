@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# One command for the readiness pipeline: checks, then the chat.
+# Usage: harmonization-readiness /path/to/SURVEY_FOLDER
+exec python3 "$(dirname "$0")/run_readiness.py" "$@"

@@ -1,11 +1,41 @@
-# Readiness chat: talk to the reports after the checks run
+# Harmonization readiness: one command, then a chat
 
-This is a terminal chatbox over one survey's readiness output. Run the checks
-first (data-check, doc-review), then point the chat at what they wrote:
+The whole pipeline is one command. Give it the survey container folder, the
+one holding the `*_M` and `*_A_GLD` pair:
 
 ```bash
-export WB_TEAM_NAME=your-team-name    # once per shell
+export WB_TEAM_NAME=your-team-name        # once per shell; setx on Windows
+./harmonization-readiness /path/to/GEO_2024_LFS
+```
+
+(Windows: `harmonization-readiness.bat C:\path\to\GEO_2024_LFS`.)
+
+It runs data-check, runs doc-review when a model backend is available, writes
+everything to `<*_A_GLD>/Work/harmonization-readiness/`, and then opens the
+chat over the results. `--no-chat` runs the checks and stops; `--docs-live`
+includes doc-review (its classifier speaks the Anthropic protocol today, not
+the bank gateway, so it needs ANTHROPIC_API_KEY).
+
+## The chat
+
+The chat can also be run on its own against existing reports:
+
+```bash
 python3 readiness_chat.py --data <survey>/Work/ai_run/metadata --docs <docreview out>
+```
+
+When started through the one command it also carries survey tools: list the
+survey's files, open a dataset's profile, compare two datasets with
+data-check's own six-criteria engine, read a document's text, and log a
+proposal. All of it read-only and confined to the survey folder. The one
+write is `log_proposal`, which appends to `chat_proposals.md` in the metadata
+folder so review proposals survive the session. Ask things like:
+
+```
+you> open Data/Stata/income.dta and check the wage column
+you> compare income.dta against Data/Original/income.sav
+you> read the first pages of Doc/questionnaire.pdf
+you> log a proposal to reconvert income from the .sav
 ```
 
 Then ask it things:
