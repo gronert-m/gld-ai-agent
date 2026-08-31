@@ -396,12 +396,18 @@ def turn_openai(client, model, messages, tools, dispatch) -> str:
             try:
                 args = json.loads(call.function.arguments or "{}")
             except ValueError:
-                args = {}
+                # Malformed or cut-off arguments must never reach a tool -
+                # the set includes writes, and running a half-built call
+                # would act on arguments the model never finished stating.
+                output = ("the tool call arguments were malformed or cut "
+                          "off; the call was not executed. Make it again.")
+            else:
+                output = dispatch(call.function.name, args)
             messages.append(
                 {
                     "role": "tool",
                     "tool_call_id": call.id,
-                    "content": dispatch(call.function.name, args),
+                    "content": output,
                 }
             )
     return "(stopped: too many tool rounds in one turn)"
@@ -454,15 +460,24 @@ def turn_responses(client, model, state, tools, dispatch) -> str:
                             parts.append(getattr(block, "text", "") or "")
                 text = "".join(parts)
             return text or "(the gateway returned an empty reply)"
+        truncated = getattr(resp, "status", None) == "incomplete"
         for call in calls:
-            try:
-                args = json.loads(call.arguments or "{}")
-            except ValueError:
-                args = {}
+            output = None
+            if truncated:
+                output = ("this tool call was cut off before the turn "
+                          "finished and was not executed; make it again")
+            else:
+                try:
+                    args = json.loads(call.arguments or "{}")
+                except ValueError:
+                    output = ("the tool call arguments were malformed; the "
+                              "call was not executed. Make it again.")
+                else:
+                    output = dispatch(call.name, args)
             state["input"].append({
                 "type": "function_call_output",
                 "call_id": call.call_id,
-                "output": dispatch(call.name, args),
+                "output": output,
             })
     return "(stopped: too many tool rounds in one turn)"
 

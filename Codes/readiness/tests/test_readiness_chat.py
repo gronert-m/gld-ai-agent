@@ -292,8 +292,6 @@ class TestCompanyAuth(unittest.TestCase):
             os.environ.pop("WB_TEAM_NAME", None)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class TestResponsesLoop(unittest.TestCase):
@@ -358,3 +356,58 @@ class TestResponsesLoop(unittest.TestCase):
         self.assertEqual(converted[0]["type"], "function")
         self.assertEqual(converted[0]["name"], "list_problems")
         self.assertNotIn("function", converted[0])  # flat, not nested
+
+    def test_malformed_arguments_are_not_executed(self):
+        executed = []
+        calls = []
+
+        class FakeResponses:
+            def create(inner, model, instructions, input, tools):
+                calls.append(True)
+                if len(calls) == 1:
+                    return SimpleNamespace(
+                        output=[self._call_item("fc_x", "log_proposal",
+                                                '{"title": "waive dat')],
+                        output_text=None, status="completed",
+                    )
+                return SimpleNamespace(output=[], output_text="ok",
+                                       status="completed")
+
+        client = SimpleNamespace(responses=FakeResponses())
+        state = {"instructions": rc.SYSTEM,
+                 "input": [{"role": "user", "content": "x"}]}
+        rc.turn_responses(client, "m", state,
+                          self.tools, lambda n, a: executed.append(n) or "ran")
+        self.assertEqual(executed, [])  # the half-built call never ran
+        outputs = [i for i in state["input"]
+                   if isinstance(i, dict) and i.get("type") == "function_call_output"]
+        self.assertIn("not executed", outputs[0]["output"])
+
+    def test_truncated_turn_calls_are_not_executed(self):
+        executed = []
+        calls = []
+
+        class FakeResponses:
+            def create(inner, model, instructions, input, tools):
+                calls.append(True)
+                if len(calls) == 1:
+                    return SimpleNamespace(
+                        output=[self._call_item("fc_y", "list_problems", "{}")],
+                        output_text=None, status="incomplete",
+                    )
+                return SimpleNamespace(output=[], output_text="ok",
+                                       status="completed")
+
+        client = SimpleNamespace(responses=FakeResponses())
+        state = {"instructions": rc.SYSTEM,
+                 "input": [{"role": "user", "content": "x"}]}
+        rc.turn_responses(client, "m", state,
+                          self.tools, lambda n, a: executed.append(n) or "ran")
+        self.assertEqual(executed, [])
+        outputs = [i for i in state["input"]
+                   if isinstance(i, dict) and i.get("type") == "function_call_output"]
+        self.assertIn("cut off", outputs[0]["output"])
+
+
+if __name__ == "__main__":
+    unittest.main()

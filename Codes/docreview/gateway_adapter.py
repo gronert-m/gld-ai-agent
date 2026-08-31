@@ -35,6 +35,7 @@ from model_adapter import (
     ModelCallError,
     TransientModelError,
     Usage,
+    assert_no_sampling_params,
 )
 
 _READINESS_DIR = Path(__file__).resolve().parent.parent / "readiness"
@@ -112,7 +113,7 @@ class GatewayAdapter(ModelAdapter):
                 {"role": role, "content": [{"type": part_type, "text": body}]}
             )
 
-        return {
+        request = {
             "model": self.model_id,
             "instructions": (
                 "You classify one survey document at a time and return exactly "
@@ -122,16 +123,23 @@ class GatewayAdapter(ModelAdapter):
             "input": input_items,
             "max_output_tokens": self.max_output_tokens,
         }
+        assert_no_sampling_params(request)
+        return request
 
     # ---- client ----------------------------------------------------------
     def _build_client(self) -> Any:
         # One retry mechanism, same as the Anthropic path: the SDK's own
         # retries are turned off and the two bounded loops in classify() are
         # the only retries in the system.
-        wb_auth = _load_wb_auth()
         try:
+            wb_auth = _load_wb_auth()
             client = wb_auth.company_client()
-        except wb_auth.CompanyAuthError as exc:
+        except ModelCallError:
+            raise
+        except Exception as exc:
+            # Everything here folds into the pipeline's own vocabulary: a
+            # missing wb_auth module or a failed sign-in must surface as the
+            # one error type response_provider knows, never a raw traceback.
             raise ModelCallError(f"bank gateway sign-in failed: {exc}") from exc
         return client.with_options(max_retries=0, timeout=self.timeout_seconds)
 
@@ -156,6 +164,24 @@ class GatewayAdapter(ModelAdapter):
         if status == "incomplete":
             truncated = getattr(details, "reason", None) == "max_output_tokens"
 
+        # A refusal or a filtered response is not a verdict about the
+        # document and must never be recorded as one - same rule as the base
+        # class. Left unguarded it would read as empty text, burn the repair
+        # budget, and end as schema_validation_failed, which blocks the batch
+        # while pointing the operator at JSON parsing.
+        refusal = self._refusal_text(response)
+        if refusal is not None:
+            raise ModelCallError(f"model refused the request ({refusal!r})")
+        if status == "incomplete" and getattr(details, "reason", None) == "content_filter":
+            raise ModelCallError("the gateway content filter removed the model output")
+        if status == "failed":
+            error = getattr(response, "error", None)
+            code = getattr(error, "code", None) or ""
+            message = getattr(error, "message", None) or "no error message"
+            if str(code) in {"server_error", "rate_limit_exceeded"}:
+                raise TransientModelError(f"gateway response failed: {code}: {message}")
+            raise ModelCallError(f"gateway response failed: {code}: {message}")
+
         usage = self._usage_from(response)
         with self._usage_lock:
             self._usage_total = self._usage_total + usage
@@ -172,17 +198,30 @@ class GatewayAdapter(ModelAdapter):
     @staticmethod
     def _classified(exc: BaseException) -> Exception:
         """The gateway SDK's exceptions, folded into this pipeline's two kinds."""
+        if isinstance(exc, TransientModelError):
+            return exc
+        if isinstance(exc, ModelCallError):
+            return exc
         names = {klass.__name__ for klass in type(exc).__mro__}
         if names & {"APITimeoutError", "APIConnectionError", "RateLimitError"}:
             return TransientModelError(f"{type(exc).__name__}: {exc}")
         code = getattr(exc, "status_code", None)
         if isinstance(code, int) and (code >= 500 or code in _TRANSIENT_STATUS):
             return TransientModelError(f"{type(exc).__name__}: {exc}")
-        if isinstance(exc, ModelCallError):
-            return exc
         return ModelCallError(f"{type(exc).__name__}: {exc}")
 
     # ---- response reading ------------------------------------------------
+    @staticmethod
+    def _refusal_text(response: Any) -> str | None:
+        """The refusal message, when the model declined instead of answering."""
+        for item in getattr(response, "output", None) or []:
+            if getattr(item, "type", None) != "message":
+                continue
+            for block in getattr(item, "content", None) or []:
+                if getattr(block, "type", None) == "refusal":
+                    return getattr(block, "refusal", "") or ""
+        return None
+
     @staticmethod
     def _response_text(response: Any) -> str:
         text = getattr(response, "output_text", None)
@@ -210,16 +249,28 @@ class GatewayAdapter(ModelAdapter):
             except (TypeError, ValueError):
                 return 0
 
+        details = getattr(usage, "input_tokens_details", None)
+        cached = 0
+        if details is not None:
+            try:
+                cached = int(getattr(details, "cached_tokens", 0) or 0)
+            except (TypeError, ValueError):
+                cached = 0
         return Usage(
             input_tokens=_int("input_tokens"),
             output_tokens=_int("output_tokens"),
+            cache_read_input_tokens=cached,
         )
 
     # ---- attribution -----------------------------------------------------
     def attribution(self) -> dict[str, Any]:
+        """What was sent. The base records Anthropic-only knobs this
+        transport never sends, so those are overridden to say so."""
         base = super().attribution()
         base["provider"] = "wb_gateway"
         base["thinking"] = "gateway-managed"
+        base["effort"] = "not sent (gateway-managed)"
+        base["prompt_caching"] = False
         base["structured_outputs"] = False
         base["sampling_parameters"] = "none sent"
         return base

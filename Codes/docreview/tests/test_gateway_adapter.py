@@ -55,8 +55,9 @@ def fake_client(replies):
                 raise reply
             return SimpleNamespace(
                 output_text=reply, output=[], status="completed",
-                incomplete_details=None,
-                usage=SimpleNamespace(input_tokens=10, output_tokens=5),
+                incomplete_details=None, error=None,
+                usage=SimpleNamespace(input_tokens=10, output_tokens=5,
+                                      input_tokens_details=None),
             )
 
     return SimpleNamespace(responses=FakeResponses()), requests
@@ -135,6 +136,90 @@ class TestGatewayAdapter(unittest.TestCase):
         att = adapter.attribution()
         self.assertEqual(att["provider"], "wb_gateway")
         self.assertFalse(att["structured_outputs"])
+        # These knobs are never sent on this transport, and the audit must
+        # not record a request shape that never went over the wire.
+        self.assertEqual(att["effort"], "not sent (gateway-managed)")
+        self.assertFalse(att["prompt_caching"])
+
+    def test_a_refusal_is_an_error_not_a_verdict(self):
+        refusal_block = SimpleNamespace(type="refusal", refusal="declined")
+        message = SimpleNamespace(type="message", content=[refusal_block])
+        response = SimpleNamespace(
+            output_text="", output=[message], status="completed",
+            incomplete_details=None, error=None,
+            usage=SimpleNamespace(input_tokens=1, output_tokens=0,
+                                  input_tokens_details=None),
+        )
+        requests = []
+
+        class FakeResponses:
+            def create(inner, **kwargs):
+                requests.append(kwargs)
+                return response
+
+        adapter = gateway_adapter.GatewayAdapter(
+            classifier_config.default_config(), load_contracts(),
+            client=SimpleNamespace(responses=FakeResponses()),
+            sleep=lambda _s: None, prompt_text=PROMPT,
+        )
+        with self.assertRaises(model_adapter.ModelCallError) as caught:
+            adapter.classify(text_packet())
+        self.assertIn("refused", str(caught.exception))
+        self.assertEqual(len(requests), 1)  # no repair round was billed
+
+    def test_a_content_filtered_response_is_an_error(self):
+        response = SimpleNamespace(
+            output_text="", output=[], status="incomplete",
+            incomplete_details=SimpleNamespace(reason="content_filter"),
+            error=None,
+            usage=SimpleNamespace(input_tokens=1, output_tokens=0,
+                                  input_tokens_details=None),
+        )
+
+        class FakeResponses:
+            def create(inner, **kwargs):
+                return response
+
+        adapter = gateway_adapter.GatewayAdapter(
+            classifier_config.default_config(), load_contracts(),
+            client=SimpleNamespace(responses=FakeResponses()),
+            sleep=lambda _s: None, prompt_text=PROMPT,
+        )
+        with self.assertRaises(model_adapter.ModelCallError) as caught:
+            adapter.classify(text_packet())
+        self.assertIn("content filter", str(caught.exception))
+
+    def test_a_failed_status_is_classified_not_reparsed(self):
+        response = SimpleNamespace(
+            output_text="", output=[], status="failed",
+            incomplete_details=None,
+            error=SimpleNamespace(code="server_error", message="boom"),
+            usage=None,
+        )
+
+        class FakeResponses:
+            def create(inner, **kwargs):
+                return response
+
+        adapter = gateway_adapter.GatewayAdapter(
+            classifier_config.default_config(), load_contracts(),
+            client=SimpleNamespace(responses=FakeResponses()),
+            sleep=lambda _s: None, prompt_text=PROMPT,
+        )
+        # server_error is transient, so the retry loop runs and then reports
+        # the transport failure honestly.
+        with self.assertRaises(model_adapter.ModelCallError) as caught:
+            adapter.classify(text_packet())
+        self.assertIn("server_error", str(caught.exception))
+
+    def test_cached_tokens_reach_the_usage_record(self):
+        usage = SimpleNamespace(
+            input_tokens=100, output_tokens=5,
+            input_tokens_details=SimpleNamespace(cached_tokens=64),
+        )
+        response = SimpleNamespace(usage=usage)
+        record = gateway_adapter.GatewayAdapter._usage_from(response)
+        self.assertEqual(record.cache_read_input_tokens, 64)
 
 
 class TestProviderSeam(unittest.TestCase):
@@ -150,7 +235,7 @@ class TestProviderSeam(unittest.TestCase):
                 "  provider: wb_gateway\n"
                 '  id: "gpt-5.6-sol"\n'
                 "prompt:\n"
-                f'  path: "{Path("classifier_prompt.txt").resolve()}"\n'
+                f'  path: "{_support.MODULE_DIR / "classifier_prompt.txt"}"\n'
             )
             config = classifier_config.load_classifier_config(str(cfg))
         provider = response_provider.LiveModelProvider(

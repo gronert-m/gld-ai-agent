@@ -35,6 +35,7 @@ with a message and the chat simply has no document reports to read.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -141,20 +142,25 @@ def main() -> None:
         docreview_dir.mkdir(parents=True, exist_ok=True)
         live_config = docreview_dir / "live_config.yaml"
         prompt_path = (CODES / "docreview" / "classifier_prompt.txt").resolve()
+        # json.dumps, not bare f-string quoting: a JSON string is a valid
+        # YAML double-quoted scalar WITH the backslashes escaped. A raw
+        # Windows path inside YAML double quotes is an escape-sequence error
+        # on exactly the platform the bank gateway runs on.
         lines = [
             "mode: live",
             "prompt:",
-            f'  path: "{prompt_path}"',
+            f"  path: {json.dumps(str(prompt_path))}",
         ]
         if backend == "wb_gateway":
             gateway_model = os.environ.get("MAIFACTORY_MODEL", "gpt-5.6-sol")
             lines += [
                 "model:",
                 "  provider: wb_gateway",
-                f'  id: "{gateway_model}"',
+                f"  id: {json.dumps(gateway_model)}",
             ]
         live_config.write_text("\n".join(lines) + "\n")
-        print(f"\n(doc-review backend: {backend})")
+        print(f"\n(doc-review backend: {backend}; this step makes billable "
+              "model calls, one or more per document)")
         code = run_step(
             "doc-review",
             [str(CODES / "docreview" / "run_read_path.py"),
@@ -168,11 +174,19 @@ def main() -> None:
         print(f"\nDone. Reports are under {out_root}")
         return
     print("\n=== readiness chat ===")
+    chat_provider = args.provider
+    if (chat_provider == "company" and not os.environ.get("WB_TEAM_NAME")
+            and os.environ.get("ANTHROPIC_API_KEY")):
+        # The default provider needs the bank sign-in. On a machine that only
+        # has an Anthropic key, launching it anyway would fail after the
+        # checks already ran, so the chat follows the backend that exists.
+        print("(WB_TEAM_NAME is not set; the chat uses the anthropic provider)")
+        chat_provider = "anthropic"
     chat_cmd = [
         sys.executable, str(HERE / "readiness_chat.py"),
         "--data", str(metadata_dir),
         "--survey", str(survey),
-        "--provider", args.provider,
+        "--provider", chat_provider,
     ]
     if ran_docs:
         chat_cmd += ["--docs", str(docreview_dir)]

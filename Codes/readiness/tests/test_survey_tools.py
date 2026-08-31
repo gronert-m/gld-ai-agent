@@ -159,8 +159,6 @@ class TestPipeline(unittest.TestCase):
             self.assertIn("run again with --docs-live", result.stdout)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class TestReviewLoopTools(unittest.TestCase):
@@ -351,3 +349,7 @@ class TestReviewFixes(unittest.TestCase):
             (self.meta / "data_check.json").read_text())
         diff = json.loads(self.tools.diff_reports())
         self.assertIn("renamed", diff["note"])
+
+
+if __name__ == "__main__":
+    unittest.main()
