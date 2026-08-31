@@ -7,6 +7,7 @@ their files in a tmpdir, because the fixture Doc folder is PDFs plus one .xyz.
 from __future__ import annotations
 
 import base64
+import dataclasses
 import io
 import json
 import random
@@ -17,6 +18,7 @@ from pathlib import Path
 import _support
 _support.ensure_fixtures()
 
+import classifier_config
 import handover
 import readability
 from contracts import load_contracts
@@ -27,6 +29,53 @@ from vendored import sha256_file
 
 DOC = _support.DOC_DIR
 SURVEY_ID = "GEO_2024_LFS"
+
+# handover.py keeps no defaults of its own: every page and converter number
+# comes from classifier_config. A test that needs a policy therefore starts
+# from the shipped config and replaces only the fields it is about.
+CONFIG = classifier_config.default_config()
+
+
+def page_policy(**overrides) -> PagePolicy:
+    """The shipped page policy, with named fields replaced."""
+    return dataclasses.replace(handover.page_policy_from_config(CONFIG), **overrides)
+
+
+def converter_settings(**overrides) -> ConverterSettings:
+    """The shipped converter settings, with named fields replaced."""
+    return dataclasses.replace(
+        handover.converter_settings_from_config(CONFIG), **overrides
+    )
+
+
+def dict_config(pages=None, converter=None) -> dict:
+    """A full duck-typed config dict: the shipped values, with overrides.
+
+    handover keeps no defaults, so a dict config must carry every key. An
+    override of max_pages carries whole_document_max_pages with it unless that
+    key is overridden separately, which is the same rule _build applies.
+    """
+    pages = dict(pages or {})
+    if "max_pages" in pages and "whole_document_max_pages" not in pages:
+        pages["whole_document_max_pages"] = pages["max_pages"]
+    full_pages = {
+        "max_pages": CONFIG.pages.max_pages,
+        "strategy": CONFIG.pages.strategy,
+        "whole_document_max_pages": CONFIG.pages.whole_document_max_pages,
+        "first_n_pages": CONFIG.pages.first_n_pages,
+        "include_last_page": CONFIG.pages.include_last_page,
+        "max_attachment_bytes": CONFIG.pages.max_attachment_bytes,
+    }
+    full_pages.update(pages)
+    full_converter = {
+        "text_max_chars": CONFIG.converter.text_max_chars,
+        "min_substantive_chars": CONFIG.converter.min_substantive_chars,
+        "sheet_max_sheets": CONFIG.converter.sheet_max_sheets,
+        "sheet_max_rows": CONFIG.converter.sheet_max_rows,
+        "sheet_max_cols": CONFIG.converter.sheet_max_cols,
+    }
+    full_converter.update(converter or {})
+    return {"pages": full_pages, "converter": full_converter}
 
 
 def make_multipage_pdf(path: Path, pages: int) -> Path:
@@ -55,11 +104,11 @@ def record_for(path: Path) -> FileRecord:
 
 class TestSelectPages(unittest.TestCase):
     def test_small_doc_sends_whole_document(self):
-        policy = PagePolicy(first_n_pages=5, whole_document_max_pages=8)
+        policy = page_policy(first_n_pages=5, whole_document_max_pages=8)
         self.assertEqual(handover.select_pages(4, policy), (1, 2, 3, 4))
 
     def test_first_n_plus_last(self):
-        policy = PagePolicy(
+        policy = page_policy(
             first_n_pages=5,
             include_last_page=True,
             whole_document_max_pages=6,
@@ -68,7 +117,7 @@ class TestSelectPages(unittest.TestCase):
         self.assertEqual(handover.select_pages(40, policy), (1, 2, 3, 4, 5, 40))
 
     def test_last_page_is_not_duplicated_when_already_in_head(self):
-        policy = PagePolicy(
+        policy = page_policy(
             first_n_pages=6,
             include_last_page=True,
             whole_document_max_pages=5,
@@ -79,7 +128,7 @@ class TestSelectPages(unittest.TestCase):
         self.assertEqual(len(selection), len(set(selection)))
 
     def test_hard_cap_keeps_the_last_page(self):
-        policy = PagePolicy(
+        policy = page_policy(
             first_n_pages=5,
             include_last_page=True,
             whole_document_max_pages=6,
@@ -88,7 +137,7 @@ class TestSelectPages(unittest.TestCase):
         self.assertEqual(handover.select_pages(40, policy), (1, 2, 40))
 
     def test_hard_cap_without_last_page_takes_the_head(self):
-        policy = PagePolicy(
+        policy = page_policy(
             first_n_pages=5,
             include_last_page=False,
             whole_document_max_pages=6,
@@ -97,7 +146,7 @@ class TestSelectPages(unittest.TestCase):
         self.assertEqual(handover.select_pages(40, policy), (1, 2, 3))
 
     def test_sorted_unique_and_deterministic(self):
-        policy = PagePolicy(
+        policy = page_policy(
             first_n_pages=5,
             include_last_page=True,
             whole_document_max_pages=6,
@@ -116,7 +165,7 @@ class TestSelectPages(unittest.TestCase):
 
     def test_zero_pages_raises(self):
         with self.assertRaises(HandoverError):
-            handover.select_pages(0, PagePolicy())
+            handover.select_pages(0, page_policy())
 
     def test_format_page_selection_labels(self):
         self.assertEqual(handover.format_page_selection((1, 2, 3), 3), "whole document")
@@ -130,37 +179,56 @@ class TestSelectPages(unittest.TestCase):
 
 
 class TestConfigResolution(unittest.TestCase):
-    def test_defaults_when_config_is_none(self):
-        policy = handover.page_policy_from_config(None)
-        self.assertEqual(policy, PagePolicy())
-        self.assertEqual(handover.converter_settings_from_config(None), ConverterSettings())
+    # handover.py no longer keeps defaults of its own: every page and converter
+    # parameter comes from classifier_config, and a missing key is a loud
+    # HandoverError instead of a silent fallback. The old lenient tests that
+    # asserted the fallback behaviour are inverted below on purpose.
 
-    def test_reads_pages_max_pages(self):
-        policy = handover.page_policy_from_config({"pages": {"max_pages": 4, "first_n_pages": 2}})
+    def test_the_real_config_supplies_every_parameter(self):
+        policy = handover.page_policy_from_config(CONFIG)
+        self.assertEqual(policy.first_n_pages, 5)
+        self.assertTrue(policy.include_last_page)
+        self.assertEqual(policy.whole_document_max_pages, 12)
+        self.assertEqual(policy.max_pages_hard_cap, 12)
+        self.assertEqual(policy.max_attachment_bytes, 20_000_000)
+        settings = handover.converter_settings_from_config(CONFIG)
+        self.assertEqual(settings.text_max_chars, 40_000)
+        self.assertEqual(settings.min_substantive_chars, 40)
+        self.assertEqual(settings.sheet_max_sheets, 12)
+        self.assertEqual(settings.sheet_max_rows, 30)
+        self.assertEqual(settings.sheet_max_cols, 20)
+
+    def test_a_missing_config_fails_loudly(self):
+        with self.assertRaises(HandoverError):
+            handover.page_policy_from_config(None)
+        with self.assertRaises(HandoverError):
+            handover.converter_settings_from_config(None)
+
+    def test_a_missing_key_names_itself(self):
+        partial = dict_config()
+        del partial["pages"]["include_last_page"]
+        with self.assertRaises(HandoverError) as caught:
+            handover.page_policy_from_config(partial)
+        self.assertIn("include_last_page", str(caught.exception))
+
+    def test_a_wrong_type_fails_loudly(self):
+        with self.assertRaises(HandoverError):
+            handover.page_policy_from_config(
+                dict_config(pages={"max_pages": "not a number"})
+            )
+
+    def test_max_pages_still_feeds_the_hard_cap(self):
+        policy = handover.page_policy_from_config(
+            dict_config(pages={"max_pages": 4, "first_n_pages": 2})
+        )
         self.assertEqual(policy.whole_document_max_pages, 4)
         self.assertEqual(policy.max_pages_hard_cap, 4)
         self.assertEqual(policy.first_n_pages, 2)
 
-    def test_reads_attribute_style_config(self):
-        class Pages:
-            max_pages = 3
-            include_last_page = False
-
-        class Config:
-            pages = Pages()
-
-        policy = handover.page_policy_from_config(Config())
-        self.assertEqual(policy.whole_document_max_pages, 3)
-        self.assertFalse(policy.include_last_page)
-
-    def test_unusable_values_fall_back_to_defaults(self):
-        policy = handover.page_policy_from_config({"pages": {"max_pages": "not a number"}})
-        self.assertEqual(policy.whole_document_max_pages, PagePolicy().whole_document_max_pages)
-
     def test_policy_signature_is_stable(self):
-        self.assertEqual(PagePolicy().signature(), PagePolicy().signature())
+        self.assertEqual(page_policy().signature(), page_policy().signature())
         self.assertNotEqual(
-            PagePolicy().signature(), PagePolicy(first_n_pages=2).signature()
+            page_policy().signature(), page_policy(first_n_pages=2).signature()
         )
 
     def test_strategy_all_sends_every_page_up_to_the_cap(self):
@@ -168,7 +236,7 @@ class TestConfigResolution(unittest.TestCase):
         # It used to be accepted by the loader and then ignored here, which made
         # it a config knob that silently did nothing.
         policy = handover.page_policy_from_config(
-            {"pages": {"max_pages": 12, "strategy": "all"}}
+            dict_config(pages={"max_pages": 12, "strategy": "all"})
         )
         self.assertEqual(policy.first_n_pages, 12)
         # A 30-page document cannot be sent whole under a 12-page cap, so "all"
@@ -181,18 +249,16 @@ class TestConfigResolution(unittest.TestCase):
 
     def test_strategy_first_and_last_keeps_the_leading_pages_plus_the_tail(self):
         policy = handover.page_policy_from_config(
-            {"pages": {"max_pages": 12, "strategy": "first_and_last"}}
+            dict_config(pages={"max_pages": 12, "strategy": "first_and_last"})
         )
         self.assertEqual(policy.first_n_pages, 5)
         self.assertEqual(list(handover.select_pages(30, policy)), [1, 2, 3, 4, 5, 30])
 
     def test_the_real_config_object_drives_the_strategy(self):
-        import classifier_config
-        config = classifier_config.default_config()
-        self.assertEqual(config.pages.strategy, "first_and_last")
+        self.assertEqual(CONFIG.pages.strategy, "first_and_last")
         self.assertEqual(
-            handover.page_policy_from_config(config).first_n_pages,
-            PagePolicy().first_n_pages,
+            handover.page_policy_from_config(CONFIG).first_n_pages,
+            CONFIG.pages.first_n_pages,
         )
 
 
@@ -204,7 +270,7 @@ class TestConfigResolution(unittest.TestCase):
 class TestPdfHandover(unittest.TestCase):
     def test_whole_document_attaches_the_original_bytes(self):
         path = DOC / "GEO_2024_LFS_household_questionnaire.pdf"
-        packet = handover.build_packet(record_for(path), "machine_readable", SURVEY_ID, "master")
+        packet = handover.build_packet(record_for(path), "machine_readable", SURVEY_ID, "master", CONFIG)
         self.assertTrue(packet["buildable"])
         self.assertEqual(packet["payload_kind"], "document")
         self.assertEqual(packet["content"]["media_type"], "application/pdf")
@@ -215,7 +281,7 @@ class TestPdfHandover(unittest.TestCase):
 
     def test_base64_has_no_newlines(self):
         path = DOC / "GEO_2024_LFS_annual_report_2024.pdf"
-        packet = handover.build_packet(record_for(path), "machine_readable", SURVEY_ID, "master")
+        packet = handover.build_packet(record_for(path), "machine_readable", SURVEY_ID, "master", CONFIG)
         self.assertNotIn("\n", packet["content"]["base64"])
         self.assertNotIn("\r", packet["content"]["base64"])
 
@@ -223,7 +289,7 @@ class TestPdfHandover(unittest.TestCase):
         # The whole point of the multimodal move: a scan is not a dead end.
         path = DOC / "scanned_form.pdf"
         self.assertEqual(readability.rate(path), "image_scan")
-        packet = handover.build_packet(record_for(path), "image_scan", SURVEY_ID, "master")
+        packet = handover.build_packet(record_for(path), "image_scan", SURVEY_ID, "master", CONFIG)
         self.assertTrue(packet["buildable"])
         self.assertEqual(packet["payload_kind"], "document")
         self.assertTrue(packet["content"]["base64"])
@@ -231,7 +297,7 @@ class TestPdfHandover(unittest.TestCase):
     def test_subset_builds_a_smaller_pdf_with_exactly_the_selected_pages(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = make_multipage_pdf(Path(tmp) / "multi.pdf", 12)
-            config = {"pages": {"first_n_pages": 3, "max_pages": 6}}
+            config = dict_config(pages={"first_n_pages": 3, "max_pages": 6})
             packet = handover.build_packet(
                 record_for(source), "image_scan", SURVEY_ID, "master", config
             )
@@ -247,7 +313,7 @@ class TestPdfHandover(unittest.TestCase):
     def test_packet_is_deterministic(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = make_multipage_pdf(Path(tmp) / "multi.pdf", 12)
-            config = {"pages": {"first_n_pages": 3, "max_pages": 6}}
+            config = dict_config(pages={"first_n_pages": 3, "max_pages": 6})
             first = handover.build_packet(record_for(source), "image_scan", SURVEY_ID, "master", config)
             second = handover.build_packet(record_for(source), "image_scan", SURVEY_ID, "master", config)
             self.assertEqual(first["digest"], second["digest"])
@@ -259,9 +325,9 @@ class TestPdfHandover(unittest.TestCase):
             source = make_multipage_pdf(Path(tmp) / "multi.pdf", 12)
             # A byte budget nothing can meet: pages are dropped from the middle,
             # then the file is reported unbuildable rather than sent anyway.
-            config = {
-                "pages": {"first_n_pages": 5, "max_pages": 6, "max_attachment_bytes": 1}
-            }
+            config = dict_config(
+                pages={"first_n_pages": 5, "max_pages": 6, "max_attachment_bytes": 1}
+            )
             packet = handover.build_packet(
                 record_for(source), "image_scan", SURVEY_ID, "master", config
             )
@@ -270,7 +336,7 @@ class TestPdfHandover(unittest.TestCase):
             self.assertTrue(any("dropped page" in note for note in packet["notes"]))
 
     def test_broken_pdf_is_unbuildable_not_an_exception(self):
-        packet = handover.build_packet(record_for(DOC / "broken.pdf"), "corrupted", SURVEY_ID, "master")
+        packet = handover.build_packet(record_for(DOC / "broken.pdf"), "corrupted", SURVEY_ID, "master", CONFIG)
         self.assertFalse(packet["buildable"])
         self.assertEqual(packet["payload_kind"], "none")
         self.assertIsNone(packet["content"])
@@ -278,14 +344,14 @@ class TestPdfHandover(unittest.TestCase):
 
     def test_encrypted_pdf_is_unbuildable(self):
         packet = handover.build_packet(
-            record_for(DOC / "encrypted.pdf"), "encrypted", SURVEY_ID, "master"
+            record_for(DOC / "encrypted.pdf"), "encrypted", SURVEY_ID, "master", CONFIG
         )
         self.assertFalse(packet["buildable"])
         self.assertIn("encrypted", packet["unbuildable_reason"])
 
     def test_missing_file_is_unbuildable(self):
         packet = handover.build_packet(
-            str(DOC / "does_not_exist.pdf"), "machine_readable", SURVEY_ID, "master"
+            str(DOC / "does_not_exist.pdf"), "machine_readable", SURVEY_ID, "master", CONFIG
         )
         self.assertFalse(packet["buildable"])
         self.assertIn("not found", packet["unbuildable_reason"])
@@ -318,21 +384,21 @@ class TestConverter(unittest.TestCase):
 
     def test_xlsx_emits_sheet_names_first(self):
         path = self.write_workbook()
-        text, _ = handover.convert_to_text(path, ".xlsx", ConverterSettings())
+        text, _ = handover.convert_to_text(path, ".xlsx", converter_settings())
         self.assertTrue(text.startswith("sheet names: ISIC Rev.4, Notes"))
         self.assertIn("### sheet: ISIC Rev.4", text)
         self.assertIn("code\tlabel", text)
 
     def test_xlsx_respects_the_row_cap(self):
         path = self.write_workbook(rows=50, sheets=("Codes",))
-        settings = ConverterSettings(sheet_max_rows=3)
+        settings = converter_settings(sheet_max_rows=3)
         text, _ = handover.convert_to_text(path, ".xlsx", settings)
         body = text.split("### sheet: Codes")[1].strip().splitlines()
         self.assertEqual(len(body), 3)
 
     def test_xlsx_respects_the_sheet_cap_and_notes_it(self):
         path = self.write_workbook(sheets=("One", "Two", "Three"))
-        settings = ConverterSettings(sheet_max_sheets=2)
+        settings = converter_settings(sheet_max_sheets=2)
         text, notes = handover.convert_to_text(path, ".xlsx", settings)
         self.assertIn("### sheet: One", text)
         self.assertNotIn("### sheet: Three", text)
@@ -347,14 +413,14 @@ class TestConverter(unittest.TestCase):
         for name, body in cases.items():
             path = self.tmp / name
             path.write_text(body, encoding="utf-8")
-            text, notes = handover.convert_to_text(path, path.suffix, ConverterSettings())
+            text, notes = handover.convert_to_text(path, path.suffix, converter_settings())
             self.assertEqual(text, body)
             self.assertEqual(notes, [])
 
     def test_latin1_text_is_decoded(self):
         path = self.tmp / "latin.txt"
         path.write_bytes("Enquête sur l'emploi".encode("latin-1"))
-        text, _ = handover.convert_to_text(path, ".txt", ConverterSettings())
+        text, _ = handover.convert_to_text(path, ".txt", converter_settings())
         self.assertIn("Enqu", text)
 
     def test_docx_paragraphs_and_tables(self):
@@ -367,7 +433,7 @@ class TestConverter(unittest.TestCase):
         table.rows[0].cells[1].text = "Age"
         path = self.tmp / "manual.docx"
         document.save(path)
-        text, _ = handover.convert_to_text(path, ".docx", ConverterSettings())
+        text, _ = handover.convert_to_text(path, ".docx", converter_settings())
         self.assertIn("Interviewer Manual", text)
         self.assertIn("### table 1", text)
         self.assertIn("Q1", text)
@@ -375,7 +441,7 @@ class TestConverter(unittest.TestCase):
     def test_truncation_adds_a_note_and_lands_in_the_packet(self):
         path = self.tmp / "long.txt"
         path.write_text("a line of survey text\n" * 400, encoding="utf-8")
-        settings = ConverterSettings(text_max_chars=200)
+        settings = converter_settings(text_max_chars=200)
         text, notes = handover.convert_to_text(path, ".txt", settings)
         self.assertLessEqual(len(text), 200)
         self.assertTrue(any(note.startswith("truncated to") for note in notes))
@@ -385,7 +451,7 @@ class TestConverter(unittest.TestCase):
             "machine_readable",
             SURVEY_ID,
             "master",
-            {"converter": {"text_max_chars": 200}},
+            dict_config(converter={"text_max_chars": 200}),
         )
         self.assertTrue(packet["buildable"])
         self.assertTrue(any(note.startswith("truncated to") for note in packet["notes"]))
@@ -394,7 +460,7 @@ class TestConverter(unittest.TestCase):
         path = self.tmp / "notes.xyz"
         path.write_text("something", encoding="utf-8")
         with self.assertRaises(HandoverError):
-            handover.convert_to_text(path, ".xyz", ConverterSettings())
+            handover.convert_to_text(path, ".xyz", converter_settings())
 
 
 # ---------------------------------------------------------------------------
@@ -411,7 +477,7 @@ class TestNonPdfPackets(unittest.TestCase):
     def test_csv_builds_a_text_payload(self):
         path = self.tmp / "GEO_2024_LFS_isic.csv"
         path.write_text("code,label\n0111,Growing of cereals\n0112,Growing of rice\n", encoding="utf-8")
-        packet = handover.build_packet(record_for(path), "machine_readable", SURVEY_ID, "master")
+        packet = handover.build_packet(record_for(path), "machine_readable", SURVEY_ID, "master", CONFIG)
         self.assertTrue(packet["buildable"])
         self.assertEqual(packet["payload_kind"], "text")
         self.assertEqual(packet["content"]["media_type"], "text/plain")
@@ -422,7 +488,7 @@ class TestNonPdfPackets(unittest.TestCase):
     def test_thin_text_is_refused_rather_than_paid_for(self):
         path = self.tmp / "stub.txt"
         path.write_text("hi", encoding="utf-8")
-        packet = handover.build_packet(record_for(path), "machine_readable", SURVEY_ID, "master")
+        packet = handover.build_packet(record_for(path), "machine_readable", SURVEY_ID, "master", CONFIG)
         self.assertFalse(packet["buildable"])
         self.assertIn("no substantive text", packet["unbuildable_reason"])
 
@@ -433,13 +499,13 @@ class TestNonPdfPackets(unittest.TestCase):
         path = self.tmp / "scans_only.docx"
         document.save(path)
         self.assertEqual(readability.rate(path), "image_scan")
-        packet = handover.build_packet(record_for(path), "image_scan", SURVEY_ID, "master")
+        packet = handover.build_packet(record_for(path), "image_scan", SURVEY_ID, "master", CONFIG)
         self.assertFalse(packet["buildable"])
         self.assertIn("no text layer", packet["unbuildable_reason"])
 
     def test_unsupported_extension_is_refused(self):
         packet = handover.build_packet(
-            record_for(DOC / "notes.xyz"), "unsupported", SURVEY_ID, "master"
+            record_for(DOC / "notes.xyz"), "unsupported", SURVEY_ID, "master", CONFIG
         )
         self.assertFalse(packet["buildable"])
         self.assertIn("unsupported extension", packet["unbuildable_reason"])
@@ -458,6 +524,7 @@ class TestPacketShape(unittest.TestCase):
             "readability_status": "machine_readable",
             "survey_id": SURVEY_ID,
             "folder_context": "master",
+            "config": CONFIG,
         }
         args.update(kwargs)
         return handover.build_packet(**args)
@@ -497,6 +564,7 @@ class TestPacketShape(unittest.TestCase):
             "machine_readable",
             survey_identifier=SURVEY_ID,
             source_context="harmonized",
+            config=CONFIG,
         )
         self.assertEqual(packet["survey_identifier"], SURVEY_ID)
         self.assertEqual(packet["source_context"], "harmonized")
@@ -544,11 +612,11 @@ class TestPacketShape(unittest.TestCase):
             source = make_multipage_pdf(Path(tmp) / "multi.pdf", 12)
             wide = handover.build_packet(
                 record_for(source), "image_scan", SURVEY_ID, "master",
-                {"pages": {"first_n_pages": 5, "max_pages": 6}},
+                dict_config(pages={"first_n_pages": 5, "max_pages": 6}),
             )
             narrow = handover.build_packet(
                 record_for(source), "image_scan", SURVEY_ID, "master",
-                {"pages": {"first_n_pages": 2, "max_pages": 6}},
+                dict_config(pages={"first_n_pages": 2, "max_pages": 6}),
             )
             self.assertNotEqual(wide["page_selection"], narrow["page_selection"])
             self.assertNotEqual(wide["digest"], narrow["digest"])
@@ -562,7 +630,7 @@ class TestPacketShape(unittest.TestCase):
 class TestContentBlocksAndCost(unittest.TestCase):
     def test_document_block_shape(self):
         path = DOC / "GEO_2024_LFS_annual_report_2024.pdf"
-        packet = handover.build_packet(record_for(path), "machine_readable", SURVEY_ID, "master")
+        packet = handover.build_packet(record_for(path), "machine_readable", SURVEY_ID, "master", CONFIG)
         blocks = handover.to_content_blocks(packet)
         self.assertEqual(len(blocks), 1)
         block = blocks[0]
@@ -578,7 +646,7 @@ class TestContentBlocksAndCost(unittest.TestCase):
                 "code,label\n0111,Growing of cereals\n0112,Growing of rice\n0113,Growing of vegetables\n",
                 encoding="utf-8",
             )
-            packet = handover.build_packet(record_for(path), "machine_readable", SURVEY_ID, "master")
+            packet = handover.build_packet(record_for(path), "machine_readable", SURVEY_ID, "master", CONFIG)
             blocks = handover.to_content_blocks(packet)
             self.assertEqual(len(blocks), 1)
             self.assertEqual(blocks[0]["type"], "text")
@@ -593,7 +661,7 @@ class TestContentBlocksAndCost(unittest.TestCase):
             if not child.is_file():
                 continue
             status = readability.rate(child)
-            packet = handover.build_packet(record_for(child), status, SURVEY_ID, "master")
+            packet = handover.build_packet(record_for(child), status, SURVEY_ID, "master", CONFIG)
             packets.append(packet)
             if packet["buildable"]:
                 expected_files += 1

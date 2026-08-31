@@ -108,7 +108,7 @@ class TestDefaults(unittest.TestCase):
 
     def test_page_policy_signature_stable(self):
         # A silent change to the page policy shows up here, not in the audit.
-        self.assertEqual(default_config().pages.signature(), "first_and_last;max12")
+        self.assertEqual(default_config().pages.signature(), "first_and_last;max12;first5+last;whole12;bytes20000000")
 
     def test_attribution_block(self):
         attribution = default_config().attribution()
@@ -120,7 +120,7 @@ class TestDefaults(unittest.TestCase):
                 "thinking": "adaptive",
                 "effort": "medium",
                 "prompt_version": "p2",
-                "page_policy": "first_and_last;max12",
+                "page_policy": "first_and_last;max12;first5+last;whole12;bytes20000000",
                 "config_sha256": None,
             },
         )
@@ -233,7 +233,7 @@ class TestOverrides(unittest.TestCase):
         self.assertEqual(c.prompt.version, "p2")
         self.assertEqual(c.pages.max_pages, 4)
         self.assertEqual(c.pages.strategy, "all")
-        self.assertEqual(c.pages.signature(), "all;max4")
+        self.assertEqual(c.pages.signature(), "all;max4;first5+last;whole4;bytes20000000")
         self.assertEqual(c.retry.repair_attempts, 0)
         self.assertEqual(c.retry.transient_attempts, 3)
         self.assertEqual(c.retry.backoff_seconds, 0.5)

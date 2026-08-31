@@ -97,6 +97,47 @@ pages:
   # fits under max_pages is sent whole.
   strategy: first_and_last
 
+  # int, 1..100. Defaults to max_pages. At or below this page count the
+  # original PDF is sent untouched. Above it the document is split into the
+  # leading pages plus the tail. Set it lower than max_pages to send fewer
+  # whole documents while keeping the same ceiling. It must not exceed
+  # max_pages, because max_pages is the hard ceiling.
+  whole_document_max_pages: 12
+
+  # int, 1..100. Default 5. Leading pages sent when the document is split.
+  # Type signals are front-loaded, so the first pages carry most of the answer.
+  # Under strategy "all" this rises to the ceiling and the key is ignored.
+  first_n_pages: 5
+
+  # bool. Default true. Keep the last page when the document is split. The tail
+  # catches a codebook or an appendix that the leading pages do not show.
+  include_last_page: true
+
+  # int, 1..1000000000. Default 20000000 (20 MB). A file larger than this is
+  # refused before it is sent, because the API rejects the request anyway.
+  max_attachment_bytes: 20000000
+
+# Caps for the small text converter that handles the non-PDF formats. A Word
+# or Excel file is converted to plain text here, and these numbers bound how
+# much of it reaches the model.
+converter:
+  # int, 1..10000000. Default 40000. Truncate the extracted text above this
+  # many characters.
+  text_max_chars: 40000
+
+  # int, 0..100000. Default 40. Below this many characters the file counts as
+  # having no usable text, and it is refused instead of sent empty.
+  min_substantive_chars: 40
+
+  # int, 1..1000. Default 12. Spreadsheet: sheets summarised per file.
+  sheet_max_sheets: 12
+
+  # int, 1..10000. Default 30. Spreadsheet: rows summarised per sheet.
+  sheet_max_rows: 30
+
+  # int, 1..1000. Default 20. Spreadsheet: columns summarised per row.
+  sheet_max_cols: 20
+
 retry:
   # int, 0..3. Default 1. EXTRA calls after the first when the answer is not
   # valid JSON / fails the schema, each carrying the validator's own errors.
