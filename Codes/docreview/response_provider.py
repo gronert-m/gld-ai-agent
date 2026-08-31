@@ -264,7 +264,19 @@ class LiveModelProvider:
             limit = _cost_guard_limit(self.config)
             if limit is not None:
                 budget = model_adapter.CallBudget(limit)
-            self._adapter = model_adapter.ModelAdapter(
+            # The provider key picks the transport. Both adapters share the
+            # prompt machinery, the repair loops, and the error vocabulary;
+            # only how a request reaches a model differs.
+            provider = getattr(
+                getattr(self.config, "model", None), "provider", "anthropic"
+            )
+            if provider == "wb_gateway":
+                import gateway_adapter  # lazy for the same reason
+
+                adapter_class = gateway_adapter.GatewayAdapter
+            else:
+                adapter_class = model_adapter.ModelAdapter
+            self._adapter = adapter_class(
                 self.config,
                 self.contracts,
                 prompt_text=self.prompt_text,

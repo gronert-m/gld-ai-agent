@@ -93,6 +93,11 @@ DEFAULTS: dict[str, Any] = {
     "mode": "fixture",
     "fixture.responses_path": "fixtures/responses.json",
     "model.id": "claude-opus-5",
+    # Which protocol the classifier speaks. "anthropic" is the original
+    # first-party path. "wb_gateway" is the World Bank maifactory gateway,
+    # which speaks the OpenAI Responses protocol and signs in with the bank's
+    # own token instead of an API key.
+    "model.provider": "anthropic",
     "model.max_tokens": 16000,
     "model.thinking": "adaptive",
     "model.effort": "medium",
@@ -148,6 +153,7 @@ class FixtureSettings:
 @dataclass(frozen=True)
 class ModelSettings:
     id: str                 # exact, pinned model id, used verbatim
+    provider: str           # "anthropic" | "wb_gateway" (see DEFAULTS note)
     max_tokens: int         # response cap (thinking shares this budget)
     thinking: str           # "adaptive" -> {"type": "adaptive"}; "off" -> disabled
     effort: str             # output_config.effort; higher costs more
@@ -531,6 +537,9 @@ def _build(raw: dict[str, Any], source: str, base_dir: Path,
 
     model_block = top.sub("model")
     model_id = model_block.string("id", DEFAULTS["model.id"])
+    provider = model_block.string(
+        "provider", DEFAULTS["model.provider"], ("anthropic", "wb_gateway")
+    )
     if model_id.endswith("-latest"):
         raise ConfigError(
             f"{source}: model.id must be a pinned model id, not a floating alias: "
@@ -538,6 +547,7 @@ def _build(raw: dict[str, Any], source: str, base_dir: Path,
         )
     model = ModelSettings(
         id=model_id,
+        provider=provider,
         max_tokens=model_block.integer("max_tokens", DEFAULTS["model.max_tokens"], 2000, 128000),
         thinking=model_block.string("thinking", DEFAULTS["model.thinking"], THINKING_MODES),
         effort=model_block.string("effort", DEFAULTS["model.effort"], EFFORT_LEVELS),

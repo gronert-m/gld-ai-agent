@@ -16,8 +16,11 @@ folders, up to 40,000 characters per file, to the selected model provider.
 Either folder may be omitted; the chat covers whichever reports exist.
 
 Providers:
-  --provider company     (default) the World Bank gateway. OpenAI protocol,
-                         token minted at runtime by the bank's itsai package.
+  --provider company     (default) the World Bank gateway. Speaks the OpenAI
+                         Responses API (the API the bank's own sample code
+                         calls); set MAIFACTORY_API=chat to use the
+                         chat-completions endpoint instead. The token is
+                         minted at runtime by the bank's itsai package.
                          Needs WB_TEAM_NAME set; see wb_auth.py.
   --provider anthropic   a personal Anthropic key (ANTHROPIC_API_KEY or an
                          `ant auth login` profile), for work off the bank
@@ -30,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -403,6 +407,66 @@ def turn_openai(client, model, messages, tools, dispatch) -> str:
     return "(stopped: too many tool rounds in one turn)"
 
 
+def to_responses_tools(tools) -> list[dict]:
+    """The tool set in the Responses API's flat function format."""
+    return [
+        {
+            "type": "function",
+            "name": t["name"],
+            "description": t["description"],
+            "parameters": t["input_schema"],
+        }
+        for t in tools
+    ]
+
+
+def turn_responses(client, model, state, tools, dispatch) -> str:
+    """One user turn against the OpenAI Responses protocol.
+
+    This is the API the bank's own sample code calls, so it is the default
+    transport for the company provider. ``state`` carries ``instructions``
+    (the system text) and ``input`` (the running conversation): the model's
+    own output items are echoed back into ``input`` each round, and every
+    function_call gets a function_call_output keyed by its call_id.
+    """
+    oa_tools = to_responses_tools(tools)
+    for _ in range(MAX_TOOL_ROUNDS):
+        resp = client.responses.create(
+            model=model,
+            instructions=state["instructions"],
+            input=state["input"],
+            tools=oa_tools,
+        )
+        items = list(getattr(resp, "output", None) or [])
+        for item in items:
+            dump = item.model_dump() if hasattr(item, "model_dump") else item
+            state["input"].append(dump)
+        calls = [i for i in items if getattr(i, "type", None) == "function_call"]
+        if not calls:
+            text = getattr(resp, "output_text", None)
+            if not text:
+                parts = []
+                for item in items:
+                    if getattr(item, "type", None) != "message":
+                        continue
+                    for block in getattr(item, "content", None) or []:
+                        if getattr(block, "type", None) == "output_text":
+                            parts.append(getattr(block, "text", "") or "")
+                text = "".join(parts)
+            return text or "(the gateway returned an empty reply)"
+        for call in calls:
+            try:
+                args = json.loads(call.arguments or "{}")
+            except ValueError:
+                args = {}
+            state["input"].append({
+                "type": "function_call_output",
+                "call_id": call.call_id,
+                "output": dispatch(call.name, args),
+            })
+    return "(stopped: too many tool rounds in one turn)"
+
+
 # ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
@@ -438,8 +502,18 @@ def main() -> None:
         except wb_auth.CompanyAuthError as exc:
             sys.exit(f"company access failed: {exc}")
         model = wb_auth.company_model()
-        messages: list[dict] = [{"role": "system", "content": system_text}]
-        run_turn = lambda text: turn_openai(client, model, messages, tools, dispatch)
+        transport = os.environ.get("MAIFACTORY_API", "responses").strip().lower()
+        if transport == "chat":
+            messages: list[dict] = [{"role": "system", "content": system_text}]
+            run_turn = lambda text: turn_openai(
+                client, model, messages, tools, dispatch
+            )
+        else:
+            state = {"instructions": system_text, "input": []}
+            messages = state["input"]  # user turns are appended here
+            run_turn = lambda text: turn_responses(
+                client, model, state, tools, dispatch
+            )
     else:
         try:
             import anthropic

@@ -294,3 +294,67 @@ class TestCompanyAuth(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestResponsesLoop(unittest.TestCase):
+    """The bank sample calls the Responses API; prove that loop's shape."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.tools, self.dispatch = rc.build_tools(make_metadata(tmp), None)
+
+    @staticmethod
+    def _call_item(call_id, name, arguments):
+        return SimpleNamespace(
+            type="function_call", call_id=call_id, name=name,
+            arguments=arguments,
+            model_dump=lambda: {"type": "function_call", "call_id": call_id,
+                                "name": name, "arguments": arguments},
+        )
+
+    @staticmethod
+    def _message_item(text):
+        block = SimpleNamespace(type="output_text", text=text)
+        return SimpleNamespace(
+            type="message", content=[block],
+            model_dump=lambda: {"type": "message",
+                                "content": [{"type": "output_text", "text": text}]},
+        )
+
+    def test_function_call_round_trip(self):
+        calls = []
+
+        class FakeResponses:
+            def create(inner, model, instructions, input, tools):
+                calls.append([dict(i) if isinstance(i, dict) else i for i in input])
+                if len(calls) == 1:
+                    return SimpleNamespace(
+                        output=[self._call_item("fc_1", "list_problems", "{}")],
+                        output_text=None,
+                    )
+                return SimpleNamespace(
+                    output=[self._message_item("income disagrees.")],
+                    output_text="income disagrees.",
+                )
+
+        client = SimpleNamespace(responses=FakeResponses())
+        state = {"instructions": rc.SYSTEM,
+                 "input": [{"role": "user", "content": "problems?"}]}
+        reply = rc.turn_responses(client, "gpt-5.6-sol", state,
+                                  self.tools, self.dispatch)
+        self.assertEqual(reply, "income disagrees.")
+        # The second request must carry the echoed function_call and its
+        # function_call_output keyed by the same call_id.
+        second = calls[1]
+        self.assertEqual(second[1]["type"], "function_call")
+        self.assertEqual(second[2]["type"], "function_call_output")
+        self.assertEqual(second[2]["call_id"], "fc_1")
+        self.assertIn("income", second[2]["output"])
+
+    def test_flat_tool_schema(self):
+        converted = rc.to_responses_tools(self.tools)
+        self.assertEqual(converted[0]["type"], "function")
+        self.assertEqual(converted[0]["name"], "list_problems")
+        self.assertNotIn("function", converted[0])  # flat, not nested

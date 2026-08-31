@@ -156,7 +156,7 @@ class TestPipeline(unittest.TestCase):
             self.assertTrue(report.exists(), result.stdout)
             summary = json.loads(report.read_text())
             self.assertIn("harmonization_can_begin", summary)
-            self.assertIn("skipped: needs a model backend", result.stdout)
+            self.assertIn("run again with --docs-live", result.stdout)
 
 
 if __name__ == "__main__":

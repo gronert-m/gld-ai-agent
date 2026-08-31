@@ -25,11 +25,12 @@ Everything the run produces lands in ONE place inside the survey:
 If the survey folder has no Work folder yet, it is created. Nothing is ever
 written into the Data or Doc folders.
 
-The doc-review step calls a classifier model, and today that classifier speaks
-the Anthropic protocol only, not the bank gateway. So doc-review runs only
-with --docs-live (which needs ANTHROPIC_API_KEY); otherwise the step is
-skipped with a message and the chat simply has no document reports to read.
-Porting the classifier to the bank gateway is future work.
+The doc-review step calls a classifier model. With --docs-live it runs
+against whichever backend the machine has: the bank gateway when WB_TEAM_NAME
+is set (the classifier signs in with the bank token, model from
+MAIFACTORY_MODEL), otherwise the Anthropic API when ANTHROPIC_API_KEY is set.
+Without --docs-live, or with neither backend available, the step is skipped
+with a message and the chat simply has no document reports to read.
 """
 from __future__ import annotations
 
@@ -77,7 +78,8 @@ def main() -> None:
                              "(holding the *_M and *_A_GLD pair)")
     parser.add_argument("--docs-live", action="store_true",
                         help="also run doc-review against the live classifier "
-                             "(needs ANTHROPIC_API_KEY; not the bank gateway)")
+                             "(bank gateway when WB_TEAM_NAME is set, else "
+                             "the Anthropic API when ANTHROPIC_API_KEY is set)")
     parser.add_argument("--no-chat", action="store_true",
                         help="run the checks and stop; do not open the chat")
     parser.add_argument("--provider", choices=("company", "anthropic"),
@@ -111,31 +113,48 @@ def main() -> None:
             doc_dir = candidate
             break
 
+    # Which classifier backend can this machine reach? The bank gateway wins
+    # when both are available, because at the bank the gateway is the allowed
+    # path and the personal key is the exception.
+    backend = None
+    if os.environ.get("WB_TEAM_NAME"):
+        backend = "wb_gateway"
+    elif os.environ.get("ANTHROPIC_API_KEY"):
+        backend = "anthropic"
+
     ran_docs = False
     if doc_dir is None:
         print("\n=== doc-review === skipped: no Doc folder found in this survey.")
     elif not args.docs_live:
-        print("\n=== doc-review === skipped: needs a model backend. The "
-              "classifier speaks the Anthropic protocol today, not the bank "
-              "gateway. Run again with --docs-live and ANTHROPIC_API_KEY set "
-              "to include it.")
-    elif not os.environ.get("ANTHROPIC_API_KEY"):
-        print("\n=== doc-review === skipped: --docs-live was given but "
-              "ANTHROPIC_API_KEY is not set, and running without it would "
-              "fail after the packets are built. Set the key and run again.")
+        print("\n=== doc-review === skipped: run again with --docs-live to "
+              "classify the documents (uses the bank gateway when "
+              "WB_TEAM_NAME is set, else the Anthropic API).")
+    elif backend is None:
+        print("\n=== doc-review === skipped: --docs-live was given but no "
+              "backend is available. Set WB_TEAM_NAME for the bank gateway, "
+              "or ANTHROPIC_API_KEY for the Anthropic API, and run again.")
     else:
         # Without an explicit config, run_read_path runs in FIXTURE mode,
         # which replays canned test answers. Real documents must never meet
-        # canned answers, so --docs-live writes a live-mode config pointing
-        # at the committed prompt, and passes it explicitly.
+        # canned answers, so --docs-live writes a live-mode config naming the
+        # backend and the committed prompt, and passes it explicitly.
         docreview_dir.mkdir(parents=True, exist_ok=True)
         live_config = docreview_dir / "live_config.yaml"
         prompt_path = (CODES / "docreview" / "classifier_prompt.txt").resolve()
-        live_config.write_text(
-            "mode: live\n"
-            "prompt:\n"
-            f"  path: \"{prompt_path}\"\n"
-        )
+        lines = [
+            "mode: live",
+            "prompt:",
+            f'  path: "{prompt_path}"',
+        ]
+        if backend == "wb_gateway":
+            gateway_model = os.environ.get("MAIFACTORY_MODEL", "gpt-5.6-sol")
+            lines += [
+                "model:",
+                "  provider: wb_gateway",
+                f'  id: "{gateway_model}"',
+            ]
+        live_config.write_text("\n".join(lines) + "\n")
+        print(f"\n(doc-review backend: {backend})")
         code = run_step(
             "doc-review",
             [str(CODES / "docreview" / "run_read_path.py"),
