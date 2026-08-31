@@ -45,6 +45,49 @@ HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
 OUT_DIRNAME = "harmonization-readiness"
 
+# import name -> pip name, for the self-install preflight. itsai is absent on
+# purpose: it comes from the bank's internal index and pip cannot fetch it.
+REQUIRED_PACKAGES = {
+    "openai": "openai",
+    "pandas": "pandas",
+    "pyreadstat": "pyreadstat",
+    "jsonschema": "jsonschema",
+    "pypdf": "pypdf",
+    "yaml": "pyyaml",
+    "docx": "python-docx",
+}
+
+
+def ensure_dependencies(auto_install: bool = True) -> None:
+    """Install whatever is missing, so the one command sets itself up.
+
+    A fast import-spec check first; pip runs only when something is absent.
+    The first run on a fresh machine installs everything and says so; every
+    later run costs a few milliseconds here.
+    """
+    import importlib.util
+
+    missing = [pip_name for module, pip_name in REQUIRED_PACKAGES.items()
+               if importlib.util.find_spec(module) is None]
+    if not missing:
+        return
+    if not auto_install:
+        sys.exit("missing packages: " + " ".join(missing)
+                 + f"\nInstall them with: pip install {' '.join(missing)}")
+    print(f"=== first-run setup === installing: {', '.join(missing)}")
+    result = subprocess.run(
+        [sys.executable, "-m", "pip", "install", "--quiet", *missing]
+    )
+    if result.returncode != 0:
+        sys.exit(f"pip could not install {' '.join(missing)} (exit "
+                 f"{result.returncode}). Install them by hand and run again.")
+    still = [pip_name for module, pip_name in REQUIRED_PACKAGES.items()
+             if importlib.util.find_spec(module) is None]
+    if still:
+        sys.exit("packages installed but still not importable: "
+                 + " ".join(still) + ". Open a fresh terminal and run again.")
+    print("=== first-run setup === done\n")
+
 
 def find_work_folder(survey: Path) -> Path:
     """The Work folder the outputs belong in, created when missing.
@@ -83,6 +126,8 @@ def main() -> None:
                              "the Anthropic API when ANTHROPIC_API_KEY is set)")
     parser.add_argument("--no-chat", action="store_true",
                         help="run the checks and stop; do not open the chat")
+    parser.add_argument("--no-install", action="store_true",
+                        help="fail on a missing package instead of installing it")
     parser.add_argument("--provider", choices=("company", "anthropic"),
                         default="company", help="which model answers the chat")
     args = parser.parse_args()
@@ -90,6 +135,8 @@ def main() -> None:
     survey = args.survey_dir.resolve()
     if not survey.is_dir():
         sys.exit(f"not a folder: {survey}")
+
+    ensure_dependencies(auto_install=not args.no_install)
 
     out_root = find_work_folder(survey) / OUT_DIRNAME
     metadata_dir = out_root / "metadata"

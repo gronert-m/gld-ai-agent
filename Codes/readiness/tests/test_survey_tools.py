@@ -353,3 +353,35 @@ class TestReviewFixes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDependencyPreflight(unittest.TestCase):
+    def test_mapping_matches_requirements_txt(self):
+        import run_readiness
+        req = (Path(__file__).resolve().parents[1] / "requirements.txt").read_text()
+        pinned = {line.split()[0] for line in req.splitlines()
+                  if line.strip() and not line.startswith("#")}
+        self.assertEqual(set(run_readiness.REQUIRED_PACKAGES.values()), pinned)
+
+    def test_nothing_happens_when_everything_is_present(self):
+        import run_readiness
+        calls = []
+        original = subprocess.run
+        try:
+            subprocess.run = lambda *a, **k: calls.append(a)
+            run_readiness.ensure_dependencies()
+        finally:
+            subprocess.run = original
+        self.assertEqual(calls, [])
+
+    def test_no_install_fails_loudly_when_something_is_missing(self):
+        import run_readiness
+        old = dict(run_readiness.REQUIRED_PACKAGES)
+        try:
+            run_readiness.REQUIRED_PACKAGES["definitely_not_a_module_xyz"] = "nope-pkg"
+            with self.assertRaises(SystemExit) as caught:
+                run_readiness.ensure_dependencies(auto_install=False)
+            self.assertIn("nope-pkg", str(caught.exception))
+        finally:
+            run_readiness.REQUIRED_PACKAGES.clear()
+            run_readiness.REQUIRED_PACKAGES.update(old)
