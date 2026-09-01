@@ -1,0 +1,141 @@
+"""Offline tests for the wba workspace agent. No model, no network."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import wba
+
+
+def make_workspace(tmp: Path) -> Path:
+    root = tmp / "project"
+    (root / "data").mkdir(parents=True)
+    (root / "notes.txt").write_text("meeting notes about the pipeline")
+    (root / "data" / "run.py").write_text("print('hello')")
+    return root
+
+
+class TestConfinementAndReading(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = make_workspace(Path(self._tmp.name))
+        self.tools = wba.WorkspaceTools(self.root)
+
+    def test_paths_outside_are_refused(self):
+        with self.assertRaises(PermissionError):
+            self.tools._inside("../outside.txt")
+        with self.assertRaises(PermissionError):
+            self.tools._inside("/etc/passwd")
+        dispatch = wba.build_dispatch(self.tools)
+        out = dispatch("read_file", {"path": "../../secrets.txt"})
+        self.assertIn("outside the workspace", out)
+
+    def test_list_and_read(self):
+        out = self.tools.list_dir(".")
+        self.assertIn("notes.txt", out)
+        self.assertIn("data/", out)
+        text = self.tools.read_file("notes.txt")
+        self.assertIn("meeting notes", text)
+        self.assertTrue(text.startswith('<file name="notes.txt">'))
+
+    def test_search(self):
+        self.assertIn("data/run.py".replace("/", __import__("os").sep),
+                      self.tools.search_files("*.py"))
+        self.assertIn("notes.txt", self.tools.search_files("*", "pipeline"))
+        self.assertEqual(self.tools.search_files("*.xyz"), "no matches.")
+
+    def test_open_file_refuses_executables(self):
+        (self.root / "danger.exe").write_bytes(b"MZ")
+        (self.root / "danger.bat").write_text("del *")
+        self.assertIn("refusing to open", self.tools.open_file("danger.exe"))
+        self.assertIn("refusing to open", self.tools.open_file("danger.bat"))
+
+
+class TestGatedWrites(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = make_workspace(Path(self._tmp.name))
+        self.tools = wba.WorkspaceTools(self.root)
+
+    def test_write_needs_yes_and_backs_up_overwrites(self):
+        out = self.tools.write_file("notes.txt", "new", confirm=lambda _: "no")
+        self.assertIn("did not confirm", out)
+        self.assertIn("meeting notes", (self.root / "notes.txt").read_text())
+
+        out = self.tools.write_file("notes.txt", "new content",
+                                    confirm=lambda _: "yes")
+        self.assertIn("backed up", out)
+        self.assertEqual((self.root / "notes.txt").read_text(), "new content")
+        backups = list((self.root / ".wba" / "backups").iterdir())
+        self.assertEqual(len(backups), 1)
+        self.assertIn("meeting notes", backups[0].read_text())
+
+    def test_move_and_copy_never_overwrite(self):
+        out = self.tools.move_file("notes.txt", "data", confirm=lambda _: "yes")
+        self.assertIn("moved", out)
+        self.assertTrue((self.root / "data" / "notes.txt").exists())
+        (self.root / "notes.txt").write_text("a new notes file")
+        out = self.tools.move_file("notes.txt", "data", confirm=lambda _: "yes")
+        self.assertIn("refusing", out)
+        out = self.tools.copy_file("data/run.py", "data/notes.txt",
+                                   confirm=lambda _: "yes")
+        self.assertIn("refusing", out)
+
+    def test_actions_are_recorded(self):
+        self.tools.make_dir("out")
+        self.tools.write_file("out/a.txt", "x", confirm=lambda _: "yes")
+        record = json.loads((self.root / ".wba" / "actions.json").read_text())
+        actions = [entry["action"] for entry in record["actions"]]
+        self.assertEqual(actions, ["make_dir", "write"])
+
+
+class TestRunCommand(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = make_workspace(Path(self._tmp.name))
+        self.tools = wba.WorkspaceTools(self.root)
+
+    def test_needs_the_keyboard_yes(self):
+        out = self.tools.run_command("echo hello", confirm=lambda _: "no")
+        self.assertIn("nothing ran", out)
+        out = self.tools.run_command("echo hello", confirm=lambda _: "yes")
+        self.assertIn("exit code 0", out)
+        self.assertIn("hello", out)
+
+    def test_runs_in_the_workspace_and_is_recorded(self):
+        out = self.tools.run_command(
+            f"{sys.executable} data/run.py", confirm=lambda _: "yes")
+        self.assertIn("hello", out)
+        record = json.loads((self.root / ".wba" / "actions.json").read_text())
+        self.assertEqual(record["actions"][0]["action"], "run_command")
+        self.assertEqual(record["actions"][0]["returncode"], 0)
+
+    def test_output_is_bounded(self):
+        code = "import sys; sys.stdout.write('x' * 100000)"
+        out = self.tools.run_command(
+            f'{sys.executable} -c "{code}"', confirm=lambda _: "yes")
+        self.assertLess(len(out), wba.MAX_OUTPUT_CHARS + 200)
+        self.assertIn("[output truncated]", out)
+
+
+class TestDispatchWiring(unittest.TestCase):
+    def test_every_schema_name_dispatches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_workspace(Path(tmp))
+            dispatch = wba.build_dispatch(wba.WorkspaceTools(root))
+            for schema in wba.tool_schemas():
+                out = dispatch(schema["name"], {})
+                self.assertNotIn("unknown tool", out)
+            self.assertIn("unknown tool", dispatch("nope", {}))
+
+
+if __name__ == "__main__":
+    unittest.main()
