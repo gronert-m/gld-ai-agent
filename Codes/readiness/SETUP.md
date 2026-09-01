@@ -140,12 +140,27 @@ echo $env:STATA_EXE
 The rule that catches everyone: after `setx`, open a new window. To test
 something right now without a new window, use the `$env:` form too.
 
-## Step 7 - Run it
+## Step 7 - Make it one word (once)
 
-From the `gld-ai-agent` folder:
+Double-click `Codes\readiness\add-to-path.bat`, or type its path and press
+Enter. It puts that one folder on your own PATH, so the pipeline runs by name
+from any folder. It needs no administrator rights.
+
+Then CLOSE the window and open a new one. A window reads PATH when it opens,
+so the window you ran it from still has the old one.
+
+You can skip this step. Everything below also works if you type the long form,
+`Codes\readiness\harmonization-readiness.bat`, from the `gld-ai-agent` folder.
+
+If your machine blocks the script, it prints how to add the folder by hand
+through the Windows settings screen, which always works.
+
+## Step 8 - Run it
+
+From any folder:
 
 ```
-Codes\readiness\harmonization-readiness.bat "C:\path\to\GEO_2024_LFS" --convert --docs-live
+harmonization-readiness "C:\path\to\GEO_2024_LFS" --convert --docs-live
 ```
 
 Three things about the path:
@@ -156,16 +171,32 @@ Three things about the path:
   address bar, and copying.
 - Always wrap it in quotes. Bank paths contain spaces.
 
-The flags are optional and independent:
+You do not need any flag. Every step is on by default, and the two that have
+a side effect ask you first, so the plain command above does the whole run.
 
-| Flag | What it adds |
+| Flag | What it changes |
 |---|---|
-| (none) | data-check, then the chat |
-| `--convert` | offers the conversion after data-check, behind a typed yes |
-| `--docs-live` | unfiles mis-named documents, then classifies through the gateway |
-| `--no-chat` | runs the checks and stops |
+| (none) | every step, asking before it converts and before it spends |
+| `--convert` | your consent up front for the conversion. It still asks |
+| `--docs-live` | your consent up front for the model calls. It does NOT ask |
+| `--no-convert` | never offer the conversion |
+| `--no-docs` | never call a model, and never move a document |
+| `--no-chat` | run the checks and stop |
 
-## Step 8 - What a full run does, in order
+Two steps cost something, so both are gated:
+
+- The conversion runs Stata and writes `.dta` files. It shows the plan and
+  waits for you to type yes. It does not ask at all when the plan says
+  nothing is left to convert.
+- Doc-review and the label proposals send data to the model, and those calls
+  are billable. They share one question, asked once, which lists what will be
+  sent. Answer anything but `yes` and no call is made.
+
+Pass `--docs-live` when you already know you want the model calls and do not
+want the question, for example in a script. A run with no terminal to answer
+on, such as a piped or scheduled run, always skips the billable steps.
+
+## Step 9 - What a full run does, in order
 
 1. **data-check** compares every dataset's copies and reports what needs
    converting. Report-only; touches nothing.
@@ -174,12 +205,22 @@ The flags are optional and independent:
    `yes` converts nothing.
 3. **conversion** runs Stata, saves the do-file record in `Programs`, and
    then **data-check re-runs** to verify each fresh .dta against its source.
-4. **unfile** pulls mis-named files out of `Doc\Questionnaires` and
+4. **variable completeness** finds every variable with no label and closes
+   what it can from exact sources (the survey's own do-files, dictionaries,
+   and the .sav twin). Free, local, report-only; it writes a proposed
+   do-file that nothing runs.
+5. **the one billable question** lists what the model steps would send and
+   waits for `yes`. `--docs-live` answers it; anything else skips both.
+6. **label proposals** hands the still-unresolved variables and the survey's
+   ranked documents to the model, one or more calls per dataset, and writes
+   the proposals plus a second do-file of the `sure` ones, again never run.
+7. **unfile** pulls mis-named files out of `Doc\Questionnaires` and
    `Doc\Technical` back to the top of `Doc`. Correctly named files and the
    provenance ReadMe never move. Every move is recorded.
-5. **doc-review** classifies the documents through the bank gateway
+8. **doc-review** classifies the documents through the bank gateway
    (billable calls, one or more per document) and writes the review table.
-6. **the chat** opens. Ask it things:
+9. **the status board** prints one line per step, then the verdict box.
+10. **the chat** opens. Ask it things:
 
 ```
 you> what are the problems?
@@ -198,8 +239,14 @@ touch the provenance ReadMe.
 
 ```
 <survey>\<*_A_GLD>\Work\harmonization-readiness\
-    metadata\      data-check reports, waivers, proposals, the readiness verdict
-    docreview\     review tables, the unfiling record, doc-review audit log
+  metadata\     data-check reports, waivers, chat proposals, the readiness
+                verdict, and the variable completeness files:
+                variable_completeness.json/.md/.csv, apply_labels_PROPOSED.do,
+                document_label_proposals.json/.md,
+                apply_labels_FROM_DOCS_PROPOSED.do (one folder per dataset
+                under metadata\variable_completeness\ when a survey has
+                several)
+  docreview\    review tables, the unfiling record, doc-review audit log
 ```
 
 Nothing is ever written into `Data` or `Doc` except what you confirmed:
@@ -220,15 +267,15 @@ Every entry below is an error someone actually hit.
 | `conversion skipped: Stata was not found` | The window cannot see `STATA_EXE` | Step 6; remember the new-window rule |
 | `404 ... deployment not found` | The gateway does not serve that model name | Sign-in worked; set `$env:MAIFACTORY_MODEL` to a name the gateway serves |
 | `401` during the chat | The bank token expired | Exit and rerun; it signs in again |
-| `Intake files: 0` in doc-review | No files sit at the top of `Doc` | Correctly filed files stay in the subfolders; mis-named ones are unfiled automatically on `--docs-live` runs |
+| `Intake files: 0` in doc-review | No files sit at the top of `Doc` | Correctly filed files stay in the subfolders; mis-named ones are unfiled by the doc-review step once you answer `yes` to the billable-calls question, or pass `--docs-live` |
 
 ## Environment variables, complete list
 
-| Variable | Required | What it does |
-|---|---|---|
 Every variable below can also live in `~\.gld-readiness\config.json`
 (written by `--configure`); a set environment variable always wins.
 
+| Variable | Required | What it does |
+|---|---|---|
 | `WB_TEAM_NAME` | yes, for the gateway | The team the gateway bills; also selects the gateway backend |
 | `STATA_EXE` | for `--convert` | Full path to your Stata executable |
 | `MAIFACTORY_MODEL` | no | Gateway model name; default `gpt-5.6-sol` |

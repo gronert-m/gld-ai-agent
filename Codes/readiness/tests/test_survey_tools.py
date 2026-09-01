@@ -8,6 +8,7 @@ Work/harmonization-readiness/metadata.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -143,11 +144,18 @@ class TestPipeline(unittest.TestCase):
             doc = container / "SCN_2024_LFS_V01_M" / "Doc"
             doc.mkdir()
             (doc / "questionnaire.pdf").write_bytes(b"%PDF-1.4 stub")
+            # The run must see NO model backend whatever this machine has:
+            # no key in the environment and no saved team name in the config
+            # file. Closed stdin means no question can wait on a terminal.
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("ANTHROPIC_API_KEY", "WB_TEAM_NAME")}
+            env["GLD_READINESS_CONFIG"] = str(Path(tmp) / "no-config.json")
             result = subprocess.run(
                 [sys.executable,
                  str(Path(__file__).resolve().parents[1] / "run_readiness.py"),
                  str(container), "--no-chat"],
-                capture_output=True, text=True,
+                capture_output=True, text=True, env=env,
+                stdin=subprocess.DEVNULL, timeout=600,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             out_root = (container / "SCN_2024_LFS_V01_M_A_GLD" / "Work"
@@ -156,7 +164,27 @@ class TestPipeline(unittest.TestCase):
             self.assertTrue(report.exists(), result.stdout)
             summary = json.loads(report.read_text())
             self.assertIn("harmonization_can_begin", summary)
-            self.assertIn("run again with --docs-live", result.stdout)
+            # doc-review is now on by default, so the run no longer tells the
+            # reader to pass --docs-live. This machine has no backend, which
+            # is the real reason the step cannot run, and the run must still
+            # say so and name what to set.
+            self.assertIn("doc-review === skipped", result.stdout)
+            self.assertIn("no model backend", result.stdout)
+            self.assertIn("WB_TEAM_NAME", result.stdout)
+            self.assertIn("ANTHROPIC_API_KEY", result.stdout)
+            # Nothing billable may happen without a backend or a typed yes.
+            self.assertNotIn("BILLABLE", result.stdout)
+            # The status board closes the run: one plain line per step, and
+            # every step that did not run says why on its own line.
+            self.assertIn("=== summary ===", result.stdout)
+            board = result.stdout.split("=== summary ===", 1)[1]
+            self.assertRegex(board, r"(?m)^(ok|warn) +data-check +\d+ names, \d+ agreed")
+            self.assertRegex(board, r"(?m)^skip +conversion +nothing left to convert")
+            self.assertRegex(board, r"(?m)^warn +variable completeness ")
+            self.assertRegex(board, r"(?m)^skip +label proposals +no model backend")
+            self.assertRegex(board, r"(?m)^skip +doc-review +no model backend")
+            # The board comes before the verdict box, not after it.
+            self.assertLess(board.find("data-check"), board.find("readiness: "))
 
 
 
@@ -461,8 +489,10 @@ class TestUnfileWiring(unittest.TestCase):
                                "to": "final questionnaire.pdf"}])
             self.assertIn("unfile mis-named documents", result.stdout)
             # doc-review itself then fails on this machine (no itsai), which
-            # the pipeline reports without dying
+            # the pipeline reports without dying, and the board says so.
             self.assertEqual(result.returncode, 0, result.stdout)
+            board = result.stdout.split("=== summary ===", 1)[1]
+            self.assertRegex(board, r"(?m)^(FAIL|warn|ok) +doc-review ")
 
 
 class TestConvertGate(unittest.TestCase):
@@ -488,6 +518,8 @@ class TestConvertGate(unittest.TestCase):
             self.assertIn("conversion skipped: not confirmed", result.stdout)
             after = sorted(p.name for p in stata.iterdir()) if stata.is_dir() else []
             self.assertEqual(before, after)  # nothing was written
+            board = result.stdout.split("=== summary ===", 1)[1]
+            self.assertRegex(board, r"(?m)^skip +conversion +not confirmed")
 
 
 class TestDependencyPreflight(unittest.TestCase):

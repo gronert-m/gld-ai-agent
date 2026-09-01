@@ -12,12 +12,21 @@ export WB_TEAM_NAME=your-team-name        # once per shell; setx on Windows
 ./harmonization-readiness /path/to/GEO_2024_LFS
 ```
 
-(Windows: `harmonization-readiness.bat C:\path\to\GEO_2024_LFS`.)
+(Windows: `harmonization-readiness.bat "C:\path\to\GEO_2024_LFS"`. Run
+`add-to-path.bat` once and it becomes `harmonization-readiness "C:\..."`,
+from any folder.)
 
 It runs data-check, runs doc-review when a model backend is available, writes
 everything to `<*_A_GLD>/Work/harmonization-readiness/`, and then opens the
-chat over the results. `--no-chat` runs the checks and stops. `--docs-live`
-includes doc-review: on a bank machine (WB_TEAM_NAME set) the classifier runs
+chat over the results. `--no-chat` runs the checks and stops.
+
+Every step is on by default. The conversion asks for a typed yes before it
+runs Stata, and the two steps that call a model ask once before they spend.
+`--no-convert` and `--no-docs` turn those off. `--docs-live` is consent given
+up front, so it runs the model steps without asking, which is what a script
+wants; a run with no terminal to answer on always skips them.
+
+Doc-review: on a bank machine (WB_TEAM_NAME set) the classifier runs
 through the maifactory gateway with the bank token, and off the bank network
 it falls back to the Anthropic API when ANTHROPIC_API_KEY is set. The company
 provider speaks the OpenAI Responses API, the same API the bank's own sample
@@ -28,7 +37,8 @@ code calls; `MAIFACTORY_API=chat` switches to chat-completions if ever needed.
 The chat can also be run on its own against existing reports:
 
 ```bash
-python3 readiness_chat.py --data <survey>/Work/ai_run/metadata --docs <docreview out>
+python3 readiness_chat.py --data <survey>/<*_A_GLD>/Work/harmonization-readiness/metadata \
+    --docs <survey>/<*_A_GLD>/Work/harmonization-readiness/docreview
 ```
 
 When started through the one command it also carries survey tools, all
@@ -68,12 +78,14 @@ you> is this survey ready to harmonize?
 
 ## What it can and cannot do
 
-It reads and explains. It has two tools: one that summarises every finding
-across both checks, and one that reads a single report file in full. It cannot
-read anything outside the report folders, and it cannot convert, waive, file,
-or change anything. When you ask for an action, it describes the action and
-tells you a person must run it. Write access comes later, one verb at a time,
-each behind a confirmation.
+It reads and explains. It can read every report and, through the survey
+tools listed above, every file inside the survey folder, and nothing outside
+it. Its write tools are few and each is gated: `waive`, `rename_file`, and
+`move_file` print exactly what will happen and wait for a typed yes at the
+keyboard, and `log_proposal` and `assess_readiness` only append to the
+report folder. It can never overwrite, delete, or convert data, run Stata, or
+touch the provenance ReadMe. When you ask for anything else, it describes the
+action and tells you a person must run it.
 
 ## How it signs in
 

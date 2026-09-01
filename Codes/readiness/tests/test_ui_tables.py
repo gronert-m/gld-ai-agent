@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Tests for the table layer in ui.py.
+
+Every assertion here is about PLAIN mode, because plain mode is the
+contract: a piped run, a captured run, a test, --plain, and a machine
+without rich must all carry the same information a terminal shows. Colour
+is allowed to add emphasis and is never allowed to carry meaning.
+"""
+from __future__ import annotations
+
+import io
+import sys
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import ui
+
+
+def render(call) -> str:
+    ui.force_plain()
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        call()
+    return buffer.getvalue()
+
+
+class TestSeverity(unittest.TestCase):
+    def test_worst_picks_the_most_severe(self):
+        self.assertEqual(ui.worst("ok", "warn", "skip"), "warn")
+        self.assertEqual(ui.worst("ok", "FAIL", "warn"), "FAIL")
+        self.assertEqual(ui.worst("ok", "skip"), "skip")
+        self.assertEqual(ui.worst("ok", "ok"), "ok")
+
+    def test_no_markers_is_ok(self):
+        self.assertEqual(ui.worst(), "ok")
+        self.assertEqual(ui.worst("nonsense"), "ok")
+
+
+class TestStepTable(unittest.TestCase):
+    ROWS = [("ok", "data-check", "4 names, 3 agreed", "2.1s"),
+            ("warn", "doc-review", "5 need a person", "1m48s"),
+            ("skip", "conversion", "nothing left to convert", "")]
+
+    def test_every_row_prints_its_marker_and_words(self):
+        text = render(lambda: ui.step_table(self.ROWS))
+        for mark, name, finding, _ in self.ROWS:
+            line = [ln for ln in text.splitlines() if ln.startswith(mark)]
+            self.assertTrue(line, f"no row for {mark}")
+            self.assertIn(name, line[0])
+            self.assertIn(finding, line[0])
+
+    def test_one_step_is_one_line(self):
+        text = render(lambda: ui.step_table(self.ROWS))
+        body = [ln for ln in text.splitlines()
+                if ln and not ln.lstrip().startswith("step")]
+        self.assertEqual(len(body), len(self.ROWS))
+
+    def test_plain_mode_draws_no_box(self):
+        text = render(lambda: ui.step_table(self.ROWS))
+        self.assertFalse(set(text) & set("─│┌┐└┘━┃╭╮╰╯═║"))
+
+
+class TestCountsTable(unittest.TestCase):
+    COUNTS = [("names in total", 4, False), ("disagreed", 1, True),
+              ("agreed", 2, False), ("duplicate file groups", 0, True)]
+
+    def test_only_a_finding_is_flagged(self):
+        # The bug this pins: flagging every non-zero would put a ! beside
+        # "names in total 4", and a marker that fires on good news is one
+        # the reader learns to ignore.
+        text = render(lambda: ui.counts_table("counts", self.COUNTS))
+        flagged = [ln for ln in text.splitlines() if "!" in ln]
+        self.assertEqual(len(flagged), 1)
+        self.assertIn("disagreed", flagged[0])
+        self.assertNotIn("!", [ln for ln in text.splitlines()
+                               if "names in total" in ln][0].split("disagreed")[0])
+
+    def test_a_zero_finding_is_not_flagged(self):
+        text = render(lambda: ui.counts_table("counts", self.COUNTS))
+        line = [ln for ln in text.splitlines()
+                if "duplicate file groups" in ln][0]
+        self.assertNotIn("!", line.split("duplicate file groups")[1])
+
+    def test_the_marker_survives_plain_mode(self):
+        # In rich mode the ! is also yellow. The character is what carries
+        # the meaning, so it must be in the captured text too.
+        text = render(lambda: ui.counts_table("counts", self.COUNTS))
+        self.assertIn("!", text)
+
+    def test_an_odd_number_of_counts_still_renders(self):
+        text = render(lambda: ui.counts_table("counts", [("only one", 3, True)]))
+        self.assertIn("only one", text)
+        self.assertIn("3", text)
+
+    def test_nothing_to_show_prints_nothing(self):
+        self.assertEqual(render(lambda: ui.counts_table("counts", [])), "")
+
+
+class TestDetailTable(unittest.TestCase):
+    COLUMNS = ["file", "why it stopped"]
+    ROWS = [["ISIC codes.pdf", "descriptor_undeterminable"],
+            ["form_v3.docx", "review"]]
+
+    def test_every_cell_survives(self):
+        text = render(lambda: ui.detail_table("t", self.COLUMNS, self.ROWS))
+        for row in self.ROWS:
+            for cell in row:
+                self.assertIn(cell, text)
+
+    def test_the_title_and_headers_print(self):
+        text = render(lambda: ui.detail_table("needs a person", self.COLUMNS,
+                                              self.ROWS))
+        self.assertIn("needs a person", text)
+        self.assertIn("why it stopped", text)
+
+    def test_no_rows_prints_nothing(self):
+        self.assertEqual(render(lambda: ui.detail_table("t", self.COLUMNS, [])), "")
+
+    def test_plain_mode_draws_no_box(self):
+        text = render(lambda: ui.detail_table("t", self.COLUMNS, self.ROWS))
+        self.assertFalse(set(text) & set("─│┌┐└┘━┃╭╮╰╯═║"))
+
+
+if __name__ == "__main__":
+    unittest.main()

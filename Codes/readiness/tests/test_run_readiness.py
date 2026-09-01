@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Tests for the conversion question gate in run_readiness.
+"""Tests for the two decision gates in run_readiness.
 
-The gate is a pure function over the plan JSON and the conversion history,
-so no survey folder, no subprocess, and no terminal is needed here.
+Both are pure functions, one over the conversion plan and history and one
+over the state of the billable steps, so no survey folder, no subprocess,
+and no terminal is needed here.
 """
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -28,6 +30,265 @@ def history(*, at: str, converted_count: int) -> dict:
                       for i in range(converted_count)],
         "already_present_count": 0, "held_back_count": 0,
     }]}
+
+
+class TestModelStepsPlan(unittest.TestCase):
+    """The single gate in front of every step that spends money."""
+
+    def plan(self, **over):
+        base = dict(enabled=True, explicit=False, backend="wb_gateway",
+                    label_gap_count=1, doc_dir=Path("Doc"), documents=4,
+                    misfiled=0, labels_checked=True)
+        base.update(over)
+        return run_readiness.model_steps_plan(**base)
+
+    def test_no_docs_skips_and_says_nothing_was_spent(self):
+        action, lines, short = self.plan(enabled=False)
+        self.assertEqual(action, "skip")
+        self.assertIn("--no-docs", lines[0])
+        self.assertIn("no model call", lines[0])
+        self.assertEqual(short, "--no-docs was given")
+
+    def test_no_backend_names_both_environment_variables(self):
+        action, lines, short = self.plan(backend=None)
+        self.assertEqual(action, "skip")
+        self.assertIn("WB_TEAM_NAME", lines[0])
+        self.assertIn("ANTHROPIC_API_KEY", lines[0])
+        self.assertEqual(short, "no model backend")
+
+    def test_nothing_to_do_never_asks(self):
+        action, lines, short = self.plan(label_gap_count=0, documents=0, misfiled=0)
+        self.assertEqual(action, "skip")
+        self.assertIn("nothing for a model to do", lines[0])
+        self.assertIn("every label is resolved", lines[0])
+        self.assertEqual(short, "nothing for a model to do")
+
+    def test_nothing_to_do_does_not_claim_a_label_check_that_never_ran(self):
+        action, lines, _short = self.plan(label_gap_count=0, documents=0,
+                                          misfiled=0, labels_checked=False)
+        self.assertEqual(action, "skip")
+        self.assertIn("no label check ran", lines[0])
+        self.assertNotIn("every label is resolved", lines[0])
+
+    def test_the_default_asks_and_states_the_cost(self):
+        action, lines, short = self.plan()
+        self.assertEqual(action, "ask")
+        body = " ".join(lines)
+        self.assertIn("BILLABLE", body)
+        self.assertIn("Propose labels", body)
+        self.assertIn("Classify the documents", body)
+        # The honest fact about what classifying does NOT do.
+        self.assertIn("does not file any document", body)
+        self.assertEqual(short, "")
+
+    def test_an_explicit_flag_is_the_consent_and_skips_the_question(self):
+        action, lines, short = self.plan(explicit=True)
+        self.assertEqual(action, "run")
+        self.assertIn("BILLABLE", " ".join(lines))
+
+    def test_misfiled_documents_are_announced_as_a_move(self):
+        action, lines, short = self.plan(misfiled=3)
+        body = " ".join(lines)
+        self.assertEqual(action, "ask")
+        self.assertIn("MOVE", body)
+        self.assertIn("3 document(s)", body)
+
+    def test_documents_alone_are_enough_work_to_ask(self):
+        action, _, _short = self.plan(label_gap_count=0)
+        self.assertEqual(action, "ask")
+
+    def test_label_gaps_alone_are_enough_work_to_ask(self):
+        action, lines, short = self.plan(doc_dir=None, documents=0, misfiled=0)
+        self.assertEqual(action, "ask")
+        # With no document to classify, the sentence about filing would be
+        # answering a question nobody asked.
+        self.assertNotIn("Classify", " ".join(lines))
+        self.assertNotIn("does not file", " ".join(lines))
+
+
+class TestCountDocuments(unittest.TestCase):
+    def test_top_and_below_are_counted_separately(self):
+        # Hidden files count: intake and unfile act on every file, and the
+        # question must name what a yes will touch.
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = Path(tmp) / "Doc"
+            (doc / "Questionnaires").mkdir(parents=True)
+            (doc / "a.pdf").write_text("x")
+            (doc / "b.docx").write_text("x")
+            (doc / ".DS_Store").write_text("x")
+            (doc / "Questionnaires" / "c.pdf").write_text("x")
+            (doc / "Questionnaires" / ".DS_Store").write_text("x")
+            top, below = run_readiness.count_documents(doc)
+            self.assertEqual((top, below), (3, 2))
+
+    def test_a_missing_folder_counts_nothing(self):
+        self.assertEqual(run_readiness.count_documents(None), (0, 0))
+        self.assertEqual(
+            run_readiness.count_documents(Path("/no/such/folder")), (0, 0))
+
+
+class TestBoardRows(unittest.TestCase):
+    """The status board: one pure row builder per step."""
+
+    def test_data_check_row_reads_the_counts(self):
+        summary = {"counts": {"names_total": 4, "names_agreed": 3,
+                              "names_disagreed": 1, "names_not_checked": 0,
+                              "conversions_needed": 0,
+                              "duplicate_file_groups": 2}}
+        mark, finding = run_readiness.data_check_row(summary, 0)
+        self.assertEqual(mark, "warn")
+        self.assertIn("4 names, 3 agreed", finding)
+        self.assertIn("1 disagreed", finding)
+        self.assertIn("2 duplicate file groups", finding)
+        self.assertNotIn("not checked", finding)
+
+    def test_data_check_row_is_ok_when_nothing_is_open(self):
+        summary = {"counts": {"names_total": 2, "names_agreed": 2}}
+        self.assertEqual(run_readiness.data_check_row(summary, 0),
+                         ("ok", "2 names, 2 agreed"))
+
+    def test_data_check_row_fails_on_a_crash_even_with_an_old_report(self):
+        # Exit 2 is a crash and writes nothing, so a report handed in with it
+        # can only be an earlier run's. Exit 1 is deliberate: nothing was
+        # delivered yet, and the report says so.
+        mark, finding = run_readiness.data_check_row(None, 2)
+        self.assertEqual(mark, "FAIL")
+        self.assertIn("code 2", finding)
+        mark, finding = run_readiness.data_check_row(
+            {"status": "success", "counts": {"names_total": 1, "names_agreed": 1}}, 2)
+        self.assertEqual(mark, "FAIL")
+        self.assertIn("earlier run", finding)
+        mark, finding = run_readiness.data_check_row(
+            {"status": "no_source_datasets", "counts": {}}, 1)
+        self.assertEqual(mark, "warn")
+        self.assertIn("nothing delivered", finding)
+
+    def test_data_check_row_follows_the_report_status(self):
+        # A format nobody could read is a finding in data-check's own status
+        # even when every name agreed, and the board must not contradict it.
+        summary = {"status": "completed_with_findings",
+                   "counts": {"names_total": 3, "names_agreed": 3,
+                              "formats_not_read": 1}}
+        mark, finding = run_readiness.data_check_row(summary, 0)
+        self.assertEqual(mark, "warn")
+        self.assertIn("1 format(s) nobody could read", finding)
+        flagged = {name for name, value, is_finding
+                   in run_readiness.data_check_counts(summary["counts"])
+                   if is_finding and value}
+        self.assertEqual(flagged, {"formats not read"})
+
+    def test_data_check_counts_flag_only_the_findings(self):
+        counts = {"names_total": 9, "names_agreed": 7, "names_disagreed": 2}
+        flagged = {name for name, value, is_finding
+                   in run_readiness.data_check_counts(counts)
+                   if is_finding and value}
+        self.assertEqual(flagged, {"disagreed"})
+
+    def test_completeness_row_marks(self):
+        row = run_readiness.completeness_row
+        self.assertEqual(row({"variables": 10, "complete": 10,
+                              "unresolved": 0, "failed": 0}, 2)[0], "ok")
+        mark, finding = row({"variables": 10, "complete": 7,
+                             "unresolved": 3, "failed": 0}, 1)
+        self.assertEqual(mark, "warn")
+        self.assertIn("3 unresolved", finding)
+        mark, finding = row({"variables": 5, "complete": 5,
+                             "unresolved": 0, "failed": 1}, 2)
+        self.assertEqual(mark, "warn")
+        self.assertIn("1 dataset(s) FAILED", finding)
+        self.assertEqual(row({"variables": 0, "complete": 0,
+                              "unresolved": 0, "failed": 2}, 2)[0], "FAIL")
+
+    def test_proposals_row_marks(self):
+        row = run_readiness.proposals_row
+        self.assertEqual(row(3, 0, 0, 1)[0], "ok")
+        self.assertEqual(row(3, 2, 0, 1)[0], "warn")
+        self.assertEqual(row(0, 0, 1, 2)[0], "warn")
+        mark, finding = row(0, 0, 2, 2)
+        self.assertEqual(mark, "FAIL")
+        self.assertIn("2 FAILED", finding)
+        # No readable document is work for a person; documents that said
+        # nothing are a plain result.
+        mark, finding = row(0, 0, 0, 1, unreadable=1)
+        self.assertEqual(mark, "warn")
+        self.assertIn("1 with no readable document", finding)
+        mark, finding = row(0, 0, 0, 1, empty=1)
+        self.assertEqual(mark, "ok")
+        self.assertIn("documents said nothing", finding)
+
+    def test_doc_review_row_reads_the_review_table(self):
+        import csv
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "review_table.csv"
+            with path.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(handle, fieldnames=[
+                    "original_filename", "recommended_action",
+                    "blocking_conditions", "evidence_summary"])
+                writer.writeheader()
+                writer.writerow({"original_filename": "q.pdf",
+                                 "recommended_action": "auto_file",
+                                 "blocking_conditions": "",
+                                 "evidence_summary": "cover says questionnaire"})
+                writer.writerow({"original_filename": "codes.xlsx",
+                                 "recommended_action": "needs_human",
+                                 "blocking_conditions": "descriptor_undeterminable",
+                                 "evidence_summary": "sheet names only"})
+                writer.writerow({"original_filename": "odd.docx",
+                                 "recommended_action": "needs_human",
+                                 "blocking_conditions": "",
+                                 "evidence_summary": "model said review"})
+            mark, finding, detail = run_readiness.doc_review_row(path)
+        self.assertEqual(mark, "warn")
+        self.assertIn("3 document(s)", finding)
+        self.assertIn("1 can be filed", finding)
+        self.assertIn("2 need a person", finding)
+        # The blocking condition wins over the evidence as the reason.
+        self.assertEqual(detail, [["codes.xlsx", "descriptor_undeterminable"],
+                                  ["odd.docx", "model said review"]])
+
+    def test_doc_review_row_reports_a_batch_halt(self):
+        import csv
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "review_table.csv"
+            with path.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(handle, fieldnames=[
+                    "original_filename", "recommended_action",
+                    "blocking_conditions", "evidence_summary"])
+                writer.writeheader()
+                writer.writerow({"original_filename": "q.pdf",
+                                 "recommended_action": "auto_file",
+                                 "blocking_conditions": "",
+                                 "evidence_summary": "clean"})
+            log = Path(tmp) / "doc_actions_RUN_LOCAL.log"
+            log.write_text(json.dumps([
+                {"file": "q.pdf", "action": "renamed_and_moved"},
+                {"file": "", "action": "blocked",
+                 "blocking_conditions": ["readme_missing"],
+                 "review_reason": "Batch halted: readme_missing"},
+            ]))
+            mark, finding, detail = run_readiness.doc_review_row(path, log)
+        self.assertEqual(mark, "warn")
+        self.assertIn("batch halted (readme_missing)", finding)
+        self.assertNotIn("can be filed", finding)
+        self.assertEqual(detail[0][0], "(the whole batch)")
+        self.assertIn("readme_missing", detail[0][1])
+
+    def test_doc_review_row_without_a_table_fails(self):
+        mark, finding, detail = run_readiness.doc_review_row(
+            Path("/no/such/review_table.csv"))
+        self.assertEqual((mark, detail), ("FAIL", []))
+        self.assertIn("no review table", finding)
+
+    def test_board_replace_keeps_one_row_per_step(self):
+        run_readiness._BOARD.clear()
+        run_readiness.board_row("warn", "data-check", "first run", "1.0s")
+        run_readiness.board_row("skip", "conversion", "nothing left")
+        run_readiness.board_replace("ok", "data-check", "after the re-check", "2.0s")
+        steps = [row[1] for row in run_readiness._BOARD]
+        self.assertEqual(steps, ["conversion", "data-check"])
+        self.assertEqual(run_readiness._BOARD[-1][2], "after the re-check")
+        run_readiness._BOARD.clear()
 
 
 class TestConversionPromptState(unittest.TestCase):

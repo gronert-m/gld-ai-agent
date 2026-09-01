@@ -11,9 +11,9 @@ Runs the checks on one survey, in order, and then opens the chat over the
 results:
 
   1. data-check      compares the dataset copies, reports what needs converting
-                     (--convert then offers to run the conversion: the plan is
-                     shown, a person types yes, Stata converts, and data-check
-                     re-runs so the fresh .dta files are verified at once)
+                     (the conversion is then offered: the plan is shown, a
+                     person types yes, Stata converts, and data-check re-runs
+                     so the fresh .dta files are verified at once)
   2. doc-review      first pulls mis-named files back OUT of the
                      Doc/Questionnaires and Doc/Technical subfolders (files
                      whose names do not follow the GFFS standard cannot be
@@ -31,22 +31,36 @@ Everything the run produces lands in ONE place inside the survey:
 If the survey folder has no Work folder yet, it is created. Nothing is ever
 written into the Data or Doc folders.
 
-The doc-review step calls a classifier model. With --docs-live it runs
-against whichever backend the machine has: the bank gateway when WB_TEAM_NAME
-is set (the classifier signs in with the bank token, model from
-MAIFACTORY_MODEL), otherwise the Anthropic API when ANTHROPIC_API_KEY is set.
-Without --docs-live, or with neither backend available, the step is skipped
-with a message and the chat simply has no document reports to read.
+Every step is on by default, so the survey folder is the only argument you
+need. The two steps that have a side effect ask before they act:
+
+  * The conversion runs Stata and writes .dta files. It shows the plan and
+    waits for a typed yes, and it does not ask at all when nothing is left
+    to convert. --no-convert turns the offer off.
+  * Doc-review and the label proposals send data to a model, and those calls
+    are billable. They share ONE question, asked once, naming what will be
+    sent. --no-docs turns them off. --docs-live is the same consent given up
+    front, so it does not ask, which is what a script wants. A run with no
+    terminal to answer on skips them rather than spending.
+
+Those model steps use whichever backend the machine has: the bank gateway
+when WB_TEAM_NAME is set (the classifier signs in with the bank token, model
+from MAIFACTORY_MODEL), otherwise the Anthropic API when ANTHROPIC_API_KEY is
+set. With neither, the steps are skipped with a message that names both, and
+the chat simply has no document reports to read.
 """
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
@@ -215,10 +229,266 @@ def conversion_prompt_state(plan, history) -> tuple[bool, list[str]]:
     return False, lines
 
 
+def detect_model_backend() -> str | None:
+    """Which model backend this machine can reach, or None.
+
+    The bank gateway wins when both are available, because at the bank the
+    gateway is the allowed path and the personal key is the exception.
+    """
+    if gld_settings.get("WB_TEAM_NAME"):
+        return "wb_gateway"
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return "anthropic"
+    return None
+
+
+def model_steps_plan(*, enabled: bool, explicit: bool, backend: str | None,
+                     label_gap_count: int, doc_dir: Path | None,
+                     documents: int, misfiled: int, labels_checked: bool = True
+                     ) -> tuple[str, list[str], str]:
+    """What the billable steps should do, and what to say before they run.
+
+    Two steps in this pipeline spend money: the label proposals and
+    doc-review. They share one flag, so they share one question, asked once
+    before either of them acts.
+
+    Returns (action, lines, short). The action is "skip", "ask", or "run",
+    where "run" means the flag was given by hand and that is already the
+    consent. ``lines`` is said once, in full. ``short`` is the same reason
+    in a few words, for the steps further down that must each say they were
+    skipped without repeating the whole paragraph.
+    """
+    if not enabled:
+        return "skip", ["--no-docs was given: no model call was made, and no "
+                        "document was read or moved."], "--no-docs was given"
+    if backend is None:
+        return "skip", ["no model backend is available. Set WB_TEAM_NAME for "
+                        "the bank gateway, or ANTHROPIC_API_KEY for the "
+                        "Anthropic API, and run again."], "no model backend"
+
+    work: list[str] = []
+    classifying = doc_dir is not None and bool(documents or misfiled)
+    if label_gap_count:
+        work.append(f"Propose labels for the variables no exact source "
+                    f"explains, in {label_gap_count} dataset(s). One or more "
+                    f"calls each.")
+    if classifying:
+        work.append(f"Classify the documents in {doc_dir.name}. {documents} "
+                    f"document(s) are at the top of it now. One or more "
+                    f"calls each.")
+        if misfiled:
+            work.append(f"Before classifying, MOVE any mis-named document out "
+                        f"of the folders below {doc_dir.name} back up into "
+                        f"it. {misfiled} document(s) are filed there now; the "
+                        f"ones already following GFFS stay where they are.")
+    if not work:
+        labels = ("every label is resolved" if labels_checked
+                  else "no label check ran")
+        return "skip", [f"nothing for a model to do: {labels} and there is "
+                        "no document to classify."], "nothing for a model to do"
+
+    lines = [f"These steps send data to {backend} and the calls are BILLABLE.",
+             ""]
+    lines += [f"  {i}. {item}" for i, item in enumerate(work, 1)]
+    if classifying:
+        # Said here because the counts above read like filing, and they are
+        # not: this pipeline runs the read path only.
+        lines += ["",
+                  "Classifying proposes names and writes a review table. It "
+                  "does not file any document; that is a separate step you "
+                  "run yourself."]
+    return ("run" if explicit else "ask"), lines, ""
+
+
+def count_documents(doc_dir: Path | None) -> tuple[int, int]:
+    """(files at the top of Doc, files in the folders below it).
+
+    The first number is what the classifier would see today. The second is
+    what the unfile step looks through, and only the mis-named ones there
+    move, so it is an upper bound rather than a promise. Hidden files count
+    too, because intake and unfile act on every file, and the question must
+    name what the approved steps will touch.
+    """
+    if doc_dir is None or not doc_dir.is_dir():
+        return 0, 0
+    top = sum(1 for p in doc_dir.iterdir() if p.is_file())
+    below = sum(1 for p in doc_dir.rglob("*")
+                if p.is_file() and p.parent != doc_dir)
+    return top, below
+
+
+# The run's status board, one row per step, printed together at the end.
+# A step appends its own row, so a step that never runs still gets to say so
+# rather than vanishing from the screen.
+_BOARD: list[tuple[str, str, str, str]] = []
+# Set by run_step, read by the caller that wants the duration in its row.
+_LAST_ELAPSED = ""
+
+
+def format_elapsed(seconds: float) -> str:
+    """A duration a person reads at a glance: 2.1s, or 1m48s."""
+    if seconds < 60:
+        return f"{seconds:.1f}s"
+    return f"{int(seconds // 60)}m{int(seconds % 60):02d}s"
+
+
+def board_row(mark: str, step: str, finding: str, elapsed: str = "") -> None:
+    _BOARD.append((mark, step, finding, elapsed))
+
+
+def print_board() -> None:
+    if _BOARD:
+        ui.step_table(_BOARD)
+
+
+def board_replace(mark: str, step: str, finding: str, elapsed: str = "") -> None:
+    """Append a row, replacing an earlier row for the same step.
+
+    data-check runs twice when a conversion happens, and the second run is
+    the one that judged the fresh .dta files, so only it belongs on the board.
+    """
+    _BOARD[:] = [row for row in _BOARD if row[1] != step]
+    _BOARD.append((mark, step, finding, elapsed))
+
+
+def data_check_row(summary: Any, code: int) -> tuple[str, str]:
+    """(mark, finding) for the data-check step, read from its own report.
+
+    data-check exits 1 on purpose when nothing has been delivered yet, and
+    still writes its report. Only a missing report is a failure of the check.
+    """
+    if code not in (0, 1):
+        return "FAIL", (f"exited with code {code}; any report on disk is "
+                        "from an earlier run")
+    if not isinstance(summary, dict):
+        return "FAIL", f"exited with code {code}; no fresh report was written"
+    if summary.get("status") == "no_source_datasets":
+        return "warn", "nothing delivered yet: Data/Original and Data/Stata are empty"
+    counts = summary.get("counts", {})
+    findings = [
+        ("disagreed", counts.get("names_disagreed", 0)),
+        ("not checked", counts.get("names_not_checked", 0)),
+        ("to convert", counts.get("conversions_needed", 0)),
+        ("duplicate file groups", counts.get("duplicate_file_groups", 0)),
+        ("format(s) nobody could read", counts.get("formats_not_read", 0)),
+    ]
+    open_items = [f"{n} {label}" for label, n in findings if n]
+    finding = (f"{counts.get('names_total', 0)} names, "
+               f"{counts.get('names_agreed', 0)} agreed")
+    if open_items:
+        finding += ", " + ", ".join(open_items)
+    # The report's own status is the last word, so the board can never say
+    # ok about a run data-check itself marked as having findings.
+    flagged = bool(open_items) or summary.get("status") == "completed_with_findings"
+    return ("warn" if flagged else "ok"), finding
+
+
+def data_check_counts(counts: dict) -> list[tuple[str, int, bool]]:
+    """The counts block under the data-check row.
+
+    Only a count whose non-zero value means work to do is flagged.
+    """
+    return [
+        ("names in total", counts.get("names_total", 0), False),
+        ("agreed", counts.get("names_agreed", 0), False),
+        ("disagreed", counts.get("names_disagreed", 0), True),
+        ("not checked", counts.get("names_not_checked", 0), True),
+        ("to convert", counts.get("conversions_needed", 0), True),
+        ("duplicate file groups", counts.get("duplicate_file_groups", 0), True),
+        ("formats not read", counts.get("formats_not_read", 0), True),
+    ]
+
+
+def completeness_row(totals: dict, datasets: int) -> tuple[str, str]:
+    """(mark, finding) for the variable completeness step over every dataset."""
+    checked = datasets - totals.get("failed", 0)
+    finding = (f"{checked} of {datasets} dataset(s) checked: "
+               f"{totals.get('variables', 0)} variables, "
+               f"{totals.get('complete', 0)} complete, "
+               f"{totals.get('unresolved', 0)} unresolved")
+    if totals.get("failed"):
+        finding += f"; {totals['failed']} dataset(s) FAILED"
+    if checked <= 0:
+        return "FAIL", finding
+    if totals.get("failed") or totals.get("unresolved"):
+        return "warn", finding
+    return "ok", finding
+
+
+def proposals_row(sure: int, unsure: int, failed: int, datasets: int,
+                  unreadable: int = 0, empty: int = 0) -> tuple[str, str]:
+    """(mark, finding) for the label proposals step.
+
+    An unsure proposal is work for a person, and so is a dataset whose
+    documents no reader could open; both mark the row warn. A dataset the
+    model read and found nothing in is a plain result, not a warning.
+    """
+    finding = f"{sure} sure, {unsure} unsure across {datasets} dataset(s)"
+    if unreadable:
+        finding += f"; {unreadable} with no readable document"
+    if empty:
+        finding += f"; {empty} where the documents said nothing"
+    if failed:
+        finding += f"; {failed} FAILED"
+    if failed and failed >= datasets:
+        return "FAIL", finding
+    if failed or unsure or unreadable:
+        return "warn", finding
+    return "ok", finding
+
+
+def doc_review_row(csv_path: Path, log_path: Path | None = None
+                   ) -> tuple[str, str, list[list[str]]]:
+    """(mark, finding, the rows that need a person) from doc-review's outputs.
+
+    Each detail row is ``[file, why]``. The why is the blocking condition when
+    the classifier raised one, and the evidence summary otherwise. The audit
+    log is read for a batch halt, which the review table does not carry: a
+    halted batch files nothing, however many rows say auto_file.
+    """
+    try:
+        with open(csv_path, newline="", encoding="utf-8") as handle:
+            rows = list(csv.DictReader(handle))
+    except (OSError, ValueError):
+        return "FAIL", "no review table was written", []
+    needs = [r for r in rows if r.get("recommended_action") == "needs_human"]
+    auto = sum(1 for r in rows if r.get("recommended_action") == "auto_file")
+    detail = [[r.get("original_filename", ""),
+               r.get("blocking_conditions") or r.get("evidence_summary") or ""]
+              for r in needs]
+    halts = []
+    if log_path is not None:
+        entries = load_json(log_path)
+        halts = [e for e in (entries if isinstance(entries, list) else [])
+                 if isinstance(e, dict) and e.get("action") == "blocked"]
+    if halts:
+        codes = sorted({str(c) for e in halts
+                        for c in (e.get("blocking_conditions") or [])})
+        for e in halts:
+            detail.insert(0, [e.get("file") or "(the whole batch)",
+                              "batch halted: " + (e.get("review_reason") or
+                                                  ", ".join(codes))])
+        finding = (f"{len(rows)} document(s): batch halted "
+                   f"({', '.join(codes) or 'block_batch'}); nothing is filed "
+                   f"until a person clears it; {len(needs)} also need a person")
+        return "warn", finding, detail
+    finding = (f"{len(rows)} document(s): {auto} can be filed, "
+               f"{len(needs)} need a person")
+    return ("warn" if needs else "ok"), finding, detail
+
+
+# Detail rows shown under the board before the reader is sent to the report.
+DETAIL_ROWS = 20
+
+
+
 def run_step(title: str, cmd: list[str]) -> int:
+    global _LAST_ELAPSED
     ui.step(title)
-    print("   " + " ".join(str(part) for part in cmd))
+    print("   " + " ".join(str(part) for part in cmd), flush=True)
+    started = time.perf_counter()
     result = subprocess.run([sys.executable, *cmd])
+    _LAST_ELAPSED = format_elapsed(time.perf_counter() - started)
     if result.returncode != 0:
         print(f"   {title} exited with code {result.returncode}.")
     return result.returncode
@@ -232,20 +502,37 @@ def main() -> None:
     parser.add_argument("--configure", action="store_true",
                         help="run the one-time setup interview (team name, "
                              "Stata path, model) and exit")
-    parser.add_argument("--convert", action="store_true",
+    # Both actions are ON by default and each asks before it acts, so the
+    # everyday command is just the survey folder. Passing the flag by hand
+    # still means what it always meant: it is your consent, given up front.
+    parser.add_argument("--convert", dest="convert", action="store_true",
                         help="after data-check, offer to convert what is "
-                             "missing from Data/Stata (shows the plan, asks "
-                             "for a typed yes, needs Stata via STATA_EXE)")
-    parser.add_argument("--docs-live", action="store_true",
-                        help="also run doc-review against the live classifier "
-                             "(bank gateway when WB_TEAM_NAME is set, else "
-                             "the Anthropic API when ANTHROPIC_API_KEY is set)")
+                             "missing from Data/Stata. On by default; it "
+                             "shows the plan and asks for a typed yes, and "
+                             "needs Stata via STATA_EXE")
+    parser.add_argument("--no-convert", dest="convert", action="store_false",
+                        help="do not offer the conversion at all")
+    parser.add_argument("--docs-live", dest="docs_live", action="store_true",
+                        help="run the two model steps, the label proposals "
+                             "and doc-review, against the live backend (bank "
+                             "gateway when WB_TEAM_NAME is set, else the "
+                             "Anthropic API when ANTHROPIC_API_KEY is set). "
+                             "On by default, and it asks first because the "
+                             "calls are billable. Passing this flag IS the "
+                             "consent, so it does not ask")
+    parser.add_argument("--no-docs", dest="docs_live", action="store_false",
+                        help="skip the label proposals and doc-review; makes "
+                             "no model call and moves no document")
     parser.add_argument("--no-chat", action="store_true",
                         help="run the checks and stop; do not open the chat")
     parser.add_argument("--no-install", action="store_true",
                         help="fail on a missing package instead of installing it")
     parser.add_argument("--provider", choices=("company", "anthropic"),
                         default="company", help="which model answers the chat")
+    # None means "the default, nobody said anything". It is not the same as
+    # True: an explicit --docs-live is consent to spend, and skips the
+    # question that the default has to ask.
+    parser.set_defaults(convert=None, docs_live=None)
     args = parser.parse_args()
 
     if args.configure:
@@ -266,17 +553,36 @@ def main() -> None:
     metadata_dir.mkdir(parents=True, exist_ok=True)
 
     # -- step 1: data-check (no model, runs everywhere) --------------------
+    def record_data_check(code: int, elapsed: str, started: float) -> None:
+        """The data-check row, from its own report. A re-check replaces it.
+
+        A crash (exit 2) writes nothing, so the report on disk would be the
+        previous run's. Only a report newer than this run's start counts.
+        The two-second margin covers file systems with coarse timestamps.
+        """
+        report_path = metadata_dir / "data_check.json"
+        fresh = (report_path.exists()
+                 and report_path.stat().st_mtime >= started - 2)
+        report = load_json(report_path) if fresh else None
+        if code not in (0, 1) or not isinstance(report, dict):
+            print("data-check failed and wrote no fresh report; the chat can "
+                  "still open whatever reports exist, but fix the failure "
+                  "first.")
+        mark, finding = data_check_row(report, code)
+        board_replace(mark, "data-check", finding, elapsed)
+
+    data_check_started = time.time()
     code = run_step(
         "data-check",
         [str(CODES / "datacheck" / "data_check.py"), str(survey),
          "--metadata-dir", str(metadata_dir)],
     )
-    if code != 0:
-        print("data-check failed; the chat can still open whatever reports "
-              "exist, but fix the failure first if this is unexpected.")
+    record_data_check(code, _LAST_ELAPSED, data_check_started)
 
     # -- step 1b: conversion, gated on a typed yes -------------------------
-    if args.convert:
+    if args.convert is False:
+        board_row("skip", "conversion", "--no-convert was given")
+    else:
         converter = CODES / "datacheck" / "ensure_stata_inputs.py"
         # The plan costs nothing and needs no Stata: it only decides what
         # would be converted and what already has its .dta. Its JSON is what
@@ -292,6 +598,7 @@ def main() -> None:
             print("   " + note)
         if not needs_question:
             print("   conversion question skipped: nothing left to convert.")
+            board_row("skip", "conversion", "nothing left to convert")
         else:
             try:
                 answer = ui.ask("Type yes to run this conversion for real: ")
@@ -299,11 +606,14 @@ def main() -> None:
                 answer = ""
             if answer.strip().lower() != "yes":
                 print("conversion skipped: not confirmed.")
+                board_row("skip", "conversion", "not confirmed")
             else:
                 stata_exe = gld_settings.get("STATA_EXE")
                 if stata_exe and not Path(stata_exe).exists():
                     print(f"conversion skipped: STATA_EXE points at {stata_exe}, "
                           "which does not exist.")
+                    board_row("skip", "conversion",
+                              "STATA_EXE points at a file that does not exist")
                 elif not stata_exe and not Path(
                     "/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp"
                 ).exists():
@@ -311,6 +621,7 @@ def main() -> None:
                           "STATA_EXE at your Stata executable, for example:\n"
                           '  $env:STATA_EXE = "C:\\Program Files\\Stata18\\'
                           'StataMP-64.exe"\nand run again.')
+                    board_row("skip", "conversion", "Stata was not found")
                 else:
                     # The converter reads STATA_EXE from the environment; a
                     # value that lives only in the settings file must reach
@@ -321,41 +632,71 @@ def main() -> None:
                         "conversion",
                         [str(converter), str(survey),
                          "--metadata-dir", str(metadata_dir)])
-                    if code == 0:
+                    if code != 0:
+                        board_row("FAIL", "conversion",
+                                  f"Stata exited with code {code}", _LAST_ELAPSED)
+                    else:
+                        convert_elapsed = _LAST_ELAPSED
                         # Re-check immediately: the converter proves only
                         # that Stata exited cleanly, and data-check comparing
                         # the new .dta against its source is what proves the
                         # conversion is CORRECT.
-                        run_step(
+                        recheck_started = time.time()
+                        code = run_step(
                             "data-check (verifying the conversion)",
                             [str(CODES / "datacheck" / "data_check.py"),
                              str(survey), "--metadata-dir", str(metadata_dir)],
                         )
+                        record_data_check(code, _LAST_ELAPSED, recheck_started)
+                        board_row("ok" if code == 0 else "warn", "conversion",
+                                  "converted; data-check re-ran on the new .dta"
+                                  if code == 0 else
+                                  "converted, but the re-check failed",
+                                  convert_elapsed)
 
     # -- step 1b: variable label completeness (free, local, report only) ---
     ui.step("variable completeness")
     varcomplete = None
+    varproposals = None
     varprofile_dir = str(CODES / "varprofile")
     sys.path.insert(0, varprofile_dir)
     try:
         import completeness as varcomplete  # noqa: PLC0415
     except Exception as exc:
         print(f"   skipped (environment): {type(exc).__name__}: {exc}")
-    finally:
-        # Keep the import from shadowing later pipeline steps.
-        if varprofile_dir in sys.path:
-            sys.path.remove(varprofile_dir)
     if varcomplete is not None:
+        # A broken proposal module must not read as a skipped completeness
+        # step: the free check still runs, and the message says which half
+        # is unavailable.
+        try:
+            import propose_from_documents as varproposals  # noqa: PLC0415
+        except Exception as exc:
+            print(f"   (label proposals unavailable: "
+                  f"{type(exc).__name__}: {exc})")
+    # Keep the imports from shadowing later pipeline steps. The proposal
+    # module inserts the path once more itself, so remove every copy.
+    while varprofile_dir in sys.path:
+        sys.path.remove(varprofile_dir)
+    label_gaps: list[tuple[Path, Path]] = []
+    completeness_started = time.perf_counter()
+    totals = {"variables": 0, "complete": 0, "unresolved": 0, "failed": 0}
+    if varcomplete is None:
+        board_row("skip", "variable completeness",
+                  "not run: the module could not be imported")
+    else:
         datasets = sorted(survey.rglob("Data/Stata/*.dta"))
         if not datasets:
             print("   skipped: no .dta in Data/Stata yet.")
-        out_root = (metadata_dir / "variable_completeness"
-                    if len(datasets) > 1 else metadata_dir)
+            board_row("skip", "variable completeness",
+                      "no .dta in Data/Stata yet")
+        completeness_root = (metadata_dir / "variable_completeness"
+                             if len(datasets) > 1 else metadata_dir)
         for dataset in datasets:
             try:
                 summary = varcomplete.check(survey, dataset)
                 target = varcomplete.output_dir_for(
-                    dataset, survey, out_root, several=len(datasets) > 1)
+                    dataset, survey, completeness_root,
+                    several=len(datasets) > 1)
                 varcomplete.write_reports(summary, target)
                 do_file = varcomplete.write_apply_labels_do(
                     summary, dataset, target)
@@ -363,43 +704,146 @@ def main() -> None:
                 # A crash on one dataset is a failure to report, and it must
                 # not hide the remaining datasets or read as a clean skip.
                 print(f"   FAILED {dataset.name}: {type(exc).__name__}: {exc}")
+                totals["failed"] += 1
                 continue
             counts = summary["counts"]
+            totals["variables"] += counts["variables"]
+            totals["complete"] += counts["complete"]
+            totals["unresolved"] += counts["unresolved"]
             print(f"   {dataset.name}: {counts['complete']}/{counts['variables']}"
                   f" complete ({counts['closed_by_exact_source']} closed from"
                   f" exact sources), {counts['partially_recovered']} partially"
                   f" recovered, {counts['unresolved']} unresolved")
             if do_file:
                 print(f"     proposed label recovery (NOT run): {do_file.name}")
+            if counts["unresolved"]:
+                label_gaps.append((dataset, target))
 
-    # -- step 2: doc-review (needs a model backend) ------------------------
+    if varcomplete is not None and datasets:
+        mark, finding = completeness_row(totals, len(datasets))
+        board_row(mark, "variable completeness", finding,
+                  format_elapsed(time.perf_counter() - completeness_started))
+
+    # -- the one question for everything that spends money -----------------
+    # Label proposals and doc-review share a flag, so they share a single
+    # confirmation, asked once here before either of them acts.
     doc_dir = None
     for candidate in (*sorted(survey.glob("*_M/Doc")), survey / "Doc",
                       *sorted(survey.glob("*/Doc"))):
         if candidate.is_dir():
             doc_dir = candidate
             break
+    backend = detect_model_backend()
+    top_docs, below_docs = count_documents(doc_dir)
+    classifying = doc_dir is not None and bool(top_docs or below_docs)
+    labels_checked = (varcomplete is not None and bool(datasets)
+                      and totals["failed"] < len(datasets))
+    docs_action, docs_lines, docs_skip_reason = model_steps_plan(
+        enabled=args.docs_live is not False,
+        explicit=args.docs_live is True,
+        backend=backend,
+        label_gap_count=len(label_gaps) if varproposals is not None else 0,
+        doc_dir=doc_dir,
+        documents=top_docs,
+        misfiled=below_docs,
+        labels_checked=labels_checked,
+    )
+    if docs_action == "ask":
+        ui.confirm_panel("billable model calls", docs_lines)
+        try:
+            answer = ui.ask("Type yes to run them: ")
+        except EOFError:
+            answer = ""
+        docs_approved = answer.strip().lower() == "yes"
+        if not docs_approved:
+            docs_skip_reason = "not confirmed"
+            print("skipped: not confirmed. No model call was made.")
+    else:
+        docs_approved = docs_action == "run"
+        ui.step("model steps")
+        for line in docs_lines:
+            print("   " + line)
 
-    # Which classifier backend can this machine reach? The bank gateway wins
-    # when both are available, because at the bank the gateway is the allowed
-    # path and the personal key is the exception.
-    backend = None
-    if gld_settings.get("WB_TEAM_NAME"):
-        backend = "wb_gateway"
-    elif os.environ.get("ANTHROPIC_API_KEY"):
-        backend = "anthropic"
+    # -- step 1c: label proposals from the documents (needs a model) -------
+    if not label_gaps:
+        if varcomplete is None:
+            reason = "variable completeness did not run"
+        elif not datasets:
+            reason = "no .dta in Data/Stata yet"
+        elif not labels_checked:
+            reason = "variable completeness failed on every dataset"
+        else:
+            reason = "every variable is resolved"
+        board_row("skip", "label proposals", reason)
+    elif varproposals is None:
+        print("   label proposals skipped: the module could not be imported")
+        board_row("skip", "label proposals", "module could not be imported")
+    elif not docs_approved:
+        print(f"   label proposals skipped: {docs_skip_reason}")
+        board_row("skip", "label proposals", docs_skip_reason)
+    else:
+        ui.step("label proposals")
+        proposals_started = time.perf_counter()
+        try:
+            adapter = varproposals.build_adapter(backend)
+        except Exception as exc:
+            adapter = None
+            print(f"   label proposals FAILED to start: "
+                  f"{type(exc).__name__}: {exc}")
+            board_row("FAIL", "label proposals",
+                      f"could not start: {type(exc).__name__}")
+        if adapter is not None:
+            budget = getattr(adapter, "budget", None)
+            cap = (f"at most {budget.limit} calls" if budget is not None
+                   else "one or more calls per dataset")
+            print(f"   (backend: {backend}; billable model calls, {cap})")
+            sure = unsure = failed = unreadable = empty = 0
+            for dataset, target in label_gaps:
+                try:
+                    outcome = varproposals.run(
+                        survey, target / "variable_completeness.json",
+                        target, adapter)
+                except Exception as exc:
+                    print(f"   FAILED {dataset.name}: "
+                          f"{type(exc).__name__}: {exc}")
+                    failed += 1
+                    continue
+                status = outcome.get("status")
+                if status == "model_output_invalid":
+                    failed += 1
+                elif status == "no_readable_documents":
+                    unreadable += 1
+                elif status == "nothing_found":
+                    empty += 1
+                sure += len(outcome.get("proposals_sure", []))
+                unsure += len(outcome.get("proposals_unsure", []))
+                print(f"   {dataset.name}: {outcome['status']}, "
+                      f"{len(outcome.get('proposals_sure', []))} sure, "
+                      f"{len(outcome.get('proposals_unsure', []))} unsure")
+                if outcome.get("do_file"):
+                    print("     proposed labels from documents (NOT run): "
+                          f"{Path(outcome['do_file']).name}")
+            mark, finding = proposals_row(sure, unsure, failed, len(label_gaps),
+                                          unreadable, empty)
+            board_row(mark, "label proposals", finding,
+                      format_elapsed(time.perf_counter() - proposals_started))
 
+    # -- step 2: doc-review (needs a model backend) ------------------------
+    # doc_dir, backend and the approval were all settled above, with the one
+    # question that covers every step that spends.
     ran_docs = False
+    needs_person: list[list[str]] = []
     if doc_dir is None:
         print("\n=== doc-review === skipped: no Doc folder found in this survey.")
-    elif not args.docs_live:
-        print("\n=== doc-review === skipped: run again with --docs-live to "
-              "classify the documents (uses the bank gateway when "
-              "WB_TEAM_NAME is set, else the Anthropic API).")
-    elif backend is None:
-        print("\n=== doc-review === skipped: --docs-live was given but no "
-              "backend is available. Set WB_TEAM_NAME for the bank gateway, "
-              "or ANTHROPIC_API_KEY for the Anthropic API, and run again.")
+        board_row("skip", "doc-review", "no Doc folder found in this survey")
+    elif not classifying:
+        # The question never named a document, so a yes to it was consent for
+        # the label proposals only. Nothing may move and nothing is sent.
+        print(f"\n=== doc-review === skipped: {doc_dir.name} holds no document.")
+        board_row("skip", "doc-review", f"{doc_dir.name} holds no document")
+    elif not docs_approved:
+        print(f"\n=== doc-review === skipped: {docs_skip_reason}")
+        board_row("skip", "doc-review", docs_skip_reason)
     else:
         # Without an explicit config, run_read_path runs in FIXTURE mode,
         # which replays canned test answers. Real documents must never meet
@@ -444,8 +888,34 @@ def main() -> None:
              "--model-config", str(live_config)],
         )
         ran_docs = code == 0
+        if not ran_docs:
+            board_row("FAIL", "doc-review", f"exited with code {code}",
+                      _LAST_ELAPSED)
+        else:
+            logs = sorted(docreview_dir.glob("doc_actions_*.log"),
+                          key=lambda path: path.stat().st_mtime)
+            mark, finding, needs_person = doc_review_row(
+                docreview_dir / "review_table.csv", logs[-1] if logs else None)
+            record = load_json(docreview_dir / "unfiled_documents.json")
+            moved = (len(record.get("moved", []))
+                     if isinstance(record, dict) else 0)
+            if moved:
+                finding += f"; {moved} moved back up to {doc_dir.name}"
+            board_row(mark, "doc-review", finding, _LAST_ELAPSED)
 
     # -- end-of-run summary ------------------------------------------------
+    # The board first, one line per step. A finding the board had to cut is
+    # stated in full in the tables under it. The verdict box closes the run.
+    ui.step("summary")
+    print_board()
+    report = load_json(metadata_dir / "data_check.json")
+    if isinstance(report, dict):
+        ui.counts_table("data-check", data_check_counts(report.get("counts", {})))
+    if needs_person:
+        ui.detail_table("documents that need a person", ["file", "why"],
+                        needs_person[:DETAIL_ROWS])
+        if len(needs_person) > DETAIL_ROWS:
+            print(f"  +{len(needs_person) - DETAIL_ROWS} more in review_table.md")
     _verdict_summary(metadata_dir)
 
     # -- step 3: the chat --------------------------------------------------
