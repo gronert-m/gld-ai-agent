@@ -193,7 +193,7 @@ doc_naming:
       - prefix: "MR-"
         description: Monthly report.
       - prefix: "ISIC-R#-"
-        description: ISIC industry classification. # is the revision, decimals allowed, for example ISIC-R3.1- or ISIC-R4-.
+        description: "ISIC industry classification. # is the revision, decimals allowed, for example ISIC-R3.1- or ISIC-R4-."
       - prefix: "Ind-Class-"
         description: Any industry classification not based on ISIC.
       - prefix: "ISCO-####-"

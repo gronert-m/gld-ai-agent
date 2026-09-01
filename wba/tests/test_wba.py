@@ -137,6 +137,149 @@ class TestDispatchWiring(unittest.TestCase):
             self.assertIn("unknown tool", dispatch("nope", {}))
 
 
+class TestGldFolderRules(unittest.TestCase):
+    """The GFFS reference tool and the survey-folder detection."""
+
+    def test_the_rules_come_from_the_contract(self):
+        text = wba.gld_folder_rules()
+        # The folder tree, both version tokens, the filing destinations, the
+        # naming rules, and the one mandatory file, all from the YAML.
+        for needle in ("CCC_YYYY_SurveyName_V##_M", "_V##_M_V##_A_GLD",
+                       "Data/Original", "Data/Stata", "Data/Harmonized",
+                       "Doc/Questionnaires", "Doc/Technical", "Programs", "Work",
+                       "Where is this data from - ReadMe.txt", "Q-", "ISIC-R#-",
+                       "_raw_[FurtherDetails]", "_A_GLD_ALL.dta",
+                       # the rules a first version of the renderer dropped
+                       "Allowed characters: [A-Za-z0-9-]",
+                       "extension: Reflects the actual file format",
+                       'fixed segment is "raw"',
+                       "(in the harmonized_folder, CCC_YYYY_SurveyName_V##_M_V##_A_GLD)",
+                       "the list is not exhaustive", "and the master Programs folder",
+                       # the ISIC revision rule a YAML comment marker once cut
+                       "ISIC-R3.1-",
+                       # the fixed-name list carries the contract's own caveat
+                       "may treat any other name as invalid"):
+            self.assertIn(needle, text, needle)
+        self.assertNotIn("<file name=", text)  # rendered, not dumped
+        self.assertNotIn("any other is invalid:", text)
+
+    def test_every_contract_value_reaches_the_text(self):
+        # A leaf-by-leaf check: every scalar in the YAML appears in the
+        # rendering, so a key this code does not know still gets through.
+        import yaml
+        contract = yaml.safe_load(wba.GFFS_CONTRACT.read_text(encoding="utf-8"))
+        text = wba.render_gffs(contract)
+        missing = []
+
+        def walk(node):
+            if isinstance(node, dict):
+                for value in node.values():
+                    walk(value)
+            elif isinstance(node, list):
+                for value in node:
+                    walk(value)
+            elif isinstance(node, bool):
+                # A boolean is rendered as its meaning ("the list is not
+                # exhaustive", "and the master Programs folder"), not as
+                # the word True or False, so it is checked by the needles
+                # in the test above rather than verbatim here.
+                return
+            elif node is not None:
+                leaf = " ".join(str(node).split())
+                if leaf and leaf not in text:
+                    missing.append(leaf)
+
+        walk(contract)
+        self.assertEqual(missing, [])
+
+    def test_unknown_keys_and_odd_shapes_still_render(self):
+        contract = {
+            "version": 9,
+            "brand_new_section": {"rule": "keep the ReadMe", "count": 3},
+            "version_token": {"pattern": "V##", "examples": "V01"},   # scalar, not list
+            "fixed_folder_names": "Data",                              # scalar, not list
+            "folder_tree": {"master_folder": {"name_pattern": "X_M",
+                                              "subfolders": ["Data/Stata"],   # bare strings
+                                              "owner": "the NSO"}},          # unknown key
+            "to_be_confirmed": "one open point",
+        }
+        text = wba.render_gffs(contract)
+        self.assertIn("brand_new_section", text)
+        self.assertIn("keep the ReadMe", text)
+        self.assertIn("Examples: V01.", text)          # not "V, 0, 1"
+        self.assertIn("list): Data.", text)             # not "D, a, t, a"
+        self.assertIn("Data/Stata", text)
+        self.assertIn("owner: the NSO", text)
+        self.assertIn("- one open point", text)
+
+    def test_a_missing_contract_is_a_plain_message_not_a_crash(self):
+        out = wba.gld_folder_rules(Path("/no/such/gffs_folder_schema.yaml"))
+        self.assertIn("not found", out)
+        self.assertIn("rather than guessing", out)
+
+    def test_an_unparseable_contract_is_handed_over_as_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            broken = Path(tmp) / "gffs_folder_schema.yaml"
+            broken.write_text("folder_tree: [unclosed\n  - x: y: z\n")
+            out = wba.gld_folder_rules(broken)
+            self.assertTrue(out.startswith('<file name="gffs_folder_schema.yaml">'))
+            self.assertIn("unclosed", out)
+
+    def test_the_tool_is_offered_and_dispatches_without_arguments(self):
+        names = [schema["name"] for schema in wba.tool_schemas()]
+        self.assertIn("gld_folder_rules", names)
+        schema = next(s for s in wba.tool_schemas() if s["name"] == "gld_folder_rules")
+        self.assertEqual(schema["input_schema"]["required"], [])
+        with tempfile.TemporaryDirectory() as tmp:
+            dispatch = wba.build_dispatch(wba.WorkspaceTools(make_workspace(Path(tmp))))
+            self.assertIn("FOLDER TREE", dispatch("gld_folder_rules", {}))
+
+    def test_survey_folders_are_recognised_at_in_and_above_the_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            survey = base / "GEO_2024_LFS"
+            master = survey / "GEO_2024_LFS_V01_M"
+            harmonized = survey / "GEO_2024_LFS_V01_M_V01_A_GLD"
+            for folder in (master / "Data", harmonized / "Work"):
+                folder.mkdir(parents=True)
+            # launched on the survey folder: the children are the signs
+            self.assertEqual(wba.gld_survey_signs(survey),
+                             ["GEO_2024_LFS", "GEO_2024_LFS_V01_M",
+                              "GEO_2024_LFS_V01_M_V01_A_GLD"])
+            # launched inside the master folder: itself and its parent
+            self.assertEqual(wba.gld_survey_signs(master),
+                             ["GEO_2024_LFS_V01_M", "GEO_2024_LFS"])
+            note = wba.survey_note(master)
+            self.assertIn("looks like GLD survey material", note)
+            self.assertIn("call gld_folder_rules", note)
+            # an ordinary project folder gets no note at all
+            plain = make_workspace(base)
+            self.assertEqual(wba.gld_survey_signs(plain), [])
+            self.assertEqual(wba.survey_note(plain), "")
+
+    def test_lookalike_names_are_not_survey_signs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for name in ("GEO_24_LFS", "geo_2024", "GEO_2024_LFS_V1_M",
+                         "GEO_2024_LFS_V01_X", "notes_2024_LFS_V01_M",
+                         "GEO_\u0662\u0660\u0662\u0664_LFS"):   # non-ASCII digits
+                (base / "ws" / name).mkdir(parents=True, exist_ok=True)
+            try:
+                (base / "ws" / "GEO_2024_LFS\n").mkdir()     # trailing newline
+            except OSError:
+                pass
+            self.assertEqual(wba.gld_survey_signs(base / "ws"), [])
+
+    def test_folder_names_enter_the_prompt_delimited_and_cut(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            long_name = "GEO_2024_LFS-" + "x" * 200
+            (Path(tmp) / long_name).mkdir()
+            note = wba.survey_note(Path(tmp) / long_name)
+            self.assertIn("`GEO_2024_LFS-", note)
+            self.assertNotIn(long_name, note)
+            self.assertLess(len(note), 400)
+
+
 if __name__ == "__main__":
     unittest.main()
 

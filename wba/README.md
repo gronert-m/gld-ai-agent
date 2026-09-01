@@ -15,7 +15,9 @@ the same: run the readiness `--configure` interview once and wba works too.
 
 ## The rules it lives by
 
-- **Confined**: it only sees the folder you launched it in.
+- **Confined**: its file tools only see the folder you launched it in. The
+  two exceptions are `run_command` (below) and `gld_folder_rules`, which
+  reads one fixed reference file that ships with the agent.
 - **Gated**: every write, move, copy, and command runs only after you type
   `yes` into a red confirmation box showing exactly what will happen.
 - **Nothing destroyed**: overwrites are backed up to `.wba\backups` first,
@@ -23,6 +25,15 @@ the same: run the readiness `--configure` interview once and wba works too.
 - **Recorded**: every action lands in `.wba\actions.json` in the workspace.
 - **Injection-aware**: file contents and command output are data, not
   instructions; it flags text that tries to order it around.
+- **GLD-aware on request**: it carries no GLD knowledge of its own, so a
+  tool, `gld_folder_rules`, hands it the GLD Folder and File System rules
+  (the GFFS) straight from the frozen contract in `Environment Prepping`:
+  the survey folder tree, what each folder holds, and how files are named.
+  When the workspace looks like GLD survey material (a folder named like
+  `GEO_2024_LFS`, `..._V01_M`, or `..._V01_M_V01_A_GLD` at, in, or just
+  above it), the system text tells it to call that tool before it places,
+  judges, or names a file. The classifier and the unfile step read the same
+  contract, so the agent and the pipeline never disagree on the rules.
 
 ## What run_command can reach (read this before using it)
 
