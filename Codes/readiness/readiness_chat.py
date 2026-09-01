@@ -105,6 +105,9 @@ DATA_REPORTS = {
     "variable_completeness.md",
     "variable_completeness.csv",
     "apply_labels_PROPOSED.do",
+    "document_label_proposals.json",
+    "document_label_proposals.md",
+    "apply_labels_FROM_DOCS_PROPOSED.do",
 }
 DOC_REPORTS = {
     "review_table.md",
