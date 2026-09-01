@@ -119,7 +119,7 @@ class TestProviderSeam(unittest.TestCase):
         )
         self.assertEqual(from_dict, from_path)
         self.assertEqual(from_dict, from_provider)
-        self.assertEqual(from_dict.type_code, "questionnaire")
+        self.assertEqual(from_dict.primary_candidate.document_genre, "questionnaire")
 
     def test_unreadable_short_circuit_stays_ahead_of_the_provider(self):
         # An unreadable file must be decided without asking anyone: reaching the
@@ -127,7 +127,8 @@ class TestProviderSeam(unittest.TestCase):
         for status in ("encrypted", "corrupted", "empty", "unsupported"):
             result = classify.classify("x.pdf", status, ExplodingProvider(), self.c)
             self.assertTrue(result.unreadable)
-            self.assertEqual(result.type_code, "unreadable")
+            self.assertEqual(result.review_case.assessment_outcome, "not_assessed")
+            self.assertEqual(result.candidates, [])
             self.assertIn("file_unreadable", result.blocking_flags)
 
     def test_missing_fixture_answer_still_raises_key_error(self):

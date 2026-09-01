@@ -18,7 +18,7 @@ shasum -a 256 classifier_prompt.txt
 
 | Label | Date | sha256 of `classifier_prompt.txt` | What changed |
 | --- | --- | --- | --- |
-| p2 | 2026-08-21 | `3ffcc8fef9d776fa22198d98f364ffc0b162f334f80f83617163a256c01053e8` | Three-value certainty. `sure`, `review` and `not_applicable` replace binary `sure`/`unsure`. Section 11 rewritten: each value defined on its own, `review` named as a perfectly good answer that is often filed anyway, `not_applicable` reserved for a file that could not be judged at all. Unreadable now sets `not_applicable` (it was `unsure`). Unknown is never `sure`: `review` when the model read the file and could not choose, `not_applicable` when there was nothing to judge. Everything else unchanged from p1. |
+| p2 | 2026-08-21 | `7448c9eb5baea89b308e740bc834d69a7e2e804b231c8f60e6fb9f6b34bfff81` | Candidate-first ontology prompt. The model now returns zero or more `document_candidates` with decomposed classification fields, structured evidence, and candidate extent. Deterministic code creates filing plans and accepted occurrences. |
 | p1 | 2026-08-21 | `00ccd566b8db908561f154af078f2d2d9cc03151deb7e8642ccbc8bb53e7e925` | First version. Propose the naming parts, never a filename. Echo the survey identifier and the current file name. Binary sure/unsure with `uncertain_fields`. Honest abstention (`unknown` for a genuine tie, `other` for readable-and-relevant-but-no-type). Primary-purpose classification plus the bundling rule for compound documents. `document_year_stated` read from the document itself. Evidence must name a concrete signal. The five model-raisable blocking flags. All reference lists injected, none retyped. |
 
 ## Version 1, in more detail

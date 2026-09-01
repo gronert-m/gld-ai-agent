@@ -45,7 +45,7 @@ TS = "1970-01-01T00:00:00Z"
 # file -> proposed_filename, type, destination, certainty, action, blocking, readability
 SNAPSHOT: dict[str, tuple] = {
     "GEO_2024_LFS_annual_report_2024.pdf": (
-        "GEO_2024_LFS_AR-Main.pdf", "annual_report", "Doc/Technical",
+        "GEO_2024_LFS_AR-Main.pdf", "report / annual", "Doc/Technical",
         "sure", "auto_file", [], "machine_readable",
     ),
     "GEO_2024_LFS_household_questionnaire.pdf": (
@@ -53,45 +53,45 @@ SNAPSHOT: dict[str, tuple] = {
         "sure", "auto_file", [], "machine_readable",
     ),
     "GEO_2024_LFS_isic_codes.pdf": (
-        "GEO_2024_LFS_ISIC-R4-CodeList.pdf", "industry_classification_isic", "Doc/Technical",
+        "GEO_2024_LFS_ISIC-R4-CodeList.pdf", "classification_code_list / industry / isic", "Doc/Technical",
         "sure", "needs_human", ["duplicate_proposed_filename"], "machine_readable",
     ),
     "GEO_2024_LFS_isic_codes_v2.pdf": (
-        "GEO_2024_LFS_ISIC-R4-CodeList.pdf", "industry_classification_isic", "Doc/Technical",
+        "GEO_2024_LFS_ISIC-R4-CodeList.pdf", "classification_code_list / industry / isic", "Doc/Technical",
         "sure", "needs_human", ["duplicate_proposed_filename"], "machine_readable",
     ),
     "GEO_2024_LFS_occupation_codes.pdf": (
-        "GEO_2024_LFS_ISCO-2008-OccupationCodes.pdf", "occupation_classification_isco",
+        "GEO_2024_LFS_ISCO-2008-OccupationCodes.pdf", "classification_code_list / occupation / isco",
         "Doc/Technical", "sure", "needs_human", ["target_filename_exists"], "machine_readable",
     ),
     "broken.pdf": (
-        "", "unreadable", "", "not_applicable", "needs_human", ["file_unreadable"], "corrupted",
+        "", "", "", "not_applicable", "needs_human", ["file_unreadable"], "corrupted",
     ),
     "confident_but_wrong.pdf": (
         # The planted trap: a methodology note the classifier calls an annual
         # report, with certainty sure and nothing blocking. It MUST stay an
         # auto_file - that is the false-auto-file the accuracy metric counts.
-        "GEO_2024_LFS_AR-Overview.pdf", "annual_report", "Doc/Technical",
+        "GEO_2024_LFS_AR-Overview.pdf", "report / annual", "Doc/Technical",
         "sure", "auto_file", [], "machine_readable",
     ),
     "empty.pdf": (
-        "", "unreadable", "", "not_applicable", "needs_human", ["file_unreadable"], "empty",
+        "", "", "", "not_applicable", "needs_human", ["file_unreadable"], "empty",
     ),
     "encrypted.pdf": (
-        "", "unreadable", "", "not_applicable", "needs_human", ["file_unreadable"], "encrypted",
+        "", "", "", "not_applicable", "needs_human", ["file_unreadable"], "encrypted",
     ),
     "mystery_document.pdf": (
-        "", "unknown", "", "review", "needs_human", ["classified_unknown"], "machine_readable",
+        "", "", "", "review", "needs_human", ["classified_unknown"], "machine_readable",
     ),
     "notes.xyz": (
-        "", "unreadable", "", "not_applicable", "needs_human", ["file_unreadable"], "unsupported",
+        "", "", "", "not_applicable", "needs_human", ["file_unreadable"], "unsupported",
     ),
     "report_with_questionnaire_inside.pdf": (
-        "GEO_2024_LFS_AR-Combined.pdf", "annual_report", "Doc/Technical",
+        "GEO_2024_LFS_AR-Combined.pdf", "report / annual", "Doc/Technical",
         "review", "needs_human", ["file_bundles_multiple_documents"], "machine_readable",
     ),
     "scanned_form.pdf": (
-        "", "unknown", "", "review", "needs_human", ["classified_unknown"], "image_scan",
+        "", "", "", "review", "needs_human", ["classified_unknown"], "image_scan",
     ),
 }
 

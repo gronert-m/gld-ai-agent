@@ -41,9 +41,6 @@ from vendored import atomic_text, atomic_json
 
 
 MODULE_DIR = Path(__file__).resolve().parent
-_NO_NAME_TYPES = {None, "unknown", "unreadable"}
-
-
 class CostGuardExceeded(RuntimeError):
     """More files would be sent to the model than the config allows.
 
@@ -62,7 +59,7 @@ class ReadPathResult:
 
 
 def _evidence_summary(result: Any) -> str:
-    findings = [str(e.get("finding", "")).strip() for e in getattr(result, "evidence", [])]
+    findings = [str(e.get("statement") or e.get("finding", "")).strip() for e in getattr(result, "evidence", [])]
     findings = [f for f in findings if f]
     parts: list[str] = []
     if findings:
@@ -70,6 +67,30 @@ def _evidence_summary(result: Any) -> str:
     if getattr(result, "review_reason", None):
         parts.append(str(result.review_reason))
     return " | ".join(parts)
+
+
+def _candidate_type_label(candidate: Any | None) -> str:
+    if candidate is None:
+        return ""
+    fields = [
+        getattr(candidate, "document_genre", None),
+        getattr(candidate, "reporting_frequency", None),
+        getattr(candidate, "classification_domain", None),
+        getattr(candidate, "classification_standard", None),
+    ]
+    return " / ".join(str(v) for v in fields if v and v != "not_applicable")
+
+
+def _accepted_occurrence(file_name: str, candidate: Any) -> dict[str, Any]:
+    return {
+        "occurrence_id": f"{candidate.candidate_id}#occurrence",
+        "file_id": file_name,
+        "document_id": None,
+        "locators": list(getattr(candidate, "locators", []) or [{"kind": "whole_file"}]),
+        "role": getattr(candidate, "role", "primary"),
+        "boundary_certainty": getattr(candidate, "boundary_certainty", "unknown"),
+        "completeness": getattr(candidate, "completeness", "unknown"),
+    }
 
 
 def _dest_display(bare: str | None) -> str:
@@ -210,42 +231,51 @@ def run_read_path(
     destinations: dict[str, str | None] = {}
     for rec in manifest.files:
         result = classify_results[rec.name]
+        candidate = result.primary_candidate
         # The taxonomy hands the `other` hatch its folder choice; deterministic
         # code applies the declared fallback when the model could not tell.
         destinations[rec.name] = assemble_mod.resolve_destination(
-            result.type_code, result.destination, contracts
+            candidate, result.destination, contracts
         )
         buildable = (
             survey_id is not None
             and not result.unreadable
             and result.schema_valid
-            and result.type_code not in _NO_NAME_TYPES
-            and contracts.has_prefix(result.type_code)
+            and candidate is not None
+            and contracts.has_classification_prefix(
+                candidate.document_genre,
+                candidate.reporting_frequency,
+                candidate.classification_domain,
+                candidate.classification_standard,
+            )
         )
         if not buildable:
             continue
         parts = {
-            "type_code": result.type_code,
-            "descriptor": result.descriptor,
-            "language": result.language,
-            "classification_version": result.classification_version,
+            "document_genre": candidate.document_genre,
+            "reporting_frequency": candidate.reporting_frequency,
+            "classification_domain": candidate.classification_domain,
+            "classification_standard": candidate.classification_standard,
+            "descriptor": candidate.descriptor,
+            "language": candidate.language,
+            "classification_version": candidate.classification_version,
             "ext": rec.ext,
         }
         # Honour the model's explicit request for a language suffix: apply it up
         # front only when it asked AND gave a language. Deterministic batch-level
         # disambiguation (resolve_batch) can still add a suffix later even when
         # the model did not ask.
-        apply_language = bool(result.is_language_suffix_required) and result.language is not None
+        apply_language = bool(candidate.is_language_suffix_required) and candidate.language is not None
         name = assemble_mod.build_name(
             survey_id, parts, contracts, ext=rec.ext, apply_language=apply_language
         )
         proposed_entries.append({
             "file_name": rec.name,
-            "type_code": result.type_code,
+            "document_genre": candidate.document_genre,
             "name": name,
             "survey_id": survey_id,
             "ext": rec.ext,
-            "language": result.language,
+            "language": candidate.language,
             "parts": parts,
         })
 
@@ -285,6 +315,7 @@ def run_read_path(
     by_hash = {rec.name: rec for rec in manifest.files}
     for rec in manifest.files:
         result = classify_results[rec.name]
+        candidate = result.primary_candidate
         per_file_block = blocking_result.per_file.get(rec.name, [])
         # The gate needs the type as well as the certainty: the taxonomy prices
         # each type's risk, and that price sets the certainty bar for filing.
@@ -292,14 +323,17 @@ def run_read_path(
             checks[rec.name],
             per_file_block,
             result.certainty,
-            result.type_code,
+            candidate,
             contracts,
         )
+        if action == "auto_file" and candidate is not None:
+            candidate.disposition = "accepted"
+            candidate.confirmed_occurrence = _accepted_occurrence(rec.name, candidate)
         rows.append({
             # review-table display columns
             "original_filename": rec.name,
             "proposed_filename": final_names.get(rec.name) or "",
-            "type": result.type_code,
+            "type": _candidate_type_label(candidate),
             # The RESOLVED destination, not the raw model field: for an `other`
             # file the taxonomy fallback has already been applied, and this is
             # the folder the filing step will actually write into.
@@ -310,6 +344,11 @@ def run_read_path(
             "blocking_conditions": per_file_block,
             "recommended_action": action,
             "evidence_summary": _evidence_summary(result),
+            "candidate_id": candidate.candidate_id if candidate else "",
+            "occurrence_id": (
+                candidate.confirmed_occurrence["occurrence_id"]
+                if candidate and candidate.confirmed_occurrence else ""
+            ),
             # audit-only fields
             "survey_id": survey_id,
             "folder_context": manifest.folder_context,

@@ -1,44 +1,17 @@
-"""Step 2.2c - Document handover.
+"""Create a model-ready content packet for one document.
 
-Builds the per-document content packet that is put in front of the multimodal
-classifier. This module does the MECHANICS of getting a document to the model:
+The packet is a dictionary containing classification context, audit metadata,
+and the document content. PDFs remain native PDF attachments, while supported
+text, spreadsheet, and Word files become bounded text payloads. Fixed page,
+byte, sheet, row, column, and character limits keep each payload repeatable and
+small enough to send.
 
-  * a PDF is handed over as a NATIVE document block (base64 of the PDF bytes,
-    media_type application/pdf). No page rendering, no OCR - the model reads the
-    document, scans included.
-  * a PDF longer than the page budget is cut down to a deterministic
-    first-N-plus-last-page subset with pypdf, in memory, and that subset is sent.
-  * the office formats the taxonomy expects (.xlsx/.xlsm/.csv/.txt/.dcf/.docx)
-    are converted to a small text payload: sheet names and first rows, or the
-    document's paragraphs. This is the only leftover of the old extraction
-    pipeline; it is not a full extractor.
-
-It does NOT build a prompt, does NOT know a model id, and does NOT call anything
-over the network. Ever.
-
-Two rules shape every function here:
-
-  * DETERMINISTIC. Fixed page order, fixed truncation, no timestamps, no
-    randomness. Two builds of the same file produce the same packet digest.
-  * NEVER RAISE ON A BAD FILE. A file that cannot be handed over comes back as a
-    packet with ``buildable=False`` and a reason, so the caller can record it and
-    route it to a human instead of paying for a model call on empty content.
-
-Fields that are for the audit and for deterministic checks only - ``file_path``,
-``file_hash``, ``folder_year`` - are carried in the packet but must NOT be shown
-to the model. ``folder_year`` in particular exists so deterministic code can
-compare the folder's year against the year the MODEL reads off the document
-itself (schema field ``document_year_stated``); showing it as a labelled folder
-year would hand it the answer and blunt the check. ``model_context()`` returns
-exactly the fields that are safe to show.
-
-Withholding it is a guard, not the guarantee. The model IS shown the survey
-identifier (the schema requires it echoed back), and "GEO_2024_LFS" contains the
-year in plain sight. What actually keeps the check honest is the instruction in
-``classifier_prompt.txt`` - never take the year from the survey identifier or the
-folder context, report only a year the document states about itself - and the
-schema description that says the same thing. Withholding the labelled field
-removes the easy way to be wrong; the prompt is what removes the rest.
+``run_read_path`` uses handover after readability and before classification.
+Files that cannot be prepared return an unbuildable packet with a reason, so
+the provider is skipped and the file can be routed to review. The provider may
+show the model the document, page selection, delivery notes, and allow-listed
+classification context. It withholds audit-only fields such as the local path,
+file hash and size, packet digest, and labelled folder year used by later code.
 """
 from __future__ import annotations
 
@@ -68,14 +41,22 @@ logging.getLogger("pypdf").setLevel(logging.ERROR)
 PDF_MEDIA_TYPE = "application/pdf"
 TEXT_MEDIA_TYPE = "text/plain"
 
-# Payload kinds. "document" is a native document block; "text" is converted
-# text; "none" means nothing was attached (an unbuildable or minimal packet).
+# Payload kind names used by callers that turn packets into provider requests.
+# "document" is a native PDF block; "text" is converted text; "none" means no
+# content may be sent.
 KIND_DOCUMENT = "document"
 KIND_TEXT = "text"
 KIND_NONE = "none"
 
-# The only packet fields that may be shown to the model. Everything else in the
-# packet is for the audit, the cache key, or a deterministic code-side check.
+_REPRESENTATION_KIND = {
+    KIND_DOCUMENT: "native_pdf",
+    KIND_TEXT: "converted_text",
+    KIND_NONE: "none",
+}
+
+# This allow-list is the intake metadata safe to use in model context. The
+# provider adds document-delivery details such as selected pages separately;
+# audit fields and deterministic check inputs remain code-side only.
 MODEL_CONTEXT_FIELDS = (
     "current_file_name",
     "extension",
@@ -85,23 +66,22 @@ MODEL_CONTEXT_FIELDS = (
     "source_context",
 )
 
-# A survey identifier looks like CCC_YYYY_SurveyName; the year is group 1.
+# A survey identifier is the folder-derived survey id, for example
+# GEO_2024_LFS. The middle four digits are used as the folder year.
 _SURVEY_YEAR_RE = re.compile(r"^[A-Za-z]{3}_(\d{4})_")
 
-# Statuses that mean "there is no text layer in this file".
+# A readability status of "image_scan" means the file has no extractable text
+# layer. PDFs can still be read by the multimodal model; non-PDFs cannot.
 _NO_TEXT_LAYER = "image_scan"
 
 
 class HandoverError(RuntimeError):
     """A document could not be prepared for the model.
 
-    Raised by the internal builders and by ``select_pages``. ``build_packet``
-    catches it and returns an unbuildable packet instead, so a caller looping
-    over a folder never has to guard the call.
-
-    ``notes`` carries any degradation that happened before the failure (pages
-    dropped to fit a size budget, a sheet cap applied) so that work is recorded
-    in the unbuildable packet rather than lost with the exception.
+    Internal builders raise this when a local read, page selection, or conversion
+    step fails. ``build_packet`` catches it and returns an unbuildable packet,
+    preserving any ``notes`` about earlier degradation such as dropped PDF pages
+    or truncated converted text.
     """
 
     def __init__(self, message: str, notes: Iterable[str] = ()) -> None:
@@ -116,13 +96,12 @@ class HandoverError(RuntimeError):
 
 @dataclass(frozen=True)
 class PagePolicy:
-    """How many pages of a PDF are handed over, and in what order.
+    """The PDF page budget used to produce a deterministic attachment.
 
-    ``whole_document_max_pages``: at or below this page count the original PDF
-    is sent untouched. Above it, the first ``first_n_pages`` pages are sent plus
-    the last page (type signals are front-loaded; the tail catches an appendix
-    or codebook). ``max_pages_hard_cap`` is the absolute ceiling and always
-    keeps the last page when ``include_last_page`` is set.
+    Small PDFs are sent unchanged. Larger PDFs send leading pages plus the last
+    page when configured, because document type evidence is usually near the
+    front while appendices and codebooks often sit at the end. The hard cap is
+    the absolute ceiling.
     """
 
     first_n_pages: int = 5
@@ -132,7 +111,7 @@ class PagePolicy:
     max_attachment_bytes: int = 20_000_000
 
     def signature(self) -> str:
-        """A short stable string recorded in the run attribution."""
+        """Return the stable policy label recorded in run attribution."""
         last = "+last" if self.include_last_page else ""
         return (
             f"first{self.first_n_pages}{last}"
@@ -144,7 +123,12 @@ class PagePolicy:
 
 @dataclass(frozen=True)
 class ConverterSettings:
-    """Caps for the small non-PDF text converter."""
+    """Deterministic size limits for converted non-PDF content.
+
+    The limits bound the text sent from plain-text files, workbooks, and Word
+    documents. They also prevent large sheets from crowding out the titles and
+    leading rows that usually carry the strongest classification evidence.
+    """
 
     text_max_chars: int = 40_000
     min_substantive_chars: int = 40
@@ -153,6 +137,7 @@ class ConverterSettings:
     sheet_max_cols: int = 20
 
     def signature(self) -> str:
+        """Return the stable converter-limit label used for attribution."""
         return (
             f"chars{self.text_max_chars}"
             f";min{self.min_substantive_chars}"
@@ -166,7 +151,7 @@ _MISSING = object()
 
 
 def _lookup(container: Any, name: str) -> Any:
-    """Read ``name`` off an object attribute or a mapping key."""
+    """Read ``name`` from either an object attribute or a mapping key."""
     if container is None:
         return _MISSING
     if isinstance(container, dict):
@@ -177,10 +162,9 @@ def _lookup(container: Any, name: str) -> Any:
 def _cfg(config: Any, section: str, names: Sequence[str], default: Any) -> Any:
     """Read the first present of ``names`` from ``config.<section>``.
 
-    The config object is owned by another module, so it is read duck-typed:
-    attribute or mapping, sectioned or flat, and a missing or unusable value
-    falls back to the default. Reading the config must never raise - a config
-    problem is a run-level bug, not a reason to fail one file.
+    The config object is owned by ``classifier_config.py`` but tests also pass
+    dicts and small stand-ins. Missing or unusable values fall back to the
+    default so one file is not marked unbuildable because of config shape.
     """
     holder = _lookup(config, section)
     for source in (holder, config):
@@ -206,12 +190,10 @@ def page_policy_from_config(config: Any = None) -> PagePolicy:
     whole-document threshold and the hard cap) or the finer-grained
     ``whole_document_max_pages`` / ``max_pages_hard_cap`` pair.
 
-    ``pages.strategy`` is honoured, not ignored. The frozen config documents
-    "all" as "sends the whole document", so "all" means every page up to the
-    hard cap: first_n_pages rises to the cap and the last page is still kept
-    (at the cap they are the same pages). "first_and_last" keeps the leading
-    pages plus the tail. A strategy the loader would never produce falls
-    through to the defaults rather than changing anything silently.
+    ``pages.strategy`` controls how the page budget is spent. ``all`` raises the
+    leading-page budget to the hard cap; with the default tail setting, a longer
+    PDF still keeps the last page inside that cap. Other values use the
+    first-and-last behavior.
     """
     defaults = PagePolicy()
     first_n = _cfg(config, "pages", ("first_n_pages",), defaults.first_n_pages)
@@ -243,6 +225,11 @@ def page_policy_from_config(config: Any = None) -> PagePolicy:
 
 
 def converter_settings_from_config(config: Any = None) -> ConverterSettings:
+    """Build converter limits from sectioned or flat config values.
+
+    Missing or invalid values use the defaults, and every active limit is
+    clamped to a usable minimum so conversion remains bounded.
+    """
     defaults = ConverterSettings()
     return ConverterSettings(
         text_max_chars=max(1, _cfg(config, "converter", ("text_max_chars",), defaults.text_max_chars)),
@@ -273,9 +260,9 @@ def converter_settings_from_config(config: Any = None) -> ConverterSettings:
 
 
 def select_pages(total_pages: int, policy: PagePolicy) -> tuple[int, ...]:
-    """Choose which 1-based pages to hand over. Pure, no I/O.
+    """Return the 1-based PDF pages to include, without reading the file.
 
-    Rules, in order:
+    Selection is stable and sorted:
       1. ``total_pages <= 0`` -> HandoverError (readability should have caught it)
       2. ``total_pages <= whole_document_max_pages`` -> every page
       3. otherwise the first ``first_n_pages`` pages, plus the last page when
@@ -304,7 +291,7 @@ def select_pages(total_pages: int, policy: PagePolicy) -> tuple[int, ...]:
 
 
 def format_page_selection(selection: Sequence[int], total_pages: int | None) -> str:
-    """A human label for a page selection: "whole document" or "pages 1-5, 40"."""
+    """Return the audit label for a page selection."""
     if not selection:
         return "no pages"
     if total_pages is not None and list(selection) == list(range(1, total_pages + 1)):
@@ -324,9 +311,9 @@ def format_page_selection(selection: Sequence[int], total_pages: int | None) -> 
 def parse_folder_year(survey_identifier: str | None) -> int | None:
     """Pull the four-digit year out of a survey identifier (GEO_2024_LFS -> 2024).
 
-    The model is asked for the DOCUMENT's own year independently; deterministic
-    code compares the two and raises document_year_mismatch on a disagreement.
-    This value is never shown to the model.
+    ``blocking.py`` compares this folder year with ``document_year_stated``,
+    the year the classifier says the document itself states. This value is never
+    shown to the model as a labelled folder year.
     """
     if not survey_identifier:
         return None
@@ -361,22 +348,48 @@ def _packet(
     buildable: bool,
     unbuildable_reason: str | None,
 ) -> dict[str, Any]:
+    """Assemble the packet shape shared by success and refusal paths."""
+    if payload_kind == KIND_DOCUMENT and page_selection:
+        if total_pages is not None and len(page_selection) == total_pages:
+            completeness = "complete"
+        else:
+            completeness = "partial"
+        included = [
+            {"kind": "pages", "page_start": page, "page_end": page}
+            for page in page_selection
+        ]
+    elif payload_kind == KIND_TEXT and content is not None:
+        completeness = "partial" if notes else "complete"
+        included = [{"kind": "characters", "character_start": 0, "character_end": content.get("chars", 0)}]
+    else:
+        completeness = "none"
+        included = []
+    coverage = {
+        "completeness": completeness,
+        "included": included,
+        "total_pages": total_pages,
+        "truncated": completeness == "partial",
+        "reason": "; ".join(notes) if notes else None,
+    }
     packet: dict[str, Any] = {
         "current_file_name": current_file_name,
         "extension": extension,
         "readability_status": readability_status,
         "survey_identifier": survey_identifier,
         "survey_identifier_determined": bool(survey_identifier_determined),
-        # The same value under both names: intake calls it folder_context, the
-        # classifier schema calls it source_context.
+        # Preserve both names at the handoff boundary: intake records
+        # folder_context, while the classifier schema asks for source_context.
         "folder_context": folder_context,
         "source_context": folder_context,
-        # Code-side only. Never shown to the model - see the module docstring.
+        # Code-side only. This supports deterministic checks after the model
+        # answers and stays out of model_context().
         "folder_year": folder_year,
         "file_path": file_path,
         "file_hash": file_hash,
         "file_size": file_size,
         "payload_kind": payload_kind,
+        "representation_kind": _REPRESENTATION_KIND[payload_kind],
+        "coverage": coverage,
         "content": content,
         "total_pages": total_pages,
         "page_selection": list(page_selection),
@@ -389,16 +402,17 @@ def _packet(
 
 
 def packet_digest(packet: dict[str, Any]) -> str:
-    """A stable sha256 over what the packet IS, not over the produced bytes.
+    """Return a stable sha256 over packet identity, excluding attachment bytes.
 
-    Recorded per file in the run manifest so a reviewer checking an evidence
-    citation like "page 40" can confirm what the model was actually shown. The
-    attached PDF bytes are deliberately excluded: a PDF writer may embed a
-    non-deterministic document id, which would make the digest wobble for an
-    identical packet. The source file hash plus the page selection pins the same
-    fact without that wobble.
+    The digest is recorded so an audit can distinguish source files, selected
+    pages, converted text, delivery notes, and refusal states. Native PDF bytes
+    are summarized instead of hashed directly because subset writers can add
+    non-deterministic document metadata; the source file hash and page selection
+    still identify what was prepared.
     """
     content = packet.get("content") or {}
+    # Summarize large content without copying model-facing bytes into the digest
+    # input. Text still gets its own hash so truncation changes are visible.
     content_summary: dict[str, Any] = {
         "media_type": content.get("media_type"),
         "label": content.get("label"),
@@ -432,8 +446,8 @@ def packet_digest(packet: dict[str, Any]) -> str:
 def minimal_packet(file_name: str, readability_status: str) -> dict[str, Any]:
     """The no-document packet for a caller that has only a filename.
 
-    It is marked unbuildable on purpose: a packet with no content must never
-    reach a live model call.
+    Fixture-mode callers use this shape when no document content is needed. It
+    is marked unbuildable so it cannot accidentally reach a live provider.
     """
     return _packet(
         current_file_name=file_name,
@@ -457,7 +471,7 @@ def minimal_packet(file_name: str, readability_status: str) -> dict[str, Any]:
 
 
 def _normalize_record(file_record: Any) -> tuple[Path | None, str, str | None, int | None, str]:
-    """Accept an intake.FileRecord, a mapping, or a plain path."""
+    """Normalize an intake record, mapping, or path into packet metadata."""
     if isinstance(file_record, (str, Path)):
         path = Path(file_record)
         return path, path.name, None, None, path.suffix.lower()
@@ -504,12 +518,12 @@ def build_packet(
     Keyword aliases ``survey_identifier=`` / ``source_context=`` / ``record=``
     are accepted so a caller written against either naming works.
 
-    Returns a dict. On success ``buildable`` is True and ``payload_kind`` is
-    "document" (a native PDF block) or "text" (converted text). On failure
-    ``buildable`` is False, ``payload_kind`` is "none", and
-    ``unbuildable_reason`` says why - the caller records the file and routes it
-    to a human instead of calling the model with empty content.
+    On success ``payload_kind`` is ``document`` for a native PDF block or
+    ``text`` for converted text. On failure ``payload_kind`` is ``none`` and
+    ``unbuildable_reason`` explains why the caller should skip the provider.
     """
+    # Accept legacy and schema-adjacent keyword names at the boundary so callers
+    # written against either terminology get the same packet shape.
     if "record" in aliases and file_record is None:
         file_record = aliases["record"]
     if survey_id is None and "survey_identifier" in aliases:
@@ -517,6 +531,8 @@ def build_packet(
     if folder_context is None and "source_context" in aliases:
         folder_context = aliases["source_context"]
 
+    # Resolve packet metadata and effective limits once so every success or
+    # refusal path records the same intake context and policy.
     path, name, file_hash, file_size, ext = _normalize_record(file_record)
     folder_year = parse_folder_year(survey_id)
     determined = (
@@ -526,6 +542,7 @@ def build_packet(
     settings = converter_settings_from_config(config)
 
     def fail(reason: str, notes: Iterable[str] = ()) -> dict[str, Any]:
+        """Return the standard unbuildable packet for this file."""
         return _packet(
             current_file_name=name,
             extension=ext,
@@ -546,17 +563,17 @@ def build_packet(
             unbuildable_reason=reason,
         )
 
+    # Missing input is packet state, not a batch-stopping exception. Returning a
+    # refusal lets orchestration record the reason and continue with other files.
     if path is None:
         return fail("no file path was given, so no document could be attached")
     if not path.is_file():
         return fail(f"file not found at handover time: {path}")
 
     try:
-        # Rule 1, first on purpose: a non-PDF with no text layer has nothing to
-        # convert. Without this branch an all-images .docx would fall through to
-        # the text path, the converter would return nothing, and the model would
-        # be billed for a document it cannot see, with the filename as its only
-        # signal. That is the confident-wrong generator on the happy path.
+        # Refuse non-PDF scans before conversion. The multimodal model can read
+        # scanned PDFs directly, but an image-only Office file would otherwise
+        # produce empty converted text and leave the filename as the only signal.
         if readability_status == _NO_TEXT_LAYER and ext not in PDF_EXTENSIONS:
             return fail(
                 "no text layer and no converter for this format "
@@ -564,6 +581,9 @@ def build_packet(
             )
 
         if ext in PDF_EXTENSIONS:
+            # PDFs stay in their native form so the model can read page images,
+            # including scans. Page and byte budgets are applied inside the PDF
+            # builder before the packet is marked buildable.
             content, total_pages, selection, notes = _build_pdf_payload(path, policy)
             return _packet(
                 current_file_name=name,
@@ -586,6 +606,8 @@ def build_packet(
             )
 
         if ext in TEXT_EXTENSIONS | SHEET_EXTENSIONS | WORD_EXTENSIONS:
+            # Non-PDF taxonomy formats become compact text. A minimum substantive
+            # character count prevents paying for a near-empty attachment.
             text, notes = convert_to_text(path, ext, settings)
             substantive = len("".join(text.split()))
             if substantive < settings.min_substantive_chars:
@@ -622,11 +644,13 @@ def build_packet(
                 unbuildable_reason=None,
             )
 
-        # Unreachable on the normal path: readability.rate already returned
-        # `unsupported` for this extension and classify short-circuited.
+        # Normal orchestration filters unsupported formats at readability. Keep
+        # this refusal for direct callers and tests.
         return fail(f"unsupported extension for handover: {ext or 'no extension'}")
 
     except HandoverError as exc:
+        # Expected local failures become auditable packet state instead of
+        # exceptions that stop the folder.
         return fail(str(exc), getattr(exc, "notes", ()))
     except Exception as exc:  # never let one bad file stop the folder
         logger.warning("handover failed for %s: %s", name, exc)
@@ -643,8 +667,9 @@ def _build_pdf_payload(
 ) -> tuple[dict[str, Any], int, tuple[int, ...], list[str]]:
     """Return (content, total_pages, page_selection, notes) for a PDF.
 
-    The PDF is handed over as itself. When the page budget bites, a subset PDF
-    is cut in memory with pypdf and that is handed over instead.
+    The original PDF is used when it fits the page policy. Otherwise pypdf builds
+    an in-memory subset from the deterministic page selection, preserving native
+    PDF delivery while keeping the attachment bounded.
     """
     from pypdf import PdfReader
 
@@ -670,8 +695,8 @@ def _build_pdf_payload(
     data, label, subset_notes = _pdf_bytes_for(path, reader, selection, total_pages)
     notes.extend(subset_notes)
 
-    # Size guard: drop pages inward from the middle, always keeping the first
-    # and the last selected page, until the attachment fits.
+    # Enforce the byte budget after page selection. Dropping from the middle
+    # preserves the strongest first-page and tail evidence for classification.
     while len(data) > policy.max_attachment_bytes and len(selection) > 2:
         dropped = selection.pop(len(selection) // 2)
         notes.append(
@@ -695,7 +720,7 @@ def _build_pdf_payload(
         "type": KIND_DOCUMENT,
         "media_type": PDF_MEDIA_TYPE,
         "label": label,
-        # base64 with no newlines, which is what the API requires.
+        # The provider expects base64 without line breaks.
         "base64": base64.b64encode(data).decode("ascii"),
         "bytes": len(data),
     }
@@ -705,7 +730,7 @@ def _build_pdf_payload(
 def _pdf_bytes_for(
     path: Path, reader: Any, selection: Sequence[int], total_pages: int
 ) -> tuple[bytes, str, list[str]]:
-    """Bytes for the selected pages: the original file, or a cut-down subset."""
+    """Return original PDF bytes or a subset PDF for the selected pages."""
     label = format_page_selection(selection, total_pages)
     if list(selection) == list(range(1, total_pages + 1)):
         return path.read_bytes(), label, []
@@ -720,6 +745,9 @@ def _pdf_bytes_for(
         writer.write(buffer)
         return buffer.getvalue(), label, []
     except Exception as exc:
+        # If subsetting fails, fall back to the source PDF and record the
+        # degradation. The caller's byte guard still decides whether it can be
+        # sent.
         logger.warning("page subset failed for %s: %s", path.name, exc)
         return (
             path.read_bytes(),
@@ -729,22 +757,24 @@ def _pdf_bytes_for(
 
 
 # ---------------------------------------------------------------------------
-# the small non-PDF converter
+# bounded non-PDF conversion
 # ---------------------------------------------------------------------------
 
 
 def convert_to_text(
     path: Path, ext: str, settings: ConverterSettings | None = None
 ) -> tuple[str, list[str]]:
-    """Convert one non-PDF file to a small text payload. Returns (text, notes).
+    """Convert one non-PDF file to bounded text. Return ``(text, notes)``.
 
-    Raises HandoverError when the format cannot be read at all (missing optional
-    dependency, unparseable file). Truncation is recorded in the notes so an
-    evidence claim is never made about text the model never got.
+    Raises ``HandoverError`` when the format cannot be read at all. Truncation
+    is recorded in notes so review output can distinguish sent text from text
+    that was left out.
     """
     settings = settings or ConverterSettings()
     ext = ext.lower()
 
+    # Use a format-aware reader first, then apply one shared character cap so
+    # every converted payload follows the same final size rule.
     if ext in SHEET_EXTENSIONS:
         text, notes = _convert_sheet(path, settings)
     elif ext in WORD_EXTENSIONS:
@@ -759,7 +789,7 @@ def convert_to_text(
 
 
 def _truncate(text: str, max_chars: int) -> tuple[str, list[str]]:
-    """Cut at a line boundary when possible, and say so."""
+    """Cut long converted text at a line boundary when possible."""
     if len(text) <= max_chars:
         return text, []
     cut = text.rfind("\n", 0, max_chars)
@@ -769,6 +799,7 @@ def _truncate(text: str, max_chars: int) -> tuple[str, list[str]]:
 
 
 def _convert_plain_text(path: Path) -> tuple[str, list[str]]:
+    """Decode a text-family file with readability's shared fallback order."""
     try:
         raw = path.read_bytes()
     except OSError as exc:
@@ -780,10 +811,11 @@ def _convert_plain_text(path: Path) -> tuple[str, list[str]]:
 
 
 def _convert_sheet(path: Path, settings: ConverterSettings) -> tuple[str, list[str]]:
-    """Sheet names plus the first rows. The sheet names ARE the evidence.
+    """Return sheet names and leading rows for workbook-style code lists.
 
-    A sheet called "ISIC Rev.4" decides the type; nobody needs the 20,000 data
-    rows below it, and sending them would be paying for noise.
+    Sheet titles often carry the document type or standard version, such as an
+    ISIC (industry classification) revision. Row and sheet caps keep large
+    workbooks from burying that evidence in data rows.
     """
     try:
         import openpyxl
@@ -838,7 +870,7 @@ def _convert_sheet(path: Path, settings: ConverterSettings) -> tuple[str, list[s
 
 
 def _convert_word(path: Path) -> tuple[str, list[str]]:
-    """Paragraph text, then table cell text, from a .docx."""
+    """Return paragraph text followed by non-empty table cell text from a .docx."""
     try:
         import docx
     except ImportError as exc:
@@ -864,16 +896,18 @@ def _convert_word(path: Path) -> tuple[str, list[str]]:
 
 
 # ---------------------------------------------------------------------------
-# what the caller sends, and what a run costs
+# model-facing output and preflight size totals
 # ---------------------------------------------------------------------------
 
 
 def model_context(packet: dict[str, Any]) -> dict[str, Any]:
-    """Exactly the packet fields that may be shown to the model.
+    """Return the allow-listed intake metadata safe to show the model.
 
-    Deliberately excludes folder_year, file_path, file_hash and the notes: the
-    year check only works if the model reports the document's OWN year without
-    having been shown the folder's.
+    This excludes the labelled ``folder_year``, local path, file hash and size,
+    and packet digest. The provider adds model-facing delivery details such as
+    page selection and notes separately. The survey identifier remains visible
+    because the classifier schema requires it, but it is not labelled as the
+    folder year used by deterministic checks.
     """
     return {field: packet.get(field) for field in MODEL_CONTEXT_FIELDS}
 
@@ -881,9 +915,8 @@ def model_context(packet: dict[str, Any]) -> dict[str, Any]:
 def to_content_blocks(packet: dict[str, Any]) -> list[dict[str, Any]]:
     """The API content blocks for this packet's document, prompt text excluded.
 
-    A native PDF comes back as a document block; converted text comes back as a
-    text block. The caller appends its prompt text AFTER these, because a
-    document block must precede the text block that refers to it.
+    A native PDF becomes a document block; converted text becomes a text block.
+    The caller is responsible for adding prompt text in the required order.
     """
     content = packet.get("content") or {}
     kind = packet.get("payload_kind")
@@ -907,8 +940,9 @@ def to_content_blocks(packet: dict[str, Any]) -> list[dict[str, Any]]:
 def estimate_cost(packets: Sequence[dict[str, Any]]) -> dict[str, int]:
     """What a run would send, before it is sent. Buildable packets only.
 
-    No token estimate: tokenization is model-specific and a fabricated number is
-    worse than none.
+    The estimate reports files, selected pages, converted text characters, and
+    attachment bytes. It omits token counts because tokenization is provider- and
+    model-specific.
     """
     totals = {"files": 0, "pages": 0, "text_chars": 0, "attachment_bytes": 0}
     for packet in packets:

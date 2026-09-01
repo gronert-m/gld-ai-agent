@@ -147,7 +147,6 @@ object_types:
       filing_plan: {type: struct, struct: FilingPlan}
       split_plan: {type: struct, struct: SplitPlan}
       configuration_digest: {type: sha256, required: true}
-      legacy_type_code: {type: string}
 
   DocumentCandidate:
     description: A proposed Document found during review; not confirmed truth.
@@ -288,6 +287,7 @@ controlled_values:
     - manual
     - codebook
     - classification_code_list
+    - other
   document_purpose:
     - collect_responses
     - support_questionnaire_use
@@ -347,7 +347,3 @@ compatibility:
   payload_kind:
     ontology_property: DocumentReviewCase.representation_kind
     value_map: {document: native_pdf, text: converted_text, none: none}
-  type_code:
-    rule: >
-      Preserve as legacy_type_code while genre, frequency, domain, standard,
-      and assessment outcome are modeled separately.

@@ -708,14 +708,36 @@ class ModelAdapter:
 
     def _render_taxonomy(self, taxonomy: dict[str, Any]) -> str:
         lines: list[str] = []
+        field_map = {
+            "questionnaire": ("questionnaire", "not_applicable", "not_applicable", "not_applicable"),
+            "data_layout": ("data_layout", "not_applicable", "not_applicable", "not_applicable"),
+            "questionnaire_support": ("questionnaire_support", "not_applicable", "not_applicable", "not_applicable"),
+            "annual_report": ("report", "annual", "not_applicable", "not_applicable"),
+            "quarterly_report": ("report", "quarterly", "not_applicable", "not_applicable"),
+            "monthly_report": ("report", "monthly", "not_applicable", "not_applicable"),
+            "methodology": ("methodology_note", "not_applicable", "not_applicable", "not_applicable"),
+            "sampling": ("sampling_note", "not_applicable", "not_applicable", "not_applicable"),
+            "manual": ("manual", "not_applicable", "not_applicable", "not_applicable"),
+            "codebook": ("codebook", "not_applicable", "not_applicable", "not_applicable"),
+            "industry_classification_isic": ("classification_code_list", "not_applicable", "industry", "isic"),
+            "industry_classification_other": ("classification_code_list", "not_applicable", "industry", "other"),
+            "occupation_classification_isco": ("classification_code_list", "not_applicable", "occupation", "isco"),
+            "occupation_classification_other": ("classification_code_list", "not_applicable", "occupation", "other"),
+            "subnational_classification": ("classification_code_list", "not_applicable", "subnational_geography", "national"),
+            "other": ("other", "not_applicable", "not_applicable", "not_applicable"),
+        }
         entries = list(taxonomy.get("types", []) or []) + list(
             taxonomy.get("escape_hatches", []) or []
         )
         for entry in entries:
             code = entry.get("type_code")
-            if not code:
+            if code not in field_map:
                 continue
-            lines.append(f"- type_code: {code}")
+            genre, frequency, domain, standard = field_map[code]
+            lines.append(f"- document_genre: {genre}")
+            lines.append(f"  reporting_frequency: {frequency}")
+            lines.append(f"  classification_domain: {domain}")
+            lines.append(f"  classification_standard: {standard}")
             options = entry.get("destination_options")
             if options:
                 chooser = entry.get("destination_chosen_by", "ai")
@@ -1248,6 +1270,21 @@ class ModelAdapter:
                 )
                 continue
 
+            last_obj = obj
+            forbidden = {"proposed_file_name", "proposed_filename", "filename"}.intersection(obj)
+            if forbidden:
+                message = (
+                    "model attempted to return a finished filename: "
+                    + ", ".join(sorted(forbidden))
+                )
+                repair_errors.append(message)
+                attempts.append(
+                    self._attempt(len(attempts) + 1, kind, False, "schema", message, outcome)
+                )
+                continue
+            from classify import normalize_response
+
+            obj = normalize_response(obj)
             last_obj = obj
             try:
                 self.contracts.validate_classifier_output(obj)

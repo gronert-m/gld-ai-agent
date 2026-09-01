@@ -59,6 +59,7 @@ class Contracts:
     _destinations: tuple[str, ...] = ()
     _readme_filename: str = ""
     _validator: Draft202012Validator | None = None
+    _classification_lookup: dict[tuple[str, str, str, str], dict[str, Any]] = field(default_factory=dict)
 
     # ---- lookups -------------------------------------------------------
     def type_prefix_and_destination(self, type_code: str) -> tuple[str, str]:
@@ -76,6 +77,81 @@ class Contracts:
                 f"type_code {type_code!r} has no filename_prefix/destination in the taxonomy"
             )
         return entry["filename_prefix"], entry["destination"]
+
+    def classification_entry(
+        self,
+        document_genre: str | None,
+        reporting_frequency: str | None = "not_applicable",
+        classification_domain: str | None = "not_applicable",
+        classification_standard: str | None = "not_applicable",
+    ) -> dict[str, Any] | None:
+        key = (
+            document_genre or "",
+            reporting_frequency or "not_applicable",
+            classification_domain or "not_applicable",
+            classification_standard or "not_applicable",
+        )
+        return self._classification_lookup.get(key)
+
+    def classification_prefix_and_destination(
+        self,
+        document_genre: str | None,
+        reporting_frequency: str | None = "not_applicable",
+        classification_domain: str | None = "not_applicable",
+        classification_standard: str | None = "not_applicable",
+    ) -> tuple[str, str]:
+        entry = self.classification_entry(
+            document_genre, reporting_frequency, classification_domain, classification_standard
+        )
+        if entry is None:
+            raise ContractError(
+                "Unknown document classification: "
+                f"{(document_genre, reporting_frequency, classification_domain, classification_standard)!r}"
+            )
+        if "filename_prefix" not in entry or "destination" not in entry:
+            raise ContractError("Document classification has no filename_prefix/destination")
+        return entry["filename_prefix"], entry["destination"]
+
+    def has_classification_prefix(
+        self,
+        document_genre: str | None,
+        reporting_frequency: str | None = "not_applicable",
+        classification_domain: str | None = "not_applicable",
+        classification_standard: str | None = "not_applicable",
+    ) -> bool:
+        entry = self.classification_entry(
+            document_genre, reporting_frequency, classification_domain, classification_standard
+        )
+        return bool(entry and "filename_prefix" in entry and "destination" in entry)
+
+    def classification_auto_file_risk(
+        self,
+        document_genre: str | None,
+        reporting_frequency: str | None = "not_applicable",
+        classification_domain: str | None = "not_applicable",
+        classification_standard: str | None = "not_applicable",
+    ) -> str:
+        entry = self.classification_entry(
+            document_genre, reporting_frequency, classification_domain, classification_standard
+        )
+        if entry is None or entry.get("auto_file") == "never":
+            raise ContractError("Document classification is not eligible for automatic filing")
+        risk = entry.get("auto_file_risk")
+        if risk is None:
+            raise ContractError("Document classification has no auto_file_risk")
+        return risk
+
+    def never_auto_file_classification(
+        self,
+        document_genre: str | None,
+        reporting_frequency: str | None = "not_applicable",
+        classification_domain: str | None = "not_applicable",
+        classification_standard: str | None = "not_applicable",
+    ) -> bool:
+        entry = self.classification_entry(
+            document_genre, reporting_frequency, classification_domain, classification_standard
+        )
+        return entry is None or entry.get("auto_file") == "never" or "auto_file_risk" not in entry
 
     def has_prefix(self, type_code: str) -> bool:
         entry = self._type_lookup.get(type_code)
@@ -211,6 +287,32 @@ def load_contracts(contracts_dir: Path | str | None = None) -> Contracts:
             raise ContractError("A taxonomy entry is missing type_code")
         type_lookup[code] = entry
     contracts._type_lookup = type_lookup
+    def ontology_key(code: str) -> tuple[str, str, str, str]:
+        mapping = {
+            "questionnaire": ("questionnaire", "not_applicable", "not_applicable", "not_applicable"),
+            "data_layout": ("data_layout", "not_applicable", "not_applicable", "not_applicable"),
+            "questionnaire_support": ("questionnaire_support", "not_applicable", "not_applicable", "not_applicable"),
+            "annual_report": ("report", "annual", "not_applicable", "not_applicable"),
+            "quarterly_report": ("report", "quarterly", "not_applicable", "not_applicable"),
+            "monthly_report": ("report", "monthly", "not_applicable", "not_applicable"),
+            "methodology": ("methodology_note", "not_applicable", "not_applicable", "not_applicable"),
+            "sampling": ("sampling_note", "not_applicable", "not_applicable", "not_applicable"),
+            "manual": ("manual", "not_applicable", "not_applicable", "not_applicable"),
+            "codebook": ("codebook", "not_applicable", "not_applicable", "not_applicable"),
+            "industry_classification_isic": ("classification_code_list", "not_applicable", "industry", "isic"),
+            "industry_classification_other": ("classification_code_list", "not_applicable", "industry", "other"),
+            "occupation_classification_isco": ("classification_code_list", "not_applicable", "occupation", "isco"),
+            "occupation_classification_other": ("classification_code_list", "not_applicable", "occupation", "other"),
+            "subnational_classification": ("classification_code_list", "not_applicable", "subnational_geography", "national"),
+            "other": ("other", "not_applicable", "not_applicable", "not_applicable"),
+        }
+        return mapping.get(code, ("", "", "", ""))
+
+    contracts._classification_lookup = {
+        ontology_key(code): entry
+        for code, entry in type_lookup.items()
+        if ontology_key(code) != ("", "", "", "")
+    }
 
     # --- per-type auto-file risk ----------------------------------------
     # The filing gate asks what a wrong choice COSTS for this type: a cheap

@@ -23,9 +23,12 @@ class TestClassify(unittest.TestCase):
         )
         self.assertTrue(result.schema_valid)
         self.assertFalse(result.unreadable)
-        self.assertEqual(result.type_code, "questionnaire")
-        self.assertEqual(result.destination, "Questionnaires")
-        self.assertEqual(result.descriptor, "Household")
+        candidate = result.primary_candidate
+        self.assertIsNotNone(candidate)
+        self.assertEqual(candidate.document_genre, "questionnaire")
+        self.assertEqual(candidate.destination, "Questionnaires")
+        self.assertEqual(candidate.descriptor, "Household")
+        self.assertEqual(candidate.evidence[0]["supports_property"], "document_genre")
         self.assertEqual(result.certainty, "sure")
         self.assertEqual(result.blocking_flags, [])
 
@@ -43,7 +46,8 @@ class TestClassify(unittest.TestCase):
         # No response entry needed for an unreadable file.
         result = classify.classify("encrypted.pdf", "encrypted", self.responses, self.contracts)
         self.assertTrue(result.unreadable)
-        self.assertEqual(result.type_code, "unreadable")
+        self.assertEqual(result.review_case.assessment_outcome, "not_assessed")
+        self.assertEqual(result.candidates, [])
         # Nobody judged the file, so there is no judgment to rate: not_applicable,
         # not review. review means we looked and hesitated.
         self.assertEqual(result.certainty, "not_applicable")
@@ -102,9 +106,11 @@ class TestCertaintyIsSetByCode(unittest.TestCase):
     def test_unknown_with_certainty_sure_is_downgraded_to_review(self):
         responses = self.answer()
         # The frozen schema really does accept this pair; that is the gap.
-        self.contracts.validate_classifier_output(responses["x.pdf"])
+        self.contracts.validate_classifier_output(
+            classify.normalize_response(responses["x.pdf"])
+        )
         result = classify.classify("x.pdf", "machine_readable", responses, self.contracts)
-        self.assertEqual(result.type_code, "unknown")
+        self.assertEqual(result.review_case.assessment_outcome, "unknown")
         # review, not not_applicable: the model DID read the file and still
         # could not choose. That is a judgment, just not a confident one.
         self.assertEqual(result.certainty, "review")

@@ -8,7 +8,7 @@ import _support
 _support.ensure_fixtures()
 
 import blocking as blocking_mod
-from classify import ClassifyResult
+from classify import ClassifyResult, DocumentCandidate, DocumentReviewCase, _fields_from_legacy_kind
 from contracts import load_contracts
 from intake import FileRecord, IntakeManifest
 import run_read_path
@@ -78,6 +78,51 @@ class TestCodeRaisedConditions(unittest.TestCase):
     def setUpClass(cls):
         cls.c = load_contracts()
 
+    def result(
+        self,
+        file_name: str,
+        kind: str | None = None,
+        descriptor: str | None = None,
+        certainty: str = "sure",
+        destination: str | None = None,
+        survey_identifier: str | None = None,
+        survey_identifier_determined: bool = True,
+        blocking_flags: list[str] | None = None,
+    ) -> ClassifyResult:
+        fields = _fields_from_legacy_kind(kind)
+        candidates = []
+        outcome = "unknown" if kind == "unknown" else "classified"
+        if fields:
+            candidates.append(DocumentCandidate(
+                candidate_id=f"{file_name}#candidate-1",
+                file_name=file_name,
+                review_case_id=f"{file_name}#review",
+                descriptive_label=descriptor or fields["document_genre"],
+                descriptor=descriptor,
+                destination=destination,
+                certainty=certainty,
+                evidence=[{"statement": "test"}],
+                **fields,
+            ))
+        case = DocumentReviewCase(
+            review_case_id=f"{file_name}#review",
+            file_name=file_name,
+            readability_status="machine_readable",
+            representation_kind="converted_text",
+            coverage={"completeness": "complete", "included": [{"kind": "whole_file"}], "truncated": False},
+            assessment_outcome=outcome,
+            candidates=candidates,
+        )
+        return ClassifyResult(
+            file_name=file_name,
+            readability_status="machine_readable",
+            review_case=case,
+            certainty=certainty,
+            survey_identifier=survey_identifier,
+            survey_identifier_determined=survey_identifier_determined,
+            blocking_flags=blocking_flags or [],
+        )
+
     def evaluate(self, result: ClassifyResult, survey_id: str = "GEO_2024_LFS"):
         record = FileRecord(path=f"/x/{result.file_name}", name=result.file_name,
                             sha256="0" * 64, size=1, ext=".pdf")
@@ -100,9 +145,8 @@ class TestCodeRaisedConditions(unittest.TestCase):
     def test_null_descriptor_on_a_prefixed_type_is_blocked(self):
         # Without this the assembled name is GEO_2024_LFS_AR- , which passes the
         # well-formed pattern and files itself with no free-text detail at all.
-        codes = self.evaluate(ClassifyResult(
-            file_name="no_descriptor.pdf", readability_status="machine_readable",
-            type_code="annual_report", destination="Technical",
+        codes = self.evaluate(self.result(
+            "no_descriptor.pdf", kind="annual_report", destination="Technical",
             descriptor=None, certainty="sure",
         ))
         self.assertIn("descriptor_undeterminable", codes)
@@ -111,39 +155,25 @@ class TestCodeRaisedConditions(unittest.TestCase):
         )
 
     def test_blank_descriptor_counts_as_missing(self):
-        codes = self.evaluate(ClassifyResult(
-            file_name="blank.pdf", readability_status="machine_readable",
-            type_code="questionnaire", descriptor="   ", certainty="sure",
-        ))
+        codes = self.evaluate(self.result("blank.pdf", kind="questionnaire", descriptor="   "))
         self.assertIn("descriptor_undeterminable", codes)
 
     def test_other_needs_no_descriptor(self):
         # Its Other-## number IS the detail part; it never takes a descriptor.
-        codes = self.evaluate(ClassifyResult(
-            file_name="odd.pdf", readability_status="machine_readable",
-            type_code="other", destination="Technical", descriptor=None,
-            certainty="sure",
-        ))
+        codes = self.evaluate(self.result("odd.pdf", kind="other", destination="Technical"))
         self.assertNotIn("descriptor_undeterminable", codes)
 
     def test_a_real_descriptor_is_not_blocked(self):
-        codes = self.evaluate(ClassifyResult(
-            file_name="ok.pdf", readability_status="machine_readable",
-            type_code="annual_report", descriptor="Main", certainty="sure",
-        ))
+        codes = self.evaluate(self.result("ok.pdf", kind="annual_report", descriptor="Main"))
         self.assertEqual(codes, [])
 
     def test_unknown_type_raises_classified_unknown_without_the_model_saying_so(self):
-        codes = self.evaluate(ClassifyResult(
-            file_name="mystery.pdf", readability_status="machine_readable",
-            type_code="unknown", certainty="review", blocking_flags=[],
-        ))
+        codes = self.evaluate(self.result("mystery.pdf", kind="unknown", certainty="review"))
         self.assertIn("classified_unknown", codes)
 
     def test_a_volunteered_flag_is_not_duplicated(self):
-        codes = self.evaluate(ClassifyResult(
-            file_name="mystery.pdf", readability_status="machine_readable",
-            type_code="unknown", certainty="review",
+        codes = self.evaluate(self.result(
+            "mystery.pdf", kind="unknown", certainty="review",
             blocking_flags=["classified_unknown"],
         ))
         self.assertEqual(codes.count("classified_unknown"), 1)
@@ -151,9 +181,8 @@ class TestCodeRaisedConditions(unittest.TestCase):
     def test_a_wrong_survey_identifier_echo_is_caught(self):
         # The filename is built from the manifest, so a wrong echo can never
         # reach a name - but it is the one free cross-check the echo buys.
-        codes = self.evaluate(ClassifyResult(
-            file_name="stranger.pdf", readability_status="machine_readable",
-            type_code="annual_report", descriptor="Main", certainty="sure",
+        codes = self.evaluate(self.result(
+            "stranger.pdf", kind="annual_report", descriptor="Main",
             survey_identifier="ARM_2014_HIES",
         ))
         self.assertIn("file_unrelated_to_survey", codes)
@@ -162,17 +191,15 @@ class TestCodeRaisedConditions(unittest.TestCase):
         )
 
     def test_a_matching_echo_is_silent(self):
-        codes = self.evaluate(ClassifyResult(
-            file_name="ours.pdf", readability_status="machine_readable",
-            type_code="annual_report", descriptor="Main", certainty="sure",
+        codes = self.evaluate(self.result(
+            "ours.pdf", kind="annual_report", descriptor="Main",
             survey_identifier="GEO_2024_LFS",
         ))
         self.assertEqual(codes, [])
 
     def test_a_null_echo_says_nothing(self):
-        codes = self.evaluate(ClassifyResult(
-            file_name="quiet.pdf", readability_status="machine_readable",
-            type_code="annual_report", descriptor="Main", certainty="sure",
+        codes = self.evaluate(self.result(
+            "quiet.pdf", kind="annual_report", descriptor="Main",
             survey_identifier=None, survey_identifier_determined=False,
         ))
         self.assertNotIn("file_unrelated_to_survey", codes)

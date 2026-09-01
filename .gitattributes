@@ -14,3 +14,9 @@
 *.png binary
 *.jpg binary
 *.zip binary
+
+# Office documents and compiled Python files are binary. Without this rule
+# Git tries to normalize their line endings and reports them as modified.
+*.docx binary
+*.pptx binary
+*.pyc binary

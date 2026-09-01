@@ -177,12 +177,29 @@ VALID_OBJECT = {
     "survey_identifier_determined": True,
     "survey_identifier": "GEO_2024_LFS",
     "document_year_stated": 2024,
-    "destination": "Questionnaires",
-    "type_code": "questionnaire",
-    "descriptor": "Household",
     "certainty": "sure",
-    "evidence": [{"decision": "type_code", "location": "page 1",
-                  "finding": "Numbered questions put to respondents."}],
+    "assessment_outcome": "classified",
+    "document_candidates": [{
+        "candidate_id": "candidate-1",
+        "descriptive_label": "Household questionnaire",
+        "document_genre": "questionnaire",
+        "reporting_frequency": "not_applicable",
+        "classification_domain": "not_applicable",
+        "classification_standard": "not_applicable",
+        "classification_version": None,
+        "destination": "Questionnaires",
+        "descriptor": "Household",
+        "certainty": "sure",
+        "locators": [{"kind": "whole_file"}],
+        "role": "primary",
+        "boundary_certainty": "exact",
+        "completeness": "complete",
+        "evidence": [{
+            "statement": "Numbered questions put to respondents.",
+            "locator": {"kind": "pages", "page_start": 1, "page_end": 1},
+            "supports_property": "document_genre",
+        }],
+    }],
 }
 
 # additionalProperties is false, so a smuggled filename fails the schema.
@@ -355,15 +372,16 @@ class TestPromptCachingPrefix(AdapterTestBase):
 
 
 class TestReferenceBlocks(AdapterTestBase):
-    def test_every_taxonomy_type_code_is_injected(self):
+    def test_decomposed_taxonomy_fields_are_injected(self):
         adapter, _ = self.make_adapter()
         block = adapter.build_reference_blocks()["TAXONOMY"]
-        taxonomy = self.contracts.raw["document_taxonomy"]
-        entries = list(taxonomy["types"]) + list(taxonomy["escape_hatches"])
-        for entry in entries:
-            self.assertIn(entry["type_code"], block)
+        for value in ("document_genre", "reporting_frequency", "classification_domain",
+                      "classification_standard", "questionnaire", "annual",
+                      "industry", "isic"):
+            self.assertIn(value, block)
+        self.assertNotIn("type_code", block)
 
-    def test_restored_and_new_type_codes_are_present(self):
+    def test_restored_and_new_document_genres_are_present(self):
         adapter, _ = self.make_adapter()
         block = adapter.build_reference_blocks()["TAXONOMY"]
         self.assertIn("data_layout", block)
@@ -388,12 +406,8 @@ class TestReferenceBlocks(AdapterTestBase):
         adapter, _ = self.make_adapter()
         block = adapter.build_reference_blocks()["TAXONOMY"]
         self.assertNotIn("auto_file_risk", block)
-        for type_code in ("questionnaire", "industry_classification_isic",
-                          "occupation_classification_isco"):
-            entry = block.split(f"- type_code: {type_code}", 1)[1].split(
-                "\n- type_code:", 1)[0]
-            self.assertNotIn("high", entry)
-            self.assertNotIn("risk", entry)
+        self.assertNotIn("high", block)
+        self.assertNotIn("risk", block)
 
     def test_no_numeric_confidence_reaches_the_model_in_any_block(self):
         """Nothing the model is shown may carry a score, a probability or a threshold."""
@@ -410,7 +424,7 @@ class TestReferenceBlocks(AdapterTestBase):
     def test_other_destination_is_not_hard_coded_to_technical(self):
         adapter, _ = self.make_adapter()
         block = adapter.build_reference_blocks()["TAXONOMY"]
-        other = block.split("- type_code: other", 1)[1].split("- type_code:", 1)[0]
+        other = block.split("- document_genre: other", 1)[1]
         self.assertIn("Questionnaires", other)
         self.assertIn("Technical", other)
         self.assertIn("choose one of", other)
@@ -489,7 +503,7 @@ class TestClassifyLoops(AdapterTestBase):
         adapter, client = self.make_adapter([FakeResponse(valid_json())])
         result = adapter.classify(FakePacket())
         self.assertTrue(result.valid)
-        self.assertEqual(result.obj["type_code"], "questionnaire")
+        self.assertEqual(result.obj["document_candidates"][0]["document_genre"], "questionnaire")
         self.assertEqual(len(result.attempts), 1)
         self.assertEqual(len(client.calls), 1)
 
@@ -897,7 +911,8 @@ class TestStructuredOutputSchema(AdapterTestBase):
             sent["properties"]["certainty"]["enum"],
             frozen["properties"]["certainty"]["enum"],
         )
-        self.assertIn("questionnaire_support", sent["properties"]["type_code"]["enum"])
+        candidate = sent["$defs"]["document_candidate"]
+        self.assertIn("questionnaire_support", candidate["properties"]["document_genre"]["enum"])
         # ...and the AI still cannot name a file: no such field exists.
         self.assertNotIn("proposed_file_name", sent["properties"])
 
@@ -922,9 +937,10 @@ class TestStructuredOutputSchema(AdapterTestBase):
         # call: an unreadable file claiming certainty "sure" breaks allOf[0] and
         # the FROZEN validator still rejects it.
         bad = dict(VALID_OBJECT)
-        bad.update({"type_code": "unreadable", "certainty": "sure",
-                    "destination": None, "descriptor": None,
-                    "classification_version": None})
+        bad.update({
+            "readability_status": "empty",
+            "assessment_outcome": "classified",
+        })
         with self.assertRaises(Exception):
             self.contracts.validate_classifier_output(bad)
 

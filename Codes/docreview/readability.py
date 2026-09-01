@@ -1,12 +1,16 @@
-"""Step 2.2 - Readability.
+"""Return a readability status for each file found during intake.
 
-Coarse rating of how far a file can be read, returning one of the fixed
-readability_statuses codes. No OCR, no full extraction. Read-only.
+``rate()`` checks supported document formats and returns a fixed status such as
+``machine_readable``, ``image_scan`` (opens, but has no extractable text layer),
+``encrypted``, or ``corrupted``. It validates whether the file can be opened far
+enough for the next stage; it does not run optical character recognition (OCR),
+classify the document, or prepare content for the model.
 
-The rating answers "can we open this far enough to rate it and hand it over",
-NOT "can we extract its text": the classifier is a multimodal model that reads
-the DOCUMENT itself (native PDF, or converted text for the office formats), so
-a scan is not a dead end here.
+In ``docreview``, readability follows intake and precedes handover. An
+unreadable status skips packet building and the provider call; ``classify.py``
+records that status directly so later blocking and review stages retain it.
+Files that can continue pass to ``handover.py`` as a native PDF or converted
+text.
 """
 from __future__ import annotations
 
@@ -19,74 +23,60 @@ from pypdf import PdfReader
 
 logger = logging.getLogger(__name__)
 
-# pypdf logs a WARNING (e.g. "EOF marker not found") while leniently opening a
-# damaged file. We detect and report that as `corrupted` via return codes, so
-# the log noise is expected and unhelpful; quiet it to errors only.
+# Damaged PDFs are reported through the ``corrupted`` status. Limit pypdf to
+# errors so its own recovery warnings do not duplicate that result in the log.
 logging.getLogger("pypdf").setLevel(logging.ERROR)
 
-# Extensions the reader can attempt to open at all. Anything else is unsupported.
-# A multimodal model reads the DOCUMENT, so this set is about "can we open it far
-# enough to rate it and hand it over", not "can we extract its text".
+# Group supported extensions by the parser that can inspect them. The same
+# families define the handover path: PDFs can be sent as documents, while text,
+# spreadsheet, and Word files are converted to small text payloads.
 PDF_EXTENSIONS = {".pdf"}
 TEXT_EXTENSIONS = {".txt", ".csv", ".dcf"}
 SHEET_EXTENSIONS = {".xlsx", ".xlsm"}
 WORD_EXTENSIONS = {".docx"}
 SUPPORTED_EXTENSIONS = PDF_EXTENSIONS | TEXT_EXTENSIONS | SHEET_EXTENSIONS | WORD_EXTENSIONS
 
-# `.dcf` is in the set because document_taxonomy.yaml declares
-# match_extensions: [".dcf"] on the `codebook` type - the extension is itself
-# strong evidence, and while the set was {".pdf"} that evidence could never
-# reach the model.
+# DCF files (machine-readable data dictionaries) are treated as text because
+# the document taxonomy classifies them as codebooks and handover can pass their
+# decoded contents to the model.
 
-# image_scan is NOT an unreadable status: contracts.py builds the unreadable set
-# as {encrypted, corrupted, unsupported, empty}, so a scan already flows past the
-# classify.py short-circuit. Nothing here needs to change to "let scans through"
-# - they were never stopped here. What was missing is a way to put the document
-# in front of a model; that is handover.py's job. Keep returning image_scan: it
-# is the truthful record of "no text layer". handover.build_packet reads this
-# status FIRST and refuses to build a text payload for a non-PDF that has no
-# text layer, rather than paying for a call on an empty string.
+# ``image_scan`` does not automatically stop the pipeline. Handover can send an
+# image-only PDF natively to the multimodal model, but it cannot build text
+# content from an image-only Word file.
 
-# An OLE2 compound-file header. An encrypted OOXML file (.xlsx/.docx) is wrapped
-# in an OLE2 container instead of being a plain zip, so this magic identifies it.
+# Modern Office files normally use a ZIP container. Password-protected Office
+# files may instead start with this OLE2 (Object Linking and Embedding) header,
+# which marks them as encrypted before a document parser tries to open them.
 _OLE2_MAGIC = b"\xd0\xcf\x11\xe0"
 
-# How far into a sheet we look for any non-empty cell before calling it empty.
-# Do NOT test `max_row == 0`: a saved-but-blank workbook opened read-only
-# reports max_row == 1, and a sheet with no dimension record can report None,
-# so an `== 0` test never fires and a blank workbook would rate machine_readable.
+# Probe a bounded area of each worksheet for content. Workbook dimensions are
+# not a reliable emptiness check because a saved blank sheet may report one row.
 _SHEET_PROBE_ROWS = 20
 _SHEET_PROBE_COLS = 20
 
 
 def rate(path: Path | str) -> str:
-    """Return a readability_statuses code for one file.
+    """Return the readability status for one file.
 
-    Order of checks:
-      1. zero bytes                      -> empty
-      2. extension outside the supported set -> unsupported
-      3. dispatch on the extension family (see _rate_pdf / _rate_text /
-         _rate_sheet / _rate_word)
-
-    Per family:
-      - PDF   : encrypted / machine_readable / image_scan / corrupted
-      - text  : machine_readable / empty / corrupted
-      - sheet : encrypted / machine_readable / empty / corrupted / unsupported
-      - word  : encrypted / machine_readable / image_scan / corrupted / unsupported
-
-    A parse failure is always a recorded status, never an exception. Only a
-    vanished file (path.stat() failing) propagates: the tree changed under the
-    run and the caller must abort loudly.
+    Supported formats are PDF, TXT, CSV, DCF, XLSX, XLSM, and DOCX. Parsing
+    problems become statuses instead of stopping the folder run. A filesystem
+    error from the initial size check still propagates because the intake
+    inventory no longer matches the files on disk.
     """
     path = Path(path)
 
+    # Check size before format so every zero-byte file has the same result,
+    # including files with an otherwise unsupported extension.
     if path.stat().st_size == 0:
         return "empty"
 
+    # Only formats with a matching inspection and handover path can continue.
     ext = path.suffix.lower()
     if ext not in SUPPORTED_EXTENSIONS:
         return "unsupported"
 
+    # Use the family-specific probe that can distinguish usable, empty,
+    # encrypted, image-only, and damaged content for this format.
     if ext in PDF_EXTENSIONS:
         return _rate_pdf(path)
     if ext in TEXT_EXTENSIONS:
@@ -96,20 +86,19 @@ def rate(path: Path | str) -> str:
     if ext in WORD_EXTENSIONS:
         return _rate_word(path)
 
-    # Unreachable while the four families cover SUPPORTED_EXTENSIONS; kept so a
-    # future extension added to the set without a branch fails safe, not loudly.
+    # If a future extension is declared supported without a parser, keep it off
+    # the model path until its readability can be established.
     return "unsupported"
 
 
-# ---------------------------------------------------------------------------
-# per-family raters
-# ---------------------------------------------------------------------------
+# Each format gets a small probe that returns the shared readability statuses
+# without performing the fuller content conversion done in handover.
 
 
 def _rate_pdf(path: Path) -> str:
-    """Rate a PDF. This logic is unchanged from the PDF-only version."""
-    # Open the PDF. pypdf is lenient, so wrap BOTH the open and the first-page
-    # / text access; any exception, or zero pages, means corrupted.
+    """Report whether a PDF opens and contains an extractable text layer."""
+    # Opening and reading pages are separate failure points in pypdf, so both
+    # are checked before the PDF is allowed to continue.
     try:
         reader = PdfReader(str(path))
     except Exception:
@@ -119,9 +108,12 @@ def _rate_pdf(path: Path) -> str:
         if reader.is_encrypted:
             return "encrypted"
     except Exception:
-        # A password prompt or decryption error surfaces as encrypted.
+        # Failure while checking the lock state means content is not available
+        # without decryption, so treat it as encrypted rather than damaged.
         return "encrypted"
 
+    # Probe pages until text is found. A valid PDF without extractable text is
+    # an image scan and can still be sent natively during handover.
     try:
         pages = reader.pages
         if len(pages) == 0:
@@ -139,10 +131,12 @@ def _rate_pdf(path: Path) -> str:
 
 
 def read_text_bytes(raw: bytes) -> str | None:
-    """Decode file bytes as text, UTF-8 first then latin-1. None if both fail.
+    """Decode bytes using the same fallback order used during handover.
 
-    Shared with handover.py's text converter so a file that rated
-    machine_readable here decodes the same way when it is handed over.
+    UTF-8 with an optional byte-order mark (a leading marker that identifies
+    text encoding) is preferred, followed by Latin-1. Sharing this function
+    prevents a file from passing readability and then decoding differently when
+    handover prepares its text.
     """
     for encoding in ("utf-8-sig", "utf-8", "latin-1"):
         try:
@@ -153,7 +147,7 @@ def read_text_bytes(raw: bytes) -> str | None:
 
 
 def _rate_text(path: Path) -> str:
-    """Rate a plain-text family file (.txt / .csv / .dcf)."""
+    """Report whether a TXT, CSV, or DCF file contains decodable text."""
     try:
         raw = path.read_bytes()
     except OSError:
@@ -168,7 +162,9 @@ def _rate_text(path: Path) -> str:
 
 
 def _rate_sheet(path: Path) -> str:
-    """Rate a spreadsheet (.xlsx / .xlsm) without reading the whole workbook."""
+    """Report whether an XLSX or XLSM workbook opens and contains values."""
+    # Spreadsheet support is optional. If its parser is unavailable, the file
+    # cannot be inspected or converted reliably in this environment.
     try:
         openpyxl = _import_optional("openpyxl")
     except ImportError:
@@ -178,9 +174,11 @@ def _rate_sheet(path: Path) -> str:
         return "unsupported"
 
     if _has_ole2_magic(path):
-        # An OOXML file that is really an OLE2 container is password protected.
+        # The OLE2 wrapper marks a password-protected modern Office file.
         return "encrypted"
 
+    # Open in read-only mode and inspect only the bounded probe area. This is
+    # enough to distinguish a blank workbook without loading all of its data.
     workbook = None
     try:
         workbook = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
@@ -213,7 +211,9 @@ def _rate_sheet(path: Path) -> str:
 
 
 def _rate_word(path: Path) -> str:
-    """Rate a Word document (.docx)."""
+    """Report whether a DOCX file opens and contains paragraph or table text."""
+    # Word support is optional for the same reason as spreadsheet support: the
+    # file cannot proceed to text handover when its parser is unavailable.
     try:
         docx = _import_optional("docx")
     except ImportError:
@@ -225,6 +225,8 @@ def _rate_word(path: Path) -> str:
     if _has_ole2_magic(path):
         return "encrypted"
 
+    # Confirm that the ZIP container has the core Word document before using
+    # python-docx; a ZIP with the wrong contents is still a corrupted DOCX.
     try:
         with zipfile.ZipFile(str(path)) as archive:
             if "word/document.xml" not in archive.namelist():
@@ -246,23 +248,17 @@ def _rate_word(path: Path) -> str:
     except Exception:
         return "corrupted"
 
-    # A .docx whose only content is images has no text layer, exactly like a
-    # scanned PDF. image_scan is the truthful record; handover.py refuses to
-    # build a text payload for it rather than send the model an empty string.
+    # An image-only DOCX has no text to convert. Preserve that distinction as
+    # ``image_scan`` so handover can record why no model packet was built.
     return "machine_readable" if has_text else "image_scan"
 
 
-# ---------------------------------------------------------------------------
-# helpers
-# ---------------------------------------------------------------------------
-
-
 def _import_optional(module_name: str):
-    """Import an optional dependency inside the branch that needs it.
+    """Load a format-specific parser only when that format is encountered.
 
-    readability.py is imported by run_read_path.py on every run, fixture runs
-    included, so it must never fail to import because an optional package is
-    absent. A missing package degrades one extension family to `unsupported`.
+    This keeps readability available for other formats when ``openpyxl`` or
+    ``python-docx`` is not installed. The caller records that family as
+    ``unsupported`` instead of failing the entire run at import time.
     """
     import importlib
 
@@ -270,6 +266,7 @@ def _import_optional(module_name: str):
 
 
 def _has_ole2_magic(path: Path) -> bool:
+    """Return whether a file begins with the encrypted Office container header."""
     try:
         with path.open("rb") as handle:
             return handle.read(4) == _OLE2_MAGIC

@@ -79,9 +79,8 @@ Coverage records what the classifier actually received. Partial coverage may
 support a candidate, but it cannot prove that unseen pages contain no other
 Document.
 
-## Current Integration
+## Pipeline Integration
 
-Version 0.2 is still a design contract. It does not change the current Python
-pipeline or output files. Migration should proceed behind compatibility
-adapters: preserve current `type_code`, review rows, and audit records while
-the internal model moves toward review cases, candidates, actions, and links.
+Version 0.2 is the design contract for the Python pipeline. Intake inventory
+remains workflow provenance, while classifier and decision stages exchange
+review cases, candidates, actions, and links.

@@ -1,20 +1,15 @@
-"""Step 2.5 - Blocking evaluator.
+"""Return blocking conditions for one document-review batch.
 
-Produces the code-raised and batch-level blocking conditions that the model
-cannot see, and folds in the per-file model/schema/id conditions so the decision
-gate sees ONE list of codes per file. Every code is tagged by its action via
-``contracts.blocking_action``; ``halt`` is True when any ``block_batch`` code
-fired anywhere in the batch.
+A blocking condition is a contract-defined reason a file needs human review or
+the whole batch must stop. This module creates the consolidated blocking result
+in the nine-stage docreview pipeline: intake, readability, handover, classify,
+assemble, blocking, decide, review, filing.
 
-Several conditions are raised HERE rather than trusted to the model, because a
-frozen contract states them and they are decidable from the answer alone:
-``classified_unknown``, ``descriptor_undeterminable`` and
-``file_unrelated_to_survey``. The model may volunteer the same codes; the codes
-de-duplicate, so agreeing costs nothing and staying silent costs nothing either.
-
-One condition is computed here and nowhere else: ``document_year_mismatch``.
-The model reads the year the document states about itself and never sees the
-folder year, so only this module holds both halves of that comparison.
+The result records file-level conditions, batch-level conditions, the trigger
+for each batch condition, and whether filing must halt. The decision stage uses
+the file-level conditions for each recommendation; the review stage writes the
+batch stop to the audit; the filing stage receives only ``halt`` and never moves
+files when a batch-level stop was raised.
 """
 from __future__ import annotations
 
@@ -28,14 +23,27 @@ from intake import IntakeManifest, QUESTIONNAIRES, TECHNICAL
 
 @dataclass
 class BlockingResult:
+    """All file-level and batch-level conditions raised for one batch.
+
+    ``per_file`` maps every intake filename to its conditions. ``batch`` lists
+    conditions that affect the whole run, while ``batch_triggers`` preserves the
+    filenames or target names that caused those conditions for the audit trail.
+    ``halt`` is true when any raised condition has the contract action
+    ``block_batch``.
+    """
+
     per_file: dict[str, list[str]] = field(default_factory=dict)
     batch: list[str] = field(default_factory=list)
     halt: bool = False
-    # Which file, if any, triggered each batch-level code (for the audit trail).
     batch_triggers: dict[str, list[str]] = field(default_factory=dict)
 
 
 def _dest_rel(destination: str | None) -> str | None:
+    """Return the manifest key for an allowed destination, or ``None``.
+
+    Callers may provide a bare folder name or a path ending in that name. The
+    normalized key is used to find files already present in the destination.
+    """
     if destination is None:
         return None
     name = destination.split("/")[-1]
@@ -52,25 +60,38 @@ def evaluate(
     proposed: dict[str, Any],
     contracts: Contracts,
 ) -> BlockingResult:
-    """Evaluate all blocking conditions.
+    """Return every contract-defined blocking condition raised for the batch.
 
-    ``proposed`` carries the deterministic naming outputs:
+    ``classify_results`` contains the normalized answer and its model/schema
+    flags for each file. ``proposed`` contains the deterministic naming output:
         {
           'final_names': {file_name: final_name | None},
           'destinations': {file_name: 'Questionnaires'|'Technical'|None},
           'collisions':   [{'name', 'files'}],  # from resolve_batch
           'checks':       {file_name: CheckResult},
         }
+
+    Conditions are de-duplicated and returned in stable order. Their actions
+    come from ``contracts``; this function records policy outcomes but does not
+    decide whether an individual file should be filed, render the audit, or move
+    any files.
     """
+    # Read the assemble-stage output as a batch. Duplicate targets and existing
+    # filed names can be detected only after all final names and destinations are
+    # known together.
     final_names: dict[str, str | None] = proposed.get("final_names", {})
     destinations: dict[str, str | None] = proposed.get("destinations", {})
     collisions: list[dict[str, Any]] = proposed.get("collisions", [])
     checks: dict[str, Any] = proposed.get("checks", {})
 
+    # Start with an entry for every intake file so downstream code can distinguish
+    # a clean file from a file omitted from evaluation.
     per_file: dict[str, list[str]] = {rec.name: [] for rec in manifest.files}
     batch: list[str] = []
     batch_triggers: dict[str, list[str]] = {}
 
+    # Conditions may be detected by more than one source. These helpers keep one
+    # copy of each code and retain every distinct trigger for the audit.
     def add_file(name: str, code: str) -> None:
         codes = per_file.setdefault(name, [])
         if code not in codes:
@@ -84,69 +105,53 @@ def evaluate(
             if trigger not in batch_triggers[code]:
                 batch_triggers[code].append(trigger)
 
-    # --- per-file model / schema / short-circuit flags (from 2.3) --------
+    # Bring forward flags raised during classification, including unreadable
+    # files, model-reported concerns, and schema failures. A flag whose contract
+    # action is ``block_batch`` also becomes a batch condition.
     for name, result in classify_results.items():
         for code in getattr(result, "blocking_flags", []):
             add_file(name, code)
-            # schema_validation_failed carries a block_batch action.
             if contracts.blocking_action(code) == "block_batch":
                 add_batch(code, name)
 
-    # --- code-raised per-file conditions the model may not volunteer -----
-    # Each of these is stated by a frozen contract and is decidable from the
-    # answer alone, so the deterministic layer raises it rather than trusting
-    # the model to flag itself. The model MAY also raise them; add_file
-    # de-duplicates, so a volunteered flag and a code-raised one are one entry.
+    # Derive contract conditions visible in the normalized classifier answer.
+    # This keeps safety checks independent of whether the model volunteers the
+    # corresponding flag; duplicate flags collapse to one condition.
     for name, result in classify_results.items():
-        type_code = getattr(result, "type_code", None)
+        candidate = getattr(result, "primary_candidate", None)
+        outcome = getattr(getattr(result, "review_case", None), "assessment_outcome", None)
 
-        # classified_unknown: blocking_conditions.yaml defines it as "the file
-        # is classified as Unknown because its purpose cannot be determined".
-        # Without this, an Unknown file still routes to a human (the name checks
-        # fail), but the review table and the audit record no REASON, which is
-        # the one thing the reviewer needs.
-        if type_code == "unknown":
+        # Record why an unknown classification needs review, even when the model
+        # returned the type without also returning its matching blocking flag.
+        if outcome == "unknown":
             add_file(name, "classified_unknown")
 
-        # descriptor_undeterminable: the schema says outright that "a required
-        # descriptor that cannot be found maps to the blocking condition
-        # descriptor_undeterminable", and gffs_folder_schema requires free text
-        # after the prefix. A null descriptor on a prefixed type assembles to
-        # GEO_2024_LFS_AR- , which passes the well-formed pattern and files
-        # itself. 'other' is excluded: its Other-## number IS the detail part
-        # and it never takes a descriptor.
+        # Prefixed types need descriptive text after the prefix. ``other`` is an
+        # escape hatch for uncategorized documents and its assigned ``Other-##``
+        # number supplies that detail.
         if (
-            type_code
-            and type_code != "other"
-            and contracts.has_prefix(type_code)
-            and not (getattr(result, "descriptor", None) or "").strip()
+            candidate is not None
+            and getattr(candidate, "document_genre", None) != "other"
+            and contracts.has_classification_prefix(
+                getattr(candidate, "document_genre", None),
+                getattr(candidate, "reporting_frequency", "not_applicable"),
+                getattr(candidate, "classification_domain", "not_applicable"),
+                getattr(candidate, "classification_standard", "not_applicable"),
+            )
+            and not (getattr(candidate, "descriptor", None) or "").strip()
         ):
             add_file(name, "descriptor_undeterminable")
 
-        # file_unrelated_to_survey: the schema requires the model to ECHO the
-        # folder's survey identifier back and says it "must not invent or change
-        # it". Deterministic code builds the filename from the manifest, so a
-        # wrong echo can never reach a filename - but it is a free, high-signal
-        # symptom that the model was reading a different survey's document, and
-        # throwing it away wastes the only cross-check the echo can buy.
+        # Compare the model's survey-ID echo with intake's folder-derived ID.
+        # The manifest still controls naming, but a mismatch signals that the
+        # document may belong to another survey.
         echoed = getattr(result, "survey_identifier", None)
         if echoed and manifest.survey_id and echoed != manifest.survey_id:
             add_file(name, "file_unrelated_to_survey")
 
-    # --- document year mismatch (the wrong-round trap) ------------------
-    # The model reports the year the DOCUMENT states about itself, never the
-    # folder year (the folder year is deliberately withheld from it, see
-    # handover.model_context). Here, and only here, the two meet.
-    #
-    # This is the failure nothing else catches: a statistics office reuses the
-    # same questionnaire for years, someone hands us the 2019 form for the 2023
-    # round, and the filename takes the FOLDER year - so the wrong instrument
-    # gets a perfectly correct-looking name and is never questioned again.
-    #
-    # The action is read from the contract, not decided here. Today the contract
-    # says route_to_human_review: one file from the wrong year says nothing
-    # about the rest of the run, so the batch keeps going. If that ever becomes
-    # block_batch, the branch below picks it up without an edit.
+    # Catch documents from the wrong survey round by comparing the year stated
+    # in the document with the folder year withheld from the model. The contract
+    # decides whether a mismatch affects one file or halts the full batch.
     folder_year = parse_folder_year(manifest.survey_id)
     if folder_year is not None:
         for name, result in classify_results.items():
@@ -156,9 +161,8 @@ def evaluate(
             try:
                 stated_year = int(stated)
             except (TypeError, ValueError):
-                # The schema constrains this to integer-or-null, so a
-                # non-integer means the object never passed validation and
-                # schema_validation_failed already fired. Nothing to add.
+                # Invalid year types are already covered by schema validation, so
+                # they cannot support a separate mismatch finding.
                 continue
             if stated_year == folder_year:
                 continue
@@ -166,23 +170,28 @@ def evaluate(
             if contracts.blocking_action("document_year_mismatch") == "block_batch":
                 add_batch("document_year_mismatch", name)
 
-    # --- survey identifier unparseable (route_to_human, no halt) ---------
+    # A malformed survey folder cannot supply a trusted naming prefix. Attach the
+    # condition to every intake file so none can be filed under an invented ID.
     if not manifest.survey_identifier_ok:
         for rec in manifest.files:
             add_file(rec.name, "survey_identifier_unparseable")
 
-    # --- destination outside allowed (route_to_human) -------------------
+    # Reject destinations outside the contract's filing folders before any path
+    # reaches the write stage.
     for name, dest in destinations.items():
         if dest is not None and dest not in contracts.destinations():
             add_file(name, "destination_outside_allowed")
 
-    # --- duplicate proposed filename (block_batch) ----------------------
+    # A duplicate target within this batch would make two source files compete
+    # for one name. Mark every source involved and record the target name as the
+    # batch trigger.
     for collision in collisions:
         for name in collision.get("files", []):
             add_file(name, "duplicate_proposed_filename")
         add_batch("duplicate_proposed_filename", trigger=collision.get("name"))
 
-    # --- target filename exists (block_batch) ---------------------------
+    # Compare each proposed target with the intake inventory of already filed
+    # names. Existing targets halt the batch because filing never overwrites.
     for name, final in final_names.items():
         if not final:
             continue
@@ -194,30 +203,30 @@ def evaluate(
             add_file(name, "target_filename_exists")
             add_batch("target_filename_exists", trigger=name)
 
-    # --- ReadMe checks (block_batch) ------------------------------------
+    # Protect the mandatory provenance ReadMe, which documents where the survey
+    # data came from. Its absence is a batch condition; if a same-named loose
+    # file enters intake, also ensure it cannot be renamed.
     readme = contracts.readme_filename()
     if not manifest.readme_present:
         add_batch("readme_missing", trigger=readme)
-    # Hook: the mandatory ReadMe must never be renamed. It is never part of the
-    # intake set in WS2 (it lives in Doc/Technical), but guard the case where a
-    # ReadMe-named file sits directly in Doc/ and would be given a new name.
     for name, final in final_names.items():
         if name == readme and final and final != readme:
             add_file(name, "readme_would_be_renamed")
             add_batch("readme_would_be_renamed", trigger=name)
 
-    # --- master/harmonized conflict (block_batch) -----------------------
-    # TODO(Workstream 3+): there is no copy step in WS2, so this cannot be
-    # computed here without fabricating it. The hook is intentionally left
-    # inert until the write path exists.
+    # A master/harmonized conflict cannot be evaluated until a later workstream
+    # adds the copy step that creates both sides of that comparison.
+    # TODO(Workstream 3+): add ``master_harmonized_conflict`` with that write path.
 
-    # --- halt if any block_batch code fired anywhere --------------------
+    # Derive the run-level stop independently of per-file recommendations. Scan
+    # every raised code so a contract action changed to ``block_batch`` is
+    # honored even when the condition was first recorded only on a file.
     all_codes = set(batch)
     for codes in per_file.values():
         all_codes.update(codes)
     halt = any(contracts.blocking_action(code) == "block_batch" for code in all_codes)
 
-    # stable ordering
+    # Sort condition lists so review and audit output remain deterministic.
     for name in per_file:
         per_file[name] = sorted(per_file[name])
     batch = sorted(batch)

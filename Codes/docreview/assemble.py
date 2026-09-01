@@ -1,8 +1,15 @@
-"""Step 2.4 - Assemble filename + check + batch collision resolution.
+"""Creates validated proposed filenames for one document-review batch.
 
-Deterministic code (never the model) assembles the final filename from the
-classification parts, checks it against the GFFS rules, and resolves batch-level
-concerns (``Other-##`` numbering and within-batch name collisions).
+This is the assemble stage in the nine-stage ``docreview`` pipeline: intake,
+readability, handover, classify, assemble, blocking, decide, review, filing.
+``run_read_path`` passes in classifier fields, but never a model-written
+filename. This module applies the frozen contracts to build each target name,
+validate it against the GLD Folder and File System (GFFS) rules, assign
+``Other-##`` numbers, and report duplicate targets.
+
+The blocking and decide stages use these facts to choose review or filing
+recommendations. This module records destination folders and target names; it
+does not move files, overwrite files, or decide which files are filed.
 """
 from __future__ import annotations
 
@@ -11,44 +18,62 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from contracts import Contracts
+from classify import _fields_from_legacy_kind
 
 
-# Generic GFFS doc-file pattern: CCC_YYYY_SurveyName_[FurtherDetails].ext
-# The details segment permits [A-Za-z0-9.-]. Note: gffs_folder_schema states
-# further_details_characters as [A-Za-z0-9-], but the classification tokens
-# legitimately contain a dot (ISIC-R3.1-), so the dot is permitted here per the
-# WS2 build spec. See QUESTIONS.md.
+# Validate the common GFFS document pattern before any target can reach later
+# gates: CCC_YYYY_SurveyName_[FurtherDetails].ext. The details normally use
+# letters, numbers, and hyphens; a dot is also allowed because valid
+# classification tokens include revisions such as ``ISIC-R3.1-``.
 _DETAILS_CHARS = r"[A-Za-z0-9.-]"
 WELL_FORMED_RE = re.compile(
     rf"^[A-Za-z]{{3}}_\d{{4}}_[A-Za-z0-9-]+_{_DETAILS_CHARS}+\.[A-Za-z0-9]+$"
 )
 
-# Placeholder marker for an "other" file before batch numbering is assigned.
+# Reserve an unfinished token for ``other`` files so single-file name assembly
+# remains order-independent. Their final sequence numbers depend on the rest of
+# the batch and are assigned together in ``resolve_batch``.
 OTHER_PLACEHOLDER = "Other-PENDING"
 
 
 @dataclass
 class CheckResult:
+    """The name, extension, and destination checks for one proposed target."""
+
     well_formed: bool
     ext_preserved: bool
     destination_allowed: bool
 
     @property
     def all_pass(self) -> bool:
+        """Return whether the name, extension, and destination are all valid."""
         return self.well_formed and self.ext_preserved and self.destination_allowed
 
 
 def _get(parts: Any, key: str, default: Any = None) -> Any:
+    """Read a classifier field from either a dict-like or attribute object."""
     if isinstance(parts, Mapping):
         return parts.get(key, default)
     return getattr(parts, key, default)
 
 
-def taxonomy_entry(type_code: str | None, contracts: Contracts) -> dict[str, Any] | None:
-    """The raw document_taxonomy entry for a type_code, or None.
+def _classification_parts(parts: Any) -> dict[str, Any]:
+    fields = {
+        "document_genre": _get(parts, "document_genre"),
+        "reporting_frequency": _get(parts, "reporting_frequency", "not_applicable"),
+        "classification_domain": _get(parts, "classification_domain", "not_applicable"),
+        "classification_standard": _get(parts, "classification_standard", "not_applicable"),
+    }
+    if not fields["document_genre"] and _get(parts, "type_code"):
+        fields.update(_fields_from_legacy_kind(_get(parts, "type_code")))
+    return fields
 
-    Read straight off the frozen contract (types + escape hatches) so nothing
-    here has to restate what the taxonomy already says.
+
+def taxonomy_entry(type_code: str | None, contracts: Contracts) -> dict[str, Any] | None:
+    """Return the frozen taxonomy entry for a document type.
+
+    An escape hatch is a fallback classification such as ``other``, ``unknown``,
+    or ``unreadable``. Missing and unrecognized type codes return ``None``.
     """
     if not type_code:
         return None
@@ -61,37 +86,39 @@ def taxonomy_entry(type_code: str | None, contracts: Contracts) -> dict[str, Any
 
 
 def resolve_destination(
-    type_code: str | None,
+    classification: Any,
     ai_destination: str | None,
     contracts: Contracts,
 ) -> str | None:
-    """The bare destination folder for a file, honouring the AI's choice.
+    """Return the bare destination folder to use for a classified file.
 
-    The taxonomy no longer pins the ``other`` escape hatch to Technical. It
-    carries ``destination_chosen_by: ai`` with ``destination_options`` and keeps
-    its ``destination`` field only as the FALLBACK for when the model could not
-    tell. So for such a type:
-
-      * a model destination that is one of the declared options wins;
-      * anything else (null, or a folder outside the options) falls back to the
-        taxonomy's declared ``destination``.
-
-    That matters because an unfamiliar file is as likely to be a questionnaire
-    paper as a technical one, and forcing every ``other`` into Technical files
-    questionnaire material in the wrong folder.
-
-    Every other type_code passes the model's value through untouched, including
-    a value outside the allowed set - deterministic checks downstream
-    (``check_name`` and the ``destination_outside_allowed`` blocking condition)
-    are what catch that, and silently rewriting it here would hide the problem.
+    For a taxonomy type whose destination is chosen by the model (currently
+    ``other``), a declared option is accepted and a missing or invalid choice
+    uses the taxonomy fallback. Other types pass the model value through so the
+    later validation and blocking stages can expose an invalid destination.
     """
+    # Compare bare folder names because callers may supply either ``Technical``
+    # or a display path such as ``Doc/Technical``.
     allowed = contracts.destinations()
     bare = ai_destination.split("/")[-1] if ai_destination else None
 
-    entry = taxonomy_entry(type_code, contracts)
+    # Preserve the model destination for ordinary types so invalid choices are
+    # visible to validation and blocking. Only taxonomy rows marked as
+    # model-chosen apply option and fallback rules here.
+    if isinstance(classification, str) or classification is None:
+        entry = taxonomy_entry(classification, contracts)
+    else:
+        entry = contracts.classification_entry(
+            _get(classification, "document_genre"),
+            _get(classification, "reporting_frequency", "not_applicable"),
+            _get(classification, "classification_domain", "not_applicable"),
+            _get(classification, "classification_standard", "not_applicable"),
+        )
     if entry is None or entry.get("destination_chosen_by") != "ai":
         return bare
 
+    # Accept the model's choice only when both the taxonomy entry and the global
+    # destination contract allow it; otherwise use the declared safe fallback.
     options = tuple(entry.get("destination_options") or allowed)
     if bare is not None and bare in options and bare in allowed:
         return bare
@@ -100,27 +127,35 @@ def resolve_destination(
     return fallback if fallback in allowed else None
 
 
-def _prefix_for(type_code: str, classification_version: str | None, contracts: Contracts) -> str:
-    """Return the filename prefix for a type_code.
+def _prefix_for(parts: Any, classification_version: str | None, contracts: Contracts) -> str:
+    """Return the contract-controlled filename prefix for a document type.
 
-    For the two standard classification types the prefix IS the
-    classification_version token itself (e.g. ISIC-R4-, ISCO-2008-); the
-    taxonomy placeholder (ISIC-R#- / ISCO-####-) is ignored.
-
-    Every other type reads its prefix straight from the frozen taxonomy, so a
-    type added there is supported here without a code change. That is how
-    ``data_layout`` (DataLayout-) and ``questionnaire_support`` (QSup-) work:
-    both are ordinary taxonomy rows with a filename_prefix and a destination,
-    both file into Questionnaires, and neither ever takes the Q- prefix, which
-    is reserved for the questionnaire people actually answer.
+    ISIC and ISCO code lists use their validated classification-version token,
+    such as ``ISIC-R4-`` or ``ISCO-2008-``, instead of the taxonomy placeholder.
+    Every other type uses its taxonomy prefix directly.
     """
-    if type_code in ("industry_classification_isic", "occupation_classification_isco"):
+    # Classification-version tokens identify standards used by harmonization, so
+    # accept only a token listed in the frozen contract and fail instead of
+    # inventing one.
+    fields = _classification_parts(parts)
+    genre = fields["document_genre"]
+    domain = fields["classification_domain"]
+    standard = fields["classification_standard"]
+    if genre == "classification_code_list" and standard in ("isic", "isco"):
         if not classification_version:
-            raise ValueError(f"{type_code} requires a classification_version token")
+            raise ValueError("standard classification code lists require a classification_version token")
         if classification_version not in contracts.classification_tokens():
             raise ValueError(f"Unknown classification token: {classification_version!r}")
         return classification_version
-    prefix, _destination = contracts.type_prefix_and_destination(type_code)
+    # The taxonomy remains the single source of prefixes for ordinary types,
+    # including questionnaire-adjacent types that deliberately avoid the Q-
+    # prefix reserved for respondent questionnaires.
+    prefix, _destination = contracts.classification_prefix_and_destination(
+        genre,
+        fields["reporting_frequency"],
+        domain,
+        standard,
+    )
     return prefix
 
 
@@ -131,25 +166,34 @@ def build_name(
     ext: str | None = None,
     apply_language: bool = False,
 ) -> str:
-    """Assemble the final filename deterministically.
+    """Build a filename from controlled classification fields and contracts.
 
-    Pattern: survey_id + "_" + prefix + descriptor + language_suffix(when used)
-    + original_extension. ``ext`` may be supplied explicitly or read from
-    ``parts['ext']``. An ``other`` file returns a placeholder name; its real
-    index is assigned in resolve_batch.
+    The result combines the survey ID, type prefix, descriptor, optional
+    language suffix, and original extension. ``other`` returns a temporary name
+    because its ``Other-##`` number can be assigned only after the batch is
+    sorted. The same inputs always produce the same result.
     """
-    type_code = _get(parts, "type_code")
+    # Normalize the original extension so naming never changes the file format
+    # or varies only because the source used uppercase letters.
+    document_genre = _classification_parts(parts)["document_genre"]
     if ext is None:
         ext = _get(parts, "ext", "")
     ext = (ext or "").lower()
 
-    if type_code == "other":
+    # Defer ``other`` numbering until every proposed file and existing number is
+    # known; assigning it here would make results depend on call order.
+    if document_genre == "other":
         return f"{survey_id}_{OTHER_PLACEHOLDER}{ext}"
 
+    # Build the controlled core from the contract prefix and the classifier's
+    # descriptor. Blocking later flags an empty descriptor for types that need
+    # descriptive text after the prefix.
     classification_version = _get(parts, "classification_version")
-    prefix = _prefix_for(type_code, classification_version, contracts)
+    prefix = _prefix_for(parts, classification_version, contracts)
     descriptor = _get(parts, "descriptor") or ""
 
+    # Add a contract-defined language suffix only when requested. ``resolve_batch``
+    # can also request suffixes to split otherwise identical language versions.
     language_suffix = ""
     language = _get(parts, "language")
     if apply_language and language:
@@ -159,15 +203,25 @@ def build_name(
 
 
 def check_name(name: str, destination: str | None, ext: str, contracts: Contracts) -> CheckResult:
-    """Check an assembled name against the GFFS rules."""
+    """Validate one proposed name before blocking and filing decisions.
+
+    The checks confirm the GFFS name shape, preservation of the source extension,
+    and use of one of the contract's allowed destination folders.
+    """
+    # Check the complete name shape independently of document classification so
+    # a recognized type cannot carry a malformed target into blocking.
     well_formed = bool(WELL_FORMED_RE.fullmatch(name))
 
+    # Compare the final suffix with the intake extension so a rename cannot
+    # claim a different file format. A target without an extension also fails.
     name_ext = ""
     dot = name.rfind(".")
     if dot != -1:
         name_ext = name[dot:].lower()
     ext_preserved = name_ext == (ext or "").lower() and name_ext != ""
 
+    # Accept bare and ``Doc/``-prefixed paths, then validate only the final folder
+    # name against destinations loaded from the contracts.
     dest_name = None
     if destination is not None:
         dest_name = destination.split("/")[-1]
@@ -184,12 +238,11 @@ _OTHER_NUMBER_RE = re.compile(r"_Other-(\d{2,})(?:\.[A-Za-z0-9]+)?$")
 
 
 def highest_existing_other_index(existing_names: Any) -> int:
-    """The highest ``Other-##`` number already present, or 0.
+    """Return the highest ``Other-##`` number already filed, or zero.
 
-    ``existing_names`` is anything iterable of filenames, or a mapping of
-    subfolder -> filenames (which is the shape ``IntakeManifest.subfolder_files``
-    already has). Both destinations are scanned together, because the numbering
-    is one sequence across the survey, not one per folder.
+    ``existing_names`` may be a filename iterable or the intake manifest's
+    destination-to-filenames mapping. Questionnaires and Technical share one
+    survey sequence, so they are scanned together.
     """
     if not existing_names:
         return 0
@@ -200,6 +253,8 @@ def highest_existing_other_index(existing_names: Any) -> int:
     else:
         names = list(existing_names)
 
+    # Ignore unrelated names and retain only the largest completed ``Other``
+    # number. The next batch assignment starts after that value.
     highest = 0
     for name in names:
         match = _OTHER_NUMBER_RE.search(str(name))
@@ -213,46 +268,31 @@ def resolve_batch(
     contracts: Contracts | None = None,
     existing_names: Any = None,
 ) -> dict[str, Any]:
-    """Resolve batch-level naming.
+    """Finalize names and report duplicate targets across one review batch.
 
-    ``proposed`` is a list of entries, each a dict:
-        {file_name, type_code, name, survey_id, ext}
-    and, when language disambiguation is wanted, also:
-        {language, parts}
-    where ``name`` is the built name (placeholder for ``other``), ``language``
-    is the file's language code (or None), and ``parts`` is the classification
-    parts dict that ``build_name`` accepts. Returns:
-        {final_names: {file_name: final_name},
-         collisions: [{name, files:[...]}],
-         other_numbering: {file_name: "Other-##"}}
+    Each proposed entry contains its source ``file_name``, ``type_code``, built
+    ``name``, ``survey_id``, and original ``ext``. Entries may also provide
+    ``language`` and the original classification ``parts`` so equal names in
+    different languages can be rebuilt with contract suffixes.
 
-    ``Other-##`` numbers are assigned in sorted file_name order, zero-padded to
-    two digits. Deterministic: the same input yields the same output.
-
-    ``existing_names`` continues the sequence past what is already filed. Without
-    it, numbering restarts at 01 on every run, so a second incremental run
-    containing any ``other`` file proposes a name that already exists, raises
-    ``target_filename_exists`` and halts the whole batch - safe, but a dead end
-    the operator cannot get past. Pass ``manifest.subfolder_files``.
-
-    Language disambiguation: when ``contracts`` is supplied and two or more
-    auto-file entries would produce the SAME final name but carry DIFFERENT
-    (non-null) languages, each colliding entry's name is rebuilt with its
-    language suffix (via ``build_name(..., apply_language=True)``) so the names
-    become distinct, instead of being reported as a ``duplicate_proposed_filename``
-    collision. Entries that still collide after that (same language = a genuine
-    duplicate) remain a real collision. Without ``contracts`` the old behaviour
-    is preserved and every same-name group is reported as a collision.
+    ``Other-##`` numbers follow existing files and are assigned in source-name
+    order. A collision means two source files still have the same final target
+    name after any language disambiguation. The returned mapping contains
+    ``final_names``, ``collisions``, and ``other_numbering``.
     """
+    # Sort by source filename so numbering and output remain stable even when
+    # callers provide the same batch in a different order.
     entries = sorted(proposed, key=lambda e: e["file_name"])
     entry_by_file: dict[str, dict[str, Any]] = {e["file_name"]: e for e in entries}
 
     final_names: dict[str, str] = {}
     other_numbering: dict[str, str] = {}
 
+    # Continue the survey-wide ``Other`` sequence after files already filed in
+    # either destination. Ordinary files keep the name built from their parts.
     other_index = highest_existing_other_index(existing_names)
     for entry in entries:
-        if entry["type_code"] == "other":
+        if entry.get("document_genre") == "other" or entry.get("type_code") == "other":
             other_index += 1
             token = f"Other-{other_index:02d}"
             other_numbering[entry["file_name"]] = token
@@ -260,7 +300,9 @@ def resolve_batch(
         else:
             final_names[entry["file_name"]] = entry["name"]
 
-    # Language disambiguation on same-name groups (only when we can rebuild).
+    # Separate equal names when the documents differ by language. Rebuilding
+    # from the original parts keeps this deterministic and contract-controlled;
+    # same-language or incomplete entries remain possible collisions.
     if contracts is not None:
         groups: dict[str, list[str]] = {}
         for file_name, final in final_names.items():
@@ -270,7 +312,8 @@ def resolve_batch(
                 continue
             group = [entry_by_file[f] for f in files]
             distinct_langs = {e.get("language") for e in group if e.get("language")}
-            # Only disambiguate when the colliding files differ by language.
+            # A single known language provides no evidence that language is the
+            # reason for the duplicate, so leave that group unchanged.
             if len(distinct_langs) < 2:
                 continue
             for entry in group:
@@ -283,7 +326,8 @@ def resolve_batch(
                         apply_language=True,
                     )
 
-    # Within-batch collisions: two files that end up with the same final name.
+    # Regroup the finalized names after disambiguation. Any repeated target is a
+    # genuine within-batch collision that the blocking stage uses to halt filing.
     by_name: dict[str, list[str]] = {}
     for file_name, final in final_names.items():
         by_name.setdefault(final, []).append(file_name)
