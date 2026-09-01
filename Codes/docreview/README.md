@@ -126,7 +126,7 @@ A 40-page PDF gives page selection `[1, 2, 3, 4, 5, 40]`, the label `pages 1-5, 
 
 Above the page budget there is a size budget. If the subset PDF is still larger than 20,000,000 bytes, pages are dropped inward *from the middle* until it fits, and the first and the last selected page are always kept. Each drop is written into the packet notes.
 
-**The text conversion limits.** `ConverterSettings` holds them, and `classifier_config.yaml` has no `converter` section, so all five defaults apply as written:
+**The text conversion limits.** The `converter` section of `classifier_config.yaml` sets them, and `handover.py` keeps no defaults of its own. The committed values are:
 
 | Setting | Value | What it caps |
 |---|---|---|

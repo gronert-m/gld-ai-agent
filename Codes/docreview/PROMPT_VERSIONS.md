@@ -1,7 +1,7 @@
 # Classifier prompt versions
 
 One line per version of `classifier_prompt.txt`. The label is what
-`classifier_config.yaml` sets as `prompt.prompt_version`, and what the audit
+`classifier_config.yaml` sets as `prompt.version`, and what the audit
 records for a run. In live mode the config loader checks that the label appears
 in the table below **and** that the sha256 on that line equals the sha256 of
 `classifier_prompt.txt` on disk. A mismatch is a startup error, not a warning:

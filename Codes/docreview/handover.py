@@ -516,8 +516,11 @@ def build_packet(
 
     ``file_record`` is an ``intake.FileRecord`` (or a mapping, or a path).
     ``survey_id`` and ``folder_context`` are echoed from the intake manifest so
-    the model copies them rather than inventing them. ``config`` is read
-    duck-typed for the page policy and converter caps; ``None`` uses defaults.
+    the model copies them rather than inventing them. ``config`` is the
+    classifier_config object, or a duck-typed mapping that carries every page
+    and converter parameter. A missing config or key raises ``HandoverError``
+    before any file is read, because a config problem is a run-level bug and
+    not a reason to mark one file unbuildable.
 
     ``survey_identifier_determined`` defaults to "we parsed a survey id".
 

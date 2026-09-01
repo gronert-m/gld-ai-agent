@@ -261,6 +261,14 @@ class TestConfigResolution(unittest.TestCase):
             CONFIG.pages.first_n_pages,
         )
 
+    def test_build_packet_without_a_config_fails_loudly(self):
+        # A missing config is a run-level bug. build_packet raises before it
+        # reads any file, instead of marking one file unbuildable.
+        path = DOC / "GEO_2024_LFS_household_questionnaire.pdf"
+        with self.assertRaises(HandoverError) as caught:
+            handover.build_packet(record_for(path), "machine_readable", SURVEY_ID, "master")
+        self.assertIn("classifier_config", str(caught.exception))
+
 
 # ---------------------------------------------------------------------------
 # PDF handover (native document block)
