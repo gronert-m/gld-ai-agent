@@ -104,7 +104,7 @@ DEFAULTS: dict[str, Any] = {
     # is 600s; matching it stops a slow document from costing three generations.
     "model.timeout_seconds": 600.0,
     "model.structured_outputs": True,
-    "prompt.version": "p2",
+    "prompt.version": "p3",
     "prompt.path": "classifier_prompt.txt",
     "pages.max_pages": 12,
     "pages.strategy": "first_and_last",

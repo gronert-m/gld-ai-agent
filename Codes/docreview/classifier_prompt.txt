@@ -81,3 +81,33 @@ Raise only blocking flags visible from this File:
 
 Never assemble or propose the final filename. Deterministic code creates the
 FilingPlan after validation, blocking, and decision.
+
+Reference (injected from the frozen contracts)
+
+Every controlled value comes from the lists below. Use only listed values.
+
+--- DESTINATIONS ---
+{{DESTINATIONS}}
+
+--- READABILITY STATUSES ---
+{{READABILITY_STATUSES}}
+
+--- DOCUMENT TAXONOMY ---
+{{TAXONOMY}}
+
+--- LANGUAGES ---
+{{LANGUAGES}}
+
+--- CLASSIFICATION VERSIONS ---
+{{CLASSIFICATION_VERSIONS}}
+
+--- BLOCKING FLAGS YOU MAY RAISE ---
+{{BLOCKING_FLAGS}}
+
+Output schema (injected)
+
+{{OUTPUT_SCHEMA}}
+
+The File in front of you
+
+{{FILE_CONTEXT}}

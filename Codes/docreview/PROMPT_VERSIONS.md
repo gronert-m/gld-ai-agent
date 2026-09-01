@@ -18,7 +18,8 @@ shasum -a 256 classifier_prompt.txt
 
 | Label | Date | sha256 of `classifier_prompt.txt` | What changed |
 | --- | --- | --- | --- |
-| p2 | 2026-08-21 | `7448c9eb5baea89b308e740bc834d69a7e2e804b231c8f60e6fb9f6b34bfff81` | Candidate-first ontology prompt. The model now returns zero or more `document_candidates` with decomposed classification fields, structured evidence, and candidate extent. Deterministic code creates filing plans and accepted occurrences. |
+| p3 | 2026-09-01 | `a66d254329b11c5203e3cfc3ad023f34977615970126b4ec0780ff8372ce75e1` | Candidate-first ontology prompt. The model returns zero or more `document_candidates` with decomposed classification fields, structured evidence, and candidate extent. Deterministic code creates filing plans and accepted occurrences. The eight reference blocks are injected again, `{{FILE_CONTEXT}}` last. Certainty is unchanged from p2. |
+| p2 | 2026-08-21 | `3ffcc8fef9d776fa22198d98f364ffc0b162f334f80f83617163a256c01053e8` | Three-value certainty. `sure`, `review` and `not_applicable` replace binary `sure`/`unsure`. Section 11 rewritten: each value defined on its own, `review` named as a perfectly good answer that is often filed anyway, `not_applicable` reserved for a file that could not be judged at all. Unreadable now sets `not_applicable` (it was `unsure`). Unknown is never `sure`: `review` when the model read the file and could not choose, `not_applicable` when there was nothing to judge. Everything else unchanged from p1. |
 | p1 | 2026-08-21 | `00ccd566b8db908561f154af078f2d2d9cc03151deb7e8642ccbc8bb53e7e925` | First version. Propose the naming parts, never a filename. Echo the survey identifier and the current file name. Binary sure/unsure with `uncertain_fields`. Honest abstention (`unknown` for a genuine tie, `other` for readable-and-relevant-but-no-type). Primary-purpose classification plus the bundling rule for compound documents. `document_year_stated` read from the document itself. Evidence must name a concrete signal. The five model-raisable blocking flags. All reference lists injected, none retyped. |
 
 ## Version 1, in more detail
@@ -171,3 +172,30 @@ parameter, any numeric confidence or threshold, any filename prefix, any
 example of an assembled filename, any restatement of the taxonomy, the language
 list, the token list or the schema, and any instruction about how the document
 bytes are delivered beyond "read what you are given, including scanned pages".
+
+## Version 3, what changed and why
+
+**Candidate-first output.** The model returns zero or more
+`document_candidates`. Each candidate carries the four decomposed
+classification fields (`document_genre`, `reporting_frequency`,
+`classification_domain`, `classification_standard`), structured evidence
+(`statement`, `locator`, `supports_property`), and its extent inside the file.
+`assessment_outcome` says whether a candidate was found. Deterministic code in
+`classify.py` builds the filing plans and accepted occurrences from the
+candidates. The model never proposes a filename.
+
+**The eight reference blocks are injected, as in version 1.** The rewrite that
+produced this prompt had dropped every `{{PLACEHOLDER}}` marker, so a live run
+would have sent no taxonomy, no destination list, no language list, no token
+list, no readability statuses, no blocking-flag list, and no output schema.
+Version 3 puts the markers back at the end of the prompt in the version 1
+order, with `{{FILE_CONTEXT}}` last. The test
+`test_the_real_prompt_file_injects_every_reference_block` in
+`tests/test_model_adapter.py` fails if a marker goes missing again.
+
+**Certainty is unchanged from version 2.** `sure`, `review`, and
+`not_applicable` keep their meanings.
+
+**The version 2 row stays as it was.** The candidate-first prompt first landed
+under the p2 label, which rewrote that row in place. The p2 row records the
+version 2 prompt again, and the candidate-first prompt has its own label.

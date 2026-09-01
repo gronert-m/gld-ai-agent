@@ -805,6 +805,25 @@ class TestAgainstTheRealConfigAndHandover(AdapterTestBase):
         for key in ("temperature", "top_p", "top_k"):
             self.assertNotIn(f'"{key}"', blob)
 
+    def test_the_real_prompt_file_injects_every_reference_block(self):
+        # The prompt text retypes nothing that lives in a frozen contract. The
+        # eight markers pull the lists, the schema, and the file context in at
+        # call time. The file context comes last so the rest is one cacheable
+        # prefix. The candidate-first rewrite once dropped every marker.
+        adapter = model_adapter.ModelAdapter(
+            self.real_config, self.contracts, client=FakeClient([]), sleep=lambda _: None
+        )
+        blocks = adapter.build_reference_blocks()
+        markers = model_adapter.PLACEHOLDER_RE.findall(adapter.prompt_text)
+        expected = sorted("{{" + name + "}}" for name in list(blocks) + ["FILE_CONTEXT"])
+        self.assertEqual(sorted(markers), expected)
+        self.assertEqual(markers[-1], model_adapter.FILE_CONTEXT_PLACEHOLDER)
+        stable, per_document = adapter.render_prompt(self.real_packet())
+        for name, block in blocks.items():
+            self.assertIn(block, stable, f"{name} is missing from the stable prefix")
+        self.assertIn('"current_file_name"', per_document)
+        self.assertNotIn("{{", stable + per_document)
+
     def test_a_converted_text_packet_becomes_a_text_block(self):
         packet = {
             "current_file_name": "codes.dcf",

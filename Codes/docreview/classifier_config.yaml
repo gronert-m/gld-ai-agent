@@ -75,12 +75,13 @@ model:
   structured_outputs: true
 
 prompt:
-  # str. Default "p2". Prompt version label, recorded per run so the audit can
+  # str. Default "p3". Prompt version label, recorded per run so the audit can
   # name what was actually sent. In LIVE mode the loader checks that this label
   # has a row in PROMPT_VERSIONS.md (beside the prompt file) and that the
   # sha256 on that row matches the prompt on disk. A mismatch stops the run.
-  # p2 is the three-value certainty prompt (sure / review / not_applicable).
-  version: p2
+  # p3 is the candidate-first ontology prompt. Certainty stays three-valued
+  # (sure / review / not_applicable), as in p2.
+  version: p3
 
   # path (relative to this file). Default "classifier_prompt.txt".
   # Where the fixed prompt text lives. Only read in live mode.
