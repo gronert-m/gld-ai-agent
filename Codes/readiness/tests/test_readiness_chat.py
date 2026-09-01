@@ -537,3 +537,31 @@ class TestSettingsFile(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestUiLayer(unittest.TestCase):
+    def test_plain_mode_prints_the_same_words(self):
+        import contextlib
+        import io
+        import ui
+        ui.force_plain()
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            ui.step("data-check")
+            ui.confirm_panel("waive", ["The chat proposes to WAIVE findings "
+                                       "about Data/x.csv:", "  reason: r"])
+            ui.verdict_panel("needs_human", ["one thing open"])
+            ui.chat_reply("hello")
+        out = buffer.getvalue()
+        self.assertIn("=== data-check ===", out)
+        self.assertIn("The chat proposes to WAIVE findings about Data/x.csv:", out)
+        self.assertIn("readiness: needs_human", out)
+        self.assertIn("hello", out)
+
+    def test_not_a_tty_means_plain(self):
+        # Under pytest stdout is captured, so the auto-detection must land on
+        # plain mode without rich ever loading.
+        import importlib
+        import ui
+        importlib.reload(ui)
+        self.assertIsNone(ui._rich())

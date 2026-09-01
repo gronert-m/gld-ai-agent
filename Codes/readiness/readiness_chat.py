@@ -39,6 +39,7 @@ from pathlib import Path
 
 import gld_settings
 import survey_tools as survey_tools_mod
+import ui
 import usage_ledger
 import wb_auth
 
@@ -656,13 +657,13 @@ def main() -> None:
             client, model, messages, tools, dispatch, system=system_text
         )
 
-    print(f"Readiness chat ({args.provider}, {model}). Ask a question, or 'exit'.")
+    ui.banner(f"Readiness chat ({args.provider}, {model}). Ask a question, or 'exit'.")
     print("Answering sends report text from the given folders (up to "
           f"{MAX_REPORT_CHARS:,} characters per file) to the "
           f"{args.provider} provider.\n")
     while True:
         try:
-            user = input("you> ").strip()
+            user = ui.ask("you> ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             break
@@ -683,7 +684,7 @@ def main() -> None:
                   "If this is a 401, the bank token has expired - restart the "
                   "chat to sign in again.\n")
             continue
-        print(f"\n{reply}\n")
+        ui.chat_reply(reply)
 
 
 if __name__ == "__main__":

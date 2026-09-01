@@ -51,6 +51,7 @@ HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
 sys.path.insert(0, str(HERE))
 import gld_settings  # noqa: E402 - needs HERE on the path first
+import ui  # noqa: E402
 OUT_DIRNAME = "harmonization-readiness"
 
 # import name -> pip name, for the self-install preflight. itsai is absent on
@@ -114,8 +115,35 @@ def find_work_folder(survey: Path) -> Path:
     return work
 
 
+def _verdict_summary(metadata_dir: Path) -> None:
+    """One readiness box from the reports, when they exist."""
+    import json as _json
+
+    report = metadata_dir / "data_check.json"
+    if not report.exists():
+        return
+    try:
+        data = _json.loads(report.read_text())
+    except ValueError:
+        return
+    counts = data.get("counts", {})
+    can_begin = bool(data.get("harmonization_can_begin"))
+    problems = (counts.get("names_disagreed", 0)
+                + counts.get("names_not_checked", 0)
+                + counts.get("conversions_needed", 0))
+    verdict = "not_ready" if not can_begin else (
+        "needs_human" if problems else "ready")
+    ui.verdict_panel(verdict, [
+        f"harmonization_can_begin: {'yes' if can_begin else 'no'}",
+        f"disagreed: {counts.get('names_disagreed', 0)} · "
+        f"not checked: {counts.get('names_not_checked', 0)} · "
+        f"conversions outstanding: {counts.get('conversions_needed', 0)}",
+        f"reports: {metadata_dir}",
+    ])
+
+
 def run_step(title: str, cmd: list[str]) -> int:
-    print(f"\n=== {title} ===")
+    ui.step(title)
     print("   " + " ".join(str(part) for part in cmd))
     result = subprocess.run([sys.executable, *cmd])
     if result.returncode != 0:
@@ -182,7 +210,7 @@ def main() -> None:
         run_step("conversion plan (dry run)",
                  [str(converter), str(survey), "--dry-run"])
         try:
-            answer = input("Type yes to run this conversion for real: ")
+            answer = ui.ask("Type yes to run this conversion for real: ")
         except EOFError:
             answer = ""
         if answer.strip().lower() != "yes":
@@ -285,6 +313,9 @@ def main() -> None:
              "--model-config", str(live_config)],
         )
         ran_docs = code == 0
+
+    # -- end-of-run summary ------------------------------------------------
+    _verdict_summary(metadata_dir)
 
     # -- step 3: the chat --------------------------------------------------
     if args.no_chat:

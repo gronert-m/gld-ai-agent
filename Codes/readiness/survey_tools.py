@@ -29,6 +29,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+import ui
+
 # The comparison engine is datacheck's, imported rather than rewritten, so the
 # chat and the pipeline can never disagree about what "the same data" means.
 _DATACHECK_DIR = Path(__file__).resolve().parent.parent / "datacheck"
@@ -404,8 +406,10 @@ class SurveyTools:
         waivers, store_error = self._load_waivers_or_error()
         if store_error:
             return f"refusing to write: {store_error}."
-        print(f"\n  The chat proposes to WAIVE findings about {shown_rel}:")
-        print(f"    reason: {reason}")
+        ui.confirm_panel("waive", [
+            f"The chat proposes to WAIVE findings about {shown_rel}:",
+            f"  reason: {reason}",
+        ])
         answer = confirm("  Type yes to record this waiver: ").strip().lower()
         if answer != "yes":
             return "the person at the keyboard did not confirm; nothing was recorded."
@@ -466,9 +470,11 @@ class SurveyTools:
         if rel_from.replace("\\", "/").startswith("Data/"):
             caution = ("\n  CAUTION: this is inside the Data folder; re-run "
                        "data-check afterwards so the reports match the disk.")
-        print(f"\n  The chat proposes to {action.upper()}:")
-        print(f"    from: {shown_from}")
-        print(f"    to  : {shown_to}{caution}")
+        ui.confirm_panel(action, [
+            f"The chat proposes to {action.upper()}:",
+            f"  from: {shown_from}",
+            f"  to  : {shown_to}{caution}",
+        ])
         answer = confirm(f"  Type yes to {action} this file: ").strip().lower()
         if answer != "yes":
             return "the person at the keyboard did not confirm; nothing changed."
