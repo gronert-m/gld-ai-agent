@@ -81,7 +81,6 @@ RENAMED_KEYS = {
     "model.max_output_tokens": "model.max_tokens",
     "prompt.prompt_version": "prompt.version",
     "prompt.prompt_path": "prompt.path",
-    "pages.first_n_pages": "pages.max_pages / pages.strategy",
     "cost.max_files": "cost.max_files_per_run",
 }
 
@@ -109,6 +108,18 @@ DEFAULTS: dict[str, Any] = {
     "prompt.path": "classifier_prompt.txt",
     "pages.max_pages": 12,
     "pages.strategy": "first_and_last",
+    "pages.first_n_pages": 5,
+    "pages.include_last_page": True,
+    "pages.max_attachment_bytes": 20_000_000,
+    # pages.whole_document_max_pages has no fixed default: it follows
+    # pages.max_pages, which is the behaviour before it became a key of its
+    # own. Set it lower than max_pages to send fewer whole documents while
+    # keeping the same ceiling. See _build.
+    "converter.text_max_chars": 40_000,
+    "converter.min_substantive_chars": 40,
+    "converter.sheet_max_sheets": 12,
+    "converter.sheet_max_rows": 30,
+    "converter.sheet_max_cols": 20,
     "retry.repair_attempts": 1,
     "retry.transient_attempts": 2,
     "retry.backoff_seconds": 2.0,
@@ -168,10 +179,46 @@ class PromptSettings:
 class PageSettings:
     max_pages: int   # hard ceiling on pages sent per document
     strategy: str    # "first_and_last" | "all"
+    # At or below this page count the original PDF is sent untouched. Above it,
+    # the first ``first_n_pages`` pages are sent, plus the last page when
+    # ``include_last_page`` is set. It defaults to max_pages.
+    whole_document_max_pages: int
+    first_n_pages: int         # leading pages sent when the document is split
+    include_last_page: bool    # keep the tail, which carries codebook pages
+    max_attachment_bytes: int  # refuse a file larger than this before sending
 
     def signature(self) -> str:
-        """Stable one-line page policy, recorded in the run attribution."""
-        return f"{self.strategy};max{self.max_pages}"
+        """Stable one-line page policy, recorded in the run attribution.
+
+        Every number that changes which pages are sent appears here. A knob
+        left out would let two runs with different page policies record the
+        same attribution string.
+        """
+        last = "+last" if self.include_last_page else ""
+        return (
+            f"{self.strategy};max{self.max_pages}"
+            f";first{self.first_n_pages}{last}"
+            f";whole{self.whole_document_max_pages}"
+            f";bytes{self.max_attachment_bytes}"
+        )
+
+
+@dataclass(frozen=True)
+class ConverterSettings:
+    """Caps for the small non-PDF text converter in handover.py."""
+
+    text_max_chars: int          # truncate the extracted text above this
+    min_substantive_chars: int   # below this the file counts as having no text
+    sheet_max_sheets: int        # spreadsheet: sheets summarised
+    sheet_max_rows: int          # spreadsheet: rows per sheet
+    sheet_max_cols: int          # spreadsheet: columns per row
+
+    def signature(self) -> str:
+        return (
+            f"chars{self.text_max_chars};min{self.min_substantive_chars}"
+            f";sheets{self.sheet_max_sheets}x{self.sheet_max_rows}"
+            f"x{self.sheet_max_cols}"
+        )
 
 
 @dataclass(frozen=True)
@@ -228,6 +275,7 @@ class ClassifierConfig:
     model: ModelSettings
     prompt: PromptSettings
     pages: PageSettings
+    converter: ConverterSettings
     retry: RetrySettings
     concurrency: ConcurrencySettings
     cost: CostSettings
@@ -525,11 +573,54 @@ def _build(raw: dict[str, Any], source: str, base_dir: Path,
     prompt_block.finish()
 
     pages_block = top.sub("pages")
+    max_pages = pages_block.integer("max_pages", DEFAULTS["pages.max_pages"], 1, 100)
     pages = PageSettings(
-        max_pages=pages_block.integer("max_pages", DEFAULTS["pages.max_pages"], 1, 100),
+        max_pages=max_pages,
         strategy=pages_block.string("strategy", DEFAULTS["pages.strategy"], PAGE_STRATEGIES),
+        # The default follows max_pages, which is what the one key meant before
+        # the two were split apart. An operator who sets only max_pages keeps
+        # exactly the behaviour they had.
+        whole_document_max_pages=pages_block.integer(
+            "whole_document_max_pages", max_pages, 1, 100
+        ),
+        first_n_pages=pages_block.integer(
+            "first_n_pages", DEFAULTS["pages.first_n_pages"], 1, 100
+        ),
+        include_last_page=pages_block.boolean(
+            "include_last_page", DEFAULTS["pages.include_last_page"]
+        ),
+        max_attachment_bytes=pages_block.integer(
+            "max_attachment_bytes", DEFAULTS["pages.max_attachment_bytes"], 1, 1_000_000_000
+        ),
     )
     pages_block.finish()
+    if pages.whole_document_max_pages > pages.max_pages:
+        raise ConfigError(
+            f"{source}: pages.whole_document_max_pages "
+            f"({pages.whole_document_max_pages}) must not exceed pages.max_pages "
+            f"({pages.max_pages}). max_pages is the hard ceiling, so a larger "
+            "whole-document threshold can never be reached."
+        )
+
+    converter_block = top.sub("converter")
+    converter = ConverterSettings(
+        text_max_chars=converter_block.integer(
+            "text_max_chars", DEFAULTS["converter.text_max_chars"], 1, 10_000_000
+        ),
+        min_substantive_chars=converter_block.integer(
+            "min_substantive_chars", DEFAULTS["converter.min_substantive_chars"], 0, 100_000
+        ),
+        sheet_max_sheets=converter_block.integer(
+            "sheet_max_sheets", DEFAULTS["converter.sheet_max_sheets"], 1, 1000
+        ),
+        sheet_max_rows=converter_block.integer(
+            "sheet_max_rows", DEFAULTS["converter.sheet_max_rows"], 1, 10_000
+        ),
+        sheet_max_cols=converter_block.integer(
+            "sheet_max_cols", DEFAULTS["converter.sheet_max_cols"], 1, 1000
+        ),
+    )
+    converter_block.finish()
 
     retry_block = top.sub("retry")
     retry = RetrySettings(
@@ -595,6 +686,7 @@ def _build(raw: dict[str, Any], source: str, base_dir: Path,
         model=model,
         prompt=prompt,
         pages=pages,
+        converter=converter,
         retry=retry,
         concurrency=concurrency,
         cost=cost,

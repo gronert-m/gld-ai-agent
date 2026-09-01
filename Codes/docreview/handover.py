@@ -102,13 +102,16 @@ class PagePolicy:
     page when configured, because document type evidence is usually near the
     front while appendices and codebooks often sit at the end. The hard cap is
     the absolute ceiling.
+
+    No field has a default. Every value comes from classifier_config.yaml,
+    which is the single place a page parameter is written.
     """
 
-    first_n_pages: int = 5
-    include_last_page: bool = True
-    whole_document_max_pages: int = 8
-    max_pages_hard_cap: int = 8
-    max_attachment_bytes: int = 20_000_000
+    first_n_pages: int
+    include_last_page: bool
+    whole_document_max_pages: int
+    max_pages_hard_cap: int
+    max_attachment_bytes: int
 
     def signature(self) -> str:
         """Return the stable policy label recorded in run attribution."""
@@ -130,11 +133,11 @@ class ConverterSettings:
     leading rows that usually carry the strongest classification evidence.
     """
 
-    text_max_chars: int = 40_000
-    min_substantive_chars: int = 40
-    sheet_max_sheets: int = 12
-    sheet_max_rows: int = 30
-    sheet_max_cols: int = 20
+    text_max_chars: int
+    min_substantive_chars: int
+    sheet_max_sheets: int
+    sheet_max_rows: int
+    sheet_max_cols: int
 
     def signature(self) -> str:
         """Return the stable converter-limit label used for attribution."""
@@ -159,12 +162,16 @@ def _lookup(container: Any, name: str) -> Any:
     return getattr(container, name, _MISSING)
 
 
-def _cfg(config: Any, section: str, names: Sequence[str], default: Any) -> Any:
-    """Read the first present of ``names`` from ``config.<section>``.
+def _require(config: Any, section: str, names: Sequence[str], kind: type) -> Any:
+    """Read the first present of ``names`` from ``config.<section>``, or fail.
 
-    The config object is owned by ``classifier_config.py`` but tests also pass
-    dicts and small stand-ins. Missing or unusable values fall back to the
-    default so one file is not marked unbuildable because of config shape.
+    The config object is owned by ``classifier_config.py``. Tests also pass
+    dicts and small stand-ins, so the read is duck-typed: attribute or mapping,
+    sectioned or flat. The read is strict. Every page and converter parameter
+    lives in classifier_config, so a missing or unusable key means the caller
+    passed an incomplete config object. A silent fallback here would put a
+    second copy of the number in this file, and the two copies would drift
+    apart without anyone noticing.
     """
     holder = _lookup(config, section)
     for source in (holder, config):
@@ -172,45 +179,47 @@ def _cfg(config: Any, section: str, names: Sequence[str], default: Any) -> Any:
             value = _lookup(source, name)
             if value is _MISSING or value is None:
                 continue
-            try:
-                if isinstance(default, bool):
-                    return bool(value)
-                if isinstance(default, int):
-                    return int(value)
-            except (TypeError, ValueError):
-                continue
+            if kind is bool:
+                if not isinstance(value, bool):
+                    raise HandoverError(
+                        f"config {section}.{name} must be true or false, got {value!r}"
+                    )
+                return value
+            if kind is int:
+                if isinstance(value, bool) or not isinstance(value, int):
+                    raise HandoverError(
+                        f"config {section}.{name} must be an integer, got {value!r}"
+                    )
+                return value
             return value
-    return default
+    raise HandoverError(
+        f"config is missing {section}.{names[0]}. handover reads every page and "
+        "converter parameter from classifier_config and keeps no defaults of "
+        "its own, so the config object must carry them all."
+    )
 
 
-def page_policy_from_config(config: Any = None) -> PagePolicy:
-    """Build a PagePolicy from a duck-typed config, falling back to defaults.
+def page_policy_from_config(config: Any) -> PagePolicy:
+    """Build a PagePolicy from a classifier_config object.
 
-    Accepts either ``config.pages.max_pages`` (one budget used as both the
-    whole-document threshold and the hard cap) or the finer-grained
-    ``whole_document_max_pages`` / ``max_pages_hard_cap`` pair.
+    Every number comes from the config. This module keeps no defaults, so
+    classifier_config.yaml is the only place a page parameter is written.
 
-    ``pages.strategy`` controls how the page budget is spent. ``all`` raises the
-    leading-page budget to the hard cap; with the default tail setting, a longer
-    PDF still keeps the last page inside that cap. Other values use the
-    first-and-last behavior.
+    ``pages.strategy`` controls how the page budget is spent. The config
+    documents ``all`` as "sends the whole document", so ``all`` raises the
+    leading-page budget to the hard cap and still keeps the last page when
+    ``include_last_page`` is set. ``first_and_last`` keeps the leading pages
+    plus the tail.
+
+    The config names the hard cap ``max_pages``. This module calls the same
+    number ``max_pages_hard_cap``, and accepts either name.
     """
-    defaults = PagePolicy()
-    first_n = _cfg(config, "pages", ("first_n_pages",), defaults.first_n_pages)
-    include_last = _cfg(config, "pages", ("include_last_page",), defaults.include_last_page)
-    strategy = _cfg(config, "pages", ("strategy",), "first_and_last")
-    whole = _cfg(
-        config,
-        "pages",
-        ("whole_document_max_pages", "max_pages"),
-        defaults.whole_document_max_pages,
-    )
-    cap = _cfg(
-        config, "pages", ("max_pages_hard_cap", "max_pages"), defaults.max_pages_hard_cap
-    )
-    max_bytes = _cfg(
-        config, "pages", ("max_attachment_bytes",), defaults.max_attachment_bytes
-    )
+    first_n = _require(config, "pages", ("first_n_pages",), int)
+    include_last = _require(config, "pages", ("include_last_page",), bool)
+    strategy = _require(config, "pages", ("strategy",), str)
+    whole = _require(config, "pages", ("whole_document_max_pages",), int)
+    cap = _require(config, "pages", ("max_pages_hard_cap", "max_pages"), int)
+    max_bytes = _require(config, "pages", ("max_attachment_bytes",), int)
     hard_cap = max(1, int(cap))
     lead_pages = max(1, int(first_n))
     if str(strategy) == "all":
@@ -224,32 +233,29 @@ def page_policy_from_config(config: Any = None) -> PagePolicy:
     )
 
 
-def converter_settings_from_config(config: Any = None) -> ConverterSettings:
+def converter_settings_from_config(config: Any) -> ConverterSettings:
     """Build converter limits from sectioned or flat config values.
 
-    Missing or invalid values use the defaults, and every active limit is
-    clamped to a usable minimum so conversion remains bounded.
+    As with the page policy, every number comes from the config and this
+    module keeps none of its own. Every active limit is clamped to a usable
+    minimum so conversion remains bounded.
     """
-    defaults = ConverterSettings()
     return ConverterSettings(
-        text_max_chars=max(1, _cfg(config, "converter", ("text_max_chars",), defaults.text_max_chars)),
+        text_max_chars=max(1, _require(config, "converter", ("text_max_chars",), int)),
         min_substantive_chars=max(
-            0, _cfg(config, "converter", ("min_substantive_chars",), defaults.min_substantive_chars)
+            0, _require(config, "converter", ("min_substantive_chars",), int)
         ),
         sheet_max_sheets=max(
-            1, _cfg(config, "converter", ("sheet_max_sheets", "xlsx_max_sheets"), defaults.sheet_max_sheets)
+            1, _require(config, "converter", ("sheet_max_sheets", "xlsx_max_sheets"), int)
         ),
         sheet_max_rows=max(
             1,
-            _cfg(
-                config,
-                "converter",
-                ("sheet_max_rows", "xlsx_max_rows_per_sheet"),
-                defaults.sheet_max_rows,
+            _require(
+                config, "converter", ("sheet_max_rows", "xlsx_max_rows_per_sheet"), int
             ),
         ),
         sheet_max_cols=max(
-            1, _cfg(config, "converter", ("sheet_max_cols", "xlsx_max_cols"), defaults.sheet_max_cols)
+            1, _require(config, "converter", ("sheet_max_cols", "xlsx_max_cols"), int)
         ),
     )
 
@@ -762,15 +768,17 @@ def _pdf_bytes_for(
 
 
 def convert_to_text(
-    path: Path, ext: str, settings: ConverterSettings | None = None
+    path: Path, ext: str, settings: ConverterSettings
 ) -> tuple[str, list[str]]:
     """Convert one non-PDF file to bounded text. Return ``(text, notes)``.
+
+    The caller must pass the settings built from the config. There is no
+    default here, because a default would be a second copy of the numbers.
 
     Raises ``HandoverError`` when the format cannot be read at all. Truncation
     is recorded in notes so review output can distinguish sent text from text
     that was left out.
     """
-    settings = settings or ConverterSettings()
     ext = ext.lower()
 
     # Use a format-aware reader first, then apply one shared character cap so
