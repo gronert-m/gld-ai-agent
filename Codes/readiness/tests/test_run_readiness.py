@@ -38,7 +38,7 @@ class TestModelStepsPlan(unittest.TestCase):
     def plan(self, **over):
         base = dict(enabled=True, explicit=False, backend="wb_gateway",
                     label_gap_count=1, doc_dir=Path("Doc"), documents=4,
-                    misfiled=0, labels_checked=True)
+                    misfiled=0, labels_reason=None)
         base.update(over)
         return run_readiness.model_steps_plan(**base)
 
@@ -64,11 +64,15 @@ class TestModelStepsPlan(unittest.TestCase):
         self.assertEqual(short, "nothing for a model to do")
 
     def test_nothing_to_do_does_not_claim_a_label_check_that_never_ran(self):
-        action, lines, _short = self.plan(label_gap_count=0, documents=0,
-                                          misfiled=0, labels_checked=False)
-        self.assertEqual(action, "skip")
-        self.assertIn("no label check ran", lines[0])
-        self.assertNotIn("every label is resolved", lines[0])
+        for reason in ("no label check ran",
+                       "the label proposal module could not be imported",
+                       "no gap in the datasets that were checked, and 1 "
+                       "dataset(s) FAILED the label check"):
+            action, lines, _short = self.plan(label_gap_count=0, documents=0,
+                                              misfiled=0, labels_reason=reason)
+            self.assertEqual(action, "skip")
+            self.assertIn(reason, lines[0])
+            self.assertNotIn("every label is resolved", lines[0])
 
     def test_the_default_asks_and_states_the_cost(self):
         action, lines, short = self.plan()
@@ -271,14 +275,42 @@ class TestBoardRows(unittest.TestCase):
         self.assertEqual(mark, "warn")
         self.assertIn("batch halted (readme_missing)", finding)
         self.assertNotIn("can be filed", finding)
-        self.assertEqual(detail[0][0], "(the whole batch)")
-        self.assertIn("readme_missing", detail[0][1])
+        self.assertEqual(detail[0], ["(the whole batch)",
+                                     "Batch halted: readme_missing"])
 
     def test_doc_review_row_without_a_table_fails(self):
         mark, finding, detail = run_readiness.doc_review_row(
             Path("/no/such/review_table.csv"))
         self.assertEqual((mark, detail), ("FAIL", []))
         self.assertIn("no review table", finding)
+
+    def test_conversion_row_believes_the_recheck_not_stata(self):
+        row = run_readiness.conversion_row
+        self.assertEqual(row(0, {"counts": {"conversions_needed": 0}})[0], "ok")
+        mark, finding = row(0, {"counts": {"conversions_needed": 2}})
+        self.assertEqual(mark, "warn")
+        self.assertIn("2 file(s) still need converting", finding)
+        mark, finding = row(2, None)
+        self.assertEqual(mark, "warn")
+        self.assertIn("no fresh report", finding)
+
+    def test_verdict_after_a_crash_is_not_ready_and_says_why(self):
+        import io
+        from contextlib import redirect_stdout
+        import ui
+        ui.force_plain()
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            run_readiness._verdict_summary(Path("/tmp/meta"), None)
+        text = buffer.getvalue()
+        self.assertIn("readiness: not_ready", text)
+        self.assertIn("no fresh report", text)
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            run_readiness._verdict_summary(
+                Path("/tmp/meta"),
+                {"harmonization_can_begin": True, "counts": {}})
+        self.assertIn("readiness: ready", buffer.getvalue())
 
     def test_board_replace_keeps_one_row_per_step(self):
         run_readiness._BOARD.clear()

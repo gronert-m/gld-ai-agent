@@ -442,7 +442,14 @@ def propose(survey_root: Path, summary: dict, out_dir: Path,
     by_name = {record["variable"]: record for record in unresolved}
     answered: set[str] = set()
     for packet in build_packets(summary, unresolved, documents):
-        outcome = adapter.classify(packet)
+        try:
+            outcome = adapter.classify(packet)
+        except Exception as exc:  # a transport failure, a refusal, or the cap
+            # The adapter already retried what it could. The report records
+            # the failure, and no do-file is built from a partial answer.
+            result["status"] = "model_call_failed"
+            result["errors"] = [f"{type(exc).__name__}: {exc}"]
+            return result
         if not outcome.valid:
             # The adapter already spent its repair budget; a bad object at
             # this point is a stop, never something to paper over.
@@ -599,6 +606,7 @@ def write_proposals_dofile(result: dict, summary: dict, dataset: Path,
             used_set_names.add(set_name)
             pair_parts = []
             pair_notes: list[str] = []
+            proposed_survived = False
             for value, text in sorted(merged.items(), key=lambda kv: int(kv[0])):
                 literal, notes = completeness._stata_literal(text)
                 if literal == '""':
@@ -609,15 +617,22 @@ def write_proposals_dofile(result: dict, summary: dict, dataset: Path,
                                       "empty after the removals and was left out")
                     continue
                 pair_parts.append(f"{int(value)} {literal}")
+                if value in additions:
+                    proposed_survived = True
                 for note in notes:
                     if note not in pair_notes:
                         pair_notes.append(note)
             for note in pair_notes:
                 lines.append(f"* (in the value labels: {note})")
-            if pair_parts:
+            if proposed_survived:
                 lines.append(
                     f"label define {set_name} {' '.join(pair_parts)}, replace")
                 lines.append(f"label values {name} {set_name}")
+            else:
+                # A define made only of the dataset's own labels would
+                # re-attach the variable to a new set name for no gain.
+                lines.append(f"* (every proposed value label for {name} was "
+                             "left out; nothing to define)")
         lines.append("")
 
     if dataset.suffix.lower() == ".dta":
@@ -705,6 +720,29 @@ def write_reports(result: dict, out_dir: Path) -> dict[str, Path]:
     return written
 
 
+OUTPUT_NAMES = ("apply_labels_FROM_DOCS_PROPOSED.do",
+                "document_label_proposals.json",
+                "document_label_proposals.md")
+
+
+def remove_stale_outputs(out_dir: Path) -> list[str]:
+    """Remove this step's files from an earlier run. Returns what went.
+
+    The pipeline reuses one folder per dataset on every run. A file from an
+    earlier run would read as today's, so a run that has nothing to say
+    about a dataset removes what an earlier run said. The folder itself is
+    left alone.
+    """
+    out_dir = Path(out_dir)
+    removed = []
+    for name in OUTPUT_NAMES:
+        path = out_dir / name
+        if path.exists():
+            path.unlink()
+            removed.append(name)
+    return removed
+
+
 def run(survey_root: Path, completeness_json: Path, out_dir: Path,
         adapter: Any) -> dict:
     """The whole step for one dataset: propose, then write every output."""
@@ -712,13 +750,16 @@ def run(survey_root: Path, completeness_json: Path, out_dir: Path,
     summary = json.loads(Path(completeness_json).read_text(encoding="utf-8"))
     result = propose(survey_root, summary, out_dir, adapter)
     if result["status"] == "nothing_to_propose":
+        # Nothing to write, and nothing from an earlier run may stay. The
+        # folder is not created for the sake of removing files from it.
+        if Path(out_dir).is_dir():
+            remove_stale_outputs(out_dir)
         return result
     write_reports(result, out_dir)
-    # The pipeline reuses the same folder on every run. A do-file from an
-    # earlier run must not outlive a run that wrote none, or a person would
-    # take yesterday's proposals for today's.
+    # A do-file from an earlier run must not outlive a run that wrote none,
+    # or a person would take yesterday's proposals for today's.
     stale = Path(out_dir) / "apply_labels_FROM_DOCS_PROPOSED.do"
-    if result["status"] == "model_output_invalid":
+    if result["status"] in ("model_output_invalid", "model_call_failed"):
         # A failed run keeps its report, which records the failure, but it
         # must not hand a person a do-file built from a partial answer.
         stale.unlink(missing_ok=True)

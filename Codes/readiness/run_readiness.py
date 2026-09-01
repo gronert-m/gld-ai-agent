@@ -11,25 +11,34 @@ Runs the checks on one survey, in order, and then opens the chat over the
 results:
 
   1. data-check      compares the dataset copies, reports what needs converting
-                     (the conversion is then offered: the plan is shown, a
-                     person types yes, Stata converts, and data-check re-runs
-                     so the fresh .dta files are verified at once)
-  2. doc-review      first pulls mis-named files back OUT of the
+  2. conversion      offered when .dta files are missing: the plan is shown,
+                     a person types yes, Stata writes into Data/Stata, and
+                     data-check re-runs so the fresh .dta files are verified
+  3. variable        finds every unlabelled variable and closes what it can
+     completeness    from the survey's own do-files, dictionaries, and .sav
+                     twin; free, local, report-only
+  4. label proposals asks a model to propose the rest from the survey's own
+                     documents (billable; after the one question below)
+  5. doc-review      first moves mis-named files back OUT of the
                      Doc/Questionnaires and Doc/Technical subfolders (files
                      whose names do not follow the GFFS standard cannot be
                      trusted as filed), then classifies everything at the top
-                     of Doc (only when a model backend is available)
-  3. the chat        a conversation over everything the checks wrote, with
-                     read-only tools that can open the survey's own files
+                     of Doc (billable; after the one question below)
+  6. the chat        a conversation over everything the checks wrote, with
+                     tools that read the survey's own files and a few gated
+                     write tools (waive, rename, move) that each wait for a
+                     typed yes
 
 Everything the run produces lands in ONE place inside the survey:
 
-    <survey>/Work/harmonization-readiness/
-        metadata/    data-check reports, and the chat's proposals log
+    <*_A_GLD>/Work/harmonization-readiness/
+        metadata/    data-check reports, the variable completeness and label
+                     proposal files, and the chat's proposals log
         docreview/   doc-review outputs, when that step ran
 
-If the survey folder has no Work folder yet, it is created. Nothing is ever
-written into the Data or Doc folders.
+If the survey folder has no Work folder yet, it is created. Data and Doc
+change only on a typed yes: the conversion writes .dta files into
+Data/Stata, and the unfile step moves mis-named files inside Doc.
 
 Every step is on by default, so the survey folder is the only argument you
 need. The two steps that have a side effect ask before they act:
@@ -40,8 +49,9 @@ need. The two steps that have a side effect ask before they act:
   * Doc-review and the label proposals send data to a model, and those calls
     are billable. They share ONE question, asked once, naming what will be
     sent. --no-docs turns them off. --docs-live is the same consent given up
-    front, so it does not ask, which is what a script wants. A run with no
-    terminal to answer on skips them rather than spending.
+    front, so it does not ask, which is what a script wants. A run whose
+    input is closed, as a scheduled run's usually is, skips them; pass
+    --no-docs to be certain.
 
 Those model steps use whichever backend the machine has: the bank gateway
 when WB_TEAM_NAME is set (the classifier signs in with the bank token, model
@@ -131,16 +141,19 @@ def find_work_folder(survey: Path) -> Path:
     return work
 
 
-def _verdict_summary(metadata_dir: Path) -> None:
-    """One readiness box from the reports, when they exist."""
-    import json as _json
+def _verdict_summary(metadata_dir: Path, data: Any) -> None:
+    """One readiness box from THIS run's data-check report.
 
-    report = metadata_dir / "data_check.json"
-    if not report.exists():
-        return
-    try:
-        data = _json.loads(report.read_text())
-    except ValueError:
+    ``data`` is the report the run accepted as fresh, or None when data-check
+    crashed or wrote nothing. A crash gets not_ready and says so; a verdict
+    is never read from an earlier run's file.
+    """
+    if not isinstance(data, dict):
+        ui.verdict_panel("not_ready", [
+            "data-check wrote no fresh report this run; any data_check.json "
+            "on disk is from an earlier run",
+            f"reports: {metadata_dir}",
+        ])
         return
     counts = data.get("counts", {})
     can_begin = bool(data.get("harmonization_can_begin"))
@@ -244,7 +257,8 @@ def detect_model_backend() -> str | None:
 
 def model_steps_plan(*, enabled: bool, explicit: bool, backend: str | None,
                      label_gap_count: int, doc_dir: Path | None,
-                     documents: int, misfiled: int, labels_checked: bool = True
+                     documents: int, misfiled: int,
+                     labels_reason: str | None = None
                      ) -> tuple[str, list[str], str]:
     """What the billable steps should do, and what to say before they run.
 
@@ -282,9 +296,10 @@ def model_steps_plan(*, enabled: bool, explicit: bool, backend: str | None,
                         f"it. {misfiled} document(s) are filed there now; the "
                         f"ones already following GFFS stay where they are.")
     if not work:
-        labels = ("every label is resolved" if labels_checked
-                  else "no label check ran")
-        return "skip", [f"nothing for a model to do: {labels} and there is "
+        # ``labels_reason`` says why no label gap is on the list when the
+        # honest reason is not "every label is resolved".
+        labels = labels_reason or "every label is resolved"
+        return "skip", [f"nothing for a model to do: {labels}, and there is "
                         "no document to classify."], "nothing for a model to do"
 
     lines = [f"These steps send data to {backend} and the calls are BILLABLE.",
@@ -437,6 +452,21 @@ def proposals_row(sure: int, unsure: int, failed: int, datasets: int,
     return "ok", finding
 
 
+def conversion_row(recheck_code: int, report: Any) -> tuple[str, str]:
+    """(mark, finding) for a conversion that ran, judged by its re-check.
+
+    Stata exiting 0 proves nothing about the .dta files: the converter does
+    not read the Stata log. Only the fresh data-check report says whether
+    anything is still left to convert.
+    """
+    if recheck_code not in (0, 1) or not isinstance(report, dict):
+        return "warn", "Stata exited 0, but the re-check wrote no fresh report"
+    left = report.get("counts", {}).get("conversions_needed", 0)
+    if left:
+        return "warn", f"Stata exited 0, but {left} file(s) still need converting"
+    return "ok", "converted; data-check verified the new .dta"
+
+
 def doc_review_row(csv_path: Path, log_path: Path | None = None
                    ) -> tuple[str, str, list[list[str]]]:
     """(mark, finding, the rows that need a person) from doc-review's outputs.
@@ -465,9 +495,8 @@ def doc_review_row(csv_path: Path, log_path: Path | None = None
         codes = sorted({str(c) for e in halts
                         for c in (e.get("blocking_conditions") or [])})
         for e in halts:
-            detail.insert(0, [e.get("file") or "(the whole batch)",
-                              "batch halted: " + (e.get("review_reason") or
-                                                  ", ".join(codes))])
+            why = e.get("review_reason") or ("batch halted: " + ", ".join(codes))
+            detail.insert(0, [e.get("file") or "(the whole batch)", why])
         finding = (f"{len(rows)} document(s): batch halted "
                    f"({', '.join(codes) or 'block_batch'}); nothing is filed "
                    f"until a person clears it; {len(needs)} also need a person")
@@ -553,6 +582,10 @@ def main() -> None:
     metadata_dir.mkdir(parents=True, exist_ok=True)
 
     # -- step 1: data-check (no model, runs everywhere) --------------------
+    # The report this run accepted as fresh. The summary and the verdict read
+    # it from here, never from disk, so a crash can never show an old verdict.
+    accepted: dict[str, Any] = {"report": None}
+
     def record_data_check(code: int, elapsed: str, started: float) -> None:
         """The data-check row, from its own report. A re-check replaces it.
 
@@ -568,6 +601,8 @@ def main() -> None:
             print("data-check failed and wrote no fresh report; the chat can "
                   "still open whatever reports exist, but fix the failure "
                   "first.")
+            report = None
+        accepted["report"] = report
         mark, finding = data_check_row(report, code)
         board_replace(mark, "data-check", finding, elapsed)
 
@@ -648,11 +683,8 @@ def main() -> None:
                              str(survey), "--metadata-dir", str(metadata_dir)],
                         )
                         record_data_check(code, _LAST_ELAPSED, recheck_started)
-                        board_row("ok" if code == 0 else "warn", "conversion",
-                                  "converted; data-check re-ran on the new .dta"
-                                  if code == 0 else
-                                  "converted, but the re-check failed",
-                                  convert_elapsed)
+                        mark, finding = conversion_row(code, accepted["report"])
+                        board_row(mark, "conversion", finding, convert_elapsed)
 
     # -- step 1b: variable label completeness (free, local, report only) ---
     ui.step("variable completeness")
@@ -718,6 +750,10 @@ def main() -> None:
                 print(f"     proposed label recovery (NOT run): {do_file.name}")
             if counts["unresolved"]:
                 label_gaps.append((dataset, target))
+            elif varproposals is not None:
+                # Nothing to propose now. Proposal files from an earlier run
+                # would read as today's, so they go.
+                varproposals.remove_stale_outputs(target)
 
     if varcomplete is not None and datasets:
         mark, finding = completeness_row(totals, len(datasets))
@@ -736,8 +772,19 @@ def main() -> None:
     backend = detect_model_backend()
     top_docs, below_docs = count_documents(doc_dir)
     classifying = doc_dir is not None and bool(top_docs or below_docs)
-    labels_checked = (varcomplete is not None and bool(datasets)
-                      and totals["failed"] < len(datasets))
+    if varcomplete is None:
+        labels_reason = "no label check ran"
+    elif not datasets:
+        labels_reason = "there is no .dta to check"
+    elif varproposals is None and label_gaps:
+        labels_reason = "the label proposal module could not be imported"
+    elif totals["failed"] >= len(datasets):
+        labels_reason = "the label check failed on every dataset"
+    elif totals["failed"]:
+        labels_reason = (f"no gap in the datasets that were checked, and "
+                         f"{totals['failed']} dataset(s) FAILED the label check")
+    else:
+        labels_reason = None
     docs_action, docs_lines, docs_skip_reason = model_steps_plan(
         enabled=args.docs_live is not False,
         explicit=args.docs_live is True,
@@ -746,7 +793,7 @@ def main() -> None:
         doc_dir=doc_dir,
         documents=top_docs,
         misfiled=below_docs,
-        labels_checked=labels_checked,
+        labels_reason=labels_reason,
     )
     if docs_action == "ask":
         ui.confirm_panel("billable model calls", docs_lines)
@@ -766,15 +813,8 @@ def main() -> None:
 
     # -- step 1c: label proposals from the documents (needs a model) -------
     if not label_gaps:
-        if varcomplete is None:
-            reason = "variable completeness did not run"
-        elif not datasets:
-            reason = "no .dta in Data/Stata yet"
-        elif not labels_checked:
-            reason = "variable completeness failed on every dataset"
-        else:
-            reason = "every variable is resolved"
-        board_row("skip", "label proposals", reason)
+        board_row("skip", "label proposals",
+                  labels_reason or "every variable is resolved")
     elif varproposals is None:
         print("   label proposals skipped: the module could not be imported")
         board_row("skip", "label proposals", "module could not be imported")
@@ -809,7 +849,7 @@ def main() -> None:
                     failed += 1
                     continue
                 status = outcome.get("status")
-                if status == "model_output_invalid":
+                if status in ("model_output_invalid", "model_call_failed"):
                     failed += 1
                 elif status == "no_readable_documents":
                     unreadable += 1
@@ -908,7 +948,7 @@ def main() -> None:
     # stated in full in the tables under it. The verdict box closes the run.
     ui.step("summary")
     print_board()
-    report = load_json(metadata_dir / "data_check.json")
+    report = accepted["report"]
     if isinstance(report, dict):
         ui.counts_table("data-check", data_check_counts(report.get("counts", {})))
     if needs_person:
@@ -916,7 +956,7 @@ def main() -> None:
                         needs_person[:DETAIL_ROWS])
         if len(needs_person) > DETAIL_ROWS:
             print(f"  +{len(needs_person) - DETAIL_ROWS} more in review_table.md")
-    _verdict_summary(metadata_dir)
+    _verdict_summary(metadata_dir, report)
 
     # -- step 3: the chat --------------------------------------------------
     if args.no_chat:

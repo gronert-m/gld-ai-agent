@@ -247,6 +247,62 @@ class TestProposalFlow(unittest.TestCase):
         self.assertEqual(result["status"], "nothing_to_propose")
         self.assertFalse(out.exists())
 
+    def test_nothing_to_propose_removes_an_earlier_runs_outputs(self):
+        # Once a person applies the labels, the dataset resolves and the
+        # earlier proposals would read as today's. They go; the folder stays.
+        out = self.tmp / "reports"
+        out.mkdir()
+        for name in pfd.OUTPUT_NAMES:
+            (out / name).write_text("* YESTERDAY")
+        (out / "variable_completeness.md").write_text("keep me")
+        for record in self.summary["variables"]:
+            record["status"] = "complete"
+        self.json_path.write_text(json.dumps(self.summary, default=str))
+        result = pfd.run(self.survey, self.json_path, out, FakeAdapter([]))
+        self.assertEqual(result["status"], "nothing_to_propose")
+        for name in pfd.OUTPUT_NAMES:
+            self.assertFalse((out / name).exists(), name)
+        self.assertTrue((out / "variable_completeness.md").exists())
+
+    def test_a_failing_adapter_is_a_recorded_status_and_cleans_up(self):
+        # A transport failure or an exhausted call budget surfaces inside
+        # classify(). The report must record it and no stale do-file may stay.
+        class Exploding:
+            def classify(self, packet):
+                raise RuntimeError("budget exhausted after 3 calls")
+
+            def attribution(self):
+                return {}
+
+        out = self.tmp / "reports"
+        out.mkdir()
+        (out / "apply_labels_FROM_DOCS_PROPOSED.do").write_text("* YESTERDAY")
+        result = pfd.run(self.survey, self.json_path, out, Exploding())
+        self.assertEqual(result["status"], "model_call_failed")
+        self.assertIn("budget exhausted", result["errors"][0])
+        self.assertIsNone(result["do_file"])
+        self.assertFalse((out / "apply_labels_FROM_DOCS_PROPOSED.do").exists())
+        self.assertIn("model_call_failed",
+                      (out / "document_label_proposals.md").read_text())
+
+    def test_no_define_when_only_the_datasets_own_labels_survive(self):
+        result = {"dataset": "d.dta", "proposed_at_utc": "now",
+                  "proposals_sure": [{"variable": "v2",
+                                      "proposed_variable_label": None,
+                                      "proposed_value_labels": {"2": "$$"},
+                                      "evidence": "codebook"}]}
+        summary = {"variables": [{"variable": "v2", "status": "partial_value_labels",
+                                  "needs_variable_label": False,
+                                  "needs_value_labels": True,
+                                  "value_labels": {"1": "one"},
+                                  "proposed_value_labels": {}}]}
+        path = pfd.write_proposals_dofile(result, summary, self.tmp / "d.dta",
+                                          self.tmp / "o")
+        text = path.read_text()
+        self.assertNotIn("label define", text)
+        self.assertNotIn("label values", text)
+        self.assertIn("nothing to define", text)
+
     def test_no_readable_documents_is_a_status_not_a_crash(self):
         (self.survey / "Doc" / "codebook.txt").unlink()
         summary = completeness.check(
@@ -459,11 +515,9 @@ class TestRealAdapterOffline(unittest.TestCase):
 
     def test_the_gateway_adapter_builds_offline_with_the_label_sentence(self):
         import os
-        os.environ["MAIFACTORY_MODEL"] = "gpt-test-model"
-        try:
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"MAIFACTORY_MODEL": "gpt-test-model"}):
             adapter = pfd.build_adapter("wb_gateway")
-        finally:
-            os.environ.pop("MAIFACTORY_MODEL", None)
         packet = pfd.build_packets(
             {"survey": "S", "dataset": "d.dta", "variables": []},
             [{"variable": "sex", "status": "no_value_labels",

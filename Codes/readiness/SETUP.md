@@ -193,8 +193,9 @@ Two steps cost something, so both are gated:
   sent. Answer anything but `yes` and no call is made.
 
 Pass `--docs-live` when you already know you want the model calls and do not
-want the question, for example in a script. A run with no terminal to answer
-on, such as a piped or scheduled run, always skips the billable steps.
+want the question, for example in a script. A run whose input is closed, as a
+scheduled run's usually is, skips the billable steps. A scheduled run should
+pass `--no-docs` (or `--docs-live`) so it never has to ask.
 
 ## Step 9 - What a full run does, in order
 
@@ -271,8 +272,10 @@ Every entry below is an error someone actually hit.
 
 ## Environment variables, complete list
 
-Every variable below can also live in `~\.gld-readiness\config.json`
-(written by `--configure`); a set environment variable always wins.
+Every variable below except `ANTHROPIC_API_KEY` can also live in
+`~\.gld-readiness\config.json` (written by `--configure`); a set environment
+variable always wins. The API key is read from the environment only, so it
+never sits in a file.
 
 | Variable | Required | What it does |
 |---|---|---|
@@ -283,4 +286,4 @@ Every variable below can also live in `~\.gld-readiness\config.json`
 | `WB_AUTH_ENV` | no | DesktopToken environment; default `DEV_DESKTOP` |
 | `MAIFACTORY_API` | no | `responses` (default) or `chat` |
 | `MAIFACTORY_STATE` | no | `server` (default) or `client` conversation state |
-| `ANTHROPIC_API_KEY` | off-network only | Personal-key fallback when `WB_TEAM_NAME` is unset |
+| `ANTHROPIC_API_KEY` | off-network only; environment only | Personal-key fallback when `WB_TEAM_NAME` is unset |

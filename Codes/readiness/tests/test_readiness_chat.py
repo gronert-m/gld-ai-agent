@@ -9,6 +9,7 @@ gateway needs a bank machine and a sign-in, so it cannot be tested here.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -52,6 +53,30 @@ def make_docs(tmp: Path) -> Path:
     )
     return docs
 
+
+
+# Every turn tallies tokens into the usage ledger, which lives in the real
+# home folder unless GLD_USAGE_LEDGER points elsewhere. Point it at a temp
+# file for the whole module, so no test can inflate a person's real meter.
+_LEDGER_TMP = None
+_LEDGER_PREVIOUS = None
+_MODULE_LEDGER = ""
+
+
+def setUpModule():
+    global _LEDGER_TMP, _LEDGER_PREVIOUS, _MODULE_LEDGER
+    _LEDGER_TMP = tempfile.TemporaryDirectory()
+    _LEDGER_PREVIOUS = os.environ.get("GLD_USAGE_LEDGER")
+    _MODULE_LEDGER = str(Path(_LEDGER_TMP.name) / "ledger.json")
+    os.environ["GLD_USAGE_LEDGER"] = _MODULE_LEDGER
+
+
+def tearDownModule():
+    if _LEDGER_PREVIOUS is None:
+        os.environ.pop("GLD_USAGE_LEDGER", None)
+    else:
+        os.environ["GLD_USAGE_LEDGER"] = _LEDGER_PREVIOUS
+    _LEDGER_TMP.cleanup()
 
 class TestTools(unittest.TestCase):
     def setUp(self):
@@ -478,7 +503,7 @@ class TestUsageLedger(unittest.TestCase):
                 self.assertEqual(day["output_tokens"], 15)
                 self.assertIn("today so far", usage_ledger.today_line())
             finally:
-                os.environ.pop("GLD_USAGE_LEDGER", None)
+                os.environ["GLD_USAGE_LEDGER"] = _MODULE_LEDGER
 
     def test_a_corrupt_ledger_never_breaks_a_call(self):
         import os
@@ -491,7 +516,7 @@ class TestUsageLedger(unittest.TestCase):
                 usage_ledger.add(50, 2)  # must not raise
                 self.assertEqual(usage_ledger.today()["input_tokens"], 50)
             finally:
-                os.environ.pop("GLD_USAGE_LEDGER", None)
+                os.environ["GLD_USAGE_LEDGER"] = _MODULE_LEDGER
 
 
 class TestSettingsFile(unittest.TestCase):

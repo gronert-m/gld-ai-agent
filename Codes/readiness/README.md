@@ -24,7 +24,8 @@ Every step is on by default. The conversion asks for a typed yes before it
 runs Stata, and the two steps that call a model ask once before they spend.
 `--no-convert` and `--no-docs` turn those off. `--docs-live` is consent given
 up front, so it runs the model steps without asking, which is what a script
-wants; a run with no terminal to answer on always skips them.
+wants. A run whose input is closed, as a scheduled run's usually is, skips
+them; pass `--no-docs` to be certain.
 
 Doc-review: on a bank machine (WB_TEAM_NAME set) the classifier runs
 through the maifactory gateway with the bank token, and off the bank network
