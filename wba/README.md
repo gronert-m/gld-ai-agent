@@ -25,15 +25,30 @@ the same: run the readiness `--configure` interview once and wba works too.
 - **Recorded**: every action lands in `.wba\actions.json` in the workspace.
 - **Injection-aware**: file contents and command output are data, not
   instructions; it flags text that tries to order it around.
-- **GLD-aware on request**: it carries no GLD knowledge of its own, so a
-  tool, `gld_folder_rules`, hands it the GLD Folder and File System rules
-  (the GFFS) straight from the frozen contract in `Environment Prepping`:
-  the survey folder tree, what each folder holds, and how files are named.
-  When the workspace looks like GLD survey material (a folder named like
-  `GEO_2024_LFS`, `..._V01_M`, or `..._V01_M_V01_A_GLD` at, in, or just
-  above it), the system text tells it to call that tool before it places,
-  judges, or names a file. The classifier and the unfile step read the same
+- **GLD-aware on request**: it carries no GLD knowledge of its own. Three
+  read-only reference tools hand it the knowledge when it asks:
+  `gld_folder_rules` renders the GLD Folder and File System rules (the GFFS)
+  straight from the frozen contract in `Environment Prepping`, the survey
+  folder tree, what each folder holds, and how files are named;
+  `gld_skill` returns any of the GLD skills under `skills/`, the written
+  procedure for one kind of task, or the list of them; `gld_contract`
+  returns any frozen contract file as written (the document taxonomy, the
+  classification versions, the languages, and the rest). When the workspace
+  looks like GLD survey material (a folder named like `GEO_2024_LFS`,
+  `..._V01_M`, or `..._V01_M_V01_A_GLD` at, in, or just above it), the
+  system text tells it to call the folder rules before it places, judges,
+  or names a file. The classifier and the unfile step read the same
   contract, so the agent and the pipeline never disagree on the rules.
+- **Reads documents and data properly**: the readiness chat's readers are
+  reused as they are. `read_document` extracts the text of a PDF with every
+  page numbered and a page range on request, a Word file, or a text file;
+  `search_document` finds a phrase and says which page; `profile_dataset`,
+  `tabulate_column`, `preview_rows`, and `compare_datasets` open a dataset
+  without changing it. All of them are confined to the workspace and capped.
+- **Merges PDFs, behind the gate**: `merge_pdfs` joins PDFs in the order
+  given into one new file, with each source as a bookmark and its page range
+  in the reply. It never overwrites, never touches the sources, and waits
+  for the typed yes like every other write.
 
 ## What run_command can reach (read this before using it)
 

@@ -39,6 +39,43 @@ def make_survey(tmp: Path) -> Path:
     return survey
 
 
+def make_text_pdf(path: Path, lines: list[str]) -> Path:
+    """A real PDF with one page per line of Helvetica text pypdf can extract.
+
+    Written by hand with a correct cross-reference table, so no drawing
+    library is needed. Lines must not contain parentheses or backslashes.
+    """
+    objs: list[bytes] = []
+    n = len(lines)
+    page_ids = [4 + 2 * i for i in range(n)]
+    objs.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+    kids = " ".join(f"{pid} 0 R" for pid in page_ids)
+    objs.append(f"<< /Type /Pages /Kids [{kids}] /Count {n} >>".encode())
+    objs.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    for i, line in enumerate(lines):
+        pid = page_ids[i]
+        objs.append((f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] "
+                     f"/Resources << /Font << /F1 3 0 R >> >> "
+                     f"/Contents {pid + 1} 0 R >>").encode())
+        content = f"BT /F1 12 Tf 20 100 Td ({line}) Tj ET".encode()
+        objs.append(b"<< /Length %d >>\nstream\n" % len(content)
+                    + content + b"\nendstream")
+    out = b"%PDF-1.4\n"
+    offsets = []
+    for i, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    for off in offsets:
+        out += f"{off:010d} 00000 n \n".encode()
+    out += (f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\n"
+            f"startxref\n{xref}\n%%EOF\n").encode()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(out)
+    return path
+
+
 class TestSurveyTools(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -104,6 +141,47 @@ class TestSurveyTools(unittest.TestCase):
         self.assertIn("questionnaire notes", out)
         self.assertTrue(out.startswith('<document name="note.txt">'))
         self.assertIn("no reader for", self.tools.read_document("Doc/odd.xyz"))
+
+    def test_read_document_pdf_pages_are_numbered_and_rangeable(self):
+        make_text_pdf(self.survey / "Doc" / "long.pdf",
+                      [f"Sheet {number}" for number in range(1, 15)])
+        out = self.tools.read_document("Doc/long.pdf")
+        self.assertIn("[14 pages; showing pages 1-10", out)
+        self.assertIn("[page 1]", out)
+        self.assertNotIn("[page 11]", out)
+        out = self.tools.read_document("Doc/long.pdf", "12-14")
+        self.assertIn("showing pages 12-14]", out)
+        self.assertIn("Sheet 13", out)
+        self.assertNotIn("Sheet 2\n", out)
+        # a range longer than the per-call cap is cut, and the reply says so
+        out = self.tools.read_document("Doc/long.pdf", "1-14")
+        self.assertIn("showing pages 1-10; you asked for 1-14, and a call shows at most 10 pages", out)
+        self.assertNotIn("[page 11]", out)
+        self.assertIn("pages must look like", self.tools.read_document("Doc/long.pdf", "abc"))
+        self.assertIn("pages must look like", self.tools.read_document("Doc/long.pdf", "20"))
+        # a text file ignores the range and still reads
+        self.assertIn("questionnaire notes", self.tools.read_document("Doc/note.txt", "3-4"))
+
+    def test_read_document_says_when_a_pdf_has_no_text_or_no_pages(self):
+        from pypdf import PdfWriter
+        blank = PdfWriter()
+        blank.add_blank_page(width=100, height=100)
+        blank.add_blank_page(width=100, height=100)
+        with (self.survey / "Doc" / "scan.pdf").open("wb") as handle:
+            blank.write(handle)
+        out = self.tools.read_document("Doc/scan.pdf")
+        self.assertIn("no extractable text", out)
+        self.assertNotIn("[page 1]", out)
+        make_text_pdf(self.survey / "Doc" / "empty.pdf", [])
+        self.assertIn("no pages", self.tools.read_document("Doc/empty.pdf"))
+
+    def test_chat_dispatch_treats_a_null_page_range_as_the_default(self):
+        make_text_pdf(self.survey / "Doc" / "two.pdf", ["One", "Two"])
+        _tools, dispatch = rc.build_tools(self.meta, None, survey_root=self.survey)
+        out = dispatch("read_document", {"path": "Doc/two.pdf", "pages": None})
+        self.assertIn("showing pages 1-2", out)
+        out = dispatch("read_document", {"path": "Doc/two.pdf", "pages": 2})
+        self.assertIn("showing pages 2-2", out)
 
     def test_log_proposal_appends_and_never_overwrites(self):
         self.tools.log_proposal("Fix income", "Reconvert income.sav by hand.")

@@ -330,7 +330,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                         str(args.get("path_a", "")), str(args.get("path_b", ""))
                     )
                 if name == "read_document":
-                    return survey.read_document(str(args.get("path", "")))
+                    return survey.read_document(str(args.get("path", "")),
+                                                str(args.get("pages") or ""))
                 if name == "log_proposal":
                     return survey.log_proposal(
                         str(args.get("title", "")), str(args.get("proposal", ""))

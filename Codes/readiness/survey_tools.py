@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -113,6 +114,29 @@ def _read_frame(target: Path, columns: list[str] | None = None, nrows: int | Non
     if nrows is not None:
         frame = frame.head(nrows)
     return frame
+
+
+def _page_range(spec: str, total: int) -> tuple[int, int, int] | None:
+    """(first, last, asked_last), 1-based inclusive, from "7" or "3-9".
+
+    With no spec the first MAX_PDF_PAGES pages are read, as before. A spec
+    is clamped to the document and to MAX_PDF_PAGES pages per call, so one
+    call can never pull a whole long PDF into the conversation. asked_last
+    is the last page the spec named, so the caller can say when the range
+    was cut. None means the spec could not be read at all.
+    """
+    spec = str(spec or "").strip()
+    if not spec:
+        last = min(total, MAX_PDF_PAGES)
+        return 1, last, last
+    match = re.fullmatch(r"(\d+)\s*(?:-\s*(\d+))?", spec)
+    if not match:
+        return None
+    first = int(match.group(1))
+    asked_last = int(match.group(2) or first)
+    if first < 1 or asked_last < first or first > total:
+        return None
+    return first, min(asked_last, total, first + MAX_PDF_PAGES - 1), asked_last
 
 
 def _sha256(path: Path) -> str:
@@ -258,11 +282,14 @@ class SurveyTools:
                 })
         return _capped(json.dumps(results, indent=2, default=str))
 
-    def read_document(self, path: str) -> str:
+    def read_document(self, path: str, pages: str = "") -> str:
         """Extract the text of one document: PDF, Word, or plain text.
 
-        PDFs are read with pypdf, first pages only. A scanned PDF with no text
-        layer honestly returns almost nothing rather than invented content.
+        PDFs are read with pypdf: the first pages by default, or the pages
+        named in ``pages`` ("7" or "3-9"), at most MAX_PDF_PAGES per call.
+        Every page is marked with its number, so a fact can be cited by
+        page. A scanned PDF with no text layer honestly returns almost
+        nothing rather than invented content.
         """
         target = self._inside(path)
         if not target.is_file():
@@ -273,11 +300,32 @@ class SurveyTools:
                 from pypdf import PdfReader  # noqa: PLC0415
 
                 reader = PdfReader(str(target))
-                pages = reader.pages[:MAX_PDF_PAGES]
-                text = "\n\n".join(page.extract_text() or "" for page in pages)
-                header = (f"[{len(reader.pages)} pages; showing text of the "
-                          f"first {len(pages)}]\n")
-                body = header + text
+                total = len(reader.pages)
+                if total == 0:
+                    return f"{path!r} is a PDF with no pages."
+                span = _page_range(pages, total)
+                if span is None:
+                    return (f"pages must look like 7 or 3-9, within 1-{total}; "
+                            f"got {pages!r}.")
+                first, last, asked_last = span
+                chosen = reader.pages[first - 1:last]
+                extracted = [page.extract_text() or "" for page in chosen]
+                if not any(piece.strip() for piece in extracted):
+                    # Checked before the header and page markers are added,
+                    # or the markers alone would count as text.
+                    return (f"{path!r} opened, but pages {first}-{last} hold no "
+                            "extractable text. A scanned PDF has no text "
+                            "layer; say so rather than guessing.")
+                text = "\n\n".join(
+                    f"[page {first + index}]\n" + piece
+                    for index, piece in enumerate(extracted))
+                header = f"[{total} pages; showing pages {first}-{last}"
+                if last < min(asked_last, total):
+                    header += (f"; you asked for {first}-{asked_last}, and a "
+                               f"call shows at most {MAX_PDF_PAGES} pages")
+                if last < total:
+                    header += "; ask for a page range to read further"
+                body = header + "]\n" + text
             elif ext == ".docx":
                 import docx  # noqa: PLC0415
 
@@ -884,10 +932,17 @@ def tool_schemas() -> list[dict]:
         {
             "name": "read_document",
             "description": "Extract the text of one document in the survey "
-                           "(.pdf first pages, .docx, or plain text).",
+                           "(.pdf with page numbers, .docx, or plain text). "
+                           "A PDF shows its first pages unless pages names "
+                           "a range such as 3-9.",
             "input_schema": {
                 "type": "object",
-                "properties": {"path": {"type": "string"}},
+                "properties": {"path": {"type": "string"},
+                               "pages": {"type": "string",
+                                         "description": "one page or a range "
+                                                        "of pages, e.g. 7 or 3-9; "
+                                                        f"at most {MAX_PDF_PAGES} "
+                                                        "pages per call"}},
                 "required": ["path"],
             },
         },
