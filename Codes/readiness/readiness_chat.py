@@ -97,6 +97,8 @@ DATA_REPORTS = {
     "stata_input_preparation.json",
     "stata_input_preparation.md",
     "stata_input_preparation.csv",
+    "conversion_plan.json",
+    "conversion_history.json",
     "dataset_profiles.json",
     "manual_conversions.json",
     "variable_completeness.json",
@@ -183,6 +185,14 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
     if data_dir:
         for name in DATA_REPORTS:
             known[name] = data_dir / name
+        # A survey with several datasets gets its variable-completeness
+        # reports one folder per dataset under variable_completeness/, so
+        # register those files too, keyed by their relative path.
+        nested_root = data_dir / "variable_completeness"
+        if nested_root.is_dir():
+            for path in sorted(nested_root.rglob("*")):
+                if path.is_file() and path.name in DATA_REPORTS:
+                    known[str(path.relative_to(data_dir))] = path
     if docs_dir:
         for name in DOC_REPORTS:
             known[name] = docs_dir / name

@@ -60,7 +60,16 @@ file loudly is recoverable. Writing a duplicate quietly is not.
 
 ``--dry-run`` prints the whole plan and writes nothing at all, not the do-file,
 not the metadata outputs, not even a directory. That is the way to check this
-against a real survey folder before trusting it.
+against a real survey folder before trusting it. The one exception is
+``--plan-json``, which writes the plan itself to the path the caller asks
+for, so a caller can see whether any conversion is needed without parsing
+the printed text.
+
+Every real run appends one record to ``conversion_history.json`` in the
+metadata folder: when it ran, what it converted, and how it ended. The
+history answers the question the plan cannot: not "is the .dta there now"
+but "who made it, and when". run_readiness reads it to skip the conversion
+question when the work is already done.
 """
 
 from __future__ import annotations
@@ -591,6 +600,52 @@ def write_markdown(path: Path, summary: dict[str, Any], rows: list[dict[str, str
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+HISTORY_NAME = "conversion_history.json"
+HISTORY_MAX_RUNS = 200
+
+
+def append_conversion_history(metadata_dir: Path, summary: dict[str, Any],
+                              converted: list[Path], stata_dir: Path) -> Path:
+    """Append one record for this real run to the conversion history.
+
+    The history answers the question the plan cannot: not "is the .dta
+    there now" but "when was it made, and by what". run_readiness reads it
+    so a person who already typed yes once does not get the conversion
+    question again on the next run.
+    """
+    path = metadata_dir / HISTORY_NAME
+    try:
+        runs = list(json.loads(path.read_text(encoding="utf-8")).get("runs", []))
+    except (OSError, ValueError):
+        runs = []
+    entry: dict[str, Any] = {
+        "at_utc": summary["created_at_utc"],
+        "status": summary["status"],
+        "returncode": summary["returncode"],
+        "converted": [],
+        "already_present_count": summary["skipped_count"],
+        "held_back_count": summary["held_back_count"],
+    }
+    for source in converted:
+        target = stata_dir / f"{source.stem}.dta"
+        record: dict[str, Any] = {
+            "source": str(source),
+            "target": str(target),
+            "target_exists": target.exists(),
+        }
+        if record["target_exists"]:
+            stat = target.stat()
+            record["target_size_bytes"] = stat.st_size
+            record["target_mtime_utc"] = datetime.fromtimestamp(
+                stat.st_mtime, timezone.utc).isoformat()
+        entry["converted"].append(record)
+    runs.append(entry)
+    path.write_text(
+        json.dumps({"runs": runs[-HISTORY_MAX_RUNS:]}, indent=2),
+        encoding="utf-8")
+    return path
+
+
 def decision_rows(decisions: list[Decision], stata_dir: Path) -> list[dict[str, str]]:
     """One CSV row per source.
 
@@ -641,7 +696,19 @@ def main() -> None:
         "--dry-run",
         action="store_true",
         help="Report what would be converted and what would be skipped, then stop. "
-             "Writes nothing: no do-file, no metadata outputs, no directories.",
+             "Writes nothing: no do-file, no metadata outputs, no directories. "
+             "--plan-json is the one exception.",
+    )
+    parser.add_argument(
+        "--metadata-dir", type=Path, default=None,
+        help="Where the reports and the conversion history go. Default: "
+             "<harmonized>/Work/ai_run/metadata.",
+    )
+    parser.add_argument(
+        "--plan-json", type=Path, default=None,
+        help="Also write the decision plan as JSON to this path. Works with "
+             "--dry-run; a caller reads it to see whether any conversion is "
+             "needed at all.",
     )
     args = parser.parse_args()
 
@@ -649,7 +716,8 @@ def main() -> None:
     raw_folder, harm_folder = infer_folders(survey_dir)
     original_dir = raw_folder / "Data" / "Original"
     stata_dir = raw_folder / "Data" / "Stata"
-    metadata_dir = harm_folder / "Work" / "ai_run" / "metadata"
+    metadata_dir = (args.metadata_dir.resolve() if args.metadata_dir
+                    else harm_folder / "Work" / "ai_run" / "metadata")
     if not args.dry_run:
         stata_dir.mkdir(parents=True, exist_ok=True)
         metadata_dir.mkdir(parents=True, exist_ok=True)
@@ -669,55 +737,70 @@ def main() -> None:
     held_back = [d for d in decisions if d.action in _HELD_BACK_ACTIONS]
     superseded = [d for d in decisions if d.action == ACTION_SUPERSEDED]
 
+    # The status a run would end with, before anything executes. The same
+    # value serves the dry run, the plan JSON, and the real run, which only
+    # replaces it on a Stata failure, so the three can never disagree.
+    if not supported_sources:
+        # A folder whose datasets are all already .dta reads as it always did.
+        if stata_before:
+            planned_status = "already_stata_available"
+        elif unsupported_sources:
+            planned_status = "unsupported_sources_only"
+        else:
+            planned_status = "no_source_datasets"
+    elif to_convert:
+        # "stata_created_partial" says "part of this folder was already
+        # converted and the rest was converted just now", which is exactly
+        # the state GEO_2023 is in, and what an all-or-nothing rule cannot
+        # see.
+        planned_status = "stata_created_partial" if skipped else "stata_created"
+    else:
+        planned_status = "already_stata_available"
+    if held_back:
+        # Nothing was lost and nothing was duplicated, but a person still
+        # has to look. Staying silent here would be the original bug
+        # wearing a new hat.
+        planned_status = "conversion_held_back"
+
+    if args.plan_json:
+        plan = {
+            "survey_id": survey_dir.name,
+            "planned_at_utc": datetime.now(timezone.utc).isoformat(),
+            "status_if_run": planned_status,
+            "existing_dta_count": len(stata_before),
+            "to_convert": [str(path) for path in to_convert],
+            "already_present": [str(d.source) for d in skipped],
+            "held_back": [str(d.source) for d in held_back],
+            "superseded": [str(d.source) for d in superseded],
+            "unsupported": [str(path) for path in unsupported_sources],
+        }
+        args.plan_json.parent.mkdir(parents=True, exist_ok=True)
+        args.plan_json.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+
     conversion_dofile = ""
     returncode = 0
     stdout = ""
     stderr = ""
+    status = planned_status
 
-    if not supported_sources:
-        # A folder whose datasets are all already .dta reads as it always did.
-        if stata_before:
-            status = "already_stata_available"
-        elif unsupported_sources:
-            status = "unsupported_sources_only"
-        else:
-            status = "no_source_datasets"
-    elif to_convert:
-        if args.dry_run:
-            status = "stata_created_partial" if skipped else "stata_created"
-        else:
-            conversion_dofile = str(write_conversion_dofile(raw_folder, to_convert))
-            stata_exe = os.environ.get("STATA_EXE", DEFAULT_STATA)
-            result = subprocess.run(
-                [stata_exe, "-b", "do", conversion_dofile],
-                text=True,
-                capture_output=True,
-            )
-            returncode = result.returncode
-            stdout = result.stdout.strip()
-            stderr = result.stderr.strip()
-            if result.returncode != 0:
-                status = "conversion_failed"
-            elif skipped:
-                # This status did not exist under the old rule. The old
-                # vocabulary had no way to say "part of this folder was already
-                # converted and the rest was converted just now", which is
-                # exactly the state GEO_2023 is in, and exactly the state the
-                # old all-or-nothing rule could not see.
-                status = "stata_created_partial"
-            else:
-                status = "stata_created"
-    else:
-        status = "already_stata_available"
-
-    if held_back and status not in {"conversion_failed"}:
-        # This status also did not exist before. Nothing was lost and nothing
-        # was duplicated, but a person still has to look. Staying silent here
-        # would be the original bug wearing a new hat.
-        status = "conversion_held_back"
+    if to_convert and not args.dry_run:
+        conversion_dofile = str(write_conversion_dofile(raw_folder, to_convert))
+        stata_exe = os.environ.get("STATA_EXE", DEFAULT_STATA)
+        result = subprocess.run(
+            [stata_exe, "-b", "do", conversion_dofile],
+            text=True,
+            capture_output=True,
+        )
+        returncode = result.returncode
+        stdout = result.stdout.strip()
+        stderr = result.stderr.strip()
+        if result.returncode != 0:
+            status = "conversion_failed"
 
     if args.dry_run:
-        print(f"DRY RUN for {survey_dir.name}: nothing converted, nothing written.")
+        wrote = (f"only the plan JSON written ({args.plan_json})"
+                 if args.plan_json else "nothing written")
+        print(f"DRY RUN for {survey_dir.name}: nothing converted, {wrote}.")
         print(f"  Data/Original: {len(supported_sources)} supported source(s), "
               f"{len(unsupported_sources)} unsupported")
         print(f"  Data/Stata:    {len(stata_before)} existing .dta")
@@ -774,6 +857,7 @@ def main() -> None:
     write_csv(metadata_dir / "stata_input_preparation.csv", rows)
     write_markdown(metadata_dir / "stata_input_preparation.md", summary, rows)
     (metadata_dir / "stata_input_preparation.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    append_conversion_history(metadata_dir, summary, to_convert, stata_dir)
 
     print_plan(decisions, unsupported_sources)
     print(f"Stata input preparation for {survey_dir.name}: {status}")

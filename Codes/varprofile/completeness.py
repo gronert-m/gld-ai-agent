@@ -15,7 +15,8 @@ the survey's own material, in a strict order of trust:
      and belongs in front of a person.
 
 The output is a completeness record per variable plus a summary, written as
-JSON, CSV and Markdown. Nothing in the survey is modified: this check reads.
+JSON, CSV and Markdown. Nothing in the survey's data or programs is
+modified: this check reads.
 
     python3 completeness.py <survey folder> [--dataset Data/Stata/x.dta]
 """
@@ -24,6 +25,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 import sys
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -32,16 +34,24 @@ from typing import Any
 
 import label_sources
 
-# A variable is treated as categorical when it is integer-like and one of
-# these holds. The thresholds mirror the Stata profiler already in the repo
-# so the two tools never disagree about what "categorical" means.
+# Classification borrows the Stata profiler's name heuristics
+# (gld_var_profile/do/programs/profile_variables_program.do): the same
+# distinct-value threshold, the same code-like and id-like token lists, and
+# the same anchored token matching. The two tools can still disagree on edge
+# classes the profiler names separately (constants, labelled unique codes),
+# and two differences are deliberate: weights are refused along with
+# identifiers because nobody value-labels a sampling weight, and an id-like
+# name refuses the guess even for a two-value variable that the profiler
+# would call binary.
 CATEGORICAL_MAX_DISTINCT = 12
-CODE_LIKE_TOKENS = ("code", "cat", "type", "status", "grp", "group", "class",
-                    "level", "flag", "ind", "sex", "educ", "marital")
-# An identifier is integer with few distinct values in a small file, which is
-# exactly the shape of a category. Names settle it: nobody value-labels an ID.
-ID_LIKE_TOKENS = ("id", "uuid", "serial", "seq", "number", "num", "folio",
-                  "hhid", "pid", "psu", "ssu", "cluster", "weight", "wgt")
+CODE_LIKE_TOKENS = ("code", "cat", "clas", "class", "isco", "isic", "nace",
+                    "industry", "occup", "occupation", "status", "type",
+                    "sector", "region", "district", "geo", "educ", "level",
+                    "quarterno")
+ID_LIKE_TOKENS = ("id", "uid", "pid", "hhid", "hid", "memberno", "member",
+                  "serial", "folio", "caseid", "cluster", "psu", "line",
+                  "personno", "persno", "hh_no", "hhno")
+WEIGHT_TOKENS = ("weight", "wgt", "wt")
 
 DOC_HINTS = {
     "codebook": 5, "code book": 5, "dictionary": 4, "datadictionary": 4,
@@ -55,6 +65,9 @@ STATUS_NO_VAR_LABEL = "no_variable_label"
 STATUS_NO_VALUE_LABELS = "no_value_labels"
 STATUS_PARTIAL_VALUE_LABELS = "partial_value_labels"
 
+# Stata rejects a variable label longer than 80 characters.
+STATA_VAR_LABEL_MAX = 80
+
 
 @dataclass
 class VariableRecord:
@@ -62,31 +75,47 @@ class VariableRecord:
     variable_label: str | None
     is_categorical: bool
     distinct_values: int
+    # Full lists while the check runs; truncated only when the summary is
+    # serialised, so coverage decisions never depend on a display cap.
     observed_values: list = field(default_factory=list)
     unlabelled_values: list = field(default_factory=list)
+    # The value labels the dataset itself carries, string-keyed for JSON.
+    value_labels: dict = field(default_factory=dict)
+    # Label keys the dataset carries that are not integers (SPSS string or
+    # extended-missing keys); the check cannot carry them, so it says so.
+    non_integer_label_keys: list = field(default_factory=list)
     status: str = STATUS_COMPLETE
     # The two gaps are independent: a variable can lack both a description
     # and its value labels, and each is closed by its own source.
     needs_variable_label: bool = False
     needs_value_labels: bool = False
     has_value_labels: bool = False
-    resolved_from: str | None = None      # the file that closed the gap
+    resolved_from: str | None = None      # every contributing file, joined
+    variable_label_source: str | None = None
+    value_labels_source: str | None = None
     resolution_kind: str | None = None    # "exact" only, in this module
+    closed_by_source: bool = False        # a source closed every open gap
     proposed_variable_label: str | None = None
+    # The full mapping a person would apply: the dataset's own labels first,
+    # plus what the sources add. Never contradicts the dataset.
     proposed_value_labels: dict = field(default_factory=dict)
     recovered_from_sibling: bool = False
 
 
+def _has_token(name: str, tokens: tuple[str, ...]) -> bool:
+    """Anchored token match, the way the Stata profiler matches names."""
+    lowered = name.lower()
+    return any(re.search(rf"(^|_){re.escape(token)}($|_)", lowered)
+               for token in tokens)
+
+
 def _looks_code_like(name: str) -> bool:
-    lowered = name.lower()
-    return any(token in lowered for token in CODE_LIKE_TOKENS)
+    return _has_token(name, CODE_LIKE_TOKENS)
 
 
-def _looks_like_identifier(name: str) -> bool:
-    lowered = name.lower()
-    return any(lowered == token or lowered.endswith("_" + token)
-               or lowered.startswith(token + "_") or lowered == token
-               for token in ID_LIKE_TOKENS)
+def _refuses_value_labels(name: str) -> bool:
+    """Identifiers and weights never get value labels, whatever their shape."""
+    return _has_token(name, ID_LIKE_TOKENS + WEIGHT_TOKENS)
 
 
 def _normalise_values(mapping: dict) -> dict:
@@ -97,9 +126,37 @@ def _normalise_values(mapping: dict) -> dict:
             number = float(key)
         except (TypeError, ValueError):
             continue
+        if number in (float("inf"), float("-inf")) or number != number:
+            continue
         if number == int(number):
             out[int(number)] = str(text)
     return out
+
+
+def _non_integer_keys(mapping: dict) -> list:
+    """The label keys `_normalise_values` cannot keep, as strings."""
+    out = []
+    for key in (mapping or {}):
+        try:
+            number = float(key)
+            keeps = (number == number
+                     and number not in (float("inf"), float("-inf"))
+                     and number == int(number))
+        except (TypeError, ValueError, OverflowError):
+            keeps = False
+        if not keeps:
+            out.append(str(key))
+    return sorted(out)
+
+
+def _join_sources(*sources: str | None) -> str | None:
+    """Distinct '; '-joined source names, in first-seen order."""
+    parts: list[str] = []
+    for source in sources:
+        for part in (source or "").split("; "):
+            if part and part not in parts:
+                parts.append(part)
+    return "; ".join(parts) or None
 
 
 def _resettle(record: "VariableRecord") -> None:
@@ -133,6 +190,7 @@ def read_dataset(path: Path) -> tuple[Any, Any]:
 
 def profile_variables(frame: Any, meta: Any) -> list[VariableRecord]:
     """One completeness record per variable, before any source is consulted."""
+    import numpy as np
     import pandas as pd
 
     var_labels = dict(getattr(meta, "column_names_to_labels", {}) or {})
@@ -142,7 +200,8 @@ def profile_variables(frame: Any, meta: Any) -> list[VariableRecord]:
     for name in list(frame.columns):
         series = frame[name]
         label = (var_labels.get(name) or "").strip() or None
-        mapping = _normalise_values(value_labels.get(name))
+        raw_mapping = value_labels.get(name)
+        mapping = _normalise_values(raw_mapping)
 
         non_null = series.dropna()
         distinct = int(non_null.nunique())
@@ -150,25 +209,32 @@ def profile_variables(frame: Any, meta: Any) -> list[VariableRecord]:
         integer_like = False
         observed: list = []
         if numeric and len(non_null):
-            integer_like = bool((non_null == non_null.round()).all())
-            if integer_like and distinct <= 200:
-                observed = sorted(int(v) for v in non_null.unique())
+            # inf survives a .sav round trip; it is not a code, and int()
+            # on it raises, so profile the finite values only.
+            finite = non_null[np.isfinite(non_null.astype("float64"))]
+            if len(finite):
+                integer_like = bool((finite == finite.round()).all())
+                if integer_like:
+                    observed = sorted(int(v) for v in finite.unique())
 
-        rows = int(len(series))
+        nonmissing = int(len(non_null))
+        missing = int(len(series)) - nonmissing
+        # The profiler's identifier shape: integer, fully unique, nothing
+        # missing. Value-labelling such a variable makes no sense.
+        unique_no_missing = bool(nonmissing and distinct == nonmissing
+                                 and missing == 0)
         categorical = bool(integer_like and (
             # The dataset saying so is authoritative: nobody attaches value
             # labels to something that is not a category.
             mapping
-            # Otherwise guess, and refuse to guess on identifiers: they are
-            # integers with many distinct values, which is a category's shape.
-            or (not _looks_like_identifier(name)
-                and (rows == 0 or distinct < rows)
+            or (not _refuses_value_labels(name)
+                and not unique_no_missing
                 and (_looks_code_like(name)
                      or distinct <= CATEGORICAL_MAX_DISTINCT))
         ))
 
         unlabelled: list = []
-        if categorical and observed:
+        if categorical:
             labelled = {int(k) for k in mapping}
             unlabelled = [v for v in observed if v not in labelled]
 
@@ -180,54 +246,79 @@ def profile_variables(frame: Any, meta: Any) -> list[VariableRecord]:
             variable_label=label,
             is_categorical=categorical,
             distinct_values=distinct,
-            observed_values=observed[:50],
-            unlabelled_values=unlabelled[:50],
+            observed_values=observed,
+            unlabelled_values=unlabelled,
+            value_labels={str(k): str(v) for k, v in sorted(mapping.items())},
+            non_integer_label_keys=_non_integer_keys(raw_mapping),
         )
         _resettle(record)
         records.append(record)
     return records
 
 
-def apply_exact_sources(records: list[VariableRecord],
-                        harvest: label_sources.Harvest) -> None:
-    """Close what the survey's own command files already state.
+def _apply_exact(record: VariableRecord, var_label: str | None,
+                 var_origin: str | None, mapping: dict,
+                 map_origin: str | None) -> bool:
+    """Fill this record's open gaps from one exact source.
 
     An exact source only ever ADDS: it fills a missing variable label or
-    supplies value labels that were absent. It never overwrites a label the
-    dataset already carries, because the dataset is the thing being described.
+    supplies labels for values the dataset (and any earlier source) leaves
+    unlabelled. It never overwrites a label already known, because the
+    dataset is the thing being described and the earlier source ranks
+    higher in the order of trust.
     """
+    gained = False
+
+    if record.needs_variable_label and var_label:
+        record.proposed_variable_label = var_label
+        record.variable_label_source = var_origin or "unknown source"
+        record.needs_variable_label = False
+        gained = True
+
+    if record.needs_value_labels and mapping:
+        known = set(record.value_labels) | set(record.proposed_value_labels)
+        adds = {str(int(key)): str(text) for key, text in mapping.items()
+                if str(int(key)) not in known}
+        # The source must label at least one value that is still unlabelled;
+        # a mapping about other values entirely closes nothing.
+        useful = [value for value in record.unlabelled_values
+                  if str(value) in adds]
+        if useful:
+            merged = {**adds, **record.proposed_value_labels,
+                      **record.value_labels}
+            record.proposed_value_labels = {
+                key: merged[key] for key in sorted(merged, key=int)}
+            record.value_labels_source = _join_sources(
+                record.value_labels_source, map_origin or "unknown source")
+            covered = set(record.proposed_value_labels)
+            if all(str(value) in covered
+                   for value in record.unlabelled_values):
+                record.needs_value_labels = False
+            gained = True
+
+    if gained:
+        record.resolution_kind = "exact"
+        was_open = record.status != STATUS_COMPLETE
+        _resettle(record)
+        if was_open and record.status == STATUS_COMPLETE:
+            record.closed_by_source = True
+        record.resolved_from = _join_sources(
+            record.variable_label_source, record.value_labels_source)
+    return gained
+
+
+def apply_exact_sources(records: list[VariableRecord],
+                        harvest: label_sources.Harvest) -> None:
+    """Close what the survey's own command files already state."""
     for record in records:
-        gained = False
-
-        if record.needs_variable_label:
-            proposed = harvest.variable_labels.get(record.variable)
-            if proposed:
-                record.proposed_variable_label = proposed
-                record.resolved_from = harvest.provenance.get(
-                    f"var:{record.variable}")
-                record.needs_variable_label = False
-                gained = True
-
-        if record.needs_value_labels:
-            mapping = harvest.value_labels_for(record.variable)
-            if mapping:
-                needed = record.unlabelled_values or record.observed_values
-                covered = [v for v in needed if v in mapping]
-                if covered:
-                    record.proposed_value_labels = {
-                        str(int(k)): v for k, v in sorted(mapping.items())
-                    }
-                    set_name = harvest.variable_to_set.get(record.variable, "")
-                    record.resolved_from = (
-                        record.resolved_from
-                        or harvest.provenance.get(f"set:{set_name}"))
-                    gained = True
-                    if len(covered) == len(needed):
-                        record.needs_value_labels = False
-
-        if gained:
-            record.resolution_kind = "exact"
-            _resettle(record)
+        set_name = harvest.variable_to_set.get(record.variable, "")
+        _apply_exact(
+            record,
+            var_label=harvest.variable_labels.get(record.variable),
+            var_origin=harvest.provenance.get(f"var:{record.variable}"),
+            mapping=harvest.value_labels_for(record.variable),
+            map_origin=harvest.provenance.get(f"set:{set_name}"),
+        )
 
 
 def find_document_sources(survey_root: Path) -> list[dict]:
@@ -239,6 +330,8 @@ def find_document_sources(survey_root: Path) -> list[dict]:
             continue
         rel = path.relative_to(survey_root)
         if any(part.startswith(".") for part in rel.parts):
+            continue
+        if "variable_completeness" in rel.parts:
             continue
         lowered = str(rel).lower()
         score = sum(weight for hint, weight in DOC_HINTS.items()
@@ -258,14 +351,35 @@ def check(survey_root: Path, dataset: Path) -> dict:
     records = profile_variables(frame, meta)
 
     harvest, files_read = label_sources.harvest_folder(survey_root)
+    # Ranges (q01-q10) and wildcards (q*) in "label values" only make sense
+    # against this dataset's column list; the replay is the authority for
+    # every column, including a detach that removed an earlier attachment.
+    resolved = harvest.resolve_attachments(list(frame.columns))
+    for column in frame.columns:
+        if column in resolved:
+            harvest.variable_to_set[column] = resolved[column]
+        else:
+            harvest.variable_to_set.pop(column, None)
     apply_exact_sources(records, harvest)
 
     # The source file this dataset was converted from is the other exact
     # authority, and the most common one: SPSS keeps labels that a .dta
-    # conversion can drop.
-    sibling = find_sibling(survey_root, dataset)
-    if sibling and any(r.status != STATUS_COMPLETE for r in records):
-        apply_sibling_source(records, sibling, survey_root)
+    # conversion can drop. Candidates are tried best-first, and every
+    # candidate gets its turn while gaps stay open: a twin that carries
+    # some labels but closes nothing must not shadow the real source.
+    sibling_origins: list[str] = []
+    for candidate in find_siblings(survey_root, dataset):
+        if all(r.status == STATUS_COMPLETE for r in records):
+            break
+        try:
+            sibling_meta = read_metadata_only(candidate)
+        except Exception:
+            continue
+        origin = str(candidate.relative_to(survey_root)) \
+            if survey_root in candidate.parents else candidate.name
+        _, contributed = apply_sibling_source(records, sibling_meta, origin)
+        if contributed:
+            sibling_origins.append(origin)
 
     unresolved = [r for r in records if r.status != STATUS_COMPLETE]
     documents = find_document_sources(survey_root) if unresolved else []
@@ -273,24 +387,40 @@ def check(survey_root: Path, dataset: Path) -> dict:
     counts = {
         "variables": len(records),
         "complete": sum(1 for r in records if r.status == STATUS_COMPLETE),
+        "labelled_in_dataset": sum(1 for r in records
+                                   if r.status == STATUS_COMPLETE
+                                   and r.resolution_kind is None),
         "no_variable_label": sum(1 for r in records
                                  if r.status == STATUS_NO_VAR_LABEL),
         "no_value_labels": sum(1 for r in records
                                if r.status == STATUS_NO_VALUE_LABELS),
         "partial_value_labels": sum(1 for r in records
                                     if r.status == STATUS_PARTIAL_VALUE_LABELS),
+        # Closed means closed: every open gap filled by an exact source. A
+        # variable a source only helped stays in partially_recovered and in
+        # unresolved, and is never counted as closed.
         "closed_by_exact_source": sum(1 for r in records
-                                      if r.resolution_kind == "exact"),
+                                      if r.closed_by_source),
+        "partially_recovered": sum(1 for r in records
+                                   if r.resolution_kind == "exact"
+                                   and not r.closed_by_source),
+        "recovered_from_source_file": sum(1 for r in records
+                                          if r.recovered_from_sibling),
     }
     counts["unresolved"] = len(unresolved)
-    counts["recovered_from_source_file"] = sum(
-        1 for r in records if r.recovered_from_sibling)
     complete = counts["unresolved"] == 0
 
+    variables_out = []
+    for record in records:
+        entry = asdict(record)
+        entry["observed_count"] = len(record.observed_values)
+        entry["unlabelled_count"] = len(record.unlabelled_values)
+        entry["observed_values"] = record.observed_values[:50]
+        entry["unlabelled_values"] = record.unlabelled_values[:50]
+        variables_out.append(entry)
+
     return {
-        "source_file_checked": (str(sibling.relative_to(survey_root))
-                                if sibling and survey_root in sibling.parents
-                                else (sibling.name if sibling else None)),
+        "source_file_checked": "; ".join(sibling_origins) or None,
         "survey": survey_root.name,
         "dataset": str(dataset.relative_to(survey_root))
         if survey_root in dataset.parents else str(dataset),
@@ -299,7 +429,7 @@ def check(survey_root: Path, dataset: Path) -> dict:
         "counts": counts,
         "command_files_read": files_read,
         "candidate_documents": documents,
-        "variables": [asdict(r) for r in records],
+        "variables": variables_out,
     }
 
 
@@ -320,74 +450,88 @@ def read_metadata_only(path: Path):
     return meta
 
 
-def find_sibling(survey_root: Path, dataset: Path) -> Path | None:
-    """The same dataset in another format, if the survey ships one.
+def find_siblings(survey_root: Path, dataset: Path) -> list[Path]:
+    """The same dataset in other files, best candidate first.
 
     SPSS carries variable and value labels; a conversion to .dta can drop
     them. When it does, the labels are not missing at all, they are sitting
-    in the file the .dta was made from. That is the most common cause of an
-    unlabelled GLD dataset and the easiest to fix exactly.
+    in the file the .dta was made from. A .sav ranks before a .dta, and a
+    shallower path before a deeper one; the caller still checks each
+    candidate for labels before trusting it.
     """
     stem = dataset.stem.lower()
-    for candidate in sorted(Path(survey_root).rglob("*")):
-        if not candidate.is_file() or candidate == dataset:
-            continue
-        if candidate.suffix.lower() not in SIBLING_EXTENSIONS:
-            continue
-        if candidate.stem.lower() == stem:
-            return candidate
-    return None
+    candidates = [
+        path for path in sorted(Path(survey_root).rglob("*"))
+        if path.is_file() and path != dataset
+        and path.suffix.lower() in SIBLING_EXTENSIONS
+        and path.stem.lower() == stem
+    ]
+    candidates.sort(key=lambda p: (p.suffix.lower() != ".sav",
+                                   len(p.parts), str(p)))
+    return candidates
 
 
-def apply_sibling_source(records: list[VariableRecord], sibling: Path,
-                         survey_root: Path) -> int:
-    """Fill gaps from the sibling's metadata. Returns how many it closed."""
-    try:
-        meta = read_metadata_only(sibling)
-    except Exception:
-        return 0
-    origin = str(sibling.relative_to(survey_root)) \
-        if survey_root in sibling.parents else sibling.name
+def apply_sibling_source(records: list[VariableRecord], meta: Any,
+                         origin: str) -> tuple[int, bool]:
+    """Fill gaps from a sibling's metadata.
+
+    Returns (how many variables it closed, whether it contributed at all).
+    """
     var_labels = dict(getattr(meta, "column_names_to_labels", {}) or {})
     value_labels = dict(getattr(meta, "variable_value_labels", {}) or {})
 
     closed = 0
+    contributed = False
     for record in records:
-        gained = False
-        if record.needs_variable_label:
-            proposed = (var_labels.get(record.variable) or "").strip()
-            if proposed:
-                record.proposed_variable_label = proposed
-                record.resolved_from = record.resolved_from or origin
-                record.needs_variable_label = False
-                gained = True
-        if record.needs_value_labels:
-            mapping = _normalise_values(value_labels.get(record.variable))
-            if mapping:
-                needed = record.unlabelled_values or record.observed_values
-                covered = [v for v in needed if v in mapping]
-                if covered:
-                    record.proposed_value_labels = {
-                        str(int(k)): v for k, v in sorted(mapping.items())
-                    }
-                    record.resolved_from = record.resolved_from or origin
-                    gained = True
-                    if len(covered) == len(needed):
-                        record.needs_value_labels = False
+        was_complete = record.status == STATUS_COMPLETE
+        gained = _apply_exact(
+            record,
+            var_label=(var_labels.get(record.variable) or "").strip() or None,
+            var_origin=origin,
+            mapping=_normalise_values(value_labels.get(record.variable)),
+            map_origin=origin,
+        )
         if gained:
-            record.resolution_kind = "exact"
+            contributed = True
             record.recovered_from_sibling = True
-            was_open = record.status != STATUS_COMPLETE
-            _resettle(record)
-            if was_open and record.status == STATUS_COMPLETE:
+            if not was_complete and record.status == STATUS_COMPLETE:
                 closed += 1
-    return closed
+    return closed, contributed
 
 
-def _stata_quote(text: str) -> str:
-    """A Stata string literal: quotes doubled, control characters dropped."""
+def _stata_literal(text: str, max_len: int | None = None) -> tuple[str, list[str]]:
+    """A Stata string literal plus the notes on what had to change.
+
+    Stata has no escape for a quote inside a plain "..." string; the legal
+    form is a compound double-quoted string, so a label that contains a
+    quote is written as `"..."'. Stata expands macros inside BOTH string
+    forms, so a backtick or dollar sign cannot be written literally at all;
+    it is removed, and the note says so. Every alteration is returned so
+    the proposal can declare it above the statement.
+    """
+    notes: list[str] = []
     cleaned = "".join(ch for ch in str(text) if ch.isprintable())
-    return cleaned.replace('"', '""')
+    if cleaned != str(text):
+        notes.append("control characters were removed")
+    for ch, name in (("`", "backtick"), ("$", "dollar sign")):
+        if ch in cleaned:
+            cleaned = cleaned.replace(ch, "")
+            notes.append(f"a {name} was removed; Stata expands macros "
+                         "inside strings")
+    # A compound string cannot contain the closing "' sequence; break it
+    # before measuring the length, so the emitted text never exceeds the
+    # limit the truncation note promises.
+    if "\"'" in cleaned:
+        cleaned = cleaned.replace("\"'", "\" '")
+        notes.append('a space was inserted after a quote so the '
+                     'quote-apostrophe sequence cannot close the string')
+    if max_len is not None and len(cleaned) > max_len:
+        cleaned = cleaned[:max_len]
+        notes.append(f"label truncated to {max_len} characters; "
+                     "Stata allows no more")
+    if '"' not in cleaned:
+        return f'"{cleaned}"', notes
+    return f'`"{cleaned}"\'', notes
 
 
 def write_apply_labels_do(summary: dict, dataset: Path, out_dir: Path) -> Path | None:
@@ -410,37 +554,87 @@ def write_apply_labels_do(summary: dict, dataset: Path, out_dir: Path) -> Path |
         "*",
         "* Every label below was taken from a file that states it exactly:",
         "* a do-file, a .dct dictionary, or the source dataset this one was",
-        "* converted from. None of it was inferred. Read it, then run it",
-        "* yourself if you agree.",
+        "* converted from. None of it was inferred. A value-label set below",
+        "* keeps every label the dataset already carries and only adds the",
+        "* missing ones. Read it, then run it yourself if you agree.",
         "*",
         f"* dataset: {summary['dataset']}",
         f"* written: {summary['checked_at_utc']}",
         "",
         "version 16.0",
-        f'use "{dataset}", clear',
+        # Stata's `use` reads .dta only; a .sav needs import spss.
+        (f'use "{dataset}", clear'
+         if dataset.suffix.lower() == ".dta"
+         else f'import spss using "{dataset}", clear'),
         "",
     ]
+    used_set_names: set[str] = set()
     for record in recoverable:
         name = record["variable"]
-        origin = record.get("resolved_from") or "unknown source"
-        lines.append(f"* {name}  <- {origin}")
+        origins = []
         if record.get("proposed_variable_label"):
-            lines.append(
-                f'label variable {name} "'
-                f'{_stata_quote(record["proposed_variable_label"])}"')
+            origins.append("variable label: "
+                           + (record.get("variable_label_source")
+                              or "unknown source"))
+        if record.get("proposed_value_labels"):
+            origins.append("value labels: "
+                           + (record.get("value_labels_source")
+                              or "unknown source"))
+        lines.append(f"* {name}  <- {'; '.join(origins)}")
+        if record.get("proposed_variable_label"):
+            literal, notes = _stata_literal(
+                record["proposed_variable_label"], STATA_VAR_LABEL_MAX)
+            if literal == '""':
+                # An empty statement would CLEAR the label, not set one.
+                lines.append("* (the recovered variable label was only "
+                             "characters that cannot be written literally; "
+                             "nothing is applied for it)")
+            else:
+                for note in notes:
+                    lines.append(f"* ({note})")
+                lines.append(f"label variable {name} {literal}")
         mapping = record.get("proposed_value_labels") or {}
         if mapping:
-            set_name = f"{name}_lbl"[:32]
-            pairs = " ".join(
-                f'{int(value)} "{_stata_quote(text)}"'
-                for value, text in sorted(mapping.items(), key=lambda kv: int(kv[0]))
-            )
-            lines.append(f"label define {set_name} {pairs}, replace")
+            # Stata caps a value-label name at 32 characters; keep the names
+            # unique when truncation would make two variables collide.
+            base = f"{name[:28]}_lbl"
+            set_name, suffix = base, 2
+            while set_name in used_set_names:
+                set_name = f"{base[:32 - 1 - len(str(suffix))]}_{suffix}"
+                suffix += 1
+            used_set_names.add(set_name)
+            pair_parts = []
+            pair_notes: list[str] = []
+            for value, text in sorted(mapping.items(),
+                                      key=lambda kv: int(kv[0])):
+                literal, notes = _stata_literal(text)
+                if literal == '""' and str(text).strip():
+                    note = ("a value label became empty after the removals; "
+                            "review it before running")
+                    if note not in pair_notes:
+                        pair_notes.append(note)
+                pair_parts.append(f"{int(value)} {literal}")
+                for note in notes:
+                    if note not in pair_notes:
+                        pair_notes.append(note)
+            for note in pair_notes:
+                lines.append(f"* (in the value labels: {note})")
+            if record.get("non_integer_label_keys"):
+                keys = ", ".join(record["non_integer_label_keys"][:8])
+                lines.append(f"* (the dataset also labels non-integer "
+                             f"values [{keys}]; this define does not carry "
+                             "them, review before running)")
+            lines.append(f"label define {set_name} {' '.join(pair_parts)}, replace")
             lines.append(f"label values {name} {set_name}")
         lines.append("")
 
-    lines += ["* When you are satisfied, save the dataset yourself:",
-              f'* save "{dataset}", replace', ""]
+    if dataset.suffix.lower() == ".dta":
+        lines += ["* When you are satisfied, save the dataset yourself:",
+                  f'* save "{dataset}", replace', ""]
+    else:
+        lines += ["* When you are satisfied, save your own Stata copy;",
+                  "* the original file stays untouched:",
+                  f'* save "{dataset.with_suffix(".dta")}", replace', ""]
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "apply_labels_PROPOSED.do"
     path.write_text("\n".join(lines), encoding="utf-8")
@@ -452,8 +646,8 @@ def write_apply_labels_do(summary: dict, dataset: Path, out_dir: Path) -> Path |
 # ---------------------------------------------------------------------------
 
 CSV_FIELDS = ["variable", "status", "variable_label", "is_categorical",
-              "distinct_values", "unlabelled_values", "resolution_kind",
-              "resolved_from", "proposed_variable_label"]
+              "distinct_values", "unlabelled_count", "unlabelled_values",
+              "resolution_kind", "resolved_from", "proposed_variable_label"]
 
 
 def write_reports(summary: dict, out_dir: Path) -> dict[str, Path]:
@@ -480,7 +674,8 @@ def write_reports(summary: dict, out_dir: Path) -> dict[str, Path]:
     lines = [
         "# Variable profile completeness",
         "",
-        "This check is report only. It changed nothing in the survey.",
+        "This check is report only. It did not change the survey's data or "
+        "its programs.",
         "",
         f"- Survey: `{summary['survey']}`",
         f"- Dataset: `{summary['dataset']}`",
@@ -491,12 +686,16 @@ def write_reports(summary: dict, out_dir: Path) -> dict[str, Path]:
         "| Count | Variables |",
         "|---|---:|",
         f"| Variables in total | {counts['variables']} |",
-        f"| Fully labelled | {counts['complete']} |",
+        f"| Complete: labelled, or every gap closed by an exact source "
+        f"| {counts['complete']} |",
+        f"| Of which labelled fully in the dataset itself "
+        f"| {counts['labelled_in_dataset']} |",
         f"| No variable label | {counts['no_variable_label']} |",
         f"| Categorical with no value labels | {counts['no_value_labels']} |",
         f"| Categorical with some values unlabelled | {counts['partial_value_labels']} |",
-        f"| Closed from an exact source | {counts['closed_by_exact_source']} |",
-        f"| Recovered from the source dataset | {counts['recovered_from_source_file']} |",
+        f"| Closed fully from an exact source | {counts['closed_by_exact_source']} |",
+        f"| Partially recovered, still open | {counts['partially_recovered']} |",
+        f"| The source dataset contributed labels | {counts['recovered_from_source_file']} |",
         f"| Still unresolved | {counts['unresolved']} |",
         "",
         "A gap closed from an exact source is not a guess: a do-file, a .dct "
@@ -515,8 +714,13 @@ def write_reports(summary: dict, out_dir: Path) -> dict[str, Path]:
         lines += ["## Variables still needing documentation", "",
                   "| Variable | What is missing | Values seen |", "|---|---|---|"]
         for record in unresolved[:200]:
-            values = ", ".join(str(v) for v in record["unlabelled_values"][:12]) \
-                or ", ".join(str(v) for v in record["observed_values"][:12])
+            shown = record["unlabelled_values"][:12] \
+                or record["observed_values"][:12]
+            values = ", ".join(str(v) for v in shown)
+            hidden = record.get("unlabelled_count", 0) - len(
+                record["unlabelled_values"][:12])
+            if record["unlabelled_values"] and hidden > 0:
+                values += f", … ({record['unlabelled_count']} unlabelled in total)"
             lines.append(f"| `{record['variable']}` | {record['status']} | {values} |")
         lines.append("")
 
@@ -524,10 +728,11 @@ def write_reports(summary: dict, out_dir: Path) -> dict[str, Path]:
                  if r.get("resolution_kind") == "exact"]
     if recovered:
         lines += ["## Recovered exactly", "",
-                  "| Variable | Label | From |", "|---|---|---|"]
+                  "| Variable | Label | Closed | From |", "|---|---|---|---|"]
         for record in recovered[:200]:
             label = record.get("proposed_variable_label") or "(value labels)"
-            lines.append(f"| `{record['variable']}` | {label} | "
+            done = "fully" if record.get("closed_by_source") else "partly"
+            lines.append(f"| `{record['variable']}` | {label} | {done} | "
                          f"`{record.get('resolved_from') or ''}` |")
         lines.append("")
 
@@ -544,6 +749,22 @@ def write_reports(summary: dict, out_dir: Path) -> dict[str, Path]:
     md_path.write_text("\n".join(lines), encoding="utf-8")
     written["md"] = md_path
     return written
+
+
+def output_dir_for(dataset: Path, survey: Path, out_root: Path,
+                   several: bool) -> Path:
+    """One report folder per dataset, mirroring the dataset's folder path so
+    two same-stem files in different folders never overwrite each other. A
+    dataset outside the survey root keeps its parent folder's name in the
+    path for the same reason."""
+    if not several:
+        return out_root
+    if survey in dataset.parents:
+        rel = dataset.relative_to(survey)
+        return out_root.joinpath(*rel.parent.parts, rel.stem)
+    if dataset.parent.name:
+        return out_root / f"{dataset.parent.name}_{dataset.stem}"
+    return out_root / dataset.stem
 
 
 def main() -> None:
@@ -570,14 +791,17 @@ def main() -> None:
     out_root = args.out.resolve() if args.out else survey / "variable_completeness"
     for dataset in datasets:
         summary = check(survey, dataset)
-        out_dir = out_root / dataset.stem if len(datasets) > 1 else out_root
+        out_dir = output_dir_for(dataset, survey, out_root,
+                                 several=len(datasets) > 1)
         written = write_reports(summary, out_dir)
         do_file = write_apply_labels_do(summary, dataset, out_dir)
         counts = summary["counts"]
         print(f"\n{dataset.name}: "
-              f"{counts['complete']}/{counts['variables']} fully labelled, "
-              f"{counts['closed_by_exact_source']} recoverable exactly, "
-              f"{counts['unresolved']} still unresolved")
+              f"{counts['complete']}/{counts['variables']} complete "
+              f"({counts['labelled_in_dataset']} labelled in the dataset, "
+              f"{counts['closed_by_exact_source']} closed from exact sources), "
+              f"{counts['partially_recovered']} partially recovered, "
+              f"{counts['unresolved']} unresolved")
         print(f"  report: {written['md']}")
         if do_file:
             print(f"  proposed label recovery (NOT run): {do_file}")

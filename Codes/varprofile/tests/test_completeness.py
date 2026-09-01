@@ -12,10 +12,22 @@ import completeness
 import label_sources
 
 
+class FakeMeta:
+    """The two metadata attributes the profiler reads, nothing else."""
+
+    def __init__(self, column_names_to_labels=None, variable_value_labels=None):
+        self.column_names_to_labels = column_names_to_labels or {}
+        self.variable_value_labels = variable_value_labels or {}
+
+
 class TestLabelHarvest(unittest.TestCase):
-    def test_do_file_forms_and_comments(self):
+    def parse(self, text: str) -> label_sources.Harvest:
         h = label_sources.Harvest()
-        label_sources.parse_text('''
+        label_sources.parse_text(text, "t.do", h)
+        return h
+
+    def test_do_file_forms_and_comments(self):
+        h = self.parse('''
 * label variable commented "never harvested"
 // lab var also_commented "never"
 label variable income "Monthly income"
@@ -25,7 +37,7 @@ lab def sexlbl 9 "Refused", add
 label values sex sexlbl
 /* block comment
 label var blocked "no" */
-''', "prep.do", h)
+''')
         self.assertEqual(h.variable_labels,
                          {"income": "Monthly income", "sex": "Sex of respondent"})
         self.assertEqual(h.value_labels_for("sex"),
@@ -46,6 +58,15 @@ dictionary using raw.txt {
         self.assertEqual(h.variable_labels["sex"], "Sex of respondent")
         self.assertEqual(h.provenance["var:id"], "layout.dct")
 
+    def test_dct_optional_type_and_value_label_clause(self):
+        h = label_sources.Harvest()
+        label_sources.parse_dct(
+            '  _column(9)  region:reglbl  %2f  "Region of residence"\n'
+            '  wave %1f "Survey wave"\n', "layout.dct", h)
+        self.assertEqual(h.variable_labels["region"], "Region of residence")
+        self.assertEqual(h.variable_labels["wave"], "Survey wave")
+        self.assertEqual(h.variable_to_set["region"], "reglbl")
+
     def test_harvest_folder_reads_only_command_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -57,6 +78,211 @@ dictionary using raw.txt {
             self.assertEqual(harvest.variable_labels["y"], "From a dct")
             self.assertNotIn("z", harvest.variable_labels)
             self.assertEqual(sorted(read), ["a.do", "b.dct"])
+
+    def test_continuation_lines_are_joined(self):
+        # /// is the normal GLD style for long code lists; every pair after
+        # the first physical line used to be dropped.
+        h = self.parse('label define reg 1 "North" ///\n'
+                       '2 "South" ///  a trailing comment\n'
+                       '3 "East"\n'
+                       'label values region reg')
+        self.assertEqual(h.value_labels_for("region"),
+                         {1: "North", 2: "South", 3: "East"})
+
+    def test_dangling_define_does_not_swallow_the_next_line(self):
+        h = self.parse('label define industry\nrecode x 1 "one"')
+        self.assertEqual(h.value_label_sets, {})
+
+    def test_delimit_semicolon_blocks(self):
+        h = self.parse('#delimit ;\n'
+                       'label define s\n 1 "Male"\n 2 "Female" ;\n'
+                       'label values sex s ;\n'
+                       '#delimit cr\n'
+                       'label values region s')
+        self.assertEqual(h.value_label_sets["s"], {1: "Male", 2: "Female"})
+        self.assertEqual(h.variable_to_set,
+                         {"sex": "s", "region": "s"})
+
+    def test_label_values_with_a_trailing_option(self):
+        h = self.parse('label define s 1 "M"\nlabel values sex s, nofix')
+        self.assertEqual(h.variable_to_set["sex"], "s")
+
+    def test_compound_quotes(self):
+        # `"..."' legally contains plain quotes; the old parser fabricated a
+        # pair from the digits inside the text and lost the variable label.
+        h = self.parse(
+            'label define wt 1 `"He weighs 80 "kilos" or more"\' 2 "Female"\n'
+            'label variable v1 `"Income "net" of taxes"\'')
+        self.assertEqual(h.value_label_sets["wt"],
+                         {1: 'He weighs 80 "kilos" or more', 2: "Female"})
+        self.assertEqual(h.variable_labels["v1"], 'Income "net" of taxes')
+
+    def test_replace_resets_and_drop_removes(self):
+        h = self.parse('label define ed 1 "Primary" 2 "Secondary"\n'
+                       'label define ed 1 "None", replace\n'
+                       'label define emp 1 "Working"\n'
+                       'label drop emp')
+        self.assertEqual(h.value_label_sets["ed"], {1: "None"})
+        self.assertNotIn("emp", h.value_label_sets)
+
+    def test_ranges_and_wildcards_resolve_against_columns(self):
+        h = self.parse('label define yesno 1 "Yes" 0 "No"\n'
+                       'label values q01-q03 yesno\n'
+                       'label values r* yesno')
+        resolved = h.resolve_attachments(
+            ["q01", "q02", "q03", "r1", "r2", "sex"])
+        self.assertEqual(resolved, {"q01": "yesno", "q02": "yesno",
+                                    "q03": "yesno", "r1": "yesno",
+                                    "r2": "yesno"})
+
+    def test_bare_delimit_keeps_the_current_mode(self):
+        # Stata keeps the delimiter when #delimit has no argument.
+        h = self.parse('#delimit ;\n#delimit\n'
+                       'label define s 1 "One" ;\nlabel values sex s ;')
+        self.assertEqual(h.variable_to_set["sex"], "s")
+
+    def test_a_string_spans_lines_in_semicolon_mode(self):
+        # In ; mode a newline is a blank, even inside a string; the rest of
+        # the file must survive, including the return to cr mode.
+        h = self.parse('#delimit ;\n'
+                       'label variable sex "a label\nsplit over two lines" ;\n'
+                       'label define ok 1 "One" 2 "Two" ;\n'
+                       '#delimit cr\n'
+                       'label variable age "Age in years"')
+        self.assertEqual(h.variable_labels["sex"],
+                         "a label split over two lines")
+        self.assertEqual(h.value_label_sets["ok"], {1: "One", 2: "Two"})
+        self.assertEqual(h.variable_labels["age"], "Age in years")
+
+    def test_an_unterminated_quote_recovers_like_stata(self):
+        # Stata ends the string and the command at the line end; the next
+        # line must run normally and nothing may be fabricated.
+        h = self.parse('label variable x "broken\n'
+                       'label variable y "Good label"')
+        self.assertEqual(h.variable_labels,
+                         {"x": "broken", "y": "Good label"})
+        h = self.parse('label variable x "part one\npart two"')
+        self.assertEqual(h.variable_labels, {"x": "part one"})
+
+    def test_star_comment_quirks_match_stata(self):
+        # A quoted ; does not end a ;-mode star comment.
+        h = self.parse('#delimit ;\n'
+                       '* a comment "with ; inside quotes" and more ;\n'
+                       'label define s 1 "Male" 2 "Female" ;\n'
+                       'label values sex s ;')
+        self.assertEqual(h.value_label_sets["s"], {1: "Male", 2: "Female"})
+        self.assertEqual(h.variable_to_set["sex"], "s")
+        # A /* inside a star comment opens a real block comment.
+        h = self.parse('* a comment /*\nlabel define fab 1 "Fabricated"\n*/\n'
+                       'label variable real "Live"')
+        self.assertEqual(h.value_label_sets, {})
+        self.assertEqual(h.variable_labels, {"real": "Live"})
+        # A trailing /// continues the comment onto the next line.
+        h = self.parse('* a comment ///\nlabel define cont 1 "Commented out"\n'
+                       'label variable real "Live"')
+        self.assertEqual(h.value_label_sets, {})
+        self.assertEqual(h.variable_labels, {"real": "Live"})
+
+    def test_unquoted_single_word_labels(self):
+        h = self.parse('label variable age Age\nlabel define yn 1 Yes 0 No')
+        self.assertEqual(h.variable_labels["age"], "Age")
+        self.assertEqual(h.value_label_sets["yn"], {1: "Yes", 0: "No"})
+
+    def test_quietly_and_capture_prefixes_are_stripped(self):
+        h = self.parse('quietly label define s 1 "One"\n'
+                       'cap noi label values sex s\n'
+                       'quietly:label variable y "nospace"')
+        self.assertEqual(h.variable_to_set["sex"], "s")
+        self.assertEqual(h.variable_labels["y"], "nospace")
+
+    def test_no_pair_is_fabricated_from_a_decimal_value(self):
+        # Stata rejects 'label define frac 2.5 "Half"' with r(198); the
+        # parser must not harvest {5: "Half"} out of the 2.5.
+        h = self.parse('label define frac 2.5 "Half"')
+        self.assertEqual(h.value_label_sets, {})
+
+    def test_pairs_abutting_quotes_are_kept(self):
+        # Stata treats a quote as a token boundary, so no space is needed
+        # around a quoted label.
+        h = self.parse('label define adj 1 "a"2 "b"\n'
+                       'label define ns 1"a" 2 "b"')
+        self.assertEqual(h.value_label_sets["adj"], {1: "a", 2: "b"})
+        self.assertEqual(h.value_label_sets["ns"], {1: "a", 2: "b"})
+
+    def test_an_invalid_token_voids_the_whole_define(self):
+        # Stata validates the body as one unit and defines nothing on any
+        # bad token (r(198)); a partial harvest would fabricate a set.
+        for body in ('1 "a" junk"', '1 "a" 2', '1 2 "Two"', '1 -abc'):
+            h = self.parse(f"label define bad {body}")
+            self.assertEqual(h.value_label_sets, {}, body)
+        # An extended-missing pair is legal Stata: consumed, not carried,
+        # and it must not void the integer pairs around it.
+        h = self.parse('label define ok .a "Not applicable" 1 "Yes"')
+        self.assertEqual(h.value_label_sets["ok"], {1: "Yes"})
+
+    def test_an_unterminated_string_at_end_of_file_recovers(self):
+        # No trailing newline: Stata closes the string at the end of the
+        # file exactly as at the end of a line.
+        h = self.parse('label define s 1 "unclosed')
+        self.assertEqual(h.value_label_sets["s"], {1: "unclosed"})
+        h = self.parse('label variable x "unclosed')
+        self.assertEqual(h.variable_labels["x"], "unclosed")
+
+    def test_the_checks_own_proposal_is_never_harvested(self):
+        # A second run must not read run one's apply_labels_PROPOSED.do
+        # back in as an exact source.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "variable_completeness").mkdir()
+            (root / "variable_completeness" / "old.do").write_text(
+                'label var a "from a report folder"')
+            (root / "apply_labels_PROPOSED.do").write_text(
+                'label var b "from a proposal"')
+            (root / "prep.do").write_text('label var c "real"')
+            harvest, read = label_sources.harvest_folder(root)
+            self.assertEqual(read, ["prep.do"])
+            self.assertEqual(harvest.variable_labels, {"c": "real"})
+
+    def test_comment_edge_cases(self):
+        h = self.parse('﻿label variable first "On the BOM line"\n'
+                       'label variable src "See https://x.org//docs"\n'
+                       '/* outer /* nested */ still out */ '
+                       'label variable after "Past the block"')
+        self.assertEqual(h.variable_labels["first"], "On the BOM line")
+        self.assertEqual(h.variable_labels["src"], "See https://x.org//docs")
+        self.assertEqual(h.variable_labels["after"], "Past the block")
+
+
+class TestClassification(unittest.TestCase):
+    def profile(self, frame, meta=None):
+        records = completeness.profile_variables(frame, meta or FakeMeta())
+        return {r.variable: r for r in records}
+
+    def test_identifier_and_weight_names_refuse_the_guess(self):
+        # The commit that added the check names this bug; this pins the fix.
+        import pandas as pd
+        by_name = self.profile(pd.DataFrame({
+            "hhid": [1, 1, 2, 2], "wgt": [10, 10, 20, 20],
+            "grp": [1, 1, 2, 2]}))
+        self.assertFalse(by_name["hhid"].is_categorical)
+        self.assertFalse(by_name["hhid"].needs_value_labels)
+        self.assertFalse(by_name["wgt"].is_categorical)
+        self.assertTrue(by_name["grp"].is_categorical)
+
+    def test_token_matching_is_anchored_like_the_stata_profiler(self):
+        self.assertTrue(completeness._looks_code_like("isco_08"))
+        self.assertTrue(completeness._looks_code_like("region"))
+        self.assertFalse(completeness._looks_code_like("francisco"))
+        self.assertTrue(completeness._refuses_value_labels("hh_id"))
+        self.assertFalse(completeness._refuses_value_labels("paid"))
+
+    def test_inf_does_not_crash_the_profile(self):
+        import pandas as pd
+        by_name = self.profile(pd.DataFrame(
+            {"x": [1.0, 1.0, 2.0, float("inf")]}))
+        record = by_name["x"]
+        self.assertEqual(record.observed_values, [1, 2])
+        self.assertTrue(record.is_categorical)
 
 
 def build_survey(tmp: Path, *, label_the_dta: bool = False,
@@ -125,6 +351,7 @@ class TestCompleteness(unittest.TestCase):
         summary = completeness.check(survey, survey / "Data" / "Stata" / "hh.dta")
         self.assertTrue(summary["complete"])
         self.assertEqual(summary["counts"]["closed_by_exact_source"], 0)
+        self.assertEqual(summary["counts"]["labelled_in_dataset"], 4)
         by_name = {r["variable"]: r for r in summary["variables"]}
         # an exact source never overwrites what the dataset already says
         self.assertEqual(by_name["sex"]["variable_label"], "Sex")
@@ -142,7 +369,7 @@ class TestCompleteness(unittest.TestCase):
             variable_value_labels={"sex": {1: "Male", 2: "Female"}})
         summary = completeness.check(
             survey, survey / "Data" / "Stata" / "partial.dta")
-        record = summary["variables"][0]
+        record = [r for r in summary["variables"] if r["variable"] == "sex"][0]
         self.assertEqual(record["status"], "partial_value_labels")
         self.assertEqual(record["unlabelled_values"], [9])
 
@@ -155,6 +382,160 @@ class TestCompleteness(unittest.TestCase):
         files = [entry["file"] for entry in summary["candidate_documents"]]
         self.assertTrue(any("codebook" in name for name in files))
         self.assertFalse(any("photo" in name for name in files))
+
+    def test_high_cardinality_mapping_is_recovered_from_the_dofile(self):
+        # 250 distinct codes: past the old 200-value collection gate, an
+        # exact mapping was never proposed and the gap stayed open.
+        import pandas as pd
+        import pyreadstat
+
+        survey = build_survey(self.tmp, with_sibling=False, with_dofile=False)
+        codes = list(range(1, 251)) * 2
+        frame = pd.DataFrame({"industry_code": codes})
+        pyreadstat.write_dta(
+            frame, str(survey / "Data" / "Stata" / "big.dta"),
+            column_labels=["Industry code"])
+        pairs = " ".join(f'{v} "Industry {v}"' for v in range(1, 251))
+        (survey / "Programs" / "codes.do").write_text(
+            f"label define indlbl {pairs}\n"
+            "label values industry_code indlbl\n")
+        summary = completeness.check(
+            survey, survey / "Data" / "Stata" / "big.dta")
+        record = [r for r in summary["variables"]
+                  if r["variable"] == "industry_code"][0]
+        self.assertEqual(record["status"], "complete")
+        self.assertEqual(len(record["proposed_value_labels"]), 250)
+        self.assertEqual(record["unlabelled_count"], 250)
+        self.assertEqual(len(record["unlabelled_values"]), 50)  # display cap
+
+    def test_partial_coverage_beyond_the_display_cap_stays_open(self):
+        # 60 observed codes, labels for the 50 smallest: the old check
+        # compared against the capped list and declared the variable
+        # complete. It is partial.
+        import pandas as pd
+        import pyreadstat
+
+        survey = build_survey(self.tmp, with_sibling=False, with_dofile=False)
+        frame = pd.DataFrame({"industry_code": list(range(1, 61)) * 2})
+        pyreadstat.write_dta(
+            frame, str(survey / "Data" / "Stata" / "wide.dta"),
+            column_labels=["Industry code"])
+        pairs = " ".join(f'{v} "Industry {v}"' for v in range(1, 51))
+        (survey / "Programs" / "codes.do").write_text(
+            f"label define indlbl {pairs}\n"
+            "label values industry_code indlbl\n")
+        summary = completeness.check(
+            survey, survey / "Data" / "Stata" / "wide.dta")
+        record = [r for r in summary["variables"]
+                  if r["variable"] == "industry_code"][0]
+        self.assertEqual(record["status"], "partial_value_labels")
+        self.assertEqual(record["unlabelled_count"], 60)
+        counts = summary["counts"]
+        self.assertEqual(counts["closed_by_exact_source"], 0)
+        self.assertEqual(counts["partially_recovered"], 1)
+        self.assertEqual(counts["unresolved"], 1)
+
+    def test_a_labelled_sibling_beats_an_unlabelled_twin(self):
+        # Data/Original/hh.dta sorts before hh.sav; the old first-match pick
+        # consulted the unlabelled twin and recovered nothing.
+        import pandas as pd
+        import pyreadstat
+
+        survey = build_survey(self.tmp)
+        frame = pd.DataFrame({"sex": [1, 2, 9]})
+        pyreadstat.write_dta(
+            frame, str(survey / "Data" / "Original" / "hh.dta"))
+        summary = completeness.check(survey, survey / "Data" / "Stata" / "hh.dta")
+        self.assertEqual(summary["source_file_checked"], "Data/Original/hh.sav")
+        self.assertTrue(summary["complete"])
+
+    def test_the_datasets_own_labels_survive_in_the_proposal(self):
+        # The dataset labels 1 and 2; the do-file states different text for
+        # them plus the missing 9. The proposal must keep the dataset's own
+        # text and only add what is missing.
+        import pandas as pd
+        import pyreadstat
+
+        survey = build_survey(self.tmp, with_sibling=False, with_dofile=False)
+        frame = pd.DataFrame({"sex": [1, 2, 9]})
+        pyreadstat.write_dta(
+            frame, str(survey / "Data" / "Stata" / "partial.dta"),
+            column_labels=["Sex"],
+            variable_value_labels={"sex": {1: "Male", 2: "Female"}})
+        (survey / "Programs" / "prep.do").write_text(
+            'label define sexlbl 1 "HOMBRE" 2 "MUJER" 9 "Refused"\n'
+            "label values sex sexlbl\n")
+        summary = completeness.check(
+            survey, survey / "Data" / "Stata" / "partial.dta")
+        record = [r for r in summary["variables"] if r["variable"] == "sex"][0]
+        self.assertEqual(record["status"], "complete")
+        self.assertEqual(record["proposed_value_labels"],
+                         {"1": "Male", "2": "Female", "9": "Refused"})
+
+    def test_counts_separate_closed_from_partially_recovered(self):
+        import pandas as pd
+        import pyreadstat
+
+        survey = build_survey(self.tmp, with_sibling=False, with_dofile=False)
+        frame = pd.DataFrame({"grp": [1, 1, 2, 9]})
+        pyreadstat.write_dta(
+            frame, str(survey / "Data" / "Stata" / "grp.dta"),
+            column_labels=["Group"])
+        (survey / "Programs" / "prep.do").write_text(
+            'label define grplbl 1 "One"\nlabel values grp grplbl\n')
+        summary = completeness.check(
+            survey, survey / "Data" / "Stata" / "grp.dta")
+        counts = summary["counts"]
+        self.assertEqual(counts["closed_by_exact_source"], 0)
+        self.assertEqual(counts["partially_recovered"], 1)
+        self.assertEqual(counts["unresolved"], 1)
+        record = [r for r in summary["variables"] if r["variable"] == "grp"][0]
+        self.assertEqual(record["status"], "partial_value_labels")
+
+
+    def test_a_wildcard_detach_is_honoured_by_check(self):
+        import pandas as pd
+        import pyreadstat
+
+        survey = build_survey(self.tmp, with_sibling=False, with_dofile=False)
+        frame = pd.DataFrame({"sex": [1, 1, 2, 9]})
+        pyreadstat.write_dta(
+            frame, str(survey / "Data" / "Stata" / "grp.dta"),
+            column_labels=["Sex"])
+        (survey / "Programs" / "prep.do").write_text(
+            'label define s 1 "One" 2 "Two" 9 "Nine"\n'
+            "label values se* s\n"
+            "label values s* .\n")
+        summary = completeness.check(
+            survey, survey / "Data" / "Stata" / "grp.dta")
+        record = [r for r in summary["variables"] if r["variable"] == "sex"][0]
+        self.assertEqual(record["status"], "no_value_labels")
+        self.assertEqual(record["proposed_value_labels"], {})
+
+    def test_a_later_sibling_contributes_what_the_first_cannot(self):
+        # The best-ranked sibling (the .sav) carries only variable labels;
+        # a labelled twin .dta carries the value labels. Both must be
+        # consulted, so no candidate with some labels shadows the rest.
+        import pandas as pd
+        import pyreadstat
+
+        survey = build_survey(self.tmp, with_sibling=False, with_dofile=False)
+        frame = pd.DataFrame({"sex": [1, 2, 1, 9]})
+        pyreadstat.write_sav(
+            frame, str(survey / "Data" / "Original" / "hh.sav"),
+            column_labels=["Sex of respondent"])
+        pyreadstat.write_dta(
+            frame, str(survey / "Data" / "Original" / "hh.dta"),
+            variable_value_labels={"sex": {1: "Male", 2: "Female",
+                                           9: "Refused"}})
+        summary = completeness.check(survey, survey / "Data" / "Stata" / "hh.dta")
+        by_name = {r["variable"]: r for r in summary["variables"]}
+        record = by_name["sex"]
+        self.assertEqual(record["status"], "complete")
+        self.assertEqual(record["variable_label_source"], "Data/Original/hh.sav")
+        self.assertEqual(record["value_labels_source"], "Data/Original/hh.dta")
+        self.assertEqual(summary["source_file_checked"],
+                         "Data/Original/hh.sav; Data/Original/hh.dta")
 
 
 class TestProposedDoFile(unittest.TestCase):
@@ -179,11 +560,17 @@ class TestProposedDoFile(unittest.TestCase):
         self.assertNotIn("\nsave ", text)
 
     def test_quotes_and_control_characters_cannot_break_the_do_file(self):
+        # Declared test change: this used to assert doubled quotes
+        # (""hello""), but Stata has no such escape and rejects the line
+        # with r(198). A label containing a quote is now written as a
+        # compound double-quoted string, which Stata accepts.
         summary = {
             "dataset": "d.dta", "checked_at_utc": "now",
             "variables": [{
                 "variable": "x", "resolution_kind": "exact",
                 "resolved_from": "a.do",
+                "variable_label_source": "a.do",
+                "value_labels_source": "a.do",
                 "proposed_variable_label": 'He said "hello"\x1b[31m',
                 "proposed_value_labels": {"1": 'a "quoted" value'},
             }],
@@ -191,16 +578,139 @@ class TestProposedDoFile(unittest.TestCase):
         path = completeness.write_apply_labels_do(
             summary, Path("d.dta"), self.tmp / "out")
         text = path.read_text()
-        # Stata doubles quotes; the ESC byte is gone so it cannot move the
-        # cursor, and what remains is inert literal text.
-        self.assertIn('""hello""', text)
+        # The ESC byte is gone so it cannot move the cursor; what remains is
+        # inert literal text inside a compound string.
+        self.assertIn('label variable x `"He said "hello"[31m"\'', text)
         self.assertNotIn("\x1b", text)
-        self.assertIn('1 "a ""quoted"" value"', text)
+        self.assertNotIn('""hello""', text)
+        self.assertIn('1 `"a "quoted" value"\'', text)
+
+    def test_long_variable_labels_are_truncated_to_stata_limit(self):
+        long_label = "An extremely long description " * 5   # 150 characters
+        summary = {
+            "dataset": "d.dta", "checked_at_utc": "now",
+            "variables": [{
+                "variable": "x", "resolution_kind": "exact",
+                "variable_label_source": "a.do",
+                "proposed_variable_label": long_label,
+            }],
+        }
+        path = completeness.write_apply_labels_do(
+            summary, Path("d.dta"), self.tmp / "out")
+        text = path.read_text()
+        self.assertIn("truncated to 80", text)
+        for line in text.splitlines():
+            if line.startswith("label variable x "):
+                quoted = line[len('label variable x "'):-1]
+                self.assertLessEqual(len(quoted), 80)
+
+    def test_colliding_set_names_stay_unique(self):
+        stem = "very_long_variable_name_that_goes"   # 33 chars, same first 28
+        summary = {
+            "dataset": "d.dta", "checked_at_utc": "now",
+            "variables": [
+                {"variable": stem + "_a", "resolution_kind": "exact",
+                 "value_labels_source": "a.do",
+                 "proposed_value_labels": {"1": "One"}},
+                {"variable": stem + "_b", "resolution_kind": "exact",
+                 "value_labels_source": "a.do",
+                 "proposed_value_labels": {"1": "One"}},
+            ],
+        }
+        path = completeness.write_apply_labels_do(
+            summary, Path("d.dta"), self.tmp / "out")
+        defined = [line.split()[2] for line in path.read_text().splitlines()
+                   if line.startswith("label define ")]
+        self.assertEqual(len(defined), 2)
+        self.assertEqual(len(set(defined)), 2)
+        for name in defined:
+            self.assertLessEqual(len(name), 32)
+
+    def test_a_sav_dataset_gets_an_import_line_not_use(self):
+        summary = {
+            "dataset": "d.sav", "checked_at_utc": "now",
+            "variables": [{
+                "variable": "x", "resolution_kind": "exact",
+                "variable_label_source": "a.do",
+                "proposed_variable_label": "Some label",
+            }],
+        }
+        path = completeness.write_apply_labels_do(
+            summary, Path("/s/d.sav"), self.tmp / "out")
+        text = path.read_text()
+        self.assertIn('import spss using "/s/d.sav", clear', text)
+        self.assertNotIn('use "/s/d.sav"', text)
+        self.assertIn('* save "/s/d.dta", replace', text)
+
+    def test_a_label_that_cleans_to_empty_is_not_applied(self):
+        # 'label variable x ""' would CLEAR the label; skip it and say so.
+        summary = {
+            "dataset": "d.dta", "checked_at_utc": "now",
+            "variables": [{
+                "variable": "x", "resolution_kind": "exact",
+                "variable_label_source": "a.do",
+                "proposed_variable_label": "$",
+            }],
+        }
+        path = completeness.write_apply_labels_do(
+            summary, Path("d.dta"), self.tmp / "out")
+        text = path.read_text()
+        self.assertNotIn("label variable x", text)
+        self.assertIn("nothing is applied", text)
+
+    def test_macro_characters_are_removed_with_a_note(self):
+        # Stata expands ` and $ inside both string forms, so they cannot be
+        # written literally; the proposal must remove them and say so.
+        summary = {
+            "dataset": "d.dta", "checked_at_utc": "now",
+            "variables": [{
+                "variable": "x", "resolution_kind": "exact",
+                "variable_label_source": "a.do",
+                "proposed_variable_label": "Cost in $US per `unit'",
+            }],
+        }
+        path = completeness.write_apply_labels_do(
+            summary, Path("d.dta"), self.tmp / "out")
+        text = path.read_text()
+        self.assertIn('label variable x "Cost in US per unit\'"', text)
+        self.assertIn("dollar sign was removed", text)
+        self.assertIn("backtick was removed", text)
+
+    def test_non_integer_dataset_label_keys_are_noted(self):
+        import pandas as pd
+
+        frame = pd.DataFrame({"x": [1.0, 2.0]})
+        meta = FakeMeta(variable_value_labels={"x": {1.0: "One", "a": "NA"}})
+        record = completeness.profile_variables(frame, meta)[0]
+        self.assertEqual(record.non_integer_label_keys, ["a"])
+        summary = {
+            "dataset": "d.dta", "checked_at_utc": "now",
+            "variables": [{
+                "variable": "x", "resolution_kind": "exact",
+                "value_labels_source": "a.do",
+                "proposed_value_labels": {"1": "One", "2": "Two"},
+                "non_integer_label_keys": ["a"],
+            }],
+        }
+        path = completeness.write_apply_labels_do(
+            summary, Path("d.dta"), self.tmp / "out")
+        self.assertIn("labels non-integer values [a]", path.read_text())
 
     def test_no_recoverable_labels_writes_nothing(self):
         summary = {"dataset": "d.dta", "checked_at_utc": "now", "variables": []}
         self.assertIsNone(completeness.write_apply_labels_do(
             summary, Path("d.dta"), self.tmp / "out"))
+
+
+class TestOutputDirs(unittest.TestCase):
+    def test_same_stem_datasets_get_separate_report_folders(self):
+        survey = Path("/s")
+        out = Path("/out")
+        a = completeness.output_dir_for(
+            survey / "Data" / "Stata" / "hh.dta", survey, out, several=True)
+        b = completeness.output_dir_for(
+            survey / "Data" / "Stata2" / "hh.dta", survey, out, several=True)
+        self.assertNotEqual(a, b)
 
 
 if __name__ == "__main__":

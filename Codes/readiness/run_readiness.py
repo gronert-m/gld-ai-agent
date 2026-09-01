@@ -45,6 +45,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -143,6 +144,77 @@ def _verdict_summary(metadata_dir: Path) -> None:
     ])
 
 
+def load_json(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _ago(iso: str | None) -> str:
+    """A timestamp as a person reads one: '3 days ago (2026-08-29)'."""
+    if not iso:
+        return "at an unrecorded time"
+    try:
+        then = datetime.fromisoformat(iso)
+    except ValueError:
+        return f"on {iso}"
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=timezone.utc)
+    days = (datetime.now(timezone.utc) - then).days
+    stamp = then.date().isoformat()
+    if days <= 0:
+        return f"today ({stamp})"
+    if days == 1:
+        return f"yesterday ({stamp})"
+    return f"{days} days ago ({stamp})"
+
+
+def conversion_prompt_state(plan, history) -> tuple[bool, list[str]]:
+    """Whether the typed-yes conversion question is needed, and what to say.
+
+    The question is skipped only when the plan proves there is nothing left
+    to convert. A missing or unreadable plan asks, because asking twice is
+    cheaper than converting twice. The history supplies the receipt: when a
+    conversion last ran and what it converted.
+    """
+    if not isinstance(plan, dict):
+        return True, ["the conversion plan could not be read; asking to be safe."]
+
+    lines: list[str] = []
+    runs = (history or {}).get("runs", []) if isinstance(history, dict) else []
+    last = runs[-1] if runs else None
+    held_back = plan.get("held_back", [])
+    if held_back:
+        lines.append(f"{len(held_back)} source file(s) are held back for a "
+                     "person; see stata_input_preparation.md.")
+
+    to_convert = plan.get("to_convert", [])
+    if to_convert:
+        if last:
+            lines.append(f"a conversion last ran {_ago(last.get('at_utc'))}; "
+                         f"{len(to_convert)} file(s) still need converting.")
+        return True, lines
+
+    already = plan.get("already_present", [])
+    lines.insert(0, f"nothing to convert: {len(already)} source dataset(s) "
+                    "already have their .dta.")
+    if last:
+        converted = last.get("converted", [])
+        when = _ago(last.get("at_utc"))
+        if converted:
+            lines.append(f"the conversion log records {len(converted)} "
+                         f"file(s) converted {when}; see "
+                         "conversion_history.json.")
+        else:
+            lines.append(f"the conversion log last confirmed this {when}; "
+                         "see conversion_history.json.")
+    else:
+        lines.append("no earlier conversion is recorded; the .dta files "
+                     "were made outside this pipeline.")
+    return False, lines
+
+
 def run_step(title: str, cmd: list[str]) -> int:
     ui.step(title)
     print("   " + " ".join(str(part) for part in cmd))
@@ -207,66 +279,98 @@ def main() -> None:
     if args.convert:
         converter = CODES / "datacheck" / "ensure_stata_inputs.py"
         # The plan costs nothing and needs no Stata: it only decides what
-        # would be converted and what already has its .dta.
+        # would be converted and what already has its .dta. Its JSON is what
+        # lets this step skip the question when the work is already done.
+        plan_path = metadata_dir / "conversion_plan.json"
         run_step("conversion plan (dry run)",
-                 [str(converter), str(survey), "--dry-run"])
-        try:
-            answer = ui.ask("Type yes to run this conversion for real: ")
-        except EOFError:
-            answer = ""
-        if answer.strip().lower() != "yes":
-            print("conversion skipped: not confirmed.")
+                 [str(converter), str(survey), "--dry-run",
+                  "--plan-json", str(plan_path)])
+        needs_question, notes = conversion_prompt_state(
+            load_json(plan_path),
+            load_json(metadata_dir / "conversion_history.json"))
+        for note in notes:
+            print("   " + note)
+        if not needs_question:
+            print("   conversion question skipped: nothing left to convert.")
         else:
-            stata_exe = gld_settings.get("STATA_EXE")
-            if stata_exe and not Path(stata_exe).exists():
-                print(f"conversion skipped: STATA_EXE points at {stata_exe}, "
-                      "which does not exist.")
-            elif not stata_exe and not Path(
-                "/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp"
-            ).exists():
-                print("conversion skipped: Stata was not found. Point "
-                      "STATA_EXE at your Stata executable, for example:\n"
-                      '  $env:STATA_EXE = "C:\\Program Files\\Stata18\\'
-                      'StataMP-64.exe"\nand run again.')
+            try:
+                answer = ui.ask("Type yes to run this conversion for real: ")
+            except EOFError:
+                answer = ""
+            if answer.strip().lower() != "yes":
+                print("conversion skipped: not confirmed.")
             else:
-                code = run_step("conversion",
-                                [str(converter), str(survey)])
-                if code == 0:
-                    # Re-check immediately: the converter proves only that
-                    # Stata exited cleanly, and data-check comparing the new
-                    # .dta against its source is what proves the conversion
-                    # is CORRECT.
-                    run_step(
-                        "data-check (verifying the conversion)",
-                        [str(CODES / "datacheck" / "data_check.py"),
-                         str(survey), "--metadata-dir", str(metadata_dir)],
-                    )
+                stata_exe = gld_settings.get("STATA_EXE")
+                if stata_exe and not Path(stata_exe).exists():
+                    print(f"conversion skipped: STATA_EXE points at {stata_exe}, "
+                          "which does not exist.")
+                elif not stata_exe and not Path(
+                    "/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp"
+                ).exists():
+                    print("conversion skipped: Stata was not found. Point "
+                          "STATA_EXE at your Stata executable, for example:\n"
+                          '  $env:STATA_EXE = "C:\\Program Files\\Stata18\\'
+                          'StataMP-64.exe"\nand run again.')
+                else:
+                    # The converter reads STATA_EXE from the environment; a
+                    # value that lives only in the settings file must reach
+                    # the subprocess too.
+                    if stata_exe:
+                        os.environ.setdefault("STATA_EXE", str(stata_exe))
+                    code = run_step(
+                        "conversion",
+                        [str(converter), str(survey),
+                         "--metadata-dir", str(metadata_dir)])
+                    if code == 0:
+                        # Re-check immediately: the converter proves only
+                        # that Stata exited cleanly, and data-check comparing
+                        # the new .dta against its source is what proves the
+                        # conversion is CORRECT.
+                        run_step(
+                            "data-check (verifying the conversion)",
+                            [str(CODES / "datacheck" / "data_check.py"),
+                             str(survey), "--metadata-dir", str(metadata_dir)],
+                        )
 
     # -- step 1b: variable label completeness (free, local, report only) ---
     ui.step("variable completeness")
+    varcomplete = None
+    varprofile_dir = str(CODES / "varprofile")
+    sys.path.insert(0, varprofile_dir)
     try:
-        sys.path.insert(0, str(CODES / "varprofile"))
         import completeness as varcomplete  # noqa: PLC0415
-
+    except Exception as exc:
+        print(f"   skipped (environment): {type(exc).__name__}: {exc}")
+    finally:
+        # Keep the import from shadowing later pipeline steps.
+        if varprofile_dir in sys.path:
+            sys.path.remove(varprofile_dir)
+    if varcomplete is not None:
         datasets = sorted(survey.rglob("Data/Stata/*.dta"))
         if not datasets:
             print("   skipped: no .dta in Data/Stata yet.")
+        out_root = (metadata_dir / "variable_completeness"
+                    if len(datasets) > 1 else metadata_dir)
         for dataset in datasets:
-            summary = varcomplete.check(survey, dataset)
-            target = (metadata_dir / "variable_completeness"
-                      if len(datasets) > 1 else metadata_dir)
-            if len(datasets) > 1:
-                target = target / dataset.stem
-            varcomplete.write_reports(summary, target)
-            do_file = varcomplete.write_apply_labels_do(summary, dataset, target)
+            try:
+                summary = varcomplete.check(survey, dataset)
+                target = varcomplete.output_dir_for(
+                    dataset, survey, out_root, several=len(datasets) > 1)
+                varcomplete.write_reports(summary, target)
+                do_file = varcomplete.write_apply_labels_do(
+                    summary, dataset, target)
+            except Exception as exc:
+                # A crash on one dataset is a failure to report, and it must
+                # not hide the remaining datasets or read as a clean skip.
+                print(f"   FAILED {dataset.name}: {type(exc).__name__}: {exc}")
+                continue
             counts = summary["counts"]
             print(f"   {dataset.name}: {counts['complete']}/{counts['variables']}"
-                  f" labelled, {counts['closed_by_exact_source']} recoverable"
-                  f" exactly, {counts['unresolved']} unresolved")
+                  f" complete ({counts['closed_by_exact_source']} closed from"
+                  f" exact sources), {counts['partially_recovered']} partially"
+                  f" recovered, {counts['unresolved']} unresolved")
             if do_file:
                 print(f"     proposed label recovery (NOT run): {do_file.name}")
-    except Exception as exc:
-        print(f"   skipped: {type(exc).__name__}: {exc}")
 
     # -- step 2: doc-review (needs a model backend) ------------------------
     doc_dir = None
