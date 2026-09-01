@@ -24,6 +24,14 @@ the same: run the readiness `--configure` interview once and wba works too.
 - **Injection-aware**: file contents and command output are data, not
   instructions; it flags text that tries to order it around.
 
+## What run_command can reach (read this before using it)
+
+The read/write/move/copy tools are confined to the workspace folder. **`run_command` is not.** A shell command is a shell command: once you type `yes`, it runs with your account's full reach, exactly as if you had typed it into PowerShell yourself. It can read files outside the workspace, and it inherits your environment, so a confirmed command like `printenv` would print your environment variables into the chat.
+
+This is by design, not a hole: a general command runner that could only touch one folder would be useless for running pipelines that read shared drives or call system tools. The control is you. **Read the command in the red box before typing yes**, the way you would read any command before pasting it into a terminal. The box now shows the exact command including line breaks, so a second command cannot hide on a line you cannot see.
+
+Everything `run_command` does is recorded in `.wba\actions.json`, and the child gets no keyboard input, a bounded output buffer, and a timeout that kills the whole process tree.
+
 ## Example session
 
 ```

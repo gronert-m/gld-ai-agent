@@ -26,7 +26,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
+import signal
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -46,12 +48,18 @@ MAX_LIST_ENTRIES = 300
 COMMAND_TIMEOUT_SECONDS = 1800
 WBA_DIRNAME = ".wba"
 
-# open_file launches a file's default application, so executables and
-# script formats are refused outright: "opening" one would run it.
+# open_file launches a file's default application. Only formats whose "open"
+# association shows content (never runs code) are listed; see the note inside.
 OPENABLE_EXTENSIONS = {
     ".pdf", ".txt", ".md", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml",
     ".xlsx", ".xls", ".docx", ".doc", ".pptx", ".png", ".jpg", ".jpeg",
-    ".dta", ".sav", ".do", ".log", ".html", ".py", ".R",
+    ".dta", ".sav", ".log",
+    # Deliberately NOT here: .py .R .do .html and every executable/script
+    # format. On Windows "opening" one runs it (the file association is a
+    # double-click), so open_file would execute code with no typed yes -
+    # the exact path an injected "to view results, open build.py" would
+    # take. Reading such a file is read_file's job; running it is
+    # run_command's, behind the gate.
 }
 
 SYSTEM = """You are wba, a general-purpose assistant for one workspace folder
@@ -106,8 +114,11 @@ class WorkspaceTools:
         try:
             blob = json.loads(path.read_text()) if path.exists() else {}
         except ValueError:
-            blob = {"note": "previous log was corrupt; starting a new list"}
-        entries = blob.get("actions", [])
+            blob = {}
+        if not isinstance(blob, dict) or not isinstance(blob.get("actions"), list):
+            blob = {"note": "previous log was unusable; starting a new list",
+                    "actions": []}
+        entries = blob["actions"]
         entries.append({
             "action": action,
             **detail,
@@ -118,8 +129,22 @@ class WorkspaceTools:
 
     @staticmethod
     def _confirm(action: str, lines: list[str], confirm) -> bool:
-        shown = ["".join(ch for ch in line if ch.isprintable() or ch == "\t")
-                 for line in lines]
+        # Show the REAL characters, not a sanitized rendering. A newline is a
+        # shell separator, so hiding it would let a second command ride in
+        # under one innocent-looking line. Control characters are made
+        # visible as escapes rather than deleted, and a multi-line value is
+        # shown across multiple lines so the human sees exactly what runs.
+        shown: list[str] = []
+        for line in lines:
+            safe = []
+            for ch in line:
+                if ch == "\t" or ch.isprintable():
+                    safe.append(ch)
+                elif ch == "\n":
+                    safe.append("\u21b5\n      ")  # visible return + wrap
+                else:
+                    safe.append(repr(ch)[1:-1])  # \x1b etc., shown literally
+            shown.append("".join(safe))
         ui.confirm_panel(action, shown)
         answer = confirm(f"  Type yes to {action}: ").strip().lower()
         return answer == "yes"
@@ -161,8 +186,13 @@ class WorkspaceTools:
         pattern = str(pattern).strip() or "*"
         matches: list[str] = []
         for child in sorted(self.root.rglob(pattern)):
-            if any(part.startswith(".") for part in
-                   child.relative_to(self.root).parts):
+            rel = child.relative_to(self.root)
+            if any(part.startswith(".") for part in rel.parts):
+                continue
+            # A symlink whose real target escapes the workspace must not be
+            # read here, matching read_file's confinement. Resolve and skip.
+            resolved = child.resolve()
+            if resolved != self.root and self.root not in resolved.parents:
                 continue
             if not child.is_file():
                 continue
@@ -293,8 +323,11 @@ class WorkspaceTools:
         """One shell command in the workspace, after a typed yes.
 
         The single most consequential tool: it executes whatever was
-        confirmed. The gate shows the exact command, every run is recorded,
-        output is captured and bounded, and a timeout stops a hung process.
+        confirmed. The gate shows the exact command including newlines, the
+        child gets no stdin (immediate EOF, so it cannot steal the chat's
+        input or hang on a prompt), the parent's read is byte-bounded so a
+        flood cannot exhaust memory, and a timeout kills the whole process
+        tree, not just the shell wrapper.
         """
         command = str(command).strip()
         if not command:
@@ -304,24 +337,87 @@ class WorkspaceTools:
             f"  {command}",
         ], confirm):
             return "the person at the keyboard did not confirm; nothing ran."
-        try:
-            result = subprocess.run(
-                command, shell=True, cwd=str(self.root),
-                capture_output=True, text=True,
-                timeout=COMMAND_TIMEOUT_SECONDS,
-            )
-        except subprocess.TimeoutExpired:
-            self._record("run_command", {"command": command,
-                                         "outcome": "timeout"})
-            return (f"the command was stopped after "
-                    f"{COMMAND_TIMEOUT_SECONDS} seconds.")
+        outcome = _run_bounded(command, str(self.root))
         self._record("run_command", {"command": command,
-                                     "returncode": result.returncode})
-        output = (result.stdout or "") + (result.stderr or "")
-        if len(output) > MAX_OUTPUT_CHARS:
-            output = output[:MAX_OUTPUT_CHARS] + "\n[output truncated]"
-        return (f"exit code {result.returncode}\n"
-                f"<output>\n{output.strip() or '(no output)'}\n</output>")
+                                     "returncode": outcome["returncode"],
+                                     "outcome": outcome["status"]})
+        if outcome["status"] == "timeout":
+            return (f"the command was stopped after "
+                    f"{COMMAND_TIMEOUT_SECONDS} seconds (its process tree "
+                    "was killed).")
+        body = outcome["output"].strip() or "(no output)"
+        if outcome["truncated"]:
+            body += "\n[output truncated]"
+        return f"exit code {outcome['returncode']}\n<output>\n{body}\n</output>"
+
+
+def _run_bounded(command: str, cwd: str) -> dict:
+    """Run one shell command with no stdin, a byte-capped read, a tree kill.
+
+    Returns {status, returncode, output, truncated}. Kept as a module
+    function so it is testable without a WorkspaceTools instance.
+    """
+    import threading
+
+    cap_bytes = MAX_OUTPUT_CHARS * 4
+    creationflags = 0
+    preexec = None
+    if sys.platform == "win32":
+        creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        preexec = os.setsid  # new process group, so the whole tree dies
+
+    proc = subprocess.Popen(
+        command, shell=True, cwd=cwd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        creationflags=creationflags, preexec_fn=preexec,
+    )
+    buf = bytearray()
+    truncated = {"hit": False}
+
+    def reader():
+        while True:
+            chunk = proc.stdout.read(65536)
+            if not chunk:
+                break
+            if len(buf) < cap_bytes:
+                buf.extend(chunk[: cap_bytes - len(buf)])
+                if len(buf) >= cap_bytes:
+                    truncated["hit"] = True
+            else:
+                truncated["hit"] = True  # keep draining so the pipe never blocks
+
+    thread = threading.Thread(target=reader, daemon=True)
+    thread.start()
+    status = "ok"
+    try:
+        proc.wait(timeout=COMMAND_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        status = "timeout"
+        _kill_tree(proc)
+        proc.wait()
+    thread.join(timeout=5)
+    output = bytes(buf).decode("utf-8", errors="replace")
+    if len(output) > MAX_OUTPUT_CHARS:
+        output = output[:MAX_OUTPUT_CHARS]
+        truncated["hit"] = True
+    return {"status": status, "returncode": proc.returncode,
+            "output": output, "truncated": truncated["hit"]}
+
+
+def _kill_tree(proc) -> None:
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           capture_output=True)
+        else:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
 
 
 def tool_schemas() -> list[dict]:
