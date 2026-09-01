@@ -49,6 +49,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
+sys.path.insert(0, str(HERE))
+import gld_settings  # noqa: E402 - needs HERE on the path first
 OUT_DIRNAME = "harmonization-readiness"
 
 # import name -> pip name, for the self-install preflight. itsai is absent on
@@ -123,9 +125,12 @@ def run_step(title: str, cmd: list[str]) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("survey_dir", type=Path,
+    parser.add_argument("survey_dir", type=Path, nargs="?", default=None,
                         help="the survey container folder, e.g. GEO_2024_LFS "
                              "(holding the *_M and *_A_GLD pair)")
+    parser.add_argument("--configure", action="store_true",
+                        help="run the one-time setup interview (team name, "
+                             "Stata path, model) and exit")
     parser.add_argument("--convert", action="store_true",
                         help="after data-check, offer to convert what is "
                              "missing from Data/Stata (shows the plan, asks "
@@ -141,6 +146,12 @@ def main() -> None:
     parser.add_argument("--provider", choices=("company", "anthropic"),
                         default="company", help="which model answers the chat")
     args = parser.parse_args()
+
+    if args.configure:
+        gld_settings.configure()
+        return
+    if args.survey_dir is None:
+        parser.error("give the survey folder, or run --configure for setup")
 
     survey = args.survey_dir.resolve()
     if not survey.is_dir():
@@ -177,7 +188,7 @@ def main() -> None:
         if answer.strip().lower() != "yes":
             print("conversion skipped: not confirmed.")
         else:
-            stata_exe = os.environ.get("STATA_EXE", "")
+            stata_exe = gld_settings.get("STATA_EXE")
             if stata_exe and not Path(stata_exe).exists():
                 print(f"conversion skipped: STATA_EXE points at {stata_exe}, "
                       "which does not exist.")
@@ -214,7 +225,7 @@ def main() -> None:
     # when both are available, because at the bank the gateway is the allowed
     # path and the personal key is the exception.
     backend = None
-    if os.environ.get("WB_TEAM_NAME"):
+    if gld_settings.get("WB_TEAM_NAME"):
         backend = "wb_gateway"
     elif os.environ.get("ANTHROPIC_API_KEY"):
         backend = "anthropic"
@@ -258,7 +269,7 @@ def main() -> None:
             f"  path: {json.dumps(str(prompt_path))}",
         ]
         if backend == "wb_gateway":
-            gateway_model = os.environ.get("MAIFACTORY_MODEL", "gpt-5.6-sol")
+            gateway_model = gld_settings.get("MAIFACTORY_MODEL", "gpt-5.6-sol")
             lines += [
                 "model:",
                 "  provider: wb_gateway",
@@ -281,7 +292,7 @@ def main() -> None:
         return
     print("\n=== readiness chat ===")
     chat_provider = args.provider
-    if (chat_provider == "company" and not os.environ.get("WB_TEAM_NAME")
+    if (chat_provider == "company" and not gld_settings.get("WB_TEAM_NAME")
             and os.environ.get("ANTHROPIC_API_KEY")):
         # The default provider needs the bank sign-in. On a machine that only
         # has an Anthropic key, launching it anyway would fail after the

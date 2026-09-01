@@ -37,6 +37,7 @@ import os
 import sys
 from pathlib import Path
 
+import gld_settings
 import survey_tools as survey_tools_mod
 import usage_ledger
 import wb_auth
@@ -624,7 +625,7 @@ def main() -> None:
         except wb_auth.CompanyAuthError as exc:
             sys.exit(f"company access failed: {exc}")
         model = wb_auth.company_model()
-        transport = os.environ.get("MAIFACTORY_API", "responses").strip().lower()
+        transport = gld_settings.get("MAIFACTORY_API", "responses").lower()
         if transport == "chat":
             messages: list[dict] = [{"role": "system", "content": system_text}]
             run_turn = lambda text: turn_openai(
@@ -635,7 +636,7 @@ def main() -> None:
                 "instructions": system_text,
                 "input": [],
                 "previous_id": None,
-                "mode": os.environ.get("MAIFACTORY_STATE", "server").strip().lower(),
+                "mode": gld_settings.get("MAIFACTORY_STATE", "server").lower(),
             }
             messages = state["input"]  # user turns are appended here
             run_turn = lambda text: turn_responses(

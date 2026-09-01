@@ -21,6 +21,13 @@ from pathlib import Path
 
 def _path() -> Path:
     override = os.environ.get("GLD_USAGE_LEDGER", "").strip()
+    if not override:
+        try:
+            import gld_settings  # noqa: PLC0415 - avoid import cycles at load
+
+            override = str(gld_settings.load().get("GLD_USAGE_LEDGER", "") or "").strip()
+        except Exception:
+            override = ""
     if override:
         return Path(override)
     return Path.home() / ".gld-readiness" / "usage_ledger.json"

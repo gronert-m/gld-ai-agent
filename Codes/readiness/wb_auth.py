@@ -28,6 +28,8 @@ from __future__ import annotations
 
 import os
 
+import gld_settings
+
 DEFAULT_BASE_URL = "https://azapimdev.worldbank.org/maifactory/openai/"
 DEFAULT_AUTH_ENV = "DEV_DESKTOP"
 DEFAULT_MODEL = "gpt-5.6-sol"
@@ -38,7 +40,7 @@ class CompanyAuthError(RuntimeError):
 
 
 def company_model() -> str:
-    return os.environ.get("MAIFACTORY_MODEL", DEFAULT_MODEL)
+    return gld_settings.get("MAIFACTORY_MODEL", DEFAULT_MODEL)
 
 
 def company_client():
@@ -48,11 +50,12 @@ def company_client():
     long chat session that starts getting 401s should simply call this again
     rather than try to refresh anything in place.
     """
-    team = os.environ.get("WB_TEAM_NAME", "").strip()
+    team = gld_settings.get("WB_TEAM_NAME")
     if not team:
         raise CompanyAuthError(
-            "WB_TEAM_NAME is not set. The gateway requires a team name on "
-            "every request. Set it once, for example: export WB_TEAM_NAME=gld"
+            "no team name is set. The gateway requires one on every request. "
+            "Run the setup once (harmonization-readiness --configure), or "
+            "set the WB_TEAM_NAME environment variable."
         )
 
     try:
@@ -72,7 +75,7 @@ def company_client():
             "openai SDK even though the model behind it may vary."
         ) from exc
 
-    auth_env = os.environ.get("WB_AUTH_ENV", DEFAULT_AUTH_ENV)
+    auth_env = gld_settings.get("WB_AUTH_ENV", DEFAULT_AUTH_ENV)
     try:
         credential = DesktopToken()
         token = credential.get_token(env=auth_env)
@@ -88,7 +91,7 @@ def company_client():
     token = getattr(token, "token", token)
 
     return OpenAI(
-        base_url=os.environ.get("MAIFACTORY_BASE_URL", DEFAULT_BASE_URL),
+        base_url=gld_settings.get("MAIFACTORY_BASE_URL", DEFAULT_BASE_URL),
         api_key=token,
         default_headers={
             "x-source-type": "interactive",

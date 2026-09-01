@@ -268,11 +268,14 @@ class TestCompanyAuth(unittest.TestCase):
     def test_missing_team_name_fails_with_the_fix(self):
         import os
         old = os.environ.pop("WB_TEAM_NAME", None)
+        os.environ["GLD_READINESS_CONFIG"] = "/nonexistent/config.json"
         try:
             with self.assertRaises(wb_auth.CompanyAuthError) as caught:
                 wb_auth.company_client()
             self.assertIn("WB_TEAM_NAME", str(caught.exception))
+            self.assertIn("--configure", str(caught.exception))
         finally:
+            os.environ.pop("GLD_READINESS_CONFIG", None)
             if old is not None:
                 os.environ["WB_TEAM_NAME"] = old
 
@@ -489,3 +492,48 @@ class TestUsageLedger(unittest.TestCase):
                 self.assertEqual(usage_ledger.today()["input_tokens"], 50)
             finally:
                 os.environ.pop("GLD_USAGE_LEDGER", None)
+
+
+class TestSettingsFile(unittest.TestCase):
+    def _with_config(self, contents: dict):
+        import os
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "config.json"
+        path.write_text(json.dumps(contents))
+        os.environ["GLD_READINESS_CONFIG"] = str(path)
+        self.addCleanup(lambda: os.environ.pop("GLD_READINESS_CONFIG", None))
+        return path
+
+    def test_the_file_fills_in_when_the_environment_is_empty(self):
+        import os
+        import gld_settings
+        os.environ.pop("WB_TEAM_NAME", None)
+        self._with_config({"WB_TEAM_NAME": "gld-from-file"})
+        self.assertEqual(gld_settings.get("WB_TEAM_NAME"), "gld-from-file")
+        self.assertEqual(wb_auth.company_model(), "gpt-5.6-sol")  # default holds
+
+    def test_the_environment_always_wins(self):
+        import os
+        import gld_settings
+        self._with_config({"WB_TEAM_NAME": "gld-from-file"})
+        os.environ["WB_TEAM_NAME"] = "gld-from-env"
+        try:
+            self.assertEqual(gld_settings.get("WB_TEAM_NAME"), "gld-from-env")
+        finally:
+            os.environ.pop("WB_TEAM_NAME", None)
+
+    def test_save_merges_and_a_corrupt_file_reads_as_empty(self):
+        import gld_settings
+        path = self._with_config({"WB_TEAM_NAME": "keep-me"})
+        gld_settings.save({"STATA_EXE": "C:/stata.exe"})
+        blob = json.loads(path.read_text())
+        self.assertEqual(blob["WB_TEAM_NAME"], "keep-me")
+        self.assertEqual(blob["STATA_EXE"], "C:/stata.exe")
+        path.write_text("{broken")
+        self.assertEqual(gld_settings.load(), {})
+        self.assertEqual(gld_settings.get("WB_TEAM_NAME", "fallback"), "fallback")
+
+
+if __name__ == "__main__":
+    unittest.main()

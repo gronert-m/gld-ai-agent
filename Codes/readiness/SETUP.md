@@ -68,7 +68,25 @@ Two notes:
   is usually already present on bank machines. If `import itsai` fails, ask
   your platform team.
 
-## Step 5 - Set your team name (once, permanent)
+## Step 5 - The one-time setup interview (replaces steps 5 and 6)
+
+```
+python Codes\readiness\run_readiness.py --configure
+```
+
+It asks three questions - your team name, where Stata lives (it searches
+`C:\Program Files` for you), and the gateway model - and writes them to
+`C:\Users\<you>\.gld-readiness\config.json`. That file is read on every
+run, so there is no `setx` and no new-window rule to remember. Each user has
+their own file. Environment variables still override it when set.
+
+To change a value later, run the same command again; press Enter to keep
+what is shown in brackets.
+
+Steps 5b and 6 below do the same job with environment variables instead.
+Use them only if you prefer `setx` or your machine blocks the config file.
+
+## Step 5b - Set your team name by environment variable (alternative)
 
 The bank gateway requires a team name on every request. It is the same value
 your platform team told you to put in their sample code.
@@ -88,7 +106,7 @@ It must print your team name. The team name is also how the pipeline decides
 to use the bank gateway: set means gateway, unset means it looks for
 `ANTHROPIC_API_KEY` instead.
 
-## Step 6 - Point at Stata (once, permanent)
+## Step 6 - Point at Stata by environment variable (alternative)
 
 The conversion step drives Stata, so Windows must know where Stata lives.
 
@@ -208,6 +226,9 @@ Every entry below is an error someone actually hit.
 
 | Variable | Required | What it does |
 |---|---|---|
+Every variable below can also live in `~\.gld-readiness\config.json`
+(written by `--configure`); a set environment variable always wins.
+
 | `WB_TEAM_NAME` | yes, for the gateway | The team the gateway bills; also selects the gateway backend |
 | `STATA_EXE` | for `--convert` | Full path to your Stata executable |
 | `MAIFACTORY_MODEL` | no | Gateway model name; default `gpt-5.6-sol` |
