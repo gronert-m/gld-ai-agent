@@ -64,6 +64,7 @@ REQUIRED_PACKAGES = {
     "pypdf": "pypdf",
     "yaml": "pyyaml",
     "docx": "python-docx",
+    "rich": "rich",
 }
 
 

@@ -8,3 +8,4 @@ pypdf           # PDF handover and document reading
 pyyaml          # classifier config files
 python-docx     # Word document conversion
 # anthropic     # only for --provider anthropic, off the bank network
+rich            # styled terminal output (falls back to plain everywhere else)
