@@ -18,7 +18,7 @@ shasum -a 256 classifier_prompt.txt
 
 | Label | Date | sha256 of `classifier_prompt.txt` | What changed |
 | --- | --- | --- | --- |
-| p3 | 2026-09-01 | `a66d254329b11c5203e3cfc3ad023f34977615970126b4ec0780ff8372ce75e1` | Candidate-first ontology prompt. The model returns zero or more `document_candidates` with decomposed classification fields, structured evidence, and candidate extent. Deterministic code creates filing plans and accepted occurrences. The eight reference blocks are injected again, `{{FILE_CONTEXT}}` last. Certainty is unchanged from p2. |
+| p3 | 2026-09-01 | `a66d254329b11c5203e3cfc3ad023f34977615970126b4ec0780ff8372ce75e1` | Candidate-first ontology prompt. The model returns zero or more `document_candidates` with decomposed classification fields, structured evidence, and candidate extent. Deterministic code creates filing plans and accepted occurrences. The seven reference blocks and the file context are injected again, `{{FILE_CONTEXT}}` last. Certainty is unchanged from p2. The schema descriptions no longer state the filing gate. |
 | p2 | 2026-08-21 | `3ffcc8fef9d776fa22198d98f364ffc0b162f334f80f83617163a256c01053e8` | Three-value certainty. `sure`, `review` and `not_applicable` replace binary `sure`/`unsure`. Section 11 rewritten: each value defined on its own, `review` named as a perfectly good answer that is often filed anyway, `not_applicable` reserved for a file that could not be judged at all. Unreadable now sets `not_applicable` (it was `unsure`). Unknown is never `sure`: `review` when the model read the file and could not choose, `not_applicable` when there was nothing to judge. Everything else unchanged from p1. |
 | p1 | 2026-08-21 | `00ccd566b8db908561f154af078f2d2d9cc03151deb7e8642ccbc8bb53e7e925` | First version. Propose the naming parts, never a filename. Echo the survey identifier and the current file name. Binary sure/unsure with `uncertain_fields`. Honest abstention (`unknown` for a genuine tie, `other` for readable-and-relevant-but-no-type). Primary-purpose classification plus the bundling rule for compound documents. `document_year_stated` read from the document itself. Evidence must name a concrete signal. The five model-raisable blocking flags. All reference lists injected, none retyped. |
 
@@ -158,7 +158,7 @@ the schema text that steers the model's output shape, or softening the schema
 description itself, which weakens the contract as documentation for people. Left
 as it is, and recorded rather than quietly relied on. Section 11 of the prompt
 already argues the point directly: a wrong `sure` costs more than a right
-`review`.
+`review`. (Superseded by version 3, below: the model no longer sees the gate.)
 
 **Still no number.** The ban on scores, percentages and probabilities is
 unchanged. The leftover `confidence: 0` on the taxonomy's unreadable hatch is
@@ -184,7 +184,7 @@ classification fields (`document_genre`, `reporting_frequency`,
 `classify.py` builds the filing plans and accepted occurrences from the
 candidates. The model never proposes a filename.
 
-**The eight reference blocks are injected, as in version 1.** The rewrite that
+**The seven reference blocks and the file context are injected, as in version 1.** The rewrite that
 produced this prompt had dropped every `{{PLACEHOLDER}}` marker, so a live run
 would have sent no taxonomy, no destination list, no language list, no token
 list, no readability statuses, no blocking-flag list, and no output schema.
@@ -195,6 +195,16 @@ order, with `{{FILE_CONTEXT}}` last. The test
 
 **Certainty is unchanged from version 2.** `sure`, `review`, and
 `not_applicable` keep their meanings.
+
+**The model no longer sees the shape of the filing gate.** The version 2
+schema carried the gate rule in its descriptions: a low-risk type is filed on
+`sure` or `review`, a high-risk type only on `sure`. Section 11 of the version
+2 prompt argued that a wrong `sure` costs more than a right `review`. The
+candidate-first schema has no such descriptions, and the p3 prompt has no
+section 11. `{{OUTPUT_SCHEMA}}` still injects the schema, but the schema text
+now says nothing about the gate. The gate itself is unchanged in `decide.py`
+and `contracts.py`. Whether to state the rule again, in the schema
+descriptions or in the prompt, is an owner call.
 
 **The version 2 row stays as it was.** The candidate-first prompt first landed
 under the p2 label, which rewrote that row in place. The p2 row records the
