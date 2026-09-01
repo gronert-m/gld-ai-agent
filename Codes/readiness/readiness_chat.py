@@ -99,6 +99,10 @@ DATA_REPORTS = {
     "stata_input_preparation.csv",
     "dataset_profiles.json",
     "manual_conversions.json",
+    "variable_completeness.json",
+    "variable_completeness.md",
+    "variable_completeness.csv",
+    "apply_labels_PROPOSED.do",
 }
 DOC_REPORTS = {
     "review_table.md",

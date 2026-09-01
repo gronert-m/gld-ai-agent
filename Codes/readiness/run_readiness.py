@@ -241,6 +241,32 @@ def main() -> None:
                          str(survey), "--metadata-dir", str(metadata_dir)],
                     )
 
+    # -- step 1b: variable label completeness (free, local, report only) ---
+    ui.step("variable completeness")
+    try:
+        sys.path.insert(0, str(CODES / "varprofile"))
+        import completeness as varcomplete  # noqa: PLC0415
+
+        datasets = sorted(survey.rglob("Data/Stata/*.dta"))
+        if not datasets:
+            print("   skipped: no .dta in Data/Stata yet.")
+        for dataset in datasets:
+            summary = varcomplete.check(survey, dataset)
+            target = (metadata_dir / "variable_completeness"
+                      if len(datasets) > 1 else metadata_dir)
+            if len(datasets) > 1:
+                target = target / dataset.stem
+            varcomplete.write_reports(summary, target)
+            do_file = varcomplete.write_apply_labels_do(summary, dataset, target)
+            counts = summary["counts"]
+            print(f"   {dataset.name}: {counts['complete']}/{counts['variables']}"
+                  f" labelled, {counts['closed_by_exact_source']} recoverable"
+                  f" exactly, {counts['unresolved']} unresolved")
+            if do_file:
+                print(f"     proposed label recovery (NOT run): {do_file.name}")
+    except Exception as exc:
+        print(f"   skipped: {type(exc).__name__}: {exc}")
+
     # -- step 2: doc-review (needs a model backend) ------------------------
     doc_dir = None
     for candidate in (*sorted(survey.glob("*_M/Doc")), survey / "Doc",
