@@ -520,3 +520,25 @@ class TestDependencyPreflight(unittest.TestCase):
         finally:
             run_readiness.REQUIRED_PACKAGES.clear()
             run_readiness.REQUIRED_PACKAGES.update(old)
+
+
+class TestGldPackInChat(unittest.TestCase):
+    def test_pack_mounts_with_the_survey_tools(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            survey = make_survey(Path(tmp))
+            meta = Path(tmp) / "metadata"; meta.mkdir()
+            tools, dispatch = rc.build_tools(meta, None, survey_root=survey)
+            names = {t["name"] for t in tools}
+            self.assertIn("analyze_gld_classification", names)
+            self.assertIn("run_gld_audit", names)
+            out = json.loads(dispatch("run_gld_audit", {"root": "."}))
+            self.assertTrue(out["ok"])
+            # survey tools still dispatch alongside the pack
+            self.assertIn("a.csv", dispatch("list_files", {"subfolder": "Data/Stata"}))
+
+    def test_no_survey_root_means_no_pack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = Path(tmp) / "metadata"; meta.mkdir()
+            tools, dispatch = rc.build_tools(meta, None)
+            self.assertNotIn("run_gld_audit", {t["name"] for t in tools})
+            self.assertIn("unknown tool", dispatch("run_gld_audit", {}))

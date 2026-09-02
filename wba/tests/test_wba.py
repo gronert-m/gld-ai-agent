@@ -214,3 +214,26 @@ class TestReviewFixes(unittest.TestCase):
         self.tools.make_dir("newdir")  # must not raise
         record = json.loads((self.root / ".wba" / "actions.json").read_text())
         self.assertEqual(record["actions"][-1]["action"], "make_dir")
+
+
+class TestPacks(unittest.TestCase):
+    def test_gld_pack_mounts_and_dispatches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_workspace(Path(tmp))
+            registry = wba.mount_packs(["gld"], root)
+            self.assertEqual(registry.names(),
+                             ["analyze_gld_classification",
+                              "audit_gld_variable_coding", "run_gld_audit"])
+            dispatch = wba.build_dispatch(wba.WorkspaceTools(root), registry)
+            out = json.loads(dispatch("run_gld_audit", {"root": "."}))
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["surveys_scanned"], 0)
+            # workspace tools still work alongside the pack
+            self.assertIn("notes.txt", dispatch("list_dir", {}))
+
+    def test_no_pack_means_no_registry(self):
+        self.assertIsNone(wba.mount_packs([], Path(".")))
+
+    def test_unknown_pack_is_refused(self):
+        with self.assertRaises(SystemExit):
+            wba.mount_packs(["nope"], Path("."))

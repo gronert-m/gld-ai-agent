@@ -467,7 +467,32 @@ def tool_schemas() -> list[dict]:
     ]
 
 
-def build_dispatch(tools: WorkspaceTools):
+def _pack_gate(name: str, args: dict) -> bool:
+    """The gate for any gated pack tool: the same red box the file verbs use."""
+    lines = [f"RUN {name} with:"] + [f"  {k}: {v!r}" for k, v in args.items()]
+    return WorkspaceTools._confirm(f"run {name}", lines, input)
+
+
+def mount_packs(names: list[str], workspace: Path):
+    """Mount named tool packs from Codes/tools; returns a registry or None."""
+    if not names:
+        return None
+    tools_dir = HERE.parent / "Codes" / "tools"
+    if str(tools_dir) not in sys.path:
+        sys.path.insert(0, str(tools_dir))
+    from packs import gld_pack  # noqa: PLC0415
+    from registry import ToolRegistry  # noqa: PLC0415
+
+    registry = ToolRegistry(gate=_pack_gate)
+    for name in names:
+        if name == "gld":
+            gld_pack(registry, workspace)
+        else:
+            raise SystemExit(f"unknown pack: {name}")
+    return registry
+
+
+def build_dispatch(tools: WorkspaceTools, registry=None):
     def dispatch(name: str, args: dict) -> str:
         try:
             if name == "list_dir":
@@ -494,6 +519,8 @@ def build_dispatch(tools: WorkspaceTools):
                 return tools.make_dir(str(args.get("path", "")))
             if name == "run_command":
                 return tools.run_command(str(args.get("command", "")))
+            if registry is not None and registry.has(name):
+                return registry.execute(name, args)
             return f"unknown tool: {name}"
         except Exception as exc:  # surfaced to the model, never crashes the chat
             return f"tool {name} failed: {type(exc).__name__}: {exc}"
@@ -507,6 +534,9 @@ def main() -> None:
                         help="the folder this agent works in")
     parser.add_argument("--provider", choices=("company", "anthropic"),
                         default="company")
+    parser.add_argument("--pack", action="append", default=[], choices=["gld"],
+                        help="mount a tool pack from Codes/tools "
+                             "(gld: the GLD audit tools; repeatable)")
     args = parser.parse_args()
 
     workspace = args.workspace.resolve()
@@ -515,8 +545,19 @@ def main() -> None:
 
     tools_obj = WorkspaceTools(workspace)
     tools = tool_schemas()
-    dispatch = build_dispatch(tools_obj)
+    registry = mount_packs(args.pack, workspace)
+    if registry is not None:
+        tools = tools + registry.schemas()
+    dispatch = build_dispatch(tools_obj, registry)
     system_text = SYSTEM + f"\n\nThe workspace folder is: {workspace}"
+    if registry is not None:
+        system_text += (
+            "\n\nThis session also mounts the GLD audit pack: "
+            + ", ".join(registry.names())
+            + ". These are read-only static audits of GLD survey folders and "
+            "harmonization do-files. Results are JSON; summarise the findings "
+            "for the user and cite the paths and line numbers they carry."
+        )
 
     if args.provider == "company":
         try:
