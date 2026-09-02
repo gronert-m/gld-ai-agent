@@ -115,7 +115,8 @@ def _render(result: Any) -> str:
         text = json.dumps(result, indent=2, default=str, ensure_ascii=False)
     if len(text) > MAX_RESULT_CHARS:
         return text[:MAX_RESULT_CHARS] + (
-            f"\n[truncated: {len(text) - MAX_RESULT_CHARS:,} more characters; "
-            "narrow the request with a smaller root or lower max_* limits]"
+            f"\n[truncated: {len(text) - MAX_RESULT_CHARS:,} more characters; the "
+            "text above is cut mid-JSON. Narrow the request: a smaller root, "
+            "fewer checks, or lower max_* limits]"
         )
     return text

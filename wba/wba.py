@@ -484,7 +484,8 @@ def mount_packs(names: list[str], workspace: Path):
     from registry import ToolRegistry  # noqa: PLC0415
 
     registry = ToolRegistry(gate=_pack_gate)
-    for name in names:
+    # --pack is repeatable, and a repeated name must not register twice.
+    for name in dict.fromkeys(names):
         if name == "gld":
             gld_pack(registry, workspace)
         else:

@@ -234,6 +234,14 @@ class TestPacks(unittest.TestCase):
     def test_no_pack_means_no_registry(self):
         self.assertIsNone(wba.mount_packs([], Path(".")))
 
+    def test_a_repeated_pack_mounts_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_workspace(Path(tmp))
+            registry = wba.mount_packs(["gld", "gld"], root)
+            self.assertEqual(registry.names(),
+                             ["analyze_gld_classification",
+                              "audit_gld_variable_coding", "run_gld_audit"])
+
     def test_unknown_pack_is_refused(self):
         with self.assertRaises(SystemExit):
             wba.mount_packs(["nope"], Path("."))

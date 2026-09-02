@@ -3,18 +3,17 @@ from __future__ import annotations
 import re
 from collections import Counter
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Iterable
 
 from gld_folders import (
     HARM_NAME,
-    MASTER_NAME,
-    SURVEY_NAME,
     SurveyFolder,
     discover_surveys,
     matching_master,
     survey_context,
+    unrecognised_children,
 )
-from safety import resolve_inside_workspace
+from safety import is_inside_workspace, resolve_inside_workspace
 from stata_analysis import (
     analyze_stata_variable,
     find_hardcoded_paths,
@@ -45,6 +44,7 @@ def run_gld_audit(
     variables: list[str] | None = None,
     max_surveys: int = 1_000,
     max_issues: int = 2_000,
+    max_reports: int = 100,
 ) -> dict[str, Any]:
     """Run named, deterministic checks across GLD survey folders."""
 
@@ -55,6 +55,7 @@ def run_gld_audit(
         raise ValueError(f"Unknown GLD checks: {unknown}")
     _validate_limit(max_surveys, 10_000, "max_surveys")
     _validate_limit(max_issues, 20_000, "max_issues")
+    _validate_limit(max_reports, 10_000, "max_reports")
     variables = variables or ["weight"]
 
     audit_root = resolve_inside_workspace(workspace, root)
@@ -69,7 +70,7 @@ def run_gld_audit(
     classification_reports: list[dict[str, Any]] = []
 
     for survey in surveys:
-        do_files = _survey_do_files(survey)
+        do_files = _survey_do_files(survey, workspace)
         if "folder_structure" in selected:
             issues.extend(_check_folder_structure(survey, workspace))
         if "naming" in selected:
@@ -109,23 +110,29 @@ def run_gld_audit(
         )
 
     issues_truncated = len(issues) > max_issues
-    issues = issues[:max_issues]
+    reports_truncated = (
+        max(len(variable_reports), len(classification_reports)) > max_reports
+    )
     severity_counts = Counter(issue["severity"] for issue in issues)
+    # The totals come before the lists so they survive when the registry cuts
+    # a long result, and they count every issue found, not only the kept ones.
     return {
         "ok": True,
         "root": _relative(audit_root, workspace),
         "checks": selected,
         "surveys_scanned": len(surveys),
         "surveys_truncated": surveys_truncated,
-        "issues": issues,
-        "issues_truncated": issues_truncated,
         "summary": {
             "errors": severity_counts["error"],
             "warnings": severity_counts["warning"],
             "info": severity_counts["info"],
         },
-        "variable_coding": variable_reports,
-        "classification_coding": classification_reports,
+        "issues_found": len(issues),
+        "issues_truncated": issues_truncated,
+        "reports_truncated": reports_truncated,
+        "issues": issues[:max_issues],
+        "variable_coding": variable_reports[:max_reports],
+        "classification_coding": classification_reports[:max_reports],
     }
 
 
@@ -141,7 +148,7 @@ def audit_gld_variable_coding(
     workspace = Path(workspace).resolve()
     _validate_limit(max_files, 20_000, "max_files")
     target = resolve_inside_workspace(workspace, root)
-    do_files, truncated = _find_do_files(target, max_files)
+    do_files, truncated = _find_do_files(target, max_files, workspace)
     reports = _variable_reports(do_files, [variable], workspace)
     counts = Counter(report["status"] for report in reports)
     return {
@@ -216,6 +223,19 @@ def _check_folder_structure(
             )
     for harmonized in survey.harmonized:
         issues.extend(_missing_directories(harmonized, harm_required, survey, workspace))
+    for child in unrecognised_children(survey):
+        issues.append(
+            _survey_issue(
+                "folder_structure",
+                "warning",
+                "unrecognised_gld_child",
+                survey,
+                child,
+                "Folder looks like a GLD child but does not follow _V##_M or "
+                "_V##_M_V##_A_GLD, so the checks skip it.",
+                workspace,
+            )
+        )
     return issues
 
 
@@ -236,7 +256,7 @@ def _missing_directories(
             workspace,
         )
         for relative in required
-        if not (base / relative).is_dir()
+        if not _is_dir_inside(base / relative, workspace)
     ]
 
 
@@ -256,8 +276,8 @@ def _check_naming(survey: SurveyFolder, workspace: Path) -> list[dict[str, Any]]
         )
     for harmonized in survey.harmonized:
         programs = harmonized / "Programs"
-        if programs.is_dir():
-            do_files = sorted(programs.glob("*.do"))
+        if _is_dir_inside(programs, workspace):
+            do_files = _files_inside(programs.glob("*.do"), workspace)
             if not do_files:
                 issues.append(
                     _survey_issue(
@@ -285,9 +305,9 @@ def _check_naming(survey: SurveyFolder, workspace: Path) -> list[dict[str, Any]]
                         )
                     )
         outputs = harmonized / "Data" / "Harmonized"
-        if outputs.is_dir():
+        if _is_dir_inside(outputs, workspace):
             expected_output = f"{harmonized.name}_ALL.dta"
-            for output in outputs.glob("*.dta"):
+            for output in _files_inside(outputs.glob("*.dta"), workspace):
                 if output.name != expected_output:
                     issues.append(
                         _survey_issue(
@@ -311,8 +331,10 @@ def _check_documentation(
     for folder in (*survey.masters, *survey.harmonized):
         technical = folder / "Doc" / "Technical"
         readmes = (
-            list(technical.glob("Where is this data from - ReadMe.txt"))
-            if technical.is_dir()
+            _files_inside(
+                technical.glob("Where is this data from - ReadMe.txt"), workspace
+            )
+            if _is_dir_inside(technical, workspace)
             else []
         )
         if len(readmes) != 1:
@@ -336,8 +358,8 @@ def _check_documentation(
             (Path("Doc/Questionnaires"), "questionnaire_document_mismatch"),
             (Path("Doc/Technical"), "technical_document_mismatch"),
         ):
-            raw_files = _relative_file_set(master / relative)
-            harmonized_files = _relative_file_set(harmonized / relative)
+            raw_files = _relative_file_set(master / relative, workspace)
+            harmonized_files = _relative_file_set(harmonized / relative, workspace)
             missing = sorted(raw_files - harmonized_files)
             if missing:
                 issues.append(
@@ -353,7 +375,9 @@ def _check_documentation(
                     )
                 )
         questionnaire_dir = master / "Doc" / "Questionnaires"
-        if questionnaire_dir.is_dir() and not any(questionnaire_dir.iterdir()):
+        if _is_dir_inside(questionnaire_dir, workspace) and not any(
+            questionnaire_dir.iterdir()
+        ):
             issues.append(
                 _survey_issue(
                     "documentation",
@@ -612,38 +636,58 @@ def _classification_report(
     return report, issues
 
 
-def _find_do_files(root: Path, max_files: int) -> tuple[list[Path], bool]:
+def _find_do_files(
+    root: Path,
+    max_files: int,
+    workspace: Path,
+) -> tuple[list[Path], bool]:
     if root.is_file():
         if root.suffix.lower() != ".do":
             raise ValueError("root must be a directory or a .do file")
         return [root], False
-    candidates = sorted(path for path in root.rglob("*.do") if path.is_file())
+    candidates = _files_inside(root.rglob("*.do"), workspace)
+    # Prefer do-files under a harmonized folder, by the same name rule
+    # discover_surveys applies. With none, every do-file under root is scanned.
     harmonization = [
         path
         for path in candidates
-        if "Programs" in path.parts and any(part.endswith("_A_GLD") for part in path.parts)
+        if "Programs" in path.parts and any(HARM_NAME.match(part) for part in path.parts)
     ]
     selected = harmonization or candidates
     return selected[:max_files], len(selected) > max_files
 
 
-def _survey_do_files(survey: SurveyFolder) -> list[Path]:
+def _survey_do_files(survey: SurveyFolder, workspace: Path) -> list[Path]:
     return sorted(
         path
         for harmonized in survey.harmonized
-        for path in (harmonized / "Programs").glob("*.do")
-        if path.is_file()
+        for path in _files_inside((harmonized / "Programs").glob("*.do"), workspace)
     )
 
 
-def _relative_file_set(path: Path) -> set[str]:
-    if not path.is_dir():
+def _relative_file_set(path: Path, workspace: Path) -> set[str]:
+    if not _is_dir_inside(path, workspace):
         return set()
     return {
         file.relative_to(path).as_posix()
-        for file in path.rglob("*")
-        if file.is_file()
+        for file in _files_inside(path.rglob("*"), workspace)
     }
+
+
+def _is_dir_inside(path: Path, workspace: Path) -> bool:
+    """A folder the audit may look into: a directory whose real location is
+    under the workspace. A symlink that points outside counts as absent."""
+    return path.is_dir() and is_inside_workspace(path, workspace)
+
+
+def _files_inside(paths: Iterable[Path], workspace: Path) -> list[Path]:
+    """The regular files among ``paths`` whose real location is under the
+    workspace, sorted. This is the one filter every walk goes through."""
+    return sorted(
+        path
+        for path in paths
+        if path.is_file() and is_inside_workspace(path, workspace)
+    )
 
 
 def _literal_assignment(text: str, variable: str) -> str | None:
@@ -700,10 +744,20 @@ def _issue(
 
 
 def _relative(path: Path, workspace: Path) -> str:
-    try:
-        return path.resolve().relative_to(workspace).as_posix()
-    except ValueError:
-        return str(path.resolve())
+    """Name a path for the report by where it sits under the workspace.
+
+    The lexical location is tried first, so a symlink is named by its own
+    position and never by its target. A path outside the workspace by both
+    measures is refused, and the refusal carries no path.
+    """
+    for candidate in (path, path.resolve()):
+        try:
+            return candidate.relative_to(workspace).as_posix()
+        except ValueError:
+            continue
+    raise ValueError(
+        "A scanned path sits outside the workspace; the audit refuses to report it."
+    )
 
 
 def _validate_limit(value: int, maximum: int, name: str) -> None:

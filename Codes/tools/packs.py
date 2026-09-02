@@ -43,6 +43,11 @@ def gld_pack(registry: ToolRegistry, workspace: Path | str) -> None:
                                 "maximum": 10000, "default": 1000},
                 "max_issues": {"type": "integer", "minimum": 1,
                                "maximum": 20000, "default": 2000},
+                "max_reports": {"type": "integer", "minimum": 1,
+                                "maximum": 10000, "default": 100,
+                                "description": "Cap on the per-do-file "
+                                               "variable_coding and "
+                                               "classification_coding reports."},
             },
             "additionalProperties": False,
         },

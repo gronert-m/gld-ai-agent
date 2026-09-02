@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import classifications
 import gld_audit
+import gld_folders
 from packs import gld_pack
 from registry import ToolRegistry
 
@@ -168,6 +169,80 @@ class GldAuditToolTests(unittest.TestCase):
 
         self.assertFalse(result["ok"])
         self.assertEqual(result["error_type"], "ValueError")
+
+    def test_summary_counts_every_issue_and_comes_before_the_lists(self) -> None:
+        (self.harmonized / "Data" / "Additional Data").rmdir()
+        (self.harmonized / "Work").rmdir()
+
+        result = gld_audit.run_gld_audit(workspace=self.workspace,
+            root="GFFS",
+            checks=["folder_structure"],
+            max_issues=1,
+        )
+
+        self.assertTrue(result["issues_truncated"])
+        self.assertEqual(len(result["issues"]), 1)
+        self.assertEqual(result["issues_found"], 2)
+        self.assertEqual(result["summary"]["errors"], 2)
+        keys = list(result)
+        self.assertLess(keys.index("summary"), keys.index("issues"))
+
+    def test_max_reports_caps_the_per_file_reports(self) -> None:
+        second = self.harmonized / "Programs" / "second.do"
+        second.write_text(self._valid_do_file(self.harmonized.name), encoding="utf-8")
+
+        result = gld_audit.run_gld_audit(workspace=self.workspace,
+            root="GFFS",
+            checks=["variable_coding", "classification_coding"],
+            max_reports=1,
+        )
+
+        self.assertTrue(result["reports_truncated"])
+        self.assertEqual(len(result["variable_coding"]), 1)
+        self.assertEqual(len(result["classification_coding"]), 1)
+
+    def test_a_short_form_harmonized_folder_is_named_in_the_report(self) -> None:
+        short = self.survey / "ARM_2024_LFS_V01_M_A_GLD"
+        (short / "Programs").mkdir(parents=True)
+
+        result = gld_audit.run_gld_audit(workspace=self.workspace,
+            root="GFFS",
+            checks=["folder_structure"],
+        )
+
+        flagged = [
+            issue["path"]
+            for issue in result["issues"]
+            if issue["code"] == "unrecognised_gld_child"
+        ]
+        self.assertEqual(flagged, ["GFFS/ARM/ARM_2024_LFS/ARM_2024_LFS_V01_M_A_GLD"])
+
+    def test_survey_context_names_the_container_not_a_misnamed_child(self) -> None:
+        short = self.survey / "ARM_2024_LFS_V01_M_A_GLD" / "Programs"
+        short.mkdir(parents=True)
+
+        self.assertEqual(gld_folders.survey_context(short / "harm.do"), "ARM_2024_LFS")
+        self.assertEqual(gld_folders.survey_context(self.do_file), "ARM_2024_LFS")
+        self.assertIsNone(gld_folders.survey_context(self.workspace / "GFFS" / "x.do"))
+
+    def test_the_short_harmonized_form_is_not_preferred(self) -> None:
+        # Only a HARM_NAME folder is preferred; a short-form tree falls back
+        # to every do-file under root, and both carry the container's name.
+        container = self.workspace / "GFFS" / "BOL_2024_LFS"
+        raw = container / "BOL_2024_LFS_V01_M" / "Programs"
+        raw.mkdir(parents=True)
+        (raw / "raw.do").write_text("gen weight = 2\n", encoding="utf-8")
+        short = container / "BOL_2024_LFS_V01_M_A_GLD" / "Programs"
+        short.mkdir(parents=True)
+        (short / "harm.do").write_text("gen weight = 1\n", encoding="utf-8")
+
+        result = gld_audit.audit_gld_variable_coding(workspace=self.workspace,
+            root="GFFS/BOL_2024_LFS",
+            variable="weight",
+        )
+
+        self.assertEqual(result["files_scanned"], 2)
+        self.assertEqual({r["survey"] for r in result["results"]}, {"BOL_2024_LFS"})
 
     def _make_survey(self) -> tuple[Path, Path, Path, Path]:
         base = "ARM_2024_LFS"

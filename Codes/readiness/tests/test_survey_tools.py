@@ -7,6 +7,8 @@ Work/harmonization-readiness/metadata.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import shutil
 import subprocess
@@ -14,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -139,7 +142,7 @@ class TestPipeline(unittest.TestCase):
             # The real GLD shape: a container holding the *_M / *_A_GLD pair.
             container = Path(tmp) / "SCN_2024_LFS"
             shutil.copytree(FIXTURE_SURVEY, container / "SCN_2024_LFS_V01_M")
-            (container / "SCN_2024_LFS_V01_M_A_GLD").mkdir()
+            (container / "SCN_2024_LFS_V01_M_V01_A_GLD").mkdir()
             doc = container / "SCN_2024_LFS_V01_M" / "Doc"
             doc.mkdir()
             (doc / "questionnaire.pdf").write_bytes(b"%PDF-1.4 stub")
@@ -150,7 +153,7 @@ class TestPipeline(unittest.TestCase):
                 capture_output=True, text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            out_root = (container / "SCN_2024_LFS_V01_M_A_GLD" / "Work"
+            out_root = (container / "SCN_2024_LFS_V01_M_V01_A_GLD" / "Work"
                         / "harmonization-readiness")
             report = out_root / "metadata" / "data_check.json"
             self.assertTrue(report.exists(), result.stdout)
@@ -242,8 +245,8 @@ class TestReviewLoopTools(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             container = Path(tmp) / "SCN_2024_LFS"
             shutil.copytree(FIXTURE_SURVEY, container / "SCN_2024_LFS_V01_M")
-            (container / "SCN_2024_LFS_V01_M_A_GLD").mkdir()
-            meta = container / "SCN_2024_LFS_V01_M_A_GLD" / "Work" / "hr" / "metadata"
+            (container / "SCN_2024_LFS_V01_M_V01_A_GLD").mkdir()
+            meta = container / "SCN_2024_LFS_V01_M_V01_A_GLD" / "Work" / "hr" / "metadata"
             meta.mkdir(parents=True)
             tools = SurveyTools(container, metadata_dir=meta)
             self.assertIn("run the check first", tools.diff_reports())
@@ -435,7 +438,7 @@ class TestUnfileWiring(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             container = Path(tmp) / "SCN_2024_LFS"
             shutil.copytree(FIXTURE_SURVEY, container / "SCN_2024_LFS_V01_M")
-            (container / "SCN_2024_LFS_V01_M_A_GLD").mkdir()
+            (container / "SCN_2024_LFS_V01_M_V01_A_GLD").mkdir()
             doc = container / "SCN_2024_LFS_V01_M" / "Doc"
             q = doc / "Questionnaires"
             q.mkdir(parents=True)
@@ -452,7 +455,7 @@ class TestUnfileWiring(unittest.TestCase):
             self.assertTrue((doc / "final questionnaire.pdf").exists(),
                             result.stdout + result.stderr)
             self.assertTrue((q / "SCN_2024_LFS_Q-Main.pdf").exists())
-            out_root = (container / "SCN_2024_LFS_V01_M_A_GLD" / "Work"
+            out_root = (container / "SCN_2024_LFS_V01_M_V01_A_GLD" / "Work"
                         / "harmonization-readiness")
             record = json.loads(
                 (out_root / "docreview" / "unfiled_documents.json").read_text())
@@ -473,7 +476,7 @@ class TestConvertGate(unittest.TestCase):
                 Path(FIXTURE_SURVEY).parents[1] / "S2_convert_needed"
                 / "SCN_2024_LFS_V01_M",
                 container / "SCN_2024_LFS_V01_M")
-            (container / "SCN_2024_LFS_V01_M_A_GLD").mkdir()
+            (container / "SCN_2024_LFS_V01_M_V01_A_GLD").mkdir()
             stata = container / "SCN_2024_LFS_V01_M" / "Data" / "Stata"
             before = sorted(p.name for p in stata.iterdir()) if stata.is_dir() else []
             result = subprocess.run(
@@ -525,16 +528,54 @@ class TestDependencyPreflight(unittest.TestCase):
 class TestGldPackInChat(unittest.TestCase):
     def test_pack_mounts_with_the_survey_tools(self):
         with tempfile.TemporaryDirectory() as tmp:
-            survey = make_survey(Path(tmp))
+            # The shape run_readiness.py passes: the container, not the _M folder.
+            container = Path(tmp) / "GEO_2024_LFS"
+            raw = container / "GEO_2024_LFS_V01_M"
+            (raw / "Data" / "Stata").mkdir(parents=True)
+            (raw / "Data" / "Stata" / "a.csv").write_text("id\n1\n")
+            (container / "GEO_2024_LFS_V01_M_V01_A_GLD" / "Programs").mkdir(parents=True)
             meta = Path(tmp) / "metadata"; meta.mkdir()
-            tools, dispatch = rc.build_tools(meta, None, survey_root=survey)
+            tools, dispatch = rc.build_tools(meta, None, survey_root=container)
             names = {t["name"] for t in tools}
             self.assertIn("analyze_gld_classification", names)
             self.assertIn("run_gld_audit", names)
             out = json.loads(dispatch("run_gld_audit", {"root": "."}))
             self.assertTrue(out["ok"])
+            self.assertEqual(out["surveys_scanned"], 1)
+            # paths are relative to the container the pack was bound to
+            self.assertTrue(all(i["path"].startswith("GEO_2024_LFS_V01_M")
+                                for i in out["issues"]), out["issues"])
             # survey tools still dispatch alongside the pack
-            self.assertIn("a.csv", dispatch("list_files", {"subfolder": "Data/Stata"}))
+            self.assertIn("a.csv", dispatch(
+                "list_files", {"subfolder": "GEO_2024_LFS_V01_M/Data/Stata"}))
+
+    def test_a_broken_pack_fails_loudly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            survey = make_survey(Path(tmp))
+            meta = Path(tmp) / "metadata"; meta.mkdir()
+            saved = sys.modules.get("packs")
+            sys.modules["packs"] = None  # makes `import packs` raise ImportError
+            try:
+                with self.assertRaises(ImportError):
+                    rc.build_tools(meta, None, survey_root=survey)
+            finally:
+                if saved is None:
+                    sys.modules.pop("packs", None)
+                else:
+                    sys.modules["packs"] = saved
+
+    def test_an_absent_tools_folder_is_said_out_loud(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            survey = make_survey(Path(tmp))
+            meta = Path(tmp) / "metadata"; meta.mkdir()
+            buffer = io.StringIO()
+            with mock.patch.object(rc, "TOOLS_DIR", Path(tmp) / "nowhere"), \
+                    contextlib.redirect_stdout(buffer):
+                tools, dispatch = rc.build_tools(meta, None, survey_root=survey)
+            names = {t["name"] for t in tools}
+            self.assertNotIn("run_gld_audit", names)
+            self.assertIn("list_files", names)
+            self.assertIn("not mounted", buffer.getvalue())
 
     def test_no_survey_root_means_no_pack(self):
         with tempfile.TemporaryDirectory() as tmp:

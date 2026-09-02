@@ -5,7 +5,7 @@
 
 The survey folder is the container that holds the raw and harmonized pair,
 for example GEO_2024_LFS with GEO_2024_LFS_V01_M and
-GEO_2024_LFS_V01_M_A_GLD inside it. That is the same folder data-check takes.
+GEO_2024_LFS_V01_M_V01_A_GLD inside it. That is the same folder data-check takes.
 
 Runs the checks on one survey, in order, and then opens the chat over the
 results:

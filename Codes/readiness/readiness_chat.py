@@ -45,6 +45,9 @@ import wb_auth
 
 ANTHROPIC_MODEL = "claude-opus-4-8"
 MAX_REPORT_CHARS = 40_000
+# Where the mountable tool packs live. A module constant so a test can point
+# it at an empty folder.
+TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
 
 # Session-wide token tally, filled from every reply's usage block. Input
 # tokens grow with the conversation (the history is resent or referenced
@@ -318,19 +321,20 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
         )
         tools = tools + survey_tools_mod.tool_schemas()
         # The GLD audit pack rides along with the survey tools: the same
-        # survey root, the same read-only character, no gate needed.
-        tools_dir = Path(__file__).resolve().parent.parent / "tools"
-        if str(tools_dir) not in sys.path:
-            sys.path.insert(0, str(tools_dir))
-        try:
+        # survey root, the same read-only character, no gate needed. A broken
+        # pack fails loudly, the way wba.mount_packs does. Only an absent
+        # folder is tolerated, and it is said out loud.
+        if TOOLS_DIR.is_dir():
+            if str(TOOLS_DIR) not in sys.path:
+                sys.path.insert(0, str(TOOLS_DIR))
             from packs import gld_pack  # noqa: PLC0415
             from registry import ToolRegistry  # noqa: PLC0415
-        except ImportError:
-            registry = None  # an older checkout without Codes/tools still chats
-        else:
+
             registry = ToolRegistry()
             gld_pack(registry, survey_root)
             tools = tools + registry.schemas()
+        else:
+            ui.warn(f"GLD audit pack not mounted: no folder {TOOLS_DIR}")
 
     def dispatch(name: str, args: dict) -> str:
         try:

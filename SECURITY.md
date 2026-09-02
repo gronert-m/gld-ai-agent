@@ -123,7 +123,7 @@ reflexively. This is the residual risk that cannot be engineered away in the
 tool, and it is the strongest argument for scoping who gets `wba` and for
 keeping the audit logs.
 
-**Two real findings, both from adversarial review of this code, both fixed:**
+**Three real findings, all from adversarial review of this code, all fixed:**
 
 1. `open_file` originally allowed `.py`, `.R`, `.do`, and `.html`. On Windows,
    "opening" those runs them, so an injected "open build.py to see results"
@@ -134,9 +134,16 @@ keeping the audit logs.
    move the terminal cursor and rewrite the confirmation prompt that had
    already been printed, so a person could approve an action different from
    the one displayed. Control characters are now neutralised before display.
+3. The GLD audit tools in `Codes/tools` confined only the folder the model
+   named, not the files found under it. A symlink planted inside a survey
+   folder, named like a GLD child or a do-file, pulled lines from any file
+   the user could read into the audit's evidence, and the report echoed the
+   real absolute path. Every path the walks find is now kept only when its
+   real location is under the workspace. A symlink that points outside is
+   treated as absent, and a refusal never echoes the target.
 
-Both were found by deliberately attacking the code before deployment, not in
-production. That review practice is part of the control set and should
+All three were found by deliberately attacking the code before deployment, not
+in production. That review practice is part of the control set and should
 continue for any new capability.
 
 ## 5. Controls in place
