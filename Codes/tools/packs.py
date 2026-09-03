@@ -112,23 +112,42 @@ def gld_pack(registry: ToolRegistry, workspace: Path | str) -> None:
     )
 
 
-def nesstar_pack(registry: ToolRegistry, workspace: Path | str) -> None:
+def nesstar_pack(
+    registry: ToolRegistry,
+    workspace: Path | str,
+    metadata_dir: Path | str | None = None,
+    recorded_by: str | None = None,
+) -> None:
     """Mount the raw-data conversion tools, confined to ``workspace``.
 
     One tool, and it writes. It is registered gated, so nothing reaches the
     disk until the person at the keyboard reads the box and types yes.
+
+    ``metadata_dir`` is where the conversion report and the two receipts go.
+    It is bound here rather than exposed in the schema, so the model cannot
+    redirect the records; left out, it is inferred from the survey layout.
+    ``recorded_by`` names who confirmed the conversion, defaulting to the
+    account running the agent.
     """
     ws = Path(workspace).resolve()
 
     registry.register(
         name="convert_nesstar_to_dta",
-        function=lambda **kw: nesstar.convert_nesstar_to_dta(workspace=ws, **kw),
+        function=lambda **kw: nesstar.convert_nesstar_to_dta(
+            workspace=ws,
+            metadata_dir=metadata_dir,
+            recorded_by=recorded_by,
+            **kw,
+        ),
         description=(
             "Convert every dataset inside a .Nesstar container to a separate "
             "validated Stata .dta file, using the companion DDI XML for "
             "variable labels. The source container is never modified and "
             "every output is reopened before it is published. Values are "
-            "written as text, so survey codes keep their leading zeros. "
+            "written as text, so survey codes keep their leading zeros. It "
+            "also writes a re-runnable conversion script into Programs/, a "
+            "report, and a provenance entry data-check reads, so the .dta "
+            "files it makes are explained by a record on disk. "
             "WRITES FILES: the person at the keyboard must type yes first."
         ),
         parameters={

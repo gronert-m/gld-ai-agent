@@ -81,6 +81,12 @@ pip install "nesstar-converter>=1.0.7,<2"
 Install it only when you meet such a survey. Without it the conversion tool
 says what is missing and the rest of the pipeline is unaffected.
 
+A conversion writes its own record: a script in the raw folder's `Programs\`
+that runs it again, `nesstar_conversion.md` beside the other reports, and an
+entry in `manual_conversions.json` that data-check reads and re-checks. To
+check the files later without converting anything, run that script with
+`--verify-only`.
+
 ## Step 5 - The one-time setup interview (replaces steps 5 and 6)
 
 ```

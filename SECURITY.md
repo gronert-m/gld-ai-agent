@@ -36,6 +36,7 @@ endpoint is contacted.
 | Dataset summaries | readiness chat | Means, medians, counts, missing counts |
 | **Raw microdata rows** | readiness chat (`preview_rows`) | Capped at 15 rows and 25 columns |
 | Arbitrary file contents | wba | Whatever the user asks it to read |
+| Dataset and variable names | Nesstar conversion | Names from inside the container, in the tool's result |
 | Command output | wba | Whatever a confirmed command printed |
 
 **The decision IT owns:** whether survey microdata and NSO documents may
@@ -125,6 +126,24 @@ from outside the Bank, and the container is an opaque binary.
 Bank machines. Without it the tool reports a missing dependency and
 everything else keeps working.
 
+## 3c. Generated code
+
+Every Nesstar conversion writes a Python script into the survey's `Programs/`
+folder, beside the Stata do-files, so a harmonizer can repeat the conversion
+and check the result. This is the first thing in the tooling that writes code.
+
+Nobody runs it by accident: it sits on a shared drive and runs only when a
+person runs it, like the do-files already there. The risk is not that it
+exists, it is where its contents come from, and the answer is that no value
+from a survey folder reaches any executable part of it. The record it carries
+is one JSON document inside a raw string, and every human-readable fact sits
+on a comment line, which only a newline can end and no value carries one.
+Finding 4 below is exactly this bug, found and fixed before release.
+
+The script is marked as generated and is rewritten by every conversion of
+that container. Anything already at its path that this tool did not write is
+moved into `.replaced/` first, so a hand-written file is never destroyed.
+
 ## 4. Prompt injection: the risk class that is genuinely new
 
 This is the part least familiar to traditional application security, and the
@@ -152,7 +171,7 @@ reflexively. This is the residual risk that cannot be engineered away in the
 tool, and it is the strongest argument for scoping who gets `wba` and for
 keeping the audit logs.
 
-**Three real findings, all from adversarial review of this code, all fixed:**
+**Four real findings, all from adversarial review of this code, all fixed:**
 
 1. `open_file` originally allowed `.py`, `.R`, `.do`, and `.html`. On Windows,
    "opening" those runs them, so an injected "open build.py to see results"
@@ -170,8 +189,19 @@ keeping the audit logs.
    real absolute path. Every path the walks find is now kept only when its
    real location is under the workspace. A symlink that points outside is
    treated as absent, and a refusal never echoes the target.
+4. The Nesstar conversion writes a Python script into the survey's
+   `Programs/` folder, and a dataset name from inside the container reached
+   that file's docstring. A name holding a triple quote ended the docstring
+   and turned the header into statements, which is arbitrary code chosen by
+   whoever produced the container. No value from a survey is interpolated
+   into generated code any more: the record is one JSON document inside a
+   raw string, and every human-readable fact sits on a comment line, which
+   only a newline can end and no value carries one. The same name could also
+   forge a row in the Markdown report, claiming row and column counts of its
+   own, so pipes and backticks are neutralised in every rendered cell while
+   the exact name stays in the JSON record.
 
-All three were found by deliberately attacking the code before deployment, not
+All four were found by deliberately attacking the code before deployment, not
 in production. That review practice is part of the control set and should
 continue for any new capability.
 
@@ -185,6 +215,9 @@ continue for any new capability.
 | Backup before overwrite | `wba` file writes | Files changed by a confirmed command |
 | Never overwrite on file/move | Both programs | As above |
 | Publish only after full validation | Nesstar conversion | A parser that validates its own wrong answer |
+| Generated code carries no survey values | The conversion script | A person editing the generated file by hand |
+| Records bound at mount, not model-named | Where conversion records are written | Nothing else |
+| Foreign exception messages stripped of paths | Parser and pandas failures | Text the parser writes to its own log |
 | XML entity refusal, size cap | DDI metadata files | Faults inside the third-party binary parser |
 | Audit log | Every gated action, with timestamps | Actions taken outside the tools |
 | Protected file rule | The mandatory provenance ReadMe | Other files |
@@ -196,6 +229,10 @@ continue for any new capability.
 1. **Data classification.** May survey microdata and NSO documents transit
    maifactory? If not, `preview_rows` should be removed and doc-review
    restricted.
+1b. **The Nesstar parser.** Whether a third-party binary parser may read NSO
+   deliveries on a Bank machine at all, and whether `nesstar-converter` should
+   be vendored and pinned by the platform team rather than pip-installed by a
+   user. See section 3b.
 2. **Who may use `wba`.** Arbitrary command execution driven by a model is a
    different risk tier from the survey pipeline. It may warrant a narrower
    user group, or an allowlist, or a constrained account.

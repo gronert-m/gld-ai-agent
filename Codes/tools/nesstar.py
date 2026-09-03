@@ -21,11 +21,23 @@ import os
 import re
 import tempfile
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
 from typing import Any, Callable
 
+from conversion_records import (
+    REPLACED_DIRNAME,
+    SCRIPT_SUFFIX,
+    back_up_existing,
+    build_config,
+    clean_text,
+    current_user,
+    relative_to_workspace as _relative,
+    safe_detail,
+    sha256_of,
+    verify_outputs,
+    write_records,
+)
 from gld_folders import MASTER_NAME, SURVEY_NAME
 from safety import is_inside_workspace, resolve_inside_workspace
 
@@ -51,7 +63,6 @@ SCAN_CHUNK_BYTES = 1024 * 1024
 STATA_FIXED_STR_MAX = 2045
 # A replaced file is moved here, never destroyed. The name starts with a dot,
 # so the folder walks that build the GLD audit skip it.
-REPLACED_DIRNAME = ".replaced"
 # Stata refuses these as variable names. pandas renames them silently, which
 # would leave the report disagreeing with the file, so they are renamed here
 # with the same rule as any other collision and named in renamed_columns. The
@@ -71,8 +82,15 @@ def convert_nesstar_to_dta(
     ddi_path: str | None = None,
     output_directory: str | None = None,
     overwrite: bool = False,
+    metadata_dir: str | Path | None = None,
+    recorded_by: str | None = None,
 ) -> dict[str, Any]:
-    """Convert every dataset in a Nesstar container to a validated Stata file."""
+    """Convert every dataset in a Nesstar container to a validated Stata file.
+
+    ``metadata_dir`` and ``recorded_by`` are bound by the pack at mount time,
+    never taken from the model, so nothing in a survey folder can redirect
+    where the records go or forge who confirmed the conversion.
+    """
 
     workspace = Path(workspace).resolve()
     source = resolve_inside_workspace(workspace, input_path)
@@ -100,14 +118,24 @@ def convert_nesstar_to_dta(
         ) from exc
     with staging_area as temporary_directory:
         staging = Path(temporary_directory).resolve()
-        report = converter(
-            str(source),
-            str(ddi),
-            str(staging),
-            formats=["parquet"],
-            year=_infer_year(source),
-            verbose=False,
-        )
+        try:
+            report = converter(
+                str(source),
+                str(ddi),
+                str(staging),
+                formats=["parquet"],
+                year=_infer_year(source),
+                verbose=False,
+            )
+        except Exception as exc:
+            # The parser is third-party code reading an opaque binary. Its
+            # message names the absolute paths it was working on, and that
+            # string would otherwise reach the model and the report.
+            raise RuntimeError(
+                f"The Nesstar parser failed on "
+                f"{_relative(source, workspace)}: "
+                f"{safe_detail(exc, staging, workspace)}"
+            ) from exc
         _materialize_stata_outputs(report, staging, ddi)
         converted = _validated_outputs(report, staging)
         destinations = _preflight_destinations(
@@ -118,10 +146,11 @@ def convert_nesstar_to_dta(
         for item, destination, replaced in destinations:
             try:
                 backup = (
-                    _back_up_existing(destination, workspace) if replaced else None
+                    back_up_existing(destination, workspace) if replaced else None
                 )
                 os.replace(item["staged_path"], destination)
                 size = destination.stat().st_size
+                digest = sha256_of(destination)
             except OSError as exc:
                 # A file lock or a full disk can stop a publish halfway. Say
                 # which datasets already landed, so the person knows the state.
@@ -141,13 +170,14 @@ def convert_nesstar_to_dta(
                     "column_names_truncated": item["column_names_truncated"],
                     "renamed_columns": item["renamed_columns"],
                     "size_bytes": size,
+                    "sha256": digest,
                     "validation_passed": True,
                     "reopened_successfully": True,
                     "replaced_existing_file": replaced,
                 }
             )
 
-    return {
+    report = {
         "ok": True,
         "source": _relative(source, workspace),
         "ddi": _relative(ddi, workspace),
@@ -165,6 +195,193 @@ def convert_nesstar_to_dta(
         },
         "outputs": published,
     }
+    # The files are on disk now. Everything below describes them, so a
+    # failure here is reported and never raised.
+    report["records"] = _write_conversion_records(
+        workspace=workspace,
+        source=source,
+        ddi=ddi,
+        output=output,
+        parser_version=parser_version,
+        published=published,
+        metadata_dir=metadata_dir,
+        recorded_by=recorded_by,
+        report_extra=report,
+    )
+    return report
+
+
+def _write_conversion_records(
+    *,
+    workspace: Path,
+    source: Path,
+    ddi: Path,
+    output: Path,
+    parser_version: str,
+    published: list[dict[str, Any]],
+    metadata_dir: str | Path | None,
+    recorded_by: str | None,
+    report_extra: dict[str, Any],
+) -> dict[str, Any]:
+    """Write the script and the receipts, or say why they were skipped."""
+    try:
+        master = _gld_master_from_output(output)
+        script_path = (
+            master / "Programs" / f"{master.name}{SCRIPT_SUFFIX}"
+            if master is not None
+            else None
+        )
+        records_dir = _records_dir(workspace, output, metadata_dir)
+        config = build_config(
+            workspace=workspace,
+            script_path=script_path if script_path is not None else output,
+            source=source,
+            ddi=ddi,
+            output=output,
+            parser="nesstar-converter",
+            parser_version=parser_version,
+            stata_format_version=STATA_FORMAT_VERSION,
+            published=published,
+            recorded_by=clean_text(recorded_by, 60) or current_user(),
+        )
+        return write_records(
+            workspace=workspace,
+            metadata_dir=records_dir,
+            script_path=script_path,
+            config=config,
+            master_folder=master,
+            tools_dir=Path(__file__).resolve().parent,
+            report_extra=report_extra,
+        )
+    except Exception as exc:  # the .dta files are published; say what failed
+        return {
+            "ok": False,
+            "written": {},
+            "skipped": [],
+            "notes": [],
+            "errors": [f"records: {safe_detail(exc, workspace)}"],
+        }
+
+
+def _records_dir(
+    workspace: Path,
+    output: Path,
+    metadata_dir: str | Path | None,
+) -> Path | None:
+    """Where the report and the receipts go.
+
+    A folder given at mount time wins. Otherwise it is inferred from the GLD
+    layout, the same place run_readiness writes its reports, and a layout
+    that does not match means no receipts rather than receipts in a
+    surprising folder.
+    """
+    if metadata_dir is not None:
+        candidate = Path(metadata_dir)
+        candidate = (candidate if candidate.is_absolute()
+                     else workspace / candidate)
+        if not is_inside_workspace(candidate, workspace):
+            raise RuntimeError("The metadata folder resolves outside the workspace")
+        return candidate
+    master = _gld_master_from_output(output)
+    if master is None:
+        return None
+    container = master.parent
+    try:
+        harmonized = sorted(
+            child
+            for child in container.iterdir()
+            if child.is_dir()
+            and not child.is_symlink()
+            and child.name.endswith("_A_GLD")
+        )
+    except OSError:
+        return None
+    if not harmonized:
+        return None
+    target = harmonized[-1]
+    if not is_inside_workspace(target, workspace):
+        return None
+    return target / "Work" / "harmonization-readiness" / "metadata"
+
+
+def _gld_master_from_output(output: Path) -> Path | None:
+    """The raw ``_V##_M`` folder when the output is its ``Data/Stata``."""
+    if output.name.lower() != "stata" or output.parent.name.lower() != "data":
+        return None
+    master = output.parent.parent
+    return master if MASTER_NAME.fullmatch(master.name) else None
+
+
+# ---------------------------------------------------------------------------
+# what the generated script calls
+# ---------------------------------------------------------------------------
+
+
+def verify_from_record(base: Path, record: dict[str, Any]) -> dict[str, Any]:
+    """Check the recorded .dta files without converting anything."""
+    result = verify_outputs(Path(base), record)
+    result["source_unchanged"] = _source_unchanged(Path(base), record)
+    if result["source_unchanged"] is False:
+        result["problems"].append(
+            "the source container no longer matches the hash recorded at "
+            "conversion time, so these files were made from different data"
+        )
+        result["ok"] = False
+    return result
+
+
+def rerun_from_record(
+    base: Path,
+    record: dict[str, Any],
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Convert again from a record, and say whether the result still agrees.
+
+    A container the office corrected produces different counts. That is the
+    thing worth knowing, so a difference makes this fail rather than pass
+    quietly.
+    """
+    base = Path(base).resolve()
+    result = convert_nesstar_to_dta(
+        workspace=base,
+        input_path=record["input_path"],
+        ddi_path=record["ddi_path"],
+        output_directory=record["output_directory"],
+        overwrite=overwrite,
+    )
+    recorded = {
+        clean_text(item.get("dataset"), 120): (item.get("rows"), item.get("columns"))
+        for item in record.get("datasets", [])
+    }
+    found = {
+        clean_text(item.get("dataset"), 120): (item.get("rows"), item.get("columns"))
+        for item in result.get("outputs", [])
+    }
+    differences: list[str] = []
+    for name, before in sorted(recorded.items()):
+        after = found.get(name)
+        if after is None:
+            differences.append(f"{name}: in the record, not in the container now")
+        elif after != before:
+            differences.append(
+                f"{name}: {before[0]} rows and {before[1]} columns when "
+                f"recorded, {after[0]} and {after[1]} now"
+            )
+    for name in sorted(set(found) - set(recorded)):
+        differences.append(f"{name}: in the container now, not in the record")
+    result["matches_record"] = not differences
+    result["differences"] = differences
+    result["source_unchanged"] = _source_unchanged(base, record)
+    result["ok"] = bool(result.get("ok")) and not differences
+    return result
+
+
+def _source_unchanged(base: Path, record: dict[str, Any]) -> bool | None:
+    recorded = str(record.get("source_sha256") or "")
+    source = base / str(record.get("input_path", ""))
+    if not recorded or not source.is_file():
+        return None
+    return sha256_of(source) == recorded
 
 
 def _validate_nesstar_source(source: Path, given: str) -> None:
@@ -744,28 +961,6 @@ def _publish_failure(
     return message + " Nothing was written."
 
 
-def _back_up_existing(destination: Path, workspace: Path) -> Path:
-    """Move a file that is about to be replaced into .replaced/ beside it.
-
-    Nothing this tooling does destroys a file. The move is a rename on one
-    filesystem, so the old file is never in two places or in none. The folder
-    was already made and checked by _preflight_backup_folder; it is checked
-    again here because this function moves real data.
-    """
-    folder = destination.parent / REPLACED_DIRNAME
-    if folder.is_symlink() or not is_inside_workspace(folder, workspace):
-        raise RuntimeError("The backup folder resolves outside the workspace")
-    folder.mkdir(exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    backup = folder / f"{destination.name}.{stamp}"
-    counter = 2
-    while backup.exists():
-        backup = folder / f"{destination.name}.{stamp}.{counter}"
-        counter += 1
-    os.replace(destination, backup)
-    return backup
-
-
 def _infer_year(path: Path) -> str:
     for parent in path.parents:
         match = SURVEY_NAME.match(parent.name)
@@ -774,18 +969,3 @@ def _infer_year(path: Path) -> str:
     return "unknown"
 
 
-def _relative(path: Path, workspace: Path) -> str:
-    """Name a path for the report by where it sits under the workspace.
-
-    The lexical position is tried first, so a symlink is named by its own
-    place and never by its target. A path outside by both measures is
-    refused, and the refusal carries no path.
-    """
-    for candidate in (path, path.resolve()):
-        try:
-            return candidate.relative_to(workspace).as_posix()
-        except ValueError:
-            continue
-    raise ValueError(
-        "A converted path sits outside the workspace; the tool refuses to report it."
-    )

@@ -354,6 +354,71 @@ class TestReviewFixes(unittest.TestCase):
         self.assertIn("renamed", diff["note"])
 
 
+
+class TestNesstarHistoryInterop(unittest.TestCase):
+    """The converter appends to the file run_readiness reads for its receipt."""
+
+    def entry(self):
+        """The module pair under test, plus one appended history entry.
+
+        Imported inside the test, the way the other pipeline tests here do
+        it, so importing this file never pulls in the whole pipeline.
+        """
+        root = Path(__file__).resolve().parents[2]
+        for folder in (root / "tools", root / "datacheck"):
+            if str(folder) not in sys.path:
+                sys.path.insert(0, str(folder))
+        import conversion_records  # noqa: PLC0415
+        import ensure_stata_inputs  # noqa: PLC0415
+        import run_readiness  # noqa: PLC0415
+
+        return (conversion_records, ensure_stata_inputs, run_readiness, {
+            "runs": [{
+                "at_utc": "2026-09-02T10:00:00+00:00",
+                "status": "nesstar_converted",
+                "returncode": 0,
+                "converter": "nesstar",
+                "converted": [{"source": "Data/Original/survey.Nesstar",
+                               "target": "Data/Stata/level_01.dta",
+                               "target_exists": True,
+                               "target_size_bytes": 1024}],
+                "already_present_count": 0,
+                "held_back_count": 0,
+            }]
+        })
+
+    def test_the_pipeline_reads_a_nesstar_entry_as_a_conversion_receipt(self):
+        _, _, run_readiness, history = self.entry()
+        plan = {"to_convert": [], "already_present": ["Data/Stata/level_01.dta"],
+                "held_back": []}
+
+        needs_question, notes = run_readiness.conversion_prompt_state(plan, history)
+
+        self.assertFalse(needs_question)
+        joined = " ".join(notes)
+        self.assertIn("nothing to convert", joined)
+        self.assertIn("the conversion log records 1 file(s) converted", joined)
+        self.assertNotIn("no earlier conversion is recorded", joined)
+
+    def test_a_nesstar_entry_never_skips_a_needed_stata_conversion(self):
+        _, _, run_readiness, history = self.entry()
+        plan = {"to_convert": ["Data/Original/extra.csv"],
+                "already_present": [], "held_back": []}
+
+        needs_question, notes = run_readiness.conversion_prompt_state(plan, history)
+
+        self.assertTrue(needs_question)
+        self.assertIn("still need converting", " ".join(notes))
+
+    def test_the_two_writers_keep_the_same_history_limit(self):
+        conversion_records, ensure_stata_inputs, _, _ = self.entry()
+
+        self.assertEqual(conversion_records.HISTORY_MAX_RUNS,
+                         ensure_stata_inputs.HISTORY_MAX_RUNS)
+        self.assertEqual(conversion_records.HISTORY_NAME,
+                         ensure_stata_inputs.HISTORY_NAME)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -599,6 +664,39 @@ class TestGldPackInChat(unittest.TestCase):
             # the box named the tool and the real argument
             self.assertIn("convert_nesstar_to_dta", "\n".join(shown))
             self.assertIn("x.Nesstar", "\n".join(shown))
+
+    def test_the_pack_records_go_to_the_metadata_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            container = Path(tmp) / "GEO_2024_LFS"
+            raw = container / "GEO_2024_LFS_V01_M"
+            (raw / "Data" / "Original").mkdir(parents=True)
+            (container / "GEO_2024_LFS_V01_M_V01_A_GLD").mkdir(parents=True)
+            meta = Path(tmp) / "metadata"; meta.mkdir()
+            tools, dispatch = rc.build_tools(meta, None, survey_root=container)
+
+            self.assertIn("convert_nesstar_to_dta",
+                          {tool["name"] for tool in tools})
+            # the model cannot name the records folder: it is bound at mount
+            schema = next(tool for tool in tools
+                          if tool["name"] == "convert_nesstar_to_dta")
+            self.assertNotIn("metadata_dir", schema["input_schema"]["properties"])
+            # and in the chat it is gated: with no keyboard to ask, the
+            # registry refuses instead of converting
+            out = json.loads(dispatch("convert_nesstar_to_dta",
+                                      {"input_path": "nope.Nesstar"}))
+            self.assertFalse(out["ok"])
+            self.assertIn("nothing ran", out["error"])
+
+    def test_the_conversion_report_is_a_report_the_chat_may_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = Path(tmp) / "metadata"; meta.mkdir()
+            (meta / "nesstar_conversion.md").write_text(
+                "# Nesstar conversion\n\n- Datasets converted: `2`\n")
+            _, dispatch = rc.build_tools(meta, None)
+
+            out = dispatch("read_report", {"name": "nesstar_conversion.md"})
+
+            self.assertIn("Datasets converted", out)
 
     def test_no_survey_root_means_no_pack(self):
         with tempfile.TemporaryDirectory() as tmp:

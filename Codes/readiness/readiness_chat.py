@@ -103,6 +103,8 @@ DATA_REPORTS = {
     "stata_input_preparation.csv",
     "conversion_plan.json",
     "conversion_history.json",
+    "nesstar_conversion.json",
+    "nesstar_conversion.md",
     "dataset_profiles.json",
     "manual_conversions.json",
     "variable_completeness.json",
@@ -188,7 +190,11 @@ XML file. It writes files, so the person at the keyboard must type yes first,
 and you never call it unless the user asked for that exact conversion. Every
 value it writes is text, so codes keep their leading zeros; say so when you
 report a conversion, because the harmonization do-file has to destring
-them."""
+them. Every conversion also leaves a record: a script in the raw folder's
+Programs/ that runs it again, nesstar_conversion.json and .md, an entry in
+conversion_history.json, and a provenance entry in manual_conversions.json
+that data-check reads and re-checks against the container's hash. Point the
+user at those files rather than describing the conversion from memory."""
 
 
 # ---------------------------------------------------------------------------
@@ -353,7 +359,7 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
 
             registry = ToolRegistry(gate=_pack_gate)
             gld_pack(registry, survey_root)
-            nesstar_pack(registry, survey_root)
+            nesstar_pack(registry, survey_root, metadata_dir=data_dir)
             tools = tools + registry.schemas()
         else:
             ui.warn(f"GLD audit pack not mounted: no folder {TOOLS_DIR}")

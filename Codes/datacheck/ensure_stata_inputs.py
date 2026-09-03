@@ -87,7 +87,17 @@ from typing import Any, Callable
 
 DEFAULT_STATA = "/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp"
 SUPPORTED_EXTENSIONS = {".sav", ".csv", ".tsv", ".tab", ".txt", ".xlsx", ".xls", ".dta"}
-DATA_EXTENSIONS = SUPPORTED_EXTENSIONS | {".dat", ".por"}
+# .nesstar is listed here so a container sitting in Data/Original is NAMED in
+# the report instead of being invisible to this step. It is deliberately not in
+# SUPPORTED_EXTENSIONS: no Stata command imports one, so there is no line this
+# script could write into the do-file. UNSUPPORTED_NOTES says what to run.
+DATA_EXTENSIONS = SUPPORTED_EXTENSIONS | {".dat", ".por", ".nesstar"}
+
+UNSUPPORTED_NOTES = {
+    ".nesstar": ("no Stata command imports a Nesstar container; convert it "
+                 "with convert_nesstar_to_dta, in the readiness chat or "
+                 "wba --pack nesstar"),
+}
 HELPER_TOKENS = ("crosswalk", "lookup", "codelist", "code_list", "helper")
 JUNK_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini"}
 
@@ -818,7 +828,9 @@ def main() -> None:
             "expected_stata_file": "",
             "action": ACTION_UNSUPPORTED,
             "matched_stata_file": "",
-            "note": "no generic conversion exists for this format",
+            "note": UNSUPPORTED_NOTES.get(
+                source.suffix.lower(),
+                "no generic conversion exists for this format"),
         }
         for source in unsupported_sources
     )

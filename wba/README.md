@@ -37,7 +37,12 @@ wba.bat "C:\GLD" --pack gld --pack nesstar
 - `nesstar` adds `convert_nesstar_to_dta`, which turns a `.Nesstar` container
   into one Stata file per dataset. It writes, so it goes through the same red
   confirmation box as every other write here. It needs
-  `pip install "nesstar-converter>=1.0.7,<2"`.
+  `pip install "nesstar-converter>=1.0.7,<2"`. Every conversion also writes a
+  re-runnable script into the raw folder's `Programs\` and, when the folder
+  follows the GLD layout, a report and two receipts under
+  `Work\harmonization-readiness\metadata`. Point wba at the survey container
+  or higher, not at the `_V01_M` folder, or the receipts have nowhere to go
+  and the report says they were skipped.
 
 Without `--pack` the agent carries only its own tools.
 

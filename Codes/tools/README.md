@@ -20,6 +20,8 @@ classifications.py   analyze_gld_classification: the ISIC/ISCO code-shape
 nesstar.py           convert_nesstar_to_dta: a .Nesstar container becomes one
                      validated .dta per dataset. The only tool here that
                      writes, so it is gated
+conversion_records.py what a conversion leaves behind: a re-runnable script,
+                     the report, and the two receipts the pipeline reads
 safety.py            resolve_inside_workspace and is_inside_workspace, the
                      two confinement checks
 ```
@@ -122,6 +124,67 @@ What it guarantees:
   the workspace.
 - The person at the keyboard types yes before any of it runs.
 
+### What it leaves behind
+
+A conversion that leaves no trace is a survey holding `.dta` files nobody can
+explain. The Stata side of the pipeline writes a do-file into `Programs/` and
+a run summary into the metadata folder, so this writes the same kind of
+record, five files:
+
+```
+<master>/Programs/<master>_nesstar_to_stata.py   run the conversion again
+<metadata>/nesstar_conversion.json               the report, and the record
+<metadata>/nesstar_conversion.md                 the report, for a person
+<metadata>/conversion_history.json               one appended run entry
+<metadata>/manual_conversions.json               one entry per output file
+```
+
+The last two are files the rest of the pipeline already reads.
+`conversion_history.json` is the receipt `run_readiness` uses to stop asking
+a question that is already answered, and the entry carries
+`converter: nesstar` so a reader can tell which tool wrote it.
+`manual_conversions.json` is the only provenance record `data_check` reads:
+it binds the claim to the container's sha256, so a corrected delivery voids
+the record by itself instead of vouching for data nobody checked. An entry a
+person wrote by hand is never replaced.
+
+The metadata folder is bound when the pack is mounted, not named by the
+model. The readiness chat passes its own reports folder. In wba it is
+inferred from the survey layout, and a layout that does not match means no
+receipts rather than receipts somewhere surprising. The report always says
+what was written and what was skipped, and why.
+
+**The script is the part worth reading.** It repeats the conversion, and with
+`--verify-only` it checks the files against what the conversion measured
+without touching them:
+
+```
+python3 GEO_2024_LFS_V01_M/Programs/GEO_2024_LFS_V01_M_nesstar_to_stata.py --verify-only
+```
+
+It reports whether each file is still there, still has its recorded rows and
+columns, still carries its DDI labels, and whether it has changed since the
+conversion. It also re-hashes the container: if the office shipped a
+corrected one, that is the first thing you want to know, so it fails.
+
+Two things it does that the Stata do-file cannot. Its paths are relative to
+the survey folder, so it still works after the folder moves to another
+machine or another drive letter, while the do-file writes absolute paths. And
+a re-run compares the new counts against the recorded ones and fails when
+they differ, instead of quietly producing different data.
+
+It is a generated file. Every conversion of that container rewrites it, so
+nothing hand-written should live in it. Anything already at that path that
+this tool did not write is moved into `.replaced/` first.
+
+Two rules follow from where the record lives. Because the script sits on a
+shared drive and anybody with write access can edit it, `--verify-only`
+never trusts the record: a dataset path that resolves outside the survey is
+refused rather than read, and a record that is not the shape this tool
+writes says so instead of failing obscurely. And because dataset names come
+from inside the container, no name reaches executable code or a report
+table's structure; the exact name is kept in the JSON record, as data.
+
 Two limits worth stating to a harmonizer:
 
 - **Every value is written as text.** A code such as `0100` keeps its
@@ -143,6 +206,9 @@ container, and three things the wrapper assumes are unverified:
    matters most: it is the key the DDI labels are looked up by, so a
    different name there means every label is quietly dropped.
 3. The version. The wrapper was written against 1.0.7.
+
+The generated script inherits all three assumptions, because it calls the
+same function.
 
 The package can also write `.dta` itself. This tool asks it for parquet and
 writes the Stata file here on purpose, because only that path casts values to
