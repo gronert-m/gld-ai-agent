@@ -579,8 +579,18 @@ class TestFileVerbs(unittest.TestCase):
         self.assertFalse((self.survey / "escape.txt").exists())
 
 
-class TestUnfileWiring(unittest.TestCase):
-    def test_misnamed_nested_docs_are_unfiled_before_doc_review(self):
+class TestDocCheckWiring(unittest.TestCase):
+    """The doc-review step moves nothing without a typed yes.
+
+    This replaces the old unfile-wiring test, which asserted that the
+    pipeline moved a mis-named file out of Doc/Questionnaires before the
+    review ran. That step is gone: doc-check proposes the rename and the
+    filing in one list and asks first, so the assertion is now the opposite
+    one, and it is stronger. The old behaviour moved files even on a run
+    where the review then failed and no document was ever classified.
+    """
+
+    def test_nothing_moves_without_a_typed_yes(self):
         import os
         with tempfile.TemporaryDirectory() as tmp:
             container = Path(tmp) / "SCN_2024_LFS"
@@ -597,19 +607,21 @@ class TestUnfileWiring(unittest.TestCase):
                  str(Path(__file__).resolve().parents[1] / "run_readiness.py"),
                  str(container), "--docs-live", "--no-chat"],
                 capture_output=True, text=True, env=env,
+                stdin=subprocess.DEVNULL,
             )
-            # the mis-named file was pulled out; the aligned one stayed
-            self.assertTrue((doc / "final questionnaire.pdf").exists(),
+            # Both files are exactly where they were. The mis-named one is
+            # still mis-named, and that is the finding to report, not a
+            # reason to move it behind the reader's back.
+            self.assertTrue((q / "final questionnaire.pdf").exists(),
                             result.stdout + result.stderr)
             self.assertTrue((q / "SCN_2024_LFS_Q-Main.pdf").exists())
+            self.assertFalse((doc / "final questionnaire.pdf").exists())
             out_root = (container / "SCN_2024_LFS_V01_M_A_GLD" / "Work"
                         / "harmonization-readiness")
-            record = json.loads(
-                (out_root / "docreview" / "unfiled_documents.json").read_text())
-            self.assertEqual(record["moved"],
-                             [{"from": "Doc/Questionnaires/final questionnaire.pdf",
-                               "to": "final questionnaire.pdf"}])
-            self.assertIn("unfile mis-named documents", result.stdout)
+            self.assertFalse(
+                (out_root / "docreview" / "unfiled_documents.json").exists(),
+                "the unfiling step should no longer run in the pipeline")
+            self.assertNotIn("unfile mis-named documents", result.stdout)
             # doc-review itself then fails on this machine (no itsai), which
             # the pipeline reports without dying, and the board says so.
             self.assertEqual(result.returncode, 0, result.stdout)

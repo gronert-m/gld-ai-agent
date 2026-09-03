@@ -38,7 +38,8 @@ Everything the run produces lands in ONE place inside the survey:
 
 If the survey folder has no Work folder yet, it is created. Data and Doc
 change only on a typed yes: the conversion writes .dta files into
-Data/Stata, and the unfile step moves mis-named files inside Doc.
+Data/Stata, and doc-review files documents into the two Doc subfolders
+after showing the whole list of renames and asking.
 
 Every step is on by default, so the survey folder is the only argument you
 need. The two steps that have a side effect ask before they act:
@@ -318,11 +319,11 @@ def model_steps_plan(*, enabled: bool, explicit: bool, backend: str | None,
 def count_documents(doc_dir: Path | None) -> tuple[int, int]:
     """(files at the top of Doc, files in the folders below it).
 
-    The first number is what the classifier would see today. The second is
-    what the unfile step looks through, and only the mis-named ones there
-    move, so it is an upper bound rather than a promise. Hidden files count
-    too, because intake and unfile act on every file, and the question must
-    name what the approved steps will touch.
+    The first number is what the classifier sees. The second is what is
+    already filed in the folders below, which doc-review reads to judge the
+    survey and never sends to the model, so it is context rather than work.
+    Hidden files count too, because intake acts on every file and the
+    question must name what the approved steps will touch.
     """
     if doc_dir is None or not doc_dir.is_dir():
         return 0, 0
@@ -449,6 +450,23 @@ def conversion_row(recheck_code: int, report: Any) -> tuple[str, str]:
     if left:
         return "warn", f"Stata exited 0, but {left} file(s) still need converting"
     return "ok", "converted; data-check verified the new .dta"
+
+
+def filed_count(log_path: Path | None) -> int:
+    """How many documents this run actually moved, from its own audit log.
+
+    An entry counts only when it says the file was filed AND the run was
+    live. A dry run records the intended moves with the same action, and
+    counting those would report work that never happened.
+    """
+    if log_path is None:
+        return 0
+    entries = load_json(log_path)
+    if not isinstance(entries, list):
+        return 0
+    return sum(1 for e in entries
+               if isinstance(e, dict)
+               and e.get("action") == "filed" and e.get("mode") == "live")
 
 
 def doc_review_row(csv_path: Path, log_path: Path | None = None
@@ -874,16 +892,14 @@ def main() -> None:
         # canned answers, so --docs-live writes a live-mode config naming the
         # backend and the committed prompt, and passes it explicitly.
         docreview_dir.mkdir(parents=True, exist_ok=True)
-        # Step 2a: unfile. Files already inside the GFFS destinations whose
-        # names do not follow the standard are moved back to the top of Doc,
-        # where intake sees them and the classifier files them properly.
-        # Correctly named files and the ReadMe stay exactly where they are,
-        # and the moves are recorded in unfiled_documents.json.
-        run_step(
-            "doc-review: unfile mis-named documents",
-            [str(CODES / "docreview" / "unfile.py"),
-             "--doc-dir", str(doc_dir), "--record-dir", str(docreview_dir)],
-        )
+        # The unfiling step used to run here. It moved a mis-named file out of
+        # Doc/Questionnaires or Doc/Technical back to the top of Doc so intake
+        # would see it, and it moved without asking, on the strength of the
+        # billable-calls yes. It is gone because doc-check now proposes the
+        # rename and the filing in one visible list and asks before any of it
+        # happens: the two steps moved the same files in opposite directions,
+        # and the file paths on the screen were stale before it printed.
+        # unfile.py itself is untouched and still runs as its own script.
         live_config = docreview_dir / "live_config.yaml"
         prompt_path = (CODES / "docreview" / "classifier_prompt.txt").resolve()
         # json.dumps, not bare f-string quoting: a JSON string is a valid
@@ -905,26 +921,35 @@ def main() -> None:
         live_config.write_text("\n".join(lines) + "\n")
         print(f"\n(doc-review backend: {backend}; this step makes billable "
               "model calls, one or more per document)")
+        # run_full, not the read path: it prints the doc-check screen and then
+        # asks its own typed yes before filing anything. The billable question
+        # answered above bought the model calls; it did not buy permission to
+        # move a file, and the two consents stay separate. Without --live the
+        # filing happens only on a yes typed here, and a run with no keyboard
+        # declines and files nothing.
         code = run_step(
             "doc-review",
-            [str(CODES / "docreview" / "run_read_path.py"),
+            [str(CODES / "docreview" / "run_full.py"),
              "--doc-dir", str(doc_dir), "--out", str(docreview_dir),
              "--model-config", str(live_config)],
         )
-        ran_docs = code == 0
+        # Exit 1 is a per-file filing failure, which still writes the review
+        # table and the audit log. Only 2 and 3 mean nothing was produced.
+        ran_docs = code in (0, 1)
         if not ran_docs:
             board_row("FAIL", "doc-review", f"exited with code {code}",
                       _LAST_ELAPSED)
         else:
             logs = sorted(docreview_dir.glob("doc_actions_*.log"),
                           key=lambda path: path.stat().st_mtime)
+            newest = logs[-1] if logs else None
             mark, finding, needs_person = doc_review_row(
-                docreview_dir / "review_table.csv", logs[-1] if logs else None)
-            record = load_json(docreview_dir / "unfiled_documents.json")
-            moved = (len(record.get("moved", []))
-                     if isinstance(record, dict) else 0)
-            if moved:
-                finding += f"; {moved} moved back up to {doc_dir.name}"
+                docreview_dir / "review_table.csv", newest)
+            filed = filed_count(newest)
+            if filed:
+                finding += f"; {filed} filed"
+            if code == 1:
+                mark, finding = "FAIL", finding + "; a file failed to move"
             board_row(mark, "doc-review", finding, _LAST_ELAPSED)
 
     # -- end-of-run summary ------------------------------------------------

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import json
+import shutil
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -310,6 +312,41 @@ class TestBoardRows(unittest.TestCase):
         self.assertEqual(steps, ["conversion", "data-check"])
         self.assertEqual(run_readiness._BOARD[-1][2], "after the re-check")
         run_readiness._BOARD.clear()
+
+
+class TestFiledCount(unittest.TestCase):
+    """The board says how many documents actually moved."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def log(self, entries) -> Path:
+        path = self.tmp / "doc_actions_X.log"
+        path.write_text(json.dumps(entries))
+        return path
+
+    def test_a_live_filed_entry_counts(self):
+        path = self.log([{"action": "filed", "mode": "live"},
+                         {"action": "filed", "mode": "live"},
+                         {"action": "needs_human", "mode": "live"}])
+        self.assertEqual(run_readiness.filed_count(path), 2)
+
+    def test_a_dry_run_entry_never_counts(self):
+        # A dry run records its intended moves with the same action. Counting
+        # those would report work that never happened.
+        path = self.log([{"action": "filed", "mode": "dry_run"},
+                         {"action": "filed", "mode": "dry_run"}])
+        self.assertEqual(run_readiness.filed_count(path), 0)
+
+    def test_no_log_and_a_broken_log_count_nothing(self):
+        self.assertEqual(run_readiness.filed_count(None), 0)
+        broken = self.tmp / "broken.log"
+        broken.write_text("not json")
+        self.assertEqual(run_readiness.filed_count(broken), 0)
+        obj = self.tmp / "obj.log"
+        obj.write_text('{"action": "filed"}')
+        self.assertEqual(run_readiness.filed_count(obj), 0)
 
 
 class TestConversionPromptState(unittest.TestCase):
