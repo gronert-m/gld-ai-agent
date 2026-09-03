@@ -310,6 +310,35 @@ def flat_table(columns: list[str], rows: list[list[Any]],
     _plain_table(title, columns, texts, justify)
 
 
+def pairs(rows: list[tuple[str, Any]], indent: str = "  ") -> None:
+    """A headerless two-column block: a label and its answer, one per line.
+
+    Each answer is a string or a ``(text, style)`` pair. The label column
+    takes the width of its widest label, so the answers line up. Nothing
+    wraps: an answer too long for the line is cut with an ellipsis, and
+    whatever it could not say belongs in a footnote.
+    """
+    if not rows:
+        return
+    labels = [str(label) for label, _ in rows]
+    width = max(_cell_width(label) for label in labels)
+    c = _rich()
+    if c:
+        from rich.table import Table  # noqa: PLC0415
+        from rich.text import Text  # noqa: PLC0415
+
+        grid = Table.grid(padding=(0, 2))
+        grid.add_column(no_wrap=True, width=width)
+        grid.add_column(no_wrap=True, overflow="ellipsis")
+        for label, answer in rows:
+            grid.add_row(indent + label,
+                         Text(_cell_text(answer), style=_cell_style(answer)))
+        c.print(grid)
+        return
+    for label, answer in rows:
+        print(f"{indent}{_pad(label, width)}  {_cell_text(answer)}")
+
+
 def footnotes(title: str, notes: list[str]) -> None:
     """Numbered notes under a table, ``[1]`` to ``[n]`` in the order given.
 

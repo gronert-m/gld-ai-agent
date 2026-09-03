@@ -1,0 +1,653 @@
+"""Step 2.10 - The doc-check screen.
+
+One screen that says whether a survey's Doc folder is ready, in this order:
+
+  1. The state: PROCEED, REVIEW, BLOCKED or NOT RUN.
+  2. Four answers a reader wants before anything else: is there a
+     questionnaire, is the ReadMe where it belongs, do the folders follow the
+     GLD structure, and which classifier answered.
+  3. A tally, then one row per file that is NOT already filed correctly, in
+     letter codes: type, destination, readability, action.
+  4. Numbered notes, one per thing that needs saying.
+  5. The renames that would be made, and the path of the written report.
+
+Three rules govern the state, and they are not the same rule:
+
+  * BLOCKED means a blocking condition with the contract action
+    ``block_batch`` fired. Nothing is filed. This is the contract's own
+    definition, taken from blocking_conditions.yaml, and this module never
+    invents a reason to block.
+  * REVIEW means the run has something a person must look at, but filing the
+    auto-file rows is still allowed.
+  * PROCEED means every file is filed correctly and nothing is outstanding.
+
+A missing questionnaire is a FLAG, never a block. No contract names the
+questionnaire as mandatory; the ReadMe is the only mandatory file. Blocking a
+survey because a questionnaire is absent would refuse to file a perfectly good
+report and leave no code in the audit trail to explain why.
+
+The screen never claims what the run did not measure. Readability is rated for
+the files intake actually opened, which are the files at the top of Doc. A file
+already filed in a Doc subfolder shows no readability, because none was taken.
+"""
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from intake import FOLDER_RE, QUESTIONNAIRES, TECHNICAL, IntakeManifest, parse_folder_name
+
+# The readiness ui layer, reached by path because docreview runs both as its
+# own script and under run_readiness.py. Without it the same words print
+# through plain fallbacks; see _ui.
+READINESS_DIR = Path(__file__).resolve().parents[1] / "readiness"
+
+# --- the code books -------------------------------------------------------
+# Readability, from readability_statuses.yaml. Two letters each, because the
+# column holds one file's answer and the legend under the table spells out
+# every code that appeared.
+READ_CODES = {
+    "machine_readable": "MR",
+    "image_scan": "IS",
+    "partial": "PA",
+    "encrypted": "EN",
+    "corrupted": "CO",
+    "unsupported": "UN",
+    "empty": "EM",
+}
+# Short words, because the legend has to fit the screen. The report spells
+# each status out in full.
+READ_WORDS = {
+    "MR": "machine readable", "IS": "scan", "PA": "partial",
+    "EN": "encrypted", "CO": "corrupt", "UN": "unsupported", "EM": "empty",
+}
+READ_STYLES = {
+    "MR": "green", "IS": "yellow", "PA": "yellow",
+    "EN": "bold red", "CO": "bold red", "UN": "bold red", "EM": "bold red",
+}
+
+# What the run decided to do with a file. AF and HR are decide.py's two
+# answers; BL is added here for a file that fired a block_batch code, because
+# the reader needs to see which file stopped the batch.
+ACTION_WORDS = {"AF": "file it", "HR": "person decides", "BL": "blocks the batch"}
+
+# The legend has to fit the screen, so a few type names are shortened here.
+# Anything not listed falls back to the taxonomy's own type_code with its
+# underscores opened out.
+TYPE_WORDS = {
+    "industry_classification_isic": "ISIC industry",
+    "industry_classification_other": "other industry",
+    "occupation_classification_isco": "ISCO occupation",
+    "occupation_classification_other": "other occupation",
+    "subnational_classification": "subnational",
+    "questionnaire_support": "questionnaire support",
+    "data_layout": "data layout",
+}
+ACTION_STYLES = {"AF": "green", "HR": "yellow", "BL": "bold red"}
+
+# The destination, one letter. Taken from the row's own resolved destination,
+# never from the type: the taxonomy sets a default per type and the run may
+# resolve a different one, and the file goes where the row says.
+DEST_CODES = {"Questionnaires": "Q", "Technical": "T"}
+
+STATE_STYLES = {
+    "PROCEED": "green", "REVIEW": "yellow", "BLOCKED": "bold red", "NOT RUN": "bold red",
+}
+
+# A screen code may repeat across columns. MR is a monthly report under `type`
+# and machine readable under `read`; Q is a questionnaire under `type` and
+# Doc/Questionnaires under `dest`. The columns are different fields, the
+# legend names every code that appeared, and shortening one of them would make
+# it stop matching the filename prefix it comes from.
+
+
+def _ui():
+    """The readiness ui module, or None when it cannot be imported."""
+    try:
+        if str(READINESS_DIR) not in sys.path:
+            sys.path.insert(0, str(READINESS_DIR))
+        import ui  # noqa: PLC0415
+
+        return ui
+    except Exception:
+        return None
+
+
+# --- the four answers -----------------------------------------------------
+
+
+@dataclass
+class Answer:
+    """One line of the answers block: a label, a short answer, and a note."""
+
+    label: str
+    text: str
+    style: str = ""
+    note: str = ""
+
+
+@dataclass
+class FolderReport:
+    ok: bool
+    survey_id: str | None
+    context: str | None          # "master" | "harmonized" | None
+    notes: list[str] = field(default_factory=list)
+    unread_subfolders: list[tuple[str, int]] = field(default_factory=list)
+
+
+def folder_report(doc_dir: Path, contracts: Any) -> FolderReport:
+    """Judge the folder names against the GFFS contract.
+
+    Three things are checked, and each one is reported by name rather than as
+    a bare no: the folder that holds Doc must match the master or harmonized
+    pattern, both Doc subfolders must exist, and any other subfolder of Doc is
+    named as a place this run did not look.
+
+    A folder name that does not parse is not a hard stop. The contract gives
+    ``survey_identifier_unparseable`` the action ``route_to_human_review``, so
+    the files land on a person instead of halting the batch.
+    """
+    doc_dir = Path(doc_dir)
+    holder = doc_dir.parent
+    survey_id, context = parse_folder_name(holder.name)
+    notes: list[str] = []
+    ok = survey_id is not None
+    if not ok:
+        notes.append(
+            f"{holder.name} does not match the GLD pattern "
+            f"CCC_YYYY_SurveyName_V##_M, so no file name can be built from it. "
+            "Rename the folder, then run again."
+        )
+
+    for rel in (QUESTIONNAIRES, TECHNICAL):
+        if not (doc_dir / Path(rel).name).is_dir():
+            ok = False
+            notes.append(f"{rel} does not exist. The two Doc subfolders are the only "
+                         "places a document may be filed, so this one has to be created.")
+
+    # Every subfolder of Doc that is neither Questionnaires nor Technical. The
+    # run does not read them, and a reader who is not told will assume it did.
+    expected = {Path(QUESTIONNAIRES).name, Path(TECHNICAL).name}
+    unread: list[tuple[str, int]] = []
+    if doc_dir.is_dir():
+        for child in sorted(doc_dir.iterdir()):
+            if child.is_dir() and child.name not in expected:
+                unread.append((child.name, sum(1 for p in child.iterdir() if p.is_file())))
+
+    return FolderReport(ok=ok, survey_id=survey_id, context=context, notes=notes,
+                        unread_subfolders=unread)
+
+
+def readme_answer(manifest: IntakeManifest, contracts: Any) -> Answer:
+    """Where the provenance ReadMe is, or that it is missing.
+
+    A ReadMe sitting at the top of Doc, or in Questionnaires, is a different
+    problem from an absent one: the file exists and only has to move. Saying
+    MISSING for it would send a person off to write a file they already have.
+    """
+    name = contracts.readme_filename()
+    if manifest.readme_present:
+        return Answer("ReadMe", "in Doc/Technical", "green")
+    at_top = any(rec.name == name for rec in manifest.files)
+    in_questionnaires = name in manifest.subfolder_files.get(QUESTIONNAIRES, [])
+    if at_top or in_questionnaires:
+        where = "the top of Doc" if at_top else QUESTIONNAIRES
+        return Answer("ReadMe", "in the wrong folder", "bold red",
+                      f"{name} is in {where}. It belongs in Doc/Technical. "
+                      "Move it there; nothing is filed until it is.")
+    return Answer("ReadMe", "MISSING", "bold red",
+                  f"{name} does not exist. A person writes it. Nothing is filed until "
+                  "it is in Doc/Technical.")
+
+
+def questionnaire_answer(rows: list[dict[str, Any]], manifest: IntakeManifest,
+                         actions: dict[str, str]) -> Answer:
+    """Is there a questionnaire, and can it be used?
+
+    A questionnaire counts when it is already filed in Doc/Questionnaires
+    under a Q- name, or when this run classified one and can file it. A file
+    the run cannot file is named as pending rather than counted, because a
+    reader who sees "yes" stops looking.
+
+    When nothing counts, the answer says so and the note names whatever else
+    on the row could carry the same information: a codebook, a data layout, a
+    report that may hold the instrument as an annex. That is a suggestion for
+    a person to check, never a claim that the document contains it.
+    """
+    filed = [n for n in manifest.subfolder_files.get(QUESTIONNAIRES, [])
+             if "_Q-" in n]
+    classified = [r for r in rows if r.get("type") == "questionnaire"]
+    usable = [r for r in classified if actions.get(r["original_filename"]) == "AF"]
+    pending = [r for r in classified if actions.get(r["original_filename"]) != "AF"]
+
+    names = filed + [r["original_filename"] for r in usable]
+    if names:
+        tail = ""
+        if pending:
+            tail = (f" {len(pending)} more look like questionnaires and are not "
+                    "settled: see the table.")
+        scans = [r for r in usable
+                 if r.get("readability_status") == "image_scan"]
+        if scans:
+            return Answer("questionnaire", f"yes, {len(names)}", "yellow",
+                          f"{scans[0]['original_filename']} is an image scan. It can be "
+                          "filed, and its questions cannot be pulled out as text without "
+                          f"OCR.{tail}")
+        return Answer("questionnaire", f"yes, {len(names)}: {', '.join(names)}", "green",
+                      tail.strip())
+    if pending:
+        return Answer("questionnaire", "none settled", "yellow",
+                      f"{', '.join(r['original_filename'] for r in pending)} look like "
+                      "questionnaires and cannot be filed yet. See the table.")
+
+    stand_ins = _stand_ins(rows, manifest)
+    if stand_ins:
+        return Answer("questionnaire", "NONE", "yellow",
+                      "No questionnaire was found. These may carry the same information, "
+                      f"and a person has to open them to know: {', '.join(stand_ins)}.")
+    return Answer("questionnaire", "NONE", "bold red",
+                  "No questionnaire was found, and nothing on the row looks like it "
+                  "could stand in for one. Ask the NSO for the instrument.")
+
+
+# Types whose content often carries the questionnaire, or enough of it to
+# harmonize from. This is a list of places to LOOK, decided by type alone. No
+# contract says a codebook contains a questionnaire, and this module does not
+# claim it does.
+_STAND_IN_TYPES = ("codebook", "data_layout", "questionnaire_support",
+                   "annual_report", "quarterly_report", "monthly_report", "manual")
+
+
+def _stand_ins(rows: list[dict[str, Any]], manifest: IntakeManifest) -> list[str]:
+    found = [r["original_filename"] for r in rows if r.get("type") in _STAND_IN_TYPES]
+    for name in manifest.subfolder_files.get(TECHNICAL, []):
+        if any(tok in name for tok in ("_Codebook-", "_DataLayout-", "_AR-", "_QR-", "_MR-",
+                                       "_Manual-", "_QSup-")):
+            found.append(name)
+    return sorted(dict.fromkeys(found))
+
+
+def classifier_answer(summary: dict[str, Any]) -> Answer:
+    """Which classifier produced the types, so a fixture run is never read as
+    a real one."""
+    mode = summary.get("classifier_mode")
+    attribution = summary.get("attribution") or {}
+    if mode == "live":
+        model = attribution.get("model") or "unknown model"
+        version = attribution.get("prompt_version") or "unknown prompt"
+        return Answer("classifier", f"live: {model}, prompt {version}", "")
+    if mode is None:
+        return Answer("classifier", "did not run", "bold red")
+    return Answer("classifier", "fixture: canned answers, no model was called", "yellow")
+
+
+# --- the table ------------------------------------------------------------
+
+
+def type_code(type_code_value: str | None, contracts: Any) -> str:
+    """The screen code for a document type: its filename prefix without the
+    hyphen, so what the reader sees matches what the file gets named."""
+    if not type_code_value:
+        return "??"
+    if type_code_value in {"unknown", "unreadable"}:
+        return "??" if type_code_value == "unknown" else "--"
+    try:
+        prefix, _ = contracts.type_prefix_and_destination(type_code_value)
+    except Exception:
+        return "??"
+    return prefix.rstrip("-") or "??"
+
+
+def dest_code(destination: str | None) -> str:
+    """Q or T, from the row's own destination. ? when the run set none."""
+    if not destination:
+        return "?"
+    return DEST_CODES.get(Path(destination).name, "?")
+
+
+def read_code(status: str | None) -> str:
+    return READ_CODES.get(status or "", "??")
+
+
+def row_action(row: dict[str, Any], contracts: Any) -> str:
+    """AF, HR or BL for one review row.
+
+    BL wins over everything: a file that fired a block_batch code is why
+    nothing is being filed, and it has to be findable on the screen.
+    """
+    codes = [c for c in _codes_of(row) if c]
+    for code in codes:
+        try:
+            if contracts.blocking_action(code) == "block_batch":
+                return "BL"
+        except Exception:
+            continue
+    return "AF" if row.get("recommended_action") == "auto_file" else "HR"
+
+
+def _codes_of(row: dict[str, Any]) -> list[str]:
+    raw = row.get("blocking_conditions") or ""
+    if isinstance(raw, str):
+        return [c.strip() for c in raw.replace(";", ",").split(",") if c.strip()]
+    return [str(c).strip() for c in raw if str(c).strip()]
+
+
+def _reason_of(row: dict[str, Any], action: str) -> str:
+    """Why this row is not simply filed, or "" when it is.
+
+    An AF row never gets a note. It is being filed, the rename line under the
+    table says where, and a note repeating what the file is would bury the
+    rows that need reading.
+    """
+    if action == "AF":
+        return ""
+    codes = _codes_of(row)
+    evidence = str(row.get("evidence_summary") or "").strip()
+    if codes:
+        spoken = ", ".join(code.replace("_", " ") for code in codes)
+        return f"{spoken}." if not evidence else f"{spoken}. {evidence.rstrip('.')}."
+    if evidence:
+        return f"{evidence.rstrip('.')}."
+    if row.get("certainty") == "review":
+        return "the classifier was not sure enough to file it on its own."
+    return "a person has to decide."
+
+
+def actions_of(rows: list[dict[str, Any]], contracts: Any) -> dict[str, str]:
+    """AF, HR or BL per file name."""
+    return {r["original_filename"]: row_action(r, contracts) for r in rows}
+
+
+def proposed_renames(rows: list[dict[str, Any]],
+                     actions: dict[str, str]) -> list[tuple[str, str]]:
+    """(current name, destination/new name) for every row that would be filed.
+
+    Only an AF row with a proposed name is here. A row the run could not name
+    is not a rename, and offering one would be an offer to guess.
+    """
+    out = []
+    for row in rows:
+        name = row["original_filename"]
+        if actions.get(name) != "AF":
+            continue
+        proposed = row.get("proposed_filename")
+        if not proposed:
+            continue
+        out.append((name, f"{row.get('destination') or 'Doc'}/{proposed}"))
+    return out
+
+
+def confirm_renames(renames: list[tuple[str, str]], survey_id: str, held: int = 0,
+                    confirm: Any = None) -> bool:
+    """Ask once, for the whole list, and return whether the answer was yes.
+
+    The question is asked ONLY when there is a rename to make, so a clean run
+    never stops for a keystroke. The panel above it says what will happen and
+    what will not: the ReadMe is never touched, nothing is overwritten, and a
+    file with no proposal stays where it is.
+
+    A closed input is a no. A scheduled run has no keyboard, and taking
+    silence for consent would file documents nobody approved.
+    """
+    if not renames:
+        return False
+    # Resolved here, not in the signature: a default of ``input`` would bind
+    # the builtin at import time, and a test that replaces it would be
+    # ignored while looking like it worked.
+    confirm = confirm or input
+    ui = _ui()
+    lines = [f"RENAME AND FILE {len(renames)} document(s) in {survey_id}.",
+             "Nothing is overwritten. The ReadMe is never renamed or moved."]
+    if held:
+        lines.append(f"{held} file(s) stay where they are until a person decides.")
+    if ui:
+        ui.confirm_panel("file these documents", lines)
+    else:
+        for line in lines:
+            print(line)
+    try:
+        answer = confirm("  Type yes to file these documents: ")
+    except EOFError:
+        print("  no keyboard, so nothing was filed.")
+        return False
+    return str(answer).strip().lower() == "yes"
+
+
+# --- the state ------------------------------------------------------------
+
+
+def state_of(folders: FolderReport, manifest: IntakeManifest, rows: list[dict[str, Any]],
+             actions: dict[str, str], summary: dict[str, Any],
+             questionnaire: Answer) -> tuple[str, list[str]]:
+    """The one word at the top, and the reasons behind it.
+
+    BLOCKED comes from the contract alone: a block_batch code fired. The
+    other two states are this module's reading of what is left.
+    """
+    if summary.get("classifier_mode") is None:
+        return "NOT RUN", ["the classifier did not run, so no file was typed and "
+                           "no table was built"]
+
+    batch = list(summary.get("batch_conditions") or [])
+    if summary.get("halted") or batch:
+        spoken = ", ".join(code.replace("_", " ") for code in batch) or "a batch condition fired"
+        return "BLOCKED", [spoken]
+
+    reasons: list[str] = []
+    if not folders.ok:
+        reasons.append("the folders do not follow the GLD structure")
+    if any(action == "HR" for action in actions.values()):
+        n = sum(1 for a in actions.values() if a == "HR")
+        reasons.append(f"{n} file(s) need a person")
+    if questionnaire.text.startswith(("NONE", "none")):
+        reasons.append("no questionnaire")
+    elif questionnaire.style == "yellow":
+        reasons.append("the questionnaire needs a look")
+    if folders.unread_subfolders:
+        reasons.append(f"{len(folders.unread_subfolders)} Doc subfolder(s) were not read")
+    return ("REVIEW", reasons) if reasons else ("PROCEED", [])
+
+
+# --- the screen -----------------------------------------------------------
+
+
+def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
+                    summary: dict[str, Any], contracts: Any, doc_dir: Path,
+                    report_path: Path | None = None) -> str:
+    """Print the doc-check screen. Returns the state, so a caller can act on it.
+
+    Every block goes through the ui layer, which draws it with rich on a
+    terminal and prints the same words plainly everywhere else.
+    """
+    ui = _ui()
+    folders = folder_report(Path(doc_dir), contracts)
+    actions = actions_of(rows, contracts)
+    answers = [
+        questionnaire_answer(rows, manifest, actions),
+        readme_answer(manifest, contracts),
+        Answer("folders", "GLD structure" if folders.ok else "NOT the GLD structure",
+               "green" if folders.ok else "bold red",
+               " ".join(folders.notes)),
+        classifier_answer(summary),
+    ]
+    state, why = state_of(folders, manifest, rows, actions, summary, answers[0])
+
+    survey = folders.survey_id or Path(doc_dir).parent.name
+    _line(ui, f"Doc check for {survey}: ", state, STATE_STYLES.get(state, ""))
+    if why:
+        _say(ui, "  " + "; ".join(why) + ".", "dim")
+
+    notes: list[str] = []
+    pair_rows: list[tuple[str, Any]] = []
+    for answer in answers:
+        text = answer.text
+        if answer.note:
+            notes.append(answer.note)
+            text += f"  [{len(notes)}]"
+        pair_rows.append((answer.label, (text, answer.style)))
+    if ui:
+        ui.pairs(pair_rows)
+    else:
+        width = max(len(label) for label, _ in pair_rows)
+        for label, cell in pair_rows:
+            print(f"  {label.ljust(width)}  {cell[0]}")
+
+    # --- the tally and the table ------------------------------------------
+    filed = len(manifest.subfolder_files.get(QUESTIONNAIRES, [])) + \
+        len(manifest.subfolder_files.get(TECHNICAL, []))
+    counts = {code: sum(1 for a in actions.values() if a == code) for code in ("BL", "HR", "AF")}
+    parts = [f"{filed + len(rows)} files: {filed} filed"]
+    parts += [f"{n} {code}" for code, n in counts.items() if n]
+    _say(ui, ", ".join(parts) + ".")
+
+    order = {"BL": 0, "HR": 1, "AF": 2}
+    listed = sorted(rows, key=lambda r: (order[actions[r["original_filename"]]],
+                                         r["original_filename"]))
+    if listed:
+        cells = []
+        for row in listed:
+            name = row["original_filename"]
+            action = actions[name]
+            reason = _reason_of(row, action)
+            mark = ""
+            if reason:
+                notes.append(f"{name}: {reason}")
+                mark = f"[{len(notes)}]"
+            cells.append([
+                (name, "bold"),
+                type_code(row.get("type"), contracts),
+                dest_code(row.get("destination")),
+                (read_code(row.get("readability_status")),
+                 READ_STYLES.get(read_code(row.get("readability_status")), "")),
+                (action, ACTION_STYLES[action]),
+                mark,
+            ])
+        columns = ["file", "type", "dest", "read", "action", "note"]
+        justify = {"type": "center", "dest": "center", "read": "center",
+                   "action": "center", "note": "right"}
+        if ui:
+            ui.flat_table(columns, cells, justify=justify)
+        else:
+            _plain_table(columns, cells)
+
+    if notes:
+        _footnotes(ui, f"Notes ({len(notes)})", notes)
+    if listed:
+        _say(ui, _legend(listed, actions, contracts), "dim")
+    for name, count in folders.unread_subfolders:
+        _say(ui, f"Not looked in: Doc/{name} ({count} file(s) inside)")
+
+    # --- the renames --------------------------------------------------------
+    renames = proposed_renames(listed, actions)
+    if state == "BLOCKED" and renames:
+        _say(ui, f"{len(renames)} file(s) could be filed. Nothing is filed while the "
+                 "batch is blocked.", "bold red")
+    elif renames:
+        _renames(ui, renames)
+    if report_path:
+        _say(ui, f"See {report_path}", "dim")
+    return state
+
+
+def _legend(listed: list[dict[str, Any]], actions: dict[str, str], contracts: Any) -> str:
+    """Spell out only the codes that appeared, in the order of the columns."""
+    types, reads, acts = [], [], []
+    for row in listed:
+        code = type_code(row.get("type"), contracts)
+        if code not in types:
+            types.append(code)
+        read = read_code(row.get("readability_status"))
+        if read not in reads:
+            reads.append(read)
+        action = actions[row["original_filename"]]
+        if action not in acts:
+            acts.append(action)
+    dests = sorted({dest_code(row.get("destination")) for row in listed})
+    # The type code IS the filename prefix, which this team reads every day
+    # and which the rename line below spells out again. Saying so once costs
+    # one line; naming all sixteen types costs four.
+    parts = ["type = the filename prefix",
+             "dest Q Questionnaires, T Technical" + (", ? not set" if "?" in dests else "")]
+    if reads:
+        parts.append("read " + ", ".join(f"{c} {READ_WORDS.get(c, c)}" for c in reads))
+    if acts:
+        parts.append("action " + ", ".join(f"{c} {ACTION_WORDS[c]}" for c in acts))
+    return " | ".join(parts)
+
+
+def _type_word(code: str, contracts: Any) -> str:
+    """The type behind a screen code, read back from the taxonomy."""
+    if code == "??":
+        return "unknown"
+    if code == "--":
+        return "unreadable"
+    for type_name in contracts.type_codes():
+        try:
+            prefix, _ = contracts.type_prefix_and_destination(type_name)
+        except Exception:
+            continue
+        if prefix.rstrip("-") == code:
+            return TYPE_WORDS.get(type_name, type_name.replace("_", " "))
+    return code
+
+
+# --- printing, with a plain fallback for every block ----------------------
+
+
+def _line(ui: Any, head: str, tail: str, style: str) -> None:
+    """The headline. The whole line carries the state's colour, which is the
+    convention data-check set for its own status line."""
+    if ui:
+        ui.styled(head + tail, style)
+        return
+    print(head + tail)
+
+
+def _say(ui: Any, text: str, style: str = "") -> None:
+    if ui:
+        ui.styled(text, style)
+    else:
+        print(text)
+
+
+def _footnotes(ui: Any, title: str, notes: list[str]) -> None:
+    if ui:
+        ui.footnotes(title, notes)
+        return
+    print(title)
+    for i, note in enumerate(notes, 1):
+        print(f"  [{i}] {' '.join(note.split())}")
+
+
+def _plain_table(columns: list[str], cells: list[list[Any]]) -> None:
+    texts = [[" ".join(str(c[0] if isinstance(c, tuple) else c).split()) for c in row]
+             for row in cells]
+    widths = [max(len(columns[i]), *(len(r[i]) for r in texts)) for i in range(len(columns))]
+    print()
+    print("  " + "  ".join(columns[i].ljust(widths[i]) for i in range(len(columns))).rstrip())
+    print("  " + "  ".join("-" * w for w in widths))
+    for row in texts:
+        line = "  ".join(row[i].ljust(widths[i]) for i in range(len(columns)))
+        print("  " + line.rstrip())
+
+
+def _renames(ui: Any, renames: list[tuple[str, str]]) -> None:
+    """Two lines per rename, so a name is never cut."""
+    _say(ui, f"Renames proposed ({len(renames)})", "bold")
+    if ui and ui._rich():
+        from rich.table import Table  # noqa: PLC0415
+        from rich.text import Text  # noqa: PLC0415
+
+        grid = Table.grid(padding=(0, 1))
+        grid.add_column(no_wrap=True, justify="right")
+        grid.add_column(overflow="fold")
+        for i, (current, proposed) in enumerate(renames, 1):
+            grid.add_row(f"  [{i}]", Text(current, style="bold"))
+            grid.add_row("", Text(f"==> {proposed}", style="cyan"))
+        ui._rich().print(grid)
+        return
+    for i, (current, proposed) in enumerate(renames, 1):
+        print(f"  [{i}] {current}")
+        print(f"      ==> {proposed}")

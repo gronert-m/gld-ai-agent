@@ -1,0 +1,716 @@
+#!/usr/bin/env python3
+"""Tests for the doc-check screen.
+
+The contracts under test:
+
+  * BLOCKED is the contract's word, not this module's. It appears when, and
+    only when, a ``block_batch`` code fired. A missing questionnaire is a
+    flag and never blocks.
+  * One file is one line, at any console width, in rich and in plain mode.
+    A cut cell is always carried in full by its numbered note.
+  * The screen never says what the run did not measure.
+
+The fixture surveys under fixtures/ drive the whole read path, so the rows
+here are the ones the real classifier seam produces.
+"""
+from __future__ import annotations
+
+import io
+import shutil
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parents[1] / "readiness"))
+
+import _support  # noqa: E402
+
+_support.ensure_fixtures()
+
+from unittest import mock  # noqa: E402
+
+import contracts as contracts_mod  # noqa: E402
+import doc_check  # noqa: E402
+import intake  # noqa: E402
+import run_full  # noqa: E402
+import run_read_path  # noqa: E402
+import ui  # noqa: E402
+
+BOX = set("─│┌┐└┘━┃╭╮╰╯═║")
+
+try:
+    from rich.console import Console  # noqa: E402
+
+    HAVE_RICH = True
+except Exception:  # pragma: no cover - depends on the machine
+    HAVE_RICH = False
+
+
+def read_path(doc_dir: Path, responses: Path):
+    c = contracts_mod.load_contracts()
+    return c, run_read_path.run_read_path(doc_dir, responses, c, "R1", "1970-01-01T00:00:00Z")
+
+
+def plain(result, contracts, doc_dir) -> tuple[str, str]:
+    ui.force_plain()
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        state = doc_check.terminal_report(result.manifest, result.rows, result.summary,
+                                          contracts, doc_dir, Path("<out>/review_table.md"))
+    return state, buf.getvalue()
+
+
+def rich_text(result, contracts, doc_dir, width: int) -> tuple[str, str]:
+    """The rendering at one width. Nothing may bypass the ui layer, so any
+    stray stdout is returned for the caller to assert on."""
+    console = Console(record=True, width=width, force_terminal=True,
+                      color_system=None, file=io.StringIO())
+    ui._console = console
+    buf = io.StringIO()
+    try:
+        with redirect_stdout(buf):
+            doc_check.terminal_report(result.manifest, result.rows, result.summary,
+                                      contracts, doc_dir, Path("<out>/review_table.md"))
+        return console.export_text(), buf.getvalue()
+    finally:
+        ui.force_plain()
+
+
+def table_body(text: str) -> list[str]:
+    lines = text.splitlines()
+    start = next(i for i, ln in enumerate(lines) if "file" in ln and "action" in ln)
+    body = []
+    for ln in lines[start + 1:]:
+        if ln.strip().startswith(("Notes", "type =", "Renames", "See ")):
+            break
+        if not ln.strip() or set(ln.strip()) <= BOX | set("- "):
+            continue
+        body.append(ln)
+    return body
+
+
+def row(name: str, **fields) -> dict:
+    base = {"original_filename": name, "proposed_filename": "", "type": "annual_report",
+            "destination": "Doc/Technical", "certainty": "sure", "uncertain_fields": "",
+            "readability_status": "machine_readable", "blocking_conditions": "",
+            "recommended_action": "auto_file", "evidence_summary": ""}
+    base.update(fields)
+    return base
+
+
+def manifest(**fields) -> intake.IntakeManifest:
+    base = {"survey_id": "GEO_2024_LFS", "survey_identifier_ok": True,
+            "folder_context": "master", "files": [],
+            "subfolder_files": {intake.QUESTIONNAIRES: [], intake.TECHNICAL: []},
+            "readme_present": True}
+    base.update(fields)
+    return intake.IntakeManifest(**base)
+
+
+def summary(**fields) -> dict:
+    base = {"halted": False, "batch_conditions": [], "classifier_mode": "fixture",
+            "attribution": {}}
+    base.update(fields)
+    return base
+
+
+class TestOnTheMessyFixture(unittest.TestCase):
+    """The fixture with a duplicate name, a pre-existing target, and every
+    unreadable kind. Its batch halts."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.contracts, cls.result = read_path(_support.DOC_DIR, _support.RESPONSES)
+
+    def setUp(self):
+        ui.force_plain()
+
+    def tearDown(self):
+        ui.force_plain()
+
+    def test_a_halted_batch_is_blocked_and_names_the_codes(self):
+        state, text = plain(self.result, self.contracts, _support.DOC_DIR)
+        self.assertEqual(state, "BLOCKED")
+        self.assertTrue(text.startswith("Doc check for GEO_2024_LFS: BLOCKED"))
+        self.assertIn("duplicate proposed filename", text)
+        self.assertIn("target filename exists", text)
+
+    def test_nothing_is_filed_while_the_batch_is_blocked(self):
+        _, text = plain(self.result, self.contracts, _support.DOC_DIR)
+        self.assertIn("Nothing is filed while the batch is blocked.", text)
+        self.assertNotIn("Renames proposed", text)
+        self.assertNotIn("Type yes", text)
+
+    def test_the_files_that_halt_the_batch_are_marked_bl_and_listed_first(self):
+        _, text = plain(self.result, self.contracts, _support.DOC_DIR)
+        body = table_body(text)
+        blocking = [ln for ln in body if ln.split()[-2] == "BL"]
+        self.assertEqual(len(blocking), 3)
+        self.assertEqual(body[:3], blocking)
+        for line in blocking:
+            self.assertRegex(line, r"\[\d+\]$")
+
+    def test_every_unreadable_kind_gets_its_own_code(self):
+        _, text = plain(self.result, self.contracts, _support.DOC_DIR)
+        by_name = {ln.split()[0]: ln.split() for ln in table_body(text)}
+        self.assertEqual(by_name["broken.pdf"][3], "CO")
+        self.assertEqual(by_name["empty.pdf"][3], "EM")
+        self.assertEqual(by_name["encrypted.pdf"][3], "EN")
+        self.assertEqual(by_name["notes.xyz"][3], "UN")
+        self.assertEqual(by_name["scanned_form.pdf"][3], "IS")
+        for name in ("broken.pdf", "empty.pdf", "encrypted.pdf", "notes.xyz"):
+            self.assertEqual(by_name[name][1], "--", name)
+
+    def test_an_auto_file_row_carries_no_note(self):
+        # The rename line says where it goes. A note repeating what the file
+        # is would bury the rows that need reading.
+        #
+        # Find the AF rows by the action COLUMN, not by the last token: a row
+        # that wrongly carries a note ends in "[12]", so a last-token test
+        # would skip the very rows it is meant to catch.
+        _, text = plain(self.result, self.contracts, _support.DOC_DIR)
+        auto = [ln for ln in table_body(text) if "AF" in ln.split()]
+        self.assertTrue(auto, "the fixture has no auto-file row to check")
+        for line in auto:
+            self.assertNotIn("[", line, line)
+
+    def test_the_fixture_classifier_is_named(self):
+        _, text = plain(self.result, self.contracts, _support.DOC_DIR)
+        self.assertIn("fixture: canned answers, no model was called", text)
+
+    def test_plain_mode_draws_no_box(self):
+        _, text = plain(self.result, self.contracts, _support.DOC_DIR)
+        self.assertFalse(set(text) & BOX)
+
+
+class TestOnTheCleanFixture(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.contracts, cls.result = read_path(_support.CLEAN_DOC, _support.CLEAN_RESPONSES)
+
+    def setUp(self):
+        ui.force_plain()
+
+    def tearDown(self):
+        ui.force_plain()
+
+    def test_the_renames_name_both_ends_in_full(self):
+        state, text = plain(self.result, self.contracts, _support.CLEAN_DOC)
+        self.assertEqual(state, "REVIEW")
+        self.assertIn("Renames proposed (2)", text)
+        self.assertIn("[1] GEO_2024_LFS_annual_report.pdf", text)
+        self.assertIn("==> Doc/Technical/GEO_2024_LFS_AR-Main.pdf", text)
+        self.assertIn("==> Doc/Questionnaires/GEO_2024_LFS_Q-Household.pdf", text)
+
+    def test_the_questionnaire_is_found_and_named(self):
+        _, text = plain(self.result, self.contracts, _support.CLEAN_DOC)
+        self.assertIn("questionnaire", text)
+        self.assertIn("yes, 1: GEO_2024_LFS_household_questionnaire.pdf", text)
+
+
+class TestFolderReport(unittest.TestCase):
+    """The folder check, which is the one answer no existing code computed."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.contracts = contracts_mod.load_contracts()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def build(self, holder_name: str, *, subs=("Questionnaires", "Technical"),
+              extra=()) -> Path:
+        doc = self.tmp / holder_name / "Doc"
+        doc.mkdir(parents=True)
+        for name in subs:
+            (doc / name).mkdir()
+        for name in extra:
+            (doc / name).mkdir()
+            (doc / name / "old.pdf").write_bytes(b"x")
+        return doc
+
+    def test_a_good_master_folder_passes(self):
+        report = doc_check.folder_report(self.build("GEO_2024_LFS_V01_M"), self.contracts)
+        self.assertTrue(report.ok)
+        self.assertEqual(report.survey_id, "GEO_2024_LFS")
+        self.assertEqual(report.context, "master")
+        self.assertEqual(report.notes, [])
+
+    def test_a_harmonized_folder_passes_and_is_named_as_one(self):
+        report = doc_check.folder_report(
+            self.build("GEO_2024_LFS_V01_M_V01_A_GLD"), self.contracts)
+        self.assertTrue(report.ok)
+        self.assertEqual(report.context, "harmonized")
+
+    def test_a_folder_that_does_not_parse_says_what_to_rename(self):
+        report = doc_check.folder_report(self.build("GEO_LFS_2024_V01_M"), self.contracts)
+        self.assertFalse(report.ok)
+        self.assertIsNone(report.survey_id)
+        self.assertIn("does not match the GLD pattern", report.notes[0])
+        self.assertIn("CCC_YYYY_SurveyName_V##_M", report.notes[0])
+
+    def test_a_missing_doc_subfolder_is_named(self):
+        report = doc_check.folder_report(
+            self.build("GEO_2024_LFS_V01_M", subs=("Technical",)), self.contracts)
+        self.assertFalse(report.ok)
+        self.assertEqual(len(report.notes), 1)
+        self.assertIn("Doc/Questionnaires does not exist", report.notes[0])
+
+    def test_an_unread_subfolder_is_reported_with_its_file_count(self):
+        doc = self.build("GEO_2024_LFS_V01_M", extra=("Old", "Spanish"))
+        report = doc_check.folder_report(doc, self.contracts)
+        self.assertTrue(report.ok)
+        self.assertEqual(report.unread_subfolders, [("Old", 1), ("Spanish", 1)])
+
+    def test_the_unread_subfolders_reach_the_screen(self):
+        doc = self.build("GEO_2024_LFS_V01_M", extra=("Old",))
+        ui.force_plain()
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            doc_check.terminal_report(manifest(), [], summary(), self.contracts, doc, None)
+        self.assertIn("Not looked in: Doc/Old (1 file(s) inside)", buf.getvalue())
+
+
+class TestTheState(unittest.TestCase):
+    """PROCEED, REVIEW, BLOCKED and NOT RUN, on hand-built inputs."""
+
+    def setUp(self):
+        self.contracts = contracts_mod.load_contracts()
+        self.tmp = Path(tempfile.mkdtemp())
+        self.doc = self.tmp / "GEO_2024_LFS_V01_M" / "Doc"
+        (self.doc / "Questionnaires").mkdir(parents=True)
+        (self.doc / "Technical").mkdir()
+        ui.force_plain()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        ui.force_plain()
+
+    def screen(self, rows, sm, man=None) -> tuple[str, str]:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            state = doc_check.terminal_report(man or manifest(), rows, sm,
+                                              self.contracts, self.doc, None)
+        return state, buf.getvalue()
+
+    def test_a_filed_survey_with_nothing_outstanding_proceeds(self):
+        man = manifest(subfolder_files={
+            intake.QUESTIONNAIRES: ["GEO_2024_LFS_Q-Main.pdf"],
+            intake.TECHNICAL: ["Where is this data from - ReadMe.txt"]})
+        state, text = self.screen([], summary(), man)
+        self.assertEqual(state, "PROCEED")
+        self.assertIn("yes, 1: GEO_2024_LFS_Q-Main.pdf", text)
+
+    def test_a_block_batch_code_blocks_and_nothing_else_does(self):
+        man = manifest(subfolder_files={
+            intake.QUESTIONNAIRES: ["GEO_2024_LFS_Q-Main.pdf"],
+            intake.TECHNICAL: ["Where is this data from - ReadMe.txt"]})
+        state, text = self.screen(
+            [row("dup.pdf", blocking_conditions="duplicate_proposed_filename",
+                 recommended_action="needs_human")],
+            summary(halted=True, batch_conditions=["duplicate_proposed_filename"]), man)
+        self.assertEqual(state, "BLOCKED")
+        self.assertIn("duplicate proposed filename", text)
+
+    def test_a_missing_questionnaire_is_a_flag_and_never_blocks(self):
+        # No contract makes the questionnaire mandatory, so blocking on it
+        # would refuse to file a good report with no code to explain why.
+        man = manifest(subfolder_files={
+            intake.QUESTIONNAIRES: [],
+            intake.TECHNICAL: ["Where is this data from - ReadMe.txt"]})
+        state, text = self.screen([], summary(), man)
+        self.assertEqual(state, "REVIEW")
+        self.assertIn("no questionnaire", text)
+        self.assertIn("NONE", text)
+
+    def test_a_missing_questionnaire_names_what_could_stand_in(self):
+        man = manifest(subfolder_files={
+            intake.QUESTIONNAIRES: [],
+            intake.TECHNICAL: ["Where is this data from - ReadMe.txt",
+                               "GEO_2024_LFS_Codebook-Variables.pdf"]})
+        _, text = self.screen([], summary(), man)
+        self.assertIn("may carry the same information", text)
+        self.assertIn("GEO_2024_LFS_Codebook-Variables.pdf", text)
+
+    def test_with_nothing_to_stand_in_the_note_says_to_ask_the_nso(self):
+        man = manifest(subfolder_files={
+            intake.QUESTIONNAIRES: [],
+            intake.TECHNICAL: ["Where is this data from - ReadMe.txt"]})
+        _, text = self.screen([], summary(), man)
+        self.assertIn("Ask the NSO for the instrument.", text)
+
+    def test_a_classifier_that_never_ran_is_not_run(self):
+        state, text = self.screen([], summary(classifier_mode=None))
+        self.assertEqual(state, "NOT RUN")
+        self.assertIn("the classifier did not run", text)
+        self.assertIn("did not run", text)
+
+    def test_a_bad_folder_name_is_review_not_blocked(self):
+        # The contract gives survey_identifier_unparseable the action
+        # route_to_human_review, so the files go to a person, not to a halt.
+        self.assertEqual(
+            self.contracts.blocking_action("survey_identifier_unparseable"),
+            "route_to_human_review")
+        doc = self.tmp / "GEO_LFS_2024_V01_M" / "Doc"
+        (doc / "Questionnaires").mkdir(parents=True)
+        (doc / "Technical").mkdir()
+        buf = io.StringIO()
+        man = manifest(subfolder_files={
+            intake.QUESTIONNAIRES: ["GEO_2024_LFS_Q-Main.pdf"],
+            intake.TECHNICAL: ["Where is this data from - ReadMe.txt"]})
+        with redirect_stdout(buf):
+            state = doc_check.terminal_report(man, [], summary(), self.contracts, doc, None)
+        self.assertEqual(state, "REVIEW")
+        self.assertIn("the folders do not follow the GLD structure", buf.getvalue())
+
+
+class TestTheReadMe(unittest.TestCase):
+    def setUp(self):
+        self.contracts = contracts_mod.load_contracts()
+        self.name = self.contracts.readme_filename()
+
+    def test_present_says_where_it_is(self):
+        answer = doc_check.readme_answer(manifest(), self.contracts)
+        self.assertEqual(answer.text, "in Doc/Technical")
+        self.assertEqual(answer.note, "")
+
+    def test_absent_says_a_person_writes_it(self):
+        answer = doc_check.readme_answer(manifest(readme_present=False), self.contracts)
+        self.assertEqual(answer.text, "MISSING")
+        self.assertIn("A person writes it", answer.note)
+
+    def test_in_the_wrong_folder_says_move_it_not_write_it(self):
+        # The file exists. Saying MISSING would send someone off to write a
+        # file they already have.
+        record = intake.FileRecord(path="/x", name=self.name, sha256="", size=1, ext=".txt")
+        answer = doc_check.readme_answer(
+            manifest(readme_present=False, files=[record]), self.contracts)
+        self.assertEqual(answer.text, "in the wrong folder")
+        self.assertIn("is in the top of Doc", answer.note)
+        self.assertIn("Move it there", answer.note)
+        self.assertNotIn("writes it", answer.note)
+
+
+class TestTheCodes(unittest.TestCase):
+    def setUp(self):
+        self.contracts = contracts_mod.load_contracts()
+
+    def test_every_readability_status_in_the_contract_has_a_code(self):
+        for status in self.contracts.raw["readability_statuses"]["statuses"]:
+            self.assertIn(status["code"], doc_check.READ_CODES, status["code"])
+            self.assertIn(doc_check.READ_CODES[status["code"]], doc_check.READ_WORDS)
+
+    def test_the_type_code_is_the_filename_prefix(self):
+        for type_code in self.contracts.type_codes():
+            code = doc_check.type_code(type_code, self.contracts)
+            if type_code in {"unknown", "unreadable"}:
+                continue
+            prefix, _ = self.contracts.type_prefix_and_destination(type_code)
+            self.assertEqual(code, prefix.rstrip("-"), type_code)
+
+    def test_the_escape_hatches_have_their_own_marks(self):
+        self.assertEqual(doc_check.type_code("unknown", self.contracts), "??")
+        self.assertEqual(doc_check.type_code("unreadable", self.contracts), "--")
+        self.assertEqual(doc_check.type_code(None, self.contracts), "??")
+
+    def test_the_destination_comes_from_the_row_not_the_type(self):
+        # The taxonomy sets a default per type; the run may resolve another,
+        # and the file goes where the row says.
+        self.assertEqual(doc_check.dest_code("Doc/Questionnaires"), "Q")
+        self.assertEqual(doc_check.dest_code("Doc/Technical"), "T")
+        self.assertEqual(doc_check.dest_code(None), "?")
+        odd = row("x.pdf", type="annual_report", destination="Doc/Questionnaires")
+        self.assertEqual(doc_check.dest_code(odd["destination"]), "Q")
+
+    def test_a_block_batch_code_beats_the_recommended_action(self):
+        blocked = row("x.pdf", blocking_conditions="duplicate_proposed_filename",
+                      recommended_action="auto_file")
+        self.assertEqual(doc_check.row_action(blocked, self.contracts), "BL")
+
+    def test_a_route_to_human_code_is_hr_not_bl(self):
+        self.assertEqual(self.contracts.blocking_action("file_unreadable"),
+                         "route_to_human_review")
+        r = row("x.pdf", blocking_conditions="file_unreadable",
+                recommended_action="needs_human")
+        self.assertEqual(doc_check.row_action(r, self.contracts), "HR")
+
+    def test_a_clean_auto_file_row_is_af(self):
+        self.assertEqual(doc_check.row_action(row("x.pdf"), self.contracts), "AF")
+
+
+class TestTheApprovalGate(unittest.TestCase):
+    """One typed yes for the whole list, asked only when there is work."""
+
+    def setUp(self):
+        self.contracts = contracts_mod.load_contracts()
+        ui.force_plain()
+
+    def tearDown(self):
+        ui.force_plain()
+
+    def ask(self, renames, answer, held=0):
+        asked = []
+
+        def confirm(prompt):
+            asked.append(prompt)
+            return answer
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            ok = doc_check.confirm_renames(renames, "GEO_2024_LFS", held, confirm)
+        return ok, asked, buf.getvalue()
+
+    def test_a_typed_yes_approves_the_whole_list(self):
+        ok, asked, text = self.ask([("a.pdf", "Doc/Technical/GEO_2024_LFS_AR-Main.pdf")], "yes")
+        self.assertTrue(ok)
+        self.assertEqual(len(asked), 1)
+        self.assertIn("Type yes to file these documents", asked[0])
+        self.assertIn("RENAME AND FILE 1 document(s) in GEO_2024_LFS.", text)
+        self.assertIn("The ReadMe is never renamed or moved.", text)
+
+    def test_anything_but_yes_is_no(self):
+        for answer in ("no", "", "y", "YES please", "  ", "Yes."):
+            with self.subTest(answer=answer):
+                ok, _, _ = self.ask([("a.pdf", "Doc/Technical/b.pdf")], answer)
+                self.assertFalse(ok)
+
+    def test_yes_is_case_and_space_insensitive(self):
+        for answer in ("yes", "YES", "  Yes  "):
+            with self.subTest(answer=answer):
+                ok, _, _ = self.ask([("a.pdf", "Doc/Technical/b.pdf")], answer)
+                self.assertTrue(ok)
+
+    def test_nothing_to_file_never_asks(self):
+        asked = []
+        ok = doc_check.confirm_renames([], "GEO_2024_LFS", 0,
+                                       lambda p: asked.append(p) or "yes")
+        self.assertFalse(ok)
+        self.assertEqual(asked, [])
+
+    def test_a_closed_input_is_a_no(self):
+        # A scheduled run has no keyboard. Taking silence for consent would
+        # file documents nobody approved.
+        def closed(prompt):
+            raise EOFError
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            ok = doc_check.confirm_renames([("a.pdf", "Doc/Technical/b.pdf")],
+                                           "GEO_2024_LFS", 0, closed)
+        self.assertFalse(ok)
+        self.assertIn("nothing was filed", buf.getvalue())
+
+    def test_the_held_files_are_counted_in_the_panel(self):
+        _, _, text = self.ask([("a.pdf", "Doc/Technical/b.pdf")], "yes", held=3)
+        self.assertIn("3 file(s) stay where they are until a person decides.", text)
+
+    def test_a_row_without_a_proposed_name_is_never_offered(self):
+        # Offering one would be an offer to guess.
+        rows = [row("named.pdf", proposed_filename="GEO_2024_LFS_AR-Main.pdf"),
+                row("unnamed.pdf", proposed_filename="")]
+        actions = doc_check.actions_of(rows, self.contracts)
+        self.assertEqual(doc_check.proposed_renames(rows, actions),
+                         [("named.pdf", "Doc/Technical/GEO_2024_LFS_AR-Main.pdf")])
+
+    def test_only_auto_file_rows_are_offered(self):
+        rows = [row("ok.pdf", proposed_filename="GEO_2024_LFS_AR-Main.pdf"),
+                row("person.pdf", proposed_filename="GEO_2024_LFS_AR-Other.pdf",
+                    recommended_action="needs_human"),
+                row("blocked.pdf", proposed_filename="GEO_2024_LFS_AR-Third.pdf",
+                    blocking_conditions="duplicate_proposed_filename")]
+        actions = doc_check.actions_of(rows, self.contracts)
+        offered = [name for name, _ in doc_check.proposed_renames(rows, actions)]
+        self.assertEqual(offered, ["ok.pdf"])
+
+
+class TestTheFilingSeam(unittest.TestCase):
+    """run_full's decide_live seam: the screen prints, then the answer settles
+    whether anything moves. Nothing has moved when the question is asked."""
+
+    def setUp(self):
+        self.contracts = contracts_mod.load_contracts()
+        self.tmp = Path(tempfile.mkdtemp())
+        ui.force_plain()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        ui.force_plain()
+
+    def survey(self) -> Path:
+        dest = self.tmp / "GEO_2024_LFS_V01_M"
+        shutil.copytree(_support.CLEAN_SURVEY, dest)
+        return dest / "Doc"
+
+    def run_cli(self, doc: Path, extra: list[str], answer: str = "no"):
+        """Run the CLI with a scripted answer. The prompt goes to input(),
+        which the stub swallows, so it is returned separately rather than
+        looked for in stdout."""
+        out = self.tmp / "out"
+        argv = ["--doc-dir", str(doc), "--responses", str(_support.CLEAN_RESPONSES),
+                "--out", str(out), "--run-id", "SEAM", "--timestamp",
+                "1970-01-01T00:00:00Z", *extra]
+        asked: list[str] = []
+        buf = io.StringIO()
+        with mock.patch("builtins.input",
+                        lambda prompt="": (asked.append(prompt), answer)[1]), \
+                redirect_stdout(buf):
+            code = run_full.main(argv)
+        return code, buf.getvalue(), asked
+
+    def test_a_typed_no_files_nothing(self):
+        doc = self.survey()
+        before = sorted(p.name for p in doc.iterdir())
+        code, text, asked = self.run_cli(doc, [], answer="no")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(asked), 1)
+        self.assertIn("Type yes to file these documents", asked[0])
+        self.assertIn("RENAME AND FILE 2 document(s) in GEO_2024_LFS.", text)
+        self.assertEqual(sorted(p.name for p in doc.iterdir()), before)
+        self.assertFalse((doc / "Technical" / "GEO_2024_LFS_AR-Main.pdf").exists())
+
+    def test_a_typed_yes_files_the_documents(self):
+        doc = self.survey()
+        code, text, _ = self.run_cli(doc, [], answer="yes")
+        self.assertEqual(code, 0)
+        self.assertTrue((doc / "Technical" / "GEO_2024_LFS_AR-Main.pdf").is_file())
+        self.assertTrue((doc / "Questionnaires" / "GEO_2024_LFS_Q-Household.pdf").is_file())
+        self.assertFalse((doc / "GEO_2024_LFS_annual_report.pdf").exists())
+        # The one file a person must decide about is left exactly where it was.
+        self.assertTrue((doc / "empty.pdf").is_file())
+
+    def test_the_summary_reports_what_happened_not_what_was_typed(self):
+        # A no turns the run into a dry run, and the summary has to say so.
+        doc = self.survey()
+        _, text, _ = self.run_cli(doc, [], answer="no")
+        self.assertIn("DRY RUN", text)
+        self.assertNotIn("LIVE (files will move)", text)
+
+    def test_live_given_up_front_still_files_without_asking(self):
+        # The bug this pins: routing every run through the screen once turned
+        # --live into a dry run, because the unasked answer defaulted to no.
+        doc = self.survey()
+        asked = []
+        out = self.tmp / "out"
+        argv = ["--doc-dir", str(doc), "--responses", str(_support.CLEAN_RESPONSES),
+                "--out", str(out), "--run-id", "SEAM", "--timestamp",
+                "1970-01-01T00:00:00Z", "--live"]
+        buf = io.StringIO()
+        with mock.patch("builtins.input", lambda prompt="": asked.append(prompt) or "no"), \
+                redirect_stdout(buf):
+            code = run_full.main(argv)
+        self.assertEqual(code, 0)
+        self.assertEqual(asked, [], "--live must not stop to ask")
+        self.assertTrue((doc / "Technical" / "GEO_2024_LFS_AR-Main.pdf").is_file())
+
+    def test_no_ask_prints_the_screen_and_files_nothing(self):
+        doc = self.survey()
+        asked = []
+        out = self.tmp / "out"
+        argv = ["--doc-dir", str(doc), "--responses", str(_support.CLEAN_RESPONSES),
+                "--out", str(out), "--run-id", "SEAM", "--timestamp",
+                "1970-01-01T00:00:00Z", "--no-ask"]
+        buf = io.StringIO()
+        with mock.patch("builtins.input", lambda prompt="": asked.append(prompt) or "yes"), \
+                redirect_stdout(buf):
+            code = run_full.main(argv)
+        self.assertEqual(code, 0)
+        self.assertEqual(asked, [])
+        self.assertIn("Doc check for GEO_2024_LFS:", buf.getvalue())
+        self.assertFalse((doc / "Technical" / "GEO_2024_LFS_AR-Main.pdf").exists())
+
+    def test_a_blocked_batch_is_never_asked_about(self):
+        dest = self.tmp / "GEO_2024_LFS_V01_M"
+        shutil.copytree(_support.SURVEY_ROOT, dest)
+        doc = dest / "Doc"
+        asked = []
+        out = self.tmp / "out"
+        argv = ["--doc-dir", str(doc), "--responses", str(_support.RESPONSES),
+                "--out", str(out), "--run-id", "SEAM", "--timestamp",
+                "1970-01-01T00:00:00Z"]
+        buf = io.StringIO()
+        with mock.patch("builtins.input", lambda prompt="": asked.append(prompt) or "yes"), \
+                redirect_stdout(buf):
+            code = run_full.main(argv)
+        self.assertEqual(code, 0)
+        self.assertEqual(asked, [], "a blocked batch must not be offered")
+        self.assertIn("BLOCKED", buf.getvalue())
+
+    def test_the_screen_runs_before_anything_moves(self):
+        # The seam is called with the finished read path and before filing, so
+        # a person always decides on a folder nothing has touched.
+        doc = self.survey()
+        seen: list[list[str]] = []
+
+        def decide(result):
+            seen.append(sorted(p.name for p in doc.iterdir()))
+            return True
+
+        contracts = self.contracts
+        bundle = run_full.run_full(doc, _support.CLEAN_RESPONSES, contracts, "SEAM",
+                                   "1970-01-01T00:00:00Z", live=False, decide_live=decide)
+        self.assertEqual(len(seen), 1)
+        self.assertIn("GEO_2024_LFS_annual_report.pdf", seen[0])
+        self.assertEqual(bundle["filing"].mode, "live")
+        self.assertTrue((doc / "Technical" / "GEO_2024_LFS_AR-Main.pdf").is_file())
+
+    def test_without_the_seam_nothing_changes(self):
+        doc = self.survey()
+        bundle = run_full.run_full(doc, _support.CLEAN_RESPONSES, self.contracts, "SEAM",
+                                   "1970-01-01T00:00:00Z", live=False)
+        self.assertEqual(bundle["filing"].mode, "dry_run")
+        self.assertTrue((doc / "GEO_2024_LFS_annual_report.pdf").is_file())
+
+
+@unittest.skipUnless(HAVE_RICH, "rich is needed for the terminal rendering")
+class TestRendering(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.contracts, cls.result = read_path(_support.DOC_DIR, _support.RESPONSES)
+
+    def tearDown(self):
+        ui.force_plain()
+
+    def test_one_file_is_one_line_at_every_width(self):
+        for width in (120, 100, 80, 60):
+            with self.subTest(width=width):
+                text, stray = rich_text(self.result, self.contracts, _support.DOC_DIR, width)
+                self.assertEqual(stray, "", "a block bypassed the ui layer")
+                self.assertTrue(all(len(ln) <= width for ln in text.splitlines()),
+                                f"a line is wider than {width}")
+                body = table_body(text)
+                self.assertEqual(len(body), len(self.result.rows))
+
+    def test_every_block_goes_through_the_ui_layer(self):
+        # Plain mode must carry the same words, so nothing may print with a
+        # bare print().
+        _, stray = rich_text(self.result, self.contracts, _support.DOC_DIR, 100)
+        self.assertEqual(stray, "")
+
+    def test_the_notes_are_numbered_once_across_the_whole_screen(self):
+        text, _ = rich_text(self.result, self.contracts, _support.DOC_DIR, 100)
+        marks = [ln.split("]")[0].split("[")[-1] for ln in text.splitlines()
+                 if ln.strip().startswith("[")]
+        numbers = [int(m) for m in marks if m.isdigit()]
+        self.assertEqual(numbers, list(range(1, len(numbers) + 1)))
+
+    def test_a_cut_name_is_carried_in_full_by_its_note(self):
+        text, _ = rich_text(self.result, self.contracts, _support.DOC_DIR, 80)
+        self.assertIn("…", text)
+        self.assertIn("report_with_questionnaire_inside.pdf", text)
+
+    def test_plain_and_rich_say_the_same_words(self):
+        rich_out, _ = rich_text(self.result, self.contracts, _support.DOC_DIR, 200)
+        _, plain_out = plain(self.result, self.contracts, _support.DOC_DIR)
+        for row_dict in self.result.rows:
+            name = row_dict["original_filename"]
+            self.assertIn(name, rich_out, name)
+            self.assertIn(name, plain_out, name)
+
+
+if __name__ == "__main__":
+    unittest.main()

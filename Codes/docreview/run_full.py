@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from contracts import load_contracts, DEFAULT_CONTRACTS_DIR
 import classifier_config as classifier_config_mod
+import doc_check
 import filing as filing_mod
 import run_read_path
 from vendored import atomic_text, atomic_json
@@ -153,6 +154,7 @@ def run_full(
     live: bool,
     config: Any = None,
     provider: Any = None,
+    decide_live: Any = None,
 ) -> dict[str, Any]:
     """Run the read path then the filing write path.
 
@@ -164,11 +166,20 @@ def run_full(
     classifier's mode: a live classifier run reads documents and proposes
     names, and still moves nothing unless ``live`` is set here. The two are
     never derived from one another.
+
+    ``decide_live`` is the seam where a person is asked. It is called with the
+    finished read-path result, AFTER everything has been decided and BEFORE
+    anything moves, and whatever it returns becomes ``live``. That ordering is
+    the point: the screen shows what would happen, the answer settles whether
+    it does, and a refusal costs nothing because nothing has been touched yet.
+    Left as None, the run keeps whatever ``live`` it was given.
     """
     result = run_read_path.run_read_path(
         doc_dir, responses_path, contracts, run_id, timestamp,
         config=config, provider=provider,
     )
+    if decide_live is not None:
+        live = bool(decide_live(result))
     doc_root = Path(doc_dir).resolve().parent
 
     filing_report = filing_mod.run_filing(
@@ -188,6 +199,40 @@ def run_full(
         "filing": filing_report,
         "audit_entries": audit_entries,
     }
+
+
+def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
+                   ask: bool, default: bool = False, confirm: Any = None) -> bool:
+    """Print the doc-check screen, then decide whether to file.
+
+    Returns the answer, which run_full uses as ``live``. Nothing has moved
+    when this runs, so every answer is safe and a no costs only the reading.
+
+    ``default`` is the answer when nothing is asked, and it is what carries
+    consent given up front on the command line. Returning a flat False here
+    instead would quietly turn a --live run into a dry run.
+
+    The question is asked ONLY when the batch is not blocked and there is a
+    rename to make. A clean survey with nothing to file is never asked, so a
+    good run does not stop for a keystroke.
+
+    A blocked batch is not asked about, and this function does NOT turn the
+    answer into a no. run_filing already refuses to move anything while
+    blocking_halt is true, and that is the check that must decide it: forcing
+    live off here would record the halted run as a dry run, and its audit
+    would then say ``filed`` about files that never moved.
+    """
+    state = doc_check.terminal_report(
+        result.manifest, result.rows, result.summary, contracts, doc_dir,
+        report_path=None,
+    )
+    if not ask or state == "BLOCKED":
+        return default
+    actions = doc_check.actions_of(result.rows, contracts)
+    renames = doc_check.proposed_renames(result.rows, actions)
+    held = sum(1 for action in actions.values() if action != "AF")
+    return doc_check.confirm_renames(
+        renames, result.manifest.survey_id or "this survey", held, confirm=confirm)
 
 
 def _print_summary(bundle: dict[str, Any], paths: dict[str, Path], live: bool) -> None:
@@ -245,8 +290,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timestamp", default="1970-01-01T00:00:00Z",
                         help="Injected ISO timestamp (deterministic).")
     parser.add_argument("--live", action="store_true",
-                        help="Actually file the documents. Default is dry-run (move nothing). "
+                        help="Consent given up front: file the documents without asking. "
                              "This is the FILING switch only; it never turns the classifier on.")
+    parser.add_argument("--no-ask", action="store_true",
+                        help="Print the screen and file nothing. Use it to look before "
+                             "deciding, and in a run with no keyboard.")
     args = parser.parse_args(argv)
 
     contracts = load_contracts(args.contracts_dir)
@@ -256,10 +304,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: classifier config: {exc}", file=sys.stderr)
         return 2
     run_read_path.warn_if_responses_ignored(args.responses, config)
+
+    # The screen prints on every path. What changes is whether it then asks:
+    # --live is consent given up front, --no-ask refuses to ask at all, and
+    # the everyday run shows the screen and waits for a typed yes.
+    def decide(result: Any) -> bool:
+        return screen_and_ask(result, contracts, args.doc_dir,
+                              ask=not args.live and not args.no_ask,
+                              default=args.live)
+
     try:
         bundle = run_full(
             args.doc_dir, args.responses, contracts, args.run_id, args.timestamp,
-            live=args.live, config=config,
+            live=args.live, config=config, decide_live=decide,
         )
     except run_read_path.CostGuardExceeded as exc:
         # Before any model call and before any file moved.
@@ -271,7 +328,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: the classifier failed; nothing was filed: {exc}", file=sys.stderr)
         return 3
     paths = _write_outputs(bundle["result"], bundle["audit_entries"], Path(args.out), args.run_id)
-    _print_summary(bundle, paths, live=args.live)
+    # The filing report is the truth about what moved, not the flag that was
+    # typed: an answer of no turns a --live-less run into a dry run, and the
+    # summary has to say what actually happened.
+    _print_summary(bundle, paths, live=bundle["filing"].mode == "live")
     # A live per-file failure is a nonzero exit, but only AFTER outputs (audit
     # log + review table) are written, so the failure is never silent.
     if bundle["filing"].failed:

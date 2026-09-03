@@ -561,3 +561,113 @@ This buys a clean rule about what a failure can cost. There is no point in the s
 
 It costs a batch that stops half done. Some documents are filed under their new names, one is still in place, and the rest were never tried. That is deliberate. A person reads the audit log, sees where the run stopped, and reruns it. The alternative, undoing the moves that already succeeded, means moving verified files a second time to recover from a copy we already know went wrong.
 
+
+## The doc-check screen
+
+`doc_check.py` is the screen for this whole process. It reads what the read
+path already produced and prints it in one page, so a person can decide in a
+few seconds whether harmonization can start.
+
+It prints six blocks, in this order:
+
+1. **The state.** One of `PROCEED`, `REVIEW`, `BLOCKED` or `NOT RUN`, then the
+   reasons behind it.
+2. **Four answers.** Is there a questionnaire, is the ReadMe where it belongs,
+   do the folders follow the GLD structure, and which classifier answered.
+3. **The tally**, then one row per file that is not already filed correctly.
+4. **The numbered notes**, one per thing that needs saying, numbered once
+   across the whole screen.
+5. **The renames**, two lines per file, so a name is never cut.
+6. **The report path.**
+
+### The state words
+
+`BLOCKED` is the contract's word, not this module's. It appears when, and only
+when, a condition with the action `block_batch` fired, which is the same
+condition that makes `blocking.halt` true. This module never invents a reason
+to block.
+
+A missing questionnaire is a **flag**, never a block. No contract makes the
+questionnaire mandatory; the ReadMe is the only mandatory file. Blocking a
+survey because a questionnaire is absent would refuse to file a perfectly good
+report and leave no code in the audit log to explain why. When no questionnaire
+is found, the note names the files that may carry the same information, such as
+a codebook or a report that could hold the instrument as an annex. That is a
+list of places to look, decided by type alone. No contract says a codebook
+contains a questionnaire, and this module does not claim it does.
+
+A folder name that does not parse is `REVIEW`, not `BLOCKED`, because the
+contract gives `survey_identifier_unparseable` the action
+`route_to_human_review`.
+
+### The columns
+
+| Column | Holds |
+|---|---|
+| `file` | the file name as delivered |
+| `type` | the document type, as its filename prefix without the hyphen |
+| `dest` | `Q` for Doc/Questionnaires, `T` for Doc/Technical, `?` when the run set none |
+| `read` | `MR` machine readable, `IS` image scan, `PA` partial, `EN` encrypted, `CO` corrupted, `UN` unsupported, `EM` empty |
+| `action` | `AF` file it, `HR` a person decides, `BL` blocks the batch |
+| `note` | the number of the note that says why |
+
+A code may repeat across columns. `MR` is a monthly report under `type` and
+machine readable under `read`; `Q` is a questionnaire under `type` and
+Doc/Questionnaires under `dest`. Those are different fields, the legend names
+every code that appeared, and shortening either one would make it stop matching
+the filename prefix it comes from.
+
+`dest` comes from the row's own destination, never from the type. The taxonomy
+sets a default per type, the run may resolve another, and the file goes where
+the row says.
+
+An `AF` row carries no note. It is being filed, the rename line says where, and
+a note repeating what the file is would bury the rows that need reading.
+
+### What it never claims
+
+Readability is rated for the files intake opened, which are the files at the
+top of `Doc`. A file already filed in a subfolder shows no readability, because
+none was taken. The classifier line says `fixture` when the answers were canned,
+so a dry run is never read as a real one.
+
+### The approval
+
+`confirm_renames` asks once, for the whole list, and only when there is a
+rename to make. A clean run never stops for a keystroke. A closed input is a
+no: a scheduled run has no keyboard, and taking silence for consent would file
+documents nobody approved.
+
+### Where the answer decides the filing
+
+`run_full.py` reads, then shows the screen, then files. The seam between
+reading and filing is `decide_live`, a callback `run_full()` calls with the
+finished read-path result and before anything moves. Whatever it returns
+becomes `live`. That ordering is the point: the screen shows what would
+happen, the answer settles whether it does, and a refusal costs only the
+reading because nothing has been touched.
+
+| Command | Screen | Question | Files |
+|---|---|---|---|
+| `run_full.py --doc-dir ...` | yes | yes | on a typed yes |
+| `run_full.py ... --live` | yes | no, consent was given up front | yes |
+| `run_full.py ... --no-ask` | yes | no | never |
+
+A blocked batch is never asked about. `screen_and_ask` does not force the
+answer to no in that case, because `run_filing` already refuses to move
+anything while `blocking_halt` is true, and that is the check that must
+decide it. Forcing `live` off in the screen would record a halted live run as
+a dry run, and its audit log would then say `filed` about files that never
+moved.
+
+### Running it
+
+```bash
+cd Codes/docreview
+python3 -m pytest tests/test_doc_check.py -q
+```
+
+```bash
+cd Codes/docreview
+python3 run_full.py --doc-dir /path/to/SURVEY_V01_M/Doc --responses fixtures/responses.json
+```
