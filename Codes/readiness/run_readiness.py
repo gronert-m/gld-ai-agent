@@ -218,6 +218,11 @@ def conversion_prompt_state(plan, history) -> tuple[bool, list[str]]:
 def run_step(title: str, cmd: list[str]) -> int:
     ui.step(title)
     print("   " + " ".join(str(part) for part in cmd))
+    # The child writes to this same stream directly. Python buffers its own
+    # prints when the output is a file or a pipe rather than a terminal, so
+    # without this flush a saved log shows every heading after the output it
+    # is supposed to introduce.
+    sys.stdout.flush()
     result = subprocess.run([sys.executable, *cmd])
     if result.returncode != 0:
         print(f"   {title} exited with code {result.returncode}.")

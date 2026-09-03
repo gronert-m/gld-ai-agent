@@ -99,6 +99,35 @@ It asks three questions - your team name, where Stata lives (it searches
 run, so there is no `setx` and no new-window rule to remember. Each user has
 their own file. Environment variables still override it when set.
 
+Then it asks a fourth question, about the short command. Say yes to it.
+
+### The fourth question: typing the short command from anywhere
+
+Windows only finds a command in the folders on its PATH, and this repo is
+not one of them, so out of the box you have to type the folder in front:
+
+```
+Codes\readiness\harmonization-readiness.bat "C:\path\to\GEO_2024_LFS"
+```
+
+Answer yes and the setup adds two folders to your own PATH, the one holding
+`harmonization-readiness` and the one holding `wba`. Close the terminal,
+open a new one, and from then on you type just:
+
+```
+harmonization-readiness "C:\path\to\GEO_2024_LFS"
+wba "C:\path\to\any\folder" --pack gld
+```
+
+It adds two entries and removes nothing. Your PATH as it was is written to
+a file in `C:\Users\<you>\.gld-readiness\` first, so a mistake is one
+copy and paste from being undone. Saying no changes nothing, and you can
+run `--configure` again later and say yes.
+
+One catch worth knowing: it records where the repo is today. Move or rename
+the repo folder and the short command stops working, so run `--configure`
+again after a move.
+
 To change a value later, run the same command again; press Enter to keep
 what is shown in brackets.
 

@@ -11,7 +11,7 @@ and wait for the person at the keyboard to type yes. Nothing is deleted.
 Answering a question sends the text of the readiness reports in the given
 folders, up to 40,000 characters per file, to the selected model provider.
 
-    python3 readiness_chat.py --data <survey>/Work/ai_run/metadata \\
+    python3 readiness_chat.py --data <survey>/Work/harmonization-readiness/metadata \\
                               --docs <docreview out folder>
 
 Either folder may be omitted; the chat covers whichever reports exist.
@@ -669,7 +669,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=None,
                         help="the data-check metadata folder "
-                             "(<survey>/Work/ai_run/metadata)")
+                             "(<*_A_GLD>/Work/harmonization-readiness/"
+                             "metadata, where the pipeline writes it)")
     parser.add_argument("--docs", type=Path, default=None,
                         help="the doc-review output folder (review_table.*)")
     parser.add_argument("--survey", type=Path, default=None,
