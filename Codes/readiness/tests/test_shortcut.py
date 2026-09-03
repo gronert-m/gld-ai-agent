@@ -184,6 +184,27 @@ class WindowsPathTests(ShortcutFixture):
         self.assertIn("Nothing was changed", " ".join(lines))
         self.assertEqual(self.backups("path_before_shortcut"), [])
 
+    def test_a_blank_path_entry_is_kept(self) -> None:
+        # A PATH that ends with a separator, or holds a doubled one, carries
+        # blank entries. The offer promises to remove nothing.
+        before = os.pathsep.join(
+            [str(self.home / "one"), "", str(self.home / "two"), ""])
+        registry = FakeRegistry(before)
+
+        self.install(registry)
+
+        parts = registry.value.split(os.pathsep)
+        self.assertEqual(parts[:4], before.split(os.pathsep))
+        self.assertEqual(parts[4:], [str(self.readiness), str(self.wba)])
+
+    def test_an_empty_user_path_gains_no_leading_separator(self) -> None:
+        registry = FakeRegistry("")
+
+        self.install(registry)
+
+        self.assertEqual(registry.value.split(os.pathsep),
+                         [str(self.readiness), str(self.wba)])
+
     def test_it_never_reads_the_joined_environment_path(self) -> None:
         # os.environ["PATH"] holds the system and user halves already joined.
         # Writing that back into the user half is the bug this guards.
@@ -227,13 +248,17 @@ class PosixProfileTests(ShortcutFixture):
         self.assertEqual(saved[0].read_text(), "export EDITOR=vim\n")
 
     def test_running_it_twice_adds_the_block_once(self) -> None:
+        # DECLARED CHANGE: the second run used to answer "already carries the
+        # block". It now checks the folders too, so the honest answer is that
+        # they are already named there.
         self.install()
         first = self.profile().read_text()
         lines = self.install()
 
         self.assertEqual(self.profile().read_text(), first)
         self.assertEqual(first.count(shortcut.MARK_START), 1)
-        self.assertIn("already carries", " ".join(lines))
+        self.assertIn("already", " ".join(lines).lower())
+        self.assertIn("Nothing changed", " ".join(lines))
 
     def test_a_missing_profile_is_created_without_a_backup(self) -> None:
         self.assertFalse(self.profile().exists())
@@ -243,12 +268,67 @@ class PosixProfileTests(ShortcutFixture):
         self.assertTrue(self.profile().exists())
         self.assertEqual(self.backups(".zshrc_before_shortcut"), [])
 
-    def test_the_profile_chosen_follows_the_shell(self) -> None:
-        for shell, expected in (("/bin/zsh", ".zshrc"), ("/bin/bash", ".bashrc"),
-                                ("/usr/bin/fish", ".profile"), ("", ".profile")):
-            with mock.patch.dict(os.environ, {"SHELL": shell}, clear=False):
+    def test_the_profile_chosen_follows_the_shell_and_the_platform(self) -> None:
+        # DECLARED CHANGE: this used to assert bash -> .bashrc on every
+        # platform, which is wrong on macOS and is the defect being fixed. A
+        # terminal there starts a LOGIN bash, which reads .bash_profile and
+        # never reads .bashrc. Path.home() is redirected so the test never
+        # looks at the real home folder.
+        cases = (
+            ("linux", "/bin/zsh", ".zshrc"),
+            ("linux", "/bin/bash", ".bashrc"),
+            ("darwin", "/bin/bash", ".bash_profile"),
+            ("darwin", "/usr/bin/fish", ".profile"),
+            ("darwin", "", ".profile"),
+        )
+        for platform, shell, expected in cases:
+            with mock.patch.object(sys, "platform", platform), \
+                    mock.patch.dict(os.environ, {"SHELL": shell}, clear=False), \
+                    mock.patch.object(Path, "home",
+                                      staticmethod(lambda: self.home)):
                 os.environ.pop("ZDOTDIR", None)
-                self.assertEqual(shortcut.profile_path().name, expected, shell)
+                self.assertEqual(shortcut.profile_path().name, expected,
+                                 f"{platform} {shell}")
+
+    def test_macos_bash_appends_to_a_file_that_is_already_there(self) -> None:
+        # bash reads the FIRST of .bash_profile, .bash_login and .profile that
+        # exists. Creating .bash_profile beside an existing .profile would
+        # stop bash reading .profile at all.
+        (self.home / ".profile").write_text("export EDITOR=vim\n")
+        with mock.patch.object(sys, "platform", "darwin"), \
+                mock.patch.dict(os.environ, {"SHELL": "/bin/bash"}, clear=False), \
+                mock.patch.object(Path, "home", staticmethod(lambda: self.home)):
+            self.assertEqual(shortcut.profile_path().name, ".profile")
+
+    def test_an_unknown_shell_is_not_promised_that_the_command_works(self) -> None:
+        with mock.patch.dict(os.environ, {"SHELL": "/usr/local/bin/fish"},
+                             clear=False):
+            lines = self.install()
+
+        self.assertNotIn("the short command works", " ".join(lines))
+        self.assertIn("fish", " ".join(lines))
+
+    def test_a_folder_already_on_path_by_hand_is_not_added_twice(self) -> None:
+        with mock.patch.dict(os.environ, {"PATH": os.pathsep.join(
+                [str(self.readiness), str(self.wba)])}):
+            lines = self.install()
+
+        self.assertFalse(self.profile().exists())
+        self.assertIn("already on your PATH", " ".join(lines))
+
+    def test_a_second_copy_of_the_repo_is_reported_not_silently_ignored(self) -> None:
+        self.install()
+        other = self.home / "second-clone" / "Codes" / "readiness"
+        other.mkdir(parents=True)
+        (other / "harmonization-readiness.bat").write_text("rem")
+
+        with mock.patch.object(sys, "platform", "darwin"), \
+                mock.patch.object(shortcut, "profile_path", self.profile):
+            lines = shortcut.install([other])
+
+        joined = " ".join(lines)
+        self.assertIn("already carries the block", joined)
+        self.assertIn("second-clone", joined)
 
 
 class TheOfferTests(ShortcutFixture):

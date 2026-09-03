@@ -193,8 +193,13 @@ something right now without a new window, use the `$env:` form too.
 From the `gld-ai-agent` folder:
 
 ```
-Codes\readiness\harmonization-readiness.bat "C:\path\to\GEO_2024_LFS" --convert --docs-live
+harmonization-readiness "C:\path\to\GEO_2024_LFS"
 ```
+
+That is the whole command. Every step runs by default, so there are no flags
+to remember. If you skipped the fourth setup question, type the folder in
+front of it:
+`Codes\readiness\harmonization-readiness.bat "C:\path\to\GEO_2024_LFS"`.
 
 Three things about the path:
 
@@ -204,14 +209,34 @@ Three things about the path:
   address bar, and copying.
 - Always wrap it in quotes. Bank paths contain spaces.
 
-The flags are optional and independent:
+You only need a flag to turn something OFF:
 
-| Flag | What it adds |
+| Flag | What it stops |
 |---|---|
-| (none) | data-check, then the chat |
-| `--convert` | offers the conversion after data-check, behind a typed yes |
-| `--docs-live` | unfiles mis-named documents, then classifies through the gateway |
-| `--no-chat` | runs the checks and stops |
+| (none) | nothing. Data-check, the conversion offer, doc-review, then the chat |
+| `--no-convert` | leaves `Data\Stata` alone, no conversion offer |
+| `--no-docs-live` | skips the document classifier, the step that costs money |
+| `--no-unfile` | leaves the `Doc` folder alone |
+| `--no-chat` | runs the checks and stops before the chat |
+
+Three things run by themselves and are worth knowing about.
+
+The conversion never writes anything until it shows you the plan and you type
+`yes`, and it skips the question entirely when every dataset already has its
+`.dta`.
+
+Doc-review calls a model once or more per document, so it costs money. It
+skips itself with a message when no backend is set up, and it keeps its
+answers, so running the same survey again does not pay for documents that did
+not change.
+
+Before classifying, doc-review MOVES files inside your `Doc` folder: anything
+in `Doc\Questionnaires` or `Doc\Technical` whose name does not follow the
+standard goes back to the top of `Doc`, so the classifier can file it
+properly. This is the only step that writes inside `Doc`. It announces itself
+first, every move is listed in `docreview\unfiled_documents.json`, and if the
+classifier then fails the run tells you the files are sitting at the top of
+`Doc`. `--no-unfile` turns it off.
 
 ## Step 8 - What a full run does, in order
 
@@ -268,7 +293,7 @@ Every entry below is an error someone actually hit.
 | `conversion skipped: Stata was not found` | The window cannot see `STATA_EXE` | Step 6; remember the new-window rule |
 | `404 ... deployment not found` | The gateway does not serve that model name | Sign-in worked; set `$env:MAIFACTORY_MODEL` to a name the gateway serves |
 | `401` during the chat | The bank token expired | Exit and rerun; it signs in again |
-| `Intake files: 0` in doc-review | No files sit at the top of `Doc` | Correctly filed files stay in the subfolders; mis-named ones are unfiled automatically on `--docs-live` runs |
+| `Intake files: 0` in doc-review | No files sit at the top of `Doc` | Correctly filed files stay in the subfolders; mis-named ones are unfiled automatically before the classifier runs |
 
 ## Environment variables, complete list
 
@@ -278,7 +303,7 @@ Every variable below can also live in `~\.gld-readiness\config.json`
 (written by `--configure`); a set environment variable always wins.
 
 | `WB_TEAM_NAME` | yes, for the gateway | The team the gateway bills; also selects the gateway backend |
-| `STATA_EXE` | for `--convert` | Full path to your Stata executable |
+| `STATA_EXE` | for the conversion step | Full path to your Stata executable |
 | `MAIFACTORY_MODEL` | no | Gateway model name; default `gpt-5.6-sol` |
 | `MAIFACTORY_BASE_URL` | no | Gateway address; default is the DEV gateway |
 | `WB_AUTH_ENV` | no | DesktopToken environment; default `DEV_DESKTOP` |

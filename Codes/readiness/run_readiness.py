@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One command for the whole readiness pipeline.
+r"""One command for the whole readiness pipeline.
 
     harmonization-readiness <survey folder>
 
@@ -18,7 +18,8 @@ results:
                      Doc/Questionnaires and Doc/Technical subfolders (files
                      whose names do not follow the GFFS standard cannot be
                      trusted as filed), then classifies everything at the top
-                     of Doc (only when a model backend is available)
+                     of Doc. It calls a model, so it costs money, and it
+                     skips itself when no backend is set up.
   3. the chat        a conversation over everything the checks wrote, with
                      read-only tools that can open the survey's own files
 
@@ -29,14 +30,28 @@ Everything the run produces lands in ONE place inside the survey:
         docreview/   doc-review outputs, when that step ran
 
 If the survey folder has no Work folder yet, it is created. Nothing is ever
-written into the Data or Doc folders.
+written into the Data folder.
 
-The doc-review step calls a classifier model. With --docs-live it runs
-against whichever backend the machine has: the bank gateway when WB_TEAM_NAME
-is set (the classifier signs in with the bank token, model from
-MAIFACTORY_MODEL), otherwise the Anthropic API when ANTHROPIC_API_KEY is set.
-Without --docs-live, or with neither backend available, the step is skipped
-with a message and the chat simply has no document reports to read.
+Doc is the one exception, and it is worth knowing about. Before classifying,
+doc-review moves mis-named files OUT of Doc/Questionnaires and Doc/Technical
+to the top of Doc, because a file whose name does not follow the standard
+cannot be trusted as filed. Every move is recorded in
+docreview/unfiled_documents.json, so it can be undone. If the classifier then
+fails, those files stay at the top of Doc and the run says so. --no-unfile
+leaves Doc untouched.
+
+All three steps run by default, so the whole thing is one command with no
+flags to remember:
+
+    harmonization-readiness C:\path\to\GEO_2024_LFS
+
+Two switches turn a step off. --no-convert leaves Data/Stata alone.
+--no-docs-live skips the document classifier, which is the step that costs
+money: it calls a model once or more per document, through the bank gateway
+when WB_TEAM_NAME is set, otherwise the Anthropic API when ANTHROPIC_API_KEY
+is. With neither, that step skips itself and says so, and the chat simply has
+no document reports to read. The conversion never writes anything until the
+plan is shown and a person types yes.
 """
 from __future__ import annotations
 
@@ -215,6 +230,13 @@ def conversion_prompt_state(plan, history) -> tuple[bool, list[str]]:
     return False, lines
 
 
+def _files_were_moved(docreview_dir: Path) -> bool:
+    """True when the unfile step actually moved something this run."""
+    record = load_json(docreview_dir / "unfiled_documents.json")
+    moved = record.get("moved") if isinstance(record, dict) else None
+    return bool(moved)
+
+
 def run_step(title: str, cmd: list[str]) -> int:
     ui.step(title)
     print("   " + " ".join(str(part) for part in cmd))
@@ -229,7 +251,8 @@ def run_step(title: str, cmd: list[str]) -> int:
     return result.returncode
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
+    """The command line, in one place so a test can read the defaults."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("survey_dir", type=Path, nargs="?", default=None,
                         help="the survey container folder, e.g. GEO_2024_LFS "
@@ -237,20 +260,42 @@ def main() -> None:
     parser.add_argument("--configure", action="store_true",
                         help="run the one-time setup interview (team name, "
                              "Stata path, model) and exit")
-    parser.add_argument("--convert", action="store_true",
+    # The whole run is the default. One command, no flags to remember: the
+    # conversion still shows its plan and waits for a typed yes, and
+    # doc-review still skips itself when no model backend is there. The
+    # off switches exist for a run that must cost nothing or touch nothing.
+    parser.add_argument("--convert", action=argparse.BooleanOptionalAction,
+                        default=True,
                         help="after data-check, offer to convert what is "
                              "missing from Data/Stata (shows the plan, asks "
-                             "for a typed yes, needs Stata via STATA_EXE)")
-    parser.add_argument("--docs-live", action="store_true",
-                        help="also run doc-review against the live classifier "
+                             "for a typed yes, needs Stata via STATA_EXE). "
+                             "On by default; --no-convert skips the step")
+    parser.add_argument("--docs-live", action=argparse.BooleanOptionalAction,
+                        default=True,
+                        help="run doc-review against the live classifier "
                              "(bank gateway when WB_TEAM_NAME is set, else "
-                             "the Anthropic API when ANTHROPIC_API_KEY is set)")
+                             "the Anthropic API when ANTHROPIC_API_KEY is "
+                             "set). On by default, and it makes billable "
+                             "model calls; --no-docs-live skips the step")
+    parser.add_argument("--unfile", action=argparse.BooleanOptionalAction,
+                        default=True,
+                        help="before classifying, move mis-named files out of "
+                             "Doc/Questionnaires and Doc/Technical to the top "
+                             "of Doc, where the classifier can file them "
+                             "properly. This is the only step that writes "
+                             "inside Doc; every move is recorded and can be "
+                             "undone. --no-unfile leaves Doc alone")
     parser.add_argument("--no-chat", action="store_true",
                         help="run the checks and stop; do not open the chat")
     parser.add_argument("--no-install", action="store_true",
                         help="fail on a missing package instead of installing it")
     parser.add_argument("--provider", choices=("company", "anthropic"),
                         default="company", help="which model answers the chat")
+    return parser
+
+
+def main() -> None:
+    parser = build_parser()
     args = parser.parse_args()
 
     if args.configure:
@@ -398,13 +443,11 @@ def main() -> None:
     if doc_dir is None:
         print("\n=== doc-review === skipped: no Doc folder found in this survey.")
     elif not args.docs_live:
-        print("\n=== doc-review === skipped: run again with --docs-live to "
-              "classify the documents (uses the bank gateway when "
-              "WB_TEAM_NAME is set, else the Anthropic API).")
+        print("\n=== doc-review === skipped: --no-docs-live was given.")
     elif backend is None:
-        print("\n=== doc-review === skipped: --docs-live was given but no "
-              "backend is available. Set WB_TEAM_NAME for the bank gateway, "
-              "or ANTHROPIC_API_KEY for the Anthropic API, and run again.")
+        print("\n=== doc-review === skipped: no model backend on this "
+              "machine. Run --configure to set your team name for the bank "
+              "gateway, or set ANTHROPIC_API_KEY, and run again.")
     else:
         # Without an explicit config, run_read_path runs in FIXTURE mode,
         # which replays canned test answers. Real documents must never meet
@@ -416,21 +459,37 @@ def main() -> None:
         # where intake sees them and the classifier files them properly.
         # Correctly named files and the ReadMe stay exactly where they are,
         # and the moves are recorded in unfiled_documents.json.
-        run_step(
-            "doc-review: unfile mis-named documents",
-            [str(CODES / "docreview" / "unfile.py"),
-             "--doc-dir", str(doc_dir), "--record-dir", str(docreview_dir)],
-        )
+        unfiled = False
+        if args.unfile:
+            print("\nThe next step MOVES files inside this survey's Doc "
+                  "folder: any file in Doc/Questionnaires or Doc/Technical "
+                  "whose name does not follow the standard goes back to the "
+                  "top of Doc, so the classifier can file it properly. Every "
+                  "move is recorded. Use --no-unfile to leave Doc alone.")
+            run_step(
+                "doc-review: unfile mis-named documents",
+                [str(CODES / "docreview" / "unfile.py"),
+                 "--doc-dir", str(doc_dir), "--record-dir", str(docreview_dir)],
+            )
+            unfiled = _files_were_moved(docreview_dir)
         live_config = docreview_dir / "live_config.yaml"
         prompt_path = (CODES / "docreview" / "classifier_prompt.txt").resolve()
         # json.dumps, not bare f-string quoting: a JSON string is a valid
         # YAML double-quoted scalar WITH the backslashes escaped. A raw
         # Windows path inside YAML double quotes is an escape-sequence error
         # on exactly the platform the bank gateway runs on.
+        # The answer cache is keyed by file hash plus model plus prompt, so a
+        # document that has not changed is never paid for twice. Without a
+        # path here the cache is off, and every run of the one command re-pays
+        # for the whole folder.
+        cache_path = docreview_dir / "classifier_answers.json"
         lines = [
             "mode: live",
             "prompt:",
             f"  path: {json.dumps(str(prompt_path))}",
+            "cache:",
+            "  enabled: true",
+            f"  responses_path: {json.dumps(str(cache_path))}",
         ]
         if backend == "wb_gateway":
             gateway_model = gld_settings.get("MAIFACTORY_MODEL", "gpt-5.6-sol")
@@ -449,9 +508,23 @@ def main() -> None:
              "--model-config", str(live_config)],
         )
         ran_docs = code == 0
+        if code != 0 and unfiled:
+            # The Doc folder was rearranged and the classifier then failed, so
+            # the files sit at the top of Doc with nothing filed. Say it here
+            # rather than letting the operator find it later.
+            print("\nWARNING: documents were moved to the top of Doc before "
+                  "the classifier failed, so nothing was filed. Every move is "
+                  "listed in\n  "
+                  f"{docreview_dir / 'unfiled_documents.json'}\n"
+                  "Put them back by hand from that list, or fix the error "
+                  "above and run again.")
 
     # -- end-of-run summary ------------------------------------------------
     _verdict_summary(metadata_dir)
+    if doc_dir is not None and args.docs_live and not ran_docs:
+        print("Note: the readiness verdict above covers the DATA only. "
+              "Doc-review did not finish, so no document reports were "
+              "written.")
 
     # -- step 3: the chat --------------------------------------------------
     if args.no_chat:

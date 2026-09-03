@@ -9,11 +9,13 @@ gateway needs a bank machine and a sign-in, so it cannot be tested here.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -380,6 +382,15 @@ class TestResponsesLoop(unittest.TestCase):
 
     def test_session_usage_accumulates(self):
         from types import SimpleNamespace as NS
+        # _tally writes through to the daily ledger, which falls back to the
+        # operator's own home when this is unset. A test must never put a
+        # fake model call in a real ledger.
+        self._ledger = tempfile.TemporaryDirectory()
+        self.addCleanup(self._ledger.cleanup)
+        patcher = mock.patch.dict(os.environ, {
+            "GLD_USAGE_LEDGER": str(Path(self._ledger.name) / "ledger.json")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         before = dict(rc.SESSION_USAGE)
         calls = []
 

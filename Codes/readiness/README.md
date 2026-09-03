@@ -14,12 +14,15 @@ export WB_TEAM_NAME=your-team-name        # once per shell; setx on Windows
 
 (Windows: `harmonization-readiness.bat C:\path\to\GEO_2024_LFS`.)
 
-It runs data-check, runs doc-review when a model backend is available, writes
-everything to `<*_A_GLD>/Work/harmonization-readiness/`, and then opens the
-chat over the results. `--no-chat` runs the checks and stops. `--docs-live`
-includes doc-review: on a bank machine (WB_TEAM_NAME set) the classifier runs
-through the maifactory gateway with the bank token, and off the bank network
-it falls back to the Anthropic API when ANTHROPIC_API_KEY is set. The company
+Every step runs by default, so that one line is the whole command. It runs
+data-check, offers the conversion behind a typed yes, runs doc-review when a
+model backend is available, writes everything to
+`<*_A_GLD>/Work/harmonization-readiness/`, and then opens the chat over the
+results. Three switches turn a step off: `--no-convert`, `--no-docs-live`
+(the step that costs money), and `--no-chat`. For doc-review, on a bank
+machine (WB_TEAM_NAME set) the classifier runs through the maifactory gateway
+with the bank token, and off the bank network it falls back to the Anthropic
+API when ANTHROPIC_API_KEY is set. The company
 provider speaks the OpenAI Responses API, the same API the bank's own sample
 code calls; `MAIFACTORY_API=chat` switches to chat-completions if ever needed.
 

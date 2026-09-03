@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -146,11 +147,18 @@ class TestPipeline(unittest.TestCase):
             doc = container / "SCN_2024_LFS_V01_M" / "Doc"
             doc.mkdir()
             (doc / "questionnaire.pdf").write_bytes(b"%PDF-1.4 stub")
+            # doc-review runs by default now, so the environment is
+            # stripped of both backends. Without this the test would make
+            # paid model calls, and would assert different things, on
+            # exactly the machines the tool is built for.
+            env = {key: value for key, value in os.environ.items()
+                   if key not in ("WB_TEAM_NAME", "ANTHROPIC_API_KEY")}
+            env["GLD_READINESS_CONFIG"] = str(Path(tmp) / "config.json")
             result = subprocess.run(
                 [sys.executable,
                  str(Path(__file__).resolve().parents[1] / "run_readiness.py"),
                  str(container), "--no-chat"],
-                capture_output=True, text=True,
+                capture_output=True, text=True, env=env,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             out_root = (container / "SCN_2024_LFS_V01_M_V01_A_GLD" / "Work"
@@ -159,7 +167,12 @@ class TestPipeline(unittest.TestCase):
             self.assertTrue(report.exists(), result.stdout)
             summary = json.loads(report.read_text())
             self.assertIn("harmonization_can_begin", summary)
-            self.assertIn("run again with --docs-live", result.stdout)
+            # with no backend anywhere, the paid step skips itself and says so
+            self.assertIn("=== doc-review === skipped", result.stdout)
+            self.assertIn("no model backend on this machine", result.stdout)
+            # and it never reached the step that moves files inside Doc
+            self.assertEqual(sorted(p.name for p in doc.iterdir()),
+                             ["questionnaire.pdf"])
 
 
 
@@ -353,6 +366,181 @@ class TestReviewFixes(unittest.TestCase):
         diff = json.loads(self.tools.diff_reports())
         self.assertIn("renamed", diff["note"])
 
+
+
+class TestDefaultsAreTheWholeRun(unittest.TestCase):
+    """One command with no flags runs every step. The switches turn them off."""
+
+    def parse(self, *argv):
+        root = Path(__file__).resolve().parents[1]
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+        import run_readiness  # noqa: PLC0415
+
+        parser = run_readiness.build_parser()
+        return parser.parse_args(["C:/surveys/GEO_2024_LFS", *argv])
+
+    def test_no_flags_means_convert_and_doc_review_both_run(self):
+        args = self.parse()
+
+        self.assertTrue(args.convert)
+        self.assertTrue(args.docs_live)
+        self.assertFalse(args.no_chat)
+
+    def test_each_step_has_an_off_switch(self):
+        self.assertFalse(self.parse("--no-convert").convert)
+        self.assertFalse(self.parse("--no-docs-live").docs_live)
+        self.assertTrue(self.parse("--no-convert").docs_live)
+        self.assertTrue(self.parse("--no-docs-live").convert)
+
+    def test_the_old_spellings_still_work(self):
+        # nobody's saved command line breaks
+        self.assertTrue(self.parse("--convert", "--docs-live").convert)
+        self.assertTrue(self.parse("--convert", "--docs-live").docs_live)
+
+    def test_the_help_says_which_step_costs_money(self):
+        root = Path(__file__).resolve().parents[1]
+        result = subprocess.run(
+            [sys.executable, str(root / "run_readiness.py"), "--help"],
+            capture_output=True, text=True)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--no-docs-live", result.stdout)
+        self.assertIn("--no-convert", result.stdout)
+        self.assertIn("billable", result.stdout)
+
+
+class TestUnfileIsOptOutAndAnnounced(unittest.TestCase):
+    """The one step that writes inside Doc says so, and can be turned off."""
+
+    def survey(self, tmp: Path) -> tuple[Path, Path]:
+        container = tmp / "SCN_2024_LFS"
+        shutil.copytree(FIXTURE_SURVEY, container / "SCN_2024_LFS_V01_M")
+        (container / "SCN_2024_LFS_V01_M_V01_A_GLD").mkdir()
+        doc = container / "SCN_2024_LFS_V01_M" / "Doc"
+        questionnaires = doc / "Questionnaires"
+        questionnaires.mkdir(parents=True)
+        (questionnaires / "SCN_2024_LFS_Q-Main.pdf").write_bytes(b"%PDF ok")
+        (questionnaires / "final questionnaire.pdf").write_bytes(b"%PDF bad")
+        return container, doc
+
+    def run_pipeline(self, container: Path, tmp: Path, *flags):
+        # No backend, so the paid classifier never runs and this test is free
+        # and identical on every machine.
+        env = {key: value for key, value in os.environ.items()
+               if key not in ("WB_TEAM_NAME", "ANTHROPIC_API_KEY")}
+        env["GLD_READINESS_CONFIG"] = str(tmp / "config.json")
+        return subprocess.run(
+            [sys.executable,
+             str(Path(__file__).resolve().parents[1] / "run_readiness.py"),
+             str(container), "--no-chat", *flags],
+            capture_output=True, text=True, env=env)
+
+    def test_no_backend_means_doc_is_never_touched(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            container, doc = self.survey(tmp)
+            before = sorted(p.name for p in (doc / "Questionnaires").iterdir())
+
+            result = self.run_pipeline(container, tmp)
+
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertEqual(
+                sorted(p.name for p in (doc / "Questionnaires").iterdir()),
+                before)
+
+    def test_no_unfile_leaves_doc_alone_even_with_a_backend(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            container, doc = self.survey(tmp)
+            before = sorted(p.name for p in (doc / "Questionnaires").iterdir())
+            env = dict(os.environ, WB_TEAM_NAME="gld-test")
+            env["GLD_READINESS_CONFIG"] = str(tmp / "config.json")
+
+            result = subprocess.run(
+                [sys.executable,
+                 str(Path(__file__).resolve().parents[1] / "run_readiness.py"),
+                 str(container), "--no-chat", "--no-unfile"],
+                capture_output=True, text=True, env=env)
+
+            self.assertEqual(
+                sorted(p.name for p in (doc / "Questionnaires").iterdir()),
+                before, result.stdout)
+            self.assertNotIn("unfile mis-named documents", result.stdout)
+
+    def test_a_failed_classifier_after_unfiling_says_what_it_moved(self):
+        # Driven in process with the subprocess steps stubbed. Going through
+        # the real classifier to reach a failure means either a network call
+        # or a document shaped to defeat its own guards, and neither belongs
+        # in a test of this warning.
+        root = Path(__file__).resolve().parents[1]
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+        import run_readiness  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            container, doc = self.survey(tmp)
+            record_dir = (container / "SCN_2024_LFS_V01_M_V01_A_GLD" / "Work"
+                          / "harmonization-readiness" / "docreview")
+
+            def fake_step(title, cmd):
+                if title == "doc-review: unfile mis-named documents":
+                    record_dir.mkdir(parents=True, exist_ok=True)
+                    (record_dir / "unfiled_documents.json").write_text(
+                        json.dumps({"moved": [
+                            {"from": "Doc/Questionnaires/final questionnaire.pdf",
+                             "to": "final questionnaire.pdf"}]}))
+                    return 0
+                return 3 if title == "doc-review" else 0
+
+            buffer = io.StringIO()
+            with mock.patch.object(sys, "argv",
+                                   ["run_readiness.py", str(container),
+                                    "--no-chat", "--no-convert"]), \
+                    mock.patch.object(run_readiness, "run_step", fake_step), \
+                    mock.patch.object(run_readiness, "ensure_dependencies",
+                                      lambda auto_install=True: None), \
+                    mock.patch.object(run_readiness.gld_settings, "get",
+                                      lambda name, default="": (
+                                          "gld-test" if name == "WB_TEAM_NAME"
+                                          else default)), \
+                    contextlib.redirect_stdout(buffer):
+                run_readiness.main()
+
+            out = buffer.getvalue()
+            self.assertIn("MOVES files inside this survey's Doc folder", out)
+            self.assertIn("WARNING: documents were moved to the top of Doc", out)
+            self.assertIn("unfiled_documents.json", out)
+            self.assertIn("covers the DATA only", out)
+
+    def test_a_classifier_that_worked_prints_no_warning(self):
+        root = Path(__file__).resolve().parents[1]
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+        import run_readiness  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            container, _ = self.survey(tmp)
+            buffer = io.StringIO()
+            with mock.patch.object(sys, "argv",
+                                   ["run_readiness.py", str(container),
+                                    "--no-chat", "--no-convert"]), \
+                    mock.patch.object(run_readiness, "run_step",
+                                      lambda title, cmd: 0), \
+                    mock.patch.object(run_readiness, "ensure_dependencies",
+                                      lambda auto_install=True: None), \
+                    mock.patch.object(run_readiness.gld_settings, "get",
+                                      lambda name, default="": (
+                                          "gld-test" if name == "WB_TEAM_NAME"
+                                          else default)), \
+                    contextlib.redirect_stdout(buffer):
+                run_readiness.main()
+
+            out = buffer.getvalue()
+            self.assertNotIn("WARNING: documents were moved", out)
+            self.assertNotIn("covers the DATA only", out)
 
 
 class TestNesstarHistoryInterop(unittest.TestCase):

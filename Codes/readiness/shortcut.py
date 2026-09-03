@@ -161,14 +161,45 @@ def _install_windows(folders: list[Path]) -> list[str]:
     if not missing:
         return ["Both folders were already on your PATH. Nothing changed."]
     backup = _write_backup("path_before_shortcut", value)
-    parts = split_path(value) + [str(f) for f in missing]
+    # Split without filtering here. A blank entry is part of the value the
+    # user has, and this function promises to remove nothing. The guard
+    # matters: "".split(sep) is [""], which would add a leading separator to
+    # an empty PATH.
+    parts = (value.split(os.pathsep) if value else [])
+    parts += [str(f) for f in missing]
     write_user_path(os.pathsep.join(parts), kind)
     announce_change()
     return [
         f"Added to your PATH: {', '.join(str(f) for f in missing)}",
         f"Your PATH before this is saved at {backup}",
         "Close this terminal and open a new one, then the short command works.",
-    ]
+    ] + _other_copy_warning(missing)
+
+
+def _other_copy_warning(added: list[Path]) -> list[str]:
+    """Say so when another copy of the repo already answers the short command.
+
+    PATH is searched in order, so a folder added at the end never wins
+    against one already there. Somebody with two clones would otherwise
+    change nothing and be told it worked.
+    """
+    lines: list[str] = []
+    for folder in added:
+        for _, launcher in LAUNCHERS:
+            if not (folder / launcher).is_file() and not (
+                    folder / f"{launcher}.bat").is_file():
+                continue
+            for entry in split_path(os.environ.get("PATH", "")):
+                other = Path(os.path.expandvars(entry.strip().strip('"')))
+                if _normalise(str(other)) == _normalise(str(folder)):
+                    continue
+                if (other / launcher).is_file() or (
+                        other / f"{launcher}.bat").is_file():
+                    lines.append(
+                        f"NOTE: {other} already holds a {launcher} and comes "
+                        "first on your PATH, so that copy will answer the "
+                        "short command, not this one.")
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -183,16 +214,63 @@ def profile_path() -> Path:
         home = os.environ.get("ZDOTDIR") or str(Path.home())
         return Path(home) / ".zshrc"
     if "bash" in shell:
-        return Path.home() / ".bashrc"
+        return _bash_profile_path()
     return Path.home() / ".profile"
+
+
+def _bash_profile_path() -> Path:
+    """The file a bash shell on this platform actually reads.
+
+    A terminal on macOS starts bash as a LOGIN shell, which reads the first
+    of .bash_profile, .bash_login and .profile that exists and never reads
+    .bashrc. A terminal on Linux starts a non-login shell, which reads
+    .bashrc. Appending to a file that is already there matters too: creating
+    .bash_profile beside an existing .profile stops bash reading .profile at
+    all, which would silently disable whatever the user kept in it.
+    """
+    home = Path.home()
+    if sys.platform != "darwin":
+        return home / ".bashrc"
+    for name in (".bash_profile", ".bash_login", ".profile"):
+        if (home / name).is_file():
+            return home / name
+    return home / ".bash_profile"
+
+
+def shell_is_known() -> bool:
+    """True when this module knows which file the user's shell reads.
+
+    fish reads neither ~/.profile nor the ``export`` line written into it, so
+    promising that the short command now works would be false.
+    """
+    shell = os.environ.get("SHELL", "")
+    if "zsh" in shell or "bash" in shell:
+        return True
+    return not shell or Path(shell).name in ("sh", "dash", "ksh")
 
 
 def _install_posix(folders: list[Path]) -> list[str]:
     path = profile_path()
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    # Two ways a folder is already handled: this shell can already find it,
+    # or the profile names it. Checking only for our own marker would add a
+    # second copy to a PATH somebody set up by hand.
+    missing = [
+        folder for folder in missing_from(os.environ.get("PATH", ""), folders)
+        if str(folder) not in text
+    ]
+    if not missing:
+        return [f"Both folders are already on your PATH, or already named in "
+                f"{path}. Nothing changed."]
     if MARK_START in text:
-        return [f"{path} already carries the block this setup writes. "
-                "Nothing changed."]
+        return [
+            f"{path} already carries the block this setup writes, and it "
+            f"does not name {', '.join(str(f) for f in missing)}.",
+            "That happens when the repo moved, or when this is a second "
+            "copy of it. Edit the block in that file by hand, or delete it "
+            "and run --configure again.",
+        ]
+    folders = missing
     joined = ":".join(str(f) for f in folders)
     block = (f"\n{MARK_START}\n"
              f'export PATH="$PATH:{joined}"\n'
@@ -203,7 +281,15 @@ def _install_posix(folders: list[Path]) -> list[str]:
         lines.append(f"Your {path.name} before this is saved at {backup}")
     path.write_text(text + block, encoding="utf-8")
     lines.insert(0, f"Added a PATH line to {path}")
-    lines.append("Open a new terminal, then the short command works.")
+    if shell_is_known():
+        lines.append("Open a new terminal, then the short command works.")
+    else:
+        shell = os.environ.get("SHELL", "") or "unknown"
+        lines.append(f"Your shell is {shell}, which may not read {path} and "
+                     "may not understand the line written there. Open a new "
+                     "terminal and check the short command before relying "
+                     "on it.")
+    lines.extend(_other_copy_warning(folders))
     return lines
 
 

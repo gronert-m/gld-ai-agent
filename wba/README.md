@@ -58,7 +58,7 @@ Everything `run_command` does is recorded in `.wba\actions.json`, and the child 
 
 ```
 wba> what is in this folder?
-wba> run the readiness pipeline on GEO_2024_LFS with --convert
+wba> run the readiness pipeline on GEO_2024_LFS
 wba> write a stata do-file that tabulates marital status, save as tab_marital.do
 wba> move the old report into archive/
 wba> open the data folder
