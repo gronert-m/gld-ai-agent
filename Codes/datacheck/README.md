@@ -27,9 +27,9 @@ truth before editing.
 
 | File | Lines | What it does |
 |---|---|---|
-| `data_check.py` | 1,967 | The main program. Sorts every dataset name into a bucket, compares versions, writes the review table |
+| `data_check.py` | 2,364 | The main program. Sorts every dataset name into a bucket, compares versions, writes the review table |
 | `dataset_profile.py` | 903 | Reduces one dataset to a small profile, and compares two profiles. Reads no files itself, so every comparison rule is testable by hand |
-| `ensure_stata_inputs.py` | 785 | Requires something in `Data/Stata`, and drives conversion when it is missing |
+| `ensure_stata_inputs.py` | 869 | Requires something in `Data/Stata`, and drives conversion when it is missing |
 
 ## How it decides
 
@@ -114,13 +114,39 @@ decide which copy to keep.
 
 ## What it produces
 
-A review table stored in the `Data` folder with three columns:
+Everything lands in `<_A_GLD>/Work/ai_run/metadata/`, or in the folder given
+with `--metadata-dir`. Nothing is written into the raw `_M` folder.
+
+| File | Holds |
+|---|---|
+| `data_check.md` | the review table, one row per dataset name, with the full reasons and the notes |
+| `data_check.csv` | the same table with the reasons cell capped |
+| `data_check.json` | the machine record: rows, counts, per-name detail, duplicate groups |
+| `conversion_log.md` | one line per non-`.dta` file, converted yes or no |
+| `dataset_profiles.json` | the profile of every file that was opened and read |
+
+The review table has five columns:
 
 | Column | Holds |
 |---|---|
 | Filename | the dataset name |
-| Extensions | the formats present, for example `[".dta", ".csv"]` |
-| Equivalence | the formats that agree, for example `".dta, .sav"` when those two match but `.csv` differs |
+| Extensions | the formats present, for example `.dta, .csv` |
+| Equivalence | the formats that agree, for example `.dta, .sav` when those two match but `.csv` differs |
+| Reasons | why a format did not agree, or why it was not checked |
+| Method | how the answer was reached: `digest`, `profile`, `read_failed`, `not_read`, `read_not_compared` |
+
+The screen shows the same findings as a table that never wraps: one line
+per dataset name with the columns dataset, formats, equivalence and issue.
+A row with something to act on, or with a measured difference that did not
+fail, carries a number in the issue column. The numbered list under the
+table gives the full sentence. The equivalence column uses short words on
+the screen: `single file` for a name with nothing to compare, `not read`
+when the file to compare could not be opened or read, `not compared` when
+it was read but the comparison could not settle, and `.dta x2` when two
+copies of one format agree. On a console narrower than the table,
+the widest column is cut with an ellipsis and no row wraps. On a terminal
+the table is drawn with rich and coloured. When the output is captured, or
+`GLD_PLAIN` is set, the same words print plainly.
 
 ## A decision still open
 
@@ -136,12 +162,14 @@ cd Codes/datacheck
 python3 data_check.py --help
 ```
 
-The tests need no data files on disk. Every profile in them is built by hand,
-which is why the comparison rules are testable without fixtures:
+The comparison tests build every profile by hand, so the comparison rules
+are testable without data files. The terminal-report tests copy the scenario
+folders under `tests/fixtures/datacheck` into a temporary folder and run the
+check on them:
 
 ```bash
 cd Codes/datacheck
 python3 -m pytest tests/ -q
 ```
 
-42 tests, all passing as committed.
+85 tests, all passing as committed.

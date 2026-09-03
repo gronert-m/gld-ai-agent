@@ -175,18 +175,7 @@ class TestBoardRows(unittest.TestCase):
                               "formats_not_read": 1}}
         mark, finding = run_readiness.data_check_row(summary, 0)
         self.assertEqual(mark, "warn")
-        self.assertIn("1 format(s) nobody could read", finding)
-        flagged = {name for name, value, is_finding
-                   in run_readiness.data_check_counts(summary["counts"])
-                   if is_finding and value}
-        self.assertEqual(flagged, {"formats not read"})
-
-    def test_data_check_counts_flag_only_the_findings(self):
-        counts = {"names_total": 9, "names_agreed": 7, "names_disagreed": 2}
-        flagged = {name for name, value, is_finding
-                   in run_readiness.data_check_counts(counts)
-                   if is_finding and value}
-        self.assertEqual(flagged, {"disagreed"})
+        self.assertIn("1 formats not read", finding)
 
     def test_completeness_row_marks(self):
         row = run_readiness.completeness_row

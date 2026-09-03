@@ -19,6 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import readiness_chat as rc
+import survey_tools
 from survey_tools import PROPOSALS_FILENAME, SurveyTools
 
 FIXTURE_SURVEY = (Path(__file__).resolve().parents[2] / "datacheck" / "tests"
@@ -361,6 +362,49 @@ class TestReviewLoopTools(unittest.TestCase):
             diff = json.loads(tools.diff_reports())
             self.assertEqual(diff["findings_cleared"], [])
             self.assertEqual(diff["findings_new"], [])
+
+
+class TestSummaryExcerpt(unittest.TestCase):
+    HEAD = ("Data check for X: completed_with_findings\ngate sentence\n"
+            "200 names: 199 agreed, 1 disagreed, 0 not checked, 0 to convert\n")
+
+    def test_a_short_output_is_returned_whole(self):
+        text = "Data check for X: success\ngate\n2 names: 2 agreed\n  a  .dta"
+        self.assertEqual(survey_tools._summary_excerpt(text), text)
+
+    def test_the_footnotes_are_kept_and_the_table_rows_go(self):
+        rows = "\n".join(f"  dataset_{i:03d}   .dta, .sav   .dta, .sav" for i in range(200))
+        notes = "\n".join(f"  [{i}] dataset_{i:03d}.sav disagrees on row_count: 4 vs 5." for i in range(1, 31))
+        text = self.HEAD + rows + "\nIssues (30)\n" + notes + "\nSee /x/data_check.md"
+        out = survey_tools._summary_excerpt(text, limit=3000)
+        self.assertLessEqual(len(out), 3000)
+        self.assertTrue(out.startswith(self.HEAD.rstrip("\n") + "\n[... 200 table lines cut ...]\nIssues (30)\n  [1] "))
+        self.assertTrue(out.endswith("See /x/data_check.md"))
+        self.assertNotIn("dataset_000   .dta", out)
+
+    def test_too_many_footnotes_keeps_the_status_and_the_end(self):
+        notes = "\n".join(f"  [{i}] dataset_{i:03d}.sav disagrees on row_count: 4 vs 5." for i in range(1, 200))
+        text = self.HEAD + "  row\nIssues (199)\n" + notes + "\nSee /x/data_check.md"
+        out = survey_tools._summary_excerpt(text, limit=2000)
+        self.assertLessEqual(len(out), 2000 + 80)
+        self.assertTrue(out.startswith(self.HEAD))
+        self.assertTrue(out.endswith("See /x/data_check.md"))
+        after_cut = out.split("characters cut ...]\n", 1)[1]
+        self.assertTrue(after_cut.startswith("  ["), after_cut[:40])
+        # The count is exact: what is missing from the output is what was cut.
+        cut = int(out.split("[... ", 1)[1].split(" characters cut")[0])
+        kept = len(out) - len(f"\n[... {cut} characters cut ...]\n") + 1
+        self.assertEqual(cut, len(text) - kept)
+
+    def test_a_giant_first_line_never_makes_the_excerpt_longer_than_its_input(self):
+        text = "x" * 6100
+        out = survey_tools._summary_excerpt(text, limit=6000)
+        self.assertLess(len(out), len(text) + 60)
+        self.assertTrue(out.startswith("x" * 6000 + "\n[... 100 characters cut ...]"))
+        two = "a" * 3000 + "\n" + "b" * 3100
+        out = survey_tools._summary_excerpt(two, limit=6000)
+        self.assertLess(len(out), len(two) + 60)
+        self.assertNotIn("-", out.split("[... ", 1)[1].split(" characters")[0])
 
 
 class TestReviewFixes(unittest.TestCase):

@@ -186,11 +186,37 @@ def detail_table(title: str, columns: list[str], rows: list[list[str]],
             table.add_row(*[str(cell) for cell in row])
         c.print(table)
         return
+    _plain_table(title, columns, rows, justify)
+
+
+def _cell_width(text: str) -> int:
+    """The width of a string on the screen, in terminal cells.
+
+    A wide character (CJK, for one) takes two cells. len() counts one,
+    and a column sized by len() cuts such a name and misaligns the rest.
+    """
+    try:
+        from rich.cells import cell_len  # noqa: PLC0415
+
+        return cell_len(text)
+    except Exception:
+        return len(text)
+
+
+def _pad(text: str, width: int, right: bool = False) -> str:
+    gap = " " * max(0, width - _cell_width(text))
+    return gap + text if right else text + gap
+
+
+def _plain_table(title: str | None, columns: list[str], rows: list[list[str]],
+                 justify: dict[str, str]) -> None:
+    """The plain-mode table: cells aligned with spaces, no box characters."""
     print()
-    print(title)
-    widths = [max(len(str(columns[i])),
-                  *(len(str(r[i])) for r in rows)) for i in range(len(columns))]
-    header = "  ".join(str(columns[i]).ljust(widths[i])
+    if title:
+        print(title)
+    widths = [max(_cell_width(str(columns[i])),
+                  *(_cell_width(str(r[i])) for r in rows)) for i in range(len(columns))]
+    header = "  ".join(_pad(str(columns[i]), widths[i])
                        for i in range(len(columns)))
     print("  " + header.rstrip())
     print("  " + "  ".join("-" * w for w in widths))
@@ -198,10 +224,133 @@ def detail_table(title: str, columns: list[str], rows: list[list[str]],
         cells = []
         for i in range(len(columns)):
             text = str(row[i])
-            cells.append(text.rjust(widths[i])
-                         if justify.get(columns[i]) == "right"
-                         else text.ljust(widths[i]))
+            cells.append(_pad(text, widths[i], justify.get(columns[i]) == "right"))
         print("  " + "  ".join(cells).rstrip())
+
+
+# A cell of flat_table is the text, or a (text, style) pair. The style only
+# colours the text on a terminal and never changes the words.
+def _cell_text(cell: Any) -> str:
+    return _one_line(cell[0] if isinstance(cell, tuple) else cell)
+
+
+def _cell_style(cell: Any) -> str:
+    return cell[1] if isinstance(cell, tuple) else ""
+
+
+def flat_table(columns: list[str], rows: list[list[Any]],
+               justify: dict[str, str] | None = None,
+               title: str | None = None) -> None:
+    """A table where one row of data is one line on the screen, always.
+
+    Each cell is a string or a ``(text, style)`` pair. A column takes the
+    width of its widest cell. When the table is wider than the console,
+    the widest column shrinks first until the table fits, and a cut cell
+    ends in an ellipsis. No cell ever wraps. The long text a cell cannot
+    hold belongs in footnotes() under the table. Plain mode prints the
+    same cells aligned with spaces.
+    """
+    if not rows:
+        return
+    texts = [[_cell_text(cell) for cell in row] for row in rows]
+    justify = justify or {}
+    c = _rich()
+    if c:
+        from rich import box  # noqa: PLC0415
+        from rich.table import Table  # noqa: PLC0415
+        from rich.text import Text  # noqa: PLC0415
+
+        # Widths in terminal cells, the unit rich lays the table out in.
+        widths = [max(_cell_width(name), *(_cell_width(row[i]) for row in texts))
+                  for i, name in enumerate(columns)]
+        # A column never shrinks below its header, so the header and the
+        # short cells stay readable while a long cell is cut.
+        floors = [max(_cell_width(name), 4) for name in columns]
+
+        def build() -> Table:
+            table = Table(title=title, box=box.SIMPLE_HEAD, title_justify="left",
+                          title_style="bold", pad_edge=False, expand=False,
+                          padding=(0, 1))
+            for i, name in enumerate(columns):
+                table.add_column(name, justify=justify.get(name, "left"),
+                                 no_wrap=True, overflow="ellipsis", width=widths[i])
+            for row, text_row in zip(rows, texts):
+                # Text objects, so a cell such as "[1]" is printed as written
+                # and never read as rich markup.
+                table.add_row(*[Text(text, style=_cell_style(cell))
+                                for cell, text in zip(row, text_row)])
+            return table
+
+        def natural_width(table: Table) -> int:
+            # The width the table wants. console.measure() clamps to the
+            # console, so it cannot report an overflow; the column widths
+            # at an unlimited width can. Add the separators and the edges.
+            unlimited = c.options.update_width(10_000)
+            column_widths = table._calculate_column_widths(c, unlimited)
+            edges = 2 if table.show_edge else 0
+            return sum(column_widths) + (len(column_widths) - 1) + edges
+
+        table = build()
+        # rich shrinks an over-wide table by cropping whole columns from the
+        # right, which loses the last column. Fit the table here instead:
+        # take the excess from the widest column that is still above its
+        # floor, then measure again.
+        while True:
+            excess = natural_width(table) - c.width
+            if excess <= 0:
+                break
+            open_cols = [i for i in range(len(widths)) if widths[i] > floors[i]]
+            if not open_cols:
+                break
+            i = max(open_cols, key=lambda k: widths[k])
+            widths[i] -= min(excess, widths[i] - floors[i])
+            table = build()
+        c.print(table)
+        return
+    _plain_table(title, columns, texts, justify)
+
+
+def footnotes(title: str, notes: list[str]) -> None:
+    """Numbered notes under a table, ``[1]`` to ``[n]`` in the order given.
+
+    A table cell holds a number; the note holds the words. On a terminal a
+    note longer than the line wraps under its own text, so the number stays
+    in the margin. Plain mode prints one note per line.
+    """
+    if not notes:
+        return
+    c = _rich()
+    if c:
+        from rich.table import Table  # noqa: PLC0415
+        from rich.text import Text  # noqa: PLC0415
+
+        grid = Table.grid(padding=(0, 1))
+        grid.add_column(no_wrap=True, justify="right")
+        grid.add_column(overflow="fold")
+        for i, note in enumerate(notes, 1):
+            grid.add_row(f"  [{i}]", Text(_one_line(note)))
+        # Text, not markup: the default highlighter would colour the count
+        # in "Issues (3)" and a number in a note.
+        c.print(Text(title, style="bold"))
+        c.print(grid)
+        return
+    print(title)
+    for i, note in enumerate(notes, 1):
+        print(f"  [{i}] {_one_line(note)}")
+
+
+def styled(text: str, style: str = "") -> None:
+    """One line, coloured on a terminal, the same words everywhere.
+
+    The text is printed as written: a bracket in it is never markup.
+    """
+    c = _rich()
+    if c:
+        from rich.text import Text  # noqa: PLC0415
+
+        c.print(Text(text, style=style))
+    else:
+        print(text)
 
 
 def counts_table(title: str, counts: list[tuple[str, int, bool]]) -> None:

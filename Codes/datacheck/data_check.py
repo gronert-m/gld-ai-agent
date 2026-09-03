@@ -66,6 +66,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -605,10 +606,13 @@ def readable_profiles(cache: ProfileCache, ref: FileRef) -> list[DatasetProfile]
 
 
 def first_error(cache: ProfileCache, ref: FileRef) -> str:
+    """The first error a file's profiles recorded, else the exception the
+    reader raised. "no readable content" is the last resort, said only when
+    nothing recorded why."""
     for p in cache.profiles(ref.path):
         if not getattr(p, "read_ok", False) and getattr(p, "error", ""):
             return str(p.error)
-    return "no readable content"
+    return cache.error(ref.path) or "no readable content"
 
 
 def describe_failure(result: ComparisonResult) -> str:
@@ -1420,6 +1424,7 @@ def name_summary(record: StemRecord) -> dict[str, Any]:
         "comparisons": [
             {
                 "file": o.file.name,
+                "folder": o.file.folder,
                 "verdict": o.verdict,
                 "reason": o.reason,
                 # Differences that were measured and deliberately did not set the
@@ -1893,6 +1898,397 @@ def write_conversion_log(path: Path, summary: dict[str, Any]) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+# ---------------------------------------------------------------------------
+# The terminal report: the same findings as data_check.md, on the screen, in a
+# table that never wraps. The words a cell cannot hold go into numbered
+# footnotes under the table. The readiness ui layer draws it with rich on a
+# terminal and plainly everywhere else; the words are the same in both.
+# ---------------------------------------------------------------------------
+
+READINESS_DIR = Path(__file__).resolve().parents[1] / "readiness"
+
+# What the equivalence column says on the screen. The report keeps the full
+# sentence; the screen keeps the column narrow. A format list and "none agree"
+# are short already and pass through unchanged. "could not read" is decided
+# per row in short_equivalence, because a row can be uncompared with every
+# file read (an ambiguous sheet match).
+EQUIVALENCE_SHORT = {
+    "not compared, could not read": "not read",
+    "not compared, only one file": "single file",
+    "not compared, only one file of this name": "single file",
+}
+
+# Colour per run status, for the headline. A colour is emphasis only: plain
+# mode prints the same word with no colour and loses nothing.
+STATUS_STYLES = {
+    "success": "green",
+    "completed_with_findings": "yellow",
+    "no_source_datasets": "red",
+}
+
+# Methods that mean a file was never measured. Any other method on a
+# not_checked comparison means the file was read and the comparison was
+# what failed.
+UNREAD_METHODS = {"not_read", "read_failed"}
+
+
+def _ui():
+    """The readiness ui module, or None when it cannot be imported.
+
+    data_check.py runs on its own and under run_readiness.py, so it reaches
+    the ui layer by path rather than as a package. Without it the report
+    prints plainly through print().
+    """
+    try:
+        if str(READINESS_DIR) not in sys.path:
+            sys.path.insert(0, str(READINESS_DIR))
+        import ui  # noqa: PLC0415
+
+        return ui
+    except Exception:
+        return None
+
+
+def _bare_extensions(value: str) -> list[str]:
+    """The extensions in an equivalence value, in order, one per label.
+
+    format_labels appends " (folder/name)" when two files share an
+    extension; that suffix is dropped here.
+    """
+    out = []
+    for label in value.split(","):
+        ext = label.split(" (")[0].strip()
+        if ext:
+            out.append(ext)
+    return out
+
+
+def equivalence_style(value: str, extensions: str,
+                      comparisons: list[dict[str, Any]] | None = None) -> str:
+    """Green when every file on the row agrees, yellow when only some do,
+    bold red when none do, dim when nothing was compared.
+
+    The comparisons decide, not the extension words alone: a second copy
+    of a format that disagreed shares its extension with the copy that
+    agreed, so the extension sets alone would say green.
+    """
+    if value.startswith("not compared"):
+        return "dim"
+    if value == "none agree":
+        return "bold red"
+    if any(c.get("verdict") in {"disagrees", "not_checked"} for c in comparisons or []):
+        return "yellow"
+    agreeing = set(_bare_extensions(value))
+    present = set(_bare_extensions(extensions))
+    return "green" if agreeing >= present else "yellow"
+
+
+def short_equivalence(value: str, comparisons: list[dict[str, Any]]) -> str:
+    """The equivalence value as the screen shows it.
+
+    A folder-labelled list such as ".dta (Original/x.dta), .dta (Stata/x.dta)"
+    becomes ".dta x2". "not compared, could not read" becomes "not read" when
+    the file to compare could not be opened or read; when it was read and
+    the comparison itself could not settle, the screen says "not compared".
+    """
+    if value == "not compared, could not read":
+        methods = {str(c.get("method", "")) for c in comparisons
+                   if c.get("verdict") == "not_checked"}
+        return "not read" if methods and methods <= UNREAD_METHODS else "not compared"
+    if value in EQUIVALENCE_SHORT:
+        return EQUIVALENCE_SHORT[value]
+    if value.startswith("not compared") or value == "none agree":
+        return value
+    counts: dict[str, int] = {}
+    for ext in _bare_extensions(value):
+        counts[ext] = counts.get(ext, 0) + 1
+    return ", ".join(ext if n == 1 else f"{ext} x{n}" for ext, n in counts.items())
+
+
+def _plain_code(code: str) -> str:
+    """An error code as words: "reader_unavailable:pyreadstat" becomes
+    "reader unavailable: pyreadstat". Text that already has spaces, such as
+    an exception message, is returned as it is."""
+    code = code.strip()
+    if " " in code:
+        return code
+    head, sep, tail = code.partition(":")
+    head = head.replace("_", " ")
+    return f"{head}: {tail}" if sep and tail else head
+
+
+def _hard_items(reason: str) -> list[str]:
+    """The failed criteria out of a describe_failure string, in order."""
+    for part in reason.split("|"):
+        part = part.strip()
+        if part.startswith("hard:"):
+            return [x.strip() for x in part[len("hard:"):].split(";") if x.strip()]
+    return []
+
+
+def _comparison_sentence(comparison: dict[str, Any],
+                         repeated: frozenset[str] = frozenset()) -> str:
+    """One sentence about one file's comparison, or "" when there is nothing
+    to say. The file is named first so the reader knows which one to open;
+    when the row holds two files of that name, the folder is named too.
+    A baseline-scope comparison is handled by _baseline_sentence."""
+    file = str(comparison.get("file", ""))
+    folder = str(comparison.get("folder", "") or "")
+    shown = f"{folder}/{file}" if file in repeated and folder else file
+    verdict = comparison.get("verdict", "")
+    reason = str(comparison.get("reason", "") or "")
+    if comparison.get("reason_is_about") == "baseline":
+        return ""
+    if verdict == "not_checked":
+        # The reason carries the file name too; it is not parsed back out,
+        # because a name may hold a parenthesis. Only the code is read.
+        if reason.startswith("unsupported_format:"):
+            code = reason[len("unsupported_format:"):].split(" ", 1)[0].strip()
+            if code == "none":
+                return f"{shown} has no extension, so the check cannot open it."
+            return f"{shown} is a format the check cannot open ({code})."
+        if reason.startswith("unreadable:"):
+            code = reason[len("unreadable:"):].strip()
+            suffix = f"({file})"
+            if code.endswith(suffix):
+                code = code[:-len(suffix)].strip()
+            return f"{shown} could not be read ({_plain_code(code)})."
+        m = re.match(r"([a-z_]+):\s*(.+)$", reason)
+        if m:
+            return (f"{shown} could not be checked: {m.group(1).replace('_', ' ')}, "
+                    f"{m.group(2).rstrip('.')}.")
+        return f"{shown} could not be checked ({reason.rstrip('.')})."
+    if verdict == "disagrees":
+        items = _hard_items(reason)
+        if not items:
+            return f"{shown}: {reason.rstrip('.')}."
+        criteria = list(dict.fromkeys(item.split(":", 1)[0].strip() for item in items))
+        first = items[0].replace(":", "", 1)
+        if len(criteria) == 1:
+            detail = first.split(" ", 1)[1] if " " in first else first
+            if len(items) == 1:
+                return f"{shown} disagrees on {criteria[0]}: {detail}."
+            return (f"{shown} disagrees on {criteria[0]} ({len(items)} differences). "
+                    f"First: {detail}.")
+        return (f"{shown} disagrees on {len(criteria)} criteria "
+                f"({', '.join(criteria)}). First: {first}.")
+    noted = list(comparison.get("noted_did_not_fail", []) or [])
+    if verdict == "agrees" and noted:
+        # Measured, reported, and deliberately not failed. It still has to
+        # be on the screen, marked as what it is.
+        return f"{shown} agreed; noted, did not fail: {'; '.join(str(n) for n in noted)}."
+    return ""
+
+
+def _baseline_sentence(comparisons: list[dict[str, Any]]) -> str:
+    """One sentence for the comparisons that never ran because the file
+    they were measured against could not be read. Said once, and about the
+    comparison, because a byte-identical twin can still agree by digest on
+    the same row."""
+    skipped = [c for c in comparisons if c.get("reason_is_about") == "baseline"]
+    if not skipped:
+        return ""
+    files = ", ".join(dict.fromkeys(str(c.get("file", "")) for c in skipped))
+    reason = str(skipped[0].get("reason", "") or "")
+    m = re.match(r"(.+?) could not be read \((.+)\)$", reason)
+    if m:
+        return (f"{files} could not be checked against {m.group(1)}: "
+                f"{m.group(1)} could not be read ({_plain_code(m.group(2))}).")
+    return f"{files} could not be checked: {reason}."
+
+
+def _note_sentences(notes: list[str]) -> list[str]:
+    """The notes a reader must see on the screen, as sentences.
+
+    Four kinds reach the screen: a by-hand conversion, an attestation
+    (valid or void, because the difference between an attested row and an
+    unattested one is the point of the record), and a content match that
+    put a file under another name. A note that only records something fine
+    (a matched sheet, a predicted rename) stays in the report.
+    """
+    out: list[str] = []
+    for note in notes:
+        name, _, rest = note.partition(": ")
+        if "needs doing by hand" in note:
+            m = re.search(r"format (\S+) is one the Stata conversion step does not handle", note)
+            ext = m.group(1) if m else "this format"
+            if ext == "none":
+                out.append("The Stata conversion step does not handle a file with no "
+                           f"extension, so convert {name} by hand.")
+            else:
+                out.append(f"The Stata conversion step does not handle {ext}, so convert it by hand.")
+        elif rest.startswith(("attestation void:", "attestation incomplete:",
+                              "attested source missing", "human conversion attested")):
+            out.append(f"{name}: {rest.rstrip('.')}.")
+        elif note.startswith("content match:"):
+            # The sentence starts with a file name, kept exactly as it is.
+            out.append(note[len("content match:"):].strip() + ".")
+    return out
+
+
+def issue_notes(summary: dict[str, Any]) -> dict[str, str]:
+    """One footnote per dataset name that has something to act on or know.
+
+    Keyed by the row's filename. Built from the structured `names` entries,
+    their notes, and the duplicate groups, never from the joined reasons
+    column.
+    """
+    duplicates: dict[str, list[str]] = {}
+    for group in summary.get("duplicate_files", []) or []:
+        names = list(dict.fromkeys(entry["name"] for entry in group.get("files", [])))
+        for name in names:
+            duplicates[name] = [n for n in names if n != name]
+
+    notes: dict[str, str] = {}
+    for entry in summary.get("names", []) or []:
+        sentences: list[str] = []
+        entry_notes = [str(n) for n in entry.get("notes", []) or []]
+        needed = [Path(str(p)).name for p in entry.get("conversion_needed", []) or []]
+        if needed:
+            ambiguous = [n for n in entry_notes if "content match ambiguous:" in n]
+            if ambiguous:
+                # The conversion probably exists already. Saying "convert"
+                # here would make a third copy.
+                for note in ambiguous:
+                    text = note.split("content match ambiguous:", 1)[1].strip()
+                    sentences.append(f"{text}. Decide which .dta is the conversion "
+                                     "before converting again.")
+            else:
+                sentences.append(f"No .dta in Data/Stata. Conversion needed for {', '.join(needed)}.")
+        comparisons = entry.get("comparisons", []) or []
+        baseline = _baseline_sentence(comparisons)
+        if baseline:
+            sentences.append(baseline)
+        on_row = [str(f.get("name", "")) for f in entry.get("files", []) or []]
+        repeated = frozenset(n for n in on_row if on_row.count(n) > 1)
+        for comparison in comparisons:
+            sentence = _comparison_sentence(comparison, repeated)
+            if sentence:
+                sentences.append(sentence)
+        sentences.extend(_note_sentences(entry_notes))
+        said: set[str] = set()
+        for f in entry.get("files", []) or []:
+            name = f.get("name", "")
+            others = duplicates.get(name)
+            if others and name not in said:
+                said.add(name)
+                times = "twice" if len(others) == 1 else f"{len(others) + 1} times"
+                sentences.append(f"{name} holds the same bytes as {', '.join(others)}. "
+                                 f"One dataset delivered {times}.")
+        if sentences:
+            notes[entry["filename"]] = " ".join(sentences)
+    return notes
+
+
+def counts_line(counts: dict[str, Any]) -> str:
+    """The one-line tally. The two rarer counts appear only when non-zero,
+    so the everyday line stays short."""
+    line = (f"{counts.get('names_total', 0)} names: "
+            f"{counts.get('names_agreed', 0)} agreed, "
+            f"{counts.get('names_disagreed', 0)} disagreed, "
+            f"{counts.get('names_not_checked', 0)} not checked, "
+            f"{counts.get('conversions_needed', 0)} to convert")
+    extras = [
+        (counts.get("formats_not_read", 0), "formats not read"),
+        (counts.get("duplicate_file_groups", 0), "duplicate file groups"),
+    ]
+    for value, label in extras:
+        if value:
+            line += f", {value} {label}"
+    return line
+
+
+def terminal_report(summary: dict[str, Any], metadata_dir: Path) -> None:
+    """Print the findings to the screen.
+
+    The layout is: the status line, the gate sentence, the tally, the table
+    with one row per dataset name, the numbered footnotes, then the path of
+    the full report. On a terminal the ui layer draws the table with rich;
+    everywhere else the same words print plainly.
+    """
+    ui = _ui()
+    status = summary.get("status", "")
+    headline = f"Data check for {summary.get('survey_id', '')}: {status}"
+    if ui:
+        ui.styled(headline, STATUS_STYLES.get(status, ""))
+    else:
+        print(headline)
+    print(summary.get("gate", ""))
+
+    rows = summary.get("rows", []) or []
+    if rows:
+        print(counts_line(summary.get("counts", {}) or {}))
+        notes = issue_notes(summary)
+        entries = {e.get("filename"): e for e in summary.get("names", []) or []}
+        ordered: list[str] = []
+        cells: list[list[Any]] = []
+        for row in rows:
+            name = row.get("filename", "")
+            mark = ""
+            if name in notes:
+                ordered.append(notes[name])
+                mark = f"[{len(ordered)}]"
+            equivalence = row.get("equivalence", "")
+            extensions = row.get("extensions", "")
+            comparisons = entries.get(name, {}).get("comparisons", []) or []
+            cells.append([
+                (name, "bold"),
+                extensions,
+                (short_equivalence(equivalence, comparisons),
+                 equivalence_style(equivalence, extensions, comparisons)),
+                mark,
+            ])
+        columns = ["dataset", "formats", "equivalence", "issue"]
+        if ui:
+            ui.flat_table(columns, cells, justify={"issue": "right"})
+            if ordered:
+                ui.footnotes(f"Issues ({len(ordered)})", ordered)
+            else:
+                ui.styled("No issues.", "green")
+        else:
+            _plain_rows(columns, cells)
+            if ordered:
+                print(f"Issues ({len(ordered)})")
+                for i, note in enumerate(ordered, 1):
+                    print(f"  [{i}] {' '.join(note.split())}")
+            else:
+                print("No issues.")
+
+    for entry in summary.get("skipped_subdirectories", []) or []:
+        print(f"Not looked in: {entry['folder']} ({entry['file_count']} file(s) inside)")
+    print(f"See {metadata_dir / 'data_check.md'}")
+
+
+def _cell_width(text: str) -> int:
+    """The width of a string on the screen. A wide character takes two
+    cells, and len() would misalign a column behind it."""
+    try:
+        from rich.cells import cell_len  # noqa: PLC0415
+
+        return cell_len(text)
+    except Exception:
+        return len(text)
+
+
+def _plain_rows(columns: list[str], cells: list[list[Any]]) -> None:
+    """The table without the ui layer: aligned with spaces, one line per row."""
+    texts = [[" ".join(str(c[0] if isinstance(c, tuple) else c).split()) for c in row]
+             for row in cells]
+    widths = [max(_cell_width(columns[i]), *(_cell_width(r[i]) for r in texts))
+              for i in range(len(columns))]
+
+    def pad(text: str, width: int, right: bool) -> str:
+        gap = " " * (width - _cell_width(text))
+        return gap + text if right else text + gap
+
+    print()
+    print("  " + "  ".join(pad(columns[i], widths[i], False) for i in range(len(columns))).rstrip())
+    print("  " + "  ".join("-" * w for w in widths))
+    for row in texts:
+        line = "  ".join(pad(row[i], widths[i], columns[i] == "issue") for i in range(len(columns)))
+        print("  " + line.rstrip())
+
+
 # Exit codes. THESE TWO MUST STAY DIFFERENT. Both used to be 1, so a caller
 # could not tell "the folder is empty, which is a real and expected answer" from
 # "the check blew up and wrote nothing". The rescue-pass KeyError (see
@@ -1912,6 +2308,14 @@ def main() -> None:
         help="Write outputs here instead of <_A_GLD>/Work/ai_run/metadata",
     )
     args = parser.parse_args()
+
+    # A dataset name outside the console's code page must not end the run.
+    # With errors="replace" such a character prints as "?" instead.
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(errors="replace")
+        except Exception:
+            pass
 
     survey_dir = args.survey_dir.resolve()
     _, harm_folder = infer_folders(survey_dir)
@@ -1940,20 +2344,13 @@ def main() -> None:
     write_conversion_log(metadata_dir / "conversion_log.md", summary)
     (metadata_dir / "data_check.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
-    counts = summary.get("counts", {})
-    print(f"Data check for {survey_dir.name}: {summary['status']}")
-    print(summary["gate"])
-    print(
-        f"{counts.get('names_total', 0)} dataset name(s): "
-        f"{counts.get('names_agreed', 0)} agreed, "
-        f"{counts.get('names_disagreed', 0)} disagreed, "
-        f"{counts.get('names_not_checked', 0)} not checked, "
-        f"{counts.get('conversions_needed', 0)} conversion(s) outstanding, "
-        f"{counts.get('formats_not_read', 0)} format(s) nobody could read"
-    )
-    for entry in summary.get("skipped_subdirectories", []) or []:
-        print(f"Not looked in: {entry['folder']} ({entry['file_count']} file(s) inside)")
-    print(f"See {metadata_dir / 'data_check.md'}")
+    # The reports are on disk by now. A failure in the screen report is
+    # reported and never changes the exit code, which is about the data.
+    try:
+        terminal_report(summary, metadata_dir)
+    except Exception as exc:
+        print(f"Reports written to {metadata_dir}. The screen summary failed: "
+              f"{type(exc).__name__}: {exc}", file=sys.stderr)
 
     # Non-zero only when nothing was delivered. A disagreement, an unreadable
     # file and an outstanding conversion are all findings to report, and the run

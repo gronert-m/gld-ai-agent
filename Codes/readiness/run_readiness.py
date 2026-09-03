@@ -385,7 +385,7 @@ def data_check_row(summary: Any, code: int) -> tuple[str, str]:
         ("not checked", counts.get("names_not_checked", 0)),
         ("to convert", counts.get("conversions_needed", 0)),
         ("duplicate file groups", counts.get("duplicate_file_groups", 0)),
-        ("format(s) nobody could read", counts.get("formats_not_read", 0)),
+        ("formats not read", counts.get("formats_not_read", 0)),
     ]
     open_items = [f"{n} {label}" for label, n in findings if n]
     finding = (f"{counts.get('names_total', 0)} names, "
@@ -396,22 +396,6 @@ def data_check_row(summary: Any, code: int) -> tuple[str, str]:
     # ok about a run data-check itself marked as having findings.
     flagged = bool(open_items) or summary.get("status") == "completed_with_findings"
     return ("warn" if flagged else "ok"), finding
-
-
-def data_check_counts(counts: dict) -> list[tuple[str, int, bool]]:
-    """The counts block under the data-check row.
-
-    Only a count whose non-zero value means work to do is flagged.
-    """
-    return [
-        ("names in total", counts.get("names_total", 0), False),
-        ("agreed", counts.get("names_agreed", 0), False),
-        ("disagreed", counts.get("names_disagreed", 0), True),
-        ("not checked", counts.get("names_not_checked", 0), True),
-        ("to convert", counts.get("conversions_needed", 0), True),
-        ("duplicate file groups", counts.get("duplicate_file_groups", 0), True),
-        ("formats not read", counts.get("formats_not_read", 0), True),
-    ]
 
 
 def completeness_row(totals: dict, datasets: int) -> tuple[str, str]:
@@ -944,13 +928,14 @@ def main() -> None:
             board_row(mark, "doc-review", finding, _LAST_ELAPSED)
 
     # -- end-of-run summary ------------------------------------------------
-    # The board first, one line per step. A finding the board had to cut is
-    # stated in full in the tables under it. The verdict box closes the run.
+    # The board first, one line per step, then the verdict box. data-check
+    # has no table here: its own step printed the tally, the per-dataset
+    # table and the footnotes, so a data-check finding the board had to cut
+    # is stated in full in that step above. The doc-review detail table
+    # under the board serves the same purpose for its row.
     ui.step("summary")
     print_board()
     report = accepted["report"]
-    if isinstance(report, dict):
-        ui.counts_table("data-check", data_check_counts(report.get("counts", {})))
     if needs_person:
         ui.detail_table("documents that need a person", ["file", "why"],
                         needs_person[:DETAIL_ROWS])

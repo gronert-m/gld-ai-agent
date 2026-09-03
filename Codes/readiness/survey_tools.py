@@ -595,10 +595,10 @@ class SurveyTools:
              "--metadata-dir", str(self.metadata_dir)],
             capture_output=True, text=True, timeout=RERUN_TIMEOUT_SECONDS,
         )
-        tail = (result.stdout + result.stderr).strip()[-1500:]
+        text = _summary_excerpt((result.stdout + result.stderr).strip())
         if result.returncode != 0:
-            return f"data-check failed (exit {result.returncode}):\n{tail}"
-        return f"data-check reran. Its summary:\n{tail}"
+            return f"data-check failed (exit {result.returncode}):\n{text}"
+        return f"data-check reran. Its summary:\n{text}"
 
     def diff_reports(self) -> str:
         """Current data_check.json against the newest snapshot in history/."""
@@ -881,6 +881,37 @@ class SurveyTools:
             f"{phrase!r} in {target.name} ({where}){capped_note}:\n"
             + "\n".join(matches)
         )
+
+
+def _summary_excerpt(text: str, limit: int = 6000) -> str:
+    """data-check's screen output for the chat: whole when it fits.
+
+    A long run is cut in the middle, never at the top: the first three
+    lines are the status, the gate sentence and the tally. The footnotes
+    are kept in full when they fit, because they are the findings, and
+    the table rows are what goes. When even that is too long, the text is
+    cut by characters and the end is kept. The old tail-only slice lost
+    the status line on a survey of twenty datasets.
+    """
+    if len(text) <= limit:
+        return text
+    lines = text.splitlines()
+    head = "\n".join(lines[:3])
+    issues_at = next((i for i, line in enumerate(lines)
+                      if line.startswith(("Issues (", "No issues"))), None)
+    if issues_at is not None and issues_at > 3:
+        block = "\n".join(lines[issues_at:])
+        candidate = f"{head}\n[... {issues_at - 3} table lines cut ...]\n{block}"
+        if len(candidate) <= limit:
+            return candidate
+    budget = limit - len(head) - 60
+    if budget <= 0:
+        return text[:limit] + f"\n[... {len(text) - limit} characters cut ...]"
+    tail = text[-budget:]
+    tail = tail[tail.find("\n") + 1:]
+    # The newline after the head is written again, so it is not cut.
+    cut = len(text) - len(head) - 1 - len(tail)
+    return f"{head}\n[... {cut} characters cut ...]\n{tail}"
 
 
 def _capped(text: str) -> str:

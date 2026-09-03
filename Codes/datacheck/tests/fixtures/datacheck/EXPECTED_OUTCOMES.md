@@ -296,13 +296,24 @@ in the headline counts, because `names_not_checked` was computed as
 `names_total - names_compared` and so folded "tried to check and could not" together with
 "there was nothing to compare", and `has_findings` counted both.
 
-Current behaviour, measured on the fixture:
+Current behaviour, measured on the fixture (plain mode, `GLD_PLAIN=1`, the
+fixture copied into a `GEO_2024_LFS` container):
 
-    Data check for S7_clean_stata_only: success
-    3 dataset name(s): 0 agreed, 0 disagreed, 0 not checked,
-    0 conversion(s) outstanding, 0 format(s) nobody could read
+    Data check for GEO_2024_LFS: success
+    3 file(s) in Data/Stata (3 of them .dta), 0 in Data/Original
+    3 names: 0 agreed, 0 disagreed, 0 not checked, 0 to convert
 
-with `names_nothing_to_compare: 3` and `names_not_checked: 0`. All three rows read
+      dataset     formats  equivalence  issue
+      ----------  -------  -----------  -----
+      dwelling    .dta     single file
+      education   .dta     single file
+      employment  .dta     single file
+    No issues.
+
+with `names_nothing_to_compare: 3` and `names_not_checked: 0`. The test
+`test_a_lone_dta_is_a_single_file_with_no_issues` in
+`tests/test_data_check_terminal.py` compares the first ten lines of the
+plain output with this block. All three rows read
 `not compared, only one file` with an empty reasons column, which is the table this file
 expects above. `counts_of()` now counts the two situations separately and `has_findings` in
 `run_data_check()` deliberately leaves `names_nothing_to_compare` out.
