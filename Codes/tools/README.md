@@ -17,9 +17,15 @@ stata_analysis.py    static analysis of Stata do-files: how a variable is
                      built, GLD marker blocks, placeholders, hardcoded paths
 classifications.py   analyze_gld_classification: the ISIC/ISCO code-shape
                      sweep against the helper code lists
+nesstar.py           convert_nesstar_to_dta: a .Nesstar container becomes one
+                     validated .dta per dataset. The only tool here that
+                     writes, so it is gated
 safety.py            resolve_inside_workspace and is_inside_workspace, the
                      two confinement checks
 ```
+
+Two packs. `gld_pack` mounts the three read-only audits. `nesstar_pack`
+mounts the one conversion tool.
 
 The three GLD tools are read-only static audits. They were ported from the
 Codex-like agent scaffold and adapted: flat imports, the folder parser pulled
@@ -64,12 +70,88 @@ the root or the checks when the note appears.
 In wba:
 
 ```
-wba.bat "C:\GLD" --pack gld
+wba.bat "C:\GLD" --pack gld --pack nesstar
 ```
 
-In the readiness chat the pack mounts automatically whenever a survey root is
-given, bound to that survey. The chat refuses to start when `Codes/tools` is
-present but broken, and prints one line when the folder is absent.
+In the readiness chat both packs mount automatically whenever a survey root
+is given, bound to that survey. The chat refuses to start when `Codes/tools`
+is present but broken, and prints one line when the folder is absent.
+
+## Converting a Nesstar container
+
+Some statistical offices deliver a survey as one `.Nesstar` container, which
+Stata cannot open. `convert_nesstar_to_dta` writes each dataset inside it to
+its own `.dta`.
+
+It needs a package the pipeline does not install by default. Pin the version:
+the wrapper reads a report shape the parser is not contractually obliged to
+keep, so an unpinned upgrade could change it silently.
+
+```
+pip install "nesstar-converter>=1.0.7,<2"
+```
+
+That brings pandas and pyarrow with it.
+
+Put the container and its companion DDI XML in the raw master folder:
+
+```
+COUNTRY_YEAR_SURVEY_V01_M/Data/Original/survey.Nesstar
+COUNTRY_YEAR_SURVEY_V01_M/Data/Original/ddi.xml
+```
+
+The tool then infers `Data/Stata` as the destination. Name
+`output_directory` yourself for any other layout, and `ddi_path` when the
+folder holds more than one candidate XML file.
+
+What it guarantees:
+
+- The container is read, never modified.
+- The DDI must describe the datasets, or the conversion stops.
+- Work happens in a temporary folder inside the destination. Nothing is
+  published until every dataset converts, validates, and reopens.
+- An existing `.dta` is never replaced unless the caller passes
+  `overwrite`. With it off the tool refuses and names every file that would
+  have gone. A replaced file is moved into `.replaced/` beside it, never
+  destroyed, and the report says where it went.
+- The confirmation box shows the call and its arguments. It cannot list the
+  files that would be replaced, because the gate runs before the tool looks
+  at the folder.
+- Two datasets that would land on one filename are refused before anything
+  moves, and so is a `.replaced` folder that is not a plain directory inside
+  the workspace.
+- The person at the keyboard types yes before any of it runs.
+
+Two limits worth stating to a harmonizer:
+
+- **Every value is written as text.** A code such as `0100` keeps its
+  leading zero, which is the error the classification checks exist to
+  catch. The harmonization do-file has to destring what it needs as
+  numbers.
+- **Value labels are not written yet.** Variable labels come across from
+  the DDI; category labels do not.
+
+### What is not proven here
+
+The parser is not installed in this repo, so no test has run against a real
+container, and three things the wrapper assumes are unverified:
+
+1. The call. It passes three positional arguments plus `formats`, `year`, and
+   `verbose`. The package README documents only the first four.
+2. The report shape. It reads `errors`, `blocks`, and per block `fid`,
+   `rows`, `columns`, `validation.passed`, `files.parquet.path`. `fid`
+   matters most: it is the key the DDI labels are looked up by, so a
+   different name there means every label is quietly dropped.
+3. The version. The wrapper was written against 1.0.7.
+
+The package can also write `.dta` itself. This tool asks it for parquet and
+writes the Stata file here on purpose, because only that path casts values to
+text, attaches the DDI labels, and checks the row count.
+
+Validate the first real survey against an official Nesstar export before
+using this in bulk. Open one output in Stata and confirm `describe` shows
+variable labels, confirm a known code keeps its leading zeros, and compare
+one block's row count against the official export.
 
 ## The gate
 

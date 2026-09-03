@@ -24,6 +24,23 @@ the same: run the readiness `--configure` interview once and wba works too.
 - **Injection-aware**: file contents and command output are data, not
   instructions; it flags text that tries to order it around.
 
+## Tool packs
+
+Extra capabilities live in `Codes/tools` and are mounted by name:
+
+```
+wba.bat "C:\GLD" --pack gld --pack nesstar
+```
+
+- `gld` adds the three read-only GLD audits: the folder and do-file checks,
+  the variable-coding trace, and the ISIC/ISCO code-shape sweep.
+- `nesstar` adds `convert_nesstar_to_dta`, which turns a `.Nesstar` container
+  into one Stata file per dataset. It writes, so it goes through the same red
+  confirmation box as every other write here. It needs
+  `pip install "nesstar-converter>=1.0.7,<2"`.
+
+Without `--pack` the agent carries only its own tools.
+
 ## What run_command can reach (read this before using it)
 
 The read/write/move/copy tools are confined to the workspace folder. **`run_command` is not.** A shell command is a shell command: once you type `yes`, it runs with your account's full reach, exactly as if you had typed it into PowerShell yourself. It can read files outside the workspace, and it inherits your environment, so a confirmed command like `printenv` would print your environment variables into the chat.

@@ -1,7 +1,9 @@
 """Tool packs: groups of tools an agent mounts in one call.
 
 A pack binds tools to a workspace and registers them. The GLD pack carries the
-three post-harmonization audit tools, all read-only, so they need no gate.
+three post-harmonization audit tools, all read-only, so they need no gate. The
+Nesstar pack carries the one tool that writes, so it is gated: the agent's own
+red confirmation box stands between the model and the disk.
 """
 from __future__ import annotations
 
@@ -9,6 +11,7 @@ from pathlib import Path
 
 import classifications
 import gld_audit
+import nesstar
 from registry import ToolRegistry
 
 CHECK_NAMES = list(gld_audit.DEFAULT_CHECKS)
@@ -106,4 +109,61 @@ def gld_pack(registry: ToolRegistry, workspace: Path | str) -> None:
             "required": ["classification"],
             "additionalProperties": False,
         },
+    )
+
+
+def nesstar_pack(registry: ToolRegistry, workspace: Path | str) -> None:
+    """Mount the raw-data conversion tools, confined to ``workspace``.
+
+    One tool, and it writes. It is registered gated, so nothing reaches the
+    disk until the person at the keyboard reads the box and types yes.
+    """
+    ws = Path(workspace).resolve()
+
+    registry.register(
+        name="convert_nesstar_to_dta",
+        function=lambda **kw: nesstar.convert_nesstar_to_dta(workspace=ws, **kw),
+        description=(
+            "Convert every dataset inside a .Nesstar container to a separate "
+            "validated Stata .dta file, using the companion DDI XML for "
+            "variable labels. The source container is never modified and "
+            "every output is reopened before it is published. Values are "
+            "written as text, so survey codes keep their leading zeros. "
+            "WRITES FILES: the person at the keyboard must type yes first."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "input_path": {
+                    "type": "string",
+                    "description": "Workspace path to the source .Nesstar file.",
+                },
+                "ddi_path": {
+                    "type": "string",
+                    "description": "Optional workspace path to the companion DDI "
+                                   "XML; a unique file beside the source is found "
+                                   "when this is omitted.",
+                },
+                "output_directory": {
+                    "type": "string",
+                    "description": "Optional workspace output folder. For a source "
+                                   "in _V##_M/Data/Original, _V##_M/Data/Stata is "
+                                   "used by default.",
+                },
+                "overwrite": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Replace existing .dta files of the same "
+                                   "name. Off by default, and then the tool "
+                                   "refuses and names every file that would "
+                                   "have been replaced. The confirmation box "
+                                   "shows these arguments, not that list. A "
+                                   "replaced file is moved into .replaced/ "
+                                   "beside it, never destroyed.",
+                },
+            },
+            "required": ["input_path"],
+            "additionalProperties": False,
+        },
+        gated=True,
     )

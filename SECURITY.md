@@ -15,7 +15,7 @@ own model gateway.
 
 | Tool | Purpose | Reach |
 |---|---|---|
-| `Codes/readiness` | Survey quality assurance: compares dataset copies, classifies survey documents, files them by the GLD naming standard | One survey folder at a time |
+| `Codes/readiness` | Survey quality assurance: compares dataset copies, classifies survey documents, files them by the GLD naming standard, converts a Nesstar container to Stata | One survey folder at a time |
 | `wba` | General workspace assistant: reads and edits files, runs commands | One folder the user names at launch |
 
 Neither runs unattended. Neither is a service. Both exit when the terminal
@@ -96,6 +96,35 @@ allowlist of permitted commands, or running the tool inside a container or
 constrained account. Both are real changes, and both are IT's call rather
 than the code's.
 
+## 3b. Third-party parsers over supplier files
+
+`convert_nesstar_to_dta` hands a `.Nesstar` container from a national
+statistical office to `nesstar-converter`, a third-party package from PyPI,
+and hands the companion DDI XML to Python's XML parser. Both inputs arrive
+from outside the Bank, and the container is an opaque binary.
+
+- **The parser is not ours and is not sandboxed.** It runs in the pipeline's
+  own process with the user's privileges. A malformed or hostile container
+  is the parser's problem, not something this code can contain. Every
+  install instruction pins the version (`>=1.0.7,<2`), and the package should
+  go through whatever review the Bank applies to other PyPI dependencies.
+- **The XML is treated as hostile.** A DDI file that declares its own XML
+  entities is refused before it is parsed, because entity expansion turns a
+  few kilobytes into gigabytes of nodes inside the parser. The check reads
+  the whole file and covers UTF-8 and both UTF-16 byte orders. Files above
+  64 MB are refused. Python's parser never fetches an external DTD, so a
+  plain DTD reference in a legacy DDI file is left alone.
+- **The write is bounded.** Output goes only to a folder inside the
+  workspace, work happens in a temporary folder inside that destination,
+  nothing is published until every dataset validates and reopens, and an
+  existing file survives unless the caller explicitly asked to replace it.
+- **It is gated.** It is the first tool in `Codes/tools` that writes, and it
+  runs only after the person at the keyboard reads the red box and types yes.
+
+**The decision IT owns:** whether `nesstar-converter` may be installed on
+Bank machines. Without it the tool reports a missing dependency and
+everything else keeps working.
+
 ## 4. Prompt injection: the risk class that is genuinely new
 
 This is the part least familiar to traditional application security, and the
@@ -155,6 +184,8 @@ continue for any new capability.
 | No delete tool | Both programs | A confirmed shell command that deletes |
 | Backup before overwrite | `wba` file writes | Files changed by a confirmed command |
 | Never overwrite on file/move | Both programs | As above |
+| Publish only after full validation | Nesstar conversion | A parser that validates its own wrong answer |
+| XML entity refusal, size cap | DDI metadata files | Faults inside the third-party binary parser |
 | Audit log | Every gated action, with timestamps | Actions taken outside the tools |
 | Protected file rule | The mandatory provenance ReadMe | Other files |
 | Output and read caps | Memory exhaustion, context flooding | Nothing else |
@@ -179,6 +210,9 @@ continue for any new capability.
 6. **Model behaviour is not fixed.** Gateway model changes can change how the
    agent behaves. Any pinned model version is a configuration item, not a
    constant.
+7. **Third-party parser packages.** `nesstar-converter` and `pyarrow` are
+   needed only for Nesstar surveys and are not installed by default. Whether
+   they may be installed is a dependency-review question.
 
 ## 7. Residual risks, stated plainly
 

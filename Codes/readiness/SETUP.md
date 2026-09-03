@@ -68,6 +68,19 @@ Two notes:
   is usually already present on bank machines. If `import itsai` fails, ask
   your platform team.
 
+### One optional extra: Nesstar surveys
+
+If a survey arrives as a single `.Nesstar` container instead of ordinary data
+files, the chat can convert it, but one more package is needed. Pin the
+version:
+
+```
+pip install "nesstar-converter>=1.0.7,<2"
+```
+
+Install it only when you meet such a survey. Without it the conversion tool
+says what is missing and the rest of the pipeline is unaffected.
+
 ## Step 5 - The one-time setup interview (replaces steps 5 and 6)
 
 ```

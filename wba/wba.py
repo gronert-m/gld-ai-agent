@@ -129,25 +129,9 @@ class WorkspaceTools:
 
     @staticmethod
     def _confirm(action: str, lines: list[str], confirm) -> bool:
-        # Show the REAL characters, not a sanitized rendering. A newline is a
-        # shell separator, so hiding it would let a second command ride in
-        # under one innocent-looking line. Control characters are made
-        # visible as escapes rather than deleted, and a multi-line value is
-        # shown across multiple lines so the human sees exactly what runs.
-        shown: list[str] = []
-        for line in lines:
-            safe = []
-            for ch in line:
-                if ch == "\t" or ch.isprintable():
-                    safe.append(ch)
-                elif ch == "\n":
-                    safe.append("\u21b5\n      ")  # visible return + wrap
-                else:
-                    safe.append(repr(ch)[1:-1])  # \x1b etc., shown literally
-            shown.append("".join(safe))
-        ui.confirm_panel(action, shown)
-        answer = confirm(f"  Type yes to {action}: ").strip().lower()
-        return answer == "yes"
+        # One renderer for every red box in the tooling, shared with the
+        # readiness chat and with the gated pack tools.
+        return ui.gate_confirm(action, lines, confirm)
 
     # -- reading ----------------------------------------------------------
     def list_dir(self, path: str = ".") -> str:
@@ -480,16 +464,17 @@ def mount_packs(names: list[str], workspace: Path):
     tools_dir = HERE.parent / "Codes" / "tools"
     if str(tools_dir) not in sys.path:
         sys.path.insert(0, str(tools_dir))
-    from packs import gld_pack  # noqa: PLC0415
+    from packs import gld_pack, nesstar_pack  # noqa: PLC0415
     from registry import ToolRegistry  # noqa: PLC0415
 
+    builders = {"gld": gld_pack, "nesstar": nesstar_pack}
     registry = ToolRegistry(gate=_pack_gate)
     # --pack is repeatable, and a repeated name must not register twice.
     for name in dict.fromkeys(names):
-        if name == "gld":
-            gld_pack(registry, workspace)
-        else:
+        builder = builders.get(name)
+        if builder is None:
             raise SystemExit(f"unknown pack: {name}")
+        builder(registry, workspace)
     return registry
 
 
@@ -535,9 +520,11 @@ def main() -> None:
                         help="the folder this agent works in")
     parser.add_argument("--provider", choices=("company", "anthropic"),
                         default="company")
-    parser.add_argument("--pack", action="append", default=[], choices=["gld"],
-                        help="mount a tool pack from Codes/tools "
-                             "(gld: the GLD audit tools; repeatable)")
+    parser.add_argument("--pack", action="append", default=[],
+                        choices=["gld", "nesstar"],
+                        help="mount a tool pack from Codes/tools; repeatable "
+                             "(gld: the read-only GLD audits. nesstar: "
+                             "convert a .Nesstar container to Stata, gated)")
     args = parser.parse_args()
 
     workspace = args.workspace.resolve()
@@ -551,13 +538,25 @@ def main() -> None:
         tools = tools + registry.schemas()
     dispatch = build_dispatch(tools_obj, registry)
     system_text = SYSTEM + f"\n\nThe workspace folder is: {workspace}"
-    if registry is not None:
+    # One sentence per pack actually mounted. A single hardcoded sentence
+    # would tell the model a writing tool is a read-only audit.
+    if "gld" in args.pack:
         system_text += (
-            "\n\nThis session also mounts the GLD audit pack: "
-            + ", ".join(registry.names())
-            + ". These are read-only static audits of GLD survey folders and "
-            "harmonization do-files. Results are JSON; summarise the findings "
-            "for the user and cite the paths and line numbers they carry."
+            "\n\nThis session also mounts the GLD audit pack: run_gld_audit, "
+            "audit_gld_variable_coding, analyze_gld_classification. These are "
+            "read-only static audits of GLD survey folders and harmonization "
+            "do-files. Results are JSON; summarise the findings for the user "
+            "and cite the paths and line numbers they carry."
+        )
+    if "nesstar" in args.pack:
+        system_text += (
+            "\n\nThis session also mounts convert_nesstar_to_dta. It WRITES: "
+            "it converts a .Nesstar container into one Stata .dta per dataset "
+            "inside the workspace, and it runs only after the person at the "
+            "keyboard types yes into the confirmation box. Propose it, and "
+            "call it only when the user asks for that exact conversion. Every "
+            "value it writes is text, so codes keep their leading zeros and "
+            "the harmonization do-file has to destring them."
         )
 
     if args.provider == "company":

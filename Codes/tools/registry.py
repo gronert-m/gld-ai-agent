@@ -88,11 +88,24 @@ class ToolRegistry:
         tool = self._tools.get(name)
         if tool is None:
             return _render({"ok": False, "error": f"unknown tool: {name}"})
-        if tool.gated and not self._gate(name, args):
-            return _render({
-                "ok": False,
-                "error": "the person at the keyboard did not confirm; nothing ran.",
-            })
+        if tool.gated:
+            # A gate that cannot ask must refuse. On a closed or captured
+            # stdin input() raises, and that must not escape and end the
+            # session, nor be read as approval.
+            try:
+                approved = self._gate(name, args)
+            except Exception as exc:
+                return _render({
+                    "ok": False,
+                    "error": "could not ask the person at the keyboard to "
+                             f"confirm ({type(exc).__name__}); nothing ran.",
+                })
+            if not approved:
+                return _render({
+                    "ok": False,
+                    "error": "the person at the keyboard did not confirm; "
+                             "nothing ran.",
+                })
         try:
             result = tool.function(**args)
         except Exception as exc:  # surfaced to the model, never crashes the loop

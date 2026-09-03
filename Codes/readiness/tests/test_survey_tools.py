@@ -577,6 +577,29 @@ class TestGldPackInChat(unittest.TestCase):
             self.assertIn("list_files", names)
             self.assertIn("not mounted", buffer.getvalue())
 
+    def test_the_writing_tool_is_mounted_and_needs_a_typed_yes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            survey = make_survey(Path(tmp))
+            meta = Path(tmp) / "metadata"; meta.mkdir()
+            tools, dispatch = rc.build_tools(meta, None, survey_root=survey)
+            names = {t["name"] for t in tools}
+            self.assertIn("convert_nesstar_to_dta", names)
+            shown = []
+            import ui
+            original_panel, original_ask = ui.confirm_panel, ui.ask
+            ui.confirm_panel = lambda action, lines: shown.extend(lines)
+            ui.ask = lambda prompt: "no"
+            try:
+                out = json.loads(dispatch(
+                    "convert_nesstar_to_dta", {"input_path": "x.Nesstar"}))
+            finally:
+                ui.confirm_panel, ui.ask = original_panel, original_ask
+            self.assertFalse(out["ok"])
+            self.assertIn("did not confirm", out["error"])
+            # the box named the tool and the real argument
+            self.assertIn("convert_nesstar_to_dta", "\n".join(shown))
+            self.assertIn("x.Nesstar", "\n".join(shown))
+
     def test_no_survey_root_means_no_pack(self):
         with tempfile.TemporaryDirectory() as tmp:
             meta = Path(tmp) / "metadata"; meta.mkdir()

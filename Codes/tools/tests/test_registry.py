@@ -74,3 +74,26 @@ class RegistryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GateFailureTests(unittest.TestCase):
+    def test_a_gate_that_raises_is_a_refusal_not_an_approval(self) -> None:
+        ran = []
+
+        def exploding_gate(name, args):
+            raise EOFError("no stdin")
+
+        registry = ToolRegistry(gate=exploding_gate)
+        registry.register(
+            name="writes",
+            function=lambda: ran.append(1) or {"ok": True},
+            description="a gated tool",
+            parameters={"type": "object", "properties": {}},
+            gated=True,
+        )
+
+        result = json.loads(registry.execute("writes", {}))
+
+        self.assertFalse(result["ok"])
+        self.assertIn("could not ask", result["error"])
+        self.assertEqual(ran, [])

@@ -4,8 +4,9 @@
 Run it after the checks. It reads the reports the pipeline wrote (data-check,
 the converter, doc-review) and answers questions: what is ready, what the
 problems are, why a dataset disagreed, which documents were held for a person.
-It is READ-ONLY. It never converts, waives, files, or changes anything. It
-reads and explains, and proposes work for a person to approve.
+Most of what it does is read and explain. The verbs that change something -
+waive, rename, move, and the Nesstar conversion - each print the exact change
+and wait for the person at the keyboard to type yes. Nothing is deleted.
 
 Answering a question sends the text of the readiness reports in the given
 folders, up to 40,000 characters per file, to the selected model provider.
@@ -121,12 +122,15 @@ of each dataset and says whether harmonization can begin. Doc-review names and
 files the survey's documents and says which need a person. You help a
 harmonizer read those reports and act on them.
 
-What you can and cannot do: you never convert data, never delete anything,
-and never overwrite a file. The tools you actually have this session are the
-ones in your tool list - nothing else, and never claim a tool you do not
-have. Your write-enabled tools, when present, each print the exact change and
-require the person at the keyboard to type yes before anything happens, so
-using them on the user's instruction is safe: propose first, act when told.
+What you can and cannot do: you never delete anything. The tools you actually
+have this session are the ones in your tool list - nothing else, and never
+claim a tool you do not have. Your write-enabled tools, when present, each
+print the exact change and require the person at the keyboard to type yes
+before anything happens, so using them on the user's instruction is safe:
+propose first, act when told. The only tool that writes data is
+convert_nesstar_to_dta. It writes into the folder the caller names, Data/Stata
+by default, always inside the survey folder, and it refuses to replace a file
+that is already there unless the user explicitly asks for that.
 When no tool exists for an action, describe it precisely for a person to run.
 
 Vocabulary you must use correctly:
@@ -174,12 +178,29 @@ When mounted, the GLD audit pack adds run_gld_audit, audit_gld_variable_coding,
 and analyze_gld_classification: read-only static audits of the survey's
 harmonization do-files and a code-shape sweep that tests which ISIC or ISCO
 version the raw codes match. The sweep reports evidence and never chooses the
-version; a person decides."""
+version; a person decides.
+
+The same mount adds convert_nesstar_to_dta, the one tool here that writes.
+Some statistical offices deliver a survey as a .Nesstar container, which
+Stata cannot open. The tool converts every dataset inside it to its own .dta
+in Data/Stata, leaves the container untouched, and needs the companion DDI
+XML file. It writes files, so the person at the keyboard must type yes first,
+and you never call it unless the user asked for that exact conversion. Every
+value it writes is text, so codes keep their leading zeros; say so when you
+report a conversion, because the harmonization do-file has to destring
+them."""
 
 
 # ---------------------------------------------------------------------------
 # tools (shared by both providers)
 # ---------------------------------------------------------------------------
+
+
+def _pack_gate(name: str, args: dict) -> bool:
+    """The gate for a gated pack tool: the same red box the file verbs use."""
+    lines = [f"RUN {name} with:"] + [f"  {key}: {value!r}"
+                                     for key, value in args.items()]
+    return ui.gate_confirm(f"run {name}", lines, ui.ask)
 
 
 def build_tools(data_dir: Path | None, docs_dir: Path | None,
@@ -327,11 +348,12 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
         if TOOLS_DIR.is_dir():
             if str(TOOLS_DIR) not in sys.path:
                 sys.path.insert(0, str(TOOLS_DIR))
-            from packs import gld_pack  # noqa: PLC0415
+            from packs import gld_pack, nesstar_pack  # noqa: PLC0415
             from registry import ToolRegistry  # noqa: PLC0415
 
-            registry = ToolRegistry()
+            registry = ToolRegistry(gate=_pack_gate)
             gld_pack(registry, survey_root)
+            nesstar_pack(registry, survey_root)
             tools = tools + registry.schemas()
         else:
             ui.warn(f"GLD audit pack not mounted: no folder {TOOLS_DIR}")
