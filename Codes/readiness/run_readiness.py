@@ -806,13 +806,22 @@ def board_mark(step: str) -> str:
 
 
 def board_replace(mark: str, step: str, finding: str, elapsed: str = "") -> None:
-    """Append a row, replacing an earlier row for the same step.
+    """Replace an earlier row for the same step, IN ITS OWN PLACE.
 
-    data-check runs twice when a conversion happens, and the second run is
-    the one that judged the fresh .dta files, so only it belongs on the board.
+    data-check runs twice when a conversion happens, and again after the
+    agent. Each later run is the one that judged the survey as it then
+    was, so only it belongs on the board.
+
+    It keeps its original position. Removing the row and appending a new
+    one moved data-check below conversion and doc-review, and a board
+    whose rows reorder themselves reads as if the steps ran in that order.
     """
-    _BOARD[:] = [row for row in _BOARD if row[1] != step]
-    _BOARD.append((mark, step, finding, elapsed))
+    row = (mark, step, finding, elapsed)
+    for index, existing in enumerate(_BOARD):
+        if existing[1] == step:
+            _BOARD[index] = row
+            return
+    _BOARD.append(row)
 
 
 def _names_compared(counts: dict) -> int:
@@ -1439,20 +1448,24 @@ def main() -> None:
         findings need. It is offered on a clean survey too, because a
         person may simply want to ask what the run found.
 
-        Leaving the agent does NOT end the run. Both checks run again and
-        the gate into the second phase judges what is there afterwards.
+        Leaving the agent does NOT end the run, but it does not carry on
+        by itself either. It asks. Re-running the checks is work nobody
+        asked for at that moment, and a person who has just settled what
+        they came for may well want to stop there.
+
+        Returns whether the run should carry on to the second phase.
         """
         reason = agent_offer_reason(args.no_chat, detect_model_backend())
         if reason == "--no-chat was given":
             # Turned off for the whole run, so it does not even announce
             # itself. The same silence the end-of-run chat keeps.
-            return
+            return True
         ui.step("agent")
         if reason:
             # Asked nothing: the agent cannot run, so there is no decision
             # to make. The remedy is in the run header, said once.
             print(f"   not offered: {reason}.")
-            return
+            return True
         if not ask_to("open the agent", [
                 "OPEN the agent over what the checks just wrote.",
                 "",
@@ -1464,16 +1477,36 @@ def main() -> None:
                 "Answering a question sends those reports to the model, so",
                 "this step is BILLABLE.",
                 "",
-                "When you leave it, both checks run again, so anything you",
-                "settle counts in this run and not the next one.",
+                "When you leave it, this run asks whether to check the",
+                "survey again and carry on.",
         ], "open the agent"):
             print("   not opened.")
-            return
+            return True
         print()
         subprocess.run(build_chat_command())
-        recheck_after_the_agent()
 
-    offer_the_agent()
+        ui.step("after the agent")
+        if not ask_to("check again and carry on", [
+                "CHECK the survey again, then carry on to the variable and",
+                "categories work.",
+                "",
+                "  data-check and doc-review both run again, so anything you",
+                "  settled in the agent counts in this run and not the next",
+                "  one. Nothing is written to the survey by the checks",
+                "  themselves.",
+                "",
+                "Say no to stop here. Everything the run wrote is already on",
+                "disk, and running the command again picks up from what is",
+                "there now.",
+        ], "check again and carry on"):
+            print("   stopped after the agent. Nothing else was run.")
+            return False
+        recheck_after_the_agent()
+        return True
+
+    if not offer_the_agent():
+        ui.styled(f"\nDone. Reports are under {out_root}", wrap=False)
+        return
 
     def variable_and_categories_phase() -> None:
         """The second half: profile, completeness, then proposed labels.

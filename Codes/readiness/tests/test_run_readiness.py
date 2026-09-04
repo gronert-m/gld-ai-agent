@@ -344,13 +344,21 @@ class TestBoardRows(unittest.TestCase):
         self.assertIn("readiness: data_ready", buffer.getvalue())
 
     def test_board_replace_keeps_one_row_per_step(self):
+        """ASSERTION CHANGED, on the ORDER only. One row per step is
+        unchanged and is what this test is for.
+
+        The row used to be removed and appended, which put data-check
+        below conversion and doc-review after a re-check. data-check is
+        step one, and a board that reorders itself reads as if the steps
+        ran in that order. It now replaces in place.
+        """
         run_readiness._BOARD.clear()
         run_readiness.board_row("review", "data-check", "first run", "1.0s")
         run_readiness.board_row("skip", "conversion", "nothing left")
         run_readiness.board_replace("ok", "data-check", "after the re-check", "2.0s")
         steps = [row[1] for row in run_readiness._BOARD]
-        self.assertEqual(steps, ["conversion", "data-check"])
-        self.assertEqual(run_readiness._BOARD[-1][2], "after the re-check")
+        self.assertEqual(steps, ["data-check", "conversion"])
+        self.assertEqual(run_readiness._BOARD[0][2], "after the re-check")
         run_readiness._BOARD.clear()
 
 
@@ -710,6 +718,25 @@ class TestTheReadinessBoardScope(unittest.TestCase):
     def setUp(self) -> None:
         run_readiness._BOARD.clear()
         self.addCleanup(run_readiness._BOARD.clear)
+
+    def test_a_re_run_keeps_the_step_in_its_own_place(self) -> None:
+        """data-check runs again after a conversion and again after the
+        agent. Removing its row and appending a new one put it below
+        doc-review, and a board that reorders itself reads as if the steps
+        ran in that order."""
+        run_readiness.board_row("review", "data-check", "first", "1s")
+        run_readiness.board_row("skip", "conversion", "nothing", "")
+        run_readiness.board_row("ok", "doc-review", "4 documents", "2s")
+        run_readiness.board_replace("ok", "data-check", "second", "3s")
+        self.assertEqual(["data-check", "conversion", "doc-review"],
+                         [row[1] for row in run_readiness._BOARD])
+        self.assertEqual("second", run_readiness._BOARD[0][2])
+
+    def test_a_step_that_never_ran_is_appended(self) -> None:
+        run_readiness.board_row("ok", "data-check", "x", "")
+        run_readiness.board_replace("ok", "doc-review", "y", "")
+        self.assertEqual(["data-check", "doc-review"],
+                         [row[1] for row in run_readiness._BOARD])
 
     def test_a_phase_prints_only_its_own_rows(self) -> None:
         """Reprinting the whole board under the second phase would say
