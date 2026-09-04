@@ -349,6 +349,110 @@ def build_packets(summary: dict, unresolved: list[dict],
 # ---------------------------------------------------------------------------
 
 
+CACHE_NAME = "label_answers.json"
+
+
+def question_fingerprint() -> str:
+    """A fingerprint of everything the model is asked, apart from the
+    payload itself.
+
+    The prompt, the system sentence and the output schema are constants in
+    this module, not a versioned file, so there is no version string to
+    move when somebody edits them. Hashing them means an edit re-asks
+    every packet once, which is correct: the question changed.
+    """
+    text = json.dumps([PROMPT_TEXT, SYSTEM_SENTENCE, PROPOSAL_SCHEMA],
+                      sort_keys=True, default=str)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def model_id_of(adapter: Any) -> str:
+    """Which model would answer. Read from the CONFIG, not from
+    attribution(), because attribution is empty until the first call has
+    been made and a key that changed after the first call would never hit.
+    """
+    model = getattr(getattr(adapter, "config", None), "model", None)
+    for field in ("model_id", "id"):
+        value = getattr(model, field, None)
+        if value:
+            return str(value)
+    try:
+        return str((adapter.attribution() or {}).get("model_id") or "")
+    except Exception:  # noqa: BLE001 - a missing id must not stop the run
+        return ""
+
+
+def cache_key(packet: dict, adapter: Any) -> str | None:
+    """The key for one packet's answer, or None when it cannot be cached.
+
+    ``packet["file_hash"]`` is a sha256 of the exact text sent: the
+    variables with their codes AND the document excerpts. So editing a
+    codebook, adding a variable, or resolving one from an exact source all
+    change the key on their own, and none of them can serve a stale answer.
+    """
+    payload_hash = packet.get("file_hash")
+    if not payload_hash:
+        return None
+    raw = f"{payload_hash}|{model_id_of(adapter)}|{question_fingerprint()}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+class AnswerCache:
+    """Answers already paid for, on disk, for one dataset.
+
+    It writes on EVERY put rather than once at the end. Doc-review learned
+    this the hard way: it flushed on the last line, and a Ctrl-C threw away
+    a whole batch that had already been paid for. There are at most a few
+    dozen calls here, so writing the file each time costs nothing worth
+    measuring and cannot lose an answer.
+
+    Nothing here may raise. A cache that can stop the run is worse than no
+    cache: the run did the work and paid for it, and losing the note about
+    it must not lose the work too.
+    """
+
+    def __init__(self, path: Path | str | None) -> None:
+        self.path = Path(path) if path else None
+        self.hits = 0
+        self._entries: dict[str, Any] = {}
+        if self.path is None or not self.path.is_file():
+            return
+        try:
+            value = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(value, dict):
+                self._entries = value
+        except (OSError, ValueError):
+            # A damaged cache is an empty cache, never a stopped run.
+            self._entries = {}
+
+    def get(self, key: str | None) -> dict | None:
+        if not key:
+            return None
+        entry = self._entries.get(key)
+        if isinstance(entry, dict) and isinstance(entry.get("obj"), dict):
+            self.hits += 1
+            return entry["obj"]
+        return None
+
+    def put(self, key: str | None, obj: dict, label: str = "") -> None:
+        if not key or self.path is None:
+            return
+        self._entries[key] = {
+            "obj": obj,
+            "packet": label,
+            "written_at": datetime.now(timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"),
+        }
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temp = self.path.with_name(self.path.name + ".part")
+            temp.write_text(json.dumps(self._entries, indent=2, default=str),
+                            encoding="utf-8")
+            temp.replace(self.path)
+        except OSError:
+            pass
+
+
 def build_adapter(provider: str):
     """A live adapter for one backend. Imports are deferred so the tests,
     which inject a fake, never touch the SDK or the gateway."""
@@ -441,30 +545,49 @@ def propose(survey_root: Path, summary: dict, out_dir: Path,
 
     by_name = {record["variable"]: record for record in unresolved}
     answered: set[str] = set()
+    cache = AnswerCache(out_dir / CACHE_NAME)
     for packet in build_packets(summary, unresolved, documents):
-        try:
-            outcome = adapter.classify(packet)
-        except Exception as exc:  # a transport failure, a refusal, or the cap
-            # The adapter already retried what it could. The report records
-            # the failure, and no do-file is built from a partial answer.
-            result["status"] = "model_call_failed"
-            result["errors"] = [f"{type(exc).__name__}: {exc}"]
-            return result
-        if not outcome.valid:
-            # The adapter already spent its repair budget; a bad object at
-            # this point is a stop, never something to paper over.
-            result["status"] = "model_output_invalid"
-            result["errors"] = list(getattr(outcome, "errors", ()))
-            return result
-        try:
-            # The adapter validated already; this re-check is the guard
-            # against an adapter that did not (a fake, or a future bug).
-            validate_proposals(outcome.obj)
-        except ValueError as exc:
-            result["status"] = "model_output_invalid"
-            result["errors"] = [str(exc)]
-            return result
-        for item in outcome.obj.get("proposals", []):
+        # answer_key, not key: a few lines down the value-label loop binds
+        # its own `key` to a value code, and the two must never be one name.
+        answer_key = cache_key(packet, adapter)
+        obj = cache.get(answer_key)
+        if obj is not None:
+            try:
+                # A cached answer is checked against TODAY'S schema. An
+                # answer stored under an older one is treated as a miss and
+                # asked again, which is self-healing and costs one call.
+                validate_proposals(obj)
+            except ValueError:
+                obj = None
+                cache.hits -= 1
+        if obj is None:
+            try:
+                outcome = adapter.classify(packet)
+            except Exception as exc:  # a transport failure, refusal, or the cap
+                # The adapter already retried what it could. The report records
+                # the failure, and no do-file is built from a partial answer.
+                result["status"] = "model_call_failed"
+                result["errors"] = [f"{type(exc).__name__}: {exc}"]
+                return result
+            if not outcome.valid:
+                # The adapter already spent its repair budget; a bad object at
+                # this point is a stop, never something to paper over.
+                result["status"] = "model_output_invalid"
+                result["errors"] = list(getattr(outcome, "errors", ()))
+                return result
+            obj = outcome.obj
+            try:
+                # The adapter validated already; this re-check is the guard
+                # against an adapter that did not (a fake, or a future bug).
+                validate_proposals(obj)
+            except ValueError as exc:
+                result["status"] = "model_output_invalid"
+                result["errors"] = [str(exc)]
+                return result
+            # Stored the moment it is paid for, never at the end of the run.
+            cache.put(answer_key, obj,
+                      str(packet.get("current_file_name") or ""))
+        for item in obj.get("proposals", []):
             name = item.get("variable")
             if name not in by_name:
                 result["dropped"].append(
@@ -501,6 +624,9 @@ def propose(survey_root: Path, summary: dict, out_dir: Path,
             else:
                 result["proposals_unsure"].append(entry)
 
+    # What this run did NOT have to pay for. A person who sees "8 packets,
+    # 8 from cache" knows the step cost nothing this time.
+    result["cache_hits"] = cache.hits
     result["attribution"] = adapter.attribution() \
         if hasattr(adapter, "attribution") else {}
     result["status"] = ("proposals_written"

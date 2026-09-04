@@ -40,6 +40,18 @@ class FakeAdapter:
         return {"provider": "fake"}
 
 
+def forget_cached_answers(out: Path) -> None:
+    """Drop the answers an earlier run in this folder paid for.
+
+    A test that wants the adapter to be REACHED has to clear the cache
+    first. With identical variables, documents, model and prompt, a repeat
+    run answers from disk and never calls the adapter at all, which is the
+    whole point of the cache. Without this, a test that hands the adapter a
+    rubbish answer would silently be testing the cached good one instead.
+    """
+    (Path(out) / pfd.CACHE_NAME).unlink(missing_ok=True)
+
+
 def build_survey(tmp: Path) -> Path:
     """One unlabelled hh.dta, one partially labelled var, one codebook."""
     import pandas as pd
@@ -186,11 +198,14 @@ class TestProposalFlow(unittest.TestCase):
         pfd.run(self.survey, self.json_path, out, FakeAdapter([sure]))
         do_file = out / "apply_labels_FROM_DOCS_PROPOSED.do"
         self.assertTrue(do_file.exists())
+        forget_cached_answers(out)
         pfd.run(self.survey, self.json_path, out,
                 FakeAdapter([FakeOutcome({}, valid=False, errors=("bad",))]))
         self.assertFalse(do_file.exists())
+        forget_cached_answers(out)
         pfd.run(self.survey, self.json_path, out, FakeAdapter([sure]))
         self.assertTrue(do_file.exists())
+        forget_cached_answers(out)
         unsure = FakeOutcome({"proposals": [
             {"variable": "sex", "proposed_variable_label": "Sex?",
              "certainty": "unsure", "evidence": "maybe"}]})

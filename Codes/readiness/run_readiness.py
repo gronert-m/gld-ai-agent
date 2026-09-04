@@ -1261,9 +1261,14 @@ def main() -> None:
                     empty += 1
                 sure += len(outcome.get("proposals_sure", []))
                 unsure += len(outcome.get("proposals_unsure", []))
+                # The cache hits are said out loud. A person who typed yes to
+                # a billable step deserves to know when it cost nothing.
+                free = outcome.get("cache_hits") or 0
+                saved = f", {free} answered from cache" if free else ""
                 print(f"   {dataset.name}: {outcome['status']}, "
                       f"{len(outcome.get('proposals_sure', []))} sure, "
-                      f"{len(outcome.get('proposals_unsure', []))} unsure")
+                      f"{len(outcome.get('proposals_unsure', []))} unsure"
+                      f"{saved}")
                 if outcome.get("do_file"):
                     print("     proposed labels from documents (NOT run): "
                           f"{Path(outcome['do_file']).name}")
