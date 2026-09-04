@@ -32,6 +32,13 @@ Are this survey's data and documents in order? That is the whole question.
    screen, and then asks a second time before it files or renames anything.
 4. **the summary** prints the board and the readiness verdict, over data and
    documents only.
+5. **the agent** is offered over what the checks just wrote. It reads the
+   data-check and doc-review reports and answers questions about them, and its
+   verbs that change something (waive, rename, move) each wait for a typed yes
+   of their own. Leaving it does not end the run: **both checks run again**, so
+   anything you settle counts in this run rather than the next one. It is not
+   offered when `--no-chat` was given or when there is no model backend, since
+   it could not run on a yes.
 
 ### Phase two: variable and categories completeness
 
@@ -40,13 +47,13 @@ doc-review. Anything else, and the run names the step that is holding it up
 and stops. There is no point profiling variables in a dataset that is still
 going to be converted, or labelling a survey whose documents nobody has filed.
 
-5. **the profiles** are built by Stata from the raw datasets: the variable
+6. **the profiles** are built by Stata from the raw datasets: the variable
    profile and the categories profile, into a harmonizer workbook under the
    survey's own `Work` folder. Stata reads the datasets and writes nothing
    back to them.
-6. **completeness** prints a table of which variables and which categories
+7. **completeness** prints a table of which variables and which categories
    have no label, one row per dataset.
-7. **label proposals** ask whether to spend, now that the table has said how
+8. **label proposals** ask whether to spend, now that the table has said how
    many datasets have a gap, and then offer to write the proposals into the
    workbook.
 

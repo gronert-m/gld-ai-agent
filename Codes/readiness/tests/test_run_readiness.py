@@ -542,6 +542,39 @@ class TestConversionPromptState(unittest.TestCase):
         self.assertEqual(run_readiness._ago("not-a-date"), "on not-a-date")
 
 
+class TestTheAgentOffer(unittest.TestCase):
+    """When the agent offered after readiness is put in front of a person.
+
+    It sits between the readiness summary and the gate into phase two,
+    which is the moment every finding about the data and the documents is
+    on screen and nothing about labels is in the way yet.
+    """
+
+    def reason(self, no_chat=False, backend="wb_gateway") -> str:
+        return run_readiness.agent_offer_reason(no_chat, backend)
+
+    def test_a_backend_and_no_flag_means_offer_it(self) -> None:
+        self.assertEqual("", self.reason())
+
+    def test_no_chat_turns_it_off(self) -> None:
+        self.assertEqual("--no-chat was given", self.reason(no_chat=True))
+
+    def test_no_backend_means_there_is_nothing_to_talk_to(self) -> None:
+        """Asked nothing, because the agent could not run on a yes."""
+        self.assertEqual("no model backend", self.reason(backend=None))
+
+    def test_the_flag_is_the_first_reason_given(self) -> None:
+        """Both true. The flag is the one the person chose, so it is the
+        one they are told about."""
+        self.assertEqual("--no-chat was given",
+                         self.reason(no_chat=True, backend=None))
+
+    def test_a_clean_survey_is_still_offered_the_agent(self) -> None:
+        """Nothing to fix is not a reason to withhold it. A person may
+        want to ask what the run found."""
+        self.assertEqual("", self.reason())
+
+
 class TestTheBoardAgreesWithDataCheck(unittest.TestCase):
     """The board and data-check's own tally must say the same thing.
 
