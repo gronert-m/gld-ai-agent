@@ -226,6 +226,56 @@ def load_profiler() -> Callable[[Path], list[Any]] | None:
     return profile_file
 
 
+def read_profiles(
+    path: Path,
+    cache: dict[Path, list[Any] | None],
+    profiler: Callable[[Path], list[Any]] | None,
+) -> list[Any] | None:
+    """Every readable profile of one file, or None when none could be read.
+
+    A list because one .xlsx workbook holds several datasets, one per sheet.
+    The profiler loads each file once, keeps a few hundred bytes per column
+    as a summary, and throws the loaded table away, so this stays affordable
+    on a large file. Results are cached, because every unmatched source is
+    compared against every leftover .dta.
+    """
+    if path in cache:
+        return cache[path]
+    profiles: list[Any] | None = None
+    if profiler is not None:
+        try:
+            found = profiler(path)
+        except Exception:
+            found = []
+        readable = [p for p in found if getattr(p, "read_ok", False)]
+        profiles = readable or None
+    cache[path] = profiles
+    return profiles
+
+
+def profiles_agree(source_profiles: list[Any], dta_profiles: list[Any]) -> bool:
+    """Whether any profile of the source agrees with any profile of the .dta.
+
+    "Agrees" is data-check's own six-criteria comparison, not a size check:
+    row count, column count, the set of variable names, the character-length
+    spread of text columns, the numeric summaries within tolerance, and the
+    missing-value counts. Any pair agreeing is enough, because a workbook
+    sheet is its own dataset and only one of them needs to be the .dta.
+    """
+    try:
+        from dataset_profile import compare_profiles  # noqa: PLC0415
+    except Exception:
+        return False
+    for source in source_profiles:
+        for dta in dta_profiles:
+            try:
+                if compare_profiles(dta, source).verdict == "agrees":
+                    return True
+            except Exception:
+                continue
+    return False
+
+
 def read_shapes(
     path: Path,
     cache: dict[Path, set[tuple[int, int]] | None],
@@ -341,12 +391,21 @@ def _content_pass(
     It runs only on the sources whose names the first check could not match to a
     .dta.
 
-    It compares the size of each leftover source against the .dta files in
-    Data/Stata that no source has matched yet, where size means only the number
-    of rows and the number of columns, not the variable names and not the values.
-    So a leftover source with, say, 58,398 rows and 27 columns that exactly
-    matches one leftover .dta is treated as already converted under a name that
-    does not match.
+    It compares each leftover source against the .dta files in Data/Stata that
+    no source has matched yet, using data-check's own six criteria: row count,
+    column count, the set of variable names, the character-length spread of
+    text columns, the numeric summaries within tolerance, and the
+    missing-value counts. A source that agrees with exactly one leftover .dta
+    on all six is treated as already converted under a name that does not
+    match.
+
+    This used to compare the SIZE only, the row count and the column count. It
+    was cheap and it was too weak: two unrelated datasets of the same
+    dimensions matched, so a real source could be called "already converted"
+    and skipped, and no later step would catch it, because the two carry
+    different names and never land on the same row of the data-check table.
+    The profiles are already loaded to get the size, so the stronger check
+    costs almost nothing.
 
     This step is only reached when there really are unmatched .dta files sitting
     in Data/Stata, which is what keeps it cheap: a folder whose Data/Stata is
@@ -354,14 +413,14 @@ def _content_pass(
     opens a data file.
     """
     profiler = load_profiler()
-    cache: dict[Path, set[tuple[int, int]] | None] = {}
+    cache: dict[Path, list[Any] | None] = {}
 
     for members in pending:
-        shapes: set[tuple[int, int]] = set()
+        source_profiles: list[Any] = []
         for member in members:
-            shapes |= read_shapes(member, cache, profiler) or set()
+            source_profiles += read_profiles(member, cache, profiler) or []
 
-        if not shapes:
+        if not source_profiles:
             why = ("the profiler (pandas) is unavailable" if profiler is None
                    else "it could not be read")
             settle(
@@ -375,39 +434,40 @@ def _content_pass(
 
         matches = [
             dta for dta in unclaimed
-            if (dta_shapes := read_shapes(dta, cache, profiler)) and (shapes & dta_shapes)
+            if profiles_agree(source_profiles, read_profiles(dta, cache, profiler) or [])
         ]
 
         if len(matches) == 1:
             unclaimed.remove(matches[0])
-            rows, cols = sorted(shapes)[0]
             settle(
                 members, ACTION_CONTENT_MATCH, matches[0],
-                f"content match: Data/Stata/{matches[0].name} holds the same shape "
-                f"({rows} rows, {cols} columns) and no other source claims it, so this "
-                f"source is already converted under a name that does not match",
+                f"content match: Data/Stata/{matches[0].name} holds the same data "
+                f"(every comparison criterion agrees: row count, column count, "
+                f"variable names, text lengths, numeric summaries and missing "
+                f"counts) and no other source claims it, so this source is already "
+                f"converted under a name that does not match",
             )
             continue
 
         if len(matches) > 1:
-            # When a source has the same size as two or more of the leftover
-            # .dta files, we cannot tell which one is its conversion, and only a
-            # person can. We refuse to convert here, because converting would add
-            # yet a third copy of the same data, and a duplicate is the one
-            # mistake that reading the folder cannot undo.
+            # When a source agrees with two or more of the leftover .dta files,
+            # we cannot tell which one is its conversion, and only a person can.
+            # We refuse to convert here, because converting would add yet a
+            # third copy of the same data, and a duplicate is the one mistake
+            # that reading the folder cannot undo.
             settle(
                 members, ACTION_CONTENT_AMBIGUOUS, None,
-                f"held back: this source has the same shape as {len(matches)} unmatched "
+                f"held back: this source holds the same data as {len(matches)} unmatched "
                 f".dta files ({', '.join(d.name for d in matches)}), so which one is its "
                 f"conversion cannot be decided here. Not converted, to avoid a third copy.",
             )
             continue
 
-        unreadable = [dta for dta in unclaimed if not read_shapes(dta, cache, profiler)]
+        unreadable = [dta for dta in unclaimed if not read_profiles(dta, cache, profiler)]
         if unreadable:
             settle(
                 members, ACTION_HELD_BACK, None,
-                f"held back: no unmatched .dta has this shape, but "
+                f"held back: no unmatched .dta holds this source's data, but "
                 f"{len(unreadable)} unmatched .dta file(s) could not be read "
                 f"({', '.join(d.name for d in unreadable)}), so one of them may already be "
                 f"this conversion. Confirm by hand.",
@@ -417,7 +477,7 @@ def _content_pass(
         settle(
             members, ACTION_CONVERT, None,
             f"no .dta in Data/Stata corresponds to this source by name, and none of the "
-            f"{len(unclaimed)} unmatched .dta file(s) holds its shape",
+            f"{len(unclaimed)} unmatched .dta file(s) holds its data",
         )
 
 
@@ -783,6 +843,34 @@ def main() -> None:
             "held_back": [str(d.source) for d in held_back],
             "superseded": [str(d.source) for d in superseded],
             "unsupported": [str(path) for path in unsupported_sources],
+            # The per-file decisions, so a caller can show WHICH .dta each
+            # source already is and how that was decided. The lists above
+            # carry the paths but not the pairing, and the pairing is what a
+            # reader wants. The same fields as stata_input_preparation.csv,
+            # which only a real run writes.
+            "decisions": [
+                {
+                    "source_file": str(d.source),
+                    "expected_stata_file": str(d.matched or stata_dir / f"{d.source.stem}.dta"),
+                    "action": d.action,
+                    "matched_stata_file": str(d.matched) if d.matched else "",
+                    "note": d.note,
+                }
+                for d in decisions
+            ] + [
+                # A source no converter can open is not in `decisions`, and a
+                # reader who is not told about it will assume the folder held
+                # nothing else.
+                {
+                    "source_file": str(path),
+                    "expected_stata_file": "",
+                    "action": ACTION_UNSUPPORTED,
+                    "matched_stata_file": "",
+                    "note": f"unsupported: the Stata step cannot open "
+                            f"{path.suffix or 'a file with no extension'}.",
+                }
+                for path in unsupported_sources
+            ],
         }
         args.plan_json.parent.mkdir(parents=True, exist_ok=True)
         args.plan_json.write_text(json.dumps(plan, indent=2), encoding="utf-8")

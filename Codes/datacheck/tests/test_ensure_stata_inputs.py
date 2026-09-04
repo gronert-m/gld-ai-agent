@@ -133,3 +133,88 @@ class TestConversionHistory(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestContentPassComparesProfiles(unittest.TestCase):
+    """The second guard, for a source whose NAME matches no .dta.
+
+    It used to compare the row count and the column count only. Two
+    unrelated datasets of the same dimensions matched, so a real source was
+    called "already converted" and skipped, and nothing downstream caught
+    it: the two carry different names, so data-check never lands them on
+    the same row. It now runs data-check's six criteria.
+    """
+
+    def setUp(self):
+        try:
+            import pandas  # noqa: F401
+            import pyreadstat  # noqa: F401
+        except Exception:  # pragma: no cover - depends on the machine
+            self.skipTest("pandas and pyreadstat are needed")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.survey = Path(self._tmp.name) / "GEO_2024_LFS"
+        self.raw = self.survey / "GEO_2024_LFS_V01_M"
+        (self.raw / "Data" / "Original").mkdir(parents=True)
+        (self.raw / "Data" / "Stata").mkdir(parents=True)
+        (self.survey / "GEO_2024_LFS_V01_M_A_GLD").mkdir(parents=True)
+
+    def frame(self, **columns):
+        import pandas as pd
+        return pd.DataFrame(columns)
+
+    def write_source(self, name, frame):
+        frame.to_csv(self.raw / "Data" / "Original" / name, index=False)
+
+    def write_dta(self, name, frame):
+        import pyreadstat
+        pyreadstat.write_dta(frame, str(self.raw / "Data" / "Stata" / name))
+
+    def decide(self):
+        sources = sorted((self.raw / "Data" / "Original").iterdir())
+        dtas = sorted((self.raw / "Data" / "Stata").iterdir())
+        return {d.source.name: d for d in
+                ensure_stata_inputs.plan_conversions(sources, dtas)}
+
+    def test_same_shape_but_different_data_is_still_converted(self):
+        # The bug this pins. Both are 4 rows by 2 columns, and nothing else
+        # about them agrees.
+        self.write_source("income.csv",
+                          self.frame(hhid=[1, 2, 3, 4], wage=[10.0, 20.0, 30.0, 40.0]))
+        self.write_dta("unrelated.dta",
+                       self.frame(pid=[9, 8, 7, 6], age=[55.0, 44.0, 33.0, 22.0]))
+        decision = self.decide()["income.csv"]
+        self.assertEqual(decision.action, ensure_stata_inputs.ACTION_CONVERT)
+        self.assertIn("none of the", decision.note)
+
+    def test_the_same_data_under_another_name_is_a_content_match(self):
+        frame = self.frame(hhid=[1, 2, 3, 4], wage=[10.0, 20.0, 30.0, 40.0])
+        self.write_source("income.csv", frame)
+        self.write_dta("add1.dta", frame)
+        decision = self.decide()["income.csv"]
+        self.assertEqual(decision.action, ensure_stata_inputs.ACTION_CONTENT_MATCH)
+        self.assertEqual(decision.matched.name, "add1.dta")
+        self.assertIn("holds the same data", decision.note)
+        self.assertIn("every comparison criterion agrees", decision.note)
+
+    def test_two_dta_files_holding_the_same_data_are_ambiguous(self):
+        frame = self.frame(hhid=[1, 2, 3, 4], wage=[10.0, 20.0, 30.0, 40.0])
+        self.write_source("income.csv", frame)
+        self.write_dta("first.dta", frame)
+        self.write_dta("second.dta", frame)
+        decision = self.decide()["income.csv"]
+        self.assertEqual(decision.action,
+                         ensure_stata_inputs.ACTION_CONTENT_AMBIGUOUS)
+        self.assertIn("holds the same data as 2 unmatched", decision.note)
+
+    def test_a_shape_twin_no_longer_hides_the_real_match(self):
+        # The improvement the stronger check buys: a decoy of the same size
+        # used to make this ambiguous, so the real conversion was refused.
+        frame = self.frame(hhid=[1, 2, 3, 4], wage=[10.0, 20.0, 30.0, 40.0])
+        self.write_source("income.csv", frame)
+        self.write_dta("add1.dta", frame)
+        self.write_dta("decoy.dta",
+                       self.frame(pid=[9, 8, 7, 6], age=[55.0, 44.0, 33.0, 22.0]))
+        decision = self.decide()["income.csv"]
+        self.assertEqual(decision.action, ensure_stata_inputs.ACTION_CONTENT_MATCH)
+        self.assertEqual(decision.matched.name, "add1.dta")

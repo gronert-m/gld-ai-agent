@@ -479,7 +479,11 @@ class TestConversionPromptState(unittest.TestCase):
             plan, history(at=days_ago(7), converted_count=2))
         self.assertFalse(needs)
         text = " ".join(notes)
-        self.assertIn("nothing to convert: 2", text)
+        # ASSERTION CHANGED. The notes used to repeat "nothing to convert:
+        # N source dataset(s) already have their .dta". The step now prints
+        # that as a status line above a list naming every one of those
+        # files, so the note said the same thing a third time. What the
+        # notes still owe the reader is the conversion history.
         self.assertIn("2 file(s) converted 7 days ago", text)
         self.assertIn("conversion_history.json", text)
 

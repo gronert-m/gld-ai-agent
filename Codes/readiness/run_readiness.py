@@ -216,6 +216,80 @@ def _ago(iso: str | None) -> str:
     return f"{days} days ago ({stamp})"
 
 
+# What each planner action means on the screen, and the colour it carries.
+# The action word is coloured; the sentence after it stays plain, so the eye
+# lands on what will happen and then reads why.
+_CONVERSION_STYLES = {
+    "convert_to_stata": "bold cyan",
+    "already_stata_available": "green",
+    "already_stata_available_content_match": "green",
+    "already_stata_available_content_ambiguous": "yellow",
+    "held_back_unverifiable": "yellow",
+    "unsupported_manual_conversion": "yellow",
+    "not_converted_richer_format_used": "dim",
+}
+
+
+def conversion_items(rows: list[dict[str, str]]) -> list[tuple[str, str, str]]:
+    """(action sentence, style, detail) per source file, convert first.
+
+    Built from stata_input_preparation.csv, which is the planner's own
+    record: the source, the .dta it matched, the action and the note. The
+    plan JSON carries the lists but not the pairing, and the pairing is the
+    thing a reader wants: which file is already which .dta, and how that was
+    decided.
+    """
+    order = {"convert_to_stata": 0, "already_stata_available_content_ambiguous": 1,
+             "held_back_unverifiable": 1, "unsupported_manual_conversion": 1,
+             "not_converted_richer_format_used": 1}
+    items: list[tuple[str, str, str]] = []
+    for row in sorted(rows, key=lambda r: (order.get(r.get("action", ""), 2),
+                                           r.get("source_file", ""))):
+        action = row.get("action", "")
+        source = Path(row.get("source_file", "")).name
+        matched = Path(row.get("matched_stata_file", "") or "").name
+        note = str(row.get("note", "") or "")
+        style = _CONVERSION_STYLES.get(action, "")
+        if action == "convert_to_stata":
+            target = Path(row.get("expected_stata_file", "") or "").name
+            sentence = f"Convert {source} into Data/Stata/{target}."
+            detail = "No .dta in Data/Stata holds this source's data."
+        elif action == "already_stata_available":
+            sentence = f"{source} is already converted as {matched}."
+            detail = "The names match, ignoring case, punctuation and spacing."
+        elif action == "already_stata_available_content_match":
+            sentence = f"{source} is already converted as {matched}."
+            detail = ("The names differ. Every comparison criterion agrees: row "
+                      "count, column count, variable names, text lengths, numeric "
+                      "summaries and missing counts.")
+        elif action == "not_converted_richer_format_used":
+            sentence = f"{source} is not converted."
+            detail = _after(note, "superseded:") or note
+        elif action == "unsupported_manual_conversion":
+            sentence = f"{source} cannot be converted here."
+            detail = (_after(note, "unsupported:") or note) + " Convert it by hand."
+        else:
+            sentence = f"{source} is held back for a person."
+            detail = _after(note, "held back:") or note
+        items.append((sentence, style, detail))
+    return items
+
+
+def _after(note: str, prefix: str) -> str:
+    """The part of a planner note after its label, capitalised."""
+    text = note.split(prefix, 1)[1].strip() if prefix in note else ""
+    return text[:1].upper() + text[1:] if text else ""
+
+
+def read_csv_rows(path: Path) -> list[dict[str, str]]:
+    """The planner's preparation table, or an empty list when it is absent."""
+    try:
+        with path.open(newline="", encoding="utf-8") as handle:
+            return list(csv.DictReader(handle))
+    except Exception:
+        return []
+
+
 def _as_int(text: str) -> int:
     """A table cell as a number, for sorting. A cell that is not a number,
     which is what a FAILED dataset shows, sorts to the top."""
@@ -293,9 +367,9 @@ def conversion_prompt_state(plan, history) -> tuple[bool, list[str]]:
                          f"{len(to_convert)} file(s) still need converting.")
         return True, lines
 
-    already = plan.get("already_present", [])
-    lines.insert(0, f"nothing to convert: {len(already)} source dataset(s) "
-                    "already have their .dta.")
+    # The status line above the itemised list already says there is nothing
+    # to convert, and the list names every file, so repeating the count here
+    # said the same thing a third time.
     if last:
         converted = last.get("converted", [])
         when = _ago(last.get("at_utc"))
@@ -629,7 +703,7 @@ DETAIL_ROWS = 20
 
 
 
-def run_step(title: str, cmd: list[str]) -> int:
+def run_step(title: str, cmd: list[str], quiet: bool = False) -> int:
     """Run one step and time it.
 
     The command used to be echoed before every step. It was 330 characters
@@ -639,11 +713,21 @@ def run_step(title: str, cmd: list[str]) -> int:
     prints now.
     """
     global _LAST_ELAPSED
-    ui.step(title)
-    sys.stdout.flush()
+    if not quiet:
+        ui.step(title)
+        sys.stdout.flush()
     started = time.perf_counter()
-    result = subprocess.run([sys.executable, *cmd])
+    if quiet:
+        # The caller prints something better in its place. The output is
+        # still captured, so a failure can show what the step said.
+        result = subprocess.run([sys.executable, *cmd], capture_output=True,
+                                text=True)
+    else:
+        result = subprocess.run([sys.executable, *cmd])
     _LAST_ELAPSED = format_elapsed(time.perf_counter() - started)
+    if quiet and result.returncode != 0:
+        ui.step(title)
+        print((result.stdout or "") + (result.stderr or ""), end="")
     if result.returncode != 0:
         print(f"   {title} exited with code {result.returncode}. To run it "
               "by hand:")
@@ -766,18 +850,58 @@ def main() -> None:
         # would be converted and what already has its .dta. Its JSON is what
         # lets this step skip the question when the work is already done.
         plan_path = metadata_dir / "conversion_plan.json"
+        # Quiet: the planner's own dry-run block listed every file with its
+        # raw note, and the itemised list below says the same thing better.
+        # A failure still prints everything it said.
         run_step("conversion plan (dry run)",
                  [str(converter), str(survey), "--dry-run",
-                  "--plan-json", str(plan_path)])
+                  "--plan-json", str(plan_path)], quiet=True)
+        ui.step("conversion")
         needs_question, notes = conversion_prompt_state(
             load_json(plan_path),
             load_json(metadata_dir / "conversion_history.json"))
+        plan = load_json(plan_path)
+        rows = (plan.get("decisions") or []) if isinstance(plan, dict) else []
+        if not rows:
+            rows = read_csv_rows(metadata_dir / "stata_input_preparation.csv")
+        items = conversion_items(rows)
+        to_convert = len(plan.get("to_convert", []) if isinstance(plan, dict) else [])
+        stata_exe, no_stata = find_stata()
+
+        # The status first, in one word, then the file-by-file reasons under
+        # it. A reader wants to know whether there is work before they read
+        # about any particular file.
+        if not needs_question:
+            ui.styled_pair("conversion status", "Nothing to convert", "bold green")
+        else:
+            ui.styled_pair("conversion status",
+                           f"{to_convert} file(s) to convert", "bold cyan")
+        ui.numbered(items)
         for note in notes:
             print("   " + note)
-        stata_exe, no_stata = find_stata()
+
         if not needs_question:
-            print("   nothing left to convert.")
             board_row("skip", "conversion", "nothing left to convert")
+            # Nothing to decide about the data, so the only question left is
+            # whether to carry on. This is a courtesy, not a gate: going on
+            # writes nothing and spends nothing, and doc-review has its own
+            # billable question. So it is asked ONLY when someone is at the
+            # keyboard to answer. A piped or scheduled run carries on, where
+            # treating silence as a no would strand it here forever.
+            if args.docs_live is not False and sys.stdin.isatty():
+                ui.styled_pair("Nothing to convert",
+                               "the data is ready. doc-review reads the "
+                               "documents next.", "")
+                try:
+                    answer = ui.ask("  Type yes to go on, or no to stop here: ")
+                except EOFError:
+                    answer = "yes"
+                if answer.strip().lower() not in ("", "y", "yes"):
+                    print("   stopped here. The reports are written.")
+                    print_board()
+                    _verdict_summary(metadata_dir, accepted["report"])
+                    ui.styled(f"\nDone. Reports are under {out_root}", wrap=False)
+                    return
         elif stata_exe is None:
             # Asked nothing: the step cannot run, so there is no decision
             # to spend. The remedy is the answer, not the question.
@@ -785,8 +909,11 @@ def main() -> None:
             board_row("skip", "conversion", no_stata.splitlines()[0])
         else:
             approved = ask_to(
-                "convert",
-                conversion_lines(load_json(plan_path), stata_exe),
+                "convert these",
+                [f"Stata at {stata_exe} writes the {to_convert} file(s) marked "
+                 "for conversion above.",
+                 "Nothing existing is overwritten. data-check runs again "
+                 "afterwards and judges every new file."],
                 "convert into Data/Stata")
             if not approved:
                 print("   conversion skipped: not confirmed. Nothing was written.")

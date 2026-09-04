@@ -330,6 +330,54 @@ def pairs(rows: list[tuple[str, Any]], indent: str = "  ") -> None:
         print(f"{indent}{_pad(label, width)}  {_cell_text(answer)}")
 
 
+def styled_pair(label: str, value: str, style: str = "") -> None:
+    """``label: value`` on one line, with only the value coloured.
+
+    The label is the question and the value is the answer, so the colour
+    belongs to the answer alone. Plain mode prints the same words.
+    """
+    c = _rich()
+    if c:
+        from rich.text import Text  # noqa: PLC0415
+
+        line = Text(f"{label}: ")
+        line.append(value, style=style)
+        c.print(line)
+    else:
+        print(f"{label}: {value}")
+
+
+def numbered(items: list[tuple[str, str, str]], indent: str = "  ") -> None:
+    """Numbered items where the action carries the colour and the reason
+    does not.
+
+    Each item is ``(action, style, detail)``. The action is what will
+    happen, coloured so the eye lands on it; the detail explains why and
+    stays plain. A long item wraps under its own text, so the number keeps
+    the margin to itself. Plain mode prints the same words.
+    """
+    if not items:
+        return
+    c = _rich()
+    if c:
+        from rich.table import Table  # noqa: PLC0415
+        from rich.text import Text  # noqa: PLC0415
+
+        grid = Table.grid(padding=(0, 1))
+        grid.add_column(no_wrap=True, justify="right")
+        grid.add_column(overflow="fold")
+        for i, (action, style, detail) in enumerate(items, 1):
+            line = Text(_one_line(action), style=style)
+            if detail:
+                line.append(" " + _one_line(detail), style="")
+            grid.add_row(f"{indent}({i})", line)
+        c.print(grid)
+        return
+    for i, (action, _style, detail) in enumerate(items, 1):
+        text = _one_line(action) + (f" {_one_line(detail)}" if detail else "")
+        print(f"{indent}({i}) {text}")
+
+
 def footnotes(title: str, notes: list[str]) -> None:
     """Numbered notes under a table, ``[1]`` to ``[n]`` in the order given.
 

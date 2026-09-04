@@ -552,7 +552,9 @@ class TestNesstarHistoryInterop(unittest.TestCase):
 
         self.assertFalse(needs_question)
         joined = " ".join(notes)
-        self.assertIn("nothing to convert", joined)
+        # ASSERTION CHANGED, same reason: the status line above the itemised
+        # list carries "Nothing to convert" now, so the note no longer
+        # repeats it. The receipt is what this test is really about.
         self.assertIn("the conversion log records 1 file(s) converted", joined)
         self.assertNotIn("no earlier conversion is recorded", joined)
 
@@ -925,8 +927,15 @@ class TestConvertGate(unittest.TestCase):
                 capture_output=True, text=True, input="no\n",
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("conversion plan (dry run)", result.stdout)
-            self.assertIn("would convert", result.stdout)
+            # ASSERTIONS CHANGED. The planner used to print its own dry-run
+            # block, listing every file with its raw internal note. The step
+            # now runs it quietly and prints a status line and a numbered
+            # list in its place, so what the reader is shown is asserted
+            # instead of what the subprocess said.
+            self.assertIn("conversion status:", result.stdout)
+            self.assertRegex(result.stdout, r"file\(s\) to convert")
+            self.assertRegex(result.stdout, r"\(1\) Convert ")
+            self.assertNotIn("would convert", result.stdout)
             self.assertIn("conversion skipped: not confirmed", result.stdout)
             after = sorted(p.name for p in stata.iterdir()) if stata.is_dir() else []
             self.assertEqual(before, after)  # nothing was written
