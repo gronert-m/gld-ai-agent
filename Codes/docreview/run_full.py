@@ -178,8 +178,13 @@ def run_full(
         doc_dir, responses_path, contracts, run_id, timestamp,
         config=config, provider=provider,
     )
+    state = ""
     if decide_live is not None:
-        live = bool(decide_live(result))
+        answer = decide_live(result)
+        if isinstance(answer, tuple):
+            live, state = bool(answer[0]), str(answer[1])
+        else:
+            live = bool(answer)
     doc_root = Path(doc_dir).resolve().parent
 
     filing_report = filing_mod.run_filing(
@@ -198,7 +203,69 @@ def run_full(
         "result": result,
         "filing": filing_report,
         "audit_entries": audit_entries,
+        "state": state,
     }
+
+
+def runlog_module() -> Any:
+    """The log module, imported late because docreview runs standalone."""
+    readiness = Path(__file__).resolve().parents[1] / "readiness"
+    if str(readiness) not in sys.path:
+        sys.path.insert(0, str(readiness))
+    import runlog  # noqa: PLC0415
+
+    return runlog
+
+
+def _log(out_dir: Path, result: Any, run_id: str | None) -> Any:
+    """The document log for this run, or None when it cannot be opened."""
+    try:
+        survey = getattr(result.manifest, "survey_id", None) or "unknown survey"
+        return runlog_module().RunLog(out_dir, "doc", survey, run_id=run_id or None)
+    except Exception:
+        return None
+
+
+def record_run(out_dir: Path, result: Any, state: str, filing: Any,
+               doc_dir: Path, run_id: str | None = None) -> None:
+    """Everything this doc-review run did, in the document log.
+
+    One entry for the run, one per document filed, one per document left
+    for a person, and one when the batch was blocked. Reading a document
+    is not an entry: that is the review table's business.
+    """
+    log = _log(out_dir, result, run_id)
+    if log is None:
+        return
+    by_name = {row.get("original_filename"): row for row in result.rows}
+    summary = result.summary or {}
+    log.record("run", check="Doc check", state=state,
+               files=summary.get("total_files"),
+               auto=summary.get("auto_file"),
+               human=summary.get("needs_human"),
+               classifier=(summary.get("attribution") or {}).get("model")
+               or summary.get("classifier_mode"))
+    if summary.get("halted"):
+        log.record("blocked", outcome="blocked",
+                   codes=list(summary.get("batch_conditions") or []))
+    filed = {rec.get("from_name") for rec in getattr(filing, "records", [])} \
+        if getattr(filing, "mode", "") == "live" else set()
+    for rec in getattr(filing, "records", []) if filed else []:
+        row = by_name.get(rec.get("from_name"), {})
+        log.record("filed", **{
+            "from": rec.get("from_name"),
+            "to": runlog_module().within(rec.get("to"), Path(doc_dir).parent),
+            "type": row.get("type"),
+            "certainty": row.get("certainty"),
+            "verified": True,
+        })
+    for row in result.rows:
+        if row.get("recommended_action") == "needs_human":
+            log.record("needs_human", outcome="skipped",
+                       file=row.get("original_filename"),
+                       why=(row.get("blocking_conditions") or ["a person must decide"])[0]
+                       if isinstance(row.get("blocking_conditions"), list)
+                       else row.get("blocking_conditions"))
 
 
 def _local_screen(doc_dir: Path | str, contracts: Any, reason: str) -> None:
@@ -242,12 +309,13 @@ def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
         report_path=None,
     )
     if not ask or state == "BLOCKED":
-        return default
+        return default, state
     actions = doc_check.actions_of(result.rows, contracts)
     renames = doc_check.proposed_renames(result.rows, actions)
     held = sum(1 for action in actions.values() if action != "AF")
     return doc_check.confirm_renames(
-        renames, result.manifest.survey_id or "this survey", held, confirm=confirm)
+        renames, result.manifest.survey_id or "this survey", held,
+        confirm=confirm), state
 
 
 def _print_summary(bundle: dict[str, Any], paths: dict[str, Path], live: bool) -> None:
@@ -352,6 +420,8 @@ def main(argv: list[str] | None = None) -> int:
         _local_screen(args.doc_dir, contracts, "the classifier failed")
         return 3
     paths = _write_outputs(bundle["result"], bundle["audit_entries"], Path(args.out), args.run_id)
+    record_run(Path(args.out), bundle["result"], bundle.get("state") or "",
+               bundle["filing"], Path(args.doc_dir), args.run_id)
     # The filing report is the truth about what moved, not the flag that was
     # typed: an answer of no turns a --live-less run into a dry run, and the
     # summary has to say what actually happened.

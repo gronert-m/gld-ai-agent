@@ -79,6 +79,7 @@ import csv
 import json
 import os
 import subprocess
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -674,6 +675,40 @@ HISTORY_NAME = "conversion_history.json"
 HISTORY_MAX_RUNS = 200
 
 
+def _record_conversions(metadata_dir: Path, summary: dict[str, Any],
+                        decisions: list[Decision], converted: list[Path],
+                        stata_dir: Path) -> None:
+    """One data-log entry per file this run actually converted, and one per
+    file it deliberately did not.
+
+    A refusal is worth as much as an action here. Next month the question
+    is not "what was converted" but "why was this one never converted",
+    and only the log can still answer it.
+    """
+    try:
+        readiness = Path(__file__).resolve().parents[1] / "readiness"
+        if str(readiness) not in sys.path:
+            sys.path.insert(0, str(readiness))
+        import runlog  # noqa: PLC0415
+
+        log = runlog.RunLog(metadata_dir, "data", summary.get("survey_id", ""))
+        root = Path(stata_dir).resolve().parents[1]
+        done = {p.name for p in converted}
+        for decision in decisions:
+            if decision.source.name in done and summary.get("returncode") == 0:
+                target = stata_dir / f"{decision.source.stem}.dta"
+                log.record("converted_dataset", **{
+                    "from": runlog.within(decision.source, root),
+                    "to": runlog.within(target, root),
+                    "target_exists": target.exists()})
+            elif decision.action in _HELD_BACK_ACTIONS | {ACTION_UNSUPPORTED}:
+                log.record("not_converted", outcome="skipped",
+                           file=runlog.within(decision.source, root),
+                           why=decision.note)
+    except Exception:
+        pass
+
+
 def append_conversion_history(metadata_dir: Path, summary: dict[str, Any],
                               converted: list[Path], stata_dir: Path) -> Path:
     """Append one record for this real run to the conversion history.
@@ -958,6 +993,7 @@ def main() -> None:
     write_markdown(metadata_dir / "stata_input_preparation.md", summary, rows)
     (metadata_dir / "stata_input_preparation.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     append_conversion_history(metadata_dir, summary, to_convert, stata_dir)
+    _record_conversions(metadata_dir, summary, decisions, to_convert, stata_dir)
 
     print_plan(decisions, unsupported_sources)
     print(f"Stata input preparation for {survey_dir.name}: {status}")

@@ -2327,6 +2327,32 @@ def _plain_rows(columns: list[str], cells: list[list[Any]]) -> None:
         print("  " + line.rstrip())
 
 
+def _record_run(metadata_dir: Path, summary: dict[str, Any]) -> None:
+    """One line in the data log saying this run happened and what it found.
+
+    A run is one entry, never one per dataset: the per-dataset detail is
+    what data_check.md is for. The log answers "what happened, and when".
+    """
+    try:
+        if str(READINESS_DIR) not in sys.path:
+            sys.path.insert(0, str(READINESS_DIR))
+        import runlog  # noqa: PLC0415
+
+        counts = summary.get("counts", {}) or {}
+        runlog.RunLog(metadata_dir, "data", summary.get("survey_id", "")).record(
+            "run",
+            check="Data check",
+            state=STATUS_WORDS.get(summary.get("status", ""), summary.get("status")),
+            files=counts.get("names_total"),
+            agreed=counts.get("names_agreed"),
+            disagreed=counts.get("names_disagreed"),
+            to_convert=counts.get("conversions_needed"),
+        )
+    except Exception:
+        # A log that can stop the check is worse than no log.
+        pass
+
+
 # Exit codes. THESE TWO MUST STAY DIFFERENT. Both used to be 1, so a caller
 # could not tell "the folder is empty, which is a real and expected answer" from
 # "the check blew up and wrote nothing". The rescue-pass KeyError (see
@@ -2381,6 +2407,7 @@ def main() -> None:
     write_markdown(metadata_dir / "data_check.md", summary)
     write_conversion_log(metadata_dir / "conversion_log.md", summary)
     (metadata_dir / "data_check.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    _record_run(metadata_dir, summary)
 
     # The reports are on disk by now. A failure in the screen report is
     # reported and never changes the exit code, which is about the data.
