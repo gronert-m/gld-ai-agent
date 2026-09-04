@@ -12,6 +12,26 @@ python3 completeness.py "C:\path\to\GEO_2024_LFS"
 It also runs automatically inside the readiness pipeline, right after
 data-check. It is free (no model calls), local, and report-only.
 
+## Reading a pre-Unicode Stata file
+
+Stata 13 and earlier stored strings in the code page of the machine that
+wrote them, which on almost every one of them was Windows-1252. A file can
+also declare UTF-8 in its header and still hold a byte that is not valid
+UTF-8, which happens when such a file was upgraded or when something other
+than Stata wrote it. `pyreadstat` raises `UnicodeDecodeError` on those, and
+the check used to die on the file rather than report on it.
+
+The rule, in `_read_with_fallback`:
+
+1. Read with no encoding argument. `pyreadstat` uses what the file declares,
+   which is right for every healthy file. Forcing an encoding here would
+   corrupt the ones that are correct, including labels outside Windows-1252.
+2. Only on `UnicodeDecodeError`, read again with `WINDOWS-1252`.
+
+Nothing passes `errors="ignore"` or `errors="replace"`. A label that
+silently loses a character is worse than one that fails loudly, because the
+harmonizer carries the damaged text forward believing it.
+
 ## The order of trust
 
 The whole design is that **exact beats inferred**, and the report always says

@@ -715,3 +715,81 @@ class TestOutputDirs(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPreUnicodeStataEncoding(unittest.TestCase):
+    """A .dta whose header declares UTF-8 while a label holds a byte that is
+    not valid UTF-8.
+
+    pyreadstat raises UnicodeDecodeError on it, so the whole completeness
+    check used to die on the file rather than report on it. Stata 13 and
+    earlier stored strings in the writing machine's code page, and such a
+    file keeps those bytes after an upgrade.
+    """
+
+    def setUp(self):
+        try:
+            import pandas  # noqa: F401
+            import pyreadstat  # noqa: F401
+        except Exception:  # pragma: no cover - depends on the machine
+            self.skipTest("pandas and pyreadstat are needed")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+
+    def write_mislabelled(self, name="old.dta"):
+        """A real file that declares UTF-8 and holds a Windows-1252 byte.
+
+        The label is written in ASCII and the bytes are patched afterwards,
+        because pyreadstat's writer always emits UTF-8. The replacement is
+        the same length, so every offset in the file stays valid.
+        """
+        import pandas as pd
+        import pyreadstat
+
+        path = self.tmp / name
+        pyreadstat.write_dta(pd.DataFrame({"ecstat": [1, 2, 3]}), str(path),
+                             column_labels=["Situacion laboral"])
+        raw = path.read_bytes()
+        patched = raw.replace(b"Situacion laboral", b"Situaci\xf3n laboral")
+        self.assertEqual(len(patched), len(raw))
+        self.assertNotEqual(patched, raw)
+        path.write_bytes(patched)
+        return path
+
+    def test_the_plain_read_really_does_fail(self):
+        # The premise. Without it the two tests below prove nothing.
+        import pyreadstat
+
+        path = self.write_mislabelled()
+        with self.assertRaises(UnicodeDecodeError):
+            pyreadstat.read_dta(str(path), metadataonly=True)
+
+    def test_metadata_falls_back_and_keeps_the_character(self):
+        meta = completeness.read_metadata_only(self.write_mislabelled())
+        self.assertEqual(meta.column_labels[0], "Situación laboral")
+
+    def test_the_dataset_read_falls_back_too(self):
+        frame, meta = completeness.read_dataset(self.write_mislabelled())
+        self.assertEqual(meta.column_labels[0], "Situación laboral")
+        self.assertEqual(len(frame), 3)
+
+    def test_a_correct_file_is_read_by_its_own_declaration(self):
+        # The fallback must not fire on a healthy file, and no encoding is
+        # forced, so a label outside Windows-1252 survives.
+        import pandas as pd
+        import pyreadstat
+
+        path = self.tmp / "good.dta"
+        pyreadstat.write_dta(pd.DataFrame({"x": [1]}), str(path),
+                             column_labels=["世帯"])
+        self.assertEqual(completeness.read_metadata_only(path).column_labels[0],
+                         "世帯")
+
+    def test_nothing_silently_replaces_a_character(self):
+        # errors="ignore" or "replace" would hand back a label with the
+        # character dropped or turned into a question mark, and the
+        # harmonizer would carry the damaged text forward believing it.
+        meta = completeness.read_metadata_only(self.write_mislabelled())
+        self.assertNotIn("?", meta.column_labels[0])
+        self.assertNotIn("\ufffd", meta.column_labels[0])

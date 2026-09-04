@@ -175,15 +175,46 @@ def _resettle(record: "VariableRecord") -> None:
         record.status = STATUS_COMPLETE
 
 
+# The encoding tried when a file's own declaration turns out to be wrong.
+# Stata 13 and earlier stored strings in the code page of the machine that
+# wrote them, and Windows-1252 is what that was on almost every one of them.
+FALLBACK_ENCODING = "WINDOWS-1252"
+
+
+def _read_with_fallback(reader: Any, path: Path, **kwargs: Any):
+    """Read a dataset, and try Windows-1252 when the declared encoding lies.
+
+    No encoding is forced on the first attempt. pyreadstat reads what the
+    file declares in its own header, which is right for every file written
+    by a Unicode Stata and for every pre-Unicode file that names its code
+    page. Forcing an encoding here would corrupt the ones that are correct.
+
+    The second attempt exists because a file can declare UTF-8 and hold a
+    byte that is not valid UTF-8. That happens when a pre-Unicode file was
+    upgraded, or when something other than Stata wrote it, and it is a real
+    file in this collection: the note in dataset_profile._read_stata_frame
+    records LFS_ECSTAT_ENG_2022.dta failing this way on a variable label.
+    pyreadstat raises UnicodeDecodeError, and Windows-1252 then reads it.
+
+    Nothing here passes errors="ignore" or errors="replace". A label that
+    silently loses a character is worse than one that fails loudly, because
+    the harmonizer would carry the damaged text forward believing it.
+    """
+    try:
+        return reader(str(path), **kwargs)
+    except UnicodeDecodeError:
+        return reader(str(path), encoding=FALLBACK_ENCODING, **kwargs)
+
+
 def read_dataset(path: Path) -> tuple[Any, Any]:
     """Return (dataframe, metadata) for one dataset, labels included."""
     import pyreadstat
 
     suffix = path.suffix.lower()
     if suffix == ".dta":
-        return pyreadstat.read_dta(str(path))
+        return _read_with_fallback(pyreadstat.read_dta, path)
     if suffix == ".sav":
-        return pyreadstat.read_sav(str(path))
+        return _read_with_fallback(pyreadstat.read_sav, path)
     raise ValueError(f"no label-aware reader for {suffix!r}; "
                      "this check reads .dta and .sav")
 
@@ -441,12 +472,17 @@ SIBLING_EXTENSIONS = (".sav", ".dta")
 
 
 def read_metadata_only(path: Path):
-    """Labels without the data. Fast enough to run on every sibling."""
+    """Labels without the data. Fast enough to run on every sibling.
+
+    Same encoding rule as read_dataset: read what the file declares, and
+    fall back to Windows-1252 only when that declaration turns out to be
+    wrong. See _read_with_fallback.
+    """
     import pyreadstat
 
     suffix = path.suffix.lower()
     reader = {"dta": pyreadstat.read_dta, "sav": pyreadstat.read_sav}[suffix[1:]]
-    _, meta = reader(str(path), metadataonly=True)
+    _, meta = _read_with_fallback(reader, path, metadataonly=True)
     return meta
 
 
