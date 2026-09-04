@@ -127,6 +127,14 @@ NON_DATA_EXTENSIONS = {
     ".do", ".ado", ".log", ".smcl", ".py", ".r", ".sps",
 }
 
+# A format the Stata step cannot import, for which a tool nevertheless exists.
+# Without this the report tells a reader to do by hand something the tooling
+# can do for them, which is how a capability stays unused.
+UNCONVERTIBLE_HINTS = {
+    ".nesstar": (", or with convert_nesstar_to_dta in the readiness chat, "
+                 "which writes a record of what it did"),
+}
+
 # RICHNESS_ORDER, imported above, ranks the file formats by how much information
 # each one can hold, richest first. Richest means most detail: a .sav stores the
 # variable and value labels alongside the data, while a .csv holds only the raw
@@ -1073,6 +1081,19 @@ def load_manual_conversions(metadata_dir: Path, fallback_dir: Path) -> list[dict
     return []
 
 
+def _clean_field(value: Any, limit: int = 120) -> str:
+    """One short line of printable text from a hand-written record.
+
+    These strings are written by whoever edited manual_conversions.json and
+    they end up in a Markdown report and in the chat's context. A control
+    character among them can rewrite a printed line, so none gets through.
+    """
+    if value is None:
+        return ""
+    text = " ".join(str(value).split())
+    return "".join(ch for ch in text if ch.isprintable())[:limit]
+
+
 def resolve_under(raw_folder: Path, value: str) -> Path:
     p = Path(value)
     return p if p.is_absolute() else (raw_folder / p)
@@ -1120,8 +1141,12 @@ def attestation_for(
                 f"attestation void: {source_path.name} no longer hashes to the recorded value, "
                 "so this .dta was made from a source that has since changed"
             )
-        who = str(entry.get("converted_by") or "unrecorded")
-        when = str(entry.get("converted_on") or "unrecorded")
+        who = _clean_field(entry.get("converted_by")) or "unrecorded"
+        when = _clean_field(entry.get("converted_on")) or "unrecorded"
+        tool = _clean_field(entry.get("tool"))
+        if tool:
+            return "valid", (f"conversion by {tool}, recorded by {who} on {when}, "
+                             "source hash verified")
         return "valid", f"human conversion attested by {who} on {when}, source hash verified"
     return "none", ""
 
@@ -1189,6 +1214,7 @@ def process_stem(
             record.notes.append(
                 f"{base.name}: format {base.ext or 'none'} is one the Stata conversion step "
                 "does not handle, so this conversion needs doing by hand"
+                + UNCONVERTIBLE_HINTS.get(base.ext, "")
             )
 
     # The human conversion note, demoted from a grade to a note. See

@@ -68,6 +68,25 @@ Two notes:
   is usually already present on bank machines. If `import itsai` fails, ask
   your platform team.
 
+### One optional extra: Nesstar surveys
+
+If a survey arrives as a single `.Nesstar` container instead of ordinary data
+files, the chat can convert it, but one more package is needed. Pin the
+version:
+
+```
+pip install "nesstar-converter>=1.0.7,<2"
+```
+
+Install it only when you meet such a survey. Without it the conversion tool
+says what is missing and the rest of the pipeline is unaffected.
+
+A conversion writes its own record: a script in the raw folder's `Programs\`
+that runs it again, `nesstar_conversion.md` beside the other reports, and an
+entry in `manual_conversions.json` that data-check reads and re-checks. To
+check the files later without converting anything, run that script with
+`--verify-only`.
+
 ## Step 5 - The one-time setup interview (replaces steps 5 and 6)
 
 ```
@@ -79,6 +98,35 @@ It asks three questions - your team name, where Stata lives (it searches
 `C:\Users\<you>\.gld-readiness\config.json`. That file is read on every
 run, so there is no `setx` and no new-window rule to remember. Each user has
 their own file. Environment variables still override it when set.
+
+Then it asks a fourth question, about the short command. Say yes to it.
+
+### The fourth question: typing the short command from anywhere
+
+Windows only finds a command in the folders on its PATH, and this repo is
+not one of them, so out of the box you have to type the folder in front:
+
+```
+Codes\readiness\harmonization-readiness.bat "C:\path\to\GEO_2024_LFS"
+```
+
+Answer yes and the setup adds two folders to your own PATH, the one holding
+`harmonization-readiness` and the one holding `wba`. Close the terminal,
+open a new one, and from then on you type just:
+
+```
+harmonization-readiness "C:\path\to\GEO_2024_LFS"
+wba "C:\path\to\any\folder" --pack gld
+```
+
+It adds two entries and removes nothing. Your PATH as it was is written to
+a file in `C:\Users\<you>\.gld-readiness\` first, so a mistake is one
+copy and paste from being undone. Saying no changes nothing, and you can
+run `--configure` again later and say yes.
+
+One catch worth knowing: it records where the repo is today. Move or rename
+the repo folder and the short command stops working, so run `--configure`
+again after a move.
 
 To change a value later, run the same command again; press Enter to keep
 what is shown in brackets.
@@ -162,6 +210,11 @@ From any folder:
 ```
 harmonization-readiness "C:\path\to\GEO_2024_LFS" --convert --docs-live
 ```
+
+That is the whole command. Every step runs by default, so there are no flags
+to remember. If you skipped the fourth setup question, type the folder in
+front of it:
+`Codes\readiness\harmonization-readiness.bat "C:\path\to\GEO_2024_LFS"`.
 
 Three things about the path:
 
@@ -280,7 +333,7 @@ never sits in a file.
 | Variable | Required | What it does |
 |---|---|---|
 | `WB_TEAM_NAME` | yes, for the gateway | The team the gateway bills; also selects the gateway backend |
-| `STATA_EXE` | for `--convert` | Full path to your Stata executable |
+| `STATA_EXE` | for the conversion step | Full path to your Stata executable |
 | `MAIFACTORY_MODEL` | no | Gateway model name; default `gpt-5.6-sol` |
 | `MAIFACTORY_BASE_URL` | no | Gateway address; default is the DEV gateway |
 | `WB_AUTH_ENV` | no | DesktopToken environment; default `DEV_DESKTOP` |

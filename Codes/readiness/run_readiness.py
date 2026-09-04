@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""One command for the whole readiness pipeline.
+r"""One command for the whole readiness pipeline.
 
     harmonization-readiness <survey folder>
 
 The survey folder is the container that holds the raw and harmonized pair,
 for example GEO_2024_LFS with GEO_2024_LFS_V01_M and
-GEO_2024_LFS_V01_M_A_GLD inside it. That is the same folder data-check takes.
+GEO_2024_LFS_V01_M_V01_A_GLD inside it. That is the same folder data-check takes.
 
 Runs the checks on one survey, in order, and then opens the chat over the
 results:
@@ -798,10 +798,18 @@ def main() -> None:
         # YAML double-quoted scalar WITH the backslashes escaped. A raw
         # Windows path inside YAML double quotes is an escape-sequence error
         # on exactly the platform the bank gateway runs on.
+        # The answer cache is keyed by file hash plus model plus prompt, so a
+        # document that has not changed is never paid for twice. Without a
+        # path here the cache is off, and every run of the one command re-pays
+        # for the whole folder.
+        cache_path = docreview_dir / "classifier_answers.json"
         lines = [
             "mode: live",
             "prompt:",
             f"  path: {json.dumps(str(prompt_path))}",
+            "cache:",
+            "  enabled: true",
+            f"  responses_path: {json.dumps(str(cache_path))}",
         ]
         if backend == "wb_gateway":
             gateway_model = gld_settings.get("MAIFACTORY_MODEL", "gpt-5.6-sol")

@@ -7,6 +7,8 @@ Work/harmonization-readiness/metadata.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -15,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -219,7 +222,7 @@ class TestPipeline(unittest.TestCase):
             # The real GLD shape: a container holding the *_M / *_A_GLD pair.
             container = Path(tmp) / "SCN_2024_LFS"
             shutil.copytree(FIXTURE_SURVEY, container / "SCN_2024_LFS_V01_M")
-            (container / "SCN_2024_LFS_V01_M_A_GLD").mkdir()
+            (container / "SCN_2024_LFS_V01_M_V01_A_GLD").mkdir()
             doc = container / "SCN_2024_LFS_V01_M" / "Doc"
             doc.mkdir()
             (doc / "questionnaire.pdf").write_bytes(b"%PDF-1.4 stub")
@@ -237,7 +240,7 @@ class TestPipeline(unittest.TestCase):
                 stdin=subprocess.DEVNULL, timeout=600,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            out_root = (container / "SCN_2024_LFS_V01_M_A_GLD" / "Work"
+            out_root = (container / "SCN_2024_LFS_V01_M_V01_A_GLD" / "Work"
                         / "harmonization-readiness")
             report = out_root / "metadata" / "data_check.json"
             self.assertTrue(report.exists(), result.stdout)
@@ -349,8 +352,8 @@ class TestReviewLoopTools(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             container = Path(tmp) / "SCN_2024_LFS"
             shutil.copytree(FIXTURE_SURVEY, container / "SCN_2024_LFS_V01_M")
-            (container / "SCN_2024_LFS_V01_M_A_GLD").mkdir()
-            meta = container / "SCN_2024_LFS_V01_M_A_GLD" / "Work" / "hr" / "metadata"
+            (container / "SCN_2024_LFS_V01_M_V01_A_GLD").mkdir()
+            meta = container / "SCN_2024_LFS_V01_M_V01_A_GLD" / "Work" / "hr" / "metadata"
             meta.mkdir(parents=True)
             tools = SurveyTools(container, metadata_dir=meta)
             self.assertIn("run the check first", tools.diff_reports())
@@ -501,6 +504,71 @@ class TestReviewFixes(unittest.TestCase):
         self.assertIn("renamed", diff["note"])
 
 
+
+class TestNesstarHistoryInterop(unittest.TestCase):
+    """The converter appends to the file run_readiness reads for its receipt."""
+
+    def entry(self):
+        """The module pair under test, plus one appended history entry.
+
+        Imported inside the test, the way the other pipeline tests here do
+        it, so importing this file never pulls in the whole pipeline.
+        """
+        root = Path(__file__).resolve().parents[2]
+        for folder in (root / "tools", root / "datacheck"):
+            if str(folder) not in sys.path:
+                sys.path.insert(0, str(folder))
+        import conversion_records  # noqa: PLC0415
+        import ensure_stata_inputs  # noqa: PLC0415
+        import run_readiness  # noqa: PLC0415
+
+        return (conversion_records, ensure_stata_inputs, run_readiness, {
+            "runs": [{
+                "at_utc": "2026-09-02T10:00:00+00:00",
+                "status": "nesstar_converted",
+                "returncode": 0,
+                "converter": "nesstar",
+                "converted": [{"source": "Data/Original/survey.Nesstar",
+                               "target": "Data/Stata/level_01.dta",
+                               "target_exists": True,
+                               "target_size_bytes": 1024}],
+                "already_present_count": 0,
+                "held_back_count": 0,
+            }]
+        })
+
+    def test_the_pipeline_reads_a_nesstar_entry_as_a_conversion_receipt(self):
+        _, _, run_readiness, history = self.entry()
+        plan = {"to_convert": [], "already_present": ["Data/Stata/level_01.dta"],
+                "held_back": []}
+
+        needs_question, notes = run_readiness.conversion_prompt_state(plan, history)
+
+        self.assertFalse(needs_question)
+        joined = " ".join(notes)
+        self.assertIn("nothing to convert", joined)
+        self.assertIn("the conversion log records 1 file(s) converted", joined)
+        self.assertNotIn("no earlier conversion is recorded", joined)
+
+    def test_a_nesstar_entry_never_skips_a_needed_stata_conversion(self):
+        _, _, run_readiness, history = self.entry()
+        plan = {"to_convert": ["Data/Original/extra.csv"],
+                "already_present": [], "held_back": []}
+
+        needs_question, notes = run_readiness.conversion_prompt_state(plan, history)
+
+        self.assertTrue(needs_question)
+        self.assertIn("still need converting", " ".join(notes))
+
+    def test_the_two_writers_keep_the_same_history_limit(self):
+        conversion_records, ensure_stata_inputs, _, _ = self.entry()
+
+        self.assertEqual(conversion_records.HISTORY_MAX_RUNS,
+                         ensure_stata_inputs.HISTORY_MAX_RUNS)
+        self.assertEqual(conversion_records.HISTORY_NAME,
+                         ensure_stata_inputs.HISTORY_NAME)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -595,7 +663,7 @@ class TestDocCheckWiring(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             container = Path(tmp) / "SCN_2024_LFS"
             shutil.copytree(FIXTURE_SURVEY, container / "SCN_2024_LFS_V01_M")
-            (container / "SCN_2024_LFS_V01_M_A_GLD").mkdir()
+            (container / "SCN_2024_LFS_V01_M_V01_A_GLD").mkdir()
             doc = container / "SCN_2024_LFS_V01_M" / "Doc"
             q = doc / "Questionnaires"
             q.mkdir(parents=True)
@@ -616,7 +684,10 @@ class TestDocCheckWiring(unittest.TestCase):
                             result.stdout + result.stderr)
             self.assertTrue((q / "SCN_2024_LFS_Q-Main.pdf").exists())
             self.assertFalse((doc / "final questionnaire.pdf").exists())
-            out_root = (container / "SCN_2024_LFS_V01_M_A_GLD" / "Work"
+            # The container above is created with the full _V01_M_V01_A_GLD
+            # name, so this has to match it. Against the short form the
+            # assertion below passed on a path that never existed.
+            out_root = (container / "SCN_2024_LFS_V01_M_V01_A_GLD" / "Work"
                         / "harmonization-readiness")
             self.assertFalse(
                 (out_root / "docreview" / "unfiled_documents.json").exists(),
@@ -637,7 +708,7 @@ class TestConvertGate(unittest.TestCase):
                 Path(FIXTURE_SURVEY).parents[1] / "S2_convert_needed"
                 / "SCN_2024_LFS_V01_M",
                 container / "SCN_2024_LFS_V01_M")
-            (container / "SCN_2024_LFS_V01_M_A_GLD").mkdir()
+            (container / "SCN_2024_LFS_V01_M_V01_A_GLD").mkdir()
             stata = container / "SCN_2024_LFS_V01_M" / "Data" / "Stata"
             before = sorted(p.name for p in stata.iterdir()) if stata.is_dir() else []
             result = subprocess.run(
@@ -686,3 +757,119 @@ class TestDependencyPreflight(unittest.TestCase):
         finally:
             run_readiness.REQUIRED_PACKAGES.clear()
             run_readiness.REQUIRED_PACKAGES.update(old)
+
+
+class TestGldPackInChat(unittest.TestCase):
+    def test_pack_mounts_with_the_survey_tools(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # The shape run_readiness.py passes: the container, not the _M folder.
+            container = Path(tmp) / "GEO_2024_LFS"
+            raw = container / "GEO_2024_LFS_V01_M"
+            (raw / "Data" / "Stata").mkdir(parents=True)
+            (raw / "Data" / "Stata" / "a.csv").write_text("id\n1\n")
+            (container / "GEO_2024_LFS_V01_M_V01_A_GLD" / "Programs").mkdir(parents=True)
+            meta = Path(tmp) / "metadata"; meta.mkdir()
+            tools, dispatch = rc.build_tools(meta, None, survey_root=container)
+            names = {t["name"] for t in tools}
+            self.assertIn("analyze_gld_classification", names)
+            self.assertIn("run_gld_audit", names)
+            out = json.loads(dispatch("run_gld_audit", {"root": "."}))
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["surveys_scanned"], 1)
+            # paths are relative to the container the pack was bound to
+            self.assertTrue(all(i["path"].startswith("GEO_2024_LFS_V01_M")
+                                for i in out["issues"]), out["issues"])
+            # survey tools still dispatch alongside the pack
+            self.assertIn("a.csv", dispatch(
+                "list_files", {"subfolder": "GEO_2024_LFS_V01_M/Data/Stata"}))
+
+    def test_a_broken_pack_fails_loudly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            survey = make_survey(Path(tmp))
+            meta = Path(tmp) / "metadata"; meta.mkdir()
+            saved = sys.modules.get("packs")
+            sys.modules["packs"] = None  # makes `import packs` raise ImportError
+            try:
+                with self.assertRaises(ImportError):
+                    rc.build_tools(meta, None, survey_root=survey)
+            finally:
+                if saved is None:
+                    sys.modules.pop("packs", None)
+                else:
+                    sys.modules["packs"] = saved
+
+    def test_an_absent_tools_folder_is_said_out_loud(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            survey = make_survey(Path(tmp))
+            meta = Path(tmp) / "metadata"; meta.mkdir()
+            buffer = io.StringIO()
+            with mock.patch.object(rc, "TOOLS_DIR", Path(tmp) / "nowhere"), \
+                    contextlib.redirect_stdout(buffer):
+                tools, dispatch = rc.build_tools(meta, None, survey_root=survey)
+            names = {t["name"] for t in tools}
+            self.assertNotIn("run_gld_audit", names)
+            self.assertIn("list_files", names)
+            self.assertIn("not mounted", buffer.getvalue())
+
+    def test_the_writing_tool_is_mounted_and_needs_a_typed_yes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            survey = make_survey(Path(tmp))
+            meta = Path(tmp) / "metadata"; meta.mkdir()
+            tools, dispatch = rc.build_tools(meta, None, survey_root=survey)
+            names = {t["name"] for t in tools}
+            self.assertIn("convert_nesstar_to_dta", names)
+            shown = []
+            import ui
+            original_panel, original_ask = ui.confirm_panel, ui.ask
+            ui.confirm_panel = lambda action, lines: shown.extend(lines)
+            ui.ask = lambda prompt: "no"
+            try:
+                out = json.loads(dispatch(
+                    "convert_nesstar_to_dta", {"input_path": "x.Nesstar"}))
+            finally:
+                ui.confirm_panel, ui.ask = original_panel, original_ask
+            self.assertFalse(out["ok"])
+            self.assertIn("did not confirm", out["error"])
+            # the box named the tool and the real argument
+            self.assertIn("convert_nesstar_to_dta", "\n".join(shown))
+            self.assertIn("x.Nesstar", "\n".join(shown))
+
+    def test_the_pack_records_go_to_the_metadata_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            container = Path(tmp) / "GEO_2024_LFS"
+            raw = container / "GEO_2024_LFS_V01_M"
+            (raw / "Data" / "Original").mkdir(parents=True)
+            (container / "GEO_2024_LFS_V01_M_V01_A_GLD").mkdir(parents=True)
+            meta = Path(tmp) / "metadata"; meta.mkdir()
+            tools, dispatch = rc.build_tools(meta, None, survey_root=container)
+
+            self.assertIn("convert_nesstar_to_dta",
+                          {tool["name"] for tool in tools})
+            # the model cannot name the records folder: it is bound at mount
+            schema = next(tool for tool in tools
+                          if tool["name"] == "convert_nesstar_to_dta")
+            self.assertNotIn("metadata_dir", schema["input_schema"]["properties"])
+            # and in the chat it is gated: with no keyboard to ask, the
+            # registry refuses instead of converting
+            out = json.loads(dispatch("convert_nesstar_to_dta",
+                                      {"input_path": "nope.Nesstar"}))
+            self.assertFalse(out["ok"])
+            self.assertIn("nothing ran", out["error"])
+
+    def test_the_conversion_report_is_a_report_the_chat_may_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = Path(tmp) / "metadata"; meta.mkdir()
+            (meta / "nesstar_conversion.md").write_text(
+                "# Nesstar conversion\n\n- Datasets converted: `2`\n")
+            _, dispatch = rc.build_tools(meta, None)
+
+            out = dispatch("read_report", {"name": "nesstar_conversion.md"})
+
+            self.assertIn("Datasets converted", out)
+
+    def test_no_survey_root_means_no_pack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = Path(tmp) / "metadata"; meta.mkdir()
+            tools, dispatch = rc.build_tools(meta, None)
+            self.assertNotIn("run_gld_audit", {t["name"] for t in tools})
+            self.assertIn("unknown tool", dispatch("run_gld_audit", {}))

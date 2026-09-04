@@ -68,6 +68,11 @@ MAX_OUTPUT_CHARS = 20_000
 MAX_LIST_ENTRIES = 300
 COMMAND_TIMEOUT_SECONDS = 1800
 WBA_DIRNAME = ".wba"
+# Every pack in Codes/tools. All of them mount unless the operator says
+# otherwise: nothing here costs anything until it is called, the audits are
+# read-only, and the one tool that writes is gated behind the same red box as
+# every other write. Having to remember a flag is how a capability goes unused.
+ALL_PACKS = ("gld", "nesstar")
 
 # open_file launches a file's default application. Only formats whose "open"
 # association shows content (never runs code) are listed; see the note inside.
@@ -458,25 +463,9 @@ class WorkspaceTools:
 
     @staticmethod
     def _confirm(action: str, lines: list[str], confirm) -> bool:
-        # Show the REAL characters, not a sanitized rendering. A newline is a
-        # shell separator, so hiding it would let a second command ride in
-        # under one innocent-looking line. Control characters are made
-        # visible as escapes rather than deleted, and a multi-line value is
-        # shown across multiple lines so the human sees exactly what runs.
-        shown: list[str] = []
-        for line in lines:
-            safe = []
-            for ch in line:
-                if ch == "\t" or ch.isprintable():
-                    safe.append(ch)
-                elif ch == "\n":
-                    safe.append("\u21b5\n      ")  # visible return + wrap
-                else:
-                    safe.append(repr(ch)[1:-1])  # \x1b etc., shown literally
-            shown.append("".join(safe))
-        ui.confirm_panel(action, shown)
-        answer = confirm(f"  Type yes to {action}: ").strip().lower()
-        return answer == "yes"
+        # One renderer for every red box in the tooling, shared with the
+        # readiness chat and with the gated pack tools.
+        return ui.gate_confirm(action, lines, confirm)
 
     # -- reading ----------------------------------------------------------
     def list_dir(self, path: str = ".") -> str:
@@ -1019,7 +1008,39 @@ def tool_schemas() -> list[dict]:
     ]
 
 
-def build_dispatch(tools: WorkspaceTools):
+def _pack_gate(name: str, args: dict) -> bool:
+    """The gate for any gated pack tool: the same red box the file verbs use."""
+    lines = [f"RUN {name} with:"] + [f"  {k}: {v!r}" for k, v in args.items()]
+    return WorkspaceTools._confirm(f"run {name}", lines, input)
+
+
+def mount_packs(names: list[str], workspace: Path):
+    """Mount named tool packs from Codes/tools; returns a registry or None."""
+    if not names:
+        return None
+    tools_dir = HERE.parent / "Codes" / "tools"
+    if not tools_dir.is_dir():
+        # The packs are mounted by default now, so a checkout without that
+        # folder must still give a working agent rather than no agent.
+        print(f"tool packs not mounted: no folder {tools_dir}")
+        return None
+    if str(tools_dir) not in sys.path:
+        sys.path.insert(0, str(tools_dir))
+    from packs import gld_pack, nesstar_pack  # noqa: PLC0415
+    from registry import ToolRegistry  # noqa: PLC0415
+
+    builders = {"gld": gld_pack, "nesstar": nesstar_pack}
+    registry = ToolRegistry(gate=_pack_gate)
+    # --pack is repeatable, and a repeated name must not register twice.
+    for name in dict.fromkeys(names):
+        builder = builders.get(name)
+        if builder is None:
+            raise SystemExit(f"unknown pack: {name}")
+        builder(registry, workspace)
+    return registry
+
+
+def build_dispatch(tools: WorkspaceTools, registry=None):
     def dispatch(name: str, args: dict) -> str:
         try:
             if name == "list_dir":
@@ -1071,6 +1092,8 @@ def build_dispatch(tools: WorkspaceTools):
                                         str(args.get("destination", "")))
             if name == "run_command":
                 return tools.run_command(str(args.get("command", "")))
+            if registry is not None and registry.has(name):
+                return registry.execute(name, args)
             return f"unknown tool: {name}"
         except Exception as exc:  # surfaced to the model, never crashes the chat
             return f"tool {name} failed: {type(exc).__name__}: {exc}"
@@ -1078,12 +1101,27 @@ def build_dispatch(tools: WorkspaceTools):
     return dispatch
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
+    """The command line, in one place so a test can read the defaults."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path,
                         help="the folder this agent works in")
     parser.add_argument("--provider", choices=("company", "anthropic"),
                         default="company")
+    parser.add_argument("--pack", action="append", default=None,
+                        choices=list(ALL_PACKS),
+                        help="mount ONLY the named pack, repeatable. Every "
+                             "pack mounts by default, so this is for "
+                             "narrowing (gld: the read-only GLD audits. "
+                             "nesstar: convert a .Nesstar container to "
+                             "Stata, gated)")
+    parser.add_argument("--no-packs", action="store_true",
+                        help="mount no tool packs at all, only wba's own tools")
+    return parser
+
+
+def main() -> None:
+    parser = build_parser()
     args = parser.parse_args()
 
     workspace = args.workspace.resolve()
@@ -1092,9 +1130,34 @@ def main() -> None:
 
     tools_obj = WorkspaceTools(workspace)
     tools = tool_schemas()
-    dispatch = build_dispatch(tools_obj)
+    packs = [] if args.no_packs else list(args.pack or ALL_PACKS)
+    registry = mount_packs(packs, workspace)
+    if registry is not None:
+        tools = tools + registry.schemas()
+    dispatch = build_dispatch(tools_obj, registry)
     system_text = (SYSTEM + f"\n\nThe workspace folder is: {workspace}"
                    + survey_note(workspace))
+    # One sentence per pack actually mounted. A single hardcoded sentence
+    # would tell the model a writing tool is a read-only audit.
+    mounted = set(registry.names()) if registry is not None else set()
+    if "run_gld_audit" in mounted:
+        system_text += (
+            "\n\nThis session also mounts the GLD audit pack: run_gld_audit, "
+            "audit_gld_variable_coding, analyze_gld_classification. These are "
+            "read-only static audits of GLD survey folders and harmonization "
+            "do-files. Results are JSON; summarise the findings for the user "
+            "and cite the paths and line numbers they carry."
+        )
+    if "convert_nesstar_to_dta" in mounted:
+        system_text += (
+            "\n\nThis session also mounts convert_nesstar_to_dta. It WRITES: "
+            "it converts a .Nesstar container into one Stata .dta per dataset "
+            "inside the workspace, and it runs only after the person at the "
+            "keyboard types yes into the confirmation box. Propose it, and "
+            "call it only when the user asks for that exact conversion. Every "
+            "value it writes is text, so codes keep their leading zeros and "
+            "the harmonization do-file has to destring them."
+        )
 
     if args.provider == "company":
         try:

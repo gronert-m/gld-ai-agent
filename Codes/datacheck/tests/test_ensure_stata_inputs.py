@@ -26,7 +26,7 @@ def build_survey(tmp: Path, *, sources: list[str], dtas: list[str]) -> Path:
     raw = survey / "GEO_2024_LFS_V01_M"
     (raw / "Data" / "Original").mkdir(parents=True)
     (raw / "Data" / "Stata").mkdir(parents=True)
-    (survey / "GEO_2024_LFS_V01_M_A_GLD").mkdir(parents=True)
+    (survey / "GEO_2024_LFS_V01_M_V01_A_GLD").mkdir(parents=True)
     for name in sources:
         (raw / "Data" / "Original" / name).write_bytes(b"x")
     for name in dtas:
@@ -57,7 +57,7 @@ class TestPlanJson(unittest.TestCase):
         self.assertEqual(plan["status_if_run"], "stata_created_partial")
         # --dry-run still writes nothing anywhere else: no do-file, no
         # metadata outputs, no history.
-        harm = survey / "GEO_2024_LFS_V01_M_A_GLD"
+        harm = survey / "GEO_2024_LFS_V01_M_V01_A_GLD"
         self.assertFalse((harm / "Work").exists())
         self.assertFalse(
             (survey / "GEO_2024_LFS_V01_M" / "Programs").exists())
@@ -102,7 +102,7 @@ class TestConversionHistory(unittest.TestCase):
                      "stata_input_preparation.csv",
                      "conversion_history.json"):
             self.assertTrue((metadata / name).exists(), name)
-        default = (survey / "GEO_2024_LFS_V01_M_A_GLD" / "Work"
+        default = (survey / "GEO_2024_LFS_V01_M_V01_A_GLD" / "Work"
                    / "ai_run" / "metadata")
         self.assertFalse(default.exists())
 

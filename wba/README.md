@@ -50,6 +50,33 @@ the same: run the readiness `--configure` interview once and wba works too.
   in the reply. It never overwrites, never touches the sources, and waits
   for the typed yes like every other write.
 
+## Tool packs
+
+Extra capabilities live in `Codes/tools` and mount by themselves:
+
+```
+wba.bat "C:\path\to\any\folder"
+```
+
+That is the whole command. Both tool packs from `Codes\tools` mount by
+themselves, so there is no flag to remember:
+
+- the three read-only GLD audits: the folder and do-file checks, the
+  variable-coding trace, and the ISIC/ISCO code-shape sweep;
+- `convert_nesstar_to_dta`, which turns a `.Nesstar` container into one Stata
+  file per dataset. It writes, so it goes through the same red confirmation
+  box as every other write here, and it needs
+  `pip install "nesstar-converter>=1.0.7,<2"`. Every conversion also writes a
+  re-runnable script into the raw folder's `Programs\` and, when the folder
+  follows the GLD layout, a report and two receipts under
+  `Work\harmonization-readiness\metadata`. Point wba at the survey container
+  or higher, not at the `_V01_M` folder, or the receipts have nowhere to go
+  and the report says they were skipped.
+
+Nothing a pack adds costs anything until it is called, and the audits change
+nothing. Two switches narrow it: `--pack gld` mounts only that one, and
+`--no-packs` mounts none.
+
 ## What run_command can reach (read this before using it)
 
 The read/write/move/copy tools are confined to the workspace folder. **`run_command` is not.** A shell command is a shell command: once you type `yes`, it runs with your account's full reach, exactly as if you had typed it into PowerShell yourself. It can read files outside the workspace, and it inherits your environment, so a confirmed command like `printenv` would print your environment variables into the chat.
@@ -62,7 +89,7 @@ Everything `run_command` does is recorded in `.wba\actions.json`, and the child 
 
 ```
 wba> what is in this folder?
-wba> run the readiness pipeline on GEO_2024_LFS with --convert
+wba> run the readiness pipeline on GEO_2024_LFS
 wba> write a stata do-file that tabulates marital status, save as tab_marital.do
 wba> move the old report into archive/
 wba> open the data folder

@@ -471,6 +471,31 @@ def confirm_panel(action: str, lines: list[str]) -> None:
             print(line)
 
 
+def gate_confirm(action: str, lines: list[str], confirm) -> bool:
+    """Draw the red box for one gated action and wait for a typed yes.
+
+    Show the REAL characters, not a sanitized rendering. A newline is a shell
+    separator, so hiding it would let a second command ride in under one
+    innocent-looking line. Control characters are made visible as escapes
+    rather than deleted, and a multi-line value is shown across several lines,
+    so the person sees exactly what runs.
+    """
+    shown: list[str] = []
+    for line in lines:
+        safe = []
+        for ch in line:
+            if ch == "\t" or ch.isprintable():
+                safe.append(ch)
+            elif ch == "\n":
+                safe.append("\u21b5\n      ")  # visible return + wrap
+            else:
+                safe.append(repr(ch)[1:-1])  # \x1b etc., shown literally
+        shown.append("".join(safe))
+    confirm_panel(action, shown)
+    answer = confirm(f"  Type yes to {action}: ").strip().lower()
+    return answer == "yes"
+
+
 def ask(prompt: str) -> str:
     c = _rich()
     if c:

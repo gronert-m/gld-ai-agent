@@ -123,6 +123,13 @@ def configure() -> None:
               "step will say so until it is corrected.")
     print("Environment variables still override this file when set.")
 
+    # The fourth question. It changes a machine setting rather than this
+    # file, so it asks separately and only acts on a typed yes.
+    import shortcut  # noqa: PLC0415
+
+    for line in shortcut.offer():
+        print(line)
+
 
 if __name__ == "__main__":
     if "--find-stata" in sys.argv:
