@@ -16,8 +16,13 @@ export WB_TEAM_NAME=your-team-name        # once per shell; setx on Windows
 `add-to-path.bat` once and it becomes `harmonization-readiness "C:\..."`,
 from any folder.)
 
-It runs the steps in order, one at a time, and asks beside the work rather
-than up front:
+The run has **two phases**, and the second starts from the first one's answer
+rather than being tangled up in it. Steps run one at a time, and every
+question is asked beside the work rather than up front.
+
+### Phase one: harmonization readiness
+
+Are this survey's data and documents in order? That is the whole question.
 
 1. **data-check** prints its table of datasets.
 2. **conversion** shows the plan and waits for a typed yes. On a yes it runs
@@ -25,12 +30,32 @@ than up front:
    that judged the new `.dta` files.
 3. **doc-review** asks whether to spend on classifying, prints the doc-check
    screen, and then asks a second time before it files or renames anything.
-4. **variable completeness** prints a table, one row per dataset.
-5. **label proposals** ask whether to spend, now that the table has said how
-   many datasets have a gap.
+4. **the summary** prints the board and the readiness verdict, over data and
+   documents only.
+
+### Phase two: variable and categories completeness
+
+Offered **only when phase one came out clear on both** data-check and
+doc-review. Anything else, and the run names the step that is holding it up
+and stops. There is no point profiling variables in a dataset that is still
+going to be converted, or labelling a survey whose documents nobody has filed.
+
+5. **the profiles** are built by Stata from the raw datasets: the variable
+   profile and the categories profile, into a harmonizer workbook under the
+   survey's own `Work` folder. Stata reads the datasets and writes nothing
+   back to them.
+6. **completeness** prints a table of which variables and which categories
+   have no label, one row per dataset.
+7. **label proposals** ask whether to spend, now that the table has said how
+   many datasets have a gap, and then offer to write the proposals into the
+   workbook.
+
+A label gap is not an answer to the readiness question. Mixing the two meant
+a survey with perfect data and documents still read as unfinished because
+forty variables had no label, which is a different job entirely.
 
 Everything is written to `<*_A_GLD>/Work/harmonization-readiness/`, and then
-the chat opens over the results. `--no-chat` runs the checks and stops.
+the chat opens over both phases. `--no-chat` runs the checks and stops.
 
 Each billable step asks its own question, so a yes never covers work several
 screens away. The classifying yes buys the model calls; filing a document is

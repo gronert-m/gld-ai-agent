@@ -181,3 +181,40 @@ the fact that a model wrote it.
 **A person's own words win.** `apply` recomputes the plan against the file as it
 is at that moment, so a label somebody typed into the workbook between the
 question and the answer is treated as raw and kept.
+
+## Building the profiles
+
+`build_profiles.py` drives the Stata profiler under
+`Codes/Summarized Data/gld_var_profile` and produces the harmonizer workbook
+that the completeness step and the label step both read. The readiness
+pipeline calls it as the first thing in its second phase, so the completeness
+table and the labels describe the survey as it is now.
+
+Nothing here touches the raw datasets. The profiler only reads them.
+
+**The profiler is copied per survey.** Its `GLDVP_project_root` is used for two
+different things: finding the `do/` and `scripts/` folders, AND writing
+`output/` and `logs/`. Pointing it at the repo would write one survey's
+workbook and logs into the checkout, where the next survey would overwrite
+them. So each survey gets its own copy under
+`<*_A_GLD>/Work/harmonization-readiness/varprofile/`, and everything the
+profiler produces stays with the survey it describes. The workbook then lands
+under `Work`, which is exactly where the label step looks for it.
+
+Copied, not symlinked. Stata here runs on Windows as often as on macOS, and a
+symlink is the kind of thing that works on one and not the other. A rebuild
+refreshes the copied CODE so a fix in the repo reaches the next run, and
+leaves `output/` alone so it never destroys a workbook somebody has open.
+
+The generated `config.do` sets all five globals the profiler reads, with
+absolute paths and forward slashes, so the run does not depend on the working
+directory and a Windows path cannot turn into an escape sequence.
+
+**Success is decided by the workbook being there**, not by the exit code.
+Stata in batch mode reports 0 for a do-file that stopped early, so the only
+honest question is whether the thing we asked for exists.
+
+A failure does not stop the phase. The completeness check reads the datasets
+directly and needs no workbook; only writing the labels into the workbook
+does. Withholding the free, local answer about what is unlabelled because
+Stata is missing would help nobody.

@@ -268,9 +268,15 @@ class TestPipeline(unittest.TestCase):
             board = result.stdout.split("=== summary ===", 1)[1]
             self.assertRegex(board, r"(?m)^\s*(ok|review) +data-check +\d+ names, \d+ agreed")
             self.assertRegex(board, r"(?m)^\s*skip +conversion +nothing left to convert")
-            self.assertRegex(board, r"(?m)^\s*review +variable completeness ")
-            self.assertRegex(board, r"(?m)^\s*skip +label proposals +no model backend")
             self.assertRegex(board, r"(?m)^\s*skip +doc-review +no model backend")
+            # The readiness board holds DATA AND DOCUMENTS ONLY. Variable
+            # completeness and the label proposals are the second phase now,
+            # and the second phase is offered only once both of these are
+            # clear. Here doc-review could not run, so it is not offered, and
+            # the run says which step is holding it.
+            self.assertNotRegex(board, r"(?m)^\s*\w+ +variable completeness ")
+            self.assertNotRegex(board, r"(?m)^\s*\w+ +label proposals ")
+            self.assertIn("not offered yet: doc-review did not run", board)
             # The board comes before the verdict box, not after it.
             self.assertLess(board.find("data-check"), board.find("readiness: "))
 
