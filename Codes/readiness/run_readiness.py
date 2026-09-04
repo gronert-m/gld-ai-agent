@@ -91,6 +91,15 @@ REQUIRED_PACKAGES = {
     "yaml": "pyyaml",
     "docx": "python-docx",
     "rich": "rich",
+    # The pre-2007 Excel format. openpyxl cannot open it, and a statistics
+    # office that published in 2003 published .xls: every data dictionary
+    # and layout in the Thai LFS folders is one.
+    "xlrd": "xlrd",
+    # What encoding a document is really in. Without these the common code
+    # pages are still tried in order, so a Thai file still reads; with them
+    # the answer comes from the bytes rather than from a list.
+    "chardet": "chardet",
+    "charset_normalizer": "charset-normalizer",
 }
 
 

@@ -561,6 +561,44 @@ This buys a clean rule about what a failure can cost. There is no point in the s
 
 It costs a batch that stops half done. Some documents are filed under their new names, one is still in place, and the rest were never tried. That is deliberate. A person reads the audit log, sees where the run stopped, and reruns it. The alternative, undoing the moves that already succeeded, means moving verified files a second time to recover from a copy we already know went wrong.
 
+## Which documents can be read, and in what language
+
+The reader opens `.pdf`, `.txt`, `.csv`, `.dcf`, `.xlsx`, `.xlsm`, `.xls`
+and `.docx`. A scanned PDF is rated `image_scan`, which is NOT unreadable:
+the classifier is multimodal and reads the pages themselves.
+
+`.xls` is the pre-2007 Excel format and needs `xlrd`, because openpyxl
+cannot open it. A statistics office that published in 2003 published `.xls`,
+and every data dictionary and layout in the Thai LFS folders is one.
+
+`.doc`, the pre-2007 Word format, stays unsupported. Reading it needs a
+converter this repo does not ship and cannot assume on a bank laptop.
+Saving the file as `.docx` is the one step that makes it readable.
+
+### Encoding
+
+A document is not English by default. The decoder settles the encoding in
+this order, in `readability.decode_text`:
+
+1. A byte-order mark, which names the encoding outright.
+2. UTF-8, which validates itself: bytes that decode as UTF-8 almost never
+   mean anything else.
+3. What `chardet` and `charset_normalizer` detect. Both are asked, because
+   neither is right alone: on a Windows-1252 Spanish file
+   `charset_normalizer` answers `utf_16_be`, and on a TIS-620 Thai file
+   `chardet` answers TIS-620 while `charset_normalizer` answers `cp874`.
+4. The common national code pages, Thai first, Western European last.
+
+Every candidate is decoded strictly and checked before it is accepted, so a
+wrong guess costs nothing. `latin-1` is LAST and is the reason the function
+exists: it accepts every possible byte, so it can never fail. It used to sit
+third, which meant a Thai questionnaire in TIS-620 was silently turned into
+Latin gibberish, rated `machine_readable`, and sent to the classifier, which
+was then paid to read nonsense. Nothing was flagged, because nothing had
+failed.
+
+Nothing forces an encoding and nothing passes `errors="ignore"` or
+`errors="replace"`.
 
 ## The doc-check screen
 

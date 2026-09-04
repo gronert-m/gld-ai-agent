@@ -30,8 +30,19 @@ logging.getLogger("pypdf").setLevel(logging.ERROR)
 PDF_EXTENSIONS = {".pdf"}
 TEXT_EXTENSIONS = {".txt", ".csv", ".dcf"}
 SHEET_EXTENSIONS = {".xlsx", ".xlsm"}
+# The pre-2007 Excel format, read with xlrd rather than openpyxl. A national
+# statistics office that published in 2003 published .xls, and every data
+# dictionary and layout in the Thai LFS folders is one. Rating them
+# unsupported meant 12 of 17 documents in a real survey were reported as
+# unreadable when they read perfectly well.
+LEGACY_SHEET_EXTENSIONS = {".xls"}
 WORD_EXTENSIONS = {".docx"}
-SUPPORTED_EXTENSIONS = PDF_EXTENSIONS | TEXT_EXTENSIONS | SHEET_EXTENSIONS | WORD_EXTENSIONS
+# .doc, the pre-2007 Word format, is deliberately NOT here. Reading it needs
+# a converter this repo does not ship and cannot assume on a bank laptop
+# (antiword, textract or LibreOffice). It stays unsupported, and the reason
+# says to save it as .docx, which is one step a person can take.
+SUPPORTED_EXTENSIONS = (PDF_EXTENSIONS | TEXT_EXTENSIONS | SHEET_EXTENSIONS
+                        | LEGACY_SHEET_EXTENSIONS | WORD_EXTENSIONS)
 
 # `.dcf` is in the set because document_taxonomy.yaml declares
 # match_extensions: [".dcf"] on the `codebook` type - the extension is itself
@@ -91,6 +102,8 @@ def rate(path: Path | str) -> str:
         return _rate_pdf(path)
     if ext in TEXT_EXTENSIONS:
         return _rate_text(path)
+    if ext in LEGACY_SHEET_EXTENSIONS:
+        return _rate_legacy_sheet(path)
     if ext in SHEET_EXTENSIONS:
         return _rate_sheet(path)
     if ext in WORD_EXTENSIONS:
@@ -138,18 +151,115 @@ def _rate_pdf(path: Path) -> str:
     return "machine_readable" if has_text else "image_scan"
 
 
+# Byte-order marks, which name the encoding outright. Checked before any
+# guessing, longest first so UTF-32 is not mistaken for UTF-16.
+# The BOM-aware codec names on purpose: "utf-16" and "utf-32" read the mark
+# and consume it, while "utf-16-le" and the other explicit forms leave it in
+# the text as a stray U+FEFF at the front of the first line.
+_BOMS = (
+    (b"\x00\x00\xfe\xff", "utf-32"),
+    (b"\xff\xfe\x00\x00", "utf-32"),
+    (b"\xef\xbb\xbf", "utf-8-sig"),
+    (b"\xfe\xff", "utf-16"),
+    (b"\xff\xfe", "utf-16"),
+)
+
+# Tried after UTF-8 and after the detectors, in this order. Every survey in
+# this collection comes from a national statistics office, and these are the
+# code pages those offices' tools write: Thai, Central European, Cyrillic,
+# Greek, Turkish, Hebrew, Arabic, Baltic, then Western European last because
+# it accepts every byte and would otherwise hide the rest.
+_CODE_PAGES = ("cp874", "cp1250", "cp1251", "cp1253", "cp1254", "cp1255",
+               "cp1256", "cp1257", "cp1252", "latin-1")
+
+
+def _detected_encodings(raw: bytes) -> list[str]:
+    """What the installed detectors think this is, best first.
+
+    Two detectors, because neither is reliable alone: on a Windows-1252
+    Spanish file charset_normalizer answers utf_16_be, and on a TIS-620 Thai
+    file chardet answers TIS-620 while charset_normalizer answers cp874.
+    Both are consulted and every answer is verified by decoding, so a wrong
+    guess costs nothing.
+    """
+    found: list[str] = []
+    try:
+        import chardet  # noqa: PLC0415 - optional
+
+        guess = chardet.detect(raw)
+        if guess.get("encoding") and guess.get("confidence", 0) >= 0.6:
+            found.append(str(guess["encoding"]))
+    except Exception:
+        pass
+    try:
+        from charset_normalizer import from_bytes  # noqa: PLC0415 - optional
+
+        best = from_bytes(raw).best()
+        if best is not None and best.encoding:
+            found.append(str(best.encoding))
+    except Exception:
+        pass
+    return found
+
+
+def _is_plausible(text: str) -> bool:
+    """Whether a decode looks like prose rather than mojibake.
+
+    A wrong code page decodes without raising and returns letters, so
+    "it did not throw" proves nothing. Control characters are what a wrong
+    guess produces in quantity, and real documents have almost none.
+    """
+    if not text:
+        return True
+    control = sum(1 for ch in text if ord(ch) < 32 and ch not in "\t\r\n")
+    return control / len(text) < 0.01
+
+
+def decode_text(raw: bytes) -> tuple[str | None, str]:
+    """(text, the encoding that produced it), or (None, "") when none did.
+
+    The order is deliberate. A byte-order mark names the encoding outright,
+    so it wins. UTF-8 comes next because it validates itself: bytes that
+    decode as UTF-8 almost never mean anything else. Only then are the
+    detectors asked, and only then the common code pages.
+
+    latin-1 is LAST and is the reason this function exists. It accepts every
+    possible byte, so it can never fail, and putting it third (as this did)
+    meant a Thai file in TIS-620 was silently turned into Latin gibberish
+    and rated machine_readable. The classifier was then paid to read
+    nonsense. Nothing here is forced and nothing is ignored: every candidate
+    is decoded strictly and checked before it is accepted.
+    """
+    for bom, encoding in _BOMS:
+        if raw.startswith(bom):
+            try:
+                return raw.decode(encoding), encoding
+            except (UnicodeDecodeError, LookupError):
+                break
+
+    tried: list[str] = []
+    for encoding in ("utf-8", *_detected_encodings(raw), *_CODE_PAGES):
+        key = encoding.lower().replace("_", "-")
+        if key in tried:
+            continue
+        tried.append(key)
+        try:
+            text = raw.decode(encoding)
+        except (UnicodeDecodeError, LookupError):
+            continue
+        if _is_plausible(text):
+            return text, encoding
+    return None, ""
+
+
 def read_text_bytes(raw: bytes) -> str | None:
-    """Decode file bytes as text, UTF-8 first then latin-1. None if both fail.
+    """Decode file bytes as text. None when nothing plausible decodes it.
 
     Shared with handover.py's text converter so a file that rated
     machine_readable here decodes the same way when it is handed over.
+    See decode_text for the order and why latin-1 is last.
     """
-    for encoding in ("utf-8-sig", "utf-8", "latin-1"):
-        try:
-            return raw.decode(encoding)
-        except (UnicodeDecodeError, LookupError):
-            continue
-    return None
+    return decode_text(raw)[0]
 
 
 def _rate_text(path: Path) -> str:
@@ -165,6 +275,42 @@ def _rate_text(path: Path) -> str:
     if not text.strip():
         return "empty"
     return "machine_readable"
+
+
+def _rate_legacy_sheet(path: Path) -> str:
+    """Rate a pre-2007 .xls workbook, which openpyxl cannot open.
+
+    The OLE2 check that spots an encrypted .xlsx is NOT applied here: an
+    .xls is an OLE2 container by design, so that test would call every one
+    of them encrypted. xlrd says so itself when a workbook is protected.
+    """
+    try:
+        xlrd = _import_optional("xlrd")
+    except ImportError:
+        logger.warning("xlrd is not installed; rating %s as unsupported", path.name)
+        return "unsupported"
+
+    try:
+        book = xlrd.open_workbook(str(path), on_demand=True)
+    except Exception as exc:
+        if "encrypt" in str(exc).lower() or "password" in str(exc).lower():
+            return "encrypted"
+        return "corrupted"
+    try:
+        for index in range(min(book.nsheets, _SHEET_PROBE_ROWS)):
+            sheet = book.sheet_by_index(index)
+            for row in range(min(sheet.nrows, _SHEET_PROBE_ROWS)):
+                for col in range(min(sheet.ncols, _SHEET_PROBE_COLS)):
+                    if str(sheet.cell_value(row, col)).strip():
+                        return "machine_readable"
+        return "empty"
+    except Exception:
+        return "corrupted"
+    finally:
+        try:
+            book.release_resources()
+        except Exception:
+            pass
 
 
 def _rate_sheet(path: Path) -> str:

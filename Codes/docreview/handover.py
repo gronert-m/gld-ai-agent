@@ -8,7 +8,8 @@ classifier. This module does the MECHANICS of getting a document to the model:
     document, scans included.
   * a PDF longer than the page budget is cut down to a deterministic
     first-N-plus-last-page subset with pypdf, in memory, and that subset is sent.
-  * the office formats the taxonomy expects (.xlsx/.xlsm/.csv/.txt/.dcf/.docx)
+  * the office formats the taxonomy expects
+    (.xlsx/.xlsm/.xls/.csv/.txt/.dcf/.docx)
     are converted to a small text payload: sheet names and first rows, or the
     document's paragraphs. This is the only leftover of the old extraction
     pipeline; it is not a full extractor.
@@ -54,6 +55,7 @@ from typing import Any, Iterable, Sequence
 
 from readability import (
     PDF_EXTENSIONS,
+    LEGACY_SHEET_EXTENSIONS,
     SHEET_EXTENSIONS,
     TEXT_EXTENSIONS,
     WORD_EXTENSIONS,
@@ -591,7 +593,8 @@ def build_packet(
                 unbuildable_reason=None,
             )
 
-        if ext in TEXT_EXTENSIONS | SHEET_EXTENSIONS | WORD_EXTENSIONS:
+        if (ext in TEXT_EXTENSIONS | SHEET_EXTENSIONS | LEGACY_SHEET_EXTENSIONS
+                | WORD_EXTENSIONS):
             text, notes = convert_to_text(path, ext, settings)
             substantive = len("".join(text.split()))
             if substantive < settings.min_substantive_chars:
@@ -753,6 +756,8 @@ def convert_to_text(
     """
     ext = ext.lower()
 
+    if ext in LEGACY_SHEET_EXTENSIONS:
+        return _convert_legacy_sheet(path, settings)
     if ext in SHEET_EXTENSIONS:
         text, notes = _convert_sheet(path, settings)
     elif ext in WORD_EXTENSIONS:
@@ -785,6 +790,62 @@ def _convert_plain_text(path: Path) -> tuple[str, list[str]]:
     if text is None:
         raise HandoverError("file could not be decoded as UTF-8 or latin-1")
     return text, []
+
+
+def _convert_legacy_sheet(path: Path,
+                          settings: ConverterSettings) -> tuple[str, list[str]]:
+    """The same evidence as _convert_sheet, out of a pre-2007 .xls.
+
+    openpyxl cannot open that format at all, so a separate reader is the
+    only option. The output shape is deliberately identical, because the
+    classifier prompt describes one sheet rendering and should not have to
+    learn a second.
+    """
+    try:
+        import xlrd
+    except ImportError as exc:
+        raise HandoverError(f"xlrd is not installed: {exc}") from exc
+
+    book = None
+    try:
+        book = xlrd.open_workbook(str(path), on_demand=True)
+        if not book.nsheets:
+            raise HandoverError("workbook has no sheets")
+        names = book.sheet_names()
+        notes: list[str] = []
+        lines: list[str] = ["sheet names: " + ", ".join(names)]
+        if len(names) > settings.sheet_max_sheets:
+            notes.append(f"showed {settings.sheet_max_sheets} of {len(names)} sheets")
+        for index in range(min(len(names), settings.sheet_max_sheets)):
+            sheet = book.sheet_by_index(index)
+            lines.append("")
+            lines.append(f"### sheet: {names[index]}")
+            emitted = 0
+            for row in range(min(sheet.nrows, settings.sheet_max_rows)):
+                cells = [
+                    "" if sheet.cell_value(row, col) is None
+                    else str(sheet.cell_value(row, col))
+                    for col in range(min(sheet.ncols, settings.sheet_max_cols))
+                ]
+                while cells and not cells[-1].strip():
+                    cells.pop()
+                if not cells:
+                    continue
+                lines.append("\t".join(cells))
+                emitted += 1
+            if emitted == 0:
+                lines.append("(no data in the first rows of this sheet)")
+        return "\n".join(lines), notes
+    except HandoverError:
+        raise
+    except Exception as exc:
+        raise HandoverError(f"cannot read workbook: {type(exc).__name__}: {exc}") from exc
+    finally:
+        if book is not None:
+            try:
+                book.release_resources()
+            except Exception:
+                pass
 
 
 def _convert_sheet(path: Path, settings: ConverterSettings) -> tuple[str, list[str]]:
