@@ -37,6 +37,7 @@ _support.ensure_fixtures()
 
 from unittest import mock  # noqa: E402
 
+import classify  # noqa: E402
 import contracts as contracts_mod  # noqa: E402
 import doc_check  # noqa: E402
 import intake  # noqa: E402
@@ -445,6 +446,111 @@ class TestTheCodes(unittest.TestCase):
 
     def test_a_clean_auto_file_row_is_af(self):
         self.assertEqual(doc_check.row_action(row("x.pdf"), self.contracts), "AF")
+
+
+class TestTheProvenanceReadMe(unittest.TestCase):
+    """Where the ReadMe is, and what the run does about it.
+
+    A ReadMe outside Doc/Technical used to halt the whole batch. It is not
+    missing: it exists, its name is fixed by contract, its home is fixed by
+    contract, and moving it is mechanical. Only a ReadMe that is nowhere at
+    all still blocks, because only a person can write one.
+    """
+
+    def setUp(self):
+        self.contracts = contracts_mod.load_contracts()
+        self.readme = self.contracts.readme_filename()
+        self.tmp = Path(tempfile.mkdtemp())
+        ui.force_plain()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        ui.force_plain()
+
+    def survey(self, where):
+        dest = self.tmp / "GEO_2024_LFS_V01_M"
+        shutil.copytree(_support.CLEAN_SURVEY, dest)
+        doc = dest / "Doc"
+        existing = doc / "Technical" / self.readme
+        text = existing.read_text()
+        if where != "technical":
+            existing.unlink()
+        if where == "doc_root":
+            (doc / self.readme).write_text(text)
+        elif where == "questionnaires":
+            (doc / "Questionnaires").mkdir(exist_ok=True)
+            (doc / "Questionnaires" / self.readme).write_text(text)
+        elif where == "no_technical_folder":
+            shutil.rmtree(doc / "Technical")
+            (doc / self.readme).write_text(text)
+        return doc
+
+    def run_live(self, doc):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = run_full.main([
+                "--doc-dir", str(doc), "--responses", str(_support.CLEAN_RESPONSES),
+                "--out", str(self.tmp / "out"), "--run-id", "README",
+                "--timestamp", "1970-01-01T00:00:00Z", "--live"])
+        return code, buf.getvalue()
+
+    def test_it_is_found_wherever_it_sits(self):
+        for where, expected in (("technical", intake.TECHNICAL),
+                                ("doc_root", "Doc"),
+                                ("questionnaires", intake.QUESTIONNAIRES),
+                                ("nowhere", None)):
+            with self.subTest(where):
+                doc = self.survey(where)
+                manifest = intake.scan(doc, self.readme)
+                self.assertEqual(manifest.readme_location, expected)
+                shutil.rmtree(doc.parent)
+
+    def test_a_misplaced_readme_is_moved_and_never_blocks(self):
+        for where in ("doc_root", "questionnaires", "no_technical_folder"):
+            with self.subTest(where):
+                doc = self.survey(where)
+                _, text = self.run_live(doc)
+                self.assertNotIn("BLOCKED", text.splitlines()[0])
+                self.assertTrue((doc / "Technical" / self.readme).is_file(),
+                                f"{where}: the ReadMe did not reach Technical")
+                self.assertFalse((doc / self.readme).exists())
+                self.assertFalse((doc / "Questionnaires" / self.readme).exists())
+                shutil.rmtree(doc.parent)
+
+    def test_a_missing_technical_folder_is_created_for_it(self):
+        doc = self.survey("no_technical_folder")
+        self.assertFalse((doc / "Technical").exists())
+        self.run_live(doc)
+        self.assertTrue((doc / "Technical" / self.readme).is_file())
+
+    def test_only_a_readme_that_is_nowhere_blocks(self):
+        doc = self.survey("nowhere")
+        _, text = self.run_live(doc)
+        self.assertIn("BLOCKED", text.splitlines()[0])
+        self.assertIn("readme missing", text)
+
+    def test_it_keeps_its_own_name(self):
+        # The GFFS contract calls it "the one file that breaks the naming
+        # pattern... never renamed and never prefixed". Left to the normal
+        # path it came out as GEO_2024_LFS_Other-01.txt.
+        doc = self.survey("doc_root")
+        contracts = self.contracts
+        result = run_read_path.run_read_path(
+            doc, _support.CLEAN_RESPONSES, contracts, "R", "1970-01-01T00:00:00Z")
+        row = next(r for r in result.rows if r["original_filename"] == self.readme)
+        self.assertEqual(row["proposed_filename"], self.readme)
+        self.assertEqual(row["destination"], "Doc/Technical")
+        self.assertEqual(row["recommended_action"], "auto_file")
+        self.assertEqual(row["blocking_conditions"], [])
+
+    def test_no_model_call_is_spent_on_it(self):
+        # Its name identifies it outright, so there is nothing to classify
+        # and a paid call would buy an answer that is thrown away.
+        result = classify.classify(self.readme, "machine_readable", {}, self.contracts)
+        self.assertEqual(result.certainty, "sure")
+        self.assertEqual(result.destination, "Technical")
+        self.assertFalse(result.unreadable)
+        self.assertIn("never renamed", result.evidence[0]["finding"])
 
 
 class TestOfferConversion(unittest.TestCase):

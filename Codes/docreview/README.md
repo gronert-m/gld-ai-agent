@@ -561,6 +561,36 @@ This buys a clean rule about what a failure can cost. There is no point in the s
 
 It costs a batch that stops half done. Some documents are filed under their new names, one is still in place, and the rest were never tried. That is deliberate. A person reads the audit log, sees where the run stopped, and reruns it. The alternative, undoing the moves that already succeeded, means moving verified files a second time to recover from a copy we already know went wrong.
 
+## The provenance ReadMe
+
+The GFFS contract fixes three things about it: one exact filename, one home
+in `Doc/Technical`, and "never renamed and never prefixed". It is the one
+file that breaks the naming pattern.
+
+So the run treats it as settled rather than classified. No model call is
+spent on it, because its name identifies it outright and a paid call would
+buy an answer that is thrown away. It keeps its own name, it is exempt from
+the name check that every other document must pass, and it is filed into
+`Doc/Technical`, which is created if it does not exist.
+
+Where it is decides what happens:
+
+| Where it sits | What happens |
+|---|---|
+| `Doc/Technical` | nothing, it is home |
+| the top of `Doc` | moved to `Doc/Technical` |
+| `Doc/Questionnaires` | moved to `Doc/Technical` |
+| nowhere in `Doc` | `readme_missing`, and the batch blocks |
+
+Only the last one blocks. A ReadMe in the wrong folder is not missing: it
+exists and only has to move. Blocking on it used to stop every other
+document in the survey as well, and sent a person off to write a file the
+folder already had.
+
+`Doc/Questionnaires` is the one place intake looks outside the top of `Doc`,
+and only for this file. Without a record of it there, nothing downstream
+could move it, so it would sit in the wrong folder being reported forever.
+
 ## Which documents can be read, and in what language
 
 The reader opens `.pdf`, `.txt`, `.csv`, `.dcf`, `.xlsx`, `.xlsm`, `.xls`

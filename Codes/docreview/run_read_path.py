@@ -208,6 +208,7 @@ def run_read_path(
     # 2.4 build names for classifiable files
     proposed_entries: list[dict[str, Any]] = []
     destinations: dict[str, str | None] = {}
+    readme_files: list[str] = []
     for rec in manifest.files:
         result = classify_results[rec.name]
         # The taxonomy hands the `other` hatch its folder choice; deterministic
@@ -215,6 +216,13 @@ def run_read_path(
         destinations[rec.name] = assemble_mod.resolve_destination(
             result.type_code, result.destination, contracts
         )
+        # The ReadMe is never renamed and always belongs in Doc/Technical.
+        # It is settled here rather than named like every other document,
+        # which would give it a prefix and a number.
+        if rec.name == contracts.readme_filename():
+            destinations[rec.name] = "Technical"
+            readme_files.append(rec.name)
+            continue
         buildable = (
             survey_id is not None
             and not result.unreadable
@@ -255,6 +263,10 @@ def run_read_path(
         proposed_entries, contracts, existing_names=manifest.subfolder_files
     )
     final_names_built = batch_out["final_names"]
+    # The ReadMe keeps its own name, so it never passes through build_name
+    # or the collision numbering.
+    for readme_name in readme_files:
+        final_names_built[readme_name] = readme_name
     collisions = batch_out["collisions"]
 
     # full final_names + checks over every intake file
@@ -263,6 +275,15 @@ def run_read_path(
     for rec in manifest.files:
         final = final_names_built.get(rec.name)
         final_names[rec.name] = final
+        if rec.name in readme_files:
+            # The ReadMe is the one file the GFFS contract exempts from the
+            # naming pattern: "never renamed and never prefixed". Running
+            # the pattern check on it would fail it for being exactly what
+            # the contract requires, and a failed check means needs_human,
+            # so it would sit at the top of Doc forever.
+            checks[rec.name] = assemble_mod.CheckResult(
+                well_formed=True, ext_preserved=True, destination_allowed=True)
+            continue
         if final is not None:
             checks[rec.name] = assemble_mod.check_name(
                 final, destinations.get(rec.name), rec.ext, contracts

@@ -48,6 +48,8 @@ class IntakeManifest:
     files: list[FileRecord]
     subfolder_files: dict[str, list[str]] = field(default_factory=dict)
     readme_present: bool = False
+    # TECHNICAL, QUESTIONNAIRES, "Doc", or None when it is nowhere in Doc.
+    readme_location: str | None = None
 
 
 def parse_folder_name(name: str) -> tuple[str | None, str | None]:
@@ -101,7 +103,36 @@ def scan(doc_dir: Path | str, readme_filename: str) -> IntakeManifest:
         if sub.is_dir():
             subfolder_files[rel] = sorted(p.name for p in sub.iterdir() if p.is_file())
 
+    # WHERE the ReadMe is, not merely whether it is in the right place. A
+    # ReadMe sitting at the top of Doc is not missing: it exists and only
+    # has to move, and blocking the batch over it would send a person off
+    # to write a file they already have.
     readme_present = readme_filename in subfolder_files.get(TECHNICAL, [])
+    if readme_present:
+        readme_location = TECHNICAL
+    elif any(f.name == readme_filename for f in files):
+        readme_location = "Doc"
+    elif readme_filename in subfolder_files.get(QUESTIONNAIRES, []):
+        readme_location = QUESTIONNAIRES
+        # The one file taken from a subfolder. Intake is otherwise the top
+        # of Doc only, and that is deliberate. This is the exception because
+        # the ReadMe's home is fixed by contract: a copy in Questionnaires
+        # is in the wrong place, and without a record here nothing downstream
+        # can move it, so it would sit there being reported forever.
+        stray = doc_dir / Path(QUESTIONNAIRES).name / readme_filename
+        if stray.is_file():
+            files.append(
+                FileRecord(
+                    path=str(stray.resolve()),
+                    name=stray.name,
+                    sha256=sha256_file(stray),
+                    size=stray.stat().st_size,
+                    ext=stray.suffix.lower(),
+                )
+            )
+            files.sort(key=lambda f: f.name)
+    else:
+        readme_location = None
 
     return IntakeManifest(
         survey_id=survey_id,
@@ -110,4 +141,5 @@ def scan(doc_dir: Path | str, readme_filename: str) -> IntakeManifest:
         files=files,
         subfolder_files=subfolder_files,
         readme_present=readme_present,
+        readme_location=readme_location,
     )

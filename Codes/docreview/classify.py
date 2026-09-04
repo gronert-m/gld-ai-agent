@@ -129,6 +129,26 @@ def unreadable_result(file_name: str, readability_status: str) -> ClassifyResult
     )
 
 
+def readme_result(file_name: str, readability_status: str) -> ClassifyResult:
+    """The settled result for the provenance ReadMe.
+
+    Its name is fixed by contract and its home is Doc/Technical, so the
+    classification is known before anything is read. Certainty is `sure`
+    because nothing was guessed: the filename IS the identification.
+    """
+    return ClassifyResult(
+        file_name=file_name,
+        readability_status=readability_status,
+        unreadable=False,
+        type_code="other",
+        destination="Technical",
+        certainty="sure",
+        evidence=[{"finding": "The provenance ReadMe, identified by its fixed "
+                              "filename. It is never renamed and belongs in "
+                              "Doc/Technical."}],
+    )
+
+
 def skipped_result(file_name: str, readability_status: str, reason: str) -> ClassifyResult:
     """The result for a file whose content could not be handed to the model.
 
@@ -180,6 +200,13 @@ def classify(
     # paid call on a file that by definition carries nothing to read.
     if contracts.is_unreadable_status(readability_status):
         return unreadable_result(file_name, readability_status)
+
+    # The same reasoning for the provenance ReadMe. It is identified by its
+    # one fixed filename, it is never renamed, and it always belongs in
+    # Doc/Technical, so there is nothing for a model to decide and paying
+    # for the call would buy an answer that is thrown away.
+    if file_name == contracts.readme_filename():
+        return readme_result(file_name, readability_status)
 
     provider = response_provider.coerce_provider(responses)
     response = provider.get(packet if packet is not None else file_name)

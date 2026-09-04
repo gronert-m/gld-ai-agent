@@ -196,7 +196,12 @@ def evaluate(
 
     # --- ReadMe checks (block_batch) ------------------------------------
     readme = contracts.readme_filename()
-    if not manifest.readme_present:
+    # Missing means missing. A ReadMe at the top of Doc, or in the wrong
+    # subfolder, is not missing: it exists, it is never renamed, and filing
+    # moves it to Doc/Technical under its own name in this same run.
+    # Blocking the batch over it used to stop every other document too, and
+    # sent a person off to write a file the folder already had.
+    if manifest.readme_location is None:
         add_batch("readme_missing", trigger=readme)
     # Hook: the mandatory ReadMe must never be renamed. It is never part of the
     # intake set in WS2 (it lives in Doc/Technical), but guard the case where a
