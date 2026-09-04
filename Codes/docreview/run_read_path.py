@@ -107,6 +107,24 @@ def check_cost_guard(model_bound: int, config: Any) -> None:
     )
 
 
+def needs_the_model(file_name: str, status: str, contracts: Any) -> bool:
+    """Whether this file has a question only the model can answer.
+
+    ONE function, used both to build the packets and to count what the run
+    will cost. They used to be two separate conditions, and they drifted:
+    the count said four documents and the ReadMe among them was sent, paid
+    for, and its answer thrown away unread.
+
+    Two files never need the model. An unreadable file carries nothing to
+    read. The provenance ReadMe is identified by its one fixed name, is
+    never renamed, and always belongs in Doc/Technical, so classify.py
+    answers it directly and would discard whatever the model said.
+    """
+    if contracts.is_unreadable_status(status):
+        return False
+    return file_name != contracts.readme_filename()
+
+
 def build_packets(
     manifest: Any,
     readability_by_file: dict[str, str],
@@ -124,7 +142,7 @@ def build_packets(
     skipped: dict[str, str] = {}
     for rec in manifest.files:
         status = readability_by_file[rec.name]
-        if contracts.is_unreadable_status(status):
+        if not needs_the_model(rec.name, status, contracts):
             continue
         packet = handover_mod.build_packet(
             rec,
@@ -182,7 +200,7 @@ def run_read_path(
     if getattr(provider, "wants_packets", False):
         model_bound = sum(
             1 for rec in manifest.files
-            if not contracts.is_unreadable_status(readability_by_file[rec.name])
+            if needs_the_model(rec.name, readability_by_file[rec.name], contracts)
         )
         # Before the first packet and the first call: a run that would overspend
         # is refused for free.

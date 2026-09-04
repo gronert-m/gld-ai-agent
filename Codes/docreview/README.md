@@ -812,11 +812,11 @@ The file counts as unfiled, because the disk is right.
 
 ### What the log deliberately does not do
 
-**It does not save a billable model call.** The answer is in the log, but there
-is already a purpose-built answer cache for that, keyed by file hash, model,
-prompt version and page policy (`classifier_config.CacheSettings`). It is off
-by default; switching it on is the fix. Two caches with two keys and two
-invalidation rules means the wrong one wins sooner or later.
+**It does not save a billable model call.** There is a purpose-built answer
+cache for that (`classifier_config.CacheSettings`), and `run_readiness` already
+switches it on for every doc-review step. See "The answer cache" below. Two
+caches with two keys and two invalidation rules means the wrong one wins sooner
+or later.
 
 **It does not prevent duplicate filing**, because nothing has to. A filed
 document is no longer at the top of `Doc`, so the intake never offers it again.
@@ -825,3 +825,51 @@ The disk already solved this.
 **It cannot see a run that died.** Entries are written when the run finishes,
 so a run that crashed halfway leaves no line at all. The filing report remains
 the record of what moved.
+
+## The answer cache
+
+A document that has not changed is never paid for twice. `run_readiness` writes
+`cache.responses_path` into the `live_config.yaml` it generates for every
+doc-review step, so the cache is ON for the normal command. The answers land in
+`classifier_answers.json` inside the survey's own work folder. Running
+`run_full.py` by hand with a config that omits that key leaves the cache off,
+and every run then re-pays for the whole folder with no warning.
+
+### What the key is made of
+
+    file hash | model id | prompt version | page policy | contracts fingerprint
+
+The file hash is over the file's BYTES, not its name. That is the whole point.
+Somebody can edit a report and save it under the same name; a cache keyed by
+name would hand back the answer about the old version and nobody would know.
+
+The contracts fingerprint is a sha256 over `contracts.raw`. The taxonomy, the
+destinations, the languages, the blocking codes and the output schema are all
+rendered into the prompt at call time, so they are part of the question.
+`prompt_version` is pinned to `classifier_prompt.txt` alone and does not move
+when a contract changes. Without the fingerprint, adding a document type and
+re-running served every document the answer it gave under the OLD taxonomy.
+A contracts change now re-asks every document once, which is correct: the
+rulebook changed, so the old answers answer a different question.
+
+### What is never sent
+
+An unreadable file carries nothing to read. The provenance ReadMe is identified
+by its one fixed name and always belongs in Doc/Technical, so `classify.py`
+answers it directly. `needs_the_model()` is the single condition for both, and
+it is used BOTH to build the packets and to count what the run will cost. They
+used to be two separate conditions and they drifted: the ReadMe was counted as
+free while being sent, paid for, and its answer thrown away unread.
+
+The count is taken before the packets are built, so the cost guard can refuse an
+expensive run for free. It can therefore over-state, because a file under the
+40-character minimum is readable, is counted, and then yields no packet.
+Over-stating is safe. Under-stating would be a bill nobody agreed to, and
+`test_cache_wiring.py` holds that line.
+
+### Answers already paid for always reach disk
+
+`prefetch` saves the cache in a `finally`. The handlers around the calls catch
+`Exception`, and `KeyboardInterrupt` is a `BaseException`, so Ctrl-C used to walk
+straight past the flush: a batch of twenty cost twenty calls, kept none of them,
+and the next run paid again.

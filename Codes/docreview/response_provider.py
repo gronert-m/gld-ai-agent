@@ -361,35 +361,43 @@ class LiveModelProvider:
         # cache writes into three cache reads for the rest of the run, and it
         # also surfaces an auth or schema failure before three more are paid for.
         first, rest = todo[0], todo[1:]
+        # try/finally, and the finally does the saving. The two handlers below
+        # catch Exception, and KeyboardInterrupt is a BaseException, so a
+        # person pressing Ctrl-C used to walk straight past the flush and throw
+        # away every answer the run had already PAID for. A batch of twenty
+        # cost twenty calls and kept none of them, and the next run paid again.
         try:
-            results[packet_file_name(first)] = self._resolve_one(first)
-        except _Skipped:
-            self._skipped += 1
-        except Exception as exc:  # noqa: BLE001 - re-raised below, in order
-            failures.append((-1, exc))
-        todo = rest
+            try:
+                results[packet_file_name(first)] = self._resolve_one(first)
+            except _Skipped:
+                self._skipped += 1
+            except Exception as exc:  # noqa: BLE001 - re-raised below, in order
+                failures.append((-1, exc))
+            todo = rest
 
-        with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
-            futures = {
-                pool.submit(self._resolve_one, packet): (index, packet)
-                for index, packet in enumerate(todo)
-            }
-            # The pool ALWAYS drains: a worker failure never leaves live calls
-            # in flight, and everything already paid for is kept.
-            for future, (index, packet) in futures.items():
-                try:
-                    entry = future.result()
-                except _Skipped:
-                    self._skipped += 1
-                    continue
-                except Exception as exc:  # noqa: BLE001 - re-raised below
-                    failures.append((index, exc))
-                    continue
-                results[packet_file_name(packet)] = entry
-
-        self._results.update(results)
-        self._wall_ms += int((time.monotonic() - started) * 1000)
-        self._flush_disk_cache()
+            with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
+                futures = {
+                    pool.submit(self._resolve_one, packet): (index, packet)
+                    for index, packet in enumerate(todo)
+                }
+                # The pool ALWAYS drains: a worker failure never leaves live
+                # calls in flight, and everything already paid for is kept.
+                for future, (index, packet) in futures.items():
+                    try:
+                        entry = future.result()
+                    except _Skipped:
+                        self._skipped += 1
+                        continue
+                    except Exception as exc:  # noqa: BLE001 - re-raised below
+                        failures.append((index, exc))
+                        continue
+                    results[packet_file_name(packet)] = entry
+        finally:
+            # Money already spent is saved before anything else happens, so
+            # the answers survive an interrupt, a crash, and a clean run alike.
+            self._results.update(results)
+            self._wall_ms += int((time.monotonic() - started) * 1000)
+            self._flush_disk_cache()
 
         if failures:
             failures.sort(key=lambda item: item[0])
@@ -504,8 +512,38 @@ class LiveModelProvider:
             or ""
         )
         prompt_version = str(getattr(self.config, "prompt_version", "") or "")
-        raw = f"{file_hash}|{model_id}|{prompt_version}|{signature}"
+        raw = (f"{file_hash}|{model_id}|{prompt_version}|{signature}"
+               f"|{self._contracts_fingerprint()}")
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def _contracts_fingerprint(self) -> str:
+        """A fingerprint of the frozen contracts, because they are part of
+        the question the model is asked.
+
+        The taxonomy, the destinations, the languages, the blocking codes
+        and the output schema are rendered into the prompt at call time
+        (model_adapter.build_reference_blocks). ``prompt_version`` is
+        pinned to classifier_prompt.txt alone, so it does not move when a
+        contract does. Without this term, adding a document type to
+        document_taxonomy.yaml and re-running serves every document the
+        answer it gave under the OLD taxonomy, and the audit then stamps
+        the new taxonomy version on it.
+
+        A contracts change re-asks every document once. That is the point:
+        the rulebook changed, so the old answers are answers to a
+        different question.
+        """
+        raw = getattr(self.contracts, "raw", None)
+        if not raw:
+            return ""
+        try:
+            text = json.dumps(raw, sort_keys=True, default=str)
+        except (TypeError, ValueError):
+            # A contract that will not serialise must not silence the key.
+            # Falling back to "" would quietly restore the stale-answer bug,
+            # so vary the key instead and re-ask.
+            return "unserialisable"
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
     def _load_disk_cache(self) -> dict[str, Any]:
         if self._disk_cache is not None:
