@@ -158,16 +158,29 @@ def _verdict_summary(metadata_dir: Path, data: Any) -> None:
         return
     counts = data.get("counts", {})
     can_begin = bool(data.get("harmonization_can_begin"))
-    problems = (counts.get("names_disagreed", 0)
-                + counts.get("names_not_checked", 0)
-                + counts.get("conversions_needed", 0))
+    # Every finding data-check reports counts here. Two of them used to be
+    # dropped, so a survey holding one dataset twice, or a format nobody
+    # could read, was told it was READY. A verdict that ignores a finding
+    # the same report prints is worse than no verdict.
+    findings = {
+        "disagreed": counts.get("names_disagreed", 0),
+        "not checked": counts.get("names_not_checked", 0),
+        "conversions outstanding": counts.get("conversions_needed", 0),
+        "duplicate file groups": counts.get("duplicate_file_groups", 0),
+        "formats not read": counts.get("formats_not_read", 0),
+    }
     verdict = "not_ready" if not can_begin else (
-        "needs_human" if problems else "ready")
+        "needs_human" if any(findings.values()) else "ready")
+    # The old first line read "harmonization_can_begin: yes", which is the
+    # JSON key printed raw. It measures one thing: Data/Stata holds a .dta.
+    # Next to the word READY it was read as a green light for the whole run,
+    # which it never was.
+    begins = "yes" if can_begin else "no"
     ui.verdict_panel(verdict, [
-        f"harmonization_can_begin: {'yes' if can_begin else 'no'}",
-        f"disagreed: {counts.get('names_disagreed', 0)} · "
-        f"not checked: {counts.get('names_not_checked', 0)} · "
-        f"conversions outstanding: {counts.get('conversions_needed', 0)}",
+        f"Data/Stata has a .dta: {begins}  (harmonization has something to run on)",
+        " · ".join(f"{name}: {value}" for name, value in findings.items()),
+        "this verdict reads data-check only; labels and documents have their "
+        "own rows on the board above",
         f"reports: {metadata_dir}",
     ])
 
@@ -256,16 +269,43 @@ def detect_model_backend() -> str | None:
     return None
 
 
+def step_consent(action: str, lines: list[str], step: str) -> bool:
+    """Show one billable step's plan and get the answer.
+
+    Returns whether the step may spend. "run" means the flag was given by
+    hand and that is already the consent, so nothing is asked; "skip" says
+    why and asks nothing either.
+    """
+    if action != "ask":
+        ui.step(f"model steps: {step}")
+        for line in lines:
+            print("   " + line)
+        return action == "run"
+    ui.confirm_panel(f"billable model calls: {step}", lines)
+    try:
+        answer = ui.ask("Type yes to run them: ")
+    except EOFError:
+        # A scheduled run has no keyboard, and silence is never consent.
+        answer = ""
+    approved = answer.strip().lower() == "yes"
+    if not approved:
+        print("skipped: not confirmed. No model call was made.")
+    return approved
+
+
 def model_steps_plan(*, enabled: bool, explicit: bool, backend: str | None,
                      label_gap_count: int, doc_dir: Path | None,
                      documents: int, misfiled: int,
-                     labels_reason: str | None = None
+                     labels_reason: str | None = None,
+                     scope: str = "all"
                      ) -> tuple[str, list[str], str]:
-    """What the billable steps should do, and what to say before they run.
+    """What a billable step should do, and what to say before it runs.
 
-    Two steps in this pipeline spend money: the label proposals and
-    doc-review. They share one flag, so they share one question, asked once
-    before either of them acts.
+    Two steps in this pipeline spend money: doc-review and the label
+    proposals. Each asks its own question, beside the work it does, so
+    nobody consents to something several screens away. ``scope`` selects
+    which of them this plan is for: "documents", "labels", or "all" for
+    both together.
 
     Returns (action, lines, short). The action is "skip", "ask", or "run",
     where "run" means the flag was given by hand and that is already the
@@ -281,9 +321,11 @@ def model_steps_plan(*, enabled: bool, explicit: bool, backend: str | None,
                         "the bank gateway, or ANTHROPIC_API_KEY for the "
                         "Anthropic API, and run again."], "no model backend"
 
+    wants_labels = scope in ("all", "labels")
+    wants_docs = scope in ("all", "documents")
     work: list[str] = []
-    classifying = doc_dir is not None and bool(documents or misfiled)
-    if label_gap_count:
+    classifying = wants_docs and doc_dir is not None and bool(documents or misfiled)
+    if wants_labels and label_gap_count:
         work.append(f"Propose labels for the variables no exact source "
                     f"explains, in {label_gap_count} dataset(s). One or more "
                     f"calls each.")
@@ -292,27 +334,31 @@ def model_steps_plan(*, enabled: bool, explicit: bool, backend: str | None,
                     f"document(s) are at the top of it now. One or more "
                     f"calls each.")
         if misfiled:
-            work.append(f"Before classifying, MOVE any mis-named document out "
-                        f"of the folders below {doc_dir.name} back up into "
-                        f"it. {misfiled} document(s) are filed there now; the "
-                        f"ones already following GFFS stay where they are.")
+            work.append(f"{misfiled} document(s) are already filed in the "
+                        f"folders below {doc_dir.name}. They are read to judge "
+                        f"the survey and are not sent to the model.")
     if not work:
         # ``labels_reason`` says why no label gap is on the list when the
         # honest reason is not "every label is resolved".
+        if scope == "documents":
+            return "skip", ["no document to classify."], "no document to classify"
         labels = labels_reason or "every label is resolved"
+        if scope == "labels":
+            return "skip", [f"nothing to propose: {labels}."], "nothing to propose"
         return "skip", [f"nothing for a model to do: {labels}, and there is "
                         "no document to classify."], "nothing for a model to do"
 
-    lines = [f"These steps send data to {backend} and the calls are BILLABLE.",
-             ""]
+    what = "This step sends" if len(work) == 1 else "These steps send"
+    lines = [f"{what} data to {backend} and the calls are BILLABLE.", ""]
     lines += [f"  {i}. {item}" for i, item in enumerate(work, 1)]
     if classifying:
-        # Said here because the counts above read like filing, and they are
-        # not: this pipeline runs the read path only.
+        # Said here because a yes to this question buys the model calls and
+        # nothing else. Filing is a second, separate yes, typed on the screen
+        # doc-check prints when the classifying is done.
         lines += ["",
-                  "Classifying proposes names and writes a review table. It "
-                  "does not file any document; that is a separate step you "
-                  "run yourself."]
+                  "Classifying proposes names and writes a review table. "
+                  "Filing them asks you again, on its own screen, and files "
+                  "nothing until you type yes there."]
     return ("run" if explicit else "ask"), lines, ""
 
 
@@ -688,7 +734,115 @@ def main() -> None:
                         mark, finding = conversion_row(code, accepted["report"])
                         board_row(mark, "conversion", finding, convert_elapsed)
 
-    # -- step 1b: variable label completeness (free, local, report only) ---
+    # -- who the model steps would touch, settled once ---------------------
+    # The document step below and the label proposals at the end both need
+    # these, and neither may ask anything before they are known.
+    doc_dir = None
+    for candidate in (*sorted(survey.glob("*_M/Doc")), survey / "Doc",
+                      *sorted(survey.glob("*/Doc"))):
+        if candidate.is_dir():
+            doc_dir = candidate
+            break
+    backend = detect_model_backend()
+    top_docs, below_docs = count_documents(doc_dir)
+    classifying = doc_dir is not None and bool(top_docs or below_docs)
+
+    # -- step 2: doc-review (needs a model backend) ------------------------
+    # This step asks its own question, covering this step alone. The label
+    # proposals ask theirs further down, beside the work they do, so nobody
+    # is ever consenting to something several screens away.
+    docs_action, docs_lines, docs_skip_reason = model_steps_plan(
+        enabled=args.docs_live is not False,
+        explicit=args.docs_live is True,
+        backend=backend,
+        scope="documents",
+        label_gap_count=0,
+        doc_dir=doc_dir,
+        documents=top_docs,
+        misfiled=below_docs,
+    )
+    docs_approved = step_consent(docs_action, docs_lines, "doc-review")
+    if docs_action == "ask" and not docs_approved:
+        docs_skip_reason = "not confirmed"
+
+    ran_docs = False
+    needs_person: list[list[str]] = []
+    if doc_dir is None:
+        print("\n=== doc-review === skipped: no Doc folder found in this survey.")
+        board_row("skip", "doc-review", "no Doc folder found in this survey")
+    elif not classifying:
+        # The question never named a document, so a yes to it was consent for
+        # nothing here. Nothing may move and nothing is sent.
+        print(f"\n=== doc-review === skipped: {doc_dir.name} holds no document.")
+        board_row("skip", "doc-review", f"{doc_dir.name} holds no document")
+    elif not docs_approved:
+        print(f"\n=== doc-review === skipped: {docs_skip_reason}")
+        board_row("skip", "doc-review", docs_skip_reason)
+    else:
+        # Without an explicit config, run_read_path runs in FIXTURE mode,
+        # which replays canned test answers. Real documents must never meet
+        # canned answers, so --docs-live writes a live-mode config naming the
+        # backend and the committed prompt, and passes it explicitly.
+        docreview_dir.mkdir(parents=True, exist_ok=True)
+        # The unfiling step used to run here. It moved a mis-named file out of
+        # Doc/Questionnaires or Doc/Technical back to the top of Doc so intake
+        # would see it, and it moved without asking, on the strength of the
+        # billable-calls yes. It is gone because doc-check now proposes the
+        # rename and the filing in one visible list and asks before any of it
+        # happens: the two steps moved the same files in opposite directions,
+        # and the file paths on the screen were stale before it printed.
+        # unfile.py itself is untouched and still runs as its own script.
+        live_config = docreview_dir / "live_config.yaml"
+        prompt_path = (CODES / "docreview" / "classifier_prompt.txt").resolve()
+        # json.dumps, not bare f-string quoting: a JSON string is a valid
+        # YAML double-quoted scalar WITH the backslashes escaped. A raw
+        # Windows path inside YAML double quotes is an escape-sequence error
+        # on exactly the platform the bank gateway runs on.
+        lines = [
+            "mode: live",
+            "prompt:",
+            f"  path: {json.dumps(str(prompt_path))}",
+        ]
+        if backend == "wb_gateway":
+            gateway_model = gld_settings.get("MAIFACTORY_MODEL", "gpt-5.6-sol")
+            lines += [
+                "model:",
+                "  provider: wb_gateway",
+                f"  id: {json.dumps(gateway_model)}",
+            ]
+        live_config.write_text("\n".join(lines) + "\n")
+        # run_full, not the read path: it prints the doc-check screen and then
+        # asks its own typed yes before filing anything. The question above
+        # bought the model calls; it did not buy permission to move a file,
+        # and the two consents stay separate. Without --live the filing
+        # happens only on a yes typed there, and a run with no keyboard
+        # declines and files nothing.
+        code = run_step(
+            "doc-review",
+            [str(CODES / "docreview" / "run_full.py"),
+             "--doc-dir", str(doc_dir), "--out", str(docreview_dir),
+             "--model-config", str(live_config)],
+        )
+        # Exit 1 is a per-file filing failure, which still writes the review
+        # table and the audit log. Only 2 and 3 mean nothing was produced.
+        ran_docs = code in (0, 1)
+        if not ran_docs:
+            board_row("FAIL", "doc-review", f"exited with code {code}",
+                      _LAST_ELAPSED)
+        else:
+            logs = sorted(docreview_dir.glob("doc_actions_*.log"),
+                          key=lambda path: path.stat().st_mtime)
+            newest = logs[-1] if logs else None
+            mark, finding, needs_person = doc_review_row(
+                docreview_dir / "review_table.csv", newest)
+            filed = filed_count(newest)
+            if filed:
+                finding += f"; {filed} filed"
+            if code == 1:
+                mark, finding = "FAIL", finding + "; a file failed to move"
+            board_row(mark, "doc-review", finding, _LAST_ELAPSED)
+
+    # -- step 3: variable label completeness (free, local, report only) ----
     ui.step("variable completeness")
     varcomplete = None
     varproposals = None
@@ -714,6 +868,7 @@ def main() -> None:
     label_gaps: list[tuple[Path, Path]] = []
     completeness_started = time.perf_counter()
     totals = {"variables": 0, "complete": 0, "unresolved": 0, "failed": 0}
+    datasets: list[Path] = []
     if varcomplete is None:
         board_row("skip", "variable completeness",
                   "not run: the module could not be imported")
@@ -725,6 +880,11 @@ def main() -> None:
                       "no .dta in Data/Stata yet")
         completeness_root = (metadata_dir / "variable_completeness"
                              if len(datasets) > 1 else metadata_dir)
+        # One row per dataset, collected first and drawn as a table below.
+        # A run of sentences hid the one dataset that mattered among the
+        # ones that were fine.
+        rows: list[list[Any]] = []
+        notes: list[str] = []
         for dataset in datasets:
             try:
                 summary = varcomplete.check(survey, dataset)
@@ -737,43 +897,59 @@ def main() -> None:
             except Exception as exc:
                 # A crash on one dataset is a failure to report, and it must
                 # not hide the remaining datasets or read as a clean skip.
-                print(f"   FAILED {dataset.name}: {type(exc).__name__}: {exc}")
                 totals["failed"] += 1
+                notes.append(f"{dataset.name}: FAILED, "
+                             f"{type(exc).__name__}: {exc}")
+                rows.append([(dataset.name, "bold"), "-", "-", "-", "-",
+                             ("FAILED", "bold red"), f"[{len(notes)}]"])
                 continue
             counts = summary["counts"]
             totals["variables"] += counts["variables"]
             totals["complete"] += counts["complete"]
             totals["unresolved"] += counts["unresolved"]
-            print(f"   {dataset.name}: {counts['complete']}/{counts['variables']}"
-                  f" complete ({counts['closed_by_exact_source']} closed from"
-                  f" exact sources), {counts['partially_recovered']} partially"
-                  f" recovered, {counts['unresolved']} unresolved")
+            mark = ""
             if do_file:
-                print(f"     proposed label recovery (NOT run): {do_file.name}")
-            if counts["unresolved"]:
+                notes.append(f"{dataset.name}: proposed label recovery, NOT run: "
+                             f"{do_file.name}")
+                mark = f"[{len(notes)}]"
+            unresolved = counts["unresolved"]
+            rows.append([
+                (dataset.name, "bold"),
+                str(counts["variables"]),
+                str(counts["complete"]),
+                str(counts["closed_by_exact_source"]),
+                str(counts["partially_recovered"]),
+                (str(unresolved), "bold red" if unresolved else "green"),
+                mark,
+            ])
+            if unresolved:
                 label_gaps.append((dataset, target))
             elif varproposals is not None:
                 # Nothing to propose now. Proposal files from an earlier run
                 # would read as today's, so they go.
                 varproposals.remove_stale_outputs(target)
+        if rows:
+            ui.flat_table(
+                ["dataset", "variables", "complete", "exact", "partial",
+                 "unresolved", "note"],
+                rows,
+                justify={"variables": "right", "complete": "right",
+                         "exact": "right", "partial": "right",
+                         "unresolved": "right", "note": "right"},
+            )
+            if notes:
+                ui.footnotes(f"Notes ({len(notes)})", notes)
+            ui.styled("complete = every label known · exact = closed from an exact "
+                      "source · partial = some labels recovered", "dim")
 
     if varcomplete is not None and datasets:
         mark, finding = completeness_row(totals, len(datasets))
         board_row(mark, "variable completeness", finding,
                   format_elapsed(time.perf_counter() - completeness_started))
 
-    # -- the one question for everything that spends money -----------------
-    # Label proposals and doc-review share a flag, so they share a single
-    # confirmation, asked once here before either of them acts.
-    doc_dir = None
-    for candidate in (*sorted(survey.glob("*_M/Doc")), survey / "Doc",
-                      *sorted(survey.glob("*/Doc"))):
-        if candidate.is_dir():
-            doc_dir = candidate
-            break
-    backend = detect_model_backend()
-    top_docs, below_docs = count_documents(doc_dir)
-    classifying = doc_dir is not None and bool(top_docs or below_docs)
+    # -- step 4: label proposals from the documents (needs a model) --------
+    # Asked here, after the completeness table, because only now is it known
+    # how many datasets have a gap worth spending on.
     if varcomplete is None:
         labels_reason = "no label check ran"
     elif not datasets:
@@ -787,42 +963,30 @@ def main() -> None:
                          f"{totals['failed']} dataset(s) FAILED the label check")
     else:
         labels_reason = None
-    docs_action, docs_lines, docs_skip_reason = model_steps_plan(
+    labels_action, labels_lines, labels_skip_reason = model_steps_plan(
         enabled=args.docs_live is not False,
         explicit=args.docs_live is True,
         backend=backend,
+        scope="labels",
         label_gap_count=len(label_gaps) if varproposals is not None else 0,
         doc_dir=doc_dir,
         documents=top_docs,
         misfiled=below_docs,
         labels_reason=labels_reason,
     )
-    if docs_action == "ask":
-        ui.confirm_panel("billable model calls", docs_lines)
-        try:
-            answer = ui.ask("Type yes to run them: ")
-        except EOFError:
-            answer = ""
-        docs_approved = answer.strip().lower() == "yes"
-        if not docs_approved:
-            docs_skip_reason = "not confirmed"
-            print("skipped: not confirmed. No model call was made.")
-    else:
-        docs_approved = docs_action == "run"
-        ui.step("model steps")
-        for line in docs_lines:
-            print("   " + line)
+    labels_approved = step_consent(labels_action, labels_lines, "label proposals")
+    if labels_action == "ask" and not labels_approved:
+        labels_skip_reason = "not confirmed"
 
-    # -- step 1c: label proposals from the documents (needs a model) -------
     if not label_gaps:
         board_row("skip", "label proposals",
                   labels_reason or "every variable is resolved")
     elif varproposals is None:
         print("   label proposals skipped: the module could not be imported")
         board_row("skip", "label proposals", "module could not be imported")
-    elif not docs_approved:
-        print(f"   label proposals skipped: {docs_skip_reason}")
-        board_row("skip", "label proposals", docs_skip_reason)
+    elif not labels_approved:
+        print(f"   label proposals skipped: {labels_skip_reason}")
+        board_row("skip", "label proposals", labels_skip_reason)
     else:
         ui.step("label proposals")
         proposals_started = time.perf_counter()
@@ -869,88 +1033,6 @@ def main() -> None:
                                           unreadable, empty)
             board_row(mark, "label proposals", finding,
                       format_elapsed(time.perf_counter() - proposals_started))
-
-    # -- step 2: doc-review (needs a model backend) ------------------------
-    # doc_dir, backend and the approval were all settled above, with the one
-    # question that covers every step that spends.
-    ran_docs = False
-    needs_person: list[list[str]] = []
-    if doc_dir is None:
-        print("\n=== doc-review === skipped: no Doc folder found in this survey.")
-        board_row("skip", "doc-review", "no Doc folder found in this survey")
-    elif not classifying:
-        # The question never named a document, so a yes to it was consent for
-        # the label proposals only. Nothing may move and nothing is sent.
-        print(f"\n=== doc-review === skipped: {doc_dir.name} holds no document.")
-        board_row("skip", "doc-review", f"{doc_dir.name} holds no document")
-    elif not docs_approved:
-        print(f"\n=== doc-review === skipped: {docs_skip_reason}")
-        board_row("skip", "doc-review", docs_skip_reason)
-    else:
-        # Without an explicit config, run_read_path runs in FIXTURE mode,
-        # which replays canned test answers. Real documents must never meet
-        # canned answers, so --docs-live writes a live-mode config naming the
-        # backend and the committed prompt, and passes it explicitly.
-        docreview_dir.mkdir(parents=True, exist_ok=True)
-        # The unfiling step used to run here. It moved a mis-named file out of
-        # Doc/Questionnaires or Doc/Technical back to the top of Doc so intake
-        # would see it, and it moved without asking, on the strength of the
-        # billable-calls yes. It is gone because doc-check now proposes the
-        # rename and the filing in one visible list and asks before any of it
-        # happens: the two steps moved the same files in opposite directions,
-        # and the file paths on the screen were stale before it printed.
-        # unfile.py itself is untouched and still runs as its own script.
-        live_config = docreview_dir / "live_config.yaml"
-        prompt_path = (CODES / "docreview" / "classifier_prompt.txt").resolve()
-        # json.dumps, not bare f-string quoting: a JSON string is a valid
-        # YAML double-quoted scalar WITH the backslashes escaped. A raw
-        # Windows path inside YAML double quotes is an escape-sequence error
-        # on exactly the platform the bank gateway runs on.
-        lines = [
-            "mode: live",
-            "prompt:",
-            f"  path: {json.dumps(str(prompt_path))}",
-        ]
-        if backend == "wb_gateway":
-            gateway_model = gld_settings.get("MAIFACTORY_MODEL", "gpt-5.6-sol")
-            lines += [
-                "model:",
-                "  provider: wb_gateway",
-                f"  id: {json.dumps(gateway_model)}",
-            ]
-        live_config.write_text("\n".join(lines) + "\n")
-        print(f"\n(doc-review backend: {backend}; this step makes billable "
-              "model calls, one or more per document)")
-        # run_full, not the read path: it prints the doc-check screen and then
-        # asks its own typed yes before filing anything. The billable question
-        # answered above bought the model calls; it did not buy permission to
-        # move a file, and the two consents stay separate. Without --live the
-        # filing happens only on a yes typed here, and a run with no keyboard
-        # declines and files nothing.
-        code = run_step(
-            "doc-review",
-            [str(CODES / "docreview" / "run_full.py"),
-             "--doc-dir", str(doc_dir), "--out", str(docreview_dir),
-             "--model-config", str(live_config)],
-        )
-        # Exit 1 is a per-file filing failure, which still writes the review
-        # table and the audit log. Only 2 and 3 mean nothing was produced.
-        ran_docs = code in (0, 1)
-        if not ran_docs:
-            board_row("FAIL", "doc-review", f"exited with code {code}",
-                      _LAST_ELAPSED)
-        else:
-            logs = sorted(docreview_dir.glob("doc_actions_*.log"),
-                          key=lambda path: path.stat().st_mtime)
-            newest = logs[-1] if logs else None
-            mark, finding, needs_person = doc_review_row(
-                docreview_dir / "review_table.csv", newest)
-            filed = filed_count(newest)
-            if filed:
-                finding += f"; {filed} filed"
-            if code == 1:
-                mark, finding = "FAIL", finding + "; a file failed to move"
-            board_row(mark, "doc-review", finding, _LAST_ELAPSED)
 
     # -- end-of-run summary ------------------------------------------------
     # The board first, one line per step, then the verdict box. data-check

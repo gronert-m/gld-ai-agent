@@ -16,9 +16,25 @@ export WB_TEAM_NAME=your-team-name        # once per shell; setx on Windows
 `add-to-path.bat` once and it becomes `harmonization-readiness "C:\..."`,
 from any folder.)
 
-It runs data-check, runs doc-review when a model backend is available, writes
-everything to `<*_A_GLD>/Work/harmonization-readiness/`, and then opens the
-chat over the results. `--no-chat` runs the checks and stops.
+It runs the steps in order, one at a time, and asks beside the work rather
+than up front:
+
+1. **data-check** prints its table of datasets.
+2. **conversion** shows the plan and waits for a typed yes. On a yes it runs
+   Stata, then re-runs data-check, so the table you read last is the one
+   that judged the new `.dta` files.
+3. **doc-review** asks whether to spend on classifying, prints the doc-check
+   screen, and then asks a second time before it files or renames anything.
+4. **variable completeness** prints a table, one row per dataset.
+5. **label proposals** ask whether to spend, now that the table has said how
+   many datasets have a gap.
+
+Everything is written to `<*_A_GLD>/Work/harmonization-readiness/`, and then
+the chat opens over the results. `--no-chat` runs the checks and stops.
+
+Each billable step asks its own question, so a yes never covers work several
+screens away. The classifying yes buys the model calls; filing a document is
+a second yes, typed on the screen doc-check prints.
 
 Every step is on by default. The conversion asks for a typed yes before it
 runs Stata, and the two steps that call a model ask once before they spend.

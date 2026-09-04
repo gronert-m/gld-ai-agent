@@ -35,7 +35,8 @@ def history(*, at: str, converted_count: int) -> dict:
 
 
 class TestModelStepsPlan(unittest.TestCase):
-    """The single gate in front of every step that spends money."""
+    """The gate in front of a step that spends money. Each billable step
+    asks its own, beside the work it does."""
 
     def plan(self, **over):
         base = dict(enabled=True, explicit=False, backend="wb_gateway",
@@ -83,8 +84,13 @@ class TestModelStepsPlan(unittest.TestCase):
         self.assertIn("BILLABLE", body)
         self.assertIn("Propose labels", body)
         self.assertIn("Classify the documents", body)
-        # The honest fact about what classifying does NOT do.
-        self.assertIn("does not file any document", body)
+        # ASSERTION CHANGED. It used to require "does not file any document",
+        # which was true when the pipeline only ran the read path. doc-check
+        # now files after a second typed yes, so the old sentence would be a
+        # false promise on a consent panel. The new sentence says what
+        # actually happens, and that a separate yes gates it.
+        self.assertIn("Filing them asks you again", body)
+        self.assertIn("files nothing until you type yes", body)
         self.assertEqual(short, "")
 
     def test_an_explicit_flag_is_the_consent_and_skips_the_question(self):
@@ -92,12 +98,37 @@ class TestModelStepsPlan(unittest.TestCase):
         self.assertEqual(action, "run")
         self.assertIn("BILLABLE", " ".join(lines))
 
-    def test_misfiled_documents_are_announced_as_a_move(self):
+    def test_already_filed_documents_are_named_as_read_not_moved(self):
+        # ASSERTION CHANGED. It used to require the word MOVE, because the
+        # unfiling step pulled mis-named files out of the Doc subfolders
+        # before classifying. That step is gone, so promising a move would
+        # describe work that never happens.
         action, lines, short = self.plan(misfiled=3)
         body = " ".join(lines)
         self.assertEqual(action, "ask")
-        self.assertIn("MOVE", body)
-        self.assertIn("3 document(s)", body)
+        self.assertNotIn("MOVE", body)
+        self.assertIn("3 document(s) are already filed", body)
+        self.assertIn("not sent to the model", body)
+
+    def test_each_scope_asks_about_its_own_step_only(self):
+        docs = " ".join(self.plan(scope="documents")[1])
+        self.assertIn("Classify the documents", docs)
+        self.assertNotIn("Propose labels", docs)
+        labels = " ".join(self.plan(scope="labels")[1])
+        self.assertIn("Propose labels", labels)
+        self.assertNotIn("Classify the documents", labels)
+
+    def test_a_scope_with_no_work_skips_with_its_own_reason(self):
+        action, lines, short = self.plan(scope="documents", documents=0, misfiled=0)
+        self.assertEqual(action, "skip")
+        self.assertEqual(short, "no document to classify")
+        action, lines, short = self.plan(scope="labels", label_gap_count=0)
+        self.assertEqual(action, "skip")
+        self.assertEqual(short, "nothing to propose")
+
+    def test_one_item_says_step_and_two_say_steps(self):
+        self.assertIn("This step sends", " ".join(self.plan(scope="documents")[1]))
+        self.assertIn("These steps send", " ".join(self.plan()[1]))
 
     def test_documents_alone_are_enough_work_to_ask(self):
         action, _, _short = self.plan(label_gap_count=0)
@@ -312,6 +343,65 @@ class TestBoardRows(unittest.TestCase):
         self.assertEqual(steps, ["conversion", "data-check"])
         self.assertEqual(run_readiness._BOARD[-1][2], "after the re-check")
         run_readiness._BOARD.clear()
+
+
+class TestVerdict(unittest.TestCase):
+    """The readiness box. It must never say READY over a finding its own
+    report printed."""
+
+    def verdict(self, counts, can_begin=True) -> str:
+        import io
+        from contextlib import redirect_stdout
+        run_readiness.ui.force_plain()
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            run_readiness._verdict_summary(
+                Path("/x/meta"),
+                {"harmonization_can_begin": can_begin, "counts": counts})
+        return buf.getvalue()
+
+    def test_a_clean_survey_is_ready(self):
+        text = self.verdict({"names_total": 2, "names_agreed": 2})
+        self.assertIn("readiness: ready", text)
+
+    def test_a_duplicate_file_group_is_not_ready(self):
+        # The bug this pins: a survey holding one dataset twice was told it
+        # was READY, because the verdict counted three of the five findings.
+        text = self.verdict({"names_total": 2, "duplicate_file_groups": 1})
+        self.assertIn("readiness: needs_human", text)
+        self.assertIn("duplicate file groups: 1", text)
+
+    def test_a_format_nobody_could_read_is_not_ready(self):
+        text = self.verdict({"names_total": 2, "formats_not_read": 1})
+        self.assertIn("readiness: needs_human", text)
+        self.assertIn("formats not read: 1", text)
+
+    def test_every_finding_still_counts(self):
+        for key, label in (("names_disagreed", "disagreed"),
+                           ("names_not_checked", "not checked"),
+                           ("conversions_needed", "conversions outstanding")):
+            with self.subTest(key=key):
+                text = self.verdict({key: 1})
+                self.assertIn("readiness: needs_human", text)
+                self.assertIn(f"{label}: 1", text)
+
+    def test_no_dta_is_not_ready_whatever_else_is_clean(self):
+        text = self.verdict({}, can_begin=False)
+        self.assertIn("readiness: not_ready", text)
+        self.assertIn("Data/Stata has a .dta: no", text)
+
+    def test_the_first_line_says_what_it_measures(self):
+        # It used to print the JSON key raw, "harmonization_can_begin: yes",
+        # which next to the word READY was read as a verdict on the whole
+        # run. It measures one thing.
+        text = self.verdict({"names_total": 1, "names_agreed": 1})
+        self.assertIn("Data/Stata has a .dta: yes", text)
+        self.assertIn("harmonization has something to run on", text)
+        self.assertNotIn("harmonization_can_begin", text)
+
+    def test_the_box_says_it_reads_data_check_only(self):
+        text = self.verdict({"names_total": 1, "names_agreed": 1})
+        self.assertIn("this verdict reads data-check only", text)
 
 
 class TestFiledCount(unittest.TestCase):
