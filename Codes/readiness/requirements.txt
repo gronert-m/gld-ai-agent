@@ -9,6 +9,7 @@ pyyaml          # classifier config files
 python-docx     # Word document conversion
 # anthropic     # only for --provider anthropic, off the bank network
 rich            # styled terminal output (falls back to plain everywhere else)
+openpyxl        # the harmonizer workbook, read and written in place
 xlrd            # the pre-2007 .xls format, which openpyxl cannot open
 chardet         # what encoding a non-UTF-8 document is really in
 charset-normalizer  # a second opinion on the encoding; neither is right alone

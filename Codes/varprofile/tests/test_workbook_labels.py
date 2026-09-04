@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+"""Writing proposed labels into the harmonizer workbook.
+
+The raw .dta files are not touched by any of this. The target is the
+workbook the variable profiler builds.
+
+The one rule every test here defends: a label the NSO delivered is never
+overwritten. Only a blank cell is ever filled, and every row says where
+its label came from, so the workbook can never claim the dataset carries
+a label it does not carry.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import openpyxl
+
+import workbook_labels as wl
+
+PROFILE_HEAD = ["source_dataset", "variable", "variable_label", "storage_type"]
+VALUES_HEAD = ["source_dataset", "variable", "variable_label", "raw_value",
+               "value_label", "n_obs"]
+
+
+def build_workbook(path: Path, profile_rows, value_rows,
+                   with_source: bool = False) -> Path:
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = wl.PROFILE_SHEET
+    sheet.append(PROFILE_HEAD + ([wl.SOURCE_COLUMN] if with_source else []))
+    for row in profile_rows:
+        sheet.append(list(row))
+    values = book.create_sheet(wl.VALUES_SHEET)
+    values.append(VALUES_HEAD + ([wl.SOURCE_COLUMN] if with_source else []))
+    for row in value_rows:
+        values.append(list(row))
+    book.save(path)
+    book.close()
+    return path
+
+
+def read_sheet(path: Path, name: str):
+    book = openpyxl.load_workbook(path, read_only=True)
+    sheet = book[name]
+    rows = sheet.iter_rows(values_only=True)
+    head = list(next(rows))
+    body = [list(r) for r in rows]
+    book.close()
+    return head, body
+
+
+class WorkbookCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.book = build_workbook(
+            self.tmp / "geo_2023_harmonizer_workbook.xlsx",
+            profile_rows=[
+                ["hh.dta", "age", "Age of the person", "int"],
+                ["hh.dta", "sex", None, "byte"],
+                ["hh.dta", "region", "", "byte"],
+                ["other.dta", "sex", None, "byte"],
+            ],
+            value_rows=[
+                ["hh.dta", "sex", None, 1, None, 40],
+                ["hh.dta", "sex", None, 2, "Female", 60],
+                ["hh.dta", "sex", None, 9, None, 3],
+            ])
+
+    def proposals(self, sure=(), unsure=(), dataset="S_V01_M/Data/Stata/hh.dta"):
+        path = self.tmp / "document_label_proposals.json"
+        path.write_text(json.dumps({
+            "dataset": dataset,
+            "proposals_sure": list(sure),
+            "proposals_unsure": list(unsure),
+        }), encoding="utf-8")
+        return wl.load_proposals([path])
+
+    def profile(self):
+        return read_sheet(self.book, wl.PROFILE_SHEET)
+
+    def values(self):
+        return read_sheet(self.book, wl.VALUES_SHEET)
+
+
+class TestFindingTheWorkbook(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.survey = Path(self._tmp.name) / "GEO_2024_LFS"
+        self.work = self.survey / "GEO_2024_LFS_V01_M_V01_A_GLD" / "Work" / "pilot"
+        self.work.mkdir(parents=True)
+
+    def test_it_finds_a_workbook_under_work(self) -> None:
+        target = self.work / "geo_2024_harmonizer_workbook.xlsx"
+        target.write_bytes(b"x")
+        self.assertEqual([target], wl.find_workbooks(self.survey))
+
+    def test_no_workbook_is_an_empty_list_not_an_error(self) -> None:
+        """The profiler is a separate manual step. A survey it never ran
+        for is a plain skip, never a fault."""
+        self.assertEqual([], wl.find_workbooks(self.survey))
+
+    def test_a_survey_folder_that_does_not_exist_is_empty(self) -> None:
+        self.assertEqual([], wl.find_workbooks(self.survey / "nope"))
+
+    def test_an_excel_lock_file_is_not_a_workbook(self) -> None:
+        (self.work / "~$geo_harmonizer_workbook.xlsx").write_bytes(b"x")
+        self.assertEqual([], wl.find_workbooks(self.survey))
+
+    def test_a_workbook_outside_work_is_not_picked_up(self) -> None:
+        loose = self.survey / "geo_2024_harmonizer_workbook.xlsx"
+        loose.write_bytes(b"x")
+        self.assertEqual([], wl.find_workbooks(self.survey))
+
+    def test_two_workbooks_are_both_returned_so_nobody_guesses(self) -> None:
+        first = self.work / "a_harmonizer_workbook.xlsx"
+        second = self.work / "b_harmonizer_workbook.xlsx"
+        first.write_bytes(b"x")
+        second.write_bytes(b"x")
+        self.assertEqual([first, second], wl.find_workbooks(self.survey))
+
+
+class TestReadingTheProposals(WorkbookCase):
+    def test_the_join_is_on_the_dataset_file_name(self) -> None:
+        """The proposals hold a survey-relative path, the workbook holds a
+        bare file name."""
+        found = self.proposals(sure=[{"variable": "sex",
+                                      "proposed_variable_label": "Sex"}])
+        self.assertIn(("hh.dta", "sex"), found["variables"])
+
+    def test_sure_and_unsure_are_both_carried_and_marked(self) -> None:
+        found = self.proposals(
+            sure=[{"variable": "sex", "proposed_variable_label": "Sex"}],
+            unsure=[{"variable": "region", "proposed_variable_label": "Region?"}])
+        self.assertEqual(wl.SURE, found["variables"][("hh.dta", "sex")][1])
+        self.assertEqual(wl.UNSURE, found["variables"][("hh.dta", "region")][1])
+
+    def test_value_codes_normalise_to_the_same_string(self) -> None:
+        found = self.proposals(sure=[{
+            "variable": "sex", "proposed_variable_label": "Sex",
+            "proposed_value_labels": {"1": "Male", "2.0": "Female"}}])
+        self.assertIn(("hh.dta", "sex", "1"), found["values"])
+        self.assertIn(("hh.dta", "sex", "2"), found["values"])
+
+    def test_a_damaged_report_is_skipped_not_fatal(self) -> None:
+        bad = self.tmp / "bad.json"
+        bad.write_text("{not json", encoding="utf-8")
+        good = self.tmp / "document_label_proposals.json"
+        good.write_text(json.dumps({
+            "dataset": "hh.dta",
+            "proposals_sure": [{"variable": "sex",
+                                "proposed_variable_label": "Sex"}]}))
+        found = wl.load_proposals([bad, good, self.tmp / "missing.json"])
+        self.assertIn(("hh.dta", "sex"), found["variables"])
+
+
+class TestThePlanWritesNothing(WorkbookCase):
+    def test_planning_leaves_the_file_alone(self) -> None:
+        before = self.book.read_bytes()
+        wl.plan(self.book, self.proposals(
+            sure=[{"variable": "sex", "proposed_variable_label": "Sex"}]))
+        self.assertEqual(before, self.book.read_bytes())
+
+    def test_the_plan_counts_what_would_be_filled(self) -> None:
+        outcome = wl.plan(self.book, self.proposals(
+            sure=[{"variable": "sex", "proposed_variable_label": "Sex",
+                   "proposed_value_labels": {"1": "Male", "9": "Not stated"}}]))
+        self.assertEqual(1, outcome["sheets"][wl.PROFILE_SHEET]["filled"])
+        self.assertEqual(2, outcome["sheets"][wl.VALUES_SHEET]["filled"])
+
+    def test_a_missing_sheet_is_recorded_not_raised(self) -> None:
+        book = openpyxl.Workbook()
+        book.active.title = "something_else"
+        path = self.tmp / "thin_harmonizer_workbook.xlsx"
+        book.save(path)
+        book.close()
+        outcome = wl.plan(path, {"variables": {}, "values": {}})
+        self.assertIn(wl.PROFILE_SHEET, outcome["missing"])
+        self.assertIn(wl.VALUES_SHEET, outcome["missing"])
+
+
+class TestWriting(WorkbookCase):
+    def apply(self, **kwargs):
+        return wl.apply(self.book, self.proposals(**kwargs))
+
+    def rows_by_variable(self):
+        head, body = self.profile()
+        return head, {row[head.index("variable")]: row for row in body
+                      if row[head.index("source_dataset")] == "hh.dta"}
+
+    def test_a_blank_variable_label_is_filled_and_marked(self) -> None:
+        self.apply(sure=[{"variable": "sex",
+                          "proposed_variable_label": "Sex of the person"}])
+        head, rows = self.rows_by_variable()
+        self.assertEqual("Sex of the person",
+                         rows["sex"][head.index("variable_label")])
+        self.assertEqual(wl.SURE, rows["sex"][head.index(wl.SOURCE_COLUMN)])
+
+    def test_an_unsure_proposal_says_unsure(self) -> None:
+        self.apply(unsure=[{"variable": "sex",
+                            "proposed_variable_label": "Sex, inferred"}])
+        head, rows = self.rows_by_variable()
+        self.assertEqual(wl.UNSURE, rows["sex"][head.index(wl.SOURCE_COLUMN)])
+
+    def test_a_label_the_nso_delivered_is_never_overwritten(self) -> None:
+        """The rule the whole module exists for."""
+        self.apply(sure=[{"variable": "age",
+                          "proposed_variable_label": "SOMETHING ELSE"}])
+        head, rows = self.rows_by_variable()
+        self.assertEqual("Age of the person",
+                         rows["age"][head.index("variable_label")])
+        self.assertEqual(wl.RAW, rows["age"][head.index(wl.SOURCE_COLUMN)])
+
+    def test_an_empty_string_counts_as_blank(self) -> None:
+        self.apply(sure=[{"variable": "region",
+                          "proposed_variable_label": "Region of residence"}])
+        head, rows = self.rows_by_variable()
+        self.assertEqual("Region of residence",
+                         rows["region"][head.index("variable_label")])
+
+    def test_another_dataset_with_the_same_variable_name_is_not_touched(self) -> None:
+        """sex exists in hh.dta and in other.dta. A proposal about one must
+        not label the other."""
+        self.apply(sure=[{"variable": "sex", "proposed_variable_label": "Sex"}])
+        head, body = self.profile()
+        other = [r for r in body
+                 if r[head.index("source_dataset")] == "other.dta"][0]
+        self.assertIsNone(other[head.index("variable_label")])
+
+    def test_blank_value_labels_are_filled_and_the_labelled_one_is_kept(self) -> None:
+        self.apply(sure=[{"variable": "sex", "proposed_variable_label": "Sex",
+                          "proposed_value_labels": {"1": "Male",
+                                                    "2": "SOMETHING ELSE",
+                                                    "9": "Not stated"}}])
+        head, body = self.values()
+        by_code = {row[head.index("raw_value")]: row for row in body}
+        self.assertEqual("Male", by_code[1][head.index("value_label")])
+        self.assertEqual("Female", by_code[2][head.index("value_label")])
+        self.assertEqual(wl.RAW, by_code[2][head.index(wl.SOURCE_COLUMN)])
+        self.assertEqual("Not stated", by_code[9][head.index("value_label")])
+
+    def test_the_source_column_is_added_when_it_is_missing(self) -> None:
+        head, _ = self.profile()
+        self.assertNotIn(wl.SOURCE_COLUMN, head)
+        self.apply(sure=[{"variable": "sex", "proposed_variable_label": "Sex"}])
+        head, _ = self.profile()
+        self.assertIn(wl.SOURCE_COLUMN, head)
+
+    def test_an_existing_source_column_is_reused_not_duplicated(self) -> None:
+        self.book = build_workbook(
+            self.tmp / "again_harmonizer_workbook.xlsx",
+            profile_rows=[["hh.dta", "sex", None, "byte", None]],
+            value_rows=[], with_source=True)
+        self.apply(sure=[{"variable": "sex", "proposed_variable_label": "Sex"}])
+        head, _ = self.profile()
+        self.assertEqual(1, head.count(wl.SOURCE_COLUMN))
+
+    def test_running_twice_changes_nothing_the_second_time(self) -> None:
+        self.apply(sure=[{"variable": "sex", "proposed_variable_label": "Sex"}])
+        second = self.apply(sure=[{"variable": "sex",
+                                   "proposed_variable_label": "Sex"}])
+        self.assertEqual(0, second["filled"])
+        self.assertEqual(0, second["marked_raw"])
+
+    def test_a_second_run_does_not_relabel_a_proposal_as_raw(self) -> None:
+        """The trap in filling the same cell a raw label would occupy: on
+        the next run the cell is no longer blank, and a naive rule would
+        call it raw and lose the fact that a model wrote it."""
+        self.apply(sure=[{"variable": "sex", "proposed_variable_label": "Sex"}])
+        self.apply(sure=[{"variable": "sex", "proposed_variable_label": "Sex"}])
+        head, rows = self.rows_by_variable()
+        self.assertEqual(wl.SURE, rows["sex"][head.index(wl.SOURCE_COLUMN)])
+
+    def test_a_label_typed_by_a_person_after_the_plan_wins(self) -> None:
+        """apply recomputes the plan against the file as it is NOW, so a
+        person who filled the cell themselves between the question and the
+        answer keeps their own words."""
+        proposals = self.proposals(sure=[{"variable": "sex",
+                                          "proposed_variable_label": "Sex"}])
+        wl.plan(self.book, proposals)
+        book = openpyxl.load_workbook(self.book)
+        book[wl.PROFILE_SHEET].cell(3, 3).value = "Typed by a person"
+        book.save(self.book)
+        book.close()
+        wl.apply(self.book, proposals)
+        head, rows = self.rows_by_variable()
+        self.assertEqual("Typed by a person",
+                         rows["sex"][head.index("variable_label")])
+        self.assertEqual(wl.RAW, rows["sex"][head.index(wl.SOURCE_COLUMN)])
+
+    def test_nothing_to_do_writes_no_file(self) -> None:
+        self.book = build_workbook(
+            self.tmp / "done_harmonizer_workbook.xlsx",
+            profile_rows=[["hh.dta", "sex", "Sex", "byte", wl.RAW]],
+            value_rows=[], with_source=True)
+        outcome = self.apply(sure=[{"variable": "sex",
+                                    "proposed_variable_label": "Sex"}])
+        self.assertFalse(outcome["written"])
+
+    def test_the_workbook_is_still_readable_afterwards(self) -> None:
+        self.apply(sure=[{"variable": "sex", "proposed_variable_label": "Sex"}])
+        book = openpyxl.load_workbook(self.book)
+        self.assertIn(wl.PROFILE_SHEET, book.sheetnames)
+        self.assertIn(wl.VALUES_SHEET, book.sheetnames)
+        book.close()
+        self.assertFalse((self.book.parent
+                          / (self.book.name + ".part")).exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

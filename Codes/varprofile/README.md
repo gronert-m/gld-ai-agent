@@ -121,3 +121,63 @@ python3 -m pytest tests/ -q
 
 No model, no network. The tests build real `.sav`/`.dta` pairs to exercise
 the label-loss recovery that motivates the whole check.
+
+## Writing the labels into the harmonizer workbook
+
+`workbook_labels.py` puts the proposals somewhere a person can use them,
+without touching the data.
+
+**The raw `.dta` files are never written to by anything in this folder.** The
+generated do-file has its `save` line commented out, and this step does not go
+near the datasets at all. Its target is the workbook the variable profiler
+builds, `<survey>/…_A_GLD/Work/…/<stub>_harmonizer_workbook.xlsx`, and inside it
+two sheets: `raw_variable_profile` and `categorical_values`.
+
+### The rule every write obeys
+
+**A label the NSO delivered is never overwritten. Only a BLANK cell is filled.**
+A survey that already says what a variable means is the authority on it, and a
+proposal that argued with it would destroy the only record of what was actually
+delivered.
+
+Because a proposal goes into the same cell a raw label would occupy, every row
+gets a `label_source` column saying where its label came from:
+
+| `label_source` | Means |
+|---|---|
+| `raw` | the label came with the dataset |
+| `proposed (sure)` | a model read it out of the survey's own documents |
+| `proposed (unsure)` | a model inferred it and said so |
+| (blank) | still unlabelled, and nothing was found |
+
+Without that column the workbook would claim the dataset carries a label it does
+not carry. Both `sure` and `unsure` proposals are written, because the workbook
+is a review artifact a person reads, not a script that runs, and an unsure lead
+with its evidence is still worth having as long as it is labelled unsure.
+
+### How the step behaves
+
+It runs after the label proposals and **asks before it writes anything**. The
+question states the counts per sheet, and nothing is written on anything but a
+typed yes.
+
+The question is only asked when there is something to write. No proposals, no
+workbook, or every covered cell already filled: the run says so in one line and
+moves on. A question whose only useful answer is no is not worth a keystroke.
+
+The workbook is found by searching the survey's `Work` folder, because the
+profiler writes into its own project folder and a workbook only reaches the
+survey when somebody copies it there. Zero found is a plain skip, not a fault:
+the profiler is a separate manual workflow. More than one found is ambiguous, so
+none is chosen and `--workbook` names the one you mean.
+
+### Two properties worth knowing
+
+**It is idempotent.** A second run finds the cell already filled, leaves it
+alone, and does not re-mark a row an earlier run decided. That last part matters:
+a naive rule would see the non-blank cell on run two and call it `raw`, losing
+the fact that a model wrote it.
+
+**A person's own words win.** `apply` recomputes the plan against the file as it
+is at that moment, so a label somebody typed into the workbook between the
+question and the answer is treated as raw and kept.

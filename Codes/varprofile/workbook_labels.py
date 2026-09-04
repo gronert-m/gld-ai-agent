@@ -1,0 +1,258 @@
+"""Write proposed labels into the harmonizer workbook, never into the data.
+
+The raw ``.dta`` files are never touched by anything here. The target is
+the workbook the variable profiler builds,
+``<survey>/…_A_GLD/Work/…/<stub>_harmonizer_workbook.xlsx``, and inside it
+two sheets:
+
+    raw_variable_profile   one row per dataset + variable, with variable_label
+    categorical_values     one row per dataset + variable + raw_value,
+                           with value_label
+
+THE RULE THAT GOVERNS EVERY WRITE: a label the NSO delivered is never
+overwritten. Only a BLANK label cell is ever filled. A survey that already
+says what a variable means is the authority on it, and a proposal that
+argued with it would destroy the only record of what was actually
+delivered.
+
+Every row gets a ``label_source`` column saying where its label came from:
+
+    raw                 the label came with the dataset
+    proposed (sure)     a model read it out of the survey's own documents
+    proposed (unsure)   a model inferred it and said so
+    (blank)             still unlabelled, and nothing was found
+
+That column is what keeps the sheet honest once a proposal is written into
+the same cell a raw label would occupy. Without it the workbook would
+claim the dataset carries a label it does not carry.
+
+The step is idempotent. A second run finds the cell already filled, leaves
+it alone, and does not re-mark a row an earlier run decided.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Iterable
+
+WORKBOOK_GLOB = "*_harmonizer_workbook.xlsx"
+PROFILE_SHEET = "raw_variable_profile"
+VALUES_SHEET = "categorical_values"
+SOURCE_COLUMN = "label_source"
+
+RAW = "raw"
+SURE = "proposed (sure)"
+UNSURE = "proposed (unsure)"
+
+
+# --- finding the workbook -------------------------------------------------
+
+def find_workbooks(survey_root: Path | str) -> list[Path]:
+    """Every harmonizer workbook under the survey's Work folder.
+
+    The profiler writes into its own project folder, so a workbook only
+    reaches the survey when somebody copies it there. That is the layout
+    seen in practice: …_A_GLD/Work/<something>/<stub>_harmonizer_workbook.xlsx.
+
+    Returns a LIST on purpose. Zero means the profiler has not been run
+    for this survey, which is a plain skip and not a fault. More than one
+    is ambiguous, and guessing which workbook a person meant to edit is
+    exactly the wrong thing to do.
+    """
+    root = Path(survey_root)
+    if not root.is_dir():
+        return []
+    found = [path for path in root.rglob(WORKBOOK_GLOB)
+             if path.is_file()
+             and not path.name.startswith("~$")     # an Excel lock file
+             and "Work" in path.parts]
+    return sorted(found)
+
+
+# --- reading the proposals ------------------------------------------------
+
+def _code(value: Any) -> str:
+    """A value code as a comparable string. The workbook stores 2, the
+    proposal stores "2", and 2.0 arrives from a float column."""
+    try:
+        return str(int(float(str(value).strip())))
+    except (TypeError, ValueError):
+        return str(value).strip()
+
+
+def _dataset_name(value: Any) -> str:
+    """Just the file name. The proposals hold a survey-relative path and
+    the workbook holds a bare file name, so the join is on the name."""
+    return Path(str(value or "")).name
+
+
+def load_proposals(paths: Iterable[Path | str]) -> dict[str, dict]:
+    """Every proposal from one or more ``document_label_proposals.json``.
+
+    Returns two lookups:
+
+        variables[(dataset, variable)]        -> (label, certainty)
+        values[(dataset, variable, code)]     -> (label, certainty)
+    """
+    variables: dict[tuple[str, str], tuple[str, str]] = {}
+    values: dict[tuple[str, str, str], tuple[str, str]] = {}
+    for path in paths:
+        path = Path(path)
+        if not path.is_file():
+            continue
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            # A damaged report is skipped. One bad file must not stop the
+            # proposals from every other dataset reaching the workbook.
+            continue
+        dataset = _dataset_name(report.get("dataset"))
+        for bucket, certainty in (("proposals_sure", SURE),
+                                  ("proposals_unsure", UNSURE)):
+            for entry in report.get(bucket, []) or []:
+                name = str(entry.get("variable") or "")
+                if not name:
+                    continue
+                label = entry.get("proposed_variable_label")
+                if label:
+                    variables.setdefault((dataset, name), (str(label), certainty))
+                for code, value_label in (entry.get("proposed_value_labels")
+                                          or {}).items():
+                    if value_label:
+                        values.setdefault((dataset, name, _code(code)),
+                                          (str(value_label), certainty))
+    return {"variables": variables, "values": values}
+
+
+# --- the sheets -----------------------------------------------------------
+
+def _headers(sheet) -> dict[str, int]:
+    """Column name to 1-based index, from the first row."""
+    return {str(cell.value): index
+            for index, cell in enumerate(sheet[1], start=1)
+            if cell.value is not None}
+
+
+def _blank(value: Any) -> bool:
+    return value is None or not str(value).strip()
+
+
+def _plan_sheet(sheet, label_column: str, key_of, lookup) -> list[dict]:
+    """What would change in one sheet. Reads only, writes nothing."""
+    headers = _headers(sheet)
+    if label_column not in headers or "variable" not in headers:
+        return []
+    label_at = headers[label_column]
+    source_at = headers.get(SOURCE_COLUMN)
+    changes: list[dict] = []
+    for row in range(2, sheet.max_row + 1):
+        marked = sheet.cell(row, source_at).value if source_at else None
+        if not _blank(marked):
+            # An earlier run already decided about this row. Deciding again
+            # would relabel a proposal as raw the moment it was written.
+            continue
+        label = sheet.cell(row, label_at).value
+        if not _blank(label):
+            changes.append({"row": row, "mark": RAW, "label": None})
+            continue
+        found = lookup.get(key_of(sheet, headers, row))
+        if found is None:
+            continue
+        changes.append({"row": row, "mark": found[1], "label": found[0]})
+    return changes
+
+
+def _variable_key(sheet, headers, row) -> tuple[str, str]:
+    return (_dataset_name(sheet.cell(row, headers["source_dataset"]).value)
+            if "source_dataset" in headers else "",
+            str(sheet.cell(row, headers["variable"]).value or ""))
+
+
+def _value_key(sheet, headers, row) -> tuple[str, str, str]:
+    dataset, variable = _variable_key(sheet, headers, row)
+    code = (sheet.cell(row, headers["raw_value"]).value
+            if "raw_value" in headers else None)
+    return (dataset, variable, _code(code))
+
+
+def plan(workbook_path: Path | str, proposals: dict) -> dict:
+    """What writing the proposals would do, without writing anything.
+
+    The confirmation screen is built from this, so a person sees the real
+    numbers before typing yes rather than after.
+    """
+    import openpyxl  # noqa: PLC0415 - only this step needs it
+
+    path = Path(workbook_path)
+    book = openpyxl.load_workbook(path)
+    try:
+        result: dict[str, Any] = {"workbook": str(path), "sheets": {},
+                                  "filled": 0, "marked_raw": 0, "missing": []}
+        for sheet_name, label_column, key_of, lookup in (
+                (PROFILE_SHEET, "variable_label", _variable_key,
+                 proposals["variables"]),
+                (VALUES_SHEET, "value_label", _value_key, proposals["values"])):
+            if sheet_name not in book.sheetnames:
+                result["missing"].append(sheet_name)
+                continue
+            changes = _plan_sheet(book[sheet_name], label_column, key_of, lookup)
+            filled = [c for c in changes if c["label"] is not None]
+            result["sheets"][sheet_name] = {
+                "filled": len(filled),
+                "sure": sum(1 for c in filled if c["mark"] == SURE),
+                "unsure": sum(1 for c in filled if c["mark"] == UNSURE),
+                "marked_raw": len(changes) - len(filled),
+                "changes": changes,
+            }
+            result["filled"] += len(filled)
+            result["marked_raw"] += len(changes) - len(filled)
+        return result
+    finally:
+        book.close()
+
+
+def apply(workbook_path: Path | str, proposals: dict) -> dict:
+    """Write the proposals into the workbook. Only blank labels are filled.
+
+    The plan is recomputed here rather than passed in, so the cells are
+    checked again against the file as it is NOW. A person may have opened
+    the workbook and typed a label in themselves between the question and
+    the answer, and theirs must win.
+
+    The file is written through a temporary name and moved into place, so
+    an interrupted write cannot leave a half-saved workbook where a
+    complete one used to be.
+    """
+    import openpyxl  # noqa: PLC0415
+
+    path = Path(workbook_path)
+    outcome = plan(path, proposals)
+    if not outcome["filled"] and not outcome["marked_raw"]:
+        outcome["written"] = False
+        return outcome
+
+    book = openpyxl.load_workbook(path)
+    try:
+        for sheet_name, label_column in ((PROFILE_SHEET, "variable_label"),
+                                         (VALUES_SHEET, "value_label")):
+            detail = outcome["sheets"].get(sheet_name)
+            if detail is None:
+                continue
+            sheet = book[sheet_name]
+            headers = _headers(sheet)
+            source_at = headers.get(SOURCE_COLUMN)
+            if source_at is None:
+                source_at = (max(headers.values()) if headers else 0) + 1
+                sheet.cell(1, source_at).value = SOURCE_COLUMN
+            label_at = headers[label_column]
+            for change in detail["changes"]:
+                if change["label"] is not None:
+                    sheet.cell(change["row"], label_at).value = change["label"]
+                sheet.cell(change["row"], source_at).value = change["mark"]
+        temp = path.with_name(path.name + ".part")
+        book.save(temp)
+    finally:
+        book.close()
+    temp.replace(path)
+    outcome["written"] = True
+    return outcome

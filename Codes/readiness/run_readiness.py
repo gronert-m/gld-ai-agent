@@ -91,6 +91,9 @@ REQUIRED_PACKAGES = {
     "yaml": "pyyaml",
     "docx": "python-docx",
     "rich": "rich",
+    # Reading and writing the harmonizer workbook, so proposed labels can
+    # be filled into its blank cells instead of into the raw datasets.
+    "openpyxl": "openpyxl",
     # The pre-2007 Excel format. openpyxl cannot open it, and a statistics
     # office that published in 2003 published .xls: every data dictionary
     # and layout in the Thai LFS folders is one.
@@ -424,6 +427,87 @@ def ask_to(action: str, lines: list[str], title: str) -> bool:
         # A scheduled run has no keyboard, and silence is never consent.
         answer = ""
     return answer.strip().lower() == "yes"
+
+
+def write_labels_to_workbook(survey: Path, label_gaps: list, override) -> None:
+    """Offer to write the proposed labels into the harmonizer workbook.
+
+    The raw datasets are never touched. The workbook is the profiler's
+    review artifact, and only a BLANK label cell in it is ever filled. A
+    label the NSO delivered stays exactly as delivered, and every row is
+    marked with where its label came from, so the sheet can never claim
+    the dataset carries a label it does not carry.
+
+    Nothing here is asked unless there is something to write. A run with
+    no proposals, or no workbook, says so in one line and moves on: a
+    question whose only useful answer is no is not worth a keystroke.
+    """
+    try:
+        sys.path.insert(0, str(CODES / "varprofile"))
+        import workbook_labels  # noqa: PLC0415
+    except Exception as exc:  # noqa: BLE001
+        print(f"   labels not written: the module would not load ({exc})")
+        return
+
+    reports = [Path(target) / "document_label_proposals.json"
+               for _, target in label_gaps]
+    proposals = workbook_labels.load_proposals(reports)
+    if not proposals["variables"] and not proposals["values"]:
+        return
+
+    if override:
+        books = [Path(override)]
+    else:
+        books = workbook_labels.find_workbooks(survey)
+    ui.step("labels into the variable profile")
+    if not books:
+        print("   no harmonizer workbook under this survey's Work folder.")
+        print("   Run the variable profiler first, or pass --workbook <path>.")
+        return
+    if len(books) > 1:
+        print(f"   {len(books)} harmonizer workbooks found, so none was "
+              "chosen. Name the one you mean with --workbook:")
+        for book in books:
+            print(f"     {book}")
+        return
+
+    book = books[0]
+    try:
+        outcome = workbook_labels.plan(book, proposals)
+    except Exception as exc:  # noqa: BLE001 - a bad workbook is not a crash
+        print(f"   {book.name} could not be read: {type(exc).__name__}: {exc}")
+        return
+    for sheet in outcome["missing"]:
+        print(f"   {book.name} has no {sheet} sheet, so it was left alone.")
+    if not outcome["filled"]:
+        print(f"   {book.name}: every label cell the proposals cover is "
+              "already filled. Nothing to write.")
+        return
+
+    lines = [f"WRITE {outcome['filled']} proposed label(s) into {book.name}.",
+             ""]
+    for name, detail in outcome["sheets"].items():
+        if detail["filled"]:
+            lines.append(f"  {name}: {detail['filled']} blank cell(s) "
+                         f"({detail['sure']} sure, {detail['unsure']} unsure)")
+    lines += ["",
+              "Only BLANK cells are filled. A label the survey already "
+              "carries is",
+              "never overwritten, and every row gets a label_source column "
+              "saying",
+              "whether its label is raw or proposed.",
+              "",
+              "The raw .dta files are not touched by this."]
+    if not ask_to("write the labels", lines, "write labels into the workbook"):
+        print("   nothing written.")
+        return
+    try:
+        written = workbook_labels.apply(book, proposals)
+    except Exception as exc:  # noqa: BLE001
+        print(f"   FAILED to write {book.name}: {type(exc).__name__}: {exc}")
+        return
+    print(f"   {book.name}: {written['filled']} label(s) written, "
+          f"{written['marked_raw']} row(s) marked as raw.")
 
 
 def step_consent(action: str, lines: list[str], step: str) -> bool:
@@ -773,6 +857,11 @@ def main() -> None:
     parser.add_argument("--no-docs", dest="docs_live", action="store_false",
                         help="skip the label proposals and doc-review; makes "
                              "no model call and moves no document")
+    parser.add_argument("--workbook", default=None,
+                        help="the harmonizer workbook to write the proposed "
+                             "labels into. Only needed when the survey holds "
+                             "more than one, or the workbook lives outside "
+                             "the survey's Work folder")
     parser.add_argument("--no-chat", action="store_true",
                         help="run the checks and stop; do not open the chat")
     parser.add_argument("--no-install", action="store_true",
@@ -1276,6 +1365,11 @@ def main() -> None:
                                           unreadable, empty)
             board_row(mark, "label proposals", finding,
                       format_elapsed(time.perf_counter() - proposals_started))
+
+    # -- write the labels into the harmonizer workbook ---------------------
+    # The raw .dta files are NEVER touched. The target is the workbook the
+    # variable profiler builds, and only its blank label cells are filled.
+    write_labels_to_workbook(survey, label_gaps, getattr(args, "workbook", None))
 
     # -- end-of-run summary ------------------------------------------------
     # The board first, one line per step, then the verdict box. data-check
