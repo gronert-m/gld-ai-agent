@@ -26,17 +26,20 @@ the same: run the readiness `--configure` interview once and wba works too.
 
 ## Tool packs
 
-Extra capabilities live in `Codes/tools` and are mounted by name:
+Extra capabilities live in `Codes/tools` and mount by themselves:
 
 ```
-wba.bat "C:\GLD" --pack gld --pack nesstar
+wba.bat "C:\path\to\any\folder"
 ```
 
-- `gld` adds the three read-only GLD audits: the folder and do-file checks,
-  the variable-coding trace, and the ISIC/ISCO code-shape sweep.
-- `nesstar` adds `convert_nesstar_to_dta`, which turns a `.Nesstar` container
-  into one Stata file per dataset. It writes, so it goes through the same red
-  confirmation box as every other write here. It needs
+That is the whole command. Both tool packs from `Codes\tools` mount by
+themselves, so there is no flag to remember:
+
+- the three read-only GLD audits: the folder and do-file checks, the
+  variable-coding trace, and the ISIC/ISCO code-shape sweep;
+- `convert_nesstar_to_dta`, which turns a `.Nesstar` container into one Stata
+  file per dataset. It writes, so it goes through the same red confirmation
+  box as every other write here, and it needs
   `pip install "nesstar-converter>=1.0.7,<2"`. Every conversion also writes a
   re-runnable script into the raw folder's `Programs\` and, when the folder
   follows the GLD layout, a report and two receipts under
@@ -44,7 +47,9 @@ wba.bat "C:\GLD" --pack gld --pack nesstar
   or higher, not at the `_V01_M` folder, or the receipts have nowhere to go
   and the report says they were skipped.
 
-Without `--pack` the agent carries only its own tools.
+Nothing a pack adds costs anything until it is called, and the audits change
+nothing. Two switches narrow it: `--pack gld` mounts only that one, and
+`--no-packs` mounts none.
 
 ## What run_command can reach (read this before using it)
 

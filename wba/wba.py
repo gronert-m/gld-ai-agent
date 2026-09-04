@@ -47,6 +47,11 @@ MAX_OUTPUT_CHARS = 20_000
 MAX_LIST_ENTRIES = 300
 COMMAND_TIMEOUT_SECONDS = 1800
 WBA_DIRNAME = ".wba"
+# Every pack in Codes/tools. All of them mount unless the operator says
+# otherwise: nothing here costs anything until it is called, the audits are
+# read-only, and the one tool that writes is gated behind the same red box as
+# every other write. Having to remember a flag is how a capability goes unused.
+ALL_PACKS = ("gld", "nesstar")
 
 # open_file launches a file's default application. Only formats whose "open"
 # association shows content (never runs code) are listed; see the note inside.
@@ -462,6 +467,11 @@ def mount_packs(names: list[str], workspace: Path):
     if not names:
         return None
     tools_dir = HERE.parent / "Codes" / "tools"
+    if not tools_dir.is_dir():
+        # The packs are mounted by default now, so a checkout without that
+        # folder must still give a working agent rather than no agent.
+        print(f"tool packs not mounted: no folder {tools_dir}")
+        return None
     if str(tools_dir) not in sys.path:
         sys.path.insert(0, str(tools_dir))
     from packs import gld_pack, nesstar_pack  # noqa: PLC0415
@@ -514,17 +524,27 @@ def build_dispatch(tools: WorkspaceTools, registry=None):
     return dispatch
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
+    """The command line, in one place so a test can read the defaults."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path,
                         help="the folder this agent works in")
     parser.add_argument("--provider", choices=("company", "anthropic"),
                         default="company")
-    parser.add_argument("--pack", action="append", default=[],
-                        choices=["gld", "nesstar"],
-                        help="mount a tool pack from Codes/tools; repeatable "
-                             "(gld: the read-only GLD audits. nesstar: "
-                             "convert a .Nesstar container to Stata, gated)")
+    parser.add_argument("--pack", action="append", default=None,
+                        choices=list(ALL_PACKS),
+                        help="mount ONLY the named pack, repeatable. Every "
+                             "pack mounts by default, so this is for "
+                             "narrowing (gld: the read-only GLD audits. "
+                             "nesstar: convert a .Nesstar container to "
+                             "Stata, gated)")
+    parser.add_argument("--no-packs", action="store_true",
+                        help="mount no tool packs at all, only wba's own tools")
+    return parser
+
+
+def main() -> None:
+    parser = build_parser()
     args = parser.parse_args()
 
     workspace = args.workspace.resolve()
@@ -533,14 +553,16 @@ def main() -> None:
 
     tools_obj = WorkspaceTools(workspace)
     tools = tool_schemas()
-    registry = mount_packs(args.pack, workspace)
+    packs = [] if args.no_packs else list(args.pack or ALL_PACKS)
+    registry = mount_packs(packs, workspace)
     if registry is not None:
         tools = tools + registry.schemas()
     dispatch = build_dispatch(tools_obj, registry)
     system_text = SYSTEM + f"\n\nThe workspace folder is: {workspace}"
     # One sentence per pack actually mounted. A single hardcoded sentence
     # would tell the model a writing tool is a read-only audit.
-    if "gld" in args.pack:
+    mounted = set(registry.names()) if registry is not None else set()
+    if "run_gld_audit" in mounted:
         system_text += (
             "\n\nThis session also mounts the GLD audit pack: run_gld_audit, "
             "audit_gld_variable_coding, analyze_gld_classification. These are "
@@ -548,7 +570,7 @@ def main() -> None:
             "do-files. Results are JSON; summarise the findings for the user "
             "and cite the paths and line numbers they carry."
         )
-    if "nesstar" in args.pack:
+    if "convert_nesstar_to_dta" in mounted:
         system_text += (
             "\n\nThis session also mounts convert_nesstar_to_dta. It WRITES: "
             "it converts a .Nesstar container into one Stata .dta per dataset "

@@ -1,11 +1,14 @@
 """Offline tests for the wba workspace agent. No model, no network."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -128,17 +131,30 @@ class TestRunCommand(unittest.TestCase):
 
 class TestDispatchWiring(unittest.TestCase):
     def test_every_schema_name_dispatches(self):
+        # The gated tools are in this list, and their default confirm is the
+        # real input(). Without this patch the test waits for a human at a
+        # terminal, and passes under pytest only because pytest closes stdin
+        # and the OSError is caught. Answering no here makes it deterministic
+        # and proves nothing is written either.
+        answered = []
+
+        def refuse(action, lines, confirm):
+            answered.append(action)
+            return False
+
         with tempfile.TemporaryDirectory() as tmp:
             root = make_workspace(Path(tmp))
+            before = sorted(p.name for p in root.iterdir())
             dispatch = wba.build_dispatch(wba.WorkspaceTools(root))
-            for schema in wba.tool_schemas():
-                out = dispatch(schema["name"], {})
-                self.assertNotIn("unknown tool", out)
-            self.assertIn("unknown tool", dispatch("nope", {}))
+            with mock.patch.object(wba.WorkspaceTools, "_confirm",
+                                   staticmethod(refuse)):
+                for schema in wba.tool_schemas():
+                    out = dispatch(schema["name"], {})
+                    self.assertNotIn("unknown tool", out)
+                self.assertIn("unknown tool", dispatch("nope", {}))
 
-
-if __name__ == "__main__":
-    unittest.main()
+            self.assertTrue(answered, "no gated tool asked for a confirmation")
+            self.assertEqual(sorted(p.name for p in root.iterdir()), before)
 
 
 class TestReviewFixes(unittest.TestCase):
@@ -233,6 +249,66 @@ class TestPacks(unittest.TestCase):
     def test_no_pack_means_no_registry(self):
         self.assertIsNone(wba.mount_packs([], Path(".")))
 
+    def test_every_pack_mounts_when_none_is_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_workspace(Path(tmp))
+            registry = wba.mount_packs(list(wba.ALL_PACKS), root)
+
+            self.assertEqual(
+                registry.names(),
+                ["analyze_gld_classification", "audit_gld_variable_coding",
+                 "convert_nesstar_to_dta", "run_gld_audit"])
+
+    def test_the_default_is_every_pack_and_the_switches_narrow_it(self):
+        parser = wba.build_parser()
+
+        default = parser.parse_args(["/some/folder"])
+        self.assertIsNone(default.pack)
+        self.assertFalse(default.no_packs)
+        self.assertEqual(
+            [] if default.no_packs else list(default.pack or wba.ALL_PACKS),
+            ["gld", "nesstar"])
+
+        narrowed = parser.parse_args(["/some/folder", "--pack", "gld"])
+        self.assertEqual(
+            [] if narrowed.no_packs else list(narrowed.pack or wba.ALL_PACKS),
+            ["gld"])
+
+        none = parser.parse_args(["/some/folder", "--no-packs"])
+        self.assertEqual(
+            [] if none.no_packs else list(none.pack or wba.ALL_PACKS), [])
+
+    def test_a_checkout_without_the_tools_folder_still_gives_an_agent(self):
+        # The packs mount by default now, so a missing Codes/tools must not
+        # take the whole agent down with it.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_workspace(Path(tmp))
+            buffer = io.StringIO()
+            with mock.patch.object(wba, "HERE", Path(tmp) / "nowhere" / "wba"), \
+                    contextlib.redirect_stdout(buffer):
+                registry = wba.mount_packs(list(wba.ALL_PACKS), root)
+
+            self.assertIsNone(registry)
+            self.assertIn("tool packs not mounted", buffer.getvalue())
+            # and wba's own tools are untouched
+            self.assertIn("notes.txt",
+                          wba.build_dispatch(wba.WorkspaceTools(root), None)(
+                              "list_dir", {}))
+
+    def test_the_conversion_tool_is_gated_even_when_it_mounts_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_workspace(Path(tmp))
+            registry = wba.mount_packs(list(wba.ALL_PACKS), root)
+            dispatch = wba.build_dispatch(wba.WorkspaceTools(root), registry)
+
+            with mock.patch.object(wba.WorkspaceTools, "_confirm",
+                                   staticmethod(lambda a, l, c: False)):
+                out = json.loads(dispatch("convert_nesstar_to_dta",
+                                          {"input_path": "x.Nesstar"}))
+
+            self.assertFalse(out["ok"])
+            self.assertIn("did not confirm", out["error"])
+
     def test_a_repeated_pack_mounts_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_workspace(Path(tmp))
@@ -264,19 +340,23 @@ class TestPacks(unittest.TestCase):
             self.assertIn("x.Nesstar", "\n".join(shown))
 
     def test_a_gate_that_cannot_ask_refuses(self):
-        # stdin is captured under pytest, so input() raises. That must be a
-        # refusal, not an approval, and it must not end the session.
+        # A gate with no keyboard behind it must refuse, not approve, and must
+        # not end the session. DECLARED CHANGE: this used to rely on pytest
+        # closing stdin, which made it block forever at a real terminal and
+        # pass for a reason the test did not state. It now raises from the
+        # prompt itself, so it proves the same thing under any runner.
+        def no_keyboard(prompt=""):
+            raise OSError("reading from stdin while output is captured!")
+
         with tempfile.TemporaryDirectory() as tmp:
             root = make_workspace(Path(tmp))
             registry = wba.mount_packs(["nesstar"], root)
-            import ui as real_ui
-            original_panel = real_ui.confirm_panel
-            real_ui.confirm_panel = lambda action, lines: None
-            try:
+            with mock.patch("builtins.input", no_keyboard), \
+                    mock.patch.object(wba.ui, "confirm_panel",
+                                      lambda action, lines: None):
                 out = json.loads(registry.execute(
                     "convert_nesstar_to_dta", {"input_path": "x.Nesstar"}))
-            finally:
-                real_ui.confirm_panel = original_panel
+
             self.assertFalse(out["ok"])
             self.assertIn("could not ask", out["error"])
 
@@ -292,3 +372,7 @@ class TestPacks(unittest.TestCase):
     def test_unknown_pack_is_refused(self):
         with self.assertRaises(SystemExit):
             wba.mount_packs(["nope"], Path("."))
+
+
+if __name__ == "__main__":
+    unittest.main()
