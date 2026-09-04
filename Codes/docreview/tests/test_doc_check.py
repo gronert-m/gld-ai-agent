@@ -40,6 +40,7 @@ from unittest import mock  # noqa: E402
 import contracts as contracts_mod  # noqa: E402
 import doc_check  # noqa: E402
 import intake  # noqa: E402
+import readability  # noqa: E402
 import run_full  # noqa: E402
 import run_read_path  # noqa: E402
 import ui  # noqa: E402
@@ -444,6 +445,117 @@ class TestTheCodes(unittest.TestCase):
 
     def test_a_clean_auto_file_row_is_af(self):
         self.assertEqual(doc_check.row_action(row("x.pdf"), self.contracts), "AF")
+
+
+class TestOfferConversion(unittest.TestCase):
+    """The offer to convert a format this pipeline cannot open.
+
+    It runs before anything is rated, so a document converted here is read
+    and classified in the same run instead of being reported unreadable and
+    opened by hand later.
+    """
+
+    def setUp(self):
+        self.contracts = contracts_mod.load_contracts()
+        self.tmp = Path(tempfile.mkdtemp())
+        self.doc = self.tmp / "GEO_2024_LFS_V01_M" / "Doc"
+        self.doc.mkdir(parents=True)
+        ui.force_plain()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        ui.force_plain()
+
+    def make_doc(self, name="Industry_code.doc"):
+        """A real .doc, written by the same converter that reads them, so
+        the test needs no binary fixture in the repository."""
+        converter = doc_check.find_converter()
+        if converter is None or converter[0] != "textutil":
+            self.skipTest("this machine has no textutil to build a .doc with")
+        source = self.tmp / "seed.txt"
+        source.write_text("\u0e23\u0e2b\u0e31\u0e2a\u0e2d\u0e38\u0e15\u0e2a\u0e32\u0e2b\u0e01\u0e23\u0e23\u0e21\\nIndustry codes\\n", encoding="utf-8")
+        target = self.doc / name
+        import subprocess
+        subprocess.run(["textutil", "-convert", "doc", "-output", str(target),
+                        str(source)], check=True, capture_output=True)
+        return target
+
+    def call(self, answer="yes"):
+        asked = []
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            out = doc_check.offer_conversion(
+                self.doc, confirm=lambda p: (asked.append(p), answer)[1])
+        return out, asked, buf.getvalue()
+
+    def test_a_doc_is_offered_and_converted(self):
+        source = self.make_doc()
+        out, asked, text = self.call("yes")
+        self.assertEqual(len(asked), 1)
+        self.assertIn("CONVERT 1 document(s)", text)
+        self.assertIn("Industry_code.doc  ==>  Industry_code.docx", text)
+        self.assertEqual(out["converted"], [("Industry_code.doc", "Industry_code.docx")])
+        self.assertTrue((self.doc / "Industry_code.docx").is_file())
+        # The original is kept, always.
+        self.assertTrue(source.is_file())
+
+    def test_the_converted_file_is_readable_and_the_original_is_not(self):
+        self.make_doc()
+        self.call("yes")
+        self.assertEqual(readability.rate(self.doc / "Industry_code.doc"), "unsupported")
+        self.assertEqual(readability.rate(self.doc / "Industry_code.docx"),
+                         "machine_readable")
+
+    def test_a_no_converts_nothing(self):
+        self.make_doc()
+        out, _, text = self.call("no")
+        self.assertEqual(out["converted"], [])
+        self.assertFalse((self.doc / "Industry_code.docx").exists())
+        self.assertIn("not converted", text)
+
+    def test_nothing_to_convert_asks_nothing(self):
+        (self.doc / "report.pdf").write_bytes(b"%PDF-1.4\n")
+        out, asked, text = self.call("yes")
+        self.assertEqual(asked, [])
+        self.assertFalse(out["asked"])
+        self.assertEqual(text, "")
+
+    def test_an_existing_docx_is_not_offered_again(self):
+        # Offering it again would invite overwriting the earlier result.
+        self.make_doc()
+        (self.doc / "Industry_code.docx").write_bytes(b"already here")
+        out, asked, _ = self.call("yes")
+        self.assertEqual(asked, [])
+        self.assertEqual(doc_check.convertible_documents(self.doc), [])
+        self.assertEqual((self.doc / "Industry_code.docx").read_bytes(), b"already here")
+
+    def test_with_no_converter_it_says_so_and_does_not_ask(self):
+        # The bank laptops this pipeline targets are Windows and may have
+        # neither textutil nor LibreOffice. Asking there would promise
+        # something that cannot happen.
+        self.make_doc()
+        with mock.patch.object(doc_check, "find_converter", lambda: None):
+            out, asked, text = self.call("yes")
+        self.assertEqual(asked, [])
+        self.assertFalse(out["asked"])
+        self.assertIn("no converter is installed here", text)
+        self.assertIn("Industry_code.doc would become Industry_code.docx", text)
+        self.assertIn("install LibreOffice", text)
+
+    def test_a_failing_converter_leaves_no_half_written_file(self):
+        self.make_doc()
+        with mock.patch.object(doc_check, "convert_one",
+                               lambda s, t, c: "the converter exploded"):
+            out, _, text = self.call("yes")
+        self.assertEqual(out["converted"], [])
+        self.assertEqual(out["failed"], [("Industry_code.doc", "the converter exploded")])
+        self.assertFalse((self.doc / "Industry_code.docx").exists())
+        self.assertIn("could not be converted", text)
+
+    def test_only_the_formats_with_a_known_conversion_are_offered(self):
+        for name in ("notes.xyz", "book.xls", "scan.pdf"):
+            (self.doc / name).write_bytes(b"x")
+        self.assertEqual(doc_check.convertible_documents(self.doc), [])
 
 
 class TestTheLocalScreen(unittest.TestCase):

@@ -32,7 +32,10 @@ already filed in a Doc subfolder shows no readability, because none was taken.
 """
 from __future__ import annotations
 
+import shutil
+import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -561,6 +564,146 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
     if report_path:
         _say(ui, f"See {report_path}", "dim")
     return state
+
+
+# --- offering to convert a format this pipeline cannot open ---------------
+
+# Formats a general-purpose converter turns into something readable, and
+# what it turns them into. Only formats whose conversion is lossless enough
+# to classify from: a .doc becomes a .docx with its text and tables intact.
+CONVERTIBLE = {".doc": ".docx", ".rtf": ".docx", ".odt": ".docx"}
+
+
+def find_converter() -> tuple[str, str] | None:
+    """(name, executable) of a converter on this machine, or None.
+
+    textutil ships with every macOS. soffice is LibreOffice, which is what a
+    Linux or Windows machine is likely to have if it has anything. The bank
+    laptops this pipeline targets are Windows and may well have neither, so
+    the caller must handle None rather than assume a conversion is possible.
+    """
+    for name in ("textutil", "soffice", "libreoffice"):
+        found = shutil.which(name)
+        if found:
+            return name, found
+    return None
+
+
+def convertible_documents(doc_dir: Path) -> list[tuple[Path, Path]]:
+    """(source, target) for each file at the top of Doc worth converting.
+
+    A file whose target already exists is left out: the conversion has been
+    done, and offering it again would invite overwriting the result.
+    """
+    doc_dir = Path(doc_dir)
+    out: list[tuple[Path, Path]] = []
+    if not doc_dir.is_dir():
+        return out
+    for child in sorted(doc_dir.iterdir()):
+        if not child.is_file():
+            continue
+        target_ext = CONVERTIBLE.get(child.suffix.lower())
+        if not target_ext:
+            continue
+        target = child.with_suffix(target_ext)
+        if target.exists():
+            continue
+        out.append((child, target))
+    return out
+
+
+def convert_one(source: Path, target: Path, converter: tuple[str, str]) -> str:
+    """Convert one file. Returns "" on success, or why it failed.
+
+    The output is written into a temporary folder and moved into place only
+    when it is there, so a converter that fails halfway leaves nothing at
+    the name the reader was promised. The source is never touched.
+    """
+    name, executable = converter
+    with tempfile.TemporaryDirectory() as work:
+        staged = Path(work) / target.name
+        if name == "textutil":
+            cmd = [executable, "-convert", target.suffix.lstrip("."),
+                   "-output", str(staged), str(source)]
+        else:
+            cmd = [executable, "--headless", "--convert-to",
+                   target.suffix.lstrip("."), "--outdir", work, str(source)]
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        except Exception as exc:
+            return f"{type(exc).__name__}: {exc}"
+        if result.returncode != 0:
+            return (result.stderr or result.stdout or "").strip()[:200] or \
+                f"the converter exited with code {result.returncode}"
+        if not staged.exists():
+            # soffice names its output after the source stem.
+            candidates = list(Path(work).glob(f"*{target.suffix}"))
+            if not candidates:
+                return "the converter wrote nothing"
+            staged = candidates[0]
+        if target.exists():
+            return "a file appeared at that name in the meantime"
+        shutil.move(str(staged), str(target))
+    return ""
+
+
+def offer_conversion(doc_dir: Path, confirm: Any = None) -> dict[str, Any]:
+    """Offer to convert the documents this pipeline cannot open, and do it.
+
+    Runs BEFORE the documents are rated, so a file converted here is read
+    and classified in the same run rather than reported as unreadable and
+    left for next time.
+
+    Nothing is overwritten and no original is deleted. Everything refusable
+    is refused before the question, so a typed yes is never spent on a
+    conversion that cannot happen.
+    """
+    pending = convertible_documents(Path(doc_dir))
+    if not pending:
+        return {"asked": False, "converted": [], "failed": []}
+    ui = _ui()
+    converter = find_converter()
+    if converter is None:
+        _say(ui, f"{len(pending)} document(s) are in a format this pipeline "
+                 "cannot open, and no converter is installed here:", "yellow")
+        for source, target in pending:
+            _say(ui, f"   {source.name} would become {target.name}")
+        _say(ui, "   Save them by hand, or install LibreOffice.", "dim")
+        return {"asked": False, "converted": [], "failed": []}
+
+    lines = [f"CONVERT {len(pending)} document(s) so they can be read, using "
+             f"{converter[0]}.", ""]
+    lines += [f"  {source.name}  ==>  {target.name}" for source, target in pending]
+    lines += ["", "Every original is kept. Nothing is overwritten. Without "
+                  "this they stay unreadable and a person has to open each one."]
+    if ui:
+        ui.confirm_panel("convert these documents", [*lines, "",
+                                                     "Anything but the word yes "
+                                                     "means no, including Enter."])
+    else:
+        for line in lines:
+            print(line)
+    confirm = confirm or input
+    try:
+        answer = confirm("  Type yes to convert them: ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() != "yes":
+        _say(ui, "   not converted. They will be reported as unreadable.")
+        return {"asked": True, "converted": [], "failed": []}
+
+    converted, failed = [], []
+    for source, target in pending:
+        problem = convert_one(source, target, converter)
+        if problem:
+            failed.append((source.name, problem))
+        else:
+            converted.append((source.name, target.name))
+    for name, target in converted:
+        _say(ui, f"   converted {name} to {target}", "green")
+    for name, problem in failed:
+        _say(ui, f"   {name} could not be converted: {problem}", "yellow")
+    return {"asked": True, "converted": converted, "failed": failed}
 
 
 def local_report(doc_dir: Path | str, contracts: Any, reason: str) -> str:

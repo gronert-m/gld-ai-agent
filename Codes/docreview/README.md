@@ -571,9 +571,29 @@ the classifier is multimodal and reads the pages themselves.
 cannot open it. A statistics office that published in 2003 published `.xls`,
 and every data dictionary and layout in the Thai LFS folders is one.
 
-`.doc`, the pre-2007 Word format, stays unsupported. Reading it needs a
-converter this repo does not ship and cannot assume on a bank laptop.
-Saving the file as `.docx` is the one step that makes it readable.
+`.doc`, the pre-2007 Word format, is not read directly. Reading it needs a
+converter this repo does not ship. Instead, before anything is rated, the
+run OFFERS to convert it, and every other format whose conversion is
+lossless enough to classify from: `.doc`, `.rtf` and `.odt` all become
+`.docx`.
+
+    CONVERT 2 document(s) so they can be read, using textutil.
+
+      Industry_code.doc  ==>  Industry_code.docx
+      Occupation_Code.doc  ==>  Occupation_Code.docx
+
+    Every original is kept. Nothing is overwritten.
+      Type yes to convert them:
+
+It runs before the rating on purpose: a document converted here is read and
+classified in the same run, rather than reported unreadable and opened by
+hand later. Every original is kept, nothing is overwritten, and a file whose
+`.docx` already exists is not offered again.
+
+The converter is whatever the machine has: `textutil`, which ships with
+every macOS, or LibreOffice. When it has neither, and a Windows bank laptop
+may well have neither, the run says so and names the files rather than
+asking a question it cannot honour.
 
 ### Encoding
 

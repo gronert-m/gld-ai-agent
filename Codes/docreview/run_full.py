@@ -320,6 +320,13 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     run_read_path.warn_if_responses_ignored(args.responses, config)
 
+    # Before anything is rated. A document converted here is read and
+    # classified in this run; left alone it is reported unreadable and
+    # somebody opens it by hand later. Skipped when consent was given up
+    # front or refused outright, so a scripted run never stops here.
+    if not args.live and not args.no_ask:
+        doc_check.offer_conversion(Path(args.doc_dir))
+
     # The screen prints on every path. What changes is whether it then asks:
     # --live is consent given up front, --no-ask refuses to ask at all, and
     # the everyday run shows the screen and waits for a typed yes.

@@ -71,6 +71,48 @@ def load_responses(path: Path | str) -> dict[str, Any]:
     return load_json(Path(path))
 
 
+# What to do about a format this pipeline cannot open. The remedy is one
+# step a person can take, named for the format they actually have. A note
+# that says only "unsupported" tells the reader their file is a problem and
+# leaves them to work out the rest.
+_REMEDIES = {
+    ".doc": "Save it as .docx and run again.",
+    ".rtf": "Save it as .docx and run again.",
+    ".odt": "Save it as .docx and run again.",
+    ".pages": "Export it as .docx or PDF and run again.",
+    ".ppt": "Export it as a PDF and run again.",
+    ".pptx": "Export it as a PDF and run again.",
+    ".xlsb": "Save it as .xlsx and run again.",
+    ".zip": "Unzip it into the Doc folder and run again.",
+    ".rar": "Extract it into the Doc folder and run again.",
+    ".7z": "Extract it into the Doc folder and run again.",
+}
+
+
+def unreadable_reason(file_name: str, readability_status: str) -> str:
+    """One sentence saying what is wrong and, when it is knowable, what to do.
+
+    The status alone is a category, not an instruction. A folder from a
+    statistics office is full of formats older than the pipeline, and for
+    most of them the fix is one save-as away.
+    """
+    suffix = Path(file_name).suffix.lower()
+    if readability_status == "unsupported":
+        named = suffix or "no extension"
+        remedy = _REMEDIES.get(suffix)
+        if remedy:
+            return f"This pipeline cannot open {named}. {remedy}"
+        return (f"This pipeline cannot open {named}. It reads .pdf, .docx, "
+                ".xlsx, .xlsm, .xls, .csv, .txt and .dcf.")
+    if readability_status == "encrypted":
+        return "The file is password protected. Remove the password and run again."
+    if readability_status == "empty":
+        return "The file holds nothing to read."
+    if readability_status == "corrupted":
+        return "The file is damaged and will not open."
+    return f"File is {readability_status}; cannot be read."
+
+
 def unreadable_result(file_name: str, readability_status: str) -> ClassifyResult:
     """The short-circuit result for a file that cannot be read at all."""
     return ClassifyResult(
@@ -83,7 +125,7 @@ def unreadable_result(file_name: str, readability_status: str) -> ClassifyResult
         # not_applicable, not review: review means we looked and hesitated.
         certainty="not_applicable",
         blocking_flags=["file_unreadable"],
-        evidence=[{"finding": f"File is {readability_status}; cannot be read."}],
+        evidence=[{"finding": unreadable_reason(file_name, readability_status)}],
     )
 
 
