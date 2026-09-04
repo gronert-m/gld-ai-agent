@@ -301,7 +301,7 @@ fixture copied into a `GEO_2024_LFS` container):
 
     Data check for GEO_2024_LFS: success
     3 file(s) in Data/Stata (3 of them .dta), 0 in Data/Original
-    3 names: 0 agreed, 0 disagreed, 0 not checked, 0 to convert
+    3 names: 3 single files, nothing to compare, 0 not checked, 0 to convert
 
       dataset     formats  equivalence  issue
       ----------  -------  -----------  -----

@@ -180,7 +180,8 @@ class TestFixtures(unittest.TestCase):
         text = plain(summary, meta)
         lines = text.splitlines()
         self.assertEqual(lines[0], "Data check for GEO_2024_LFS: REVIEW")
-        self.assertIn("4 names: 1 agreed, 0 disagreed, 2 not checked, 1 to convert, "
+        self.assertIn("4 names: 1 agreed, 0 disagreed, 1 single file, 2 not checked, "
+                      "1 to convert, "
                       "2 formats not read", lines)
         body = table_body(text)
         self.assertEqual(len(body), 4)
@@ -208,7 +209,7 @@ class TestFixtures(unittest.TestCase):
         expected = [
             "Data check for GEO_2024_LFS: OK",
             "3 file(s) in Data/Stata (3 of them .dta), 0 in Data/Original",
-            "3 names: 0 agreed, 0 disagreed, 0 not checked, 0 to convert",
+            "3 names: 3 single files, nothing to compare, 0 not checked, 0 to convert",
             "",
             "  dataset     formats  equivalence  issue",
             "  ----------  -------  -----------  -----",
@@ -296,7 +297,8 @@ class TestConstructedSurveys(unittest.TestCase):
     def test_different_content_is_two_rows_and_one_conversion(self):
         summary, meta = run(two_name_survey(self.tmp, same_content=False))
         text = plain(summary, meta)
-        self.assertIn("2 names: 0 agreed, 0 disagreed, 0 not checked, 1 to convert", text)
+        self.assertIn("2 names: 2 single files, nothing to compare, 0 not checked, "
+                      "1 to convert", text)
         by_name = {ln.split()[0]: ln for ln in table_body(text)}
         self.assertEqual(set(by_name), {"hh_roster", "members"})
         self.assertIn("single file", by_name["hh_roster"])
@@ -592,6 +594,66 @@ class TestNotes(unittest.TestCase):
 
 
 class TestWords(unittest.TestCase):
+    def test_nothing_compared_does_not_read_as_a_failure(self):
+        """The bug this class of test exists for.
+
+        Twelve datasets, each delivered once. Nothing was compared, so
+        nothing could agree. "0 agreed" read as twelve failures, and the
+        verdict box directly underneath said "every dataset agrees".
+        """
+        line = data_check.counts_line({
+            "names_total": 12, "names_compared": 0, "names_agreed": 0,
+            "names_disagreed": 0, "names_not_checked": 0,
+            "names_nothing_to_compare": 12, "conversions_needed": 0})
+        self.assertIn("12 single files, nothing to compare", line)
+        self.assertNotIn("agreed", line)
+
+    def test_one_single_file_is_singular(self):
+        line = data_check.counts_line({
+            "names_total": 1, "names_compared": 0,
+            "names_nothing_to_compare": 1})
+        self.assertIn("1 single file, nothing to compare", line)
+
+    def test_a_real_comparison_still_says_agreed(self):
+        """The other direction. A line that never says agreed is no fix."""
+        line = data_check.counts_line({
+            "names_total": 3, "names_compared": 3, "names_agreed": 3,
+            "names_disagreed": 0, "names_not_checked": 0,
+            "conversions_needed": 0})
+        self.assertIn("3 agreed", line)
+        self.assertNotIn("nothing to compare", line)
+
+    def test_the_parts_add_up_to_the_total(self):
+        """A reader of "5 names: 3 agreed, 1 disagreed" was left hunting
+        for the fifth name."""
+        line = data_check.counts_line({
+            "names_total": 5, "names_compared": 4, "names_agreed": 3,
+            "names_disagreed": 1, "names_not_checked": 0,
+            "names_nothing_to_compare": 1, "conversions_needed": 2})
+        self.assertIn("3 agreed, 1 disagreed, 1 single file, 0 not checked",
+                      line)
+
+    def test_names_compared_is_derived_when_the_key_is_absent(self):
+        """A report written before that key existed, or a caller passing
+        only the headline counts, must not be read as "nothing compared"
+        while three names plainly agreed."""
+        self.assertEqual(4, data_check.names_compared(
+            {"names_agreed": 3, "names_disagreed": 1}))
+        self.assertIn("3 agreed", data_check.counts_line(
+            {"names_total": 4, "names_agreed": 3, "names_disagreed": 1,
+             "names_not_checked": 0, "conversions_needed": 0}))
+
+    def test_an_explicit_zero_is_believed_over_the_derived_one(self):
+        self.assertEqual(0, data_check.names_compared(
+            {"names_compared": 0, "names_agreed": 0, "names_disagreed": 0}))
+
+    def test_nothing_compared_and_nothing_single_still_reads(self):
+        """Every name was tried and none could be checked."""
+        line = data_check.counts_line({
+            "names_total": 2, "names_compared": 0, "names_not_checked": 2,
+            "names_nothing_to_compare": 0, "conversions_needed": 1})
+        self.assertIn("nothing to compare, 2 not checked", line)
+
     def test_the_counts_line_adds_the_rare_counts_only_when_non_zero(self):
         base = {"names_total": 4, "names_agreed": 3, "names_disagreed": 1,
                 "names_not_checked": 0, "conversions_needed": 0}

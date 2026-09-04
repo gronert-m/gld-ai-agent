@@ -2217,14 +2217,64 @@ def issue_notes(summary: dict[str, Any]) -> dict[str, str]:
     return notes
 
 
+def names_compared(counts: dict[str, Any]) -> int:
+    """How many names actually had a second format to compare against.
+
+    ``names_compared`` is derived when it is absent rather than assumed to
+    be zero. A report written before that key existed, and any caller that
+    passes only the headline counts, would otherwise be read as "nothing
+    was compared" while sitting on three names that agreed.
+    """
+    compared = counts.get("names_compared")
+    if compared is not None:
+        return int(compared)
+    return int(counts.get("names_agreed", 0)) + int(counts.get("names_disagreed", 0))
+
+
+def compared_phrase(counts: dict[str, Any]) -> str:
+    """How the comparison went, in words that stay true when there was
+    nothing to compare.
+
+    "0 agreed" reads as a failure, and it is not one when every dataset
+    arrived as a single file. Nothing was compared, so nothing could
+    agree. The per-dataset table already says "single file" on every row,
+    and the verdict box below said "every dataset agrees"; only the tally
+    between them contradicted both.
+
+    ONE function, because the tally and the status board both say this and
+    they must never say it differently.
+    """
+    if names_compared(counts):
+        return f"{counts.get('names_agreed', 0)} agreed"
+    alone = counts.get("names_nothing_to_compare", 0)
+    if alone:
+        return (f"{alone} single file{'' if alone == 1 else 's'}, "
+                "nothing to compare")
+    return "nothing to compare"
+
+
 def counts_line(counts: dict[str, Any]) -> str:
     """The one-line tally. The two rarer counts appear only when non-zero,
-    so the everyday line stays short."""
-    line = (f"{counts.get('names_total', 0)} names: "
-            f"{counts.get('names_agreed', 0)} agreed, "
-            f"{counts.get('names_disagreed', 0)} disagreed, "
-            f"{counts.get('names_not_checked', 0)} not checked, "
-            f"{counts.get('conversions_needed', 0)} to convert")
+    so the everyday line stays short.
+
+    "disagreed" is dropped when nothing was compared, because a count that
+    can only be zero is noise beside the reason it can only be zero.
+
+    The parts add up to the total. They used to leave the single-file
+    names out, so a reader of "5 names: 3 agreed, 1 disagreed" had to
+    wonder what happened to the fifth.
+    """
+    parts = [compared_phrase(counts)]
+    alone = counts.get("names_nothing_to_compare", 0)
+    if names_compared(counts):
+        parts.append(f"{counts.get('names_disagreed', 0)} disagreed")
+        if alone:
+            # Otherwise the parts do not add up to the total, and a reader
+            # is left hunting for the name that went missing.
+            parts.append(f"{alone} single file{'' if alone == 1 else 's'}")
+    parts.append(f"{counts.get('names_not_checked', 0)} not checked")
+    parts.append(f"{counts.get('conversions_needed', 0)} to convert")
+    line = f"{counts.get('names_total', 0)} names: " + ", ".join(parts)
     extras = [
         (counts.get("formats_not_read", 0), "formats not read"),
         (counts.get("duplicate_file_groups", 0), "duplicate file groups"),

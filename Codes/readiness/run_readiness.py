@@ -217,7 +217,13 @@ def _verdict_summary(metadata_dir: Path, data: Any) -> None:  # noqa: ARG001
     for name, value in fired:
         lines.append(f"  {name}: {value}")
     if can_begin and not fired:
-        lines.append("  every dataset agrees, nothing outstanding")
+        # "every dataset agrees" is only true when datasets were compared.
+        # With one copy of everything it claimed an agreement that never
+        # happened, and it sat directly under a tally saying 0 agreed.
+        lines.append("  every dataset agrees, nothing outstanding"
+                     if _names_compared(counts) else
+                     "  nothing outstanding; no dataset had a second copy "
+                     "to compare against")
     lines += ["", "Documents have their own row on the board above. Labels "
               "are not judged here:", "they are the next phase, and it starts "
               "from this answer."]
@@ -788,6 +794,35 @@ def board_replace(mark: str, step: str, finding: str, elapsed: str = "") -> None
     _BOARD.append((mark, step, finding, elapsed))
 
 
+def _names_compared(counts: dict) -> int:
+    """How many names had a second format, data-check's own reckoning."""
+    try:
+        sys.path.insert(0, str(CODES / "datacheck"))
+        import data_check  # noqa: PLC0415
+
+        return data_check.names_compared(counts)
+    except Exception:  # noqa: BLE001 - the box must still draw
+        return int(counts.get("names_agreed", 0)) + \
+            int(counts.get("names_disagreed", 0))
+
+
+def _compared_phrase(counts: dict) -> str:
+    """data-check's own wording for how the comparison went.
+
+    Imported rather than copied. The rule ("do not say agreed when
+    nothing was compared") lived in two places once already, and two
+    copies of one rule is how the board came to contradict the verdict
+    box underneath it.
+    """
+    try:
+        sys.path.insert(0, str(CODES / "datacheck"))
+        import data_check  # noqa: PLC0415
+
+        return data_check.compared_phrase(counts)
+    except Exception:  # noqa: BLE001 - the board must still draw
+        return f"{counts.get('names_agreed', 0)} agreed"
+
+
 def data_check_row(summary: Any, code: int) -> tuple[str, str]:
     """(mark, finding) for the data-check step, read from its own report.
 
@@ -810,8 +845,10 @@ def data_check_row(summary: Any, code: int) -> tuple[str, str]:
         ("formats not read", counts.get("formats_not_read", 0)),
     ]
     open_items = [f"{n} {label}" for label, n in findings if n]
+    # The same phrase data-check prints in its own tally, from the same
+    # function, so the board and the tally can never say it differently.
     finding = (f"{counts.get('names_total', 0)} names, "
-               f"{counts.get('names_agreed', 0)} agreed")
+               f"{_compared_phrase(counts)}")
     if open_items:
         finding += ", " + ", ".join(open_items)
     # The report's own status is the last word, so the board can never say

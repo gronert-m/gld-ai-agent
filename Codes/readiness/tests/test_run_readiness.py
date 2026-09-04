@@ -369,6 +369,22 @@ class TestVerdict(unittest.TestCase):
                 {"harmonization_can_begin": can_begin, "counts": counts})
         return buf.getvalue()
 
+    def test_it_does_not_claim_agreement_that_never_happened(self):
+        """Twelve datasets delivered once each. Nothing was compared, so
+        "every dataset agrees" claimed an agreement that never took place,
+        directly under a tally that said 0 agreed."""
+        text = self.verdict({"names_total": 12, "names_compared": 0,
+                             "names_agreed": 0, "names_disagreed": 0,
+                             "names_nothing_to_compare": 12})
+        self.assertIn("no dataset had a second copy to compare", text)
+        self.assertNotIn("every dataset agrees", text)
+
+    def test_it_still_says_they_agree_when_they_were_compared(self):
+        """The other direction. A box that never says it is no fix."""
+        text = self.verdict({"names_total": 3, "names_compared": 3,
+                             "names_agreed": 3, "names_disagreed": 0})
+        self.assertIn("every dataset agrees", text)
+
     def test_a_clean_survey_is_data_ready(self):
         # ASSERTION CHANGED. The verdict words carry their scope now:
         # "READY" in a box titled readiness was read as a verdict on the
@@ -524,6 +540,46 @@ class TestConversionPromptState(unittest.TestCase):
         self.assertIn("7 days ago", run_readiness._ago(days_ago(7)))
         self.assertEqual(run_readiness._ago(None), "at an unrecorded time")
         self.assertEqual(run_readiness._ago("not-a-date"), "on not-a-date")
+
+
+class TestTheBoardAgreesWithDataCheck(unittest.TestCase):
+    """The board and data-check's own tally must say the same thing.
+
+    They did not. The board said "12 names, 0 agreed" and the verdict box
+    printed right underneath it said "every dataset agrees". Both were
+    true and together they made no sense, so the phrase now comes from one
+    function that both callers use.
+    """
+
+    def phrase(self, counts: dict) -> str:
+        return run_readiness._compared_phrase(counts)
+
+    def test_nothing_compared_does_not_read_as_a_failure(self) -> None:
+        self.assertEqual("12 single files, nothing to compare",
+                         self.phrase({"names_total": 12, "names_compared": 0,
+                                      "names_agreed": 0,
+                                      "names_nothing_to_compare": 12}))
+
+    def test_a_real_comparison_still_says_agreed(self) -> None:
+        self.assertEqual("3 agreed",
+                         self.phrase({"names_compared": 3, "names_agreed": 3}))
+
+    def test_it_is_the_same_phrase_data_check_prints(self) -> None:
+        """One function, so the two can never drift apart again."""
+        sys.path.insert(0, str(run_readiness.CODES / "datacheck"))
+        import data_check  # noqa: PLC0415
+
+        for counts in (
+            {"names_total": 12, "names_compared": 0, "names_agreed": 0,
+             "names_nothing_to_compare": 12},
+            {"names_total": 3, "names_compared": 3, "names_agreed": 3},
+            {"names_total": 5, "names_compared": 4, "names_agreed": 3,
+             "names_disagreed": 1, "names_nothing_to_compare": 1},
+            {"names_total": 2, "names_compared": 0, "names_not_checked": 2},
+            {"names_total": 4, "names_agreed": 3, "names_disagreed": 1},
+        ):
+            self.assertEqual(data_check.compared_phrase(counts),
+                             self.phrase(counts), counts)
 
 
 class TestTheSecondPhaseGate(unittest.TestCase):
