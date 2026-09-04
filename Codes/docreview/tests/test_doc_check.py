@@ -205,12 +205,30 @@ class TestOnTheCleanFixture(unittest.TestCase):
         ui.force_plain()
 
     def test_the_renames_name_both_ends_in_full(self):
+        """ASSERTIONS CHANGED, because the block changed shape.
+
+        The renames were two lines per file, "name" then "==> full path".
+        They are one table row per file now: the name now, the name
+        proposed, and the letter of any set that wants the same name.
+
+        The proposed name no longer carries its folder. The folder is the
+        dest column of the table above, and repeating it here made the
+        widest column in the run twice as wide for no new fact. Both names
+        are still there in full, which is what this test is for.
+        """
         state, text = plain(self.result, self.contracts, _support.CLEAN_DOC)
         self.assertEqual(state, "REVIEW")
-        self.assertIn("Renames proposed (2)", text)
-        self.assertIn("[1] GEO_2024_LFS_annual_report.pdf", text)
-        self.assertIn("==> Doc/Technical/GEO_2024_LFS_AR-Main.pdf", text)
-        self.assertIn("==> Doc/Questionnaires/GEO_2024_LFS_Q-Household.pdf", text)
+        self.assertIn("Proposed renames (2)", text)
+        for name in ("GEO_2024_LFS_annual_report.pdf",
+                     "GEO_2024_LFS_AR-Main.pdf",
+                     "GEO_2024_LFS_household_questionnaire.pdf",
+                     "GEO_2024_LFS_Q-Household.pdf"):
+            self.assertIn(name, text)
+        # One line per file, both ends on it.
+        row = next(line for line in text.splitlines()
+                   if "GEO_2024_LFS_annual_report.pdf" in line
+                   and "GEO_2024_LFS_AR-Main.pdf" in line)
+        self.assertNotIn("==>", row)
 
     def test_the_questionnaire_is_found_and_named(self):
         _, text = plain(self.result, self.contracts, _support.CLEAN_DOC)
@@ -1008,6 +1026,86 @@ class TestRendering(unittest.TestCase):
             name = row_dict["original_filename"]
             self.assertIn(name, rich_out, name)
             self.assertIn(name, plain_out, name)
+
+
+class TestTheRenameTable(unittest.TestCase):
+    """The proposed renames, one row per file, under the file table.
+
+    Three columns: the name now, the name proposed, and the letter of the
+    set that wants the same name. The letter is empty on almost every run,
+    which is the point of having it.
+    """
+
+    def row(self, name, proposed, dest="Technical"):
+        return {"original_filename": name, "proposed_filename": proposed,
+                "destination": dest}
+
+    def table(self, rows, actions=None):
+        actions = actions or {r["original_filename"]: "AF" for r in rows}
+        return doc_check.rename_table(rows, actions)
+
+    # -- the letters ------------------------------------------------------
+
+    def test_two_files_wanting_one_name_share_a_letter(self) -> None:
+        rows = [self.row("a.pdf", "GEO_AR-Main.pdf"),
+                self.row("b.pdf", "GEO_AR-Main.pdf")]
+        self.assertEqual(["A", "A"], [flag for _, _, flag in self.table(rows)])
+
+    def test_a_second_set_gets_the_next_letter(self) -> None:
+        rows = [self.row("a.pdf", "GEO_AR-Main.pdf"),
+                self.row("b.pdf", "GEO_AR-Main.pdf"),
+                self.row("c.pdf", "GEO_QR-Main.pdf"),
+                self.row("d.pdf", "GEO_QR-Main.pdf")]
+        self.assertEqual(["A", "A", "B", "B"],
+                         [flag for _, _, flag in self.table(rows)])
+
+    def test_a_name_nobody_else_wants_has_no_letter(self) -> None:
+        """The other direction. A column that is always filled says
+        nothing."""
+        rows = [self.row("a.pdf", "GEO_AR-Main.pdf"),
+                self.row("b.pdf", "GEO_QR-Main.pdf")]
+        self.assertEqual(["", ""], [flag for _, _, flag in self.table(rows)])
+
+    def test_three_files_on_one_name_are_all_one_set(self) -> None:
+        rows = [self.row(f"{n}.pdf", "GEO_AR-Main.pdf") for n in "abc"]
+        self.assertEqual(["A", "A", "A"],
+                         [flag for _, _, flag in self.table(rows)])
+
+    def test_one_name_in_two_folders_is_not_a_collision(self) -> None:
+        """Filing is by folder, so the same name in Technical and in
+        Questionnaires would not overwrite anything."""
+        rows = [self.row("a.pdf", "GEO_X.pdf", dest="Technical"),
+                self.row("b.pdf", "GEO_X.pdf", dest="Questionnaires")]
+        self.assertEqual(["", ""], [flag for _, _, flag in self.table(rows)])
+
+    # -- what is in the table ---------------------------------------------
+
+    def test_a_file_with_no_proposal_is_not_a_rename(self) -> None:
+        rows = [self.row("a.pdf", "GEO_AR-Main.pdf"),
+                self.row("notes.txt", None)]
+        self.assertEqual(["a.pdf"], [now for now, _, _ in self.table(rows)])
+
+    def test_a_file_left_for_a_person_is_not_a_rename(self) -> None:
+        rows = [self.row("a.pdf", "GEO_AR-Main.pdf"),
+                self.row("b.pdf", "GEO_QR-Main.pdf")]
+        actions = {"a.pdf": "AF", "b.pdf": "HR"}
+        self.assertEqual(["a.pdf"],
+                         [now for now, _, _ in self.table(rows, actions)])
+
+    def test_a_blocked_file_is_still_listed(self) -> None:
+        """A collision blocks the batch, so a colliding row is never an
+        auto-file row. Listing only auto-file rows would leave the letters
+        out of exactly the runs they exist for."""
+        rows = [self.row("a.pdf", "GEO_AR-Main.pdf"),
+                self.row("b.pdf", "GEO_AR-Main.pdf")]
+        actions = {"a.pdf": "BL", "b.pdf": "BL"}
+        self.assertEqual(2, len(self.table(rows, actions)))
+
+    def test_the_proposed_name_carries_no_folder(self) -> None:
+        """The folder is the dest column of the table above. Repeating it
+        doubled the width of the widest column in the run."""
+        rows = [self.row("a.pdf", "GEO_AR-Main.pdf")]
+        self.assertEqual("GEO_AR-Main.pdf", self.table(rows)[0][1])
 
 
 class TestHistoryAnswer(unittest.TestCase):

@@ -666,7 +666,7 @@ It prints six blocks, in this order:
 3. **The tally**, then one row per file that is not already filed correctly.
 4. **The numbered notes**, one per thing that needs saying, numbered once
    across the whole screen.
-5. **The renames**, two lines per file, so a name is never cut.
+5. **The proposed renames**, one table row per file.
 6. **The report path.**
 
 ### The state words
@@ -688,6 +688,34 @@ contains a questionnaire, and this module does not claim it does.
 A folder name that does not parse is `REVIEW`, not `BLOCKED`, because the
 contract gives `survey_identifier_unparseable` the action
 `route_to_human_review`.
+
+### The proposed renames table
+
+Under the file table, one row per file that has a proposed name:
+
+| Column | Holds |
+|---|---|
+| `file now` | the name as delivered |
+| `proposed name` | the name it would get, WITHOUT the folder |
+| `dup` | the letter of the set that wants the same name, or empty |
+
+The folder is already the `dest` column of the table above. Repeating it here
+made the widest column in the run twice as wide for no new fact.
+
+The `dup` column is empty on almost every run, which is the point of having it.
+A letter means two or more documents were proposed for one name, which the
+contract calls `duplicate_proposed_filename` and blocks the whole batch for.
+The letter turns "something collided" into "THESE two collided". Sets are
+lettered A, B, C in the order they first appear.
+
+The sets are grouped by the proposed name, not read off the blocking codes.
+A colliding row is never an auto-file row, so grouping by action would leave
+the column empty on exactly the runs it exists for. For the same reason the
+table is printed when the batch is BLOCKED as well, under the line saying
+nothing will be filed.
+
+The same name in two different folders is not a collision. Filing is per
+folder, so neither would overwrite the other.
 
 ### The columns
 

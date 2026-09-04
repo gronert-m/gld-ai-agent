@@ -433,6 +433,61 @@ def proposed_renames(rows: list[dict[str, Any]],
     return out
 
 
+def duplicate_sets(rows: list[dict[str, Any]]) -> dict[str, str]:
+    """A letter for every file that wants a name another file also wants.
+
+    Two documents proposed for one name is a real fault, and the contract
+    calls it ``duplicate_proposed_filename`` and blocks the whole batch
+    for it. The letter is what turns "something collided" into "THESE two
+    collided", which is what a person needs to settle it.
+
+    Grouped by the proposed name rather than read off the blocking codes,
+    because a colliding row is never an auto-file row, so grouping by
+    action would leave the column empty on exactly the runs it is for.
+
+    Letters run A, B, C in the order the sets first appear.
+    """
+    by_target: dict[str, list[str]] = {}
+    for row in rows:
+        proposed = row.get("proposed_filename")
+        if not proposed:
+            continue
+        target = f"{row.get('destination') or 'Doc'}/{proposed}"
+        by_target.setdefault(target, []).append(row["original_filename"])
+    letters: dict[str, str] = {}
+    letter = ord("A")
+    for names in by_target.values():
+        if len(names) < 2:
+            continue
+        for name in names:
+            letters[name] = chr(letter)
+        letter += 1
+    return letters
+
+
+def rename_table(rows: list[dict[str, Any]],
+                 actions: dict[str, str]) -> list[tuple[str, str, str]]:
+    """(current name, proposed name, duplicate letter) for the screen.
+
+    EVERY file with a proposal is here, not only the ones that would be
+    filed. A file blocked by a collision has a proposal too, and hiding it
+    would hide the collision.
+
+    The proposed name is the FILE NAME, without its folder. The folder is
+    already the ``dest`` column of the table above, and repeating it here
+    doubled the width of the widest column in the run for no new fact.
+    """
+    out = []
+    letters = duplicate_sets(rows)
+    for row in rows:
+        name = row["original_filename"]
+        proposed = row.get("proposed_filename")
+        if not proposed or actions.get(name) == "HR":
+            continue
+        out.append((name, proposed, letters.get(name, "")))
+    return out
+
+
 def confirm_renames(renames: list[tuple[str, str]], survey_id: str, held: int = 0,
                     confirm: Any = None) -> bool:
     """Ask once, for the whole list, and return whether the answer was yes.
@@ -605,11 +660,14 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
         _say(ui, f"Not looked in: Doc/{name} ({count} file(s) inside)")
 
     # --- the renames --------------------------------------------------------
-    renames = proposed_renames(listed, actions)
-    if state == "BLOCKED" and renames:
-        _say(ui, f"{len(renames)} file(s) could be filed. Nothing is filed while the "
-                 "batch is blocked.", "bold red")
-    elif renames:
+    renames = rename_table(listed, actions)
+    if renames:
+        if state == "BLOCKED":
+            # The table is printed here TOO, not instead. A blocked batch is
+            # usually blocked because two files want one name, and the
+            # letters in the table are what say which two.
+            _say(ui, f"{len(renames)} file(s) could be filed. Nothing is filed "
+                     "while the batch is blocked.", "bold red")
         _renames(ui, renames)
     if report_path:
         _say(ui, f"See {report_path}", "dim")
@@ -857,21 +915,28 @@ def _plain_table(columns: list[str], cells: list[list[Any]]) -> None:
         print("  " + line.rstrip())
 
 
-def _renames(ui: Any, renames: list[tuple[str, str]]) -> None:
-    """Two lines per rename, so a name is never cut."""
-    _say(ui, f"Renames proposed ({len(renames)})", "bold")
-    if ui and ui._rich():
-        from rich.table import Table  # noqa: PLC0415
-        from rich.text import Text  # noqa: PLC0415
+def _renames(ui: Any, renames: list[tuple[str, str, str]]) -> None:
+    """One row per rename: the name now, the name proposed, and the letter
+    of the set it collides with.
 
-        grid = Table.grid(padding=(0, 1))
-        grid.add_column(no_wrap=True, justify="right")
-        grid.add_column(overflow="fold")
-        for i, (current, proposed) in enumerate(renames, 1):
-            grid.add_row(f"  [{i}]", Text(current, style="bold"))
-            grid.add_row("", Text(f"==> {proposed}", style="cyan"))
-        ui._rich().print(grid)
-        return
-    for i, (current, proposed) in enumerate(renames, 1):
-        print(f"  [{i}] {current}")
-        print(f"      ==> {proposed}")
+    The ``dup`` column is empty on almost every run, which is the point.
+    A letter in it means two documents want one name, and the pair that
+    share a letter are the pair to look at.
+    """
+    duplicated = sum(1 for _, _, flag in renames if flag)
+    headline = f"Proposed renames ({len(renames)})"
+    if duplicated:
+        headline += f", {duplicated} of them wanting a name another file wants"
+    _say(ui, headline, "bold")
+    columns = ["file now", "proposed name", "dup"]
+    cells = [[(current, "bold"), (proposed, "cyan"),
+              ((flag, "bold red") if flag else "")]
+             for current, proposed, flag in renames]
+    if ui:
+        ui.flat_table(columns, cells, justify={"dup": "center"})
+    else:
+        _plain_table(columns, cells)
+    if duplicated:
+        _say(ui, "  A file sharing a letter with another wants the same name. "
+                 "Nothing is filed until one of them is renamed or removed.",
+             "dim")
