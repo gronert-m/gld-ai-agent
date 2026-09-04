@@ -23,7 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import readiness_chat as rc
 import survey_tools
-from survey_tools import PROPOSALS_FILENAME, SurveyTools
+from survey_tools import (CHANGES_FILENAME, PROPOSALS_FILENAME,
+                          SurveyTools)
 
 FIXTURE_SURVEY = (Path(__file__).resolve().parents[2] / "datacheck" / "tests"
                   / "fixtures" / "datacheck" / "S1_clean_pair"
@@ -650,6 +651,207 @@ class TestFileVerbs(unittest.TestCase):
         self.assertTrue((self.survey / "Doc" / "escape.txt").exists()
                         or (self.survey / "Doc" / "note.txt").exists())
         self.assertFalse((self.survey / "escape.txt").exists())
+
+
+class TestCreateFolder(unittest.TestCase):
+    """The chat can build a folder the GLD structure names, and only that."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        tmp = Path(self._tmp.name)
+        self.survey = make_survey(tmp)
+        self.tools = SurveyTools(self.survey, metadata_dir=tmp / "meta")
+        (tmp / "meta").mkdir(exist_ok=True)
+        self.inner = self.survey.name
+
+    def ask(self, path, answer="yes"):
+        asked = []
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            out = self.tools.create_folder(
+                path, confirm=lambda p: (asked.append(p), answer)[1])
+        return out, asked, buf.getvalue()
+
+    def test_a_contract_folder_is_created_after_a_typed_yes(self):
+        target = self.survey / "Doc" / "Questionnaires"
+        self.assertFalse(target.exists())
+        out, asked, panel = self.ask("Doc/Questionnaires")
+        self.assertTrue(target.is_dir())
+        self.assertIn("created:", out)
+        self.assertEqual(len(asked), 1)
+        self.assertIn("CREATE a folder", panel)
+        self.assertIn("Nothing is written into it", panel)
+
+    def test_a_no_creates_nothing(self):
+        out, _, _ = self.ask("Doc/Questionnaires", answer="no")
+        self.assertFalse((self.survey / "Doc" / "Questionnaires").exists())
+        self.assertIn("did not confirm", out)
+
+    def test_a_folder_the_contract_does_not_name_is_refused(self):
+        for path in ("Doc/Old", "Data/Backup", "Scratch", "Doc/Questionnaires/2019"):
+            with self.subTest(path=path):
+                out, asked, _ = self.ask(path)
+                self.assertIn("not a folder the GLD structure names", out)
+                self.assertEqual(asked, [], "it must not ask about a refused path")
+                self.assertFalse((self.survey / path).exists())
+
+    def test_a_path_outside_the_survey_is_refused(self):
+        with self.assertRaises(PermissionError):
+            self.tools.create_folder("../../elsewhere", confirm=lambda p: "yes")
+
+    def test_an_existing_folder_is_a_no_op(self):
+        out, asked, _ = self.ask("Doc")
+        self.assertIn("already exists", out)
+        self.assertEqual(asked, [])
+
+    def test_a_file_in_the_way_is_left_to_a_person(self):
+        (self.survey / "Programs").write_text("not a folder")
+        out, asked, _ = self.ask("Programs")
+        self.assertIn("exists and is a file", out)
+        self.assertEqual(asked, [])
+        self.assertTrue((self.survey / "Programs").is_file())
+
+    def test_the_change_is_recorded(self):
+        self.ask("Doc/Questionnaires")
+        blob = json.loads(
+            (self.tools.metadata_dir / CHANGES_FILENAME).read_text())
+        entries = blob["changes"]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["action"], "create folder")
+        self.assertEqual(entries[0]["to"], "Doc/Questionnaires")
+        self.assertEqual(entries[0]["from"], "")
+
+    def test_the_tool_is_offered_to_the_model(self):
+        names = [t["name"] for t in survey_tools.tool_schemas()]
+        self.assertIn("create_folder", names)
+
+
+class TestPdfTools(unittest.TestCase):
+    """Splitting a PDF and joining PDFs. Both write a NEW file, touch no
+    source, and need a typed yes."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        tmp = Path(self._tmp.name)
+        self.survey = make_survey(tmp)
+        self.meta = tmp / "meta"
+        self.meta.mkdir()
+        self.tools = SurveyTools(self.survey, metadata_dir=self.meta)
+        self.report = make_text_pdf(self.survey / "Doc" / "report.pdf",
+                                    [f"page {i}" for i in range(1, 11)])
+        self.notes = make_text_pdf(self.survey / "Doc" / "notes.pdf",
+                                   ["note one", "note two"])
+
+    def call(self, fn, *a, answer="yes"):
+        asked = []
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            out = fn(*a, confirm=lambda p: (asked.append(p), answer)[1])
+        return out, asked, buf.getvalue()
+
+    def pages_of(self, path):
+        from pypdf import PdfReader
+        return len(PdfReader(str(path)).pages)
+
+    def test_a_range_becomes_a_new_file_and_the_source_is_untouched(self):
+        before = self.pages_of(self.report)
+        out, asked, panel = self.call(
+            self.tools.split_pdf, "Doc/report.pdf", "4-6", "GEO_Q-Annex.pdf")
+        new = self.survey / "Doc" / "GEO_Q-Annex.pdf"
+        self.assertTrue(new.is_file(), out)
+        self.assertEqual(self.pages_of(new), 3)
+        self.assertEqual(self.pages_of(self.report), before)
+        self.assertIn("pages 4-6 of 10", panel)
+        self.assertIn("is not changed and not deleted", panel)
+        self.assertEqual(len(asked), 1)
+
+    def test_a_scattered_spec_keeps_the_order_and_drops_repeats(self):
+        out, _, panel = self.call(
+            self.tools.split_pdf, "Doc/report.pdf", "9,1-2,9", "bits.pdf")
+        self.assertEqual(self.pages_of(self.survey / "Doc" / "bits.pdf"), 3)
+        self.assertIn("pages 9, 1-2 of 10", panel)
+
+    def test_a_no_writes_nothing(self):
+        out, _, _ = self.call(self.tools.split_pdf, "Doc/report.pdf", "1-2",
+                              "nope.pdf", answer="no")
+        self.assertFalse((self.survey / "Doc" / "nope.pdf").exists())
+        self.assertIn("did not confirm", out)
+
+    def test_a_bad_range_is_refused_before_the_question(self):
+        for spec in ("0", "11", "5-2", "4-99", "banana", ""):
+            with self.subTest(spec=spec):
+                out, asked, _ = self.call(self.tools.split_pdf, "Doc/report.pdf",
+                                          spec, "x.pdf")
+                self.assertIn("page range", out)
+                self.assertEqual(asked, [], "a bad range must not spend a yes")
+                self.assertFalse((self.survey / "Doc" / "x.pdf").exists())
+
+    def test_a_docx_is_refused_with_the_reason(self):
+        (self.survey / "Doc" / "manual.docx").write_bytes(b"PK\x03\x04")
+        out, asked, _ = self.call(self.tools.split_pdf, "Doc/manual.docx",
+                                  "1", "x.pdf")
+        self.assertIn("not a PDF", out)
+        self.assertIn("save it as a PDF first", out)
+        self.assertEqual(asked, [])
+
+    def test_an_existing_target_is_never_overwritten(self):
+        out, asked, _ = self.call(self.tools.split_pdf, "Doc/report.pdf", "1",
+                                  "notes.pdf")
+        self.assertIn("already exists", out)
+        self.assertEqual(asked, [])
+        self.assertEqual(self.pages_of(self.notes), 2)
+
+    def test_the_new_name_must_end_in_pdf(self):
+        out, asked, _ = self.call(self.tools.split_pdf, "Doc/report.pdf", "1",
+                                  "annex.txt")
+        self.assertIn("must end in .pdf", out)
+        self.assertEqual(asked, [])
+
+    def test_a_merge_joins_in_order_and_reports_the_pages(self):
+        out, asked, panel = self.call(
+            self.tools.merge_pdfs, ["Doc/notes.pdf", "Doc/report.pdf"],
+            "joined.pdf")
+        joined = self.survey / "Doc" / "joined.pdf"
+        self.assertEqual(self.pages_of(joined), 12)
+        self.assertIn("notes.pdf (pages 1-2)", out)
+        self.assertIn("report.pdf (pages 3-12)", out)
+        self.assertIn("No source is changed or deleted.", panel)
+        self.assertEqual(self.pages_of(self.notes), 2)
+        self.assertEqual(self.pages_of(self.report), 10)
+
+    def test_a_merge_needs_two_sources(self):
+        out, asked, _ = self.call(self.tools.merge_pdfs, ["Doc/notes.pdf"], "x.pdf")
+        self.assertIn("at least two PDFs", out)
+        self.assertEqual(asked, [])
+
+    def test_a_merge_refuses_a_non_pdf_and_an_existing_target(self):
+        out, _, _ = self.call(self.tools.merge_pdfs,
+                              ["Doc/notes.pdf", "Doc/note.txt"], "x.pdf")
+        self.assertIn("is not a PDF", out)
+        out, _, _ = self.call(self.tools.merge_pdfs,
+                              ["Doc/notes.pdf", "Doc/report.pdf"], "notes.pdf")
+        self.assertIn("never overwrites", out)
+
+    def test_both_changes_are_recorded(self):
+        self.call(self.tools.split_pdf, "Doc/report.pdf", "4-6", "a.pdf")
+        self.call(self.tools.merge_pdfs, ["Doc/notes.pdf", "Doc/report.pdf"], "b.pdf")
+        blob = json.loads((self.meta / CHANGES_FILENAME).read_text())
+        actions = [e["action"] for e in blob["changes"]]
+        self.assertEqual(actions, ["split pdf", "merge pdfs"])
+
+    def test_paths_outside_the_survey_are_refused(self):
+        with self.assertRaises(PermissionError):
+            self.tools.split_pdf("../../x.pdf", "1", "y.pdf", confirm=lambda p: "yes")
+        with self.assertRaises(PermissionError):
+            self.tools.merge_pdfs(["../../x.pdf", "Doc/notes.pdf"], "y.pdf",
+                                  confirm=lambda p: "yes")
+
+    def test_both_tools_are_offered_to_the_model(self):
+        names = [t["name"] for t in survey_tools.tool_schemas()]
+        self.assertIn("split_pdf", names)
+        self.assertIn("merge_pdfs", names)
 
 
 class TestDocCheckWiring(unittest.TestCase):

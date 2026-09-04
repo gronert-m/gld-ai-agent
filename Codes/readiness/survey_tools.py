@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -50,6 +51,24 @@ PROPOSALS_FILENAME = "chat_proposals.md"
 WAIVERS_FILENAME = "waivers.json"
 CHANGES_FILENAME = "chat_changes.json"
 PROTECTED_FILENAME = "Where is this data from - ReadMe.txt"
+
+# A master folder is CCC_YYYY_Survey_V##_M and a harmonized one adds
+# _V##_A_GLD. Matched by name, because create_folder is called both on the
+# container that holds them and on one of them directly.
+_MASTER_OR_HARMONIZED = re.compile(
+    r"[A-Za-z]{3}_\d{4}_[A-Za-z0-9-]+_V\d+_M(?:_V\d+_A_GLD)?")
+
+# The folders GFFS names, relative to a master or harmonized folder.
+# create_folder makes these and refuses everything else: a survey folder
+# rots by gaining places the contract does not know, and doc-check judges
+# the tree against exactly this list. gffs_folder_schema.yaml calls it
+# fixed_folder_names and says a filing step may treat any name outside it
+# as invalid.
+GFFS_FOLDERS = (
+    "Data", "Data/Original", "Data/Stata", "Data/Harmonized",
+    "Data/Additional Data", "Doc", "Doc/Questionnaires", "Doc/Technical",
+    "Programs", "Work",
+)
 ASSESSMENT_FILENAME = "readiness_assessment.json"
 HISTORY_DIRNAME = "history"
 
@@ -137,6 +156,45 @@ def _page_range(spec: str, total: int) -> tuple[int, int, int] | None:
     if first < 1 or asked_last < first or first > total:
         return None
     return first, min(asked_last, total, first + MAX_PDF_PAGES - 1), asked_last
+
+
+def _page_numbers(spec: str, total: int) -> list[int] | None:
+    """The 1-based pages a spec names, in order, each one once.
+
+    "88-131", "5" and "1,4,9-12" are all accepted. None means the spec could
+    not be read or names a page the document does not have. Unlike
+    _page_range this puts no ceiling on the count: it writes a file rather
+    than pulling text into the conversation, so the only limit is the
+    document itself.
+    """
+    spec = str(spec or "").strip()
+    if not spec:
+        return None
+    out: list[int] = []
+    for piece in spec.split(","):
+        match = re.fullmatch(r"\s*(\d+)\s*(?:-\s*(\d+))?\s*", piece)
+        if not match:
+            return None
+        first = int(match.group(1))
+        last = int(match.group(2) or first)
+        if first < 1 or last < first or last > total:
+            return None
+        out.extend(n for n in range(first, last + 1) if n not in out)
+    return out or None
+
+
+def _spell_pages(numbers: list[int]) -> str:
+    """A page list as ranges: [1,2,3,7] becomes "1-3, 7"."""
+    if not numbers:
+        return "none"
+    parts, start, prev = [], numbers[0], numbers[0]
+    for n in numbers[1:] + [None]:
+        if n == prev + 1:
+            prev = n
+            continue
+        parts.append(str(start) if start == prev else f"{start}-{prev}")
+        start = prev = n
+    return ", ".join(parts)
 
 
 def _sha256(path: Path) -> str:
@@ -552,6 +610,202 @@ class SurveyTools:
         return self._gated_file_change(
             "move", path, str(dest_dir / source.name), confirm
         )
+
+    def create_folder(self, path: str, confirm=input) -> str:
+        """Create one GLD folder inside the survey, after a typed yes.
+
+        Only the folders the GFFS contract names, and only inside the
+        survey. doc-check reports a missing Doc/Questionnaires as something
+        that has to be created, and this is what creates it without anyone
+        leaving the chat.
+
+        A folder the contract does not name is refused. Creating one would
+        make a place documents could be filed into that no check looks at,
+        which is the drift the contract exists to stop.
+        """
+        target = self._inside(path)
+        rel = target.relative_to(self.root)
+        # What the contract names is the path UNDER the master or harmonized
+        # folder. The root may be either the container that holds them or one
+        # of them, so the folder is found by its name rather than by counting
+        # path components.
+        parts = rel.parts
+        cut = 0
+        for i, part in enumerate(parts):
+            if _MASTER_OR_HARMONIZED.fullmatch(part):
+                cut = i + 1
+                break
+        inner = "/".join(parts[cut:])
+        if not inner:
+            return ("give a folder inside the master or harmonized folder, "
+                    "for example GEO_2024_LFS_V01_M/Doc/Questionnaires.")
+        if inner not in GFFS_FOLDERS:
+            allowed = ", ".join(GFFS_FOLDERS)
+            return (f"refusing: {inner!r} is not a folder the GLD structure "
+                    f"names. This tool creates only: {allowed}.")
+        if target.is_dir():
+            return f"{str(rel)!r} already exists; nothing to do."
+        if target.exists():
+            return (f"refusing: {str(rel)!r} exists and is a file, not a "
+                    "folder. A person settles that one.")
+        missing = [p for p in (target, *target.parents)
+                   if self.root in p.parents and not p.exists()]
+        shown = "".join(ch for ch in str(rel) if ch.isprintable())
+        ui.confirm_panel("create folder", [
+            "The chat proposes to CREATE a folder:",
+            f"  {shown}",
+            f"  {len(missing)} folder(s) will be made, parents included.",
+            "Nothing is written into it and no file moves.",
+            "Anything but the word yes means no, including Enter.",
+        ])
+        answer = confirm("  Type yes to create this folder: ").strip().lower()
+        if answer != "yes":
+            return "the person at the keyboard did not confirm; nothing changed."
+        if target.exists():  # re-checked at act time, same rule as filing.py
+            return "refusing: it appeared in the meantime; nothing changed."
+        target.mkdir(parents=True)
+        self._record_change("create folder", "", str(rel))
+        return (f"created: {rel}. Recorded in {CHANGES_FILENAME}. "
+                "Nothing was moved into it.")
+
+    def split_pdf(self, path: str, pages: str, new_name: str,
+                  confirm=input) -> str:
+        """Copy a page range out of a PDF into a NEW file, after a typed yes.
+
+        The case this exists for: a questionnaire delivered as an annex of a
+        report, which the GLD structure wants as its own file in
+        Doc/Questionnaires. The source is never touched and never deleted,
+        so a wrong range costs a file to throw away and nothing else.
+
+        Pages are 1-based and inclusive, written as "88-131", "5" or
+        "1,4,9-12". Page numbers here are the PDF's own, which are what
+        read_document reports, not the numbers printed on the paper.
+        """
+        source = self._inside(path)
+        if not source.is_file():
+            return f"{path!r} is not a file in this survey."
+        if source.suffix.lower() != ".pdf":
+            return (f"refusing: {source.name} is not a PDF. Pages are a PDF "
+                    "idea; a .docx has no fixed pages until something renders "
+                    "it, so save it as a PDF first.")
+        name = Path(str(new_name)).name  # a name, never a path
+        if not name.lower().endswith(".pdf"):
+            return "the new name must end in .pdf."
+        target = source.parent / name
+        if target.exists():
+            return (f"refusing: {str(target.relative_to(self.root))!r} already "
+                    "exists, and nothing is ever overwritten.")
+        try:
+            from pypdf import PdfReader, PdfWriter  # noqa: PLC0415
+
+            reader = PdfReader(str(source))
+            total = len(reader.pages)
+        except Exception as exc:
+            return f"could not open {source.name}: {type(exc).__name__}: {exc}"
+        wanted = _page_numbers(pages, total)
+        if wanted is None:
+            return (f"could not read the page range {pages!r}. Write it like "
+                    f"\"88-131\", \"5\" or \"1,4,9-12\". {source.name} has "
+                    f"{total} page(s).")
+        # Everything refusable is refused before the panel, so a typed yes is
+        # never spent on a split that cannot happen.
+        ui.confirm_panel("split a PDF", [
+            f"COPY {len(wanted)} page(s) out of {source.name} into a NEW file:",
+            f"  {target.relative_to(self.root)}",
+            f"  pages {_spell_pages(wanted)} of {total}",
+            f"{source.name} is not changed and not deleted.",
+            "Anything but the word yes means no, including Enter.",
+        ])
+        if confirm("  Type yes to write this file: ").strip().lower() != "yes":
+            return "the person at the keyboard did not confirm; nothing changed."
+        if target.exists():  # re-checked at act time, same rule as filing.py
+            return "refusing: the target appeared in the meantime; nothing changed."
+        # Written to a sibling and moved into place only when complete, so a
+        # failure part way leaves nothing at the name the person asked for.
+        part = target.with_name(target.name + ".part")
+        try:
+            writer = PdfWriter()
+            for number in wanted:
+                writer.add_page(reader.pages[number - 1])
+            with part.open("xb") as handle:
+                writer.write(handle)
+            os.replace(part, target)
+        except Exception as exc:
+            part.unlink(missing_ok=True)
+            return (f"the split failed and nothing was written: "
+                    f"{type(exc).__name__}: {exc}")
+        rel = str(target.relative_to(self.root))
+        self._record_change("split pdf", f"{source.name} pages "
+                            f"{_spell_pages(wanted)}", rel)
+        return (f"wrote {rel}: {len(wanted)} page(s) from {source.name}. "
+                f"The source is unchanged. Recorded in {CHANGES_FILENAME}. "
+                "File it with move_file when you are happy with it.")
+
+    def merge_pdfs(self, paths, new_name: str, confirm=input) -> str:
+        """Join PDFs, in the order given, into one NEW file, after a typed yes.
+
+        Each source becomes a bookmark, and the reply says which pages each
+        one landed on, so the result can be cited by page. The sources are
+        never touched.
+        """
+        if isinstance(paths, str):
+            paths = [paths]
+        sources = [self._inside(str(raw)) for raw in (paths or []) if str(raw).strip()]
+        if len(sources) < 2:
+            return "give at least two PDFs to merge, in the order they should appear."
+        for src in sources:
+            if not src.is_file():
+                return f"{src.relative_to(self.root)!s} is not a file in this survey."
+            if src.suffix.lower() != ".pdf":
+                return f"refusing: {src.relative_to(self.root)!s} is not a PDF."
+        name = Path(str(new_name)).name
+        if not name.lower().endswith(".pdf"):
+            return "the new name must end in .pdf."
+        target = sources[0].parent / name
+        if target.exists():
+            return (f"refusing: {str(target.relative_to(self.root))!r} already "
+                    "exists, and a merge never overwrites.")
+        try:
+            from pypdf import PdfReader, PdfWriter  # noqa: PLC0415
+
+            counts = [len(PdfReader(str(src)).pages) for src in sources]
+        except Exception as exc:
+            return f"could not open the PDFs: {type(exc).__name__}: {exc}"
+        for src, count in zip(sources, counts):
+            if count == 0:
+                return f"refusing: {src.relative_to(self.root)!s} has no pages."
+        total = sum(counts)
+        lines = [f"MERGE {len(sources)} PDF(s), {total} pages in all, into a "
+                 f"NEW file: {target.relative_to(self.root)}"]
+        lines += [f"  {i}. {src.name}  ({count} pages)"
+                  for i, (src, count) in enumerate(zip(sources, counts), 1)]
+        lines += ["No source is changed or deleted.",
+                  "Anything but the word yes means no, including Enter."]
+        ui.confirm_panel("merge these PDFs", lines)
+        if confirm("  Type yes to merge them: ").strip().lower() != "yes":
+            return "the person at the keyboard did not confirm; nothing changed."
+        if target.exists():
+            return "refusing: the target appeared in the meantime; nothing changed."
+        part = target.with_name(target.name + ".part")
+        try:
+            writer = PdfWriter()
+            for src in sources:
+                writer.append(str(src), outline_item=src.name)
+            with part.open("xb") as handle:
+                writer.write(handle)
+            os.replace(part, target)
+        except Exception as exc:
+            part.unlink(missing_ok=True)
+            return (f"the merge failed and nothing was written: "
+                    f"{type(exc).__name__}: {exc}")
+        contents, start = [], 1
+        for src, count in zip(sources, counts):
+            contents.append(f"{src.name} (pages {start}-{start + count - 1})")
+            start += count
+        rel = str(target.relative_to(self.root))
+        self._record_change("merge pdfs", ", ".join(s.name for s in sources), rel)
+        return (f"wrote {rel}: {total} pages. Contents: " + "; ".join(contents)
+                + f". Each source is a bookmark. Recorded in {CHANGES_FILENAME}.")
 
     def read_proposals(self) -> str:
         """What was already proposed and waived, so a session starts informed."""
@@ -1039,6 +1293,66 @@ def tool_schemas() -> list[dict]:
                                     "description": "an existing survey folder"},
                 },
                 "required": ["path", "destination"],
+            },
+        },
+        {
+            "name": "create_folder",
+            "description": "Create one folder the GLD structure names, inside "
+                           "the survey, for example "
+                           "GEO_2024_LFS_V01_M/Doc/Questionnaires. Use it when "
+                           "a check reports a required folder is missing. Only "
+                           "the contract's folders are allowed, the person at "
+                           "the keyboard must type yes first, nothing is "
+                           "written into it, and the change is recorded.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string",
+                             "description": "the folder to create, relative to "
+                                            "the survey"},
+                },
+                "required": ["path"],
+            },
+        },
+        {
+            "name": "split_pdf",
+            "description": "Copy a page range out of a PDF into a NEW file "
+                           "beside it, for example pulling a questionnaire "
+                           "annex out of a report so it can live in "
+                           "Doc/Questionnaires. Pages are the PDF's own "
+                           "1-based numbers, the ones read_document reports. "
+                           "The source is never changed or deleted, nothing "
+                           "is overwritten, and the person at the keyboard "
+                           "must type yes first.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "the PDF to copy from"},
+                    "pages": {"type": "string",
+                              "description": 'a range like "88-131", "5" or "1,4,9-12"'},
+                    "new_name": {"type": "string",
+                                 "description": "the new file name, ending in .pdf"},
+                },
+                "required": ["path", "pages", "new_name"],
+            },
+        },
+        {
+            "name": "merge_pdfs",
+            "description": "Join two or more PDFs, in the order given, into "
+                           "one NEW file beside the first. Each source "
+                           "becomes a bookmark and the reply says which "
+                           "pages it landed on. No source is changed or "
+                           "deleted, nothing is overwritten, and the person "
+                           "at the keyboard must type yes first.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "paths": {"type": "array", "items": {"type": "string"},
+                              "description": "the PDFs, in the order they should appear"},
+                    "new_name": {"type": "string",
+                                 "description": "the new file name, ending in .pdf"},
+                },
+                "required": ["paths", "new_name"],
             },
         },
         {

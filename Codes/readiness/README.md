@@ -112,12 +112,41 @@ you> is this survey ready to harmonize?
 
 It reads and explains. It can read every report and, through the survey
 tools listed above, every file inside the survey folder, and nothing outside
-it. Its write tools are few and each is gated: `waive`, `rename_file`, and
-`move_file` print exactly what will happen and wait for a typed yes at the
-keyboard, and `log_proposal` and `assess_readiness` only append to the
-report folder. It can never overwrite, delete, or convert data, run Stata, or
-touch the provenance ReadMe. When you ask for anything else, it describes the
-action and tells you a person must run it.
+it.
+
+Its write tools are few and every one of them is gated: it prints exactly
+what will happen and waits for a typed yes at the keyboard.
+
+| Tool | What it does |
+|---|---|
+| `waive` | records a human dismissal of a finding |
+| `rename_file` | renames one file in place |
+| `move_file` | moves one file into an existing survey folder |
+| `create_folder` | creates one folder the GLD structure names |
+| `split_pdf` | copies a page range out of a PDF into a new file |
+| `merge_pdfs` | joins two or more PDFs into one new file |
+
+`log_proposal` and `assess_readiness` only append to the report folder.
+
+`create_folder` builds the folders `gffs_folder_schema.yaml` lists and
+refuses every other name. A survey folder rots by gaining places the
+contract does not know, and doc-check judges the tree against exactly that
+list, so a folder outside it would be a place documents could go that no
+check looks at.
+
+`split_pdf` exists for the questionnaire delivered as an annex of a report,
+which the structure wants as its own file in `Doc/Questionnaires`. Pages are
+the PDF's own 1-based numbers, the ones `read_document` reports, not the
+numbers printed on the paper. Pages are a PDF idea, so a `.docx` is refused
+with the reason: save it as a PDF first.
+
+Neither PDF tool changes or deletes a source. Both write to a sibling file
+and move it into place only when the write completed, so a failure part way
+leaves nothing at the name you asked for.
+
+It can never overwrite, delete, or convert data, run Stata, or touch the
+provenance ReadMe. When you ask for anything else, it describes the action
+and tells you a person must run it.
 
 ## How it signs in
 

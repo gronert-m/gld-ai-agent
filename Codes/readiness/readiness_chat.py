@@ -169,7 +169,9 @@ preview_rows, read_document, search_document, read_proposals, diff_reports.
 Refreshing: rerun_check re-runs data-check (report-only). Writing:
 log_proposal appends to the proposals log; assess_readiness writes the one
 readiness verdict; waive records a human dismissal; rename_file and move_file
-change real files inside the survey. waive, rename_file, and move_file all
+change real files inside the survey; create_folder makes a missing GLD
+folder; split_pdf and merge_pdfs write a new PDF and change no source.
+waive, rename_file, move_file, create_folder, split_pdf and merge_pdfs all
 require the person at the keyboard to type yes, and you never call them
 unless the user explicitly asked for that exact action - propose first, act
 on instruction. Nothing you have can overwrite or delete a file, and the
@@ -397,6 +399,15 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                     return survey.rename_file(
                         str(args.get("path", "")), str(args.get("new_name", ""))
                     )
+                if name == "split_pdf":
+                    return survey.split_pdf(str(args.get("path", "")),
+                                            str(args.get("pages", "")),
+                                            str(args.get("new_name", "")))
+                if name == "merge_pdfs":
+                    return survey.merge_pdfs(args.get("paths") or [],
+                                             str(args.get("new_name", "")))
+                if name == "create_folder":
+                    return survey.create_folder(str(args.get("path", "")))
                 if name == "move_file":
                     return survey.move_file(
                         str(args.get("path", "")), str(args.get("destination", ""))
