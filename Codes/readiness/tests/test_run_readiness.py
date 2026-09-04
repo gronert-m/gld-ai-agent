@@ -52,12 +52,17 @@ class TestModelStepsPlan(unittest.TestCase):
         self.assertIn("no model call", lines[0])
         self.assertEqual(short, "--no-docs was given")
 
-    def test_no_backend_names_both_environment_variables(self):
+    def test_no_backend_skips_and_the_remedy_is_said_in_the_header(self):
+        # ASSERTION CHANGED. The plan used to repeat the whole remedy per
+        # step, with a banner apiece, so one fact about the machine took
+        # more screen space than the data-check table. main() now prints
+        # the remedy once in the run header, and each step says only that
+        # it was skipped.
         action, lines, short = self.plan(backend=None)
         self.assertEqual(action, "skip")
-        self.assertIn("WB_TEAM_NAME", lines[0])
-        self.assertIn("ANTHROPIC_API_KEY", lines[0])
         self.assertEqual(short, "no model backend")
+        self.assertIn("no model backend", lines[0])
+        self.assertNotIn("WB_TEAM_NAME", " ".join(lines))
 
     def test_nothing_to_do_never_asks(self):
         action, lines, short = self.plan(label_gap_count=0, documents=0, misfiled=0)
@@ -173,7 +178,7 @@ class TestBoardRows(unittest.TestCase):
                               "conversions_needed": 0,
                               "duplicate_file_groups": 2}}
         mark, finding = run_readiness.data_check_row(summary, 0)
-        self.assertEqual(mark, "warn")
+        self.assertEqual(mark, "review")
         self.assertIn("4 names, 3 agreed", finding)
         self.assertIn("1 disagreed", finding)
         self.assertIn("2 duplicate file groups", finding)
@@ -197,7 +202,7 @@ class TestBoardRows(unittest.TestCase):
         self.assertIn("earlier run", finding)
         mark, finding = run_readiness.data_check_row(
             {"status": "no_source_datasets", "counts": {}}, 1)
-        self.assertEqual(mark, "warn")
+        self.assertEqual(mark, "review")
         self.assertIn("nothing delivered", finding)
 
     def test_data_check_row_follows_the_report_status(self):
@@ -207,7 +212,7 @@ class TestBoardRows(unittest.TestCase):
                    "counts": {"names_total": 3, "names_agreed": 3,
                               "formats_not_read": 1}}
         mark, finding = run_readiness.data_check_row(summary, 0)
-        self.assertEqual(mark, "warn")
+        self.assertEqual(mark, "review")
         self.assertIn("1 formats not read", finding)
 
     def test_completeness_row_marks(self):
@@ -216,11 +221,11 @@ class TestBoardRows(unittest.TestCase):
                               "unresolved": 0, "failed": 0}, 2)[0], "ok")
         mark, finding = row({"variables": 10, "complete": 7,
                              "unresolved": 3, "failed": 0}, 1)
-        self.assertEqual(mark, "warn")
+        self.assertEqual(mark, "review")
         self.assertIn("3 unresolved", finding)
         mark, finding = row({"variables": 5, "complete": 5,
                              "unresolved": 0, "failed": 1}, 2)
-        self.assertEqual(mark, "warn")
+        self.assertEqual(mark, "review")
         self.assertIn("1 dataset(s) FAILED", finding)
         self.assertEqual(row({"variables": 0, "complete": 0,
                               "unresolved": 0, "failed": 2}, 2)[0], "FAIL")
@@ -228,15 +233,15 @@ class TestBoardRows(unittest.TestCase):
     def test_proposals_row_marks(self):
         row = run_readiness.proposals_row
         self.assertEqual(row(3, 0, 0, 1)[0], "ok")
-        self.assertEqual(row(3, 2, 0, 1)[0], "warn")
-        self.assertEqual(row(0, 0, 1, 2)[0], "warn")
+        self.assertEqual(row(3, 2, 0, 1)[0], "review")
+        self.assertEqual(row(0, 0, 1, 2)[0], "review")
         mark, finding = row(0, 0, 2, 2)
         self.assertEqual(mark, "FAIL")
         self.assertIn("2 FAILED", finding)
         # No readable document is work for a person; documents that said
         # nothing are a plain result.
         mark, finding = row(0, 0, 0, 1, unreadable=1)
-        self.assertEqual(mark, "warn")
+        self.assertEqual(mark, "review")
         self.assertIn("1 with no readable document", finding)
         mark, finding = row(0, 0, 0, 1, empty=1)
         self.assertEqual(mark, "ok")
@@ -264,7 +269,7 @@ class TestBoardRows(unittest.TestCase):
                                  "blocking_conditions": "",
                                  "evidence_summary": "model said review"})
             mark, finding, detail = run_readiness.doc_review_row(path)
-        self.assertEqual(mark, "warn")
+        self.assertEqual(mark, "review")
         self.assertIn("3 document(s)", finding)
         self.assertIn("1 can be filed", finding)
         self.assertIn("2 need a person", finding)
@@ -294,7 +299,7 @@ class TestBoardRows(unittest.TestCase):
                  "review_reason": "Batch halted: readme_missing"},
             ]))
             mark, finding, detail = run_readiness.doc_review_row(path, log)
-        self.assertEqual(mark, "warn")
+        self.assertEqual(mark, "review")
         self.assertIn("batch halted (readme_missing)", finding)
         self.assertNotIn("can be filed", finding)
         self.assertEqual(detail[0], ["(the whole batch)",
@@ -310,10 +315,10 @@ class TestBoardRows(unittest.TestCase):
         row = run_readiness.conversion_row
         self.assertEqual(row(0, {"counts": {"conversions_needed": 0}})[0], "ok")
         mark, finding = row(0, {"counts": {"conversions_needed": 2}})
-        self.assertEqual(mark, "warn")
+        self.assertEqual(mark, "review")
         self.assertIn("2 file(s) still need converting", finding)
         mark, finding = row(2, None)
-        self.assertEqual(mark, "warn")
+        self.assertEqual(mark, "review")
         self.assertIn("no fresh report", finding)
 
     def test_verdict_after_a_crash_is_not_ready_and_says_why(self):
@@ -332,11 +337,13 @@ class TestBoardRows(unittest.TestCase):
             run_readiness._verdict_summary(
                 Path("/tmp/meta"),
                 {"harmonization_can_begin": True, "counts": {}})
-        self.assertIn("readiness: ready", buffer.getvalue())
+        # The clean verdict carries its scope now: this box judges
+        # data-check, not the whole run.
+        self.assertIn("readiness: data_ready", buffer.getvalue())
 
     def test_board_replace_keeps_one_row_per_step(self):
         run_readiness._BOARD.clear()
-        run_readiness.board_row("warn", "data-check", "first run", "1.0s")
+        run_readiness.board_row("review", "data-check", "first run", "1.0s")
         run_readiness.board_row("skip", "conversion", "nothing left")
         run_readiness.board_replace("ok", "data-check", "after the re-check", "2.0s")
         steps = [row[1] for row in run_readiness._BOARD]
@@ -346,8 +353,8 @@ class TestBoardRows(unittest.TestCase):
 
 
 class TestVerdict(unittest.TestCase):
-    """The readiness box. It must never say READY over a finding its own
-    report printed."""
+    """The readiness box. It judges data-check, says so in its own word,
+    and never says READY over a finding its own report printed."""
 
     def verdict(self, counts, can_begin=True) -> str:
         import io
@@ -360,20 +367,24 @@ class TestVerdict(unittest.TestCase):
                 {"harmonization_can_begin": can_begin, "counts": counts})
         return buf.getvalue()
 
-    def test_a_clean_survey_is_ready(self):
+    def test_a_clean_survey_is_data_ready(self):
+        # ASSERTION CHANGED. The verdict words carry their scope now:
+        # "READY" in a box titled readiness was read as a verdict on the
+        # whole run, and this box judges data-check alone.
         text = self.verdict({"names_total": 2, "names_agreed": 2})
-        self.assertIn("readiness: ready", text)
+        self.assertIn("readiness: data_ready", text)
+        self.assertIn("every dataset agrees, nothing outstanding", text)
 
     def test_a_duplicate_file_group_is_not_ready(self):
-        # The bug this pins: a survey holding one dataset twice was told it
-        # was READY, because the verdict counted three of the five findings.
+        # A survey holding one dataset twice was told it was READY,
+        # because the verdict counted three of the five findings.
         text = self.verdict({"names_total": 2, "duplicate_file_groups": 1})
-        self.assertIn("readiness: needs_human", text)
+        self.assertIn("readiness: data_needs_human", text)
         self.assertIn("duplicate file groups: 1", text)
 
     def test_a_format_nobody_could_read_is_not_ready(self):
         text = self.verdict({"names_total": 2, "formats_not_read": 1})
-        self.assertIn("readiness: needs_human", text)
+        self.assertIn("readiness: data_needs_human", text)
         self.assertIn("formats not read: 1", text)
 
     def test_every_finding_still_counts(self):
@@ -382,26 +393,36 @@ class TestVerdict(unittest.TestCase):
                            ("conversions_needed", "conversions outstanding")):
             with self.subTest(key=key):
                 text = self.verdict({key: 1})
-                self.assertIn("readiness: needs_human", text)
+                self.assertIn("readiness: data_needs_human", text)
                 self.assertIn(f"{label}: 1", text)
 
-    def test_no_dta_is_not_ready_whatever_else_is_clean(self):
-        text = self.verdict({}, can_begin=False)
-        self.assertIn("readiness: not_ready", text)
-        self.assertIn("Data/Stata has a .dta: no", text)
+    def test_only_the_findings_that_fired_are_listed(self):
+        # Five counts on one line put the number that mattered mid-line
+        # among four zeros, and wrapped between a name and its number.
+        text = self.verdict({"names_total": 3, "names_disagreed": 1})
+        self.assertIn("disagreed: 1", text)
+        for absent in ("not checked: 0", "conversions outstanding: 0",
+                       "duplicate file groups: 0", "formats not read: 0"):
+            self.assertNotIn(absent, text)
 
-    def test_the_first_line_says_what_it_measures(self):
-        # It used to print the JSON key raw, "harmonization_can_begin: yes",
-        # which next to the word READY was read as a verdict on the whole
-        # run. It measures one thing.
-        text = self.verdict({"names_total": 1, "names_agreed": 1})
-        self.assertIn("Data/Stata has a .dta: yes", text)
-        self.assertIn("harmonization has something to run on", text)
+    def test_no_dta_says_there_is_nothing_to_harmonize(self):
+        text = self.verdict({}, can_begin=False)
+        self.assertIn("readiness: data_not_ready", text)
+        self.assertIn("no .dta in Data/Stata", text)
         self.assertNotIn("harmonization_can_begin", text)
 
-    def test_the_box_says_it_reads_data_check_only(self):
+    def test_the_box_names_what_it_did_not_judge(self):
         text = self.verdict({"names_total": 1, "names_agreed": 1})
-        self.assertIn("this verdict reads data-check only", text)
+        self.assertIn("Documents and labels have their own rows", text)
+
+    def test_the_box_prints_no_path_at_all(self):
+        # It used to print the metadata folder under the word "reports",
+        # while the run header printed a DIFFERENT folder under the same
+        # word. One word named two places in one run, and folded inside a
+        # border the path could not be selected or copied either.
+        text = self.verdict({"names_total": 1, "names_agreed": 1})
+        self.assertNotIn("reports:", text)
+        self.assertNotIn("/x/meta", text)
 
 
 class TestFiledCount(unittest.TestCase):

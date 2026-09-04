@@ -179,7 +179,7 @@ class TestFixtures(unittest.TestCase):
         summary, meta = run(fixture_survey("S5_unreadable_and_unverifiable", self.tmp))
         text = plain(summary, meta)
         lines = text.splitlines()
-        self.assertEqual(lines[0], "Data check for GEO_2024_LFS: completed_with_findings")
+        self.assertEqual(lines[0], "Data check for GEO_2024_LFS: REVIEW")
         self.assertIn("4 names: 1 agreed, 0 disagreed, 2 not checked, 1 to convert, "
                       "2 formats not read", lines)
         body = table_body(text)
@@ -206,7 +206,7 @@ class TestFixtures(unittest.TestCase):
         summary, meta = run(fixture_survey("S7_clean_stata_only", self.tmp))
         text = plain(summary, meta)
         expected = [
-            "Data check for GEO_2024_LFS: success",
+            "Data check for GEO_2024_LFS: OK",
             "3 file(s) in Data/Stata (3 of them .dta), 0 in Data/Original",
             "3 names: 0 agreed, 0 disagreed, 0 not checked, 0 to convert",
             "",
@@ -262,7 +262,7 @@ class TestFixtures(unittest.TestCase):
         summary, meta = run(empty_survey(self.tmp))
         self.assertEqual(summary["status"], "no_source_datasets")
         text = plain(summary, meta)
-        self.assertIn("Data check for GEO_2024_LFS: no_source_datasets", text)
+        self.assertIn("Data check for GEO_2024_LFS: NOTHING DELIVERED", text)
         self.assertIn("No files have been delivered", text)
         self.assertNotIn("names:", text)
         self.assertNotIn("formats", text)
@@ -612,6 +612,18 @@ class TestWords(unittest.TestCase):
                  comparison(file="x.sav")]
         self.assertEqual(data_check.equivalence_style(".dta (Stata/x.dta), .sav", ".dta, .sav", stale),
                          "yellow")
+
+    def test_the_headline_says_a_word_not_a_json_key(self):
+        # ASSERTION ADDED alongside a changed one. The three statuses are
+        # JSON keys, and "completed_with_findings" was the first coloured
+        # word of the whole run while doc-check printed REVIEW on the same
+        # run for the same idea. The keys are untouched in the report.
+        self.assertEqual(data_check.STATUS_WORDS["success"], "OK")
+        self.assertEqual(data_check.STATUS_WORDS["completed_with_findings"], "REVIEW")
+        self.assertEqual(data_check.STATUS_WORDS["no_source_datasets"],
+                         "NOTHING DELIVERED")
+        for key in data_check.STATUS_STYLES:
+            self.assertIn(key, data_check.STATUS_WORDS, key)
 
     def test_short_words_for_the_screen(self):
         self.assertEqual(data_check.short_equivalence("not compared, only one file", []), "single file")

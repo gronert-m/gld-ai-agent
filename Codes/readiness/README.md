@@ -36,6 +36,21 @@ Each billable step asks its own question, so a yes never covers work several
 screens away. The classifying yes buys the model calls; filing a document is
 a second yes, typed on the screen doc-check prints.
 
+Every question that spends money or writes a file uses the same box: what
+will happen, what will not be touched, and the sentence "Anything but the
+word yes means no, including Enter." The conversion looks for Stata before
+it asks, so a decision is never spent on a step that cannot run.
+
+One ladder runs through the whole session. `OK`, `REVIEW`, `BLOCKED` and
+`NOT RUN` are the words data-check and doc-check print in their headlines,
+and `ok`, `review`, `skip` and `FAIL` are the states on the summary board.
+The readiness box carries its scope in its own word, `DATA READY`, `DATA
+NEEDS HUMAN` or `DATA NOT READY`, because it judges data-check alone.
+
+The survey, the time and the output folder are said once, in a header at
+the top. The full command of a step prints only when that step fails, next
+to its exit code, which is the one moment a reader wants to run it by hand.
+
 Every step is on by default. The conversion asks for a typed yes before it
 runs Stata, and the two steps that call a model ask once before they spend.
 `--no-convert` and `--no-docs` turn those off. `--docs-live` is consent given

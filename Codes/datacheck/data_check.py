@@ -1952,6 +1952,17 @@ STATUS_STYLES = {
     "no_source_datasets": "red",
 }
 
+# What the headline SAYS. The status values are JSON keys, and
+# "completed_with_findings" was the first coloured word of the whole run
+# while doc-check printed REVIEW on the same run for the same idea. One
+# ladder, OK / REVIEW / BLOCKED / NOT RUN, runs through every screen. The
+# keys are untouched in data_check.json, where a machine reads them.
+STATUS_WORDS = {
+    "success": "OK",
+    "completed_with_findings": "REVIEW",
+    "no_source_datasets": "NOTHING DELIVERED",
+}
+
 # Methods that mean a file was never measured. Any other method on a
 # not_checked comparison means the file was read and the comparison was
 # what failed.
@@ -2234,7 +2245,8 @@ def terminal_report(summary: dict[str, Any], metadata_dir: Path) -> None:
     """
     ui = _ui()
     status = summary.get("status", "")
-    headline = f"Data check for {summary.get('survey_id', '')}: {status}"
+    headline = (f"Data check for {summary.get('survey_id', '')}: "
+                f"{STATUS_WORDS.get(status, status)}")
     if ui:
         ui.styled(headline, STATUS_STYLES.get(status, ""))
     else:

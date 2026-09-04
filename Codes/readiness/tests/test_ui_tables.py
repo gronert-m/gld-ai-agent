@@ -29,8 +29,8 @@ def render(call) -> str:
 
 class TestSeverity(unittest.TestCase):
     def test_worst_picks_the_most_severe(self):
-        self.assertEqual(ui.worst("ok", "warn", "skip"), "warn")
-        self.assertEqual(ui.worst("ok", "FAIL", "warn"), "FAIL")
+        self.assertEqual(ui.worst("ok", "review", "skip"), "review")
+        self.assertEqual(ui.worst("ok", "FAIL", "review"), "FAIL")
         self.assertEqual(ui.worst("ok", "skip"), "skip")
         self.assertEqual(ui.worst("ok", "ok"), "ok")
 
@@ -41,13 +41,17 @@ class TestSeverity(unittest.TestCase):
 
 class TestStepTable(unittest.TestCase):
     ROWS = [("ok", "data-check", "4 names, 3 agreed", "2.1s"),
-            ("warn", "doc-review", "5 need a person", "1m48s"),
+            ("review", "doc-review", "5 need a person", "1m48s"),
             ("skip", "conversion", "nothing left to convert", "")]
 
     def test_every_row_prints_its_marker_and_words(self):
+        # ASSERTION CHANGED. The board now draws through flat_table, so a
+        # plain row is indented and the marker is the first WORD rather
+        # than the first character of the line. What it must carry is
+        # unchanged: the marker, the step and the finding, on one line.
         text = render(lambda: ui.step_table(self.ROWS))
         for mark, name, finding, _ in self.ROWS:
-            line = [ln for ln in text.splitlines() if ln.startswith(mark)]
+            line = [ln for ln in text.splitlines() if ln.split()[:1] == [mark]]
             self.assertTrue(line, f"no row for {mark}")
             self.assertIn(name, line[0])
             self.assertIn(finding, line[0])
@@ -55,8 +59,35 @@ class TestStepTable(unittest.TestCase):
     def test_one_step_is_one_line(self):
         text = render(lambda: ui.step_table(self.ROWS))
         body = [ln for ln in text.splitlines()
-                if ln and not ln.lstrip().startswith("step")]
+                if ln.strip() and not ln.lstrip().startswith(("state", "---"))
+                and set(ln.strip()) != {"-", " "}]
         self.assertEqual(len(body), len(self.ROWS))
+
+    def test_the_marker_column_survives_a_narrow_console(self):
+        # The bug this pins: the board built its own table with fixed
+        # widths, and rich emptied them from the left. At 80 columns every
+        # row began with three blank spaces, so a FAILED step looked
+        # exactly like a clean one.
+        try:
+            from rich.console import Console
+        except Exception:
+            self.skipTest("rich is needed")
+        import io
+        rows = [("FAIL", "doc-review", "exited with code 3, nothing was written", "1m12s"),
+                ("ok", "data-check", "12 names, 12 agreed, nothing outstanding", "2.4s")]
+        for width in (100, 80, 60):
+            with self.subTest(width=width):
+                console = Console(record=True, width=width, force_terminal=True,
+                                  color_system=None, file=io.StringIO())
+                ui._console = console
+                try:
+                    ui.step_table(rows)
+                    text = console.export_text()
+                finally:
+                    ui.force_plain()
+                self.assertIn("FAIL", text)
+                self.assertIn("ok", text)
+                self.assertTrue(all(len(ln) <= width for ln in text.splitlines()))
 
     def test_plain_mode_draws_no_box(self):
         text = render(lambda: ui.step_table(self.ROWS))

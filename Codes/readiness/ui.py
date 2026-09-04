@@ -107,16 +107,19 @@ def warn(text: str) -> None:
 
 # How each outcome is drawn. The marker WORD is what plain mode prints, so a
 # reader without colour loses nothing; the style only adds colour on top.
+# One ladder for the whole run. data-check's headline, doc-check's headline
+# and this column all use these words, so a reader carries one meaning from
+# the first screen to the last.
 MARKS = {
     "ok": "green",
-    "warn": "yellow",
+    "review": "yellow",
     "skip": "dim",
     "FAIL": "bold red",
 }
 # The order that decides a row's marker when its sub-lines disagree with it.
 # A row is only as good as the worst thing under it, so a green "ok" can
 # never sit on top of a held-back file.
-_SEVERITY = ["ok", "skip", "warn", "FAIL"]
+_SEVERITY = ["ok", "skip", "review", "FAIL"]
 
 
 def worst(*marks: str) -> str:
@@ -131,34 +134,22 @@ def step_table(rows: list[tuple[str, str, str, str]]) -> None:
     """The run's status board: one row per step.
 
     Each row is ``(mark, step, finding, elapsed)``. The mark is one of
-    ``ok``, ``warn``, ``skip`` or ``FAIL`` and sits in the left column so the
-    whole run reads vertically without reading the words.
-    """
-    c = _rich()
-    if c:
-        from rich import box  # noqa: PLC0415
-        from rich.table import Table  # noqa: PLC0415
+    ``ok``, ``review``, ``skip`` or ``FAIL`` and sits in the left column so
+    the whole run reads vertically without reading the words.
 
-        table = Table(box=box.SIMPLE_HEAD, pad_edge=False, expand=False,
-                      padding=(0, 1))
-        table.add_column("", width=4, no_wrap=True)
-        table.add_column("step", style="bold", width=21, no_wrap=True)
-        # One step is one row. A finding too long for the line is cut here
-        # and stated in full in that step's own table below, so the board
-        # never grows a second line per step.
-        table.add_column("what it found", overflow="ellipsis", no_wrap=True)
-        table.add_column("time", justify="right", width=6, style="dim")
-        for mark, name, finding, elapsed in rows:
-            style = MARKS.get(mark, "")
-            table.add_row(f"[{style}]{mark}[/{style}]" if style else mark,
-                          name, _one_line(finding), elapsed)
-        c.print(table)
+    Drawn through flat_table, which floors every column and takes the
+    excess from the widest one. The board used to build its own table with
+    fixed widths, and rich emptied those from the left: at 80 columns the
+    mark column was blank on every row, so a FAILED step looked exactly
+    like a clean one, and the column that carries the whole signal was the
+    first thing lost.
+    """
+    if not rows:
         return
-    print()
-    print(f"{'':4} {'step':22} what it found")
-    for mark, name, finding, elapsed in rows:
-        tail = f"  {elapsed}" if elapsed else ""
-        print(f"{mark:4} {name:22} {_one_line(finding)}{tail}")
+    cells = [[(mark, MARKS.get(mark, "")), name, _one_line(finding), elapsed]
+             for mark, name, finding, elapsed in rows]
+    flat_table(["state", "step", "what it found", "time"], cells,
+               justify={"time": "right"})
 
 
 def detail_table(title: str, columns: list[str], rows: list[list[str]],
@@ -368,16 +359,20 @@ def footnotes(title: str, notes: list[str]) -> None:
         print(f"  [{i}] {_one_line(note)}")
 
 
-def styled(text: str, style: str = "") -> None:
+def styled(text: str, style: str = "", wrap: bool = True) -> None:
     """One line, coloured on a terminal, the same words everywhere.
 
     The text is printed as written: a bracket in it is never markup.
+
+    ``wrap=False`` hands the line to the terminal whole. Use it for a file
+    path: rich would otherwise break it at an arbitrary character, and a
+    path split mid-token cannot be selected or copied.
     """
     c = _rich()
     if c:
         from rich.text import Text  # noqa: PLC0415
 
-        c.print(Text(text, style=style))
+        c.print(Text(text, style=style), soft_wrap=not wrap)
     else:
         print(text)
 
@@ -433,7 +428,11 @@ def counts_table(title: str, counts: list[tuple[str, int, bool]]) -> None:
 
 def verdict_panel(verdict: str, lines: list[str]) -> None:
     """The end-of-run readiness box. Plain mode prints the same words."""
-    styles = {"ready": "green", "needs_human": "yellow", "not_ready": "red"}
+    # The data-scoped names are what run_readiness passes now, so the word
+    # in the box says which half of the run it judged.
+    styles = {"ready": "green", "needs_human": "yellow", "not_ready": "red",
+              "data_ready": "green", "data_needs_human": "yellow",
+              "data_not_ready": "red"}
     style = styles.get(verdict, "cyan")
     c = _rich()
     if c:

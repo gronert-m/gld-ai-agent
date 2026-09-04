@@ -250,7 +250,12 @@ class TestPipeline(unittest.TestCase):
             # reader to pass --docs-live. This machine has no backend, which
             # is the real reason the step cannot run, and the run must still
             # say so and name what to set.
-            self.assertIn("doc-review === skipped", result.stdout)
+            # ASSERTION CHANGED. The step used to print a second banner in
+            # plain ASCII under its own styled one, which read as plain-mode
+            # output leaking into a styled run. One banner, then an indented
+            # reason.
+            self.assertRegex(result.stdout, r"(?m)^=== doc-review ===$")
+            self.assertIn("   skipped: no model backend", result.stdout)
             self.assertIn("no model backend", result.stdout)
             self.assertIn("WB_TEAM_NAME", result.stdout)
             self.assertIn("ANTHROPIC_API_KEY", result.stdout)
@@ -260,11 +265,11 @@ class TestPipeline(unittest.TestCase):
             # every step that did not run says why on its own line.
             self.assertIn("=== summary ===", result.stdout)
             board = result.stdout.split("=== summary ===", 1)[1]
-            self.assertRegex(board, r"(?m)^(ok|warn) +data-check +\d+ names, \d+ agreed")
-            self.assertRegex(board, r"(?m)^skip +conversion +nothing left to convert")
-            self.assertRegex(board, r"(?m)^warn +variable completeness ")
-            self.assertRegex(board, r"(?m)^skip +label proposals +no model backend")
-            self.assertRegex(board, r"(?m)^skip +doc-review +no model backend")
+            self.assertRegex(board, r"(?m)^\s*(ok|review) +data-check +\d+ names, \d+ agreed")
+            self.assertRegex(board, r"(?m)^\s*skip +conversion +nothing left to convert")
+            self.assertRegex(board, r"(?m)^\s*review +variable completeness ")
+            self.assertRegex(board, r"(?m)^\s*skip +label proposals +no model backend")
+            self.assertRegex(board, r"(?m)^\s*skip +doc-review +no model backend")
             # The board comes before the verdict box, not after it.
             self.assertLess(board.find("data-check"), board.find("readiness: "))
 
@@ -697,7 +702,7 @@ class TestDocCheckWiring(unittest.TestCase):
             # the pipeline reports without dying, and the board says so.
             self.assertEqual(result.returncode, 0, result.stdout)
             board = result.stdout.split("=== summary ===", 1)[1]
-            self.assertRegex(board, r"(?m)^(FAIL|warn|ok) +doc-review ")
+            self.assertRegex(board, r"(?m)^\s*(FAIL|review|ok) +doc-review ")
 
 
 class TestConvertGate(unittest.TestCase):
@@ -724,7 +729,7 @@ class TestConvertGate(unittest.TestCase):
             after = sorted(p.name for p in stata.iterdir()) if stata.is_dir() else []
             self.assertEqual(before, after)  # nothing was written
             board = result.stdout.split("=== summary ===", 1)[1]
-            self.assertRegex(board, r"(?m)^skip +conversion +not confirmed")
+            self.assertRegex(board, r"(?m)^\s*skip +conversion +not confirmed")
 
 
 class TestDependencyPreflight(unittest.TestCase):

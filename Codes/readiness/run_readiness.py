@@ -142,7 +142,7 @@ def find_work_folder(survey: Path) -> Path:
     return work
 
 
-def _verdict_summary(metadata_dir: Path, data: Any) -> None:
+def _verdict_summary(metadata_dir: Path, data: Any) -> None:  # noqa: ARG001
     """One readiness box from THIS run's data-check report.
 
     ``data`` is the report the run accepted as fresh, or None when data-check
@@ -169,20 +169,25 @@ def _verdict_summary(metadata_dir: Path, data: Any) -> None:
         "duplicate file groups": counts.get("duplicate_file_groups", 0),
         "formats not read": counts.get("formats_not_read", 0),
     }
-    verdict = "not_ready" if not can_begin else (
-        "needs_human" if any(findings.values()) else "ready")
-    # The old first line read "harmonization_can_begin: yes", which is the
-    # JSON key printed raw. It measures one thing: Data/Stata holds a .dta.
-    # Next to the word READY it was read as a green light for the whole run,
-    # which it never was.
-    begins = "yes" if can_begin else "no"
-    ui.verdict_panel(verdict, [
-        f"Data/Stata has a .dta: {begins}  (harmonization has something to run on)",
-        " · ".join(f"{name}: {value}" for name, value in findings.items()),
-        "this verdict reads data-check only; labels and documents have their "
-        "own rows on the board above",
-        f"reports: {metadata_dir}",
-    ])
+    verdict = "data_not_ready" if not can_begin else (
+        "data_needs_human" if any(findings.values()) else "data_ready")
+    # The scope is in the word. "READY" inside a box titled readiness was
+    # read as a verdict on the whole run, and this box judges data-check
+    # alone.
+    #
+    # Only what fired is listed, one per line. Five counts joined by a
+    # middle dot put the one number that mattered mid-line among four
+    # zeros, and the line wrapped between a name and its number.
+    lines: list[str] = [""]
+    fired = [(name, value) for name, value in findings.items() if value]
+    if not can_begin:
+        lines.append("  no .dta in Data/Stata, so there is nothing to harmonize yet")
+    for name, value in fired:
+        lines.append(f"  {name}: {value}")
+    if can_begin and not fired:
+        lines.append("  every dataset agrees, nothing outstanding")
+    lines += ["", "Documents and labels have their own rows on the board above."]
+    ui.verdict_panel(verdict, lines)
 
 
 def load_json(path: Path):
@@ -209,6 +214,57 @@ def _ago(iso: str | None) -> str:
     if days == 1:
         return f"yesterday ({stamp})"
     return f"{days} days ago ({stamp})"
+
+
+def _as_int(text: str) -> int:
+    """A table cell as a number, for sorting. A cell that is not a number,
+    which is what a FAILED dataset shows, sorts to the top."""
+    try:
+        return int(text)
+    except (TypeError, ValueError):
+        return 10 ** 9
+
+
+def find_stata() -> tuple[str | None, str]:
+    """(the Stata to use, why there is none).
+
+    Looked up BEFORE the conversion is offered. It used to run after the
+    typed yes, so a reader could weigh a destructive action, decide yes,
+    and only then be told the step could not run at all. A decision spent
+    on nothing teaches people to stop reading the question.
+    """
+    stata_exe = gld_settings.get("STATA_EXE")
+    if stata_exe:
+        if Path(stata_exe).exists():
+            return str(stata_exe), ""
+        return None, f"STATA_EXE points at {stata_exe}, which does not exist"
+    mac = Path("/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp")
+    if mac.exists():
+        return str(mac), ""
+    return None, ("Stata was not found. Point STATA_EXE at your Stata "
+                  "executable, for example:\n"
+                  '  $env:STATA_EXE = "C:\\Program Files\\Stata18\\'
+                  'StataMP-64.exe"')
+
+
+def conversion_lines(plan: Any, stata_exe: str) -> list[str]:
+    """What the conversion box says: how many files, which ones, where they
+    land, and what is left alone."""
+    items = []
+    if isinstance(plan, dict):
+        items = [e for e in (plan.get("to_convert") or []) if isinstance(e, dict)]
+    lines = [f"CONVERT {len(items)} file(s) into Data/Stata, using Stata at "
+             f"{stata_exe}.", ""]
+    for entry in items[:DETAIL_ROWS]:
+        source = Path(str(entry.get("source") or entry.get("filename") or "?")).name
+        target = entry.get("target") or Path(source).with_suffix(".dta").name
+        lines.append(f"  {source}  ==>  Data/Stata/{Path(str(target)).name}")
+    if len(items) > DETAIL_ROWS:
+        lines.append(f"  +{len(items) - DETAIL_ROWS} more, listed in "
+                     "stata_input_preparation.md")
+    lines += ["", "Nothing existing is overwritten. data-check runs again "
+                  "afterwards and judges every new file."]
+    return lines
 
 
 def conversion_prompt_state(plan, history) -> tuple[bool, list[str]]:
@@ -269,6 +325,24 @@ def detect_model_backend() -> str | None:
     return None
 
 
+# Said at the foot of every confirmation box. No prompt used to state what
+# a no was, and every gate tests for the exact word, so a reader who typed
+# "y" was declined by one dim line that scrolled away.
+CONSENT_CONTRACT = "Anything but the word yes means no, including Enter."
+
+
+def ask_to(action: str, lines: list[str], title: str) -> bool:
+    """Show a confirmation box and read the answer. One shape for every
+    gate that spends money or writes a file."""
+    ui.confirm_panel(title, [*lines, "", CONSENT_CONTRACT])
+    try:
+        answer = ui.ask(f"  Type yes to {action}: ")
+    except EOFError:
+        # A scheduled run has no keyboard, and silence is never consent.
+        answer = ""
+    return answer.strip().lower() == "yes"
+
+
 def step_consent(action: str, lines: list[str], step: str) -> bool:
     """Show one billable step's plan and get the answer.
 
@@ -277,19 +351,14 @@ def step_consent(action: str, lines: list[str], step: str) -> bool:
     why and asks nothing either.
     """
     if action != "ask":
-        ui.step(f"model steps: {step}")
+        ui.step(step)
         for line in lines:
             print("   " + line)
         return action == "run"
-    ui.confirm_panel(f"billable model calls: {step}", lines)
-    try:
-        answer = ui.ask("Type yes to run them: ")
-    except EOFError:
-        # A scheduled run has no keyboard, and silence is never consent.
-        answer = ""
-    approved = answer.strip().lower() == "yes"
+    ui.step(step)
+    approved = ask_to("run them", lines, f"billable model calls: {step}")
     if not approved:
-        print("skipped: not confirmed. No model call was made.")
+        print("   skipped: not confirmed. No model call was made.")
     return approved
 
 
@@ -317,9 +386,10 @@ def model_steps_plan(*, enabled: bool, explicit: bool, backend: str | None,
         return "skip", ["--no-docs was given: no model call was made, and no "
                         "document was read or moved."], "--no-docs was given"
     if backend is None:
-        return "skip", ["no model backend is available. Set WB_TEAM_NAME for "
-                        "the bank gateway, or ANTHROPIC_API_KEY for the "
-                        "Anthropic API, and run again."], "no model backend"
+        # The remedy is printed once in the run header. Repeating it per
+        # step made one fact about the machine the largest block on screen.
+        return "skip", ["no model backend, so this step is skipped."], \
+            "no model backend"
 
     wants_labels = scope in ("all", "labels")
     wants_docs = scope in ("all", "documents")
@@ -425,7 +495,7 @@ def data_check_row(summary: Any, code: int) -> tuple[str, str]:
     if not isinstance(summary, dict):
         return "FAIL", f"exited with code {code}; no fresh report was written"
     if summary.get("status") == "no_source_datasets":
-        return "warn", "nothing delivered yet: Data/Original and Data/Stata are empty"
+        return "review", "nothing delivered yet: Data/Original and Data/Stata are empty"
     counts = summary.get("counts", {})
     findings = [
         ("disagreed", counts.get("names_disagreed", 0)),
@@ -442,7 +512,7 @@ def data_check_row(summary: Any, code: int) -> tuple[str, str]:
     # The report's own status is the last word, so the board can never say
     # ok about a run data-check itself marked as having findings.
     flagged = bool(open_items) or summary.get("status") == "completed_with_findings"
-    return ("warn" if flagged else "ok"), finding
+    return ("review" if flagged else "ok"), finding
 
 
 def completeness_row(totals: dict, datasets: int) -> tuple[str, str]:
@@ -457,7 +527,7 @@ def completeness_row(totals: dict, datasets: int) -> tuple[str, str]:
     if checked <= 0:
         return "FAIL", finding
     if totals.get("failed") or totals.get("unresolved"):
-        return "warn", finding
+        return "review", finding
     return "ok", finding
 
 
@@ -479,7 +549,7 @@ def proposals_row(sure: int, unsure: int, failed: int, datasets: int,
     if failed and failed >= datasets:
         return "FAIL", finding
     if failed or unsure or unreadable:
-        return "warn", finding
+        return "review", finding
     return "ok", finding
 
 
@@ -491,10 +561,10 @@ def conversion_row(recheck_code: int, report: Any) -> tuple[str, str]:
     anything is still left to convert.
     """
     if recheck_code not in (0, 1) or not isinstance(report, dict):
-        return "warn", "Stata exited 0, but the re-check wrote no fresh report"
+        return "review", "Stata exited 0, but the re-check wrote no fresh report"
     left = report.get("counts", {}).get("conversions_needed", 0)
     if left:
-        return "warn", f"Stata exited 0, but {left} file(s) still need converting"
+        return "review", f"Stata exited 0, but {left} file(s) still need converting"
     return "ok", "converted; data-check verified the new .dta"
 
 
@@ -548,10 +618,10 @@ def doc_review_row(csv_path: Path, log_path: Path | None = None
         finding = (f"{len(rows)} document(s): batch halted "
                    f"({', '.join(codes) or 'block_batch'}); nothing is filed "
                    f"until a person clears it; {len(needs)} also need a person")
-        return "warn", finding, detail
+        return "review", finding, detail
     finding = (f"{len(rows)} document(s): {auto} can be filed, "
                f"{len(needs)} need a person")
-    return ("warn" if needs else "ok"), finding, detail
+    return ("review" if needs else "ok"), finding, detail
 
 
 # Detail rows shown under the board before the reader is sent to the report.
@@ -560,14 +630,24 @@ DETAIL_ROWS = 20
 
 
 def run_step(title: str, cmd: list[str]) -> int:
+    """Run one step and time it.
+
+    The command used to be echoed before every step. It was 330 characters
+    of absolute paths, five wrapped lines at 80 columns, and the first
+    thing under every banner. A reader needs it at one moment only, when
+    the step failed and they want to run it by hand, so that is where it
+    prints now.
+    """
     global _LAST_ELAPSED
     ui.step(title)
-    print("   " + " ".join(str(part) for part in cmd), flush=True)
+    sys.stdout.flush()
     started = time.perf_counter()
     result = subprocess.run([sys.executable, *cmd])
     _LAST_ELAPSED = format_elapsed(time.perf_counter() - started)
     if result.returncode != 0:
-        print(f"   {title} exited with code {result.returncode}.")
+        print(f"   {title} exited with code {result.returncode}. To run it "
+              "by hand:")
+        print("   " + " ".join(str(part) for part in cmd))
     return result.returncode
 
 
@@ -629,6 +709,21 @@ def main() -> None:
     docreview_dir = out_root / "docreview"
     metadata_dir.mkdir(parents=True, exist_ok=True)
 
+    # One header, so the survey, the moment and the output folder are said
+    # once each. They used to arrive as a 330-character command echo before
+    # every step, and the folder was printed five times in one run.
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    ui.styled(f"harmonization readiness · {survey.name} · {stamp}", "bold cyan")
+    ui.styled(f"reports: {out_root}", "dim", wrap=False)
+    # And one notice about the machine, not the survey. Two steps used to
+    # print the whole remedy each, with a banner apiece, so a fact about a
+    # laptop took more screen space than the data-check table.
+    if detect_model_backend() is None:
+        ui.styled("No model backend, so doc-review and the label proposals "
+                  "will be skipped.", "yellow")
+        ui.styled("Set WB_TEAM_NAME for the bank gateway, or ANTHROPIC_API_KEY "
+                  "for the Anthropic API.", "dim")
+
     # -- step 1: data-check (no model, runs everywhere) --------------------
     # The report this run accepted as fresh. The summary and the verdict read
     # it from here, never from disk, so a crash can never show an old verdict.
@@ -679,60 +774,51 @@ def main() -> None:
             load_json(metadata_dir / "conversion_history.json"))
         for note in notes:
             print("   " + note)
+        stata_exe, no_stata = find_stata()
         if not needs_question:
-            print("   conversion question skipped: nothing left to convert.")
+            print("   nothing left to convert.")
             board_row("skip", "conversion", "nothing left to convert")
+        elif stata_exe is None:
+            # Asked nothing: the step cannot run, so there is no decision
+            # to spend. The remedy is the answer, not the question.
+            print(f"   conversion skipped: {no_stata}")
+            board_row("skip", "conversion", no_stata.splitlines()[0])
         else:
-            try:
-                answer = ui.ask("Type yes to run this conversion for real: ")
-            except EOFError:
-                answer = ""
-            if answer.strip().lower() != "yes":
-                print("conversion skipped: not confirmed.")
+            approved = ask_to(
+                "convert",
+                conversion_lines(load_json(plan_path), stata_exe),
+                "convert into Data/Stata")
+            if not approved:
+                print("   conversion skipped: not confirmed. Nothing was written.")
                 board_row("skip", "conversion", "not confirmed")
             else:
-                stata_exe = gld_settings.get("STATA_EXE")
-                if stata_exe and not Path(stata_exe).exists():
-                    print(f"conversion skipped: STATA_EXE points at {stata_exe}, "
-                          "which does not exist.")
-                    board_row("skip", "conversion",
-                              "STATA_EXE points at a file that does not exist")
-                elif not stata_exe and not Path(
-                    "/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp"
-                ).exists():
-                    print("conversion skipped: Stata was not found. Point "
-                          "STATA_EXE at your Stata executable, for example:\n"
-                          '  $env:STATA_EXE = "C:\\Program Files\\Stata18\\'
-                          'StataMP-64.exe"\nand run again.')
-                    board_row("skip", "conversion", "Stata was not found")
+                # The converter reads STATA_EXE from the environment; a
+                # value that lives only in the settings file must reach
+                # the subprocess too.
+                if stata_exe:
+                    os.environ.setdefault("STATA_EXE", str(stata_exe))
+                code = run_step(
+                    "conversion",
+                    [str(converter), str(survey),
+                     "--metadata-dir", str(metadata_dir)])
+                if code != 0:
+                    board_row("FAIL", "conversion",
+                              f"Stata exited with code {code}", _LAST_ELAPSED)
                 else:
-                    # The converter reads STATA_EXE from the environment; a
-                    # value that lives only in the settings file must reach
-                    # the subprocess too.
-                    if stata_exe:
-                        os.environ.setdefault("STATA_EXE", str(stata_exe))
+                    convert_elapsed = _LAST_ELAPSED
+                    # Re-check immediately: the converter proves only
+                    # that Stata exited cleanly, and data-check comparing
+                    # the new .dta against its source is what proves the
+                    # conversion is CORRECT.
+                    recheck_started = time.time()
                     code = run_step(
-                        "conversion",
-                        [str(converter), str(survey),
-                         "--metadata-dir", str(metadata_dir)])
-                    if code != 0:
-                        board_row("FAIL", "conversion",
-                                  f"Stata exited with code {code}", _LAST_ELAPSED)
-                    else:
-                        convert_elapsed = _LAST_ELAPSED
-                        # Re-check immediately: the converter proves only
-                        # that Stata exited cleanly, and data-check comparing
-                        # the new .dta against its source is what proves the
-                        # conversion is CORRECT.
-                        recheck_started = time.time()
-                        code = run_step(
-                            "data-check (verifying the conversion)",
-                            [str(CODES / "datacheck" / "data_check.py"),
-                             str(survey), "--metadata-dir", str(metadata_dir)],
-                        )
-                        record_data_check(code, _LAST_ELAPSED, recheck_started)
-                        mark, finding = conversion_row(code, accepted["report"])
-                        board_row(mark, "conversion", finding, convert_elapsed)
+                        "data-check (verifying the conversion)",
+                        [str(CODES / "datacheck" / "data_check.py"),
+                         str(survey), "--metadata-dir", str(metadata_dir)],
+                    )
+                    record_data_check(code, _LAST_ELAPSED, recheck_started)
+                    mark, finding = conversion_row(code, accepted["report"])
+                    board_row(mark, "conversion", finding, convert_elapsed)
 
     # -- who the model steps would touch, settled once ---------------------
     # The document step below and the label proposals at the end both need
@@ -768,15 +854,15 @@ def main() -> None:
     ran_docs = False
     needs_person: list[list[str]] = []
     if doc_dir is None:
-        print("\n=== doc-review === skipped: no Doc folder found in this survey.")
+        print("   skipped: no Doc folder found in this survey.")
         board_row("skip", "doc-review", "no Doc folder found in this survey")
     elif not classifying:
         # The question never named a document, so a yes to it was consent for
         # nothing here. Nothing may move and nothing is sent.
-        print(f"\n=== doc-review === skipped: {doc_dir.name} holds no document.")
+        print(f"   skipped: {doc_dir.name} holds no document.")
         board_row("skip", "doc-review", f"{doc_dir.name} holds no document")
     elif not docs_approved:
-        print(f"\n=== doc-review === skipped: {docs_skip_reason}")
+        print(f"   skipped: {docs_skip_reason}")
         board_row("skip", "doc-review", docs_skip_reason)
     else:
         # Without an explicit config, run_read_path runs in FIXTURE mode,
@@ -937,6 +1023,15 @@ def main() -> None:
                 # would read as today's, so they go.
                 varproposals.remove_stale_outputs(target)
         if rows:
+            # A headline, because both sibling tables have one and a reader
+            # expects it here. Worst first, because alphabetical order
+            # scatters the datasets that need work among the ones that do
+            # not; doc-check already sorts this way.
+            gapped = sum(1 for r in rows if _as_int(r[5][0]) > 0)
+            print(f"{len(datasets)} datasets: {totals['variables']} variables, "
+                  f"{totals['complete']} complete, {totals['unresolved']} "
+                  f"unresolved in {gapped} dataset(s)")
+            rows.sort(key=lambda r: (-_as_int(r[5][0]), r[0][0]))
             ui.flat_table(
                 ["dataset", "variables", "complete", "exact", "partial",
                  "unresolved", "note"],
@@ -993,7 +1088,6 @@ def main() -> None:
         print("   label proposals skipped: the module could not be imported")
         board_row("skip", "label proposals", "module could not be imported")
     elif not labels_approved:
-        print(f"   label proposals skipped: {labels_skip_reason}")
         board_row("skip", "label proposals", labels_skip_reason)
     else:
         ui.step("label proposals")
@@ -1060,7 +1154,7 @@ def main() -> None:
 
     # -- step 3: the chat --------------------------------------------------
     if args.no_chat:
-        print(f"\nDone. Reports are under {out_root}")
+        ui.styled(f"\nDone. Reports are under {out_root}", wrap=False)
         return
     print("\n=== readiness chat ===")
     chat_provider = args.provider
