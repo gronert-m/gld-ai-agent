@@ -638,6 +638,20 @@ rename to make. A clean run never stops for a keystroke. A closed input is a
 no: a scheduled run has no keyboard, and taking silence for consent would file
 documents nobody approved.
 
+### When the classifier does not run
+
+A run that cannot classify still prints the three answers that cost
+nothing: whether a questionnaire is already filed under a `Q-` name,
+whether the ReadMe is in `Doc/Technical`, and whether the folders follow
+the GLD structure. The state is `NOT RUN`, the classifier line names the
+reason, and the tally counts the files still waiting rather than calling
+the folder tidy. There is no table and no rename list, because nothing was
+typed.
+
+This matters most on the everyday failure. Without it, a sign-in error
+printed one line about the gateway and nothing else, so a missing ReadMe
+stayed hidden behind an unrelated problem.
+
 ### Where the answer decides the filing
 
 `run_full.py` reads, then shows the screen, then files. The seam between

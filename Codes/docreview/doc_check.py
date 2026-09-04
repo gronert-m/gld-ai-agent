@@ -37,7 +37,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from intake import FOLDER_RE, QUESTIONNAIRES, TECHNICAL, IntakeManifest, parse_folder_name
+from intake import QUESTIONNAIRES, TECHNICAL, IntakeManifest, parse_folder_name
+from intake import scan as intake_scan
 
 # The readiness ui layer, reached by path because docreview runs both as its
 # own script and under run_readiness.py. Without it the same words print
@@ -279,7 +280,9 @@ def classifier_answer(summary: dict[str, Any]) -> Answer:
         version = attribution.get("prompt_version") or "unknown prompt"
         return Answer("classifier", f"live: {model}, prompt {version}", "")
     if mode is None:
-        return Answer("classifier", "did not run", "bold red")
+        reason = summary.get("not_run_reason")
+        text = f"did not run: {reason}" if reason else "did not run"
+        return Answer("classifier", text, "bold red")
     return Answer("classifier", "fixture: canned answers, no model was called", "yellow")
 
 
@@ -427,8 +430,11 @@ def state_of(folders: FolderReport, manifest: IntakeManifest, rows: list[dict[st
     other two states are this module's reading of what is left.
     """
     if summary.get("classifier_mode") is None:
-        return "NOT RUN", ["the classifier did not run, so no file was typed and "
-                           "no table was built"]
+        why = "the classifier did not run, so no file was typed and no table was built"
+        waiting = len(manifest.files)
+        if waiting:
+            why += f"; {waiting} file(s) at the top of Doc are still unfiled"
+        return "NOT RUN", [why]
 
     batch = list(summary.get("batch_conditions") or [])
     if summary.get("halted") or batch:
@@ -498,7 +504,13 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
     filed = len(manifest.subfolder_files.get(QUESTIONNAIRES, [])) + \
         len(manifest.subfolder_files.get(TECHNICAL, []))
     counts = {code: sum(1 for a in actions.values() if a == code) for code in ("BL", "HR", "AF")}
-    parts = [f"{filed + len(rows)} files: {filed} filed"]
+    # When the classifier never ran there are no rows, and the files at the
+    # top of Doc are still there. Saying "2 files: 2 filed" would report a
+    # tidy folder that is nothing of the kind.
+    waiting = len(manifest.files) if state == "NOT RUN" else len(rows)
+    parts = [f"{filed + waiting} files: {filed} filed"]
+    if state == "NOT RUN" and waiting:
+        parts.append(f"{waiting} not typed")
     parts += [f"{n} {code}" for code, n in counts.items() if n]
     _say(ui, ", ".join(parts) + ".")
 
@@ -549,6 +561,25 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
     if report_path:
         _say(ui, f"See {report_path}", "dim")
     return state
+
+
+def local_report(doc_dir: Path | str, contracts: Any, reason: str) -> str:
+    """The screen for a run the classifier never reached.
+
+    Three of the four answers cost nothing: whether a questionnaire is
+    already filed under a Q- name, whether the ReadMe is in Doc/Technical,
+    and whether the folders follow the GLD structure. None of them needs a
+    model, and a run that cannot classify still owes the reader those.
+    Printing nothing at all, which is what used to happen, hides a missing
+    ReadMe behind an unrelated sign-in failure.
+
+    There is no table and no rename list, because nothing was typed.
+    """
+    doc_dir = Path(doc_dir)
+    manifest = intake_scan(doc_dir, contracts.readme_filename())
+    summary = {"classifier_mode": None, "attribution": {}, "halted": False,
+               "batch_conditions": [], "not_run_reason": reason}
+    return terminal_report(manifest, [], summary, contracts, doc_dir, None)
 
 
 def _legend(listed: list[dict[str, Any]], actions: dict[str, str], contracts: Any) -> str:

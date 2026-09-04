@@ -15,7 +15,10 @@ here are the ones the real classifier seam produces.
 """
 from __future__ import annotations
 
+import contextlib
 import io
+import json
+import os
 import shutil
 import sys
 import tempfile
@@ -441,6 +444,83 @@ class TestTheCodes(unittest.TestCase):
 
     def test_a_clean_auto_file_row_is_af(self):
         self.assertEqual(doc_check.row_action(row("x.pdf"), self.contracts), "AF")
+
+
+class TestTheLocalScreen(unittest.TestCase):
+    """A run the classifier never reached still owes the reader the three
+    answers that cost nothing."""
+
+    def setUp(self):
+        self.contracts = contracts_mod.load_contracts()
+        self.tmp = Path(tempfile.mkdtemp())
+        ui.force_plain()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        ui.force_plain()
+
+    def survey(self) -> Path:
+        dest = self.tmp / "GEO_2024_LFS_V01_M"
+        shutil.copytree(_support.CLEAN_SURVEY, dest)
+        return dest / "Doc"
+
+    def local(self, doc: Path, reason: str = "the classifier failed"):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            state = doc_check.local_report(doc, self.contracts, reason)
+        return state, buf.getvalue()
+
+    def test_the_free_checks_still_print(self):
+        state, text = self.local(self.survey())
+        self.assertEqual(state, "NOT RUN")
+        self.assertIn("questionnaire", text)
+        self.assertIn("ReadMe", text)
+        self.assertIn("folders", text)
+
+    def test_the_reason_is_named(self):
+        _, text = self.local(self.survey(), "the cost guard refused the run")
+        self.assertIn("did not run: the cost guard refused the run", text)
+
+    def test_there_is_no_table_and_no_rename_list(self):
+        # Nothing was typed, so there is nothing to file and nothing to offer.
+        _, text = self.local(self.survey())
+        self.assertNotIn("action", text)
+        self.assertNotIn("Renames proposed", text)
+        self.assertNotIn("Type yes", text)
+
+    def test_the_unfiled_files_are_counted_not_called_filed(self):
+        # The bug this pins: with no rows the tally read "1 files: 1 filed",
+        # reporting a tidy folder while three documents sat unfiled.
+        _, text = self.local(self.survey())
+        self.assertIn("3 not typed", text)
+        self.assertNotIn("4 files: 4 filed", text)
+        self.assertIn("3 file(s) at the top of Doc are still unfiled", text)
+
+    def test_a_missing_readme_is_reported_without_any_model(self):
+        doc = self.survey()
+        (doc / "Technical" / self.contracts.readme_filename()).unlink()
+        _, text = self.local(doc)
+        self.assertIn("MISSING", text)
+        self.assertIn("A person writes it", text)
+
+    def test_the_cli_prints_it_when_the_classifier_fails(self):
+        doc = self.survey()
+        config = self.tmp / "live.yaml"
+        prompt = Path(doc_check.__file__).resolve().parent / "classifier_prompt.txt"
+        config.write_text("mode: live\nprompt:\n"
+                          f"  path: {json.dumps(str(prompt))}\n"
+                          "model:\n  provider: wb_gateway\n  id: \"gpt-5.6-sol\"\n")
+        buf, err = io.StringIO(), io.StringIO()
+        env = dict(os.environ)
+        env.pop("WB_TEAM_NAME", None)
+        with mock.patch.dict(os.environ, env, clear=True), \
+                redirect_stdout(buf), contextlib.redirect_stderr(err):
+            code = run_full.main(["--doc-dir", str(doc), "--out", str(self.tmp / "out"),
+                                  "--model-config", str(config)])
+        self.assertEqual(code, 3)
+        self.assertIn("the classifier failed", err.getvalue())
+        self.assertIn("Doc check for GEO_2024_LFS: NOT RUN", buf.getvalue())
+        self.assertIn("ReadMe", buf.getvalue())
 
 
 class TestTheApprovalGate(unittest.TestCase):

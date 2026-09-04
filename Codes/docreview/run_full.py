@@ -201,6 +201,21 @@ def run_full(
     }
 
 
+def _local_screen(doc_dir: Path | str, contracts: Any, reason: str) -> None:
+    """The free half of the doc-check screen, after the classifier failed.
+
+    The questionnaire, the ReadMe and the folder checks cost nothing and are
+    still true. Printing nothing at all hides a missing ReadMe behind an
+    unrelated sign-in failure. A fault in this screen must not replace the
+    real error above it, so it is caught and named.
+    """
+    try:
+        doc_check.local_report(doc_dir, contracts, reason)
+    except Exception as exc:  # noqa: BLE001 - never mask the real failure
+        print(f"(the local checks could not run either: {type(exc).__name__}: {exc})",
+              file=sys.stderr)
+
+
 def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
                    ask: bool, default: bool = False, confirm: Any = None) -> bool:
     """Print the doc-check screen, then decide whether to file.
@@ -321,11 +336,13 @@ def main(argv: list[str] | None = None) -> int:
     except run_read_path.CostGuardExceeded as exc:
         # Before any model call and before any file moved.
         print(f"REFUSED: {exc}", file=sys.stderr)
+        _local_screen(args.doc_dir, contracts, f"the cost guard refused the run ({exc})")
         return 2
     except run_read_path.classifier_errors() as exc:
         # The classifier failed, so the read path never finished. Filing runs
         # only on a completed read path, so nothing moved.
         print(f"ERROR: the classifier failed; nothing was filed: {exc}", file=sys.stderr)
+        _local_screen(args.doc_dir, contracts, "the classifier failed")
         return 3
     paths = _write_outputs(bundle["result"], bundle["audit_entries"], Path(args.out), args.run_id)
     # The filing report is the truth about what moved, not the flag that was
