@@ -289,6 +289,54 @@ def classifier_answer(summary: dict[str, Any]) -> Answer:
     return Answer("classifier", "fixture: canned answers, no model was called", "yellow")
 
 
+# The wording of the filing question, in one place. A later run looks this
+# up in the log to find what was answered, so it must not drift with the
+# prompt a person reads on screen.
+FILING_QUESTION = "file these documents"
+
+
+def history_answer(history: Any, rows: list[dict[str, Any]],
+                   survey_root: Path | str) -> Answer:
+    """What earlier runs already did, read from the document log.
+
+    The disk cannot say how many runs a file has been stuck for, and it
+    cannot say that somebody declined the filing last time. Both change
+    what a reviewer does next.
+
+    Neither changes what this run FLAGS. Age is context for the reader,
+    never permission to go quiet about a finding that is still true. The
+    one line here that is a fault in itself is the last: a filing the log
+    claims and the disk does not have means the two have diverged, and
+    the disk is the one that is right.
+    """
+    if history is None or not history:
+        return Answer("history", "first run for this survey", "dim")
+    runs = history.run_count()
+    notes: list[str] = []
+
+    stale = []
+    for row in rows:
+        if row.get("recommended_action") != "needs_human":
+            continue
+        name = str(row.get("original_filename") or "")
+        count, since = history.stuck(name)
+        if count >= 1:
+            stale.append(f"{name}, {count + 1} runs now, first on {since[:10]}")
+    if stale:
+        notes.append("Still waiting for a person: " + "; ".join(stale) + ".")
+    if history.last_answer(FILING_QUESTION) == "no":
+        notes.append("The filing was declined on the last run.")
+
+    gone = history.missing_from_disk(survey_root)
+    style = "dim"
+    if gone:
+        style = "yellow"
+        notes.append("The log says these were filed and they are not there: "
+                     + ", ".join(gone)
+                     + ". They are treated as unfiled, because the disk is right.")
+    return Answer("history", f"{runs} earlier run(s)", style, " ".join(notes))
+
+
 # --- the table ------------------------------------------------------------
 
 
@@ -464,7 +512,8 @@ def state_of(folders: FolderReport, manifest: IntakeManifest, rows: list[dict[st
 
 def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
                     summary: dict[str, Any], contracts: Any, doc_dir: Path,
-                    report_path: Path | None = None) -> str:
+                    report_path: Path | None = None,
+                    history: Any = None) -> str:
     """Print the doc-check screen. Returns the state, so a caller can act on it.
 
     Every block goes through the ui layer, which draws it with rich on a
@@ -480,6 +529,7 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
                "green" if folders.ok else "bold red",
                " ".join(folders.notes)),
         classifier_answer(summary),
+        history_answer(history, rows, Path(doc_dir).parent),
     ]
     state, why = state_of(folders, manifest, rows, actions, summary, answers[0])
 

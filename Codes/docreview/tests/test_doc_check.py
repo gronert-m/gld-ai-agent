@@ -1010,5 +1010,96 @@ class TestRendering(unittest.TestCase):
             self.assertIn(name, plain_out, name)
 
 
+class TestHistoryAnswer(unittest.TestCase):
+    """The history line on the screen.
+
+    The rule these tests hold: what an earlier run did is CONTEXT for the
+    reader. It never silences a finding that is still true today.
+    """
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        sys.path.insert(0, str(Path(doc_check.__file__).resolve().parents[1]
+                              / "readiness"))
+        import runlog  # noqa: PLC0415
+
+        self.runlog = runlog
+
+    def log(self, run_id: str = "r1"):
+        return self.runlog.RunLog(self.tmp, "doc", "GEO_2024_LFS", run_id=run_id)
+
+    def answer(self, rows=()):
+        history = self.runlog.History(self.tmp, "doc")
+        return doc_check.history_answer(history, list(rows), self.tmp / "survey")
+
+    def test_no_log_says_first_run(self) -> None:
+        self.assertEqual("first run for this survey", self.answer().text)
+        self.assertEqual("", self.answer().note)
+
+    def test_it_reports_how_many_runs_came_before(self) -> None:
+        self.log("r1").record("run", check="Doc check")
+        self.log("r2").record("run", check="Doc check")
+        self.assertEqual("2 earlier run(s)", self.answer().text)
+
+    def test_a_file_still_waiting_is_named_with_its_run_count(self) -> None:
+        for run in ("r1", "r2"):
+            self.log(run).record("needs_human", outcome="skipped",
+                                 file="empty.pdf", why="file_unreadable")
+        rows = [{"original_filename": "empty.pdf",
+                 "recommended_action": "needs_human"}]
+        note = self.answer(rows).note
+        self.assertIn("empty.pdf, 3 runs now", note)
+
+    def test_a_file_seen_for_the_first_time_is_not_called_stale(self) -> None:
+        self.log().record("run", check="Doc check")
+        rows = [{"original_filename": "fresh.pdf",
+                 "recommended_action": "needs_human"}]
+        self.assertNotIn("Still waiting", self.answer(rows).note)
+
+    def test_a_declined_filing_is_said_out_loud(self) -> None:
+        self.log().record("consent", actor="person", outcome="declined",
+                          answer="no", question=doc_check.FILING_QUESTION)
+        self.assertIn("declined on the last run", self.answer().note)
+
+    def test_an_approved_filing_is_not_mentioned(self) -> None:
+        self.log().record("consent", actor="person", answer="yes",
+                          question=doc_check.FILING_QUESTION)
+        self.assertNotIn("declined", self.answer().note)
+
+    def test_a_filing_the_disk_lost_is_a_finding_not_a_footnote(self) -> None:
+        self.log().record("filed", **{"from": "a.pdf",
+                                      "to": "Doc/Technical/gone.pdf"})
+        answer = self.answer()
+        self.assertIn("Doc/Technical/gone.pdf", answer.note)
+        self.assertIn("the disk is right", answer.note)
+        self.assertEqual("yellow", answer.style)
+
+    def test_a_log_that_agrees_with_the_disk_is_quiet(self) -> None:
+        target = self.tmp / "survey" / "Doc" / "Technical" / "there.pdf"
+        target.parent.mkdir(parents=True)
+        target.write_text("x")
+        self.log().record("filed", **{"from": "a.pdf",
+                                      "to": "Doc/Technical/there.pdf"})
+        answer = self.answer()
+        self.assertEqual("", answer.note)
+        self.assertEqual("dim", answer.style)
+
+    def test_the_history_never_changes_what_the_screen_flags(self) -> None:
+        """A file left for a person on five earlier runs is still HR
+        today. Age is context, never permission to go quiet."""
+        for run in ("r1", "r2", "r3", "r4", "r5"):
+            self.log(run).record("needs_human", outcome="skipped",
+                                 file="empty.pdf", why="file_unreadable")
+        rows = [{"original_filename": "empty.pdf",
+                 "recommended_action": "needs_human"}]
+        self.assertEqual("needs_human", rows[0]["recommended_action"])
+        self.assertIn("Still waiting", self.answer(rows).note)
+
+    def test_a_broken_history_object_never_reaches_the_screen(self) -> None:
+        self.assertEqual("first run for this survey",
+                         doc_check.history_answer(None, [], self.tmp).text)
+
+
 if __name__ == "__main__":
     unittest.main()

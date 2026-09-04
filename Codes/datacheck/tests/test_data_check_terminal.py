@@ -646,5 +646,76 @@ class TestWords(unittest.TestCase):
         self.assertEqual(data_check.first_error(Cache(), ref), "RuntimeError: boom")
 
 
+class TestHistoryLines(unittest.TestCase):
+    """What the data screen says about earlier runs.
+
+    The rule these tests hold: the log explains a refusal that the disk
+    cannot explain, and the disk overrules the log about what exists.
+    """
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.meta = self.tmp / "meta"
+        self.survey = self.tmp / "GEO_2024_LFS_V01_M"
+        (self.survey / "Data" / "Stata").mkdir(parents=True)
+        sys.path.insert(0, str(Path(data_check.__file__).resolve().parents[1]
+                               / "readiness"))
+        import runlog  # noqa: PLC0415
+
+        self.runlog = runlog
+
+    def log(self, run_id: str):
+        return self.runlog.RunLog(self.meta, "data", "GEO_2024_LFS", run_id=run_id)
+
+    def lines(self) -> list[str]:
+        return data_check.history_lines(self.meta, self.survey)
+
+    def test_no_log_says_nothing(self) -> None:
+        self.assertEqual([], self.lines())
+
+    def test_one_refusal_is_not_worth_a_line(self) -> None:
+        """A file refused once is already explained by this run's own
+        conversion plan. Only a repeat says something new."""
+        self.log("r1").record("not_converted", outcome="skipped",
+                              file="Data/Original/notes.xlsx", why="unsupported")
+        self.assertEqual([], self.lines())
+
+    def test_a_repeated_refusal_is_reported_with_its_reason(self) -> None:
+        for run in ("r1", "r2", "r3"):
+            self.log(run).record("not_converted", outcome="skipped",
+                                 file="Data/Original/notes.xlsx",
+                                 why="unsupported source format")
+        line = self.lines()[0]
+        self.assertIn("notes.xlsx", line)
+        self.assertIn("3 earlier run(s)", line)
+        self.assertIn("unsupported source format", line)
+
+    def test_a_conversion_the_disk_lost_is_reported(self) -> None:
+        self.log("r1").record("converted_dataset",
+                              **{"from": "Data/Original/income.sav",
+                                 "to": "Data/Stata/income.dta"})
+        line = self.lines()[0]
+        self.assertIn("Data/Stata/income.dta", line)
+        self.assertIn("the disk is right", line)
+
+    def test_a_conversion_the_disk_still_has_is_quiet(self) -> None:
+        """The other direction. A check that only fires is not tested."""
+        (self.survey / "Data" / "Stata" / "income.dta").write_text("x")
+        self.log("r1").record("converted_dataset",
+                              **{"from": "Data/Original/income.sav",
+                                 "to": "Data/Stata/income.dta"})
+        self.assertEqual([], self.lines())
+
+    def test_no_survey_folder_means_no_claim_about_missing_files(self) -> None:
+        self.log("r1").record("converted_dataset",
+                              **{"from": "a.sav", "to": "Data/Stata/a.dta"})
+        self.assertEqual([], data_check.history_lines(self.meta, None))
+
+    def test_an_unreadable_log_never_reaches_the_screen(self) -> None:
+        self.assertEqual([], data_check.history_lines(Path("/no/such/place"),
+                                                      self.survey))
+
+
 if __name__ == "__main__":
     unittest.main()

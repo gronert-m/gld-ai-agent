@@ -2235,7 +2235,54 @@ def counts_line(counts: dict[str, Any]) -> str:
     return line
 
 
-def terminal_report(summary: dict[str, Any], metadata_dir: Path) -> None:
+def history_lines(metadata_dir: Path, survey_dir: Path | None) -> list[str]:
+    """What earlier runs already did, read from the data log.
+
+    Only two things are worth the space, and both are things the disk
+    cannot say. The first is a file the converter has now refused several
+    times, because "why was this one never converted" is the question
+    that comes up months later and nothing else can answer it. The second
+    is a .dta the log says was made and the disk does not have.
+
+    A dataset that is already converted needs no line here. The check
+    compares the profiles and reports the pair as equivalent, which is
+    the disk speaking for itself.
+    """
+    try:
+        if str(READINESS_DIR) not in sys.path:
+            sys.path.insert(0, str(READINESS_DIR))
+        import runlog  # noqa: PLC0415
+
+        history = runlog.History(metadata_dir, "data")
+    except Exception:
+        return []
+    if not history:
+        return []
+
+    lines: list[str] = []
+    refused: dict[str, list[str]] = {}
+    for entry in history.entries:
+        if entry.get("kind") == "not_converted":
+            refused.setdefault(str(entry.get("file") or ""), []).append(
+                str(entry.get("why") or "no reason recorded"))
+    for name, whys in sorted(refused.items()):
+        if len(whys) >= 2:
+            lines.append(f"{name} was left unconverted on {len(whys)} earlier "
+                         f"run(s): {whys[-1]}")
+
+    if survey_dir:
+        for entry in history.entries:
+            target = entry.get("to")
+            if entry.get("kind") == "converted_dataset" and target:
+                if not (Path(survey_dir) / str(target)).is_file():
+                    lines.append(f"The log says {target} was made and it is not "
+                                 "there now. It counts as missing, because the "
+                                 "disk is right.")
+    return lines
+
+
+def terminal_report(summary: dict[str, Any], metadata_dir: Path,
+                    survey_dir: Path | None = None) -> None:
     """Print the findings to the screen.
 
     The layout is: the status line, the gate sentence, the tally, the table
@@ -2294,6 +2341,17 @@ def terminal_report(summary: dict[str, Any], metadata_dir: Path) -> None:
 
     for entry in summary.get("skipped_subdirectories", []) or []:
         print(f"Not looked in: {entry['folder']} ({entry['file_count']} file(s) inside)")
+
+    earlier = history_lines(metadata_dir, survey_dir)
+    if earlier:
+        if ui:
+            ui.styled(f"Earlier runs ({len(earlier)})", "bold")
+            for line in earlier:
+                ui.styled(f"  {line}", "dim")
+        else:
+            print(f"Earlier runs ({len(earlier)})")
+            for line in earlier:
+                print(f"  {line}")
     print(f"See {metadata_dir / 'data_check.md'}")
 
 
@@ -2412,7 +2470,7 @@ def main() -> None:
     # The reports are on disk by now. A failure in the screen report is
     # reported and never changes the exit code, which is about the data.
     try:
-        terminal_report(summary, metadata_dir)
+        terminal_report(summary, metadata_dir, survey_dir)
     except Exception as exc:
         print(f"Reports written to {metadata_dir}. The screen summary failed: "
               f"{type(exc).__name__}: {exc}", file=sys.stderr)

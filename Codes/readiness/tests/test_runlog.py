@@ -242,5 +242,104 @@ class TestNaming(unittest.TestCase):
             self.assertEqual("doc_log.md", doc.markdown_path.name)
 
 
+class TestHistory(LogTestCase):
+    """Reading the log back. The rule under test everywhere here: the log
+    is the memory of intent, and the disk is the truth."""
+
+    def history(self, which: str = "doc") -> runlog.History:
+        return runlog.History(self.tmp, which)
+
+    def test_no_log_is_an_empty_history_not_an_error(self) -> None:
+        history = self.history()
+        self.assertFalse(history)
+        self.assertEqual(0, history.run_count())
+        self.assertEqual((0, ""), history.stuck("anything.pdf"))
+        self.assertEqual("", history.origin_of("Doc/Technical/x.pdf"))
+
+    def test_it_counts_the_runs(self) -> None:
+        self.log(run_id="r1").record("run", check="Doc check")
+        self.log(run_id="r2").record("run", check="Doc check")
+        self.log(run_id="r2").record("filed", **{"from": "a.pdf", "to": "b.pdf"})
+        self.assertEqual(2, self.history().run_count())
+
+    # -- how long something has been stuck --------------------------------
+
+    def test_a_file_stuck_over_three_runs_is_counted(self) -> None:
+        for run in ("r1", "r2", "r3"):
+            self.log(run_id=run).record("needs_human", outcome="skipped",
+                                        file="empty.pdf", why="file_unreadable")
+        count, since = self.history().stuck("empty.pdf")
+        self.assertEqual(3, count)
+        self.assertTrue(since.startswith("20"), since)
+
+    def test_a_file_nobody_has_seen_is_not_stuck(self) -> None:
+        self.log().record("needs_human", outcome="skipped", file="empty.pdf")
+        self.assertEqual((0, ""), self.history().stuck("other.pdf"))
+
+    def test_stuck_matches_on_the_name_not_the_path(self) -> None:
+        self.log().record("needs_human", outcome="skipped",
+                          file="Doc/empty.pdf")
+        self.assertEqual(1, self.history().stuck("empty.pdf")[0])
+
+    # -- where a filed document came from ---------------------------------
+
+    def test_it_remembers_the_name_a_rename_destroyed(self) -> None:
+        self.log().record("filed", **{"from": "annual report 2024.docx",
+                                      "to": "Doc/Technical/GEO_AR-Main.docx"})
+        self.assertEqual("annual report 2024.docx",
+                         self.history().origin_of("Doc/Technical/GEO_AR-Main.docx"))
+
+    def test_the_most_recent_filing_wins(self) -> None:
+        """A destination reused after a file was removed and refiled must
+        report the file that is there now, not the one that was."""
+        self.log(run_id="r1").record("filed", **{"from": "old.pdf",
+                                                 "to": "Doc/Technical/x.pdf"})
+        self.log(run_id="r2").record("filed", **{"from": "new.pdf",
+                                                 "to": "Doc/Technical/x.pdf"})
+        self.assertEqual("new.pdf", self.history().origin_of("Doc/Technical/x.pdf"))
+
+    # -- what a person answered -------------------------------------------
+
+    def test_it_remembers_a_no_which_the_disk_cannot(self) -> None:
+        self.log().record("consent", actor="person", outcome="declined",
+                          answer="no", question="file these documents")
+        self.assertEqual("no", self.history().last_answer("file these documents"))
+
+    def test_the_latest_answer_wins(self) -> None:
+        self.log(run_id="r1").record("consent", actor="person", answer="no",
+                                     question="file these documents")
+        self.log(run_id="r2").record("consent", actor="person", answer="yes",
+                                     question="file these documents")
+        self.assertEqual("yes", self.history().last_answer("file these documents"))
+
+    def test_a_question_never_asked_has_no_answer(self) -> None:
+        self.log().record("consent", actor="person", answer="yes",
+                          question="convert 1 dataset")
+        self.assertEqual("", self.history().last_answer("file these documents"))
+
+    # -- where the log and the disk disagree ------------------------------
+
+    def test_a_filing_the_disk_lost_is_reported(self) -> None:
+        root = self.tmp / "GEO_2024_LFS_V01_M"
+        (root / "Doc" / "Technical").mkdir(parents=True)
+        self.log().record("filed", **{"from": "a.pdf",
+                                      "to": "Doc/Technical/gone.pdf"})
+        self.assertEqual(["Doc/Technical/gone.pdf"],
+                         self.history().missing_from_disk(root))
+
+    def test_a_filing_the_disk_still_has_is_not_reported(self) -> None:
+        root = self.tmp / "GEO_2024_LFS_V01_M"
+        target = root / "Doc" / "Technical" / "there.pdf"
+        target.parent.mkdir(parents=True)
+        target.write_text("x")
+        self.log().record("filed", **{"from": "a.pdf",
+                                      "to": "Doc/Technical/there.pdf"})
+        self.assertEqual([], self.history().missing_from_disk(root))
+
+    def test_an_unknown_log_name_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            runlog.History(self.tmp, "labels")
+
+
 if __name__ == "__main__":
     unittest.main()

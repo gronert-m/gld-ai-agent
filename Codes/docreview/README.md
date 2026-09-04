@@ -660,8 +660,9 @@ It prints six blocks, in this order:
 
 1. **The state.** One of `PROCEED`, `REVIEW`, `BLOCKED` or `NOT RUN`, then the
    reasons behind it.
-2. **Four answers.** Is there a questionnaire, is the ReadMe where it belongs,
-   do the folders follow the GLD structure, and which classifier answered.
+2. **Five answers.** Is there a questionnaire, is the ReadMe where it belongs,
+   do the folders follow the GLD structure, which classifier answered, and what
+   earlier runs already did. The last one comes from the run log, below.
 3. **The tally**, then one row per file that is not already filed correctly.
 4. **The numbered notes**, one per thing that needs saying, numbered once
    across the whole screen.
@@ -773,3 +774,54 @@ python3 -m pytest tests/test_doc_check.py -q
 cd Codes/docreview
 python3 run_full.py --doc-dir /path/to/SURVEY_V01_M/Doc --responses fixtures/responses.json
 ```
+
+## The run log
+
+Every doc-review run appends to `doc_log.jsonl` in the output folder, with
+`doc_log.md` rebuilt from it beside it. One line per decision or change: the
+run itself, each document filed, each document left for a person, a halt with
+its blocking codes, and a person's answer to the filing question.
+
+JSON Lines and not one JSON array. Appending a line is a single write, so two
+sessions on the same survey cannot lose each other's entries. A damaged line
+costs one entry instead of the file. `doc_log.md` is never edited by hand.
+
+Paths are stored as the survey sees them, `Doc/Technical/report.pdf` and not an
+absolute path, so the log reads the same on any machine.
+
+### What the screen reads back
+
+**The disk is the truth. The log is the memory of intent.** Where the two
+disagree the disk wins, and the screen says the log expected otherwise. A log
+that can make a check skip real work is a log that can hide a regression.
+
+That rule leaves the log three jobs, and each is something the disk cannot do:
+
+1. **A person's answer.** A survey where somebody declined the filing looks
+   exactly like a survey nobody has opened. The screen says so on the next run.
+2. **How long a file has been stuck.** `empty.pdf` needing a person on run 1
+   and on run 6 reads the same on screen both times. The log turns that into
+   "3 runs now, first on 2026-09-04". This is context for the reader and NEVER
+   permission to go quiet: the file is still flagged, at the same severity.
+3. **What a file used to be called.** Once `annual report 2024.docx` becomes
+   `GEO_2024_LFS_AR-Main.docx`, the old name is on no disk anywhere.
+
+A fourth line appears when the two sources disagree: a filing the log claims
+and the disk does not have. Somebody restored a backup or moved a file by hand.
+The file counts as unfiled, because the disk is right.
+
+### What the log deliberately does not do
+
+**It does not save a billable model call.** The answer is in the log, but there
+is already a purpose-built answer cache for that, keyed by file hash, model,
+prompt version and page policy (`classifier_config.CacheSettings`). It is off
+by default; switching it on is the fix. Two caches with two keys and two
+invalidation rules means the wrong one wins sooner or later.
+
+**It does not prevent duplicate filing**, because nothing has to. A filed
+document is no longer at the top of `Doc`, so the intake never offers it again.
+The disk already solved this.
+
+**It cannot see a run that died.** Entries are written when the run finishes,
+so a run that crashed halfway leaves no line at all. The filing report remains
+the record of what moved.

@@ -112,6 +112,31 @@ a person.
 dataset sitting in the folder under two names, and lists those so a person can
 decide which copy to keep.
 
+## The run log
+
+`data_log.jsonl` holds one line per decision or change, oldest first. A run
+that reads forty files and changes nothing writes one line, not forty. What
+was read belongs in the review table. What was DONE belongs here.
+
+It is JSON Lines and not one JSON array. Appending a line is a single write,
+so two sessions on the same survey cannot lose each other's entries. A damaged
+line costs one entry instead of the file. `data_log.md` is REBUILT from it on
+every append and is never edited by hand.
+
+Four fields are deliberately absent, because a line nobody reads is worse than
+no line: the survey id, which is on the header line; `actor`, when it is the
+pipeline itself; `outcome`, when it is `done`; and the human sentence, which is
+built at render time from the details it would otherwise duplicate.
+
+The check READS the log for two things, and both are things the disk cannot
+say. The first is a source file the converter has now refused more than once,
+because "why was this one never converted" is the question that comes up months
+later. The second is a `.dta` the log says was made and the disk does not have.
+
+The rule for every read: **the disk is the truth, the log is the memory of
+intent.** Where the two disagree the disk wins, and the screen says the log
+expected otherwise. The log never stops the check from doing real work.
+
 ## What it produces
 
 Everything lands in `<_A_GLD>/Work/ai_run/metadata/`, or in the folder given
@@ -124,6 +149,12 @@ with `--metadata-dir`. Nothing is written into the raw `_M` folder.
 | `data_check.json` | the machine record: rows, counts, per-name detail, duplicate groups |
 | `conversion_log.md` | one line per non-`.dta` file, converted yes or no |
 | `dataset_profiles.json` | the profile of every file that was opened and read |
+| `data_log.jsonl` | the append-only history: every run, every conversion, every refusal |
+| `data_log.md` | the same history in words, rebuilt from the `.jsonl` on every append |
+
+The first five files are rewritten on every run and describe the survey NOW.
+`data_log.jsonl` is the only one that is appended to, and it is the only place
+that still knows what an earlier run did. See "The run log" below.
 
 The review table has five columns:
 

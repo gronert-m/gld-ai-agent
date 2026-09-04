@@ -178,11 +178,12 @@ def run_full(
         doc_dir, responses_path, contracts, run_id, timestamp,
         config=config, provider=provider,
     )
-    state = ""
+    state, asked = "", False
     if decide_live is not None:
         answer = decide_live(result)
         if isinstance(answer, tuple):
             live, state = bool(answer[0]), str(answer[1])
+            asked = bool(answer[2]) if len(answer) > 2 else False
         else:
             live = bool(answer)
     doc_root = Path(doc_dir).resolve().parent
@@ -204,6 +205,8 @@ def run_full(
         "filing": filing_report,
         "audit_entries": audit_entries,
         "state": state,
+        "asked": asked,
+        "live": live,
     }
 
 
@@ -227,7 +230,8 @@ def _log(out_dir: Path, result: Any, run_id: str | None) -> Any:
 
 
 def record_run(out_dir: Path, result: Any, state: str, filing: Any,
-               doc_dir: Path, run_id: str | None = None) -> None:
+               doc_dir: Path, run_id: str | None = None,
+               asked: bool = False, answer: bool = False) -> None:
     """Everything this doc-review run did, in the document log.
 
     One entry for the run, one per document filed, one per document left
@@ -245,6 +249,17 @@ def record_run(out_dir: Path, result: Any, state: str, filing: Any,
                human=summary.get("needs_human"),
                classifier=(summary.get("attribution") or {}).get("model")
                or summary.get("classifier_mode"))
+    if asked:
+        # The one thing the disk cannot hold. A survey where somebody
+        # declined the filing looks exactly like a survey nobody opened.
+        # Recorded after the run and before the moves, which is the order
+        # it happened in.
+        log.record("consent", actor="person",
+                   outcome="done" if answer else "declined",
+                   answer="yes" if answer else "no",
+                   question=doc_check.FILING_QUESTION,
+                   count=sum(1 for row in result.rows
+                             if row.get("proposed_filename")))
     if summary.get("halted"):
         log.record("blocked", outcome="blocked",
                    codes=list(summary.get("batch_conditions") or []))
@@ -283,12 +298,30 @@ def _local_screen(doc_dir: Path | str, contracts: Any, reason: str) -> None:
               file=sys.stderr)
 
 
+def _history(out_dir: Path | str | None) -> Any:
+    """What earlier runs did, or None. Never fatal: a screen that cannot
+    read the log still has everything it needs to judge the survey."""
+    if not out_dir:
+        return None
+    try:
+        return runlog_module().History(out_dir, "doc")
+    except Exception:
+        return None
+
+
 def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
-                   ask: bool, default: bool = False, confirm: Any = None) -> bool:
+                   ask: bool, default: bool = False, confirm: Any = None,
+                   out_dir: Path | str | None = None) -> bool:
     """Print the doc-check screen, then decide whether to file.
 
-    Returns the answer, which run_full uses as ``live``. Nothing has moved
-    when this runs, so every answer is safe and a no costs only the reading.
+    Returns (answer, state, asked). ``asked`` is true only when a person
+    was actually put in front of the question, which is what separates a
+    typed yes from consent given on the command line. Only a person's
+    answer is worth logging: the disk cannot record a "no", and --live
+    is already in the shell history.
+
+    Nothing has moved when this runs, so every answer is safe and a no
+    costs only the reading.
 
     ``default`` is the answer when nothing is asked, and it is what carries
     consent given up front on the command line. Returning a flat False here
@@ -306,16 +339,17 @@ def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
     """
     state = doc_check.terminal_report(
         result.manifest, result.rows, result.summary, contracts, doc_dir,
-        report_path=None,
+        report_path=None, history=_history(out_dir),
     )
     if not ask or state == "BLOCKED":
-        return default, state
+        return default, state, False
     actions = doc_check.actions_of(result.rows, contracts)
     renames = doc_check.proposed_renames(result.rows, actions)
     held = sum(1 for action in actions.values() if action != "AF")
-    return doc_check.confirm_renames(
+    answer = doc_check.confirm_renames(
         renames, result.manifest.survey_id or "this survey", held,
-        confirm=confirm), state
+        confirm=confirm)
+    return answer, state, True
 
 
 def _print_summary(bundle: dict[str, Any], paths: dict[str, Path], live: bool) -> None:
@@ -401,7 +435,7 @@ def main(argv: list[str] | None = None) -> int:
     def decide(result: Any) -> bool:
         return screen_and_ask(result, contracts, args.doc_dir,
                               ask=not args.live and not args.no_ask,
-                              default=args.live)
+                              default=args.live, out_dir=args.out)
 
     try:
         bundle = run_full(
@@ -421,7 +455,8 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     paths = _write_outputs(bundle["result"], bundle["audit_entries"], Path(args.out), args.run_id)
     record_run(Path(args.out), bundle["result"], bundle.get("state") or "",
-               bundle["filing"], Path(args.doc_dir), args.run_id)
+               bundle["filing"], Path(args.doc_dir), args.run_id,
+               asked=bool(bundle.get("asked")), answer=bool(bundle.get("live")))
     # The filing report is the truth about what moved, not the flag that was
     # typed: an answer of no turns a --live-less run into a dry run, and the
     # summary has to say what actually happened.

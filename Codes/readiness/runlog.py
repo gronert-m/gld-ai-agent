@@ -290,3 +290,106 @@ def _journeys(group: list[dict[str, Any]]) -> list[str]:
     for target, origin in converted.items():
         rows.append(f"| {origin} | {target} | converted, not filed |")
     return rows
+
+
+# --- reading ------------------------------------------------------------
+# THE RULE FOR EVERYTHING BELOW: the disk is the truth, the log is the
+# memory of intent. Where the two disagree, the disk wins, and the check
+# says the log expected otherwise. A log that can make a check skip real
+# work is a log that can hide a regression.
+#
+# So this class answers only what the disk cannot:
+#
+#   * what a person answered, because a "no" leaves no mark on disk;
+#   * how many runs a file has been stuck for, because the disk has no
+#     memory of the run before;
+#   * what a file was called before it was renamed, because the rename
+#     destroyed that name.
+#
+# It deliberately does NOT answer "has this file been classified before",
+# even though the answer is in the log. There is already a purpose-built
+# answer cache for that, keyed by file hash, model, prompt version and
+# page policy (see classifier_config.CacheSettings). Two caches with two
+# keys and two invalidation rules means the wrong one wins sooner or
+# later. Switch that one on instead.
+
+class History:
+    """What earlier runs did to this survey. Read-only."""
+
+    def __init__(self, metadata_dir: Path | str, which: str) -> None:
+        if which not in KINDS:
+            raise ValueError(f"log must be one of {sorted(KINDS)}, not {which!r}")
+        self.path = Path(metadata_dir) / f"{which}_log.jsonl"
+        self.entries = list(read_entries(self.path))
+
+    def __bool__(self) -> bool:
+        return bool(self.entries)
+
+    def runs(self) -> list[dict[str, Any]]:
+        """The run entries, oldest first."""
+        return [e for e in self.entries if e.get("kind") == "run"]
+
+    def run_count(self) -> int:
+        return len(self.runs())
+
+    # -- what is stuck ----------------------------------------------------
+
+    def stuck(self, file_name: str) -> tuple[int, str]:
+        """How many runs left this file for a person, and since when.
+
+        Returns (0, "") for a file nobody has seen. A count of 3 means
+        three runs proposed nothing and a person settled nothing, which
+        is worth saying on the screen. It is NEVER a reason to stop
+        flagging the file: the flag describes the survey now, and age is
+        context for the reader, not permission to go quiet.
+        """
+        seen = [e for e in self.entries
+                if e.get("kind") == "needs_human"
+                and _name(e.get("file")) == _name(file_name)]
+        return (len(seen), str(seen[0].get("at", "")) if seen else "")
+
+    # -- where a file came from -------------------------------------------
+
+    def origin_of(self, filed_path: str) -> str:
+        """The name a filed document had before the rename, or "".
+
+        Once ``annual report 2024.docx`` becomes ``GEO_2024_LFS_AR-Main
+        .docx``, the old name is on no disk anywhere. This is the only
+        place that still connects them.
+        """
+        for entry in reversed(self.entries):
+            if entry.get("kind") == "filed" and entry.get("to") == filed_path:
+                return str(entry.get("from") or "")
+        return ""
+
+    # -- what a person answered -------------------------------------------
+
+    def last_answer(self, question: str) -> str:
+        """The most recent answer to this question, "yes", "no" or "".
+
+        The one thing the disk truly cannot hold. A survey where somebody
+        declined the filing looks exactly like a survey nobody has opened.
+        """
+        for entry in reversed(self.entries):
+            if entry.get("kind") == "consent" and entry.get("question") == question:
+                return str(entry.get("answer") or "")
+        return ""
+
+    # -- where the log and the disk disagree ------------------------------
+
+    def missing_from_disk(self, survey_root: Path | str) -> list[str]:
+        """Filings the log claims that the disk does not have.
+
+        Someone restored a backup, or moved a file by hand, or a filing
+        was recorded and then undone. The check must treat these files as
+        unfiled, because the disk is the truth. Reporting the difference
+        is how a person finds out the two ever diverged.
+        """
+        root = Path(survey_root)
+        gone = []
+        for entry in self.entries:
+            target = entry.get("to")
+            if entry.get("kind") == "filed" and target:
+                if not (root / str(target)).is_file():
+                    gone.append(str(target))
+        return gone
