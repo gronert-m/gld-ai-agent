@@ -952,6 +952,139 @@ class TestConvertGate(unittest.TestCase):
             self.assertRegex(board, r"(?m)^\s*skip +conversion +not confirmed")
 
 
+class TestFileHash(unittest.TestCase):
+    """The checksum tool. Read-only, and the same answer Get-FileHash
+    gives, so a person can check it by hand."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / "GEO_2024_LFS_V01_M"
+        (self.root / "Doc").mkdir(parents=True)
+        self.file = self.root / "Doc" / "a.txt"
+        self.file.write_bytes(b"hello")
+        self.tools = survey_tools.SurveyTools(self.root)
+
+    def test_it_matches_hashlib(self) -> None:
+        import hashlib  # noqa: PLC0415
+
+        expected = hashlib.sha256(b"hello").hexdigest()
+        self.assertIn(expected, self.tools.file_hash("Doc/a.txt"))
+
+    def test_it_names_the_algorithm_and_the_size(self) -> None:
+        out = self.tools.file_hash("Doc/a.txt")
+        self.assertIn("SHA256", out)
+        self.assertIn("5 bytes", out)
+
+    def test_another_algorithm_works(self) -> None:
+        import hashlib  # noqa: PLC0415
+
+        self.assertIn(hashlib.md5(b"hello").hexdigest(),
+                      self.tools.file_hash("Doc/a.txt", "md5"))
+
+    def test_an_unknown_algorithm_is_refused_not_raised(self) -> None:
+        self.assertIn("give one of", self.tools.file_hash("Doc/a.txt", "crc32"))
+
+    def test_a_missing_file_is_reported(self) -> None:
+        self.assertIn("is not a file", self.tools.file_hash("Doc/nope.txt"))
+
+    def test_it_refuses_a_path_outside_the_survey(self) -> None:
+        with self.assertRaises(Exception):
+            self.tools.file_hash("../../etc/hosts")
+
+
+class TestConvertDocument(unittest.TestCase):
+    """Converting a document the pipeline cannot read.
+
+    The whole point is that the ORIGINAL survives: it moves into
+    Doc/archive rather than being deleted, and a converted file left at
+    the top of Doc would be reported unreadable again next run.
+    """
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        base = Path(self._tmp.name)
+        self.root = base / "GEO_2024_LFS_V01_M"
+        self.doc = self.root / "Doc"
+        self.doc.mkdir(parents=True)
+        self.meta = base / "meta"
+        self.meta.mkdir()
+        self.source = self.doc / "report.rtf"
+        self.source.write_text(r"{\rtf1\ansi A labour force report.}")
+        self.tools = survey_tools.SurveyTools(self.root, metadata_dir=self.meta)
+
+    def yes(self, _prompt: str = "") -> str:
+        return "y"
+
+    def no(self, _prompt: str = "") -> str:
+        return "no"
+
+    def converter_present(self) -> bool:
+        doc_check = survey_tools._load_doc_check()
+        return doc_check is not None and doc_check.find_converter() is not None
+
+    # -- the refusals, which need no converter ----------------------------
+
+    def test_a_format_it_does_not_convert_is_refused(self) -> None:
+        (self.doc / "a.pdf").write_bytes(b"%PDF-1.4")
+        out = self.tools.convert_document("Doc/a.pdf", confirm=self.yes)
+        self.assertIn("refusing", out)
+        self.assertTrue((self.doc / "a.pdf").is_file())
+
+    def test_a_missing_file_is_reported(self) -> None:
+        self.assertIn("is not a file",
+                      self.tools.convert_document("Doc/nope.doc",
+                                                  confirm=self.yes))
+
+    def test_it_refuses_to_overwrite_an_existing_target(self) -> None:
+        (self.doc / "report.docx").write_bytes(b"already here")
+        out = self.tools.convert_document("Doc/report.rtf", confirm=self.yes)
+        self.assertIn("already exists", out)
+        self.assertEqual(b"already here", (self.doc / "report.docx").read_bytes())
+
+    def test_a_no_changes_nothing(self) -> None:
+        out = self.tools.convert_document("Doc/report.rtf", confirm=self.no)
+        self.assertIn("did not confirm", out)
+        self.assertTrue(self.source.is_file())
+        self.assertFalse((self.doc / "report.docx").exists())
+        self.assertFalse((self.doc / "archive").exists())
+
+    # -- the real thing, when a converter is installed --------------------
+
+    def test_it_converts_and_archives_the_original(self) -> None:
+        if not self.converter_present():
+            self.skipTest("no document converter on this machine")
+        out = self.tools.convert_document("Doc/report.rtf", confirm=self.yes)
+        self.assertIn("converted", out)
+        self.assertTrue((self.doc / "report.docx").is_file())
+        self.assertFalse(self.source.exists(), "the original stayed in Doc")
+        self.assertTrue((self.doc / "archive" / "report.rtf").is_file())
+
+    def test_both_changes_are_recorded(self) -> None:
+        if not self.converter_present():
+            self.skipTest("no document converter on this machine")
+        self.tools.convert_document("Doc/report.rtf", confirm=self.yes)
+        blob = json.loads((self.meta / "chat_changes.json").read_text())
+        actions = [c["action"] for c in blob["changes"]]
+        self.assertIn("convert document", actions)
+        self.assertIn("archive original", actions)
+
+    def test_it_refuses_when_the_archive_name_is_taken(self) -> None:
+        """Deciding which of two copies to keep is a person's job."""
+        archive = self.doc / "archive"
+        archive.mkdir()
+        (archive / "report.rtf").write_text("an older one")
+        out = self.tools.convert_document("Doc/report.rtf", confirm=self.yes)
+        self.assertIn("already exists", out)
+        self.assertEqual("an older one", (archive / "report.rtf").read_text())
+
+    def test_both_tools_are_offered_to_the_agent(self) -> None:
+        names = [t["name"] for t in survey_tools.tool_schemas()]
+        self.assertIn("file_hash", names)
+        self.assertIn("convert_document", names)
+
+
 class TestTheFolderListMatchesTheContract(unittest.TestCase):
     """GFFS_FOLDERS is a hand-copy of fixed_folder_names.
 

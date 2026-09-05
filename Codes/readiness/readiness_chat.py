@@ -198,9 +198,12 @@ Refreshing: rerun_check re-runs data-check (report-only). Writing:
 log_proposal appends to the proposals log; assess_readiness writes the one
 readiness verdict; waive records a human dismissal; rename_file and move_file
 change real files inside the survey; create_folder makes a missing GLD
-folder; split_pdf and merge_pdfs write a new PDF and change no source.
-waive, rename_file, move_file, create_folder, split_pdf and merge_pdfs all
-require the person at the keyboard to type yes, and you never call them
+folder; convert_document turns a .doc, .rtf or .odt into .docx and moves the
+original into Doc/archive; split_pdf and merge_pdfs write a new PDF and
+change no source. file_hash is read-only and gives the same checksum
+Get-FileHash does.
+waive, rename_file, move_file, create_folder, convert_document, split_pdf
+and merge_pdfs all require the person at the keyboard to type yes, and you never call them
 unless the user explicitly asked for that exact action - propose first, act
 on instruction. Nothing you have can overwrite or delete a file, and the
 provenance ReadMe can never be renamed or moved. Use the tools when the user asks you to open, check,
@@ -504,6 +507,12 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                 if name == "merge_pdfs":
                     return survey.merge_pdfs(args.get("paths") or [],
                                              str(args.get("new_name", "")))
+                if name == "file_hash":
+                    return survey.file_hash(
+                        str(args.get("path", "")),
+                        str(args.get("algorithm", "sha256")))
+                if name == "convert_document":
+                    return survey.convert_document(str(args.get("path", "")))
                 if name == "create_folder":
                     return survey.create_folder(str(args.get("path", "")))
                 if name == "move_file":

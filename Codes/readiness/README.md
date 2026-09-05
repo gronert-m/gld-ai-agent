@@ -112,6 +112,18 @@ it falls back to the Anthropic API when ANTHROPIC_API_KEY is set. The company
 provider speaks the OpenAI Responses API, the same API the bank's own sample
 code calls; `MAIFACTORY_API=chat` switches to chat-completions if ever needed.
 
+## Two tools worth knowing about
+
+`convert_document` turns a `.doc`, `.rtf` or `.odt` into `.docx` from inside
+the chat, so a document reported unreadable **because of its format** can be
+fixed without leaving. The original is kept and moved into `Doc/archive`.
+Nothing is deleted, nothing is overwritten, and a target or archive name
+already taken is refused rather than resolved by guessing.
+
+`file_hash` gives the checksum of one file, the same answer PowerShell's
+`Get-FileHash` gives, so you can check it by hand. Use it to decide whether
+two files that look alike really are the same before removing one.
+
 ## What the agent knows about the rules
 
 The agent has `read_contract`, which reads the frozen contracts under

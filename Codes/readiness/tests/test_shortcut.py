@@ -340,14 +340,18 @@ class TheOfferTests(ShortcutFixture):
                                   lambda folders=None: ["INSTALLED"]):
             return shortcut.offer(confirm=lambda prompt: answer)
 
-    def test_anything_but_yes_leaves_the_path_alone(self) -> None:
-        for answer in ("", "n", "no", "y", "sure", "YES please"):
+    def test_anything_that_is_not_a_yes_leaves_the_path_alone(self) -> None:
+        """ASSERTION CHANGED. "y" used to be a refusal here and is a yes
+        now, by the pipeline's one rule. Everything genuinely not a yes is
+        still asserted to be one, including an empty line."""
+        for answer in ("", "  ", "n", "no", "nope", "sure", "YES please",
+                       "yesterday", "later"):
             self.assertEqual(self.offer(answer), ["Left your PATH alone."],
                              answer)
 
     def test_a_typed_yes_installs(self) -> None:
-        self.assertEqual(self.offer("yes"), ["INSTALLED"])
-        self.assertEqual(self.offer("  YES  "), ["INSTALLED"])
+        for answer in ("yes", "  YES  ", "y", "Y", "yeah", "yep", "Yes."):
+            self.assertEqual(self.offer(answer), ["INSTALLED"], answer)
 
     def test_it_does_not_ask_when_the_command_already_works(self) -> None:
         asked = []

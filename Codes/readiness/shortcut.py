@@ -37,6 +37,27 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+
+def _is_yes(answer) -> str:
+    """The pipeline's one rule for what counts as yes.
+
+    Imported late: this module is the PATH installer and runs before the
+    rest of the package is importable on some machines.
+    """
+    import sys as _sys  # noqa: PLC0415
+
+    here = str(Path(__file__).resolve().parent)
+    if here not in _sys.path:
+        _sys.path.insert(0, here)
+    try:
+        import ui  # noqa: PLC0415
+
+        return ui.is_yes(answer)
+    except Exception:
+        return str(answer or "").strip().lower().rstrip(".!, ") in {
+            "y", "ye", "yes", "yeas", "yess", "yesss", "ys", "yse", "yes'",
+            "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh"}
+
 MARK_START = "# >>> gld harmonization-readiness >>>"
 MARK_END = "# <<< gld harmonization-readiness <<<"
 # The folder, relative to the repo root, and the launcher that proves it is
@@ -345,7 +366,7 @@ def offer(confirm=None) -> list[str]:
           "old value is saved first.")
     for folder in folders:
         print(f"    {folder}")
-    answer = confirm("Type yes to add them to your PATH: ").strip().lower()
-    if answer != "yes":
+    answer = confirm("Type yes to add them to your PATH: ")
+    if not _is_yes(answer):
         return ["Left your PATH alone."]
     return install(folders)

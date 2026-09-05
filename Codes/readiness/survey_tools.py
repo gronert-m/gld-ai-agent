@@ -78,6 +78,21 @@ HISTORY_DIRNAME = "history"
 DATA_EXTENSIONS = {".dta", ".sav", ".csv", ".tsv", ".tab", ".txt", ".xlsx", ".xls"}
 
 
+def _load_doc_check():
+    """The doc-review screen module, for the pieces that convert and
+    archive a document. Imported late: the chat runs without docreview on
+    a machine that only has the data half."""
+    try:
+        docreview = str(Path(__file__).resolve().parent.parent / "docreview")
+        if docreview not in sys.path:
+            sys.path.insert(0, docreview)
+        import doc_check  # noqa: PLC0415
+
+        return doc_check
+    except Exception:
+        return None
+
+
 def _load_dataset_profile():
     if str(_DATACHECK_DIR) not in sys.path:
         sys.path.insert(0, str(_DATACHECK_DIR))
@@ -520,7 +535,7 @@ class SurveyTools:
             f"  reason: {reason}",
         ])
         answer = confirm("  Type yes to record this waiver: ").strip().lower()
-        if answer != "yes":
+        if not ui.is_yes(answer):
             return "the person at the keyboard did not confirm; nothing was recorded."
         waivers.append({
             "target": rel,
@@ -585,7 +600,7 @@ class SurveyTools:
             f"  to  : {shown_to}{caution}",
         ])
         answer = confirm(f"  Type yes to {action} this file: ").strip().lower()
-        if answer != "yes":
+        if not ui.is_yes(answer):
             return "the person at the keyboard did not confirm; nothing changed."
         if target.exists():  # re-checked at act time, same rule as filing.py
             return "refusing: the target appeared in the meantime; nothing changed."
@@ -613,6 +628,109 @@ class SurveyTools:
         return self._gated_file_change(
             "move", path, str(dest_dir / source.name), confirm
         )
+
+    def file_hash(self, path: str, algorithm: str = "sha256") -> str:
+        """The checksum of one file. Read-only.
+
+        The same answer PowerShell's Get-FileHash gives, so a person can
+        check it by hand. What it is for: deciding whether two files that
+        look alike really are the same before proposing to remove one, and
+        proving a converted document came from the original.
+        """
+        algorithm = str(algorithm or "sha256").strip().lower().replace("-", "")
+        if algorithm not in ("sha256", "sha1", "md5", "sha512"):
+            return ("give one of sha256, sha1, md5, sha512. sha256 is the "
+                    "default and is what Get-FileHash uses.")
+        target = self._inside(path)
+        if not target.is_file():
+            return f"{path!r} is not a file in this survey."
+        digest = hashlib.new(algorithm)
+        try:
+            with target.open("rb") as handle:
+                for block in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(block)
+        except OSError as exc:
+            return f"{path!r} could not be read: {exc}"
+        rel = target.relative_to(self.root)
+        return (f"{algorithm.upper()} of {rel}: {digest.hexdigest()}\n"
+                f"{target.stat().st_size} bytes")
+
+    def convert_document(self, path: str, confirm=input) -> str:
+        """Convert one document the pipeline cannot read, after a typed yes.
+
+        A .doc, .rtf or .odt is unreadable to this pipeline, so it is
+        reported as unreadable on every run and nobody can act on it. This
+        makes the readable copy without leaving the chat.
+
+        The original is KEPT and moved into Doc/archive, which the GFFS
+        contract names for exactly this. Nothing is deleted and nothing is
+        overwritten: a target that already exists is refused, and so is an
+        archive name already taken.
+
+        Both actions are described in one box and bought with one yes,
+        because a conversion whose original stays at the top of Doc would
+        be reported unreadable again on the next run, so they are one
+        piece of work rather than two.
+        """
+        source = self._inside(path)
+        if not source.is_file():
+            return f"{path!r} is not a file in this survey."
+        doc_check = _load_doc_check()
+        if doc_check is None:
+            return "the document tools could not be loaded; nothing changed."
+        target_ext = doc_check.CONVERTIBLE.get(source.suffix.lower())
+        if target_ext is None:
+            readable = ", ".join(sorted(doc_check.CONVERTIBLE))
+            return (f"refusing: {source.suffix or 'that'} is not a format this "
+                    f"converts. It converts {readable}.")
+        target = source.with_suffix(target_ext)
+        if target.exists():
+            return (f"refusing: {target.name} already exists. Nothing is "
+                    "overwritten; a person settles which copy to keep.")
+        converter = doc_check.find_converter()
+        if converter is None:
+            return ("refusing: no converter is installed on this machine. "
+                    "Install LibreOffice, or save the file as "
+                    f"{target_ext} by hand.")
+
+        doc_dir = source.parent
+        archive = doc_dir / doc_check.ARCHIVE_DIRNAME
+        archived = archive / source.name
+        rel = source.relative_to(self.root)
+        ui.confirm_panel("convert this document", [
+            f"CONVERT one document, using {converter[0]}:",
+            f"  {rel}",
+            f"  ==> {target.name}",
+            "",
+            f"The original is kept and MOVED into {doc_dir.name}/"
+            f"{doc_check.ARCHIVE_DIRNAME}, which is created if it is not",
+            "there. Nothing is deleted and nothing is overwritten.",
+            "Yes, y or yeah all mean yes. Anything else means no, "
+            "including Enter.",
+        ])
+        if not ui.is_yes(confirm("  Type yes to convert it: ")):
+            return "the person at the keyboard did not confirm; nothing changed."
+        if archived.exists():
+            return (f"refusing: {doc_check.ARCHIVE_DIRNAME}/{source.name} "
+                    "already exists. Nothing changed.")
+
+        failed = doc_check.convert_one(source, target, converter)
+        if failed:
+            return f"the converter failed: {failed}. Nothing changed."
+        self._record_change("convert document", str(rel),
+                            str(target.relative_to(self.root)))
+        try:
+            archive.mkdir(parents=True, exist_ok=True)
+            source.replace(archived)
+        except OSError as exc:
+            return (f"converted: {target.name} is there. The original could "
+                    f"not be archived ({exc}), so it is still beside it and "
+                    "will be reported unreadable again.")
+        self._record_change("archive original", str(rel),
+                            str(archived.relative_to(self.root)))
+        return (f"converted: {rel} became {target.name}. The original moved "
+                f"to {doc_dir.name}/{doc_check.ARCHIVE_DIRNAME}/{source.name}. "
+                f"Both recorded in {CHANGES_FILENAME}.")
 
     def create_folder(self, path: str, confirm=input) -> str:
         """Create one GLD folder inside the survey, after a typed yes.
@@ -662,7 +780,7 @@ class SurveyTools:
             "Yes, y or yeah all mean yes. Anything else means no, including Enter.",
         ])
         answer = confirm("  Type yes to create this folder: ").strip().lower()
-        if answer != "yes":
+        if not ui.is_yes(answer):
             return "the person at the keyboard did not confirm; nothing changed."
         if target.exists():  # re-checked at act time, same rule as filing.py
             return "refusing: it appeared in the meantime; nothing changed."
@@ -719,7 +837,7 @@ class SurveyTools:
             f"{source.name} is not changed and not deleted.",
             "Yes, y or yeah all mean yes. Anything else means no, including Enter.",
         ])
-        if confirm("  Type yes to write this file: ").strip().lower() != "yes":
+        if not ui.is_yes(confirm("  Type yes to write this file: ")):
             return "the person at the keyboard did not confirm; nothing changed."
         if target.exists():  # re-checked at act time, same rule as filing.py
             return "refusing: the target appeared in the meantime; nothing changed."
@@ -785,7 +903,7 @@ class SurveyTools:
         lines += ["No source is changed or deleted.",
                   "Yes, y or yeah all mean yes. Anything else means no, including Enter."]
         ui.confirm_panel("merge these PDFs", lines)
-        if confirm("  Type yes to merge them: ").strip().lower() != "yes":
+        if not ui.is_yes(confirm("  Type yes to merge them: ")):
             return "the person at the keyboard did not confirm; nothing changed."
         if target.exists():
             return "refusing: the target appeared in the meantime; nothing changed."
@@ -1296,6 +1414,47 @@ def tool_schemas() -> list[dict]:
                                     "description": "an existing survey folder"},
                 },
                 "required": ["path", "destination"],
+            },
+        },
+        {
+            "name": "file_hash",
+            "description": "The checksum of one file in the survey. The same "
+                           "answer PowerShell's Get-FileHash gives, so a "
+                           "person can check it by hand. Use it to decide "
+                           "whether two files that look alike really are the "
+                           "same before proposing to remove one, or to prove "
+                           "a converted document came from the original. "
+                           "Read-only.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string",
+                             "description": "the file, relative to the survey"},
+                    "algorithm": {"type": "string",
+                                  "enum": ["sha256", "sha1", "md5", "sha512"],
+                                  "description": "default sha256"},
+                },
+                "required": ["path"],
+            },
+        },
+        {
+            "name": "convert_document",
+            "description": "Convert one document this pipeline cannot read "
+                           "(.doc, .rtf, .odt) into .docx, so it can be read "
+                           "and classified. Use it when a check reports a "
+                           "document as unreadable because of its FORMAT. The "
+                           "original is kept and moved into Doc/archive, "
+                           "nothing is deleted, nothing is overwritten, and "
+                           "the person at the keyboard must type yes first. "
+                           "Both changes are recorded.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string",
+                             "description": "the document, relative to the "
+                                            "survey"},
+                },
+                "required": ["path"],
             },
         },
         {
