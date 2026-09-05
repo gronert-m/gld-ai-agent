@@ -298,6 +298,32 @@ class TestFolderReport(unittest.TestCase):
             doc_check.terminal_report(manifest(), [], summary(), self.contracts, doc, None)
         self.assertIn("Not looked in: Doc/Old (1 file(s) inside)", buf.getvalue())
 
+    def test_the_archive_folder_is_not_unread(self):
+        """Doc/archive is where this pipeline itself puts byte-identical
+        copies, each recorded in the log. Counting it as unread held a
+        survey in REVIEW for the check's own action. Any OTHER stray
+        folder is still flagged, in the same run."""
+        doc = self.build("GEO_2024_LFS_V01_M",
+                         extra=(doc_check.ARCHIVE_DIRNAME, "Old"))
+        report = doc_check.folder_report(doc, self.contracts)
+        self.assertEqual(report.unread_subfolders, [("Old", 1)])
+        self.assertEqual(report.archived_files, 1)
+
+    def test_the_archive_count_reaches_the_screen_without_a_flag(self):
+        doc = self.build("GEO_2024_LFS_V01_M",
+                         extra=(doc_check.ARCHIVE_DIRNAME,))
+        ui.force_plain()
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            state = doc_check.terminal_report(manifest(), [], summary(),
+                                              self.contracts, doc, None)
+        text = buf.getvalue()
+        self.assertIn("Doc/archive holds 1 archived file(s)", text)
+        self.assertNotIn("Not looked in: Doc/archive", text)
+        # This bare fixture is REVIEW for its own reasons (it has no
+        # questionnaire). The archive must not be one of them.
+        self.assertNotIn("subfolder(s) were not read", text)
+
 
 class TestTheState(unittest.TestCase):
     """PROCEED, REVIEW, BLOCKED and NOT RUN, on hand-built inputs."""
@@ -847,7 +873,10 @@ class TestTheLocalScreen(unittest.TestCase):
 
 
 class TestTheApprovalGate(unittest.TestCase):
-    """One typed yes for the whole list, asked only when there is work."""
+    """One question per proposed action, and the agent question before any
+    of them. The batch confirmation is gone: each action is its own
+    decision now, so a person can convert the .doc, decline the rename
+    beside it, and have both answers land in the log."""
 
     def setUp(self):
         self.contracts = contracts_mod.load_contracts()
@@ -856,13 +885,12 @@ class TestTheApprovalGate(unittest.TestCase):
     def tearDown(self):
         ui.force_plain()
 
-    def ask(self, renames, answer, held=0):
-        # The pairs become one-step rename plans, so every yes-word test
-        # below exercises the gate the pipeline actually asks through now.
-        plan = [{"kind": "rename", "file": current, "target": Path(target).name,
-                 "sentence": f"Rename {current} to {Path(target).name} and "
-                             f"file it into {Path(target).parent}."}
-                for current, target in renames]
+    def step(self, current="a.pdf", target="Doc/Technical/b.pdf"):
+        return {"kind": "rename", "file": current, "target": Path(target).name,
+                "sentence": f"Rename {current} to {Path(target).name} and "
+                            f"file it into {Path(target).parent}."}
+
+    def ask(self, answer, step=None, index=1, total=1):
         asked = []
 
         def confirm(prompt):
@@ -871,43 +899,36 @@ class TestTheApprovalGate(unittest.TestCase):
 
         buf = io.StringIO()
         with redirect_stdout(buf):
-            ok = doc_check.confirm_actions(plan, "GEO_2024_LFS", held, confirm)
+            ok = doc_check.ask_action(step or self.step(), index, total, confirm)
         return ok, asked, buf.getvalue()
 
-    def test_a_typed_yes_approves_the_whole_list(self):
-        ok, asked, text = self.ask([("a.pdf", "Doc/Technical/GEO_2024_LFS_AR-Main.pdf")], "yes")
+    def test_a_typed_yes_approves_one_action(self):
+        ok, asked, text = self.ask("yes",
+                                   self.step("a.pdf",
+                                             "Doc/Technical/GEO_2024_LFS_AR-Main.pdf"),
+                                   index=1, total=2)
         self.assertTrue(ok)
         self.assertEqual(len(asked), 1)
-        self.assertIn("Confirm these proposed actions", asked[0])
-        self.assertIn("Proposed actions for GEO_2024_LFS (1):", text)
-        self.assertIn("1. Rename a.pdf to GEO_2024_LFS_AR-Main.pdf", text)
-        self.assertIn("Nothing is deleted and nothing is overwritten.", text)
-        self.assertIn("Every action done is written to the document log.", text)
+        self.assertIn("Do this? (y/n)", asked[0])
+        self.assertIn("[1/2] Rename a.pdf to GEO_2024_LFS_AR-Main.pdf", text)
 
     def test_anything_that_is_not_a_yes_is_no(self):
-        """ASSERTION CHANGED, and it LOOSENS a consent gate, so read it.
-
-        "y" and "Yes." used to be NO here. They are yes now, by an explicit
-        instruction, and the same set is accepted at every gate in the
-        pipeline. Strict matching was never a safety property: saying yes
-        and being told nothing happened costs a whole run, and a stray
-        keystroke that happens to spell an affirmative is not a real risk.
-
-        What IS a safety property is unchanged and still tested below: an
-        empty line, whitespace, a refusal, and anything unrecognised are
-        all still no. A run with no keyboard gives an empty line.
-        """
+        """"y" and "Yes." are yes by an explicit instruction, and the same
+        set is accepted at every gate in the pipeline. What IS a safety
+        property is tested here: an empty line, whitespace, a refusal,
+        and anything unrecognised are all no. A run with no keyboard
+        gives an empty line."""
         for answer in ("no", "n", "", "  ", "nope", "later", "YES please",
                        "yesterday", "maybe"):
             with self.subTest(answer=answer):
-                ok, _, _ = self.ask([("a.pdf", "Doc/Technical/b.pdf")], answer)
+                ok, _, _ = self.ask(answer)
                 self.assertFalse(ok, answer)
 
     def test_the_ordinary_ways_of_saying_yes_are_accepted(self):
         for answer in ("yes", "YES", "  Yes  ", "y", "Y", "ye", "yeah",
                        "yea", "yep", "yup", "Yes.", "yse", "ys"):
             with self.subTest(answer=answer):
-                ok, _, _ = self.ask([("a.pdf", "Doc/Technical/b.pdf")], answer)
+                ok, _, _ = self.ask(answer)
                 self.assertTrue(ok, answer)
 
     def test_this_screen_agrees_with_every_other_gate(self):
@@ -923,30 +944,33 @@ class TestTheApprovalGate(unittest.TestCase):
                 self.assertEqual(ui.is_yes(answer), doc_check._yes(answer),
                                  answer)
 
-    def test_an_empty_plan_never_asks(self):
+    def test_the_agent_question_uses_the_same_yes(self):
         asked = []
-        ok = doc_check.confirm_actions([], "GEO_2024_LFS", 0,
-                                       lambda p: asked.append(p) or "yes")
-        self.assertFalse(ok)
-        self.assertEqual(asked, [])
 
-    def test_a_closed_input_is_a_no(self):
-        # A scheduled run has no keyboard. Taking silence for consent would
-        # file documents nobody approved.
+        def script(answer):
+            def confirm(prompt):
+                asked.append(prompt)
+                return answer
+            return confirm
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertTrue(doc_check.ask_agent_first(script("y")))
+            self.assertFalse(doc_check.ask_agent_first(script("nope")))
+        self.assertEqual(2, len(asked))
+        self.assertIn("Spawn the doc-check agent? (y/n)", asked[0])
+
+    def test_a_closed_input_is_a_no_at_both_questions(self):
+        # A scheduled run has no keyboard. Taking silence for consent
+        # would file documents nobody approved, or open an agent nobody
+        # asked for.
         def closed(prompt):
             raise EOFError
 
         buf = io.StringIO()
         with redirect_stdout(buf):
-            ok = doc_check.confirm_actions(
-                [{"kind": "rename", "file": "a.pdf", "target": "b.pdf",
-                  "sentence": "Rename a.pdf to b.pdf."}],
-                "GEO_2024_LFS", 0, closed)
-        self.assertFalse(ok)
-
-    def test_the_held_files_are_counted_in_the_panel(self):
-        _, _, text = self.ask([("a.pdf", "Doc/Technical/b.pdf")], "yes", held=3)
-        self.assertIn("3 file(s) stay where they are until a person decides.", text)
+            self.assertFalse(doc_check.ask_action(self.step(), 1, 1, closed))
+            self.assertFalse(doc_check.ask_agent_first(closed))
 
     def test_a_row_without_a_proposed_name_is_never_offered(self):
         # Offering one would be an offer to guess.
@@ -985,18 +1009,25 @@ class TestTheFilingSeam(unittest.TestCase):
         shutil.copytree(_support.CLEAN_SURVEY, dest)
         return dest / "Doc"
 
-    def run_cli(self, doc: Path, extra: list[str], answer: str = "no"):
-        """Run the CLI with a scripted answer. The prompt goes to input(),
-        which the stub swallows, so it is returned separately rather than
-        looked for in stdout."""
+    def run_cli(self, doc: Path, extra: list[str],
+                answers: tuple[str, ...] = ("no",)):
+        """Run the CLI with scripted answers, one per prompt in order.
+
+        The FIRST prompt is always the agent question, so every script
+        here starts with a "no": a "yes" would launch the real chat
+        program. The prompts go to input(), which the stub swallows, so
+        they are returned separately rather than looked for in stdout.
+        A script shorter than the prompts raises, which pins the count.
+        """
         out = self.tmp / "out"
         argv = ["--doc-dir", str(doc), "--responses", str(_support.CLEAN_RESPONSES),
                 "--out", str(out), "--run-id", "SEAM", "--timestamp",
                 "1970-01-01T00:00:00Z", *extra]
         asked: list[str] = []
+        script = iter(answers)
         buf = io.StringIO()
         with mock.patch("builtins.input",
-                        lambda prompt="": (asked.append(prompt), answer)[1]), \
+                        lambda prompt="": (asked.append(prompt), next(script))[1]), \
                 redirect_stdout(buf):
             code = run_full.main(argv)
         return code, buf.getvalue(), asked
@@ -1004,31 +1035,69 @@ class TestTheFilingSeam(unittest.TestCase):
     def test_a_typed_no_files_nothing(self):
         doc = self.survey()
         before = sorted(p.name for p in doc.iterdir())
-        code, text, asked = self.run_cli(doc, [], answer="no")
+        code, text, asked = self.run_cli(doc, [], answers=("no", "no", "no"))
         self.assertEqual(code, 0)
-        self.assertEqual(len(asked), 1)
-        self.assertIn("Confirm these proposed actions", asked[0])
+        self.assertEqual(len(asked), 3)
+        self.assertIn("Spawn the doc-check agent? (y/n)", asked[0])
+        self.assertIn("Do this? (y/n)", asked[1])
+        self.assertIn("Do this? (y/n)", asked[2])
         self.assertIn("Proposed actions for GEO_2024_LFS (2):", text)
         self.assertIn("Rename GEO_2024_LFS_annual_report.pdf to "
                       "GEO_2024_LFS_AR-Main.pdf and file it into "
                       "Doc/Technical.", text)
+        self.assertIn("Nothing is deleted and nothing is overwritten.", text)
+        # empty.pdf is on no plan step, so it is the one file held.
+        self.assertIn("1 file(s) stay where they are until a person decides.",
+                      text)
         self.assertEqual(sorted(p.name for p in doc.iterdir()), before)
         self.assertFalse((doc / "Technical" / "GEO_2024_LFS_AR-Main.pdf").exists())
 
+    def test_a_decline_is_written_to_the_log(self):
+        # A survey where somebody declined an action must not look like a
+        # survey nobody opened. The yes needs no twin entry: the action's
+        # own record is its proof.
+        doc = self.survey()
+        self.run_cli(doc, [], answers=("no", "no", "no"))
+        log_path = self.tmp / "out" / "doc_log.jsonl"
+        entries = [json.loads(line) for line
+                   in log_path.read_text().splitlines() if line.strip()]
+        declines = [e for e in entries if e.get("kind") == "consent"]
+        self.assertEqual(2, len(declines))
+        for entry in declines:
+            self.assertEqual("no", entry["answer"])
+            self.assertEqual("declined", entry["outcome"])
+            self.assertIn("Rename", entry["question"])
+
     def test_a_typed_yes_files_the_documents(self):
         doc = self.survey()
-        code, text, _ = self.run_cli(doc, [], answer="yes")
+        code, text, _ = self.run_cli(doc, [], answers=("no", "yes", "yes"))
         self.assertEqual(code, 0)
         self.assertTrue((doc / "Technical" / "GEO_2024_LFS_AR-Main.pdf").is_file())
         self.assertTrue((doc / "Questionnaires" / "GEO_2024_LFS_Q-Household.pdf").is_file())
         self.assertFalse((doc / "GEO_2024_LFS_annual_report.pdf").exists())
         # The one file a person must decide about is left exactly where it was.
         self.assertTrue((doc / "empty.pdf").is_file())
+        # Each filing is said out loud, and the screen prints again so
+        # the person sees the survey as it is NOW, not a stale table.
+        self.assertIn("done: filed GEO_2024_LFS_annual_report.pdf as "
+                      "GEO_2024_LFS_AR-Main.pdf", text)
+        self.assertEqual(2, text.count("Doc check for GEO_2024_LFS:"))
+
+    def test_one_yes_one_no_files_only_the_yes(self):
+        # The point of asking one by one: the answers can differ.
+        doc = self.survey()
+        code, text, asked = self.run_cli(doc, [], answers=("no", "yes", "no"))
+        self.assertEqual(code, 0)
+        self.assertEqual(3, len(asked))
+        filed = [(doc / "Technical" / "GEO_2024_LFS_AR-Main.pdf").is_file(),
+                 (doc / "Questionnaires"
+                  / "GEO_2024_LFS_Q-Household.pdf").is_file()]
+        self.assertEqual(1, sum(filed), text)
 
     def test_the_summary_reports_what_happened_not_what_was_typed(self):
-        # A no turns the run into a dry run, and the summary has to say so.
+        # All noes turn the run into a dry run, and the summary says so.
         doc = self.survey()
-        _, text, _ = self.run_cli(doc, [], answer="no")
+        _, text, _ = self.run_cli(doc, [], answers=("no", "no", "no"))
         self.assertIn("DRY RUN", text)
         self.assertNotIn("LIVE (files will move)", text)
 
@@ -1085,17 +1154,27 @@ class TestTheFilingSeam(unittest.TestCase):
         argv = ["--doc-dir", str(doc), "--responses", str(_support.RESPONSES),
                 "--out", str(out), "--run-id", "SEAM", "--timestamp",
                 "1970-01-01T00:00:00Z"]
+        script = iter(("no", "yes"))
         buf = io.StringIO()
-        with mock.patch("builtins.input", lambda prompt="": asked.append(prompt) or "yes"), \
+        with mock.patch("builtins.input",
+                        lambda prompt="": (asked.append(prompt),
+                                           next(script))[1]), \
                 redirect_stdout(buf):
             code = run_full.main(argv)
         self.assertEqual(code, 0)
         text = buf.getvalue()
         self.assertIn("BLOCKED", text)
-        self.assertEqual(len(asked), 1)
+        self.assertEqual(len(asked), 2)
+        self.assertIn("Spawn the doc-check agent? (y/n)", asked[0])
+        self.assertIn("Do this? (y/n)", asked[1])
         plan_text = text.split("Proposed actions", 1)[-1]
         self.assertIn("holds the same bytes as", plan_text)
         self.assertNotIn("Rename ", plan_text)
+        # Held means NO plan step touches it. The survey has 10 non-AF
+        # files, and the duplicate pair (the archived copy and its kept
+        # half) is covered by the plan, so 8 are held, not 10.
+        self.assertIn("8 file(s) stay where they are until a person "
+                      "decides.", text)
         # The yes archived the duplicate copy and filed NOTHING.
         archive = doc / "archive"
         self.assertTrue(archive.is_dir(), text)
@@ -1107,6 +1186,38 @@ class TestTheFilingSeam(unittest.TestCase):
                       if p.name.startswith("GEO_2024_LFS_AR")
                       or p.name.startswith("GEO_2024_LFS_Q-")]
         self.assertEqual([], filed_into, "a file was filed on a halted batch")
+
+    def test_a_failed_action_is_said_in_red_and_the_agent_is_offered_again(self):
+        """The user's words: if the action cannot be done, say so in a red
+        line and offer the agent again. The disk stays untouched."""
+        dest = self.tmp / "GEO_2024_LFS_V01_M"
+        shutil.copytree(_support.SURVEY_ROOT, dest)
+        doc = dest / "Doc"
+        asked = []
+        out = self.tmp / "out"
+        argv = ["--doc-dir", str(doc), "--responses", str(_support.RESPONSES),
+                "--out", str(out), "--run-id", "SEAM", "--timestamp",
+                "1970-01-01T00:00:00Z"]
+        script = iter(("no", "yes", "no"))
+
+        def broken(plan, doc_dir, log=None):
+            return {"converted": [], "archived": [],
+                    "failed": [(step["file"], "the disk said no")
+                               for step in plan]}
+
+        buf = io.StringIO()
+        with mock.patch("builtins.input",
+                        lambda prompt="": (asked.append(prompt),
+                                           next(script))[1]), \
+                mock.patch.object(doc_check, "execute_plan", broken), \
+                redirect_stdout(buf):
+            code = run_full.main(argv)
+        self.assertEqual(code, 0)
+        text = buf.getvalue()
+        self.assertIn("action cannot be done: the disk said no", text)
+        self.assertEqual(3, len(asked))
+        self.assertIn("Spawn the doc-check agent? (y/n)", asked[2])
+        self.assertFalse((doc / "archive").exists(), "the failure moved a file")
 
     def test_the_screen_runs_before_anything_moves(self):
         # The seam is called with the finished read path and before filing, so
@@ -1393,6 +1504,90 @@ class TestThePlanNeverOffersWhatCannotHappen(unittest.TestCase):
         self.assertIn("no converter", fields.get("why", ""))
 
 
+class TestWaivedFindings(unittest.TestCase):
+    """WA: a person looked at an HR finding and set it aside, with a
+    reason. The waiver is written by the agent's waive tool and read back
+    by the screen, so this test writes through the REAL tool: the two
+    sides cannot drift apart in format or in the sha-binding rule.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / "GEO_2024_LFS_V01_M"
+        self.doc = self.root / "Doc"
+        self.doc.mkdir(parents=True)
+        self.metadata = Path(self._tmp.name) / "metadata"
+        self.metadata.mkdir()
+        self.file = self.doc / "questionnaire_reused.pdf"
+        self.file.write_bytes(b"%PDF-1.4 the reused questionnaire")
+
+    def waive(self, reason="fine because the questionnaire is reused"):
+        sys.path.insert(0, str(Path(doc_check.__file__).resolve().parents[1]
+                               / "readiness"))
+        import survey_tools  # noqa: PLC0415
+
+        tools = survey_tools.SurveyTools(self.root, metadata_dir=self.metadata)
+        out = tools.waive("Doc/questionnaire_reused.pdf", reason,
+                          confirm=lambda prompt: "y")
+        assert "recorded" in out or "waiver" in out.lower(), out
+        return self.metadata / "waivers.json"
+
+    def row(self):
+        return {"original_filename": "questionnaire_reused.pdf",
+                "recommended_action": "needs_human",
+                "blocking_conditions": "", "proposed_filename": ""}
+
+    def test_a_waiver_written_by_the_agent_reads_back_as_wa(self):
+        path = self.waive()
+        waivers = doc_check.load_waivers(path, self.doc)
+        self.assertIn("questionnaire_reused.pdf", waivers)
+        self.assertIn("questionnaire is reused",
+                      waivers["questionnaire_reused.pdf"])
+        self.assertEqual("WA", doc_check.row_action(
+            self.row(), load_contracts_for_tests(), waivers))
+
+    def test_a_changed_file_voids_its_waiver(self):
+        """Ship a corrected file and the waiver must NOT silence findings
+        about content nobody has looked at."""
+        path = self.waive()
+        self.file.write_bytes(b"%PDF-1.4 completely different content")
+        waivers = doc_check.load_waivers(path, self.doc)
+        self.assertEqual({}, waivers)
+        self.assertEqual("HR", doc_check.row_action(
+            self.row(), load_contracts_for_tests(), waivers))
+
+    def test_a_waiver_never_downgrades_a_block(self):
+        """A person can set aside a finding that was theirs to decide,
+        and cannot wave away a contract-level block."""
+        path = self.waive()
+        waivers = doc_check.load_waivers(path, self.doc)
+        blocked = dict(self.row(),
+                       blocking_conditions="duplicate_proposed_filename")
+        self.assertEqual("BL", doc_check.row_action(
+            blocked, load_contracts_for_tests(), waivers))
+
+    def test_no_waivers_file_means_no_waivers_and_no_error(self):
+        self.assertEqual({}, doc_check.load_waivers(
+            self.metadata / "waivers.json", self.doc))
+        self.assertEqual({}, doc_check.load_waivers(None, self.doc))
+
+    def test_a_waived_file_is_never_offered_a_rename(self):
+        """The waiver means "leave it where the person left it"."""
+        path = self.waive()
+        waivers = doc_check.load_waivers(path, self.doc)
+        rows = [dict(self.row(), proposed_filename="GEO_2024_LFS_Q-Main.pdf",
+                     destination="Questionnaires")]
+        actions = doc_check.actions_of(rows, load_contracts_for_tests(),
+                                       waivers)
+        self.assertEqual({"questionnaire_reused.pdf": "WA"}, actions)
+        self.assertEqual([], doc_check.rename_table(rows, actions))
+
+
+def load_contracts_for_tests():
+    return contracts_mod.load_contracts()
+
+
 class TestTheScreenWritesItselfDown(unittest.TestCase):
     """doc_check_screen.json, the screen as the person saw it.
 
@@ -1510,14 +1705,31 @@ class TestHistoryAnswer(unittest.TestCase):
                  "recommended_action": "needs_human"}]
         self.assertNotIn("Still waiting", self.answer(rows).note)
 
-    def test_a_declined_filing_is_said_out_loud(self) -> None:
+    def test_a_declined_action_is_said_out_loud(self) -> None:
         self.log().record("consent", actor="person", outcome="declined",
-                          answer="no", question=doc_check.FILING_QUESTION)
-        self.assertIn("declined on the last run", self.answer().note)
+                          answer="no", question="rename a.pdf to b.pdf")
+        self.assertIn("declined 1 action on the last run", self.answer().note)
 
-    def test_an_approved_filing_is_not_mentioned(self) -> None:
+    def test_several_declines_are_counted(self) -> None:
+        log = self.log()
+        log.record("consent", actor="person", outcome="declined",
+                   answer="no", question="rename a.pdf to b.pdf")
+        log.record("consent", actor="person", outcome="declined",
+                   answer="no", question="archive c.pdf")
+        self.assertIn("declined 2 actions on the last run", self.answer().note)
+
+    def test_only_the_latest_run_is_counted(self) -> None:
+        first = self.log("r1")
+        first.record("consent", actor="person", outcome="declined",
+                     answer="no", question="rename a.pdf to b.pdf")
+        first.record("run", check="Doc check")
+        second = self.log("r2")
+        second.record("run", check="Doc check")
+        self.assertNotIn("declined", self.answer().note)
+
+    def test_an_approved_action_is_not_mentioned(self) -> None:
         self.log().record("consent", actor="person", answer="yes",
-                          question=doc_check.FILING_QUESTION)
+                          question="rename a.pdf to b.pdf")
         self.assertNotIn("declined", self.answer().note)
 
     def test_a_filing_the_disk_lost_is_a_finding_not_a_footnote(self) -> None:

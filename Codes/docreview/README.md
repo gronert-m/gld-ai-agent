@@ -750,10 +750,11 @@ so a dry run is never read as a real one.
 
 ### The approval
 
-`confirm_renames` asks once, for the whole list, and only when there is a
-rename to make. A clean run never stops for a keystroke. A closed input is a
-no: a scheduled run has no keyboard, and taking silence for consent would file
-documents nobody approved.
+The screen lists the proposed actions and then asks one question per
+action, after the agent question. A clean run with nothing to propose
+never stops for a keystroke. A closed input is a no at every prompt: a
+scheduled run has no keyboard, and taking silence for consent would file
+documents nobody approved. The details are under "The action plan" below.
 
 ### When the classifier does not run
 
@@ -778,11 +779,11 @@ becomes `live`. That ordering is the point: the screen shows what would
 happen, the answer settles whether it does, and a refusal costs only the
 reading because nothing has been touched.
 
-| Command | Screen | Question | Files |
+| Command | Screen | Questions | Files |
 |---|---|---|---|
-| `run_full.py --doc-dir ...` | yes | yes | on a typed yes |
-| `run_full.py ... --live` | yes | no, consent was given up front | yes |
-| `run_full.py ... --no-ask` | yes | no | never |
+| `run_full.py --doc-dir ...` | yes | one per action | each on its own typed yes |
+| `run_full.py ... --live` | yes | none, consent was given up front | yes |
+| `run_full.py ... --no-ask` | yes | none | never |
 
 A blocked batch is never asked about. `screen_and_ask` does not force the
 answer to no in that case, because `run_filing` already refuses to move
@@ -805,8 +806,7 @@ python3 run_full.py --doc-dir /path/to/SURVEY_V01_M/Doc --responses fixtures/res
 
 ## The action plan
 
-The screen ends in one numbered list of everything this run proposes, and
-one question:
+The screen ends in one numbered list of everything this run proposes:
 
 ```
 Proposed actions for THA_2003_LFS-Q1 (3):
@@ -818,26 +818,72 @@ Proposed actions for THA_2003_LFS-Q1 (3):
   3. Rename Layout-Q1-46.xls to THA_2003_LFS-Q1_DataLayout-Provincial.xls
      and file it into Doc/Questionnaires.
 
-  Confirm these proposed actions? (y/n):
+Nothing is deleted and nothing is overwritten. Every action done is
+written to the document log.
 ```
 
-One yes buys the whole list. The order in the list is the order of
-execution: conversions, then duplicate copies into the archive, then the
-renames, because a rename of the kept copy only makes sense once its
-double is gone. Every action done is written to the document log the
-moment it lands.
+The first question after the list is not about the actions:
+
+```
+  Spawn the doc-check agent? (y/n):
+```
+
+A yes opens the doc-check agent over what the run just wrote. It answers
+questions about the screen and can waive, rename, move and convert, each
+behind its own typed yes; when it exits, the survey is read again (the
+answers come from the cache) so the actions are judged against what is
+there now. A no goes on to the actions.
+
+Each action is then its own question:
+
+```
+[1/3] Convert recode education.doc into recode education.docx. ...
+  Do this? (y/n):
+```
+
+A yes on a conversion or an archive step is done immediately, and the
+outcome prints on the spot: a green `done:` line, or a bold red
+`action cannot be done:` line with the reason, followed by the agent
+question again, because the agent is the tool that can dig into why. A
+yes on a rename is collected and filed at the end through the same filing
+path as always. A no writes a `consent` entry with the declined sentence
+to the document log; a yes needs no twin entry, because the action's own
+record (`converted`, `archived`, `filed`) is its proof.
+
+The order in the list is the order of execution: conversions, then
+duplicate copies into the archive, then the renames, because a rename of
+the kept copy only makes sense once its double is gone.
+
+After the actions, the screen prints again, so a file that was `HR`
+before the person settled it reads as `AF` (or `WA`, see below) now,
+instead of the person scrolling up to a stale table. The state recorded
+in the log is this final one, which is the state the harmonization-prep
+gate reads.
+
+### Waivers: the WA action
+
+A finding a person has looked at and accepted is different from one
+nobody has seen. The waive tool (in the readiness chat agent) records the
+decision in `metadata/waivers.json` with the file's hash and the reason,
+for example: this document mismatch is fine because the questionnaire is
+reused from the previous wave. On the next screen the file shows `WA`
+(waived by a person) instead of `HR`, with the reason in its note, and it
+stops holding the survey in review. The waiver is bound to the file's
+bytes: change the file and the waiver is void. `WA` only ever downgrades
+`HR`; a blocked file stays blocked, because a block is the contract
+speaking, not a judgment call.
 
 A byte-identical duplicate no longer dead-ends the batch. When duplicates
-are the ONLY thing halting it, the yes archives the copies, the survey is
-read again through the same path as always (the answers come from the
-cache), the halt is gone, and the keeper is renamed and filed in the same
-run. A batch halted by anything else is still offered its cleanup actions,
+are the ONLY thing halting it, a yes on the archive step moves the copies,
+the survey is read again through the same path as always (the answers come
+from the cache), the halt is gone, and the keeper is renamed and filed in
+the same run. A batch halted by anything else is still offered its cleanup actions,
 but never a rename, because filing would refuse it and a yes bought with a
 promise the run cannot keep teaches people to stop reading the question.
 
-The re-read files only what the confirmed plan named. A freshly converted
-document is classified on the re-read but filed on a later run, because it
-was never on the list the person said yes to.
+The re-read files only the renames the person approved, one by one. A
+freshly converted document is classified on the re-read but filed on a
+later run, because it was never on the list the person said yes to.
 
 ## Converting what nobody can read
 

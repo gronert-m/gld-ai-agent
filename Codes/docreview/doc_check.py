@@ -76,7 +76,8 @@ READ_STYLES = {
 # What the run decided to do with a file. AF and HR are decide.py's two
 # answers; BL is added here for a file that fired a block_batch code, because
 # the reader needs to see which file stopped the batch.
-ACTION_WORDS = {"AF": "file it", "HR": "person decides", "BL": "blocks the batch"}
+ACTION_WORDS = {"AF": "file it", "HR": "person decides",
+                "BL": "blocks the batch", "WA": "waived by a person"}
 
 # The legend has to fit the screen, so a few type names are shortened here.
 # Anything not listed falls back to the taxonomy's own type_code with its
@@ -90,7 +91,8 @@ TYPE_WORDS = {
     "questionnaire_support": "questionnaire support",
     "data_layout": "data layout",
 }
-ACTION_STYLES = {"AF": "green", "HR": "yellow", "BL": "bold red"}
+ACTION_STYLES = {"AF": "green", "HR": "yellow", "BL": "bold red",
+                 "WA": "cyan"}
 
 # The destination, one letter. Taken from the row's own resolved destination,
 # never from the type: the taxonomy sets a default per type and the run may
@@ -159,6 +161,7 @@ class FolderReport:
     context: str | None          # "master" | "harmonized" | None
     notes: list[str] = field(default_factory=list)
     unread_subfolders: list[tuple[str, int]] = field(default_factory=list)
+    archived_files: int = 0
 
 
 def folder_report(doc_dir: Path, contracts: Any) -> FolderReport:
@@ -193,15 +196,25 @@ def folder_report(doc_dir: Path, contracts: Any) -> FolderReport:
 
     # Every subfolder of Doc that is neither Questionnaires nor Technical. The
     # run does not read them, and a reader who is not told will assume it did.
+    # Doc/archive is different: this pipeline itself puts byte-identical
+    # copies there, and the log records each one. Counting it as unread
+    # would hold a survey in REVIEW for the check's own action, so it is
+    # reported on its own line instead.
     expected = {Path(QUESTIONNAIRES).name, Path(TECHNICAL).name}
     unread: list[tuple[str, int]] = []
+    archived = 0
     if doc_dir.is_dir():
         for child in sorted(doc_dir.iterdir()):
-            if child.is_dir() and child.name not in expected:
-                unread.append((child.name, sum(1 for p in child.iterdir() if p.is_file())))
+            if not child.is_dir() or child.name in expected:
+                continue
+            count = sum(1 for p in child.iterdir() if p.is_file())
+            if child.name == ARCHIVE_DIRNAME:
+                archived = count
+            else:
+                unread.append((child.name, count))
 
     return FolderReport(ok=ok, survey_id=survey_id, context=context, notes=notes,
-                        unread_subfolders=unread)
+                        unread_subfolders=unread, archived_files=archived)
 
 
 def readme_answer(manifest: IntakeManifest, contracts: Any) -> Answer:
@@ -309,10 +322,20 @@ def classifier_answer(summary: dict[str, Any]) -> Answer:
     return Answer("classifier", "fixture: canned answers, no model was called", "yellow")
 
 
-# The wording of the filing question, in one place. A later run looks this
-# up in the log to find what was answered, so it must not drift with the
-# prompt a person reads on screen.
-FILING_QUESTION = "do these proposed actions"
+def declines_in_last_run(history: Any) -> int:
+    """How many proposed actions a person declined on the most recent run.
+
+    Consent is logged per action: a decline writes one consent entry with
+    answer "no". The entries for the latest run sit after the previous
+    run's "run" entry, so the count reads that tail. An old log's single
+    batch decline lands in the same tail and counts as one.
+    """
+    entries = getattr(history, "entries", None) or []
+    run_idx = [i for i, e in enumerate(entries) if e.get("kind") == "run"]
+    start = run_idx[-2] + 1 if len(run_idx) >= 2 else 0
+    return sum(1 for e in entries[start:]
+               if e.get("kind") == "consent"
+               and str(e.get("answer") or "") == "no")
 
 
 def history_answer(history: Any, rows: list[dict[str, Any]],
@@ -344,8 +367,10 @@ def history_answer(history: Any, rows: list[dict[str, Any]],
             stale.append(f"{name}, {count + 1} runs now, first on {since[:10]}")
     if stale:
         notes.append("Still waiting for a person: " + "; ".join(stale) + ".")
-    if history.last_answer(FILING_QUESTION) == "no":
-        notes.append("The filing was declined on the last run.")
+    declined = declines_in_last_run(history)
+    if declined:
+        word = "action" if declined == 1 else "actions"
+        notes.append(f"A person declined {declined} {word} on the last run.")
 
     gone = history.missing_from_disk(survey_root)
     style = "dim"
@@ -385,11 +410,60 @@ def read_code(status: str | None) -> str:
     return READ_CODES.get(status or "", "??")
 
 
-def row_action(row: dict[str, Any], contracts: Any) -> str:
-    """AF, HR or BL for one review row.
+def load_waivers(waivers_path: Path | str | None,
+                 doc_dir: Path | str) -> dict[str, str]:
+    """{file name at the top of Doc: reason} for the ACTIVE waivers.
+
+    Waivers are the agent's waive tool's records in metadata/waivers.json:
+    a person looked at a finding and set it aside, with a reason ("this is
+    fine because the questionnaire is reused"). Each is bound to the
+    file's sha256 by that tool, and the binding is verified again HERE:
+    ship a corrected file and its waiver voids itself instead of silencing
+    a finding about content nobody has looked at. The rule mirrors
+    survey_tools.waiver_status, and a test writes through the real waive
+    tool so the two cannot drift apart.
+    """
+    if not waivers_path:
+        return {}
+    path = Path(waivers_path)
+    if not path.is_file():
+        return {}
+    try:
+        blob = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    # The waive tool writes {"waivers": [...]}; the list is inside.
+    entries = blob.get("waivers") if isinstance(blob, dict) else blob
+    if not isinstance(entries, list):
+        return {}
+    from vendored import sha256_file  # noqa: PLC0415
+
+    doc_dir = Path(doc_dir)
+    root = doc_dir.parent
+    active: dict[str, str] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        target = root / str(entry.get("target") or "")
+        if target.parent != doc_dir or not target.is_file():
+            continue
+        try:
+            if sha256_file(target) != entry.get("sha256"):
+                continue
+        except OSError:
+            continue
+        active[target.name] = str(entry.get("reason") or "waived")
+    return active
+
+
+def row_action(row: dict[str, Any], contracts: Any,
+               waivers: dict[str, str] | None = None) -> str:
+    """AF, HR, BL or WA for one review row.
 
     BL wins over everything: a file that fired a block_batch code is why
-    nothing is being filed, and it has to be findable on the screen.
+    nothing is being filed, and it has to be findable on the screen. A
+    waiver downgrades ONLY an HR: a person can set aside a finding that
+    was theirs to decide, and cannot wave away a contract-level block.
     """
     codes = [c for c in _codes_of(row) if c]
     for code in codes:
@@ -398,7 +472,11 @@ def row_action(row: dict[str, Any], contracts: Any) -> str:
                 return "BL"
         except Exception:
             continue
-    return "AF" if row.get("recommended_action") == "auto_file" else "HR"
+    if row.get("recommended_action") == "auto_file":
+        return "AF"
+    if waivers and row.get("original_filename") in waivers:
+        return "WA"
+    return "HR"
 
 
 def _codes_of(row: dict[str, Any]) -> list[str]:
@@ -429,9 +507,11 @@ def _reason_of(row: dict[str, Any], action: str) -> str:
     return "a person has to decide."
 
 
-def actions_of(rows: list[dict[str, Any]], contracts: Any) -> dict[str, str]:
-    """AF, HR or BL per file name."""
-    return {r["original_filename"]: row_action(r, contracts) for r in rows}
+def actions_of(rows: list[dict[str, Any]], contracts: Any,
+               waivers: dict[str, str] | None = None) -> dict[str, str]:
+    """AF, HR, BL or WA per file name."""
+    return {r["original_filename"]: row_action(r, contracts, waivers)
+            for r in rows}
 
 
 def duplicate_sets(rows: list[dict[str, Any]]) -> dict[str, str]:
@@ -483,7 +563,9 @@ def rename_table(rows: list[dict[str, Any]],
     for row in rows:
         name = row["original_filename"]
         proposed = row.get("proposed_filename")
-        if not proposed or actions.get(name) == "HR":
+        if not proposed or actions.get(name) in ("HR", "WA"):
+            # A waived file stays exactly where the person left it; that
+            # is what the waiver means.
             continue
         out.append((name, proposed, letters.get(name, "")))
     return out
@@ -565,37 +647,67 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
     return plan
 
 
-def confirm_actions(plan: list[dict[str, Any]], survey_id: str, held: int = 0,
-                    confirm: Any = None) -> bool:
-    """Show the numbered plan, ask ONCE, return whether the answer was yes.
+def ask_agent_first(confirm: Any = None) -> bool:
+    """The question that now comes before any action: open the agent?
 
-    Nothing has happened when this runs, so every answer is safe and a no
-    costs only the reading. A closed input is a no: a scheduled run has no
-    keyboard, and silence is never consent.
+    Asked INSTEAD of a batch confirmation. A yes opens the doc-check
+    agent over what the run just wrote; a no goes on to approving the
+    proposed actions one by one. A closed input is a no, because a
+    scheduled run has no keyboard and silence is never consent.
     """
-    if not plan:
-        return False
     confirm = confirm or input
     ui = _ui()
-    lines = [f"Proposed actions for {survey_id} ({len(plan)}):", ""]
-    lines += [f"  {i}. {step['sentence']}" for i, step in enumerate(plan, 1)]
-    lines += ["", "Nothing is deleted and nothing is overwritten."]
-    if held:
-        lines.append(f"{held} file(s) stay where they are until a person decides.")
-    lines.append("Every action done is written to the document log.")
+    line = ("Would you like to spawn the doc-check agent? It answers "
+            "questions about this screen and can waive, rename, move and "
+            "convert, each behind its own typed yes.")
     if ui:
-        ui.confirm_panel("do these proposed actions", [
-            *lines, "",
-            "Yes, y or yeah all mean yes. Anything else means no, "
-            "including Enter."])
+        ui.styled(line, "cyan")
     else:
-        for line in lines:
-            print(line)
+        print(line)
     try:
-        answer = confirm("  Confirm these proposed actions? (y/n): ")
+        answer = confirm("  Spawn the doc-check agent? (y/n): ")
     except EOFError:
         answer = ""
     return _yes(answer)
+
+
+def ask_action(step: dict[str, Any], index: int, total: int,
+               confirm: Any = None) -> bool:
+    """One proposed action, one question, one answer.
+
+    The batch confirmation used to buy the whole list with one yes. Each
+    action is its own decision now, so a person can convert the .doc,
+    decline the rename beside it, and both answers land in the log.
+    """
+    confirm = confirm or input
+    ui = _ui()
+    line = f"[{index}/{total}] {step['sentence']}"
+    if ui:
+        ui.styled(line, "bold")
+    else:
+        print(line)
+    try:
+        answer = confirm("  Do this? (y/n): ")
+    except EOFError:
+        answer = ""
+    return _yes(answer)
+
+
+def say_done(text: str) -> None:
+    ui = _ui()
+    if ui:
+        ui.styled(f"   done: {text}", "green")
+    else:
+        print(f"   done: {text}")
+
+
+def say_failed(text: str) -> None:
+    """The red line the person asked for, word for word."""
+    ui = _ui()
+    if ui:
+        ui.styled(f"   action cannot be done: {text}", "bold red")
+    else:
+        print(f"   action cannot be done: {text}")
 
 
 def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
@@ -714,7 +826,8 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
                     summary: dict[str, Any], contracts: Any, doc_dir: Path,
                     report_path: Path | None = None,
                     history: Any = None,
-                    save_to: Path | str | None = None) -> str:
+                    save_to: Path | str | None = None,
+                    waivers_path: Path | str | None = None) -> str:
     """Print the doc-check screen. Returns the state, so a caller can act on it.
 
     Every block goes through the ui layer, which draws it with rich on a
@@ -722,7 +835,8 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
     """
     ui = _ui()
     folders = folder_report(Path(doc_dir), contracts)
-    actions = actions_of(rows, contracts)
+    waivers = load_waivers(waivers_path, doc_dir)
+    actions = actions_of(rows, contracts, waivers)
     answers = [
         questionnaire_answer(rows, manifest, actions),
         readme_answer(manifest, contracts),
@@ -771,7 +885,8 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
     # --- the tally and the table ------------------------------------------
     filed = len(manifest.subfolder_files.get(QUESTIONNAIRES, [])) + \
         len(manifest.subfolder_files.get(TECHNICAL, []))
-    counts = {code: sum(1 for a in actions.values() if a == code) for code in ("BL", "HR", "AF")}
+    counts = {code: sum(1 for a in actions.values() if a == code)
+              for code in ("BL", "HR", "WA", "AF")}
     # When the classifier never ran there are no rows, and the files at the
     # top of Doc are still there. Saying "2 files: 2 filed" would report a
     # tidy folder that is nothing of the kind.
@@ -783,7 +898,7 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
     _say(ui, ", ".join(parts) + ".")
     screen["tally"] = ", ".join(parts)
 
-    order = {"BL": 0, "HR": 1, "AF": 2}
+    order = {"BL": 0, "HR": 1, "WA": 2, "AF": 3}
     listed = sorted(rows, key=lambda r: (order[actions[r["original_filename"]]],
                                          r["original_filename"]))
     if listed:
@@ -792,6 +907,10 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
             name = row["original_filename"]
             action = actions[name]
             reason = _reason_of(row, action)
+            if action == "WA":
+                # The waiver's own words, because "waived" without the
+                # reason reads as a finding that vanished on its own.
+                reason = f"waived: {waivers.get(name, '')}"
             mark = ""
             number = None
             if reason:
@@ -829,6 +948,9 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
         _say(ui, _legend(listed, actions, contracts), "dim")
     for name, count in folders.unread_subfolders:
         _say(ui, f"Not looked in: Doc/{name} ({count} file(s) inside)")
+    if folders.archived_files:
+        _say(ui, f"Doc/{ARCHIVE_DIRNAME} holds {folders.archived_files} "
+                 "archived file(s), each recorded in the document log.", "dim")
     screen["notes"] = {str(i): note for i, note in enumerate(notes, 1)}
     if listed:
         screen["legend"] = _legend(listed, actions, contracts)

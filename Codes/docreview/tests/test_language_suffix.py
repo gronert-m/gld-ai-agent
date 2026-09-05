@@ -141,10 +141,11 @@ class TestDeterministicDisambiguation(unittest.TestCase):
             self.assertTrue(result.summary["halted"])
 
     def test_a_confirmed_plan_archives_the_copy_and_files_the_keeper(self):
-        """The whole journey on one yes: a batch halted ONLY by a
-        byte-identical duplicate shows a numbered plan, the yes moves the
-        copy to Doc/archive, the survey is read again, the halt is gone,
-        the keeper is renamed and filed, and every step is in the log."""
+        """The whole journey, one question per step now: a batch halted
+        ONLY by a byte-identical duplicate shows a numbered plan, the
+        agent is declined, a yes moves the copy to Doc/archive, the
+        survey is read again, the halt is gone, a second yes renames and
+        files the keeper, and every disk action is in the log."""
         import json  # noqa: PLC0415
 
         import run_full  # noqa: PLC0415
@@ -157,11 +158,11 @@ class TestDeterministicDisambiguation(unittest.TestCase):
             (doc / "q_b.pdf").write_bytes((doc / "q_a.pdf").read_bytes())
             out = Path(tmp) / "out"
             asked: list[str] = []
+            script = iter(("no", "y", "y"))
 
             def decide(result):
                 return run_full.screen_and_ask(
-                    result, load_contracts(), doc, ask=True, out_dir=out,
-                    confirm=lambda prompt: (asked.append(prompt), "y")[1])
+                    result, load_contracts(), doc, ask=True, out_dir=out)
 
             import io  # noqa: PLC0415
             from contextlib import redirect_stdout  # noqa: PLC0415
@@ -171,11 +172,16 @@ class TestDeterministicDisambiguation(unittest.TestCase):
                 bundle = run_full.run_full(
                     doc, responses, load_contracts(), "PLAN",
                     "1970-01-01T00:00:00Z", live=False, out_dir=out,
-                    decide_live=decide)
+                    decide_live=decide,
+                    confirm_fn=lambda prompt: (asked.append(prompt),
+                                               next(script))[1])
             text = buf.getvalue()
 
-            # One question, and the plan named both halves of the story.
-            self.assertEqual(1, len(asked))
+            # The agent question comes first, then one question per step.
+            self.assertEqual(3, len(asked))
+            self.assertIn("Spawn the doc-check agent? (y/n)", asked[0])
+            self.assertIn("Do this? (y/n)", asked[1])
+            self.assertIn("Do this? (y/n)", asked[2])
             self.assertIn("holds the same bytes as q_a.pdf", text)
             self.assertIn("Rename q_a.pdf", text)
             # The copy is in the archive; the keeper is filed under its
@@ -187,16 +193,21 @@ class TestDeterministicDisambiguation(unittest.TestCase):
             self.assertFalse((doc / "q_b.pdf").exists())
             # The re-read judged the survey after the archive: no halt.
             self.assertFalse(bundle["result"].summary["halted"])
-            # And the log tells the whole story in order.
+            # The recorded state is the one AFTER the actions. The
+            # harmonization-prep gate reads it from the log, and a survey
+            # a person just settled must not stay recorded as unsettled.
+            self.assertEqual("PROCEED", bundle["state"])
+            # And the log holds the disk actions. No consent entry: every
+            # action was approved, and an approval needs no twin entry
+            # because the action's own record is its proof.
             run_full.record_run(out, bundle["result"], bundle["state"],
-                                bundle["filing"], doc, "PLAN",
-                                asked=bundle["asked"], answer=bundle["live"])
+                                bundle["filing"], doc, "PLAN")
             kinds = [json.loads(line)["kind"]
                      for line in (out / "doc_log.jsonl").read_text().splitlines()
                      if "kind" in json.loads(line or "{}")]
             self.assertIn("archived", kinds)
             self.assertIn("filed", kinds)
-            self.assertIn("consent", kinds)
+            self.assertNotIn("consent", kinds)
 
     def test_two_different_files_wanting_one_name_are_renamed_apart(self):
         """The other direction, and the reason the test above pins the

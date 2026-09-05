@@ -18,19 +18,13 @@ in order. Nothing else belongs in it.
                      doc-review spends anything, so a person can work on the
                      data without buying document classification first. It
                      closes back into a free re-run of data-check
-  4. doc-review      first moves mis-named files back OUT of the
-                     Doc/Questionnaires and Doc/Technical subfolders (files
-                     whose names do not follow the GFFS standard cannot be
-                     trusted as filed), then classifies everything at the top
-                     of Doc (billable; after its own question)
-  5. the doc agent   the same, over the documents. Not offered when
-                     doc-review did not run: there is no report to open, and
-                     the person has usually just declined that billable
-                     step. It asks before re-checking, because that one
-                     sends documents to the model again
-  6. the summary     the board and the readiness verdict, over data and
+  4. doc-review      classifies everything at the top of Doc (billable;
+                     after its own question), prints the doc-check screen
+                     with its proposed actions, offers the doc-check agent,
+                     and asks one typed yes per action before anything moves
+  5. the summary     the board and the readiness verdict, over data and
                      documents only
-  7. the chat        a conversation over everything this command wrote, with
+  6. the chat        a conversation over everything this command wrote, with
                      tools that read the survey's own files and a few gated
                      write tools (waive, rename, move) that each wait for a
                      typed yes
@@ -453,19 +447,16 @@ def ask_to(action: str, lines: list[str], title: str) -> bool:
     return ui.is_yes(answer)
 
 
-def agent_offer_reason(no_chat: bool, backend: str | None,
-                       scope: str = "data", ran_docs: bool = True) -> str:
-    """Why this agent should not be offered, or "" when it should be.
+def agent_offer_reason(no_chat: bool, backend: str | None) -> str:
+    """Why the data agent should not be offered, or "" when it should be.
 
     Pulled out of the run so it can be tested without a survey, a model or
     a terminal.
 
-    Three reasons. Two are about the machine: the agent was turned off, or
-    there is nothing for it to talk to. The third is about the run: the
-    document agent has no document report to open when doc-review did not
-    run, and in that case the person has usually just declined the
-    billable document step, so asking them to spend again in the next
-    breath ignores the answer they gave.
+    Two reasons, both about the machine: the agent was turned off, or
+    there is nothing for it to talk to. The document agent used to be
+    gated here too; doc-review asks its own agent question in-flow now,
+    inside run_full, so this function only guards the data agent.
 
     A survey with no FINDINGS is still offered its agent. Nothing to fix
     is not a reason to withhold it, because a person may simply want to
@@ -475,8 +466,6 @@ def agent_offer_reason(no_chat: bool, backend: str | None,
         return "--no-chat was given"
     if backend is None:
         return "no model backend"
-    if scope != "data" and not ran_docs:
-        return "doc-review did not run, so there is nothing here to read"
     return ""
 
 
@@ -1045,7 +1034,6 @@ def main() -> None:
 
     ran_docs = False
     needs_person: list[list[str]] = []
-    doc_cmd: list[str] = []
 
     def record_doc_review(code: int) -> None:
         """The doc-review row, from its own outputs. A re-run replaces it.
@@ -1098,24 +1086,24 @@ def main() -> None:
             command += ["--docs", str(docreview_dir)]
         return command
 
-    def offer_agent(scope: str) -> None:
-        """Offer an agent over the check that has just finished.
+    def offer_data_agent() -> None:
+        """Offer the data agent when the datasets are settled.
 
-        One per check, beside the work, which is the same rule every other
-        question in this run follows. The data agent opens when the
-        datasets are settled and BEFORE doc-review spends anything, so a
-        person can look at the data without buying document classification
-        first. The document agent opens when the documents are named.
+        Beside the work, which is the same rule every other question in
+        this run follows: it opens BEFORE doc-review spends anything, so
+        a person can look at the data without buying document
+        classification first. It closes back into a re-run of data-check,
+        so what it settles counts on the board the prep gate reads.
 
-        Each closes back into a re-run of ITS OWN check, so what it
-        settles counts on the board the phase-two gate reads.
+        The document agent is not offered here any more. doc-review asks
+        its own agent question in-flow, inside run_full, right where the
+        proposed actions are approved one by one.
         """
-        reason = agent_offer_reason(args.no_chat, detect_model_backend(),
-                                    scope, ran_docs)
+        reason = agent_offer_reason(args.no_chat, detect_model_backend())
         if reason == "--no-chat was given":
             # Turned off for the whole run, so it does not announce itself.
             return
-        ui.step("data agent" if scope == "data" else "document agent")
+        ui.step("data agent")
         if reason:
             # Asked nothing: it could not run on a yes, or has nothing to
             # read. The remedy is in the run header, said once for the run.
@@ -1124,73 +1112,39 @@ def main() -> None:
         # HOW TO LEAVE IT is the line that earns its place here. A person
         # who does not know that opens the agent, finishes, and then sits
         # in a prompt wondering whether closing the window loses the run.
-        if scope == "data":
-            title, subject, after = ("open the data check agent",
-                                     "the data check",
-                                     "re-checks the data and goes on to "
-                                     "doc-review")
-            reads = ["  It answers questions about it: which datasets",
-                     "  disagree, why one could not be read, and what the",
-                     "  conversion did."]
-        else:
-            title, subject, after = ("open the document agent",
-                                     "the document check",
-                                     "asks whether to check the documents "
-                                     "again")
-            reads = ["  It answers questions about it: which documents were",
-                     "  filed, which were left for a person, and why each one",
-                     "  was named as it was."]
         lines = [
-            f"OPEN the harmonization readiness agent over {subject}.",
+            "OPEN the harmonization readiness agent over the data check.",
             "",
-            *reads,
+            "  It answers questions about it: which datasets",
+            "  disagree, why one could not be read, and what the",
+            "  conversion did.",
             "",
             "  It can act on what it finds: waive a finding, rename a file,",
             "  move one. Every change prints first and waits for a typed yes",
             "  of its own, and each one is written to chat_changes.json.",
             "  Nothing is deleted.",
             "",
-            f"Type exit in the agent when you are done. The run then {after}.",
+            "Type exit in the agent when you are done. The run then "
+            "re-checks the data and goes on to doc-review.",
             "",
             "This step is BILLABLE.",
         ]
-        if not ask_to("open the agent", lines, title):
+        if not ask_to("open the agent", lines, "open the data check agent"):
             print("   not opened.")
             return
         print()
-        subprocess.run(build_chat_command(with_docs=(scope != "data")))
+        subprocess.run(build_chat_command(with_docs=False))
 
-        if scope == "data":
-            # Free and local, so it is done rather than asked about. The
-            # box above said it would happen.
-            started = time.time()
-            record_data_check(
-                run_step("data-check (after the agent)",
-                         [str(CODES / "datacheck" / "data_check.py"), str(survey),
-                          "--metadata-dir", str(metadata_dir)]),
-                _LAST_ELAPSED, started)
-            return
-        if not doc_cmd:
-            return
-        # Re-running doc-review sends documents to the model again, so it
-        # is asked for rather than assumed, even though the answers come
-        # from the cache and an untouched folder costs nothing.
-        ui.step("after the document agent")
-        if not ask_to("check the documents again", [
-                "CHECK the documents again, so anything you settled in the",
-                "agent counts on the board.",
-                "",
-                "  The answers come from the cache, so a document nobody",
-                "  changed costs nothing. doc-review asks again on its own",
-                "  screen before it moves any file.",
-                "",
-                "Say no to keep the board as it is.",
-        ], "check the documents again"):
-            print("   the board keeps what the earlier run found.")
-            return
-        record_doc_review(run_step("doc-review (after the agent)", doc_cmd))
+        # Free and local, so it is done rather than asked about. The
+        # box above said it would happen.
+        started = time.time()
+        record_data_check(
+            run_step("data-check (after the agent)",
+                     [str(CODES / "datacheck" / "data_check.py"), str(survey),
+                      "--metadata-dir", str(metadata_dir)]),
+            _LAST_ELAPSED, started)
 
-    offer_agent("data")
+    offer_data_agent()
 
     # -- who the model steps would touch, settled once ---------------------
     # The document step below and the label proposals at the end both need
@@ -1275,20 +1229,21 @@ def main() -> None:
                 f"  id: {json.dumps(gateway_model)}",
             ]
         live_config.write_text("\n".join(lines) + "\n")
-        # run_full, not the read path: it prints the doc-check screen and then
-        # asks its own typed yes before filing anything. The question above
-        # bought the model calls; it did not buy permission to move a file,
-        # and the two consents stay separate. Without --live the filing
-        # happens only on a yes typed there, and a run with no keyboard
-        # declines and files nothing.
-        # Kept, so the re-run after the agent is the SAME command and can
-        # never drift from the one that produced the row on the board.
-        doc_cmd[:] = [str(CODES / "docreview" / "run_full.py"),
-                      "--doc-dir", str(doc_dir), "--out", str(docreview_dir),
-                      "--model-config", str(live_config)]
+        # run_full, not the read path: it prints the doc-check screen,
+        # offers the doc-check agent, and asks one typed yes per proposed
+        # action before anything moves. The question above bought the
+        # model calls; it did not buy permission to move a file, and the
+        # two consents stay separate. A run with no keyboard declines
+        # every action and files nothing.
+        doc_cmd = [str(CODES / "docreview" / "run_full.py"),
+                   "--doc-dir", str(doc_dir), "--out", str(docreview_dir),
+                   "--model-config", str(live_config)]
         record_doc_review(run_step("doc-review", doc_cmd))
 
-    offer_agent("documents")
+    # The document agent question moved INTO doc-review: run_full asks
+    # "Spawn the doc-check agent?" before the per-action approvals, and
+    # again when an action fails. Offering it a second time here would
+    # ask about the same screen twice in a row.
 
 
     # -- end-of-run summary ------------------------------------------------

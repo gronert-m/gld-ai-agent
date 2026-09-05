@@ -39,18 +39,18 @@ and steps run one at a time, each question asked beside the work:
    document classification first. Leaving it re-runs data-check, which is
    free, so anything you settle counts.
 4. **doc-review** asks whether to spend on classifying, prints the doc-check
-   screen, and then asks a second time before it files or renames anything.
-5. **the document agent**, the same over the documents. Leaving it **asks**
-   before re-checking, because that one sends documents to the model again.
-6. **the summary** prints the board and the readiness verdict, over data and
+   screen with its proposed actions, offers the doc-check agent, and then
+   asks one typed yes per action before anything moves. Each outcome prints
+   on the spot, and the screen prints again at the end so the table shows
+   the survey as it is now.
+5. **the summary** prints the board and the readiness verdict, over data and
    documents only, followed by a line pointing at `harmonization-prep`.
-7. **the chat**, over everything this run wrote.
+6. **the chat**, over everything this run wrote.
 
-An agent is not offered when `--no-chat` was given or when there is no model
-backend, since it could not run on a yes. The document agent is also not
-offered when doc-review did not run: there is no report for it to open, and
-you have usually just declined that billable step, so asking you to spend
-again in the next breath would ignore the answer you gave.
+The data agent is not offered when `--no-chat` was given or when there is
+no model backend, since it could not run on a yes. There is no separate
+document agent step any more: doc-review asks its own agent question
+in-flow, beside the actions it proposes.
 
 Everything lands in `<*_A_GLD>/Work/harmonization-readiness/`, and then the
 chat opens. `--no-chat` runs the checks and stops.

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -156,6 +157,7 @@ def run_full(
     provider: Any = None,
     decide_live: Any = None,
     out_dir: Path | str | None = None,
+    confirm_fn: Any = None,
 ) -> dict[str, Any]:
     """Run the read path then the filing write path.
 
@@ -190,47 +192,82 @@ def run_full(
             live = bool(answer)
     doc_root = Path(doc_dir).resolve().parent
 
-    # The confirmed disk actions run BEFORE the filing: convert what nobody
-    # can read, move duplicate copies to the archive. Only on a typed yes,
-    # never on --live alone, because --live consented to filing the names
-    # on screen and nothing else.
+    # The interactive flow. The plan was SHOWN by the screen; nothing has
+    # been asked yet. First the agent question, then each action on its
+    # own, each answer logged, each outcome said out loud, and the screen
+    # printed again at the end so the person sees what the survey looks
+    # like NOW. --live never enters here: it consented to filing the names
+    # on screen and nothing else, so disk actions stay behind typed yeses.
     executed = None
-    disk_actions = [step for step in plan
-                    if step.get("kind") in ("convert", "archive_duplicate")]
-    if live and asked and disk_actions:
-        log = _log(Path(out_dir), result, run_id) if out_dir else None
-        executed = doc_check.execute_plan(disk_actions, doc_dir, log)
-        # Said OUT LOUD, success and failure both. The first real run of
-        # this plan on a converter-less machine failed every conversion
-        # and printed nothing: the person paid a yes and the screen went
-        # straight on as though it had been honoured.
-        for name in executed.get("converted", []):
-            print(f"   converted {name}")
-        for name in executed.get("archived", []):
-            print(f"   archived {name}")
-        for name, problem in executed.get("failed", []):
-            print(f"   FAILED {name}: {problem}")
-        if any(step["kind"] == "archive_duplicate" for step in disk_actions):
-            # The survey just changed on disk: the duplicate copies are in
-            # the archive, so the collision that halted the batch is gone.
-            # Read it again rather than hand-editing rows, so the filing
-            # judges what is there through the same path as always. The
-            # answers come from the cache, so the re-read costs one call
-            # per newly converted document and nothing else.
+    approved_renames: set[str] = set()
+    executed_any = False
+    archived_any = False
+    log = _log(Path(out_dir), result, run_id) if out_dir else None
+    if asked and plan:
+        live = False
+        confirm = confirm_fn or input
+
+        def offer_agent() -> None:
+            nonlocal result
+            if not out_dir:
+                return
+            if not doc_check.ask_agent_first(confirm):
+                return
+            subprocess.run(_agent_command(out_dir, doc_dir))
+            # The agent can waive, rename, move and convert, so the rows
+            # in hand describe a survey that may no longer exist. Read it
+            # again (cached) before any action is judged against it.
             result = run_read_path.run_read_path(
                 doc_dir, responses_path, contracts, run_id, timestamp,
                 config=config, provider=provider,
             )
 
+        offer_agent()
+        for index, step in enumerate(plan, 1):
+            if not doc_check.ask_action(step, index, len(plan), confirm):
+                # A decline is a decision, and decisions are what the log
+                # keeps. The yes needs no twin entry: the action's own
+                # record is its proof.
+                if log is not None:
+                    log.record("consent", actor="person", outcome="declined",
+                               answer="no", question=step["sentence"][:120])
+                continue
+            if step.get("kind") in ("convert", "archive_duplicate"):
+                outcome = doc_check.execute_plan([step], doc_dir, log)
+                if outcome.get("failed"):
+                    doc_check.say_failed(outcome["failed"][0][1])
+                    offer_agent()
+                else:
+                    done = (outcome.get("converted") or
+                            outcome.get("archived") or [step["file"]])[0]
+                    doc_check.say_done(done)
+                    executed_any = True
+                    if step["kind"] == "archive_duplicate":
+                        archived_any = True
+                executed = outcome if executed is None else executed
+            else:
+                approved_renames.add(step["file"])
+        if archived_any:
+            # Duplicate copies left for the archive, so the collision that
+            # halted the batch is gone. Read the survey again rather than
+            # hand-editing rows, so the filing judges what is there
+            # through the same path as always. Cached, so an untouched
+            # document costs nothing.
+            result = run_read_path.run_read_path(
+                doc_dir, responses_path, contracts, run_id, timestamp,
+                config=config, provider=provider,
+            )
+        live = bool(approved_renames)
+
     rows_to_file = result.rows
     if asked and plan:
-        # Only what the person confirmed. The re-read can propose a file
-        # the plan never showed, a freshly converted document for one, and
-        # filing it on this yes would move something nobody agreed to.
-        confirmed = {step["file"] for step in plan if step["kind"] == "rename"}
+        # Only what the person approved, one by one. The re-read can
+        # propose a file the plan never showed, a freshly converted
+        # document for one, and filing it would move something nobody
+        # agreed to.
         rows_to_file = [row for row in result.rows
                         if row.get("recommended_action") != "auto_file"
-                        or row.get("original_filename") in confirmed]
+                        or row.get("original_filename") in approved_renames]
 
     filing_report = filing_mod.run_filing(
         rows_to_file,
@@ -238,6 +275,31 @@ def run_full(
         doc_root=doc_root,
         live=live,
     )
+    if asked and plan:
+        for rec in filing_report.records:
+            doc_check.say_done(f"filed {rec.get('from_name')} as "
+                               f"{Path(str(rec.get('to'))).name}")
+        if filing_report.failed:
+            doc_check.say_failed(str(filing_report.failed))
+            offer_agent()
+        if executed_any or filing_report.records:
+            # The screen again, so HR that was settled reads as AF or WA
+            # now instead of the person scrolling up to a stale table.
+            result = run_read_path.run_read_path(
+                doc_dir, responses_path, contracts, run_id, timestamp,
+                config=config, provider=provider,
+            )
+            waivers_path = (Path(out_dir).parent / "metadata" / "waivers.json"
+                            if out_dir else None)
+            print()
+            # The state the run RECORDS is this one, after the actions,
+            # not the one the first screen showed. The harmonization-prep
+            # gate reads it from the log, and a survey a person just
+            # settled must not stay recorded as needing a person.
+            state = doc_check.terminal_report(
+                result.manifest, result.rows, result.summary, contracts,
+                doc_dir, report_path=None, save_to=out_dir,
+                waivers_path=waivers_path)
     audit_entries = build_audit(
         result.render.audit_entries,
         filing_report,
@@ -294,8 +356,7 @@ def _log(out_dir: Path, result: Any, run_id: str | None) -> Any:
 
 
 def record_run(out_dir: Path, result: Any, state: str, filing: Any,
-               doc_dir: Path, run_id: str | None = None,
-               asked: bool = False, answer: bool = False) -> None:
+               doc_dir: Path, run_id: str | None = None) -> None:
     """Everything this doc-review run did, in the document log.
 
     One entry for the run, one per document filed, one per document left
@@ -319,17 +380,10 @@ def record_run(out_dir: Path, result: Any, state: str, filing: Any,
                human=summary.get("needs_human"),
                classifier=(summary.get("attribution") or {}).get("model")
                or summary.get("classifier_mode"))
-    if asked:
-        # The one thing the disk cannot hold. A survey where somebody
-        # declined the filing looks exactly like a survey nobody opened.
-        # Recorded after the run and before the moves, which is the order
-        # it happened in.
-        log.record("consent", actor="person",
-                   outcome="done" if answer else "declined",
-                   answer="yes" if answer else "no",
-                   question=doc_check.FILING_QUESTION,
-                   count=sum(1 for row in result.rows
-                             if row.get("proposed_filename")))
+    # Consent is logged PER ACTION now, in the approval loop itself: a
+    # decline writes a consent entry there, and an approval needs no twin
+    # entry because the action's own record is its proof. The batch
+    # question this block used to describe no longer exists.
     if summary.get("halted"):
         log.record("blocked", outcome="blocked",
                    codes=list(summary.get("batch_conditions") or []))
@@ -368,6 +422,40 @@ def _local_screen(doc_dir: Path | str, contracts: Any, reason: str) -> None:
               file=sys.stderr)
 
 
+def _ui_or_none() -> Any:
+    try:
+        readiness = Path(__file__).resolve().parents[1] / "readiness"
+        if str(readiness) not in sys.path:
+            sys.path.insert(0, str(readiness))
+        import ui  # noqa: PLC0415
+
+        return ui
+    except Exception:
+        return None
+
+
+def _agent_command(out_dir: Path | str, doc_dir: Path | str) -> list[str]:
+    """The doc-check agent's command line, from inside doc-review.
+
+    The chat reads whatever report folders it is given; here that is this
+    run's docreview folder, the survey root, and the metadata folder when
+    the pipeline layout provides one. Provider follows the backend that
+    exists, the same rule the pipeline applies.
+    """
+    readiness = Path(__file__).resolve().parents[1] / "readiness"
+    provider = "company"
+    if not os.environ.get("WB_TEAM_NAME") and os.environ.get("ANTHROPIC_API_KEY"):
+        provider = "anthropic"
+    command = [sys.executable, str(readiness / "readiness_chat.py"),
+               "--docs", str(out_dir),
+               "--survey", str(Path(doc_dir).resolve().parent),
+               "--provider", provider]
+    metadata = Path(out_dir).parent / "metadata"
+    if metadata.is_dir():
+        command += ["--data", str(metadata)]
+    return command
+
+
 def _history(out_dir: Path | str | None) -> Any:
     """What earlier runs did, or None. Never fatal: a screen that cannot
     read the log still has everything it needs to judge the survey."""
@@ -380,15 +468,17 @@ def _history(out_dir: Path | str | None) -> Any:
 
 
 def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
-                   ask: bool, default: bool = False, confirm: Any = None,
+                   ask: bool, default: bool = False,
                    out_dir: Path | str | None = None) -> bool:
-    """Print the doc-check screen, then decide whether to file.
+    """Print the doc-check screen and LIST the proposed actions.
 
-    Returns (answer, state, asked). ``asked`` is true only when a person
-    was actually put in front of the question, which is what separates a
-    typed yes from consent given on the command line. Only a person's
-    answer is worth logging: the disk cannot record a "no", and --live
-    is already in the shell history.
+    Returns (live_default, state, interactive, plan). Nothing is asked
+    here any more: run_full asks the agent question first and then each
+    action on its own, so a person can convert the .doc, decline the
+    rename beside it, and have both answers land in the log.
+    ``interactive`` is true only when a person is at the keyboard, which
+    is what separates typed answers from consent given on the command
+    line (--live is already in the shell history).
 
     Nothing has moved when this runs, so every answer is safe and a no
     costs only the reading.
@@ -407,13 +497,17 @@ def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
     live off here would record the halted run as a dry run, and its audit
     would then say ``filed`` about files that never moved.
     """
+    waivers_path = (Path(out_dir).parent / "metadata" / "waivers.json"
+                    if out_dir else None)
     state = doc_check.terminal_report(
         result.manifest, result.rows, result.summary, contracts, doc_dir,
         report_path=None, history=_history(out_dir), save_to=out_dir,
+        waivers_path=waivers_path,
     )
     if not ask:
         return default, state, False, []
-    actions = doc_check.actions_of(result.rows, contracts)
+    waivers = doc_check.load_waivers(waivers_path, doc_dir)
+    actions = doc_check.actions_of(result.rows, contracts, waivers)
     plan = doc_check.action_plan(result.rows, actions, doc_dir)
 
     # A batch halted ONLY by byte-identical duplicates is a batch this plan
@@ -439,11 +533,33 @@ def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
 
     if not plan:
         return default, state, False, []
-    held = sum(1 for action in actions.values() if action != "AF")
-    answer = doc_check.confirm_actions(
-        plan, result.manifest.survey_id or "this survey", held,
-        confirm=confirm)
-    return answer, state, True, plan
+    # The plan is SHOWN here; nothing is asked yet. run_full asks the
+    # agent question first and then each action on its own, so the person
+    # can convert the .doc, decline the rename beside it, and have both
+    # answers land in the log.
+    lines = [f"Proposed actions for "
+             f"{result.manifest.survey_id or 'this survey'} ({len(plan)}):", ""]
+    lines += [f"  {i}. {step['sentence']}" for i, step in enumerate(plan, 1)]
+    lines += ["", "Nothing is deleted and nothing is overwritten. "
+                  "Every action done is written to the document log."]
+    # Held means NO step on the plan touches it. A file the plan archives
+    # or renames is not "staying where it is"; counting it here said two
+    # files were held on a screen whose only two files were both offered.
+    planned = {step.get("file") for step in plan}
+    planned |= {step.get("duplicate_of") for step in plan
+                if step.get("kind") == "archive_duplicate"}
+    held = sum(1 for name, action in actions.items()
+               if action not in ("AF",) and name not in planned)
+    if held:
+        lines += ["", f"{held} file(s) stay where they are until a person "
+                      "decides."]
+    ui_mod = _ui_or_none()
+    for line in lines:
+        if ui_mod:
+            ui_mod.styled(line, "")
+        else:
+            print(line)
+    return default, state, True, plan
 
 
 def _print_summary(bundle: dict[str, Any], paths: dict[str, Path], live: bool) -> None:
@@ -558,8 +674,7 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     paths = _write_outputs(bundle["result"], bundle["audit_entries"], Path(args.out), args.run_id)
     record_run(Path(args.out), bundle["result"], bundle.get("state") or "",
-               bundle["filing"], Path(args.doc_dir), args.run_id,
-               asked=bool(bundle.get("asked")), answer=bool(bundle.get("live")))
+               bundle["filing"], Path(args.doc_dir), args.run_id)
     # The filing report is the truth about what moved, not the flag that was
     # typed: an answer of no turns a --live-less run into a dry run, and the
     # summary has to say what actually happened.
