@@ -660,97 +660,6 @@ class TestTheBoardAgreesWithDataCheck(unittest.TestCase):
                              self.phrase(counts), counts)
 
 
-class TestTheSecondPhaseGate(unittest.TestCase):
-    """Harmonization readiness is data and documents. The variable and
-    categories work is a separate phase that starts from readiness having
-    cleared, and the gate says which step is holding it up when it has not.
-    """
-
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.tmp = Path(self._tmp.name)
-        run_readiness._BOARD.clear()
-        self.addCleanup(run_readiness._BOARD.clear)
-        self.ran: list[str] = []
-        self._ask = run_readiness.ask_to
-        self._build = run_readiness.build_the_profiles
-        self.addCleanup(setattr, run_readiness, "ask_to", self._ask)
-        self.addCleanup(setattr, run_readiness, "build_the_profiles", self._build)
-        run_readiness.build_the_profiles = lambda *a: self.ran.append("profiles")
-
-    def board(self, data: str, doc: str) -> None:
-        run_readiness._BOARD.extend([
-            (data, "data-check", "3 names, 3 agreed", "1s"),
-            (doc, "doc-review", "4 documents", "2s")])
-
-    def offer(self, answer: str = "yes") -> str:
-        run_readiness.ask_to = lambda *a, **k: answer == "yes"
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            run_readiness.offer_variable_and_categories(
-                self.tmp, self.tmp, lambda: self.ran.append("phase"))
-        return buffer.getvalue()
-
-    # -- the mark the gate reads -----------------------------------------
-
-    def test_board_mark_reads_the_latest_row_for_a_step(self) -> None:
-        run_readiness._BOARD.extend([("review", "data-check", "x", ""),
-                                     ("ok", "data-check", "y", "")])
-        self.assertEqual("ok", run_readiness.board_mark("data-check"))
-
-    def test_board_mark_of_a_step_that_never_ran_is_empty(self) -> None:
-        self.assertEqual("", run_readiness.board_mark("doc-review"))
-
-    # -- when it is not offered ------------------------------------------
-
-    def test_a_doc_review_needing_a_person_holds_the_gate(self) -> None:
-        self.board("ok", "review")
-        text = self.offer()
-        self.assertIn("not offered yet: doc-review is waiting for a person",
-                      text)
-        self.assertEqual([], self.ran)
-
-    def test_a_data_check_needing_a_person_holds_the_gate(self) -> None:
-        self.board("review", "ok")
-        self.assertIn("data-check is waiting for a person", self.offer())
-        self.assertEqual([], self.ran)
-
-    def test_both_unclear_are_both_named(self) -> None:
-        self.board("review", "skip")
-        text = self.offer()
-        self.assertIn("data-check is waiting for a person", text)
-        self.assertIn("doc-review did not run", text)
-
-    def test_a_step_that_never_ran_holds_the_gate(self) -> None:
-        self.assertIn("did not run", self.offer())
-        self.assertEqual([], self.ran)
-
-    def test_nothing_is_asked_when_the_gate_is_shut(self) -> None:
-        """A question whose only honest answer is no is not worth asking."""
-        self.board("ok", "FAIL")
-        asked: list[str] = []
-        run_readiness.ask_to = lambda *a, **k: asked.append("asked") or True
-        with contextlib.redirect_stdout(io.StringIO()):
-            run_readiness.offer_variable_and_categories(
-                self.tmp, self.tmp, lambda: self.ran.append("phase"))
-        self.assertEqual([], asked)
-
-    # -- when it is offered ----------------------------------------------
-
-    def test_both_clear_and_a_no_runs_nothing(self) -> None:
-        self.board("ok", "ok")
-        self.assertIn("stopped after readiness", self.offer(answer="no"))
-        self.assertEqual([], self.ran)
-
-    def test_both_clear_and_a_yes_builds_the_profiles_first(self) -> None:
-        """The profiles come BEFORE the completeness check, so what the
-        check reports describes the survey as it is now."""
-        self.board("ok", "ok")
-        self.offer(answer="yes")
-        self.assertEqual(["profiles", "phase"], self.ran)
-
-
 class TestTheReadinessBoardScope(unittest.TestCase):
     def setUp(self) -> None:
         run_readiness._BOARD.clear()
@@ -774,23 +683,6 @@ class TestTheReadinessBoardScope(unittest.TestCase):
         run_readiness.board_replace("ok", "doc-review", "y", "")
         self.assertEqual(["data-check", "doc-review"],
                          [row[1] for row in run_readiness._BOARD])
-
-    def test_a_phase_prints_only_its_own_rows(self) -> None:
-        """Reprinting the whole board under the second phase would say
-        data-check and doc-review twice and bury what the phase did."""
-        run_readiness._BOARD.extend([
-            ("ok", "data-check", "3 names", "1s"),
-            ("ok", "doc-review", "4 documents", "2s")])
-        mark = len(run_readiness._BOARD)
-        run_readiness._BOARD.append(
-            ("review", "variable completeness", "9 unresolved", "1s"))
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            run_readiness.print_board(mark)
-        text = buffer.getvalue()
-        self.assertIn("variable completeness", text)
-        self.assertNotIn("data-check", text)
-
 
 if __name__ == "__main__":
     unittest.main()

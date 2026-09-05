@@ -186,9 +186,9 @@ question and the answer is treated as raw and kept.
 
 `build_profiles.py` drives the Stata profiler under
 `Codes/Summarized Data/gld_var_profile` and produces the harmonizer workbook
-that the completeness step and the label step both read. The readiness
-pipeline calls it as the first thing in its second phase, so the completeness
-table and the labels describe the survey as it is now.
+that the completeness step and the label step both read. `harmonization-prep`
+calls it first, so the completeness table and the labels describe the survey
+as it is now.
 
 Nothing here touches the raw datasets. The profiler only reads them.
 

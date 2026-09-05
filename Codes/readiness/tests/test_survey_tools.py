@@ -270,13 +270,12 @@ class TestPipeline(unittest.TestCase):
             self.assertRegex(board, r"(?m)^\s*skip +conversion +nothing left to convert")
             self.assertRegex(board, r"(?m)^\s*skip +doc-review +no model backend")
             # The readiness board holds DATA AND DOCUMENTS ONLY. Variable
-            # completeness and the label proposals are the second phase now,
-            # and the second phase is offered only once both of these are
-            # clear. Here doc-review could not run, so it is not offered, and
-            # the run says which step is holding it.
+            # completeness, label proposals and dataset relationships are a
+            # SEPARATE command (harmonization-prep) entirely, not something
+            # this run offers or gates.
             self.assertNotRegex(board, r"(?m)^\s*\w+ +variable completeness ")
             self.assertNotRegex(board, r"(?m)^\s*\w+ +label proposals ")
-            self.assertIn("not offered yet: doc-review did not run", board)
+            self.assertIn("next: harmonization-prep", board)
             # --no-chat suppresses the agent offered after readiness, the
             # same way it suppresses the chat at the end of the run.
             self.assertNotIn("=== agent ===", result.stdout)

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# The variable, category and dataset-relationship work for one survey.
+# A separate command from harmonization-readiness, run independently.
+# Usage: harmonization-prep /path/to/SURVEY_FOLDER
+exec python3 "$(dirname "$0")/run_harmonization_prep.py" "$@"

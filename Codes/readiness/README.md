@@ -1,43 +1,50 @@
-# Harmonization readiness: one command, then a chat
+# Harmonization readiness and harmonization-prep
 
 First time on a machine? Follow [SETUP.md](SETUP.md): it walks every step
 from download to first run, with the fixes for every error seen in real
 setups (Windows commands, the team name, finding Stata, the new-window rule).
 
-The whole pipeline is one command. Give it the survey container folder, the
-one holding the `*_M` and `*_A_GLD` pair:
+There are **two independent commands**. Each answers its own question, each
+is run by hand, and neither runs the other:
 
 ```bash
 export WB_TEAM_NAME=your-team-name        # once per shell; setx on Windows
 ./harmonization-readiness /path/to/GEO_2024_LFS
+./harmonization-prep /path/to/GEO_2024_LFS
 ```
 
-(Windows: `harmonization-readiness.bat "C:\path\to\GEO_2024_LFS"`. Run
-`add-to-path.bat` once and it becomes `harmonization-readiness "C:\..."`,
-from any folder.)
+(Windows: `harmonization-readiness.bat "C:\path\to\GEO_2024_LFS"` and
+`harmonization-prep.bat "C:\path\to\GEO_2024_LFS"`. Run `add-to-path.bat` once
+and both become plain commands, from any folder.)
 
-The run has **two phases**, and the second starts from the first one's answer
-rather than being tangled up in it. Steps run one at a time, and every
-question is asked beside the work rather than up front.
+They used to be one pipeline in two phases. They are not tangled together any
+more: **are the data and documents in order** is a different question from
+**what do the variables, categories and datasets need before harmonization
+starts**, and a label gap or an unsettled merge plan was never an honest
+answer to the first one. A survey with perfect data and documents used to
+read as unfinished because forty variables had no label, which is a
+different job entirely.
 
-### Phase one: harmonization readiness
+## `harmonization-readiness`
 
-Are this survey's data and documents in order? That is the whole question.
+Are this survey's data and documents in order? That is the whole question,
+and steps run one at a time, each question asked beside the work:
 
 1. **data-check** prints its table of datasets.
 2. **conversion** shows the plan and waits for a typed yes. On a yes it runs
    Stata, then re-runs data-check, so the table you read last is the one
    that judged the new `.dta` files.
-3. **the harmonization readiness agent** is offered once the datasets are
-   settled and **before doc-review spends anything**, so you can work on the
-   data without buying document classification first. Leaving it re-runs
-   data-check, which is free, so anything you settle counts.
+3. **the data agent** is offered once the datasets are settled and **before
+   doc-review spends anything**, so you can work on the data without buying
+   document classification first. Leaving it re-runs data-check, which is
+   free, so anything you settle counts.
 4. **doc-review** asks whether to spend on classifying, prints the doc-check
    screen, and then asks a second time before it files or renames anything.
-5. **the agent again**, this time over the documents. Leaving it **asks**
+5. **the document agent**, the same over the documents. Leaving it **asks**
    before re-checking, because that one sends documents to the model again.
 6. **the summary** prints the board and the readiness verdict, over data and
-   documents only.
+   documents only, followed by a line pointing at `harmonization-prep`.
+7. **the chat**, over everything this run wrote.
 
 An agent is not offered when `--no-chat` was given or when there is no model
 backend, since it could not run on a yes. The document agent is also not
@@ -45,42 +52,58 @@ offered when doc-review did not run: there is no report for it to open, and
 you have usually just declined that billable step, so asking you to spend
 again in the next breath would ignore the answer you gave.
 
-### Phase two: variable and categories completeness
+Everything lands in `<*_A_GLD>/Work/harmonization-readiness/`, and then the
+chat opens. `--no-chat` runs the checks and stops.
 
-Offered **only when phase one came out clear on both** data-check and
-doc-review. Anything else, and the run names the step that is holding it up
-and stops. There is no point profiling variables in a dataset that is still
-going to be converted, or labelling a survey whose documents nobody has filed.
+## `harmonization-prep`
 
-7. **the profiles** are built by Stata from the raw datasets: the variable
+Run it independently, by hand, once `harmonization-readiness` has come out
+clear. It never runs readiness for you and it never chains from it; instead
+it **reads readiness's own logs** (`data_log.jsonl` and `doc_log.jsonl`, in
+the same survey's metadata folder) for the last recorded state of data-check
+and doc-review. Both must read clean, `OK` and `PROCEED`, or it refuses and
+names which one is not:
+
+```
+$ harmonization-prep GEO_2024_LFS
+not run: doc-review's last recorded run was REVIEW, not clean.
+Run harmonization-readiness GEO_2024_LFS first, or pass --force to override.
+```
+
+There is no point profiling variables in a dataset that is still going to be
+converted, or labelling a survey whose documents nobody has filed. `--force`
+runs it anyway, and says so.
+
+1. **the profiles** are built by Stata from the raw datasets: the variable
    profile and the categories profile, into a harmonizer workbook under the
    survey's own `Work` folder. Stata reads the datasets and writes nothing
    back to them.
-8. **completeness** prints a table of which variables and which categories
+2. **completeness** prints a table of which variables and which categories
    have no label, one row per dataset.
-9. **label proposals** ask whether to spend, now that the table has said how
+3. **label proposals** ask whether to spend, now that the table has said how
    many datasets have a gap, and then offer to write the proposals into the
-   workbook.
-10. **dataset relationships** closes the phase, free and local. Stage one
-    proposes which datasets belong in the GLD at all: one GLD-shaped variable
-    keeps a file, and shape (a weight's decimals, age's integers, a sex-like
-    two-code split) speaks every language, so a Thai survey whose variables
-    are called `A1` is judged exactly like an English one. A file whose id
-    links into the considered set is kept as auxiliary; twins holding the
-    same people yield to the fuller twin, with the reasoning stated. Stage
-    two groups the considered files into merge sets and appends between
-    them, from **measured** id-value overlap, never from names alone. Stage
-    three names the keys and what stands in the way: a key spelled `pid2` in
-    one file, a key text on one side and numeric on the other, ids that
-    match nothing. It ends with `DatasetAssembly_PROPOSED.do`, a proposal
-    whose save is commented out, like the label do-files.
+   workbook. Its own flag is `--labels-live` / `--no-labels`, not `--docs-live`
+   / `--no-docs`: this command sends no document to a model at all.
+4. **dataset relationships** closes the run, free and local. Stage one
+   proposes which datasets belong in the GLD at all: one GLD-shaped variable
+   keeps a file, and shape (a weight's decimals, age's integers, a sex-like
+   two-code split) speaks every language, so a Thai survey whose variables
+   are called `A1` is judged exactly like an English one. A file whose id
+   links into the considered set is kept as auxiliary; twins holding the
+   same people yield to the fuller twin, with the reasoning stated. Stage
+   two groups the considered files into merge sets and appends between
+   them, from **measured** id-value overlap, never from names alone. Stage
+   three names the keys and what stands in the way: a key spelled `pid2` in
+   one file, a key text on one side and numeric on the other, ids that
+   match nothing. It ends with `DatasetAssembly_PROPOSED.do`, a proposal
+   whose save is commented out, like the label do-files.
+5. **the agent**, over everything this run wrote, unless `--no-chat`.
 
-A label gap is not an answer to the readiness question. Mixing the two meant
-a survey with perfect data and documents still read as unfinished because
-forty variables had no label, which is a different job entirely.
+`harmonization-prep` writes into the SAME `<*_A_GLD>/Work/harmonization-readiness/`
+folder as readiness: one data log, one doc log, one metadata folder per
+survey, whichever command you happen to run.
 
-Everything is written to `<*_A_GLD>/Work/harmonization-readiness/`, and then
-the chat opens over both phases. `--no-chat` runs the checks and stops.
+## Shared across both commands
 
 Each billable step asks its own question, so a yes never covers work several
 screens away. The classifying yes buys the model calls; filing a document is

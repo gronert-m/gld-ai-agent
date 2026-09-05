@@ -7,11 +7,8 @@ The survey folder is the container that holds the raw and harmonized pair,
 for example GEO_2024_LFS with GEO_2024_LFS_V01_M and
 GEO_2024_LFS_V01_M_V01_A_GLD inside it. That is the same folder data-check takes.
 
-The run has TWO PHASES, and the second one starts from the first one's
-answer rather than being tangled up in it.
-
-PHASE ONE, harmonization readiness. Are this survey's data and documents
-in order? That is the whole question, and nothing else belongs in it.
+This command answers ONE question: are this survey's data and documents
+in order. Nothing else belongs in it.
 
   1. data-check      compares the dataset copies, reports what needs converting
   2. conversion      offered when .dta files are missing: the plan is shown,
@@ -33,42 +30,28 @@ in order? That is the whole question, and nothing else belongs in it.
                      sends documents to the model again
   6. the summary     the board and the readiness verdict, over data and
                      documents only
-
-PHASE TWO, the variable and categories work. Offered ONLY when phase one
-came out clear on both data-check and doc-review. There is no point
-profiling variables in a dataset that is still going to be converted, or
-labelling a survey whose documents nobody has filed yet.
-
-  7. the profiles    Stata builds the variable profile and the categories
-                     profile from the raw datasets into a workbook. It reads
-                     them and writes nothing back
-  8. completeness    which variables and which categories have no label;
-                     closes what it can from the survey's own do-files,
-                     dictionaries and .sav twin. Free, local, report-only
-  9. label proposals asks a model to propose the rest from the survey's own
-                     documents (billable; after its own question), then
-                     offers to write them into the workbook
- 10. dataset         which datasets belong in the GLD (one GLD-shaped
-     relationships   variable keeps a file; shape speaks every language),
-                     which merge, which append, on which keys, and what
-                     stands in the way. Free and local. Writes
-                     DatasetAssembly_PROPOSED.do, whose save is commented out
-
- 11. the chat        a conversation over everything both phases wrote, with
+  7. the chat        a conversation over everything this command wrote, with
                      tools that read the survey's own files and a few gated
                      write tools (waive, rename, move) that each wait for a
                      typed yes
 
-A label gap is not an answer to the readiness question. Mixing them meant
-a survey with perfect data and documents still read as unfinished because
-forty variables had no label, which is a different job entirely.
+VARIABLE COMPLETENESS, LABEL PROPOSALS AND DATASET RELATIONSHIPS ARE A
+SEPARATE COMMAND, harmonization-prep, run independently and by hand once
+this one has come out clear. A label gap or an unsettled merge plan is
+not an answer to the readiness question, and mixing the two meant a
+survey with perfect data and documents still read as unfinished because
+forty variables had no label. harmonization-prep reads this command's own
+logs to make sure it never profiles a dataset still mid-conversion or
+labels a survey whose documents were never filed.
 
-Everything the run produces lands in ONE place inside the survey:
+Everything this run produces lands in ONE place inside the survey:
 
     <*_A_GLD>/Work/harmonization-readiness/
-        metadata/    data-check reports, the variable completeness and label
-                     proposal files, and the chat's proposals log
+        metadata/    data-check reports and the chat's proposals log
         docreview/   doc-review outputs, when that step ran
+
+harmonization-prep writes into the SAME metadata folder, so both commands
+share one data log and one doc log per survey.
 
 If the survey folder has no Work folder yet, it is created. Data and Doc
 change only on a typed yes: the conversion writes .dta files into
@@ -81,17 +64,16 @@ need. The two steps that have a side effect ask before they act:
   * The conversion runs Stata and writes .dta files. It shows the plan and
     waits for a typed yes, and it does not ask at all when nothing is left
     to convert. --no-convert turns the offer off.
-  * Doc-review and the label proposals send data to a model, and those calls
-    are billable. They share ONE question, asked once, naming what will be
-    sent. --no-docs turns them off. --docs-live is the same consent given up
-    front, so it does not ask, which is what a script wants. A run whose
-    input is closed, as a scheduled run's usually is, skips them; pass
-    --no-docs to be certain.
+  * Doc-review sends data to a model, and those calls are billable. It asks
+    once, naming what will be sent. --no-docs turns it off. --docs-live is
+    the same consent given up front, so it does not ask, which is what a
+    script wants. A run whose input is closed, as a scheduled run's usually
+    is, skips it; pass --no-docs to be certain.
 
-Those model steps use whichever backend the machine has: the bank gateway
+That model step uses whichever backend the machine has: the bank gateway
 when WB_TEAM_NAME is set (the classifier signs in with the bank token, model
 from MAIFACTORY_MODEL), otherwise the Anthropic API when ANTHROPIC_API_KEY is
-set. With neither, the steps are skipped with a message that names both, and
+set. With neither, the step is skipped with a message that names both, and
 the chat simply has no document reports to read.
 """
 from __future__ import annotations
@@ -471,94 +453,6 @@ def ask_to(action: str, lines: list[str], title: str) -> bool:
     return ui.is_yes(answer)
 
 
-def write_labels_to_workbook(survey: Path, label_gaps: list, override) -> None:
-    """Offer to write the proposed labels into the harmonizer workbook.
-
-    The raw datasets are never touched. The workbook is the profiler's
-    review artifact, and only a BLANK label cell in it is ever filled. A
-    label the NSO delivered stays exactly as delivered, and every row is
-    marked with where its label came from, so the sheet can never claim
-    the dataset carries a label it does not carry.
-
-    Nothing here is asked unless there is something to write. A run with
-    no proposals, or no workbook, says so in one line and moves on: a
-    question whose only useful answer is no is not worth a keystroke.
-    """
-    try:
-        sys.path.insert(0, str(CODES / "varprofile"))
-        import workbook_labels  # noqa: PLC0415
-    except Exception as exc:  # noqa: BLE001
-        print(f"   labels not written: the module would not load ({exc})")
-        return
-
-    reports = [Path(target) / "document_label_proposals.json"
-               for _, target in label_gaps]
-    proposals = workbook_labels.load_proposals(reports)
-    if not proposals["variables"] and not proposals["values"]:
-        return
-
-    if override:
-        books = [Path(override)]
-    else:
-        books = workbook_labels.find_workbooks(survey)
-    ui.step("labels into the variable profile")
-    if not books:
-        print("   no harmonizer workbook under this survey's Work folder.")
-        print("   Run the variable profiler first, or pass --workbook <path>.")
-        return
-    if len(books) > 1:
-        print(f"   {len(books)} harmonizer workbooks found, so none was "
-              "chosen. Name the one you mean with --workbook:")
-        for book in books:
-            print(f"     {book}")
-        return
-
-    book = books[0]
-    try:
-        outcome = workbook_labels.plan(book, proposals)
-    except Exception as exc:  # noqa: BLE001 - a bad workbook is not a crash
-        print(f"   {book.name} could not be read: {type(exc).__name__}: {exc}")
-        return
-    for sheet in outcome["missing"]:
-        print(f"   {book.name} has no {sheet} sheet, so it was left alone.")
-    if not outcome["filled"]:
-        print(f"   {book.name}: every label cell the proposals cover is "
-              "already filled. Nothing to write.")
-        return
-
-    lines = [f"WRITE {outcome['filled']} proposed label(s) into {book.name}.",
-             ""]
-    for name, detail in outcome["sheets"].items():
-        if detail["filled"]:
-            lines.append(f"  {name}: {detail['filled']} blank cell(s) "
-                         f"({detail['sure']} sure, {detail['unsure']} unsure)")
-    lines += ["",
-              "Only BLANK cells are filled. A label the survey already "
-              "carries is",
-              "never overwritten, and every row gets a label_source column "
-              "saying",
-              "whether its label is raw or proposed.",
-              "",
-              "The raw .dta files are not touched by this."]
-    if not ask_to("write the labels", lines, "write labels into the workbook"):
-        print("   nothing written.")
-        return
-    try:
-        written = workbook_labels.apply(book, proposals)
-    except Exception as exc:  # noqa: BLE001
-        print(f"   FAILED to write {book.name}: {type(exc).__name__}: {exc}")
-        return
-    print(f"   {book.name}: {written['filled']} label(s) written, "
-          f"{written['marked_raw']} row(s) marked as raw.")
-
-
-# What a board mark means when the gate has to explain itself. Whole
-# predicates, not adjectives: "doc-review is did not run" is what a
-# template plus a bare word produces.
-_MARK_WORDS = {"ok": "is clear", "review": "is waiting for a person",
-               "skip": "did not run", "FAIL": "failed", "": "did not run"}
-
-
 def agent_offer_reason(no_chat: bool, backend: str | None,
                        scope: str = "data", ran_docs: bool = True) -> str:
     """Why this agent should not be offered, or "" when it should be.
@@ -586,95 +480,6 @@ def agent_offer_reason(no_chat: bool, backend: str | None,
     return ""
 
 
-def offer_variable_and_categories(survey: Path, out_root: Path,
-                                  phase: Any) -> None:
-    """Offer the second phase, and only once readiness has actually cleared.
-
-    Harmonization readiness answers one question: are this survey's data
-    and documents in order. The variable and categories work is a
-    different job, and it starts from the answer to that question rather
-    than being tangled up in it.
-
-    So the gate reads the board the person has just looked at. Both
-    data-check and doc-review must be clear. Anything else, and the run
-    says which one is not and stops, because there is no point profiling
-    variables in a dataset that is still going to be converted, or
-    labelling a survey whose documents nobody has filed.
-
-    The phase begins by BUILDING the two profiles, so the completeness
-    check and the labels both describe the survey as it is now.
-    """
-    data_mark = board_mark("data-check")
-    doc_mark = board_mark("doc-review")
-    waiting = [f"{step} {_MARK_WORDS.get(mark, mark)}"
-               for step, mark in (("data-check", data_mark),
-                                  ("doc-review", doc_mark))
-               if mark != "ok"]
-    ui.step("variable and categories completeness")
-    if waiting:
-        print("   not offered yet: " + "; ".join(waiting) + ".")
-        print("   Readiness has to be clear on both before the variable and")
-        print("   categories work begins. Settle the findings above, then run")
-        print("   this again.")
-        return
-
-    lines = [
-        "BEGIN the variable and categories work for this survey.",
-        "",
-        "  1. build the variable profile and the categories profile from",
-        "     the raw datasets (Stata reads them; it writes nothing back)",
-        "  2. check which variables and which categories have no label",
-        "  3. show what is missing",
-        "",
-        "Proposing labels for what is missing is BILLABLE and is asked",
-        "separately, after you have seen the gaps.",
-    ]
-    if not ask_to("begin", lines, "variable and categories completeness"):
-        print("   stopped after readiness. Nothing else was run.")
-        return
-
-    build_the_profiles(survey, out_root)
-    phase()
-
-
-def build_the_profiles(survey: Path, out_root: Path) -> None:
-    """Build the variable profile and the categories profile.
-
-    A failure here is reported and does NOT stop the phase. The
-    completeness check reads the datasets directly and needs no workbook;
-    only writing the labels into the workbook does. Stopping the whole
-    phase because Stata is missing would withhold the free, local answer
-    about what is unlabelled, which is the part that is useful on its own.
-    """
-    ui.step("variable and categories profile")
-    try:
-        sys.path.insert(0, str(CODES / "varprofile"))
-        import build_profiles  # noqa: PLC0415
-    except Exception as exc:  # noqa: BLE001
-        print(f"   not built: the module would not load ({exc})")
-        return
-    stata_exe, why = find_stata()
-    if not stata_exe:
-        print(f"   not built: {why}")
-        print("   The completeness check still runs; it reads the datasets "
-              "directly.")
-        return
-    print("   building from the raw datasets with Stata. Nothing is written "
-          "back to them.")
-    try:
-        result = build_profiles.build(survey, out_root, stata_exe)
-    except Exception as exc:  # noqa: BLE001 - a profiler fault is not a crash
-        print(f"   not built: {type(exc).__name__}: {exc}")
-        return
-    if result["status"] == "built":
-        print(f"   {len(result.get('datasets', []))} dataset(s) profiled.")
-        print(f"   {Path(result['workbook']).name}")
-        return
-    print(f"   not built: {result['reason'] or result['status']}")
-    print("   The completeness check still runs; it reads the datasets "
-          "directly.")
-
-
 def step_consent(action: str, lines: list[str], step: str) -> bool:
     """Show one billable step's plan and get the answer.
 
@@ -698,15 +503,19 @@ def model_steps_plan(*, enabled: bool, explicit: bool, backend: str | None,
                      label_gap_count: int, doc_dir: Path | None,
                      documents: int, misfiled: int,
                      labels_reason: str | None = None,
-                     scope: str = "all"
+                     scope: str = "all", off_flag: str = "--no-docs"
                      ) -> tuple[str, list[str], str]:
     """What a billable step should do, and what to say before it runs.
 
-    Two steps in this pipeline spend money: doc-review and the label
-    proposals. Each asks its own question, beside the work it does, so
-    nobody consents to something several screens away. ``scope`` selects
-    which of them this plan is for: "documents", "labels", or "all" for
-    both together.
+    Two steps spend money across the two commands: doc-review in
+    harmonization-readiness, the label proposals in harmonization-prep.
+    Each asks its own question, beside the work it does, so nobody
+    consents to something several screens away. ``scope`` selects which
+    step this plan is for: "documents", "labels", or "all" for both
+    together. ``off_flag`` is the CALLER's own name for "enabled" is
+    False, since the two commands spell it differently (--no-docs here,
+    --no-labels in harmonization-prep) and naming the wrong one would
+    send a person looking for a flag that does not exist.
 
     Returns (action, lines, short). The action is "skip", "ask", or "run",
     where "run" means the flag was given by hand and that is already the
@@ -715,8 +524,8 @@ def model_steps_plan(*, enabled: bool, explicit: bool, backend: str | None,
     skipped without repeating the whole paragraph.
     """
     if not enabled:
-        return "skip", ["--no-docs was given: no model call was made, and no "
-                        "document was read or moved."], "--no-docs was given"
+        return "skip", [f"{off_flag} was given: no model call was made, and "
+                        "no document was read or moved."], f"{off_flag} was given"
     if backend is None:
         # The remedy is printed once in the run header. Repeating it per
         # step made one fact about the machine the largest block on screen.
@@ -800,29 +609,9 @@ def board_row(mark: str, step: str, finding: str, elapsed: str = "") -> None:
     _BOARD.append((mark, step, finding, elapsed))
 
 
-def print_board(start: int = 0) -> None:
-    """The board, or only the rows added since ``start``.
-
-    The second phase prints its own two rows rather than reprinting the
-    readiness board underneath them, which would say data-check and
-    doc-review twice and bury what the phase actually did.
-    """
-    rows = _BOARD[start:]
-    if rows:
-        ui.step_table(rows)
-
-
-def board_mark(step: str) -> str:
-    """The latest mark for one step, or "" when it never ran.
-
-    The gate into the second phase reads this rather than recomputing the
-    verdict, so what opens the gate is exactly what the person just saw on
-    the board.
-    """
-    for mark, name, _finding, _elapsed in reversed(_BOARD):
-        if name == step:
-            return mark
-    return ""
+def print_board() -> None:
+    if _BOARD:
+        ui.step_table(_BOARD)
 
 
 def board_replace(mark: str, step: str, finding: str, elapsed: str = "") -> None:
@@ -1072,21 +861,15 @@ def main() -> None:
     parser.add_argument("--no-convert", dest="convert", action="store_false",
                         help="do not offer the conversion at all")
     parser.add_argument("--docs-live", dest="docs_live", action="store_true",
-                        help="run the two model steps, the label proposals "
-                             "and doc-review, against the live backend (bank "
+                        help="run doc-review against the live backend (bank "
                              "gateway when WB_TEAM_NAME is set, else the "
                              "Anthropic API when ANTHROPIC_API_KEY is set). "
                              "On by default, and it asks first because the "
                              "calls are billable. Passing this flag IS the "
                              "consent, so it does not ask")
     parser.add_argument("--no-docs", dest="docs_live", action="store_false",
-                        help="skip the label proposals and doc-review; makes "
-                             "no model call and moves no document")
-    parser.add_argument("--workbook", default=None,
-                        help="the harmonizer workbook to write the proposed "
-                             "labels into. Only needed when the survey holds "
-                             "more than one, or the workbook lives outside "
-                             "the survey's Work folder")
+                        help="skip doc-review; makes no model call and "
+                             "moves no document")
     parser.add_argument("--no-chat", action="store_true",
                         help="run the checks and stop; do not open the chat")
     parser.add_argument("--no-install", action="store_true",
@@ -1523,260 +1306,10 @@ def main() -> None:
         if len(needs_person) > DETAIL_ROWS:
             print(f"  +{len(needs_person) - DETAIL_ROWS} more in review_table.md")
     _verdict_summary(metadata_dir, report)
+    ui.styled(f"next: harmonization-prep {survey} for variable completeness, "
+              "labels and dataset relationships", "dim")
 
-
-    def variable_and_categories_phase() -> None:
-        """The second half: profile, completeness, then proposed labels.
-
-        Deliberately NOT part of harmonization readiness. Readiness asks
-        one question, whether the survey's data and documents are in order,
-        and a label gap is not an answer to it. Mixing them meant a survey
-        with perfect data and documents still read as unfinished because
-        forty variables had no label, which is a different job entirely.
-        """
-        phase_started_at = len(_BOARD)
-            # -- profile-driven: which variables and categories have no label --
-        ui.step("variable completeness")
-        varcomplete = None
-        varproposals = None
-        varprofile_dir = str(CODES / "varprofile")
-        sys.path.insert(0, varprofile_dir)
-        try:
-            import completeness as varcomplete  # noqa: PLC0415
-        except Exception as exc:
-            print(f"   skipped (environment): {type(exc).__name__}: {exc}")
-        if varcomplete is not None:
-            # A broken proposal module must not read as a skipped completeness
-            # step: the free check still runs, and the message says which half
-            # is unavailable.
-            try:
-                import propose_from_documents as varproposals  # noqa: PLC0415
-            except Exception as exc:
-                print(f"   (label proposals unavailable: "
-                      f"{type(exc).__name__}: {exc})")
-        # Keep the imports from shadowing later pipeline steps. The proposal
-        # module inserts the path once more itself, so remove every copy.
-        while varprofile_dir in sys.path:
-            sys.path.remove(varprofile_dir)
-        label_gaps: list[tuple[Path, Path]] = []
-        completeness_started = time.perf_counter()
-        totals = {"variables": 0, "complete": 0, "unresolved": 0, "failed": 0}
-        datasets: list[Path] = []
-        if varcomplete is None:
-            board_row("skip", "variable completeness",
-                      "not run: the module could not be imported")
-        else:
-            datasets = sorted(survey.rglob("Data/Stata/*.dta"))
-            if not datasets:
-                print("   skipped: no .dta in Data/Stata yet.")
-                board_row("skip", "variable completeness",
-                          "no .dta in Data/Stata yet")
-            completeness_root = (metadata_dir / "variable_completeness"
-                                 if len(datasets) > 1 else metadata_dir)
-            # One row per dataset, collected first and drawn as a table below.
-            # A run of sentences hid the one dataset that mattered among the
-            # ones that were fine.
-            rows: list[list[Any]] = []
-            notes: list[str] = []
-            for dataset in datasets:
-                try:
-                    summary = varcomplete.check(survey, dataset)
-                    target = varcomplete.output_dir_for(
-                        dataset, survey, completeness_root,
-                        several=len(datasets) > 1)
-                    varcomplete.write_reports(summary, target)
-                    do_file = varcomplete.write_apply_labels_do(
-                        summary, dataset, target)
-                except Exception as exc:
-                    # A crash on one dataset is a failure to report, and it must
-                    # not hide the remaining datasets or read as a clean skip.
-                    totals["failed"] += 1
-                    notes.append(f"{dataset.name}: FAILED, "
-                                 f"{type(exc).__name__}: {exc}")
-                    rows.append([(dataset.name, "bold"), "-", "-", "-", "-",
-                                 ("FAILED", "bold red"), f"[{len(notes)}]"])
-                    continue
-                counts = summary["counts"]
-                totals["variables"] += counts["variables"]
-                totals["complete"] += counts["complete"]
-                totals["unresolved"] += counts["unresolved"]
-                mark = ""
-                if do_file:
-                    notes.append(f"{dataset.name}: proposed label recovery, NOT run: "
-                                 f"{do_file.name}")
-                    mark = f"[{len(notes)}]"
-                unresolved = counts["unresolved"]
-                rows.append([
-                    (dataset.name, "bold"),
-                    str(counts["variables"]),
-                    str(counts["complete"]),
-                    str(counts["closed_by_exact_source"]),
-                    str(counts["partially_recovered"]),
-                    (str(unresolved), "bold red" if unresolved else "green"),
-                    mark,
-                ])
-                if unresolved:
-                    label_gaps.append((dataset, target))
-                elif varproposals is not None:
-                    # Nothing to propose now. Proposal files from an earlier run
-                    # would read as today's, so they go.
-                    varproposals.remove_stale_outputs(target)
-            if rows:
-                # A headline, because both sibling tables have one and a reader
-                # expects it here. Worst first, because alphabetical order
-                # scatters the datasets that need work among the ones that do
-                # not; doc-check already sorts this way.
-                gapped = sum(1 for r in rows if _as_int(r[5][0]) > 0)
-                print(f"{len(datasets)} datasets: {totals['variables']} variables, "
-                      f"{totals['complete']} complete, {totals['unresolved']} "
-                      f"unresolved in {gapped} dataset(s)")
-                rows.sort(key=lambda r: (-_as_int(r[5][0]), r[0][0]))
-                ui.flat_table(
-                    ["dataset", "variables", "complete", "exact", "partial",
-                     "unresolved", "note"],
-                    rows,
-                    justify={"variables": "right", "complete": "right",
-                             "exact": "right", "partial": "right",
-                             "unresolved": "right", "note": "right"},
-                )
-                if notes:
-                    ui.footnotes(f"Notes ({len(notes)})", notes)
-                ui.styled("complete = every label known · exact = closed from an exact "
-                          "source · partial = some labels recovered", "dim")
-
-        if varcomplete is not None and datasets:
-            mark, finding = completeness_row(totals, len(datasets))
-            board_row(mark, "variable completeness", finding,
-                      format_elapsed(time.perf_counter() - completeness_started))
-
-            # -- proposed labels from the survey's own documents (billable) ----
-        # Asked here, after the completeness table, because only now is it known
-        # how many datasets have a gap worth spending on.
-        if varcomplete is None:
-            labels_reason = "no label check ran"
-        elif not datasets:
-            labels_reason = "there is no .dta to check"
-        elif varproposals is None and label_gaps:
-            labels_reason = "the label proposal module could not be imported"
-        elif totals["failed"] >= len(datasets):
-            labels_reason = "the label check failed on every dataset"
-        elif totals["failed"]:
-            labels_reason = (f"no gap in the datasets that were checked, and "
-                             f"{totals['failed']} dataset(s) FAILED the label check")
-        else:
-            labels_reason = None
-        labels_action, labels_lines, labels_skip_reason = model_steps_plan(
-            enabled=args.docs_live is not False,
-            explicit=args.docs_live is True,
-            backend=backend,
-            scope="labels",
-            label_gap_count=len(label_gaps) if varproposals is not None else 0,
-            doc_dir=doc_dir,
-            documents=top_docs,
-            misfiled=below_docs,
-            labels_reason=labels_reason,
-        )
-        labels_approved = step_consent(labels_action, labels_lines, "label proposals")
-        if labels_action == "ask" and not labels_approved:
-            labels_skip_reason = "not confirmed"
-
-        if not label_gaps:
-            board_row("skip", "label proposals",
-                      labels_reason or "every variable is resolved")
-        elif varproposals is None:
-            print("   label proposals skipped: the module could not be imported")
-            board_row("skip", "label proposals", "module could not be imported")
-        elif not labels_approved:
-            board_row("skip", "label proposals", labels_skip_reason)
-        else:
-            ui.step("label proposals")
-            proposals_started = time.perf_counter()
-            try:
-                adapter = varproposals.build_adapter(backend)
-            except Exception as exc:
-                adapter = None
-                print(f"   label proposals FAILED to start: "
-                      f"{type(exc).__name__}: {exc}")
-                board_row("FAIL", "label proposals",
-                          f"could not start: {type(exc).__name__}")
-            if adapter is not None:
-                budget = getattr(adapter, "budget", None)
-                cap = (f"at most {budget.limit} calls" if budget is not None
-                       else "one or more calls per dataset")
-                print(f"   (backend: {backend}; billable model calls, {cap})")
-                sure = unsure = failed = unreadable = empty = 0
-                for dataset, target in label_gaps:
-                    try:
-                        outcome = varproposals.run(
-                            survey, target / "variable_completeness.json",
-                            target, adapter)
-                    except Exception as exc:
-                        print(f"   FAILED {dataset.name}: "
-                              f"{type(exc).__name__}: {exc}")
-                        failed += 1
-                        continue
-                    status = outcome.get("status")
-                    if status in ("model_output_invalid", "model_call_failed"):
-                        failed += 1
-                    elif status == "no_readable_documents":
-                        unreadable += 1
-                    elif status == "nothing_found":
-                        empty += 1
-                    sure += len(outcome.get("proposals_sure", []))
-                    unsure += len(outcome.get("proposals_unsure", []))
-                    # The cache hits are said out loud. A person who typed yes to
-                    # a billable step deserves to know when it cost nothing.
-                    free = outcome.get("cache_hits") or 0
-                    saved = f", {free} answered from cache" if free else ""
-                    print(f"   {dataset.name}: {outcome['status']}, "
-                          f"{len(outcome.get('proposals_sure', []))} sure, "
-                          f"{len(outcome.get('proposals_unsure', []))} unsure"
-                          f"{saved}")
-                    if outcome.get("do_file"):
-                        print("     proposed labels from documents (NOT run): "
-                              f"{Path(outcome['do_file']).name}")
-                mark, finding = proposals_row(sure, unsure, failed, len(label_gaps),
-                                              unreadable, empty)
-                board_row(mark, "label proposals", finding,
-                          format_elapsed(time.perf_counter() - proposals_started))
-
-        # -- dataset relationships: consider or dismiss, merge, append ----
-        # The last step of the phase, free and local. It reads the same
-        # .dta files the profiles were built from and proposes how they
-        # assemble; the do-file it writes is a proposal with its save
-        # commented out, like the label do-files.
-        started = time.perf_counter()
-        code = run_step(
-            "dataset relationships",
-            [str(CODES / "relationships" / "dataset_relationships.py"),
-             str(survey), "--out", str(metadata_dir)],
-        )
-        report = load_json(metadata_dir / "dataset_relationships.json") or {}
-        rows_ = report.get("datasets", [])
-        if code != 0 or not rows_:
-            board_row("FAIL" if code != 0 else "skip", "dataset relationships",
-                      f"exited with code {code}" if code != 0
-                      else "nothing to relate", _LAST_ELAPSED)
-        else:
-            dismissed = sum(1 for d in rows_ if d["verdict"] == "DISMISS")
-            superseded = sum(1 for d in rows_ if d["verdict"] == "SUPERSEDED")
-            issues = len(report.get("issues", []))
-            finding = (f"{len(rows_)} datasets, {dismissed} to dismiss, "
-                       f"{superseded} superseded, {issues} issue(s)")
-            board_row("review" if dismissed or superseded or issues else "ok",
-                      "dataset relationships", finding,
-                      format_elapsed(time.perf_counter() - started))
-
-        # -- write the labels into the harmonizer workbook -----------------
-        # The raw .dta files are NEVER touched. The target is the workbook the
-        # variable profiler builds, and only its blank label cells are filled.
-        write_labels_to_workbook(survey, label_gaps, getattr(args, "workbook", None))
-        print_board(phase_started_at)
-
-    # -- the second phase, offered only when readiness is clear ------------
-    offer_variable_and_categories(survey, out_root, variable_and_categories_phase)
-
-    # -- the chat, over everything both phases wrote -----------------------
+    # -- the chat -----------------------------------------------------------
     if args.no_chat:
         ui.styled(f"\nDone. Reports are under {out_root}", wrap=False)
         return
