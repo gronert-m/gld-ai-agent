@@ -200,6 +200,16 @@ def run_full(
     if live and asked and disk_actions:
         log = _log(Path(out_dir), result, run_id) if out_dir else None
         executed = doc_check.execute_plan(disk_actions, doc_dir, log)
+        # Said OUT LOUD, success and failure both. The first real run of
+        # this plan on a converter-less machine failed every conversion
+        # and printed nothing: the person paid a yes and the screen went
+        # straight on as though it had been honoured.
+        for name in executed.get("converted", []):
+            print(f"   converted {name}")
+        for name in executed.get("archived", []):
+            print(f"   archived {name}")
+        for name, problem in executed.get("failed", []):
+            print(f"   FAILED {name}: {problem}")
         if any(step["kind"] == "archive_duplicate" for step in disk_actions):
             # The survey just changed on disk: the duplicate copies are in
             # the archive, so the collision that halted the batch is gone.

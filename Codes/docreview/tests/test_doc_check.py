@@ -1260,6 +1260,139 @@ class TestTheRenameTable(unittest.TestCase):
         self.assertEqual("GEO_AR-Main.pdf", self.table(rows)[0][1])
 
 
+class TestWordAsAConverter(unittest.TestCase):
+    """Microsoft Word as the .doc converter on Windows.
+
+    The bank laptops this pipeline targets have neither textutil nor
+    LibreOffice, and on the first real Windows run both proposed
+    conversions failed with "no converter installed" while Word sat
+    right there. Word is driven through PowerShell COM automation, so
+    it needs no Python package and no install. None of that can RUN on
+    this development machine, so these tests pin the contract instead:
+    what is detected, what command is built, and how its quoting holds.
+    """
+
+    def test_word_is_found_when_registered_and_powershell_exists(self):
+        real_which = shutil.which
+
+        def which(name):
+            if name in ("textutil", "soffice", "libreoffice"):
+                return None
+            if name == "powershell":
+                return r"C:\Windows\System32\powershell.exe"
+            return real_which(name)
+
+        with mock.patch.object(doc_check.shutil, "which", which), \
+                mock.patch.object(doc_check, "_word_installed",
+                                  lambda: True):
+            found = doc_check.find_converter()
+        self.assertEqual("word", found[0])
+        self.assertIn("powershell", found[1])
+
+    def test_no_word_and_no_office_tools_is_honestly_none(self):
+        with mock.patch.object(doc_check.shutil, "which", lambda name: None), \
+                mock.patch.object(doc_check, "_word_installed",
+                                  lambda: False):
+            self.assertIsNone(doc_check.find_converter())
+
+    def test_word_detection_is_false_off_windows_not_an_error(self):
+        """winreg does not exist here, and that must read as "no Word",
+        never as a crash."""
+        self.assertFalse(doc_check._word_installed())
+
+    def test_the_word_command_opens_read_only_and_saves_as_docx(self):
+        cmd = doc_check._word_command(
+            "powershell.exe", Path(r"C:\Doc\Industry_code.doc"),
+            Path(r"C:\Temp\Industry_code.docx"))
+        script = cmd[-1]
+        self.assertIn("-NonInteractive", cmd)
+        self.assertIn("$false,$true)", script,
+                      "the original must be opened read-only")
+        self.assertIn("SaveAs2", script)
+        self.assertIn(",16)", script, "16 is wdFormatDocumentDefault, .docx")
+        self.assertIn("$w.Quit()", script)
+
+    def test_a_path_with_a_quote_cannot_break_out_of_the_string(self):
+        """Bank paths carry spaces and sometimes apostrophes. A single
+        quote ends a PowerShell string, so an unescaped one would hand
+        path text to the shell as code."""
+        cmd = doc_check._word_command(
+            "powershell.exe", Path("C:/GLD - Angelo's files/a.doc"),
+            Path("C:/Temp/a.docx"))
+        self.assertIn("Angelo''s", cmd[-1])
+        self.assertNotIn("Angelo's", cmd[-1])
+
+    def test_convert_one_accepts_words_output_as_success(self):
+        """The word branch, end to end with a fake PowerShell: the staged
+        file appearing where SaveAs2 was pointed is what success is."""
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "Industry_code.doc"
+            source.write_bytes(b"old word bytes")
+            target = Path(tmp) / "Industry_code.docx"
+
+            def fake_run(cmd, capture_output, text, timeout):
+                script = cmd[-1]
+                staged = script.split("SaveAs2('")[1].split("'")[0]
+                Path(staged.replace("''", "'")).write_bytes(b"docx bytes")
+                return mock.Mock(returncode=0, stdout="", stderr="")
+
+            with mock.patch.object(doc_check.subprocess, "run", fake_run):
+                problem = doc_check.convert_one(
+                    source, target, ("word", "powershell.exe"))
+            self.assertEqual("", problem)
+            self.assertEqual(b"docx bytes", target.read_bytes())
+            self.assertEqual(b"old word bytes", source.read_bytes(),
+                             "the original must never be touched")
+
+
+class TestThePlanNeverOffersWhatCannotHappen(unittest.TestCase):
+    """The action plan proposed two .doc conversions on a machine with no
+    converter at all; the person paid a yes and both steps failed without
+    a word on screen. Everything refusable is refused before it is asked.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.doc = Path(self._tmp.name) / "Doc"
+        self.doc.mkdir()
+        (self.doc / "Industry_code.doc").write_bytes(b"a .doc nobody can read")
+
+    def test_no_converter_means_no_convert_step_in_the_plan(self):
+        with mock.patch.object(doc_check, "find_converter", lambda: None):
+            plan = doc_check.action_plan([], {}, self.doc)
+        self.assertEqual([], [s for s in plan if s["kind"] == "convert"])
+
+    def test_with_a_converter_the_step_is_offered(self):
+        with mock.patch.object(doc_check, "find_converter",
+                               lambda: ("word", "powershell.exe")):
+            plan = doc_check.action_plan([], {}, self.doc)
+        kinds = [s["kind"] for s in plan]
+        self.assertIn("convert", kinds)
+
+    def test_a_confirmed_conversion_that_fails_is_logged(self):
+        """The data side logs every refusal, because "why was this one
+        never converted" is the question that comes up months later. A
+        CONFIRMED action that failed deserves the same memory."""
+        recorded = []
+
+        class Log:
+            def record(self, kind, **fields):
+                recorded.append((kind, fields))
+
+        with mock.patch.object(doc_check, "find_converter", lambda: None):
+            outcome = doc_check.execute_plan(
+                [{"kind": "convert", "file": "Industry_code.doc",
+                  "target": "Industry_code.docx"}], self.doc, Log())
+        self.assertEqual([("Industry_code.doc", "no converter installed")],
+                         outcome["failed"])
+        kinds = [k for k, _ in recorded]
+        self.assertIn("not_converted", kinds)
+        _, fields = recorded[kinds.index("not_converted")]
+        self.assertEqual("failed", fields.get("outcome"))
+        self.assertIn("no converter", fields.get("why", ""))
+
+
 class TestTheScreenWritesItselfDown(unittest.TestCase):
     """doc_check_screen.json, the screen as the person saw it.
 

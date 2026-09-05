@@ -504,14 +504,20 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
     """
     plan: list[dict[str, Any]] = []
 
-    # 1) documents nobody can read that a converter could fix
-    for source, target in convertible_documents(Path(doc_dir)):
-        plan.append({
-            "kind": "convert", "file": source.name, "target": target.name,
-            "sentence": (f"Convert {source.name} into {target.name}. The "
-                         f"original moves to Doc/{ARCHIVE_DIRNAME}; the new "
-                         "file is read on the next check."),
-        })
+    # 1) documents nobody can read that a converter could fix. Offered
+    #    ONLY when a converter exists: this plan once proposed two .doc
+    #    conversions on a machine with no converter at all, the person
+    #    paid a yes, and both steps failed without a word on screen. A
+    #    decision spent on nothing teaches people to stop reading the
+    #    question, so everything refusable is refused before it is asked.
+    if find_converter() is not None:
+        for source, target in convertible_documents(Path(doc_dir)):
+            plan.append({
+                "kind": "convert", "file": source.name, "target": target.name,
+                "sentence": (f"Convert {source.name} into {target.name}. The "
+                             f"original moves to Doc/{ARCHIVE_DIRNAME}; the "
+                             "new file is read on the next check."),
+            })
 
     # 2) byte-identical duplicates: keep one, archive the rest.
     #    Grouped by the name both want, then by hash, so only files that
@@ -635,10 +641,16 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
                 converter = find_converter()
             if converter is None:
                 outcome["failed"].append((step["file"], "no converter installed"))
+                if log is not None:
+                    log.record("not_converted", outcome="failed",
+                               file=step["file"], why="no converter installed")
                 continue
             problem = convert_one(source, target, converter)
             if problem:
                 outcome["failed"].append((step["file"], problem))
+                if log is not None:
+                    log.record("not_converted", outcome="failed",
+                               file=step["file"], why=problem)
                 continue
             outcome["converted"].append(step["file"])
             if log is not None:
@@ -863,16 +875,68 @@ CONVERTIBLE = {".doc": ".docx", ".rtf": ".docx", ".odt": ".docx"}
 def find_converter() -> tuple[str, str] | None:
     """(name, executable) of a converter on this machine, or None.
 
-    textutil ships with every macOS. soffice is LibreOffice, which is what a
-    Linux or Windows machine is likely to have if it has anything. The bank
-    laptops this pipeline targets are Windows and may well have neither, so
-    the caller must handle None rather than assume a conversion is possible.
+    textutil ships with every macOS. soffice is LibreOffice. Neither
+    exists on a bank Windows laptop, which is exactly the machine this
+    pipeline targets, but MICROSOFT WORD does: it is on essentially every
+    bank machine, and Word opening a .doc and saving it as .docx is the
+    highest-fidelity conversion there is. Word is driven through
+    PowerShell COM automation, so it needs no Python package and no
+    install. Detected via the registry rather than by launching Word,
+    because a probe that opens Word costs seconds and leaves a process.
     """
     for name in ("textutil", "soffice", "libreoffice"):
         found = shutil.which(name)
         if found:
             return name, found
+    if _word_installed():
+        powershell = shutil.which("powershell") or shutil.which("pwsh")
+        if powershell:
+            return "word", powershell
     return None
+
+
+def _word_installed() -> bool:
+    """Whether Microsoft Word is registered on this (Windows) machine."""
+    try:
+        import winreg  # noqa: PLC0415 - Windows only, by design
+
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, "Word.Application"):
+            return True
+    except ImportError:
+        return False  # not Windows
+    except OSError:
+        return False  # Windows, no Word
+
+
+def _powershell_quote(path: Path) -> str:
+    """A path inside a PowerShell single-quoted string.
+
+    Single quotes are the only character that ends such a string, and
+    doubling is how one is written inside it. Bank paths carry spaces
+    ("GLD - Current Contributors") and sometimes apostrophes, and an
+    unescaped quote here would hand path text to the shell as code.
+    """
+    return str(path).replace("'", "''")
+
+
+def _word_command(executable: str, source: Path, staged: Path) -> list[str]:
+    """The PowerShell command that has Word save ``source`` as ``staged``.
+
+    The document is opened READ-ONLY, so the original cannot be touched,
+    and SaveAs2 writes the new .docx under the staged name. FileFormat 16
+    is wdFormatDocumentDefault, the modern .docx. DisplayAlerts off and
+    Visible false, because a hidden prompt inside a headless Word is a
+    hang, not a question.
+    """
+    script = (
+        "$ErrorActionPreference='Stop';"
+        "$w=New-Object -ComObject Word.Application;"
+        "$w.Visible=$false;$w.DisplayAlerts=0;"
+        f"try{{$d=$w.Documents.Open('{_powershell_quote(source)}',$false,$true);"
+        f"$d.SaveAs2('{_powershell_quote(staged)}',16);"
+        "$d.Close($false)}finally{$w.Quit()}"
+    )
+    return [executable, "-NoProfile", "-NonInteractive", "-Command", script]
 
 
 def convertible_documents(doc_dir: Path) -> list[tuple[Path, Path]]:
@@ -911,6 +975,8 @@ def convert_one(source: Path, target: Path, converter: tuple[str, str]) -> str:
         if name == "textutil":
             cmd = [executable, "-convert", target.suffix.lstrip("."),
                    "-output", str(staged), str(source)]
+        elif name == "word":
+            cmd = _word_command(executable, source.resolve(), staged)
         else:
             cmd = [executable, "--headless", "--convert-to",
                    target.suffix.lstrip("."), "--outdir", work, str(source)]

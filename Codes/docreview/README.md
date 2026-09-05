@@ -839,6 +839,24 @@ The re-read files only what the confirmed plan named. A freshly converted
 document is classified on the re-read but filed on a later run, because it
 was never on the list the person said yes to.
 
+## Converting what nobody can read
+
+A `.doc`, `.rtf` or `.odt` is converted to `.docx` with whatever this
+machine has, tried in this order: `textutil` (every macOS), LibreOffice's
+`soffice`, and **Microsoft Word driven through PowerShell COM automation**,
+which is what a bank Windows laptop actually has. Word is detected through
+the registry, opens the original read-only, and saves the copy as `.docx`;
+no Python package, no install, and the original is untouched and then moved
+to `Doc/archive`.
+
+The action plan offers a conversion ONLY when one of those converters
+exists. It once proposed two `.doc` conversions on a machine with none, the
+person paid a yes, and both steps failed without a word on screen. Now the
+step never reaches the plan on such a machine, every executed action prints
+its outcome (converted, archived, or FAILED with the reason), and a
+confirmed conversion that fails is written to the document log as
+`not_converted`, the same memory the data side keeps for its refusals.
+
 ## The run log
 
 Every doc-review run appends to `doc_log.jsonl` in the output folder, with
