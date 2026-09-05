@@ -94,6 +94,9 @@ MAX_TOOL_ROUNDS = 24
 # writes the stata_input_preparation files; a person writes
 # manual_conversions.json.
 DATA_REPORTS = {
+    "dataset_relationships.json",
+    "dataset_relationships.md",
+    "DatasetAssembly_PROPOSED.do",
     "data_check.json",
     "data_check.md",
     "data_check.csv",

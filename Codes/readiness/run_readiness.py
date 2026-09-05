@@ -48,8 +48,13 @@ labelling a survey whose documents nobody has filed yet.
   9. label proposals asks a model to propose the rest from the survey's own
                      documents (billable; after its own question), then
                      offers to write them into the workbook
+ 10. dataset         which datasets belong in the GLD (one GLD-shaped
+     relationships   variable keeps a file; shape speaks every language),
+                     which merge, which append, on which keys, and what
+                     stands in the way. Free and local. Writes
+                     DatasetAssembly_PROPOSED.do, whose save is commented out
 
- 10. the chat        a conversation over everything both phases wrote, with
+ 11. the chat        a conversation over everything both phases wrote, with
                      tools that read the survey's own files and a few gated
                      write tools (waive, rename, move) that each wait for a
                      typed yes
@@ -1735,7 +1740,34 @@ def main() -> None:
                 board_row(mark, "label proposals", finding,
                           format_elapsed(time.perf_counter() - proposals_started))
 
-        # -- write the labels into the harmonizer workbook ---------------------
+        # -- dataset relationships: consider or dismiss, merge, append ----
+        # The last step of the phase, free and local. It reads the same
+        # .dta files the profiles were built from and proposes how they
+        # assemble; the do-file it writes is a proposal with its save
+        # commented out, like the label do-files.
+        started = time.perf_counter()
+        code = run_step(
+            "dataset relationships",
+            [str(CODES / "relationships" / "dataset_relationships.py"),
+             str(survey), "--out", str(metadata_dir)],
+        )
+        report = load_json(metadata_dir / "dataset_relationships.json") or {}
+        rows_ = report.get("datasets", [])
+        if code != 0 or not rows_:
+            board_row("FAIL" if code != 0 else "skip", "dataset relationships",
+                      f"exited with code {code}" if code != 0
+                      else "nothing to relate", _LAST_ELAPSED)
+        else:
+            dismissed = sum(1 for d in rows_ if d["verdict"] == "DISMISS")
+            superseded = sum(1 for d in rows_ if d["verdict"] == "SUPERSEDED")
+            issues = len(report.get("issues", []))
+            finding = (f"{len(rows_)} datasets, {dismissed} to dismiss, "
+                       f"{superseded} superseded, {issues} issue(s)")
+            board_row("review" if dismissed or superseded or issues else "ok",
+                      "dataset relationships", finding,
+                      format_elapsed(time.perf_counter() - started))
+
+        # -- write the labels into the harmonizer workbook -----------------
         # The raw .dta files are NEVER touched. The target is the workbook the
         # variable profiler builds, and only its blank label cells are filled.
         write_labels_to_workbook(survey, label_gaps, getattr(args, "workbook", None))

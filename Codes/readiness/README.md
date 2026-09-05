@@ -61,6 +61,19 @@ going to be converted, or labelling a survey whose documents nobody has filed.
 9. **label proposals** ask whether to spend, now that the table has said how
    many datasets have a gap, and then offer to write the proposals into the
    workbook.
+10. **dataset relationships** closes the phase, free and local. Stage one
+    proposes which datasets belong in the GLD at all: one GLD-shaped variable
+    keeps a file, and shape (a weight's decimals, age's integers, a sex-like
+    two-code split) speaks every language, so a Thai survey whose variables
+    are called `A1` is judged exactly like an English one. A file whose id
+    links into the considered set is kept as auxiliary; twins holding the
+    same people yield to the fuller twin, with the reasoning stated. Stage
+    two groups the considered files into merge sets and appends between
+    them, from **measured** id-value overlap, never from names alone. Stage
+    three names the keys and what stands in the way: a key spelled `pid2` in
+    one file, a key text on one side and numeric on the other, ids that
+    match nothing. It ends with `DatasetAssembly_PROPOSED.do`, a proposal
+    whose save is commented out, like the label do-files.
 
 A label gap is not an answer to the readiness question. Mixing the two meant
 a survey with perfect data and documents still read as unfinished because
