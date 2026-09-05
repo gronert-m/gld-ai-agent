@@ -451,7 +451,7 @@ def detect_model_backend() -> str | None:
 # Said at the foot of every confirmation box. No prompt used to state what
 # a no was, and every gate tests for the exact word, so a reader who typed
 # "y" was declined by one dim line that scrolled away.
-CONSENT_CONTRACT = "Anything but the word yes means no, including Enter."
+CONSENT_CONTRACT = "Yes, y or yeah all mean yes. Anything else means no, including Enter."
 
 
 def ask_to(action: str, lines: list[str], title: str) -> bool:
@@ -463,7 +463,7 @@ def ask_to(action: str, lines: list[str], title: str) -> bool:
     except EOFError:
         # A scheduled run has no keyboard, and silence is never consent.
         answer = ""
-    return answer.strip().lower() == "yes"
+    return ui.is_yes(answer)
 
 
 def write_labels_to_workbook(survey: Path, label_gaps: list, override) -> None:
@@ -1343,27 +1343,20 @@ def main() -> None:
             # read. The remedy is in the run header, said once for the run.
             print(f"   not offered: {reason}.")
             return
-        # Short on purpose. The box used to list which reports the agent
-        # reads, which is the pipeline's business and not the reader's:
-        # what a person needs to decide is what it can change, what it
-        # costs, and what happens when they leave.
-        after = ("When you leave it, data-check runs again."
-                 if scope == "data" else
-                 "When you leave it, this run asks before checking the "
-                 "documents again.")
-        lines = [
-            "OPEN the harmonization readiness agent.",
-            "",
-            "  It answers questions about this survey, and can waive,",
-            "  rename and move things. Every change it makes prints first",
-            "  and waits for a typed yes of its own. Nothing is deleted.",
-            "",
-            "This step is BILLABLE.",
-            "",
-            after,
-        ]
-        if not ask_to("open the agent", lines,
-                      "open the harmonization readiness agent"):
+        # Two lines and the question. No panel: the agent's own verbs each
+        # ask again before they change anything, so the only facts a person
+        # needs here are that it costs money and what happens when they
+        # leave. The panel is for the gates that move files.
+        after = ("data-check runs again." if scope == "data" else
+                 "this run asks before checking the documents again.")
+        ui.styled(f"This step is BILLABLE. When you leave it, {after}",
+                  "yellow")
+        try:
+            answer = ui.ask("  Type yes to open the agent: ")
+        except EOFError:
+            # No keyboard. Silence is not consent for a billable step.
+            answer = ""
+        if not ui.is_yes(answer):
             print("   not opened.")
             return
         print()

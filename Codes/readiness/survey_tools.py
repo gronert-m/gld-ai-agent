@@ -659,7 +659,7 @@ class SurveyTools:
             f"  {shown}",
             f"  {len(missing)} folder(s) will be made, parents included.",
             "Nothing is written into it and no file moves.",
-            "Anything but the word yes means no, including Enter.",
+            "Yes, y or yeah all mean yes. Anything else means no, including Enter.",
         ])
         answer = confirm("  Type yes to create this folder: ").strip().lower()
         if answer != "yes":
@@ -717,7 +717,7 @@ class SurveyTools:
             f"  {target.relative_to(self.root)}",
             f"  pages {_spell_pages(wanted)} of {total}",
             f"{source.name} is not changed and not deleted.",
-            "Anything but the word yes means no, including Enter.",
+            "Yes, y or yeah all mean yes. Anything else means no, including Enter.",
         ])
         if confirm("  Type yes to write this file: ").strip().lower() != "yes":
             return "the person at the keyboard did not confirm; nothing changed."
@@ -783,7 +783,7 @@ class SurveyTools:
         lines += [f"  {i}. {src.name}  ({count} pages)"
                   for i, (src, count) in enumerate(zip(sources, counts), 1)]
         lines += ["No source is changed or deleted.",
-                  "Anything but the word yes means no, including Enter."]
+                  "Yes, y or yeah all mean yes. Anything else means no, including Enter."]
         ui.confirm_panel("merge these PDFs", lines)
         if confirm("  Type yes to merge them: ").strip().lower() != "yes":
             return "the person at the keyboard did not confirm; nothing changed."

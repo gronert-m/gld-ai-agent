@@ -119,6 +119,25 @@ def _ui():
         return None
 
 
+def _yes(answer: Any) -> bool:
+    """Whether a typed answer is a yes, by the pipeline's one rule.
+
+    Delegates to ui.YES_WORDS so this screen and every readiness gate
+    accept exactly the same words. A person who learns "y" works at one
+    prompt will type it at the next, and a gate that reads that as no is
+    a trap.
+    """
+    ui = _ui()
+    if ui is not None:
+        return ui.is_yes(answer)
+    # The ui layer is optional everywhere else in this file, so it has to
+    # be optional here too. Same rule, spelled out, and a test compares
+    # the two so they cannot drift.
+    return str(answer or "").strip().lower().rstrip(".!, ") in {
+        "y", "ye", "yes", "yeas", "yess", "yesss", "ys", "yse", "yes'",
+        "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh"}
+
+
 # --- the four answers -----------------------------------------------------
 
 
@@ -521,7 +540,7 @@ def confirm_renames(renames: list[tuple[str, str]], survey_id: str, held: int = 
     except EOFError:
         print("  no keyboard, so nothing was filed.")
         return False
-    return str(answer).strip().lower() == "yes"
+    return _yes(answer)
 
 
 # --- the state ------------------------------------------------------------
@@ -764,8 +783,8 @@ def _ask(ui: Any, lines: list[str], title: str, prompt: str,
     the conversion, so they look and behave the same."""
     if ui:
         ui.confirm_panel(title, [*lines, "",
-                                 "Anything but the word yes means no, "
-                                 "including Enter."])
+                                 "Yes, y or yeah all mean yes. Anything "
+                                 "else means no, including Enter."])
     else:
         for line in lines:
             print(line)
@@ -775,7 +794,7 @@ def _ask(ui: Any, lines: list[str], title: str, prompt: str,
     except EOFError:
         # A scheduled run has no keyboard, and silence is never consent.
         answer = ""
-    return answer.strip().lower() == "yes"
+    return _yes(answer)
 
 
 def archive_originals(doc_dir: Path, originals: list[Path],

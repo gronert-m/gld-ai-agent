@@ -34,13 +34,30 @@ class Tool:
     gated: bool
 
 
+def _yes(answer: Any) -> bool:
+    """Whether a typed answer is a yes, by the pipeline's one rule."""
+    import sys  # noqa: PLC0415
+    from pathlib import Path as _Path  # noqa: PLC0415
+
+    readiness = str(_Path(__file__).resolve().parents[1] / "readiness")
+    if readiness not in sys.path:
+        sys.path.insert(0, readiness)
+    try:
+        import ui  # noqa: PLC0415
+
+        return ui.is_yes(answer)
+    except Exception:
+        return str(answer or "").strip().lower().rstrip(".!, ") in {
+            "y", "ye", "yes", "yeas", "yess", "yesss", "ys", "yse", "yes'",
+            "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh"}
+
+
 def plain_gate(name: str, args: dict) -> bool:
     """The default gate: print the call, wait for a typed yes."""
     print(f"\n  The agent proposes to run {name} with:")
     for key, value in args.items():
         print(f"    {key}: {value!r}")
-    answer = input(f"  Type yes to run {name}: ").strip().lower()
-    return answer == "yes"
+    return _yes(input(f"  Type yes to run {name}: "))
 
 
 class ToolRegistry:

@@ -157,3 +157,62 @@ class TestDetailTable(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestWhatCountsAsYes(unittest.TestCase):
+    """The one rule every gate in the pipeline uses.
+
+    It was strict: only the exact word "yes". A person who types "y" at a
+    prompt and is silently refused loses a whole run to it, and the risk
+    strictness guarded against, a stray keystroke that happens to spell an
+    affirmative, is not a real one.
+
+    What IS a safety property, and is tested here: an empty line and
+    anything unrecognised are still no. A scheduled run with no keyboard
+    gives an empty line, and it must never be read as consent.
+    """
+
+    def test_the_plain_word_works(self) -> None:
+        for answer in ("yes", "YES", "Yes", "  yes  "):
+            self.assertTrue(ui.is_yes(answer), answer)
+
+    def test_the_short_forms_work(self) -> None:
+        for answer in ("y", "Y", "ye", " y "):
+            self.assertTrue(ui.is_yes(answer), answer)
+
+    def test_the_spoken_forms_work(self) -> None:
+        for answer in ("yeah", "yea", "yep", "yup", "yah", "yeh"):
+            self.assertTrue(ui.is_yes(answer), answer)
+
+    def test_the_common_typos_work(self) -> None:
+        for answer in ("yse", "ys", "yess", "yesss", "yeas"):
+            self.assertTrue(ui.is_yes(answer), answer)
+
+    def test_trailing_punctuation_is_ignored(self) -> None:
+        for answer in ("yes.", "Yes!", "y,", "yeah."):
+            self.assertTrue(ui.is_yes(answer), answer)
+
+    # -- the half that keeps a run safe -----------------------------------
+
+    def test_an_empty_answer_is_no(self) -> None:
+        """A run with no keyboard gives this. Silence is never consent."""
+        for answer in ("", "   ", "\n", None):
+            self.assertFalse(ui.is_yes(answer), repr(answer))
+
+    def test_a_refusal_is_no(self) -> None:
+        for answer in ("no", "n", "nope", "not now", "later", "cancel"):
+            self.assertFalse(ui.is_yes(answer), answer)
+
+    def test_a_word_that_merely_starts_with_yes_is_no(self) -> None:
+        """The set is exact. Nothing is matched by prefix, so a sentence
+        that happens to begin with yes does not consent to anything."""
+        for answer in ("yesterday", "yes please", "YES please", "yes but",
+                       "yes?"):
+            self.assertFalse(ui.is_yes(answer), answer)
+
+    def test_the_confirm_panel_says_what_is_accepted(self) -> None:
+        """A rule nobody is told about is a rule that surprises people."""
+        import run_readiness  # noqa: PLC0415
+
+        self.assertIn("y or yeah", run_readiness.CONSENT_CONTRACT)
+        self.assertIn("Anything else means no", run_readiness.CONSENT_CONTRACT)

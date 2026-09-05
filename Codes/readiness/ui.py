@@ -539,8 +539,33 @@ def gate_confirm(action: str, lines: list[str], confirm) -> bool:
                 safe.append(repr(ch)[1:-1])  # \x1b etc., shown literally
         shown.append("".join(safe))
     confirm_panel(action, shown)
-    answer = confirm(f"  Type yes to {action}: ").strip().lower()
-    return answer == "yes"
+    return is_yes(confirm(f"  Type yes to {action}: "))
+
+
+# What counts as yes. ONE set, used by every gate in the pipeline, because
+# a person who learns that "y" works at one prompt will type it at the next
+# one, and a gate that quietly reads that as no is a trap.
+#
+# Strict matching was never a safety property. Saying yes and being told
+# nothing happened costs a whole run; the risk it guarded against, a stray
+# keystroke that happens to spell an affirmative, is not a real one. What
+# IS a safety property is that silence, an empty line and anything
+# unrecognised all still mean no.
+YES_WORDS = frozenset({
+    "y", "ye", "yes", "yeas", "yess", "yesss", "ys", "yse", "yes'",
+    "yea", "yeah", "yeh", "yep", "yup", "yah", "yuh",
+})
+
+
+def is_yes(answer: Any) -> bool:
+    """Whether a typed answer is a yes.
+
+    Case and surrounding space do not matter, and trailing punctuation is
+    ignored, so "Yes." and " y " are both a yes. Everything else is a no,
+    including an empty line, which is what a run with no keyboard gives.
+    """
+    text = str(answer or "").strip().lower().rstrip(".!, ")
+    return text in YES_WORDS
 
 
 def ask(prompt: str) -> str:

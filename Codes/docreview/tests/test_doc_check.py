@@ -876,17 +876,44 @@ class TestTheApprovalGate(unittest.TestCase):
         self.assertIn("RENAME AND FILE 1 document(s) in GEO_2024_LFS.", text)
         self.assertIn("The ReadMe is never renamed or moved.", text)
 
-    def test_anything_but_yes_is_no(self):
-        for answer in ("no", "", "y", "YES please", "  ", "Yes."):
-            with self.subTest(answer=answer):
-                ok, _, _ = self.ask([("a.pdf", "Doc/Technical/b.pdf")], answer)
-                self.assertFalse(ok)
+    def test_anything_that_is_not_a_yes_is_no(self):
+        """ASSERTION CHANGED, and it LOOSENS a consent gate, so read it.
 
-    def test_yes_is_case_and_space_insensitive(self):
-        for answer in ("yes", "YES", "  Yes  "):
+        "y" and "Yes." used to be NO here. They are yes now, by an explicit
+        instruction, and the same set is accepted at every gate in the
+        pipeline. Strict matching was never a safety property: saying yes
+        and being told nothing happened costs a whole run, and a stray
+        keystroke that happens to spell an affirmative is not a real risk.
+
+        What IS a safety property is unchanged and still tested below: an
+        empty line, whitespace, a refusal, and anything unrecognised are
+        all still no. A run with no keyboard gives an empty line.
+        """
+        for answer in ("no", "n", "", "  ", "nope", "later", "YES please",
+                       "yesterday", "maybe"):
             with self.subTest(answer=answer):
                 ok, _, _ = self.ask([("a.pdf", "Doc/Technical/b.pdf")], answer)
-                self.assertTrue(ok)
+                self.assertFalse(ok, answer)
+
+    def test_the_ordinary_ways_of_saying_yes_are_accepted(self):
+        for answer in ("yes", "YES", "  Yes  ", "y", "Y", "ye", "yeah",
+                       "yea", "yep", "yup", "Yes.", "yse", "ys"):
+            with self.subTest(answer=answer):
+                ok, _, _ = self.ask([("a.pdf", "Doc/Technical/b.pdf")], answer)
+                self.assertTrue(ok, answer)
+
+    def test_this_screen_agrees_with_every_other_gate(self):
+        """One rule, or a person learns "y" works here and is silently
+        refused at the next prompt."""
+        sys.path.insert(0, str(Path(doc_check.__file__).resolve().parents[1]
+                               / "readiness"))
+        import ui  # noqa: PLC0415
+
+        for answer in ("yes", "y", "yeah", "", "no", "yesterday", "Yes.",
+                       "YES please", "yup", "  "):
+            with self.subTest(answer=answer):
+                self.assertEqual(ui.is_yes(answer), doc_check._yes(answer),
+                                 answer)
 
     def test_nothing_to_file_never_asks(self):
         asked = []

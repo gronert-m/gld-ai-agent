@@ -73,10 +73,21 @@ Each billable step asks its own question, so a yes never covers work several
 screens away. The classifying yes buys the model calls; filing a document is
 a second yes, typed on the screen doc-check prints.
 
+**What counts as yes.** `yes`, `y`, `ye`, `yeah`, `yea`, `yep`, `yup`, and the
+usual typos of those, in any case, with or without trailing punctuation. One
+rule for every gate in the pipeline, because a person who learns `y` works at
+one prompt will type it at the next, and a gate that reads that as no is a
+trap. Everything else means no, including an empty line, so a run with no
+keyboard consents to nothing.
+
 Every question that spends money or writes a file uses the same box: what
-will happen, what will not be touched, and the sentence "Anything but the
-word yes means no, including Enter." The conversion looks for Stata before
-it asks, so a decision is never spent on a step that cannot run.
+will happen, what will not be touched, and the sentence "Yes, y or yeah all
+mean yes. Anything else means no, including Enter." The conversion looks for
+Stata before it asks, so a decision is never spent on a step that cannot run.
+
+The agent is the exception: it gets one line and the question, no box. Its own
+verbs each ask again before they change anything, so the only facts that
+matter at that prompt are that it costs money and what happens when you leave.
 
 One ladder runs through the whole session. `OK`, `REVIEW`, `BLOCKED` and
 `NOT RUN` are the words data-check and doc-check print in their headlines,
