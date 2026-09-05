@@ -1115,11 +1115,10 @@ def _renames(ui: Any, renames: list[tuple[str, str, str]]) -> None:
     cells = [[(current, "bold"), (proposed, "cyan"),
               ((flag, "bold red") if flag else "")]
              for current, proposed, flag in renames]
+    # The table ends the section. What a shared letter means is said once,
+    # in the headline above the table; an explainer under it as well said
+    # the same thing twice and pushed the next question further away.
     if ui:
         ui.flat_table(columns, cells, justify={"dup": "center"})
     else:
         _plain_table(columns, cells)
-    if duplicated:
-        _say(ui, "  A file sharing a letter with another wants the same name. "
-                 "Nothing is filed until one of them is renamed or removed.",
-             "dim")
