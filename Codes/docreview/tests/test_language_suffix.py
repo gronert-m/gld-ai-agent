@@ -140,6 +140,64 @@ class TestDeterministicDisambiguation(unittest.TestCase):
             )
             self.assertTrue(result.summary["halted"])
 
+    def test_a_confirmed_plan_archives_the_copy_and_files_the_keeper(self):
+        """The whole journey on one yes: a batch halted ONLY by a
+        byte-identical duplicate shows a numbered plan, the yes moves the
+        copy to Doc/archive, the survey is read again, the halt is gone,
+        the keeper is renamed and filed, and every step is in the log."""
+        import json  # noqa: PLC0415
+
+        import run_full  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as tmp:
+            doc, responses = _build_survey(Path(tmp), {
+                "q_a.pdf": _response(language=None),
+                "q_b.pdf": _response(language=None),
+            })
+            (doc / "q_b.pdf").write_bytes((doc / "q_a.pdf").read_bytes())
+            out = Path(tmp) / "out"
+            asked: list[str] = []
+
+            def decide(result):
+                return run_full.screen_and_ask(
+                    result, load_contracts(), doc, ask=True, out_dir=out,
+                    confirm=lambda prompt: (asked.append(prompt), "y")[1])
+
+            import io  # noqa: PLC0415
+            from contextlib import redirect_stdout  # noqa: PLC0415
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                bundle = run_full.run_full(
+                    doc, responses, load_contracts(), "PLAN",
+                    "1970-01-01T00:00:00Z", live=False, out_dir=out,
+                    decide_live=decide)
+            text = buf.getvalue()
+
+            # One question, and the plan named both halves of the story.
+            self.assertEqual(1, len(asked))
+            self.assertIn("holds the same bytes as q_a.pdf", text)
+            self.assertIn("Rename q_a.pdf", text)
+            # The copy is in the archive; the keeper is filed under its
+            # proposed name; the top of Doc holds neither.
+            self.assertTrue((doc / "archive" / "q_b.pdf").is_file())
+            filed = doc / "Questionnaires" / "GEO_2024_LFS_Q-Household.pdf"
+            self.assertTrue(filed.is_file(), text)
+            self.assertFalse((doc / "q_a.pdf").exists())
+            self.assertFalse((doc / "q_b.pdf").exists())
+            # The re-read judged the survey after the archive: no halt.
+            self.assertFalse(bundle["result"].summary["halted"])
+            # And the log tells the whole story in order.
+            run_full.record_run(out, bundle["result"], bundle["state"],
+                                bundle["filing"], doc, "PLAN",
+                                asked=bundle["asked"], answer=bundle["live"])
+            kinds = [json.loads(line)["kind"]
+                     for line in (out / "doc_log.jsonl").read_text().splitlines()
+                     if "kind" in json.loads(line or "{}")]
+            self.assertIn("archived", kinds)
+            self.assertIn("filed", kinds)
+            self.assertIn("consent", kinds)
+
     def test_two_different_files_wanting_one_name_are_renamed_apart(self):
         """The other direction, and the reason the test above pins the
         bytes. Two DIFFERENT documents that would land on one name are a

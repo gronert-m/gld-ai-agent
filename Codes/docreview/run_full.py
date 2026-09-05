@@ -155,6 +155,7 @@ def run_full(
     config: Any = None,
     provider: Any = None,
     decide_live: Any = None,
+    out_dir: Path | str | None = None,
 ) -> dict[str, Any]:
     """Run the read path then the filing write path.
 
@@ -178,18 +179,51 @@ def run_full(
         doc_dir, responses_path, contracts, run_id, timestamp,
         config=config, provider=provider,
     )
-    state, asked = "", False
+    state, asked, plan = "", False, []
     if decide_live is not None:
         answer = decide_live(result)
         if isinstance(answer, tuple):
             live, state = bool(answer[0]), str(answer[1])
             asked = bool(answer[2]) if len(answer) > 2 else False
+            plan = list(answer[3]) if len(answer) > 3 else []
         else:
             live = bool(answer)
     doc_root = Path(doc_dir).resolve().parent
 
+    # The confirmed disk actions run BEFORE the filing: convert what nobody
+    # can read, move duplicate copies to the archive. Only on a typed yes,
+    # never on --live alone, because --live consented to filing the names
+    # on screen and nothing else.
+    executed = None
+    disk_actions = [step for step in plan
+                    if step.get("kind") in ("convert", "archive_duplicate")]
+    if live and asked and disk_actions:
+        log = _log(Path(out_dir), result, run_id) if out_dir else None
+        executed = doc_check.execute_plan(disk_actions, doc_dir, log)
+        if any(step["kind"] == "archive_duplicate" for step in disk_actions):
+            # The survey just changed on disk: the duplicate copies are in
+            # the archive, so the collision that halted the batch is gone.
+            # Read it again rather than hand-editing rows, so the filing
+            # judges what is there through the same path as always. The
+            # answers come from the cache, so the re-read costs one call
+            # per newly converted document and nothing else.
+            result = run_read_path.run_read_path(
+                doc_dir, responses_path, contracts, run_id, timestamp,
+                config=config, provider=provider,
+            )
+
+    rows_to_file = result.rows
+    if asked and plan:
+        # Only what the person confirmed. The re-read can propose a file
+        # the plan never showed, a freshly converted document for one, and
+        # filing it on this yes would move something nobody agreed to.
+        confirmed = {step["file"] for step in plan if step["kind"] == "rename"}
+        rows_to_file = [row for row in result.rows
+                        if row.get("recommended_action") != "auto_file"
+                        or row.get("original_filename") in confirmed]
+
     filing_report = filing_mod.run_filing(
-        result.rows,
+        rows_to_file,
         blocking_halt=result.blocking.halt,
         doc_root=doc_root,
         live=live,
@@ -207,6 +241,8 @@ def run_full(
         "state": state,
         "asked": asked,
         "live": live,
+        "plan": plan,
+        "executed": executed,
     }
 
 
@@ -261,6 +297,12 @@ def record_run(out_dir: Path, result: Any, state: str, filing: Any,
         return
     by_name = {row.get("original_filename"): row for row in result.rows}
     summary = result.summary or {}
+    if state == "BLOCKED" and not summary.get("halted"):
+        # The screen said BLOCKED, the person approved the plan, and the
+        # re-read found no halt left. Both halves are true and the log
+        # says both, because "BLOCKED" beside a filed document reads as a
+        # contradiction and "REVIEW" would erase what the person fixed.
+        state = "BLOCKED, then resolved by the confirmed actions"
     log.record("run", check="Doc check", state=state,
                files=summary.get("total_files"),
                auto=summary.get("auto_file"),
@@ -359,15 +401,39 @@ def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
         result.manifest, result.rows, result.summary, contracts, doc_dir,
         report_path=None, history=_history(out_dir), save_to=out_dir,
     )
-    if not ask or state == "BLOCKED":
-        return default, state, False
+    if not ask:
+        return default, state, False, []
     actions = doc_check.actions_of(result.rows, contracts)
-    renames = doc_check.proposed_renames(result.rows, actions)
+    plan = doc_check.action_plan(result.rows, actions, doc_dir)
+
+    # A batch halted ONLY by byte-identical duplicates is a batch this plan
+    # can unblock: archiving the copies removes the collision, and the
+    # re-read after execution judges the survey as it then is. Any other
+    # halt stands, so the renames come OFF the plan for it: showing a
+    # rename that filing will then refuse would buy a yes with a promise
+    # the run cannot keep.
+    summary = result.summary or {}
+    if summary.get("halted"):
+        conditions = set(summary.get("batch_conditions") or [])
+        covered = {step["file"] for step in plan
+                   if step["kind"] == "archive_duplicate"}
+        covered |= {step["duplicate_of"] for step in plan
+                    if step["kind"] == "archive_duplicate"}
+        colliding = {row["original_filename"] for row in result.rows
+                     if "duplicate_proposed_filename"
+                     in (row.get("blocking_conditions") or [])}
+        resolvable = (conditions == {"duplicate_proposed_filename"}
+                      and colliding and colliding <= covered)
+        if not resolvable:
+            plan = [step for step in plan if step["kind"] != "rename"]
+
+    if not plan:
+        return default, state, False, []
     held = sum(1 for action in actions.values() if action != "AF")
-    answer = doc_check.confirm_renames(
-        renames, result.manifest.survey_id or "this survey", held,
+    answer = doc_check.confirm_actions(
+        plan, result.manifest.survey_id or "this survey", held,
         confirm=confirm)
-    return answer, state, True
+    return answer, state, True, plan
 
 
 def _print_summary(bundle: dict[str, Any], paths: dict[str, Path], live: bool) -> None:
@@ -461,10 +527,13 @@ def main(argv: list[str] | None = None) -> int:
                               ask=not args.live and not args.no_ask,
                               default=args.live, out_dir=args.out)
 
+    # (the closure above returns the 4-tuple run_full unpacks)
+
     try:
         bundle = run_full(
             args.doc_dir, args.responses, contracts, args.run_id, args.timestamp,
             live=args.live, config=config, decide_live=decide,
+            out_dir=args.out,
         )
     except run_read_path.CostGuardExceeded as exc:
         # Before any model call and before any file moved.

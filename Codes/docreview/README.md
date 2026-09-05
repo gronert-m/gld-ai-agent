@@ -803,6 +803,42 @@ cd Codes/docreview
 python3 run_full.py --doc-dir /path/to/SURVEY_V01_M/Doc --responses fixtures/responses.json
 ```
 
+## The action plan
+
+The screen ends in one numbered list of everything this run proposes, and
+one question:
+
+```
+Proposed actions for THA_2003_LFS-Q1 (3):
+
+  1. Convert recode education.doc into recode education.docx. The
+     original moves to Doc/archive; the new file is read on the next check.
+  2. Layout-Q3-46.xls holds the same bytes as Layout-Q1-46.xls.
+     Layout-Q3-46.xls moves to Doc/archive.
+  3. Rename Layout-Q1-46.xls to THA_2003_LFS-Q1_DataLayout-Provincial.xls
+     and file it into Doc/Questionnaires.
+
+  Confirm these proposed actions? (y/n):
+```
+
+One yes buys the whole list. The order in the list is the order of
+execution: conversions, then duplicate copies into the archive, then the
+renames, because a rename of the kept copy only makes sense once its
+double is gone. Every action done is written to the document log the
+moment it lands.
+
+A byte-identical duplicate no longer dead-ends the batch. When duplicates
+are the ONLY thing halting it, the yes archives the copies, the survey is
+read again through the same path as always (the answers come from the
+cache), the halt is gone, and the keeper is renamed and filed in the same
+run. A batch halted by anything else is still offered its cleanup actions,
+but never a rename, because filing would refuse it and a yes bought with a
+promise the run cannot keep teaches people to stop reading the question.
+
+The re-read files only what the confirmed plan named. A freshly converted
+document is classified on the re-read but filed on a later run, because it
+was never on the list the person said yes to.
+
 ## The run log
 
 Every doc-review run appends to `doc_log.jsonl` in the output folder, with

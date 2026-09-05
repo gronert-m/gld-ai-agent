@@ -857,6 +857,12 @@ class TestTheApprovalGate(unittest.TestCase):
         ui.force_plain()
 
     def ask(self, renames, answer, held=0):
+        # The pairs become one-step rename plans, so every yes-word test
+        # below exercises the gate the pipeline actually asks through now.
+        plan = [{"kind": "rename", "file": current, "target": Path(target).name,
+                 "sentence": f"Rename {current} to {Path(target).name} and "
+                             f"file it into {Path(target).parent}."}
+                for current, target in renames]
         asked = []
 
         def confirm(prompt):
@@ -865,16 +871,18 @@ class TestTheApprovalGate(unittest.TestCase):
 
         buf = io.StringIO()
         with redirect_stdout(buf):
-            ok = doc_check.confirm_renames(renames, "GEO_2024_LFS", held, confirm)
+            ok = doc_check.confirm_actions(plan, "GEO_2024_LFS", held, confirm)
         return ok, asked, buf.getvalue()
 
     def test_a_typed_yes_approves_the_whole_list(self):
         ok, asked, text = self.ask([("a.pdf", "Doc/Technical/GEO_2024_LFS_AR-Main.pdf")], "yes")
         self.assertTrue(ok)
         self.assertEqual(len(asked), 1)
-        self.assertIn("Type yes to file these documents", asked[0])
-        self.assertIn("RENAME AND FILE 1 document(s) in GEO_2024_LFS.", text)
-        self.assertIn("The ReadMe is never renamed or moved.", text)
+        self.assertIn("Confirm these proposed actions", asked[0])
+        self.assertIn("Proposed actions for GEO_2024_LFS (1):", text)
+        self.assertIn("1. Rename a.pdf to GEO_2024_LFS_AR-Main.pdf", text)
+        self.assertIn("Nothing is deleted and nothing is overwritten.", text)
+        self.assertIn("Every action done is written to the document log.", text)
 
     def test_anything_that_is_not_a_yes_is_no(self):
         """ASSERTION CHANGED, and it LOOSENS a consent gate, so read it.
@@ -915,9 +923,9 @@ class TestTheApprovalGate(unittest.TestCase):
                 self.assertEqual(ui.is_yes(answer), doc_check._yes(answer),
                                  answer)
 
-    def test_nothing_to_file_never_asks(self):
+    def test_an_empty_plan_never_asks(self):
         asked = []
-        ok = doc_check.confirm_renames([], "GEO_2024_LFS", 0,
+        ok = doc_check.confirm_actions([], "GEO_2024_LFS", 0,
                                        lambda p: asked.append(p) or "yes")
         self.assertFalse(ok)
         self.assertEqual(asked, [])
@@ -930,10 +938,11 @@ class TestTheApprovalGate(unittest.TestCase):
 
         buf = io.StringIO()
         with redirect_stdout(buf):
-            ok = doc_check.confirm_renames([("a.pdf", "Doc/Technical/b.pdf")],
-                                           "GEO_2024_LFS", 0, closed)
+            ok = doc_check.confirm_actions(
+                [{"kind": "rename", "file": "a.pdf", "target": "b.pdf",
+                  "sentence": "Rename a.pdf to b.pdf."}],
+                "GEO_2024_LFS", 0, closed)
         self.assertFalse(ok)
-        self.assertIn("nothing was filed", buf.getvalue())
 
     def test_the_held_files_are_counted_in_the_panel(self):
         _, _, text = self.ask([("a.pdf", "Doc/Technical/b.pdf")], "yes", held=3)
@@ -944,18 +953,18 @@ class TestTheApprovalGate(unittest.TestCase):
         rows = [row("named.pdf", proposed_filename="GEO_2024_LFS_AR-Main.pdf"),
                 row("unnamed.pdf", proposed_filename="")]
         actions = doc_check.actions_of(rows, self.contracts)
-        self.assertEqual(doc_check.proposed_renames(rows, actions),
-                         [("named.pdf", "Doc/Technical/GEO_2024_LFS_AR-Main.pdf")])
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = doc_check.action_plan(rows, actions, tmp)
+        self.assertEqual(["named.pdf"], [step["file"] for step in plan])
 
-    def test_only_auto_file_rows_are_offered(self):
+    def test_a_needs_human_row_is_never_offered(self):
         rows = [row("ok.pdf", proposed_filename="GEO_2024_LFS_AR-Main.pdf"),
                 row("person.pdf", proposed_filename="GEO_2024_LFS_AR-Other.pdf",
-                    recommended_action="needs_human"),
-                row("blocked.pdf", proposed_filename="GEO_2024_LFS_AR-Third.pdf",
-                    blocking_conditions="duplicate_proposed_filename")]
+                    recommended_action="needs_human")]
         actions = doc_check.actions_of(rows, self.contracts)
-        offered = [name for name, _ in doc_check.proposed_renames(rows, actions)]
-        self.assertEqual(offered, ["ok.pdf"])
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = doc_check.action_plan(rows, actions, tmp)
+        self.assertEqual(["ok.pdf"], [step["file"] for step in plan])
 
 
 class TestTheFilingSeam(unittest.TestCase):
@@ -998,8 +1007,11 @@ class TestTheFilingSeam(unittest.TestCase):
         code, text, asked = self.run_cli(doc, [], answer="no")
         self.assertEqual(code, 0)
         self.assertEqual(len(asked), 1)
-        self.assertIn("Type yes to file these documents", asked[0])
-        self.assertIn("RENAME AND FILE 2 document(s) in GEO_2024_LFS.", text)
+        self.assertIn("Confirm these proposed actions", asked[0])
+        self.assertIn("Proposed actions for GEO_2024_LFS (2):", text)
+        self.assertIn("Rename GEO_2024_LFS_annual_report.pdf to "
+                      "GEO_2024_LFS_AR-Main.pdf and file it into "
+                      "Doc/Technical.", text)
         self.assertEqual(sorted(p.name for p in doc.iterdir()), before)
         self.assertFalse((doc / "Technical" / "GEO_2024_LFS_AR-Main.pdf").exists())
 
@@ -1053,7 +1065,18 @@ class TestTheFilingSeam(unittest.TestCase):
         self.assertIn("Doc check for GEO_2024_LFS:", buf.getvalue())
         self.assertFalse((doc / "Technical" / "GEO_2024_LFS_AR-Main.pdf").exists())
 
-    def test_a_blocked_batch_is_never_asked_about(self):
+    def test_a_blocked_batch_is_asked_about_cleanup_and_never_renames(self):
+        """CONTRACT CHANGED, deliberately. A blocked batch used to be
+        asked nothing at all. It is now offered the disk actions it CAN
+        do, archiving its byte-identical duplicate pair here, because that
+        cleanup is how the block gets settled. What it must never be
+        offered is a rename, since filing while another halt stands would
+        refuse it, and a yes bought with a promise the run cannot keep
+        teaches people to stop reading the question.
+
+        This fixture is halted by target_filename_exists as well as the
+        duplicates, so the halt survives the cleanup and nothing may file.
+        """
         dest = self.tmp / "GEO_2024_LFS_V01_M"
         shutil.copytree(_support.SURVEY_ROOT, dest)
         doc = dest / "Doc"
@@ -1067,8 +1090,23 @@ class TestTheFilingSeam(unittest.TestCase):
                 redirect_stdout(buf):
             code = run_full.main(argv)
         self.assertEqual(code, 0)
-        self.assertEqual(asked, [], "a blocked batch must not be offered")
-        self.assertIn("BLOCKED", buf.getvalue())
+        text = buf.getvalue()
+        self.assertIn("BLOCKED", text)
+        self.assertEqual(len(asked), 1)
+        plan_text = text.split("Proposed actions", 1)[-1]
+        self.assertIn("holds the same bytes as", plan_text)
+        self.assertNotIn("Rename ", plan_text)
+        # The yes archived the duplicate copy and filed NOTHING.
+        archive = doc / "archive"
+        self.assertTrue(archive.is_dir(), text)
+        self.assertEqual(["GEO_2024_LFS_isic_codes_v2.pdf"],
+                         sorted(p.name for p in archive.iterdir()))
+        filed_into = [p.name for sub in ("Questionnaires", "Technical")
+                      if (doc / sub).is_dir()
+                      for p in (doc / sub).iterdir()
+                      if p.name.startswith("GEO_2024_LFS_AR")
+                      or p.name.startswith("GEO_2024_LFS_Q-")]
+        self.assertEqual([], filed_into, "a file was filed on a halted batch")
 
     def test_the_screen_runs_before_anything_moves(self):
         # The seam is called with the finished read path and before filing, so

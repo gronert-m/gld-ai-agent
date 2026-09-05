@@ -312,7 +312,7 @@ def classifier_answer(summary: dict[str, Any]) -> Answer:
 # The wording of the filing question, in one place. A later run looks this
 # up in the log to find what was answered, so it must not drift with the
 # prompt a person reads on screen.
-FILING_QUESTION = "file these documents"
+FILING_QUESTION = "do these proposed actions"
 
 
 def history_answer(history: Any, rows: list[dict[str, Any]],
@@ -434,25 +434,6 @@ def actions_of(rows: list[dict[str, Any]], contracts: Any) -> dict[str, str]:
     return {r["original_filename"]: row_action(r, contracts) for r in rows}
 
 
-def proposed_renames(rows: list[dict[str, Any]],
-                     actions: dict[str, str]) -> list[tuple[str, str]]:
-    """(current name, destination/new name) for every row that would be filed.
-
-    Only an AF row with a proposed name is here. A row the run could not name
-    is not a rename, and offering one would be an offer to guess.
-    """
-    out = []
-    for row in rows:
-        name = row["original_filename"]
-        if actions.get(name) != "AF":
-            continue
-        proposed = row.get("proposed_filename")
-        if not proposed:
-            continue
-        out.append((name, f"{row.get('destination') or 'Doc'}/{proposed}"))
-    return out
-
-
 def duplicate_sets(rows: list[dict[str, Any]]) -> dict[str, str]:
     """A letter for every file that wants a name another file also wants.
 
@@ -508,43 +489,172 @@ def rename_table(rows: list[dict[str, Any]],
     return out
 
 
-def confirm_renames(renames: list[tuple[str, str]], survey_id: str, held: int = 0,
-                    confirm: Any = None) -> bool:
-    """Ask once, for the whole list, and return whether the answer was yes.
+def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
+                doc_dir: Path | str) -> list[dict[str, Any]]:
+    """Every action this run proposes, as numbered plain sentences.
 
-    The question is asked ONLY when there is a rename to make, so a clean run
-    never stops for a keystroke. The panel above it says what will happen and
-    what will not: the ReadMe is never touched, nothing is overwritten, and a
-    file with no proposal stays where it is.
+    The screen used to end in a table and a question about "these
+    documents", and what would actually happen lived across three
+    different blocks. This is the one list a person reads before the one
+    yes: convert this, archive that copy, rename these.
 
-    A closed input is a no. A scheduled run has no keyboard, and taking
-    silence for consent would file documents nobody approved.
+    Order matters and is the order of execution: conversions first,
+    duplicate copies into the archive second, renames last, because a
+    rename of the kept copy only makes sense once its double is gone.
     """
-    if not renames:
+    plan: list[dict[str, Any]] = []
+
+    # 1) documents nobody can read that a converter could fix
+    for source, target in convertible_documents(Path(doc_dir)):
+        plan.append({
+            "kind": "convert", "file": source.name, "target": target.name,
+            "sentence": (f"Convert {source.name} into {target.name}. The "
+                         f"original moves to Doc/{ARCHIVE_DIRNAME}; the new "
+                         "file is read on the next check."),
+        })
+
+    # 2) byte-identical duplicates: keep one, archive the rest.
+    #    Grouped by the name both want, then by hash, so only files that
+    #    really hold the same bytes are called copies. Since collision
+    #    resolution renames different bytes apart, a surviving collision
+    #    group is normally one hash; the check stays, so a group this run
+    #    cannot prove identical is never quietly archived.
+    archived: set[str] = set()
+    by_target: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        conditions = row.get("blocking_conditions") or []
+        if "duplicate_proposed_filename" not in conditions:
+            continue
+        if not row.get("proposed_filename") or not row.get("file_hash"):
+            continue
+        by_target.setdefault(row["proposed_filename"], []).append(row)
+    for target, group in sorted(by_target.items()):
+        by_hash: dict[str, list[dict[str, Any]]] = {}
+        for row in sorted(group, key=lambda r: r["original_filename"]):
+            by_hash.setdefault(row["file_hash"], []).append(row)
+        for twins in by_hash.values():
+            if len(twins) < 2:
+                continue
+            keep = twins[0]["original_filename"]
+            for row in twins[1:]:
+                name = row["original_filename"]
+                archived.add(name)
+                plan.append({
+                    "kind": "archive_duplicate", "file": name,
+                    "duplicate_of": keep,
+                    "sentence": (f"{name} holds the same bytes as {keep}. "
+                                 f"{name} moves to Doc/{ARCHIVE_DIRNAME}."),
+                })
+
+    # 3) the renames, minus the copies that just left for the archive
+    for current, proposed, _flag in rename_table(rows, actions):
+        if current in archived:
+            continue
+        row = next((r for r in rows if r["original_filename"] == current), {})
+        dest = row.get("destination") or "Doc"
+        plan.append({
+            "kind": "rename", "file": current, "target": proposed,
+            "sentence": f"Rename {current} to {proposed} and file it into {dest}.",
+        })
+    return plan
+
+
+def confirm_actions(plan: list[dict[str, Any]], survey_id: str, held: int = 0,
+                    confirm: Any = None) -> bool:
+    """Show the numbered plan, ask ONCE, return whether the answer was yes.
+
+    Nothing has happened when this runs, so every answer is safe and a no
+    costs only the reading. A closed input is a no: a scheduled run has no
+    keyboard, and silence is never consent.
+    """
+    if not plan:
         return False
-    # Resolved here, not in the signature: a default of ``input`` would bind
-    # the builtin at import time, and a test that replaces it would be
-    # ignored while looking like it worked.
     confirm = confirm or input
     ui = _ui()
-    lines = [f"RENAME AND FILE {len(renames)} document(s) in {survey_id}.",
-             "Nothing is overwritten. The ReadMe is never renamed or moved."]
+    lines = [f"Proposed actions for {survey_id} ({len(plan)}):", ""]
+    lines += [f"  {i}. {step['sentence']}" for i, step in enumerate(plan, 1)]
+    lines += ["", "Nothing is deleted and nothing is overwritten."]
     if held:
         lines.append(f"{held} file(s) stay where they are until a person decides.")
+    lines.append("Every action done is written to the document log.")
     if ui:
-        ui.confirm_panel("file these documents", lines)
+        ui.confirm_panel("do these proposed actions", [
+            *lines, "",
+            "Yes, y or yeah all mean yes. Anything else means no, "
+            "including Enter."])
     else:
         for line in lines:
             print(line)
     try:
-        answer = confirm("  Type yes to file these documents: ")
+        answer = confirm("  Confirm these proposed actions? (y/n): ")
     except EOFError:
-        print("  no keyboard, so nothing was filed.")
-        return False
+        answer = ""
     return _yes(answer)
 
 
-# --- the state ------------------------------------------------------------
+def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
+                 log: Any = None) -> dict[str, Any]:
+    """Do the confirmed disk actions: conversions and duplicate archiving.
+
+    Renames are NOT done here; the filing step owns them, with its audit
+    and its verify pass. This does only what filing cannot: turn an
+    unreadable file into a readable one, and move a spare copy aside.
+
+    Every action is logged the moment it lands, never at the end, so a
+    stop halfway loses notes about nothing that actually happened. Each
+    failure is recorded and the rest of the plan still runs: one stuck
+    file must not hold the other actions hostage.
+    """
+    doc_dir = Path(doc_dir)
+    archive = doc_dir / ARCHIVE_DIRNAME
+    outcome: dict[str, Any] = {"converted": [], "archived": [], "failed": []}
+    converter = None
+
+    def to_archive(source: Path, why: str) -> str:
+        """Move one file into the archive. Returns "" or the reason not."""
+        target = archive / source.name
+        if target.exists():
+            return f"{ARCHIVE_DIRNAME}/{source.name} already exists"
+        try:
+            archive.mkdir(parents=True, exist_ok=True)
+            source.replace(target)
+        except OSError as exc:
+            return str(exc)
+        outcome["archived"].append(source.name)
+        if log is not None:
+            log.record("archived", **{"file": source.name,
+                                      "to": f"Doc/{ARCHIVE_DIRNAME}",
+                                      "why": why})
+        return ""
+
+    for step in plan:
+        if step["kind"] == "convert":
+            source = doc_dir / step["file"]
+            target = doc_dir / step["target"]
+            if converter is None:
+                converter = find_converter()
+            if converter is None:
+                outcome["failed"].append((step["file"], "no converter installed"))
+                continue
+            problem = convert_one(source, target, converter)
+            if problem:
+                outcome["failed"].append((step["file"], problem))
+                continue
+            outcome["converted"].append(step["file"])
+            if log is not None:
+                log.record("converted", **{"from": step["file"],
+                                           "to": step["target"],
+                                           "converter": converter[0],
+                                           "actor": "person"})
+            problem = to_archive(source, "converted to a readable format")
+            if problem:
+                outcome["failed"].append((step["file"], problem))
+        elif step["kind"] == "archive_duplicate":
+            problem = to_archive(doc_dir / step["file"],
+                                 f"same bytes as {step['duplicate_of']}")
+            if problem:
+                outcome["failed"].append((step["file"], problem))
+    return outcome
 
 
 def state_of(folders: FolderReport, manifest: IntakeManifest, rows: list[dict[str, Any]],
