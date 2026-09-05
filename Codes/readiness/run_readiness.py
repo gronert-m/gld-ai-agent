@@ -1062,7 +1062,7 @@ def main() -> None:
             mark, finding = "FAIL", finding + "; a file failed to move"
         board_replace(mark, "doc-review", finding, _LAST_ELAPSED)
 
-    def build_chat_command(with_docs: bool) -> list[str]:
+    def build_chat_command(with_docs: bool = True) -> list[str]:
         """The agent's command line, scoped to what it may look at.
 
         The data agent is given the metadata folder only. Handing it the
@@ -1235,8 +1235,13 @@ def main() -> None:
         # model calls; it did not buy permission to move a file, and the
         # two consents stay separate. A run with no keyboard declines
         # every action and files nothing.
+        # --metadata-dir routes doc_log.jsonl and the waivers into the
+        # metadata folder, beside data_log.jsonl. The harmonization-prep
+        # gate reads both logs from there; without this flag the doc log
+        # landed in docreview/ and the gate read doc-review as never run.
         doc_cmd = [str(CODES / "docreview" / "run_full.py"),
                    "--doc-dir", str(doc_dir), "--out", str(docreview_dir),
+                   "--metadata-dir", str(metadata_dir),
                    "--model-config", str(live_config)]
         record_doc_review(run_step("doc-review", doc_cmd))
 
@@ -1269,6 +1274,9 @@ def main() -> None:
         ui.styled(f"\nDone. Reports are under {out_root}", wrap=False)
         return
     print("\n=== readiness chat ===")
+    # No argument: the final chat is over everything the run wrote, and
+    # the default (with_docs=True) says exactly that. build_chat_command
+    # still withholds --docs on its own when doc-review did not run.
     raise SystemExit(subprocess.run(build_chat_command()).returncode)
 
 

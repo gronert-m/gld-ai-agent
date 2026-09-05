@@ -905,10 +905,13 @@ confirmed conversion that fails is written to the document log as
 
 ## The run log
 
-Every doc-review run appends to `doc_log.jsonl` in the output folder, with
-`doc_log.md` rebuilt from it beside it. One line per decision or change: the
-run itself, each document filed, each document left for a person, a halt with
-its blocking codes, and a person's answer to the filing question.
+Every doc-review run appends to `doc_log.jsonl`, with `doc_log.md` rebuilt
+from it beside it. The log lives in the folder `--metadata-dir` names; the
+pipeline passes its metadata folder, so the doc log sits beside
+`data_log.jsonl`, where the harmonization-prep gate reads both. A standalone
+run without the flag keeps the log in `--out`. One line per decision or
+change: the run itself, each document filed, each document left for a person,
+a halt with its blocking codes, and each proposed action a person declined.
 
 JSON Lines and not one JSON array. Appending a line is a single write, so two
 sessions on the same survey cannot lose each other's entries. A damaged line

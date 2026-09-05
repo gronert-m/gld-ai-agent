@@ -573,6 +573,24 @@ class TestTheAgentOffer(unittest.TestCase):
     def test_a_backend_and_no_flag_means_offer_it(self) -> None:
         self.assertEqual("", self.reason())
 
+    def test_the_final_chat_call_matches_the_signature(self) -> None:
+        """The regression this pins: build_chat_command gained a required
+        with_docs parameter while the end-of-run call kept passing
+        nothing, so every run that reached the final chat died on a
+        TypeError. The no-argument call is the intended one (the final
+        chat covers everything), so the parameter must keep a default."""
+        source = Path(run_readiness.__file__).read_text()
+        self.assertIn("def build_chat_command(with_docs: bool = True)",
+                      source)
+
+    def test_doc_review_is_launched_with_the_metadata_dir(self) -> None:
+        """The harmonization-prep gate reads doc_log.jsonl from the
+        metadata folder. run_full writes it wherever --metadata-dir
+        says, so the pipeline must pass that flag or the gate reads
+        doc-review as never run."""
+        source = Path(run_readiness.__file__).read_text()
+        self.assertIn('"--metadata-dir", str(metadata_dir),', source)
+
     def test_no_chat_turns_it_off(self) -> None:
         self.assertEqual("--no-chat was given", self.reason(no_chat=True))
 

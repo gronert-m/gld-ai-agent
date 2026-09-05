@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import copy
 import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -146,6 +147,29 @@ def _write_outputs(
     return {"markdown": md_path, "csv": csv_path, "audit": log_path}
 
 
+def _log_home(out_dir: Path | str | None,
+              metadata_dir: Path | str | None = None) -> Path | None:
+    """Where the document log lives.
+
+    The pipeline passes its metadata folder, so doc_log.jsonl lands
+    beside data_log.jsonl, which is where the harmonization-prep gate
+    reads it. A standalone run keeps the log in --out, which is what
+    every earlier run did.
+    """
+    if metadata_dir:
+        return Path(metadata_dir)
+    return Path(out_dir) if out_dir else None
+
+
+def _waivers_file(out_dir: Path | str | None,
+                  metadata_dir: Path | str | None = None) -> Path | None:
+    """Where the waivers live: the metadata folder when the pipeline
+    names one, else the metadata sibling of --out."""
+    if metadata_dir:
+        return Path(metadata_dir) / "waivers.json"
+    return Path(out_dir).parent / "metadata" / "waivers.json" if out_dir else None
+
+
 def run_full(
     doc_dir: Path | str,
     responses_path: Path | str | None,
@@ -158,6 +182,7 @@ def run_full(
     decide_live: Any = None,
     out_dir: Path | str | None = None,
     confirm_fn: Any = None,
+    metadata_dir: Path | str | None = None,
 ) -> dict[str, Any]:
     """Run the read path then the filing write path.
 
@@ -202,7 +227,8 @@ def run_full(
     approved_renames: set[str] = set()
     executed_any = False
     archived_any = False
-    log = _log(Path(out_dir), result, run_id) if out_dir else None
+    log_home = _log_home(out_dir, metadata_dir)
+    log = _log(log_home, result, run_id) if log_home else None
     if asked and plan:
         live = False
         confirm = confirm_fn or input
@@ -213,7 +239,7 @@ def run_full(
                 return
             if not doc_check.ask_agent_first(confirm):
                 return
-            subprocess.run(_agent_command(out_dir, doc_dir))
+            subprocess.run(_agent_command(out_dir, doc_dir, metadata_dir))
             # The agent can waive, rename, move and convert, so the rows
             # in hand describe a survey that may no longer exist. Read it
             # again (cached) before any action is judged against it.
@@ -289,8 +315,7 @@ def run_full(
                 doc_dir, responses_path, contracts, run_id, timestamp,
                 config=config, provider=provider,
             )
-            waivers_path = (Path(out_dir).parent / "metadata" / "waivers.json"
-                            if out_dir else None)
+            waivers_path = _waivers_file(out_dir, metadata_dir)
             print()
             # The state the run RECORDS is this one, after the actions,
             # not the one the first screen showed. The harmonization-prep
@@ -356,17 +381,24 @@ def _log(out_dir: Path, result: Any, run_id: str | None) -> Any:
 
 
 def record_run(out_dir: Path, result: Any, state: str, filing: Any,
-               doc_dir: Path, run_id: str | None = None) -> None:
+               doc_dir: Path, run_id: str | None = None,
+               metadata_dir: Path | str | None = None) -> None:
     """Everything this doc-review run did, in the document log.
 
     One entry for the run, one per document filed, one per document left
     for a person, and one when the batch was blocked. Reading a document
     is not an entry: that is the review table's business.
     """
-    log = _log(out_dir, result, run_id)
+    log = _log(_log_home(out_dir, metadata_dir), result, run_id)
     if log is None:
         return
     by_name = {row.get("original_filename"): row for row in result.rows}
+    # A waived file must not be logged as waiting for a person: the
+    # person decided, and the waiver is that decision's record. Logging
+    # needs_human anyway would grow the "still waiting" note run after
+    # run for a file nobody is waiting on.
+    waivers = doc_check.load_waivers(_waivers_file(out_dir, metadata_dir),
+                                     doc_dir)
     summary = result.summary or {}
     if state == "BLOCKED" and not summary.get("halted"):
         # The screen said BLOCKED, the person approved the plan, and the
@@ -400,6 +432,8 @@ def record_run(out_dir: Path, result: Any, state: str, filing: Any,
         })
     for row in result.rows:
         if row.get("recommended_action") == "needs_human":
+            if str(row.get("original_filename") or "") in waivers:
+                continue
             log.record("needs_human", outcome="skipped",
                        file=row.get("original_filename"),
                        why=(row.get("blocking_conditions") or ["a person must decide"])[0]
@@ -434,7 +468,8 @@ def _ui_or_none() -> Any:
         return None
 
 
-def _agent_command(out_dir: Path | str, doc_dir: Path | str) -> list[str]:
+def _agent_command(out_dir: Path | str, doc_dir: Path | str,
+                   metadata_dir: Path | str | None = None) -> list[str]:
     """The doc-check agent's command line, from inside doc-review.
 
     The chat reads whatever report folders it is given; here that is this
@@ -450,7 +485,8 @@ def _agent_command(out_dir: Path | str, doc_dir: Path | str) -> list[str]:
                "--docs", str(out_dir),
                "--survey", str(Path(doc_dir).resolve().parent),
                "--provider", provider]
-    metadata = Path(out_dir).parent / "metadata"
+    metadata = (Path(metadata_dir) if metadata_dir
+                else Path(out_dir).parent / "metadata")
     if metadata.is_dir():
         command += ["--data", str(metadata)]
     return command
@@ -469,7 +505,8 @@ def _history(out_dir: Path | str | None) -> Any:
 
 def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
                    ask: bool, default: bool = False,
-                   out_dir: Path | str | None = None) -> bool:
+                   out_dir: Path | str | None = None,
+                   metadata_dir: Path | str | None = None) -> bool:
     """Print the doc-check screen and LIST the proposed actions.
 
     Returns (live_default, state, interactive, plan). Nothing is asked
@@ -497,12 +534,11 @@ def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
     live off here would record the halted run as a dry run, and its audit
     would then say ``filed`` about files that never moved.
     """
-    waivers_path = (Path(out_dir).parent / "metadata" / "waivers.json"
-                    if out_dir else None)
+    waivers_path = _waivers_file(out_dir, metadata_dir)
     state = doc_check.terminal_report(
         result.manifest, result.rows, result.summary, contracts, doc_dir,
-        report_path=None, history=_history(out_dir), save_to=out_dir,
-        waivers_path=waivers_path,
+        report_path=None, history=_history(_log_home(out_dir, metadata_dir)),
+        save_to=out_dir, waivers_path=waivers_path,
     )
     if not ask:
         return default, state, False, []
@@ -549,7 +585,7 @@ def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
     planned |= {step.get("duplicate_of") for step in plan
                 if step.get("kind") == "archive_duplicate"}
     held = sum(1 for name, action in actions.items()
-               if action not in ("AF",) and name not in planned)
+               if action not in ("AF", "WA") and name not in planned)
     if held:
         lines += ["", f"{held} file(s) stay where they are until a person "
                       "decides."]
@@ -613,6 +649,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="Path to the frozen contracts (Environment Prepping).")
     parser.add_argument("--out", default=str(MODULE_DIR / "out"),
                         help="Output directory (inside the module; never the survey folder).")
+    parser.add_argument("--metadata-dir", default=None,
+                        help="The pipeline's metadata folder. The document log and the "
+                             "waivers live there, beside data_log.jsonl, which is where "
+                             "the harmonization-prep gate reads them. Left unset, the "
+                             "log stays in --out and the waivers beside it.")
     parser.add_argument("--run-id", default="RUN_LOCAL", help="Injected run id (deterministic).")
     parser.add_argument("--timestamp", default="1970-01-01T00:00:00Z",
                         help="Injected ISO timestamp (deterministic).")
@@ -642,7 +683,8 @@ def main(argv: list[str] | None = None) -> int:
         # run that dies later must not lose the note about it.
         doc_check.offer_conversion(
             Path(args.doc_dir),
-            log=_conversion_log(Path(args.out), Path(args.doc_dir),
+            log=_conversion_log(_log_home(args.out, args.metadata_dir),
+                                Path(args.doc_dir),
                                 contracts, args.run_id))
 
     # The screen prints on every path. What changes is whether it then asks:
@@ -651,7 +693,8 @@ def main(argv: list[str] | None = None) -> int:
     def decide(result: Any) -> bool:
         return screen_and_ask(result, contracts, args.doc_dir,
                               ask=not args.live and not args.no_ask,
-                              default=args.live, out_dir=args.out)
+                              default=args.live, out_dir=args.out,
+                              metadata_dir=args.metadata_dir)
 
     # (the closure above returns the 4-tuple run_full unpacks)
 
@@ -659,7 +702,7 @@ def main(argv: list[str] | None = None) -> int:
         bundle = run_full(
             args.doc_dir, args.responses, contracts, args.run_id, args.timestamp,
             live=args.live, config=config, decide_live=decide,
-            out_dir=args.out,
+            out_dir=args.out, metadata_dir=args.metadata_dir,
         )
     except run_read_path.CostGuardExceeded as exc:
         # Before any model call and before any file moved.
@@ -674,7 +717,8 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     paths = _write_outputs(bundle["result"], bundle["audit_entries"], Path(args.out), args.run_id)
     record_run(Path(args.out), bundle["result"], bundle.get("state") or "",
-               bundle["filing"], Path(args.doc_dir), args.run_id)
+               bundle["filing"], Path(args.doc_dir), args.run_id,
+               metadata_dir=args.metadata_dir)
     # The filing report is the truth about what moved, not the flag that was
     # typed: an answer of no turns a --live-less run into a dry run, and the
     # summary has to say what actually happened.

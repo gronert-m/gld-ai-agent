@@ -1187,6 +1187,105 @@ class TestTheFilingSeam(unittest.TestCase):
                       or p.name.startswith("GEO_2024_LFS_Q-")]
         self.assertEqual([], filed_into, "a file was filed on a halted batch")
 
+    def test_a_yes_to_the_agent_question_launches_the_chat(self):
+        """The regression this pins: run_full called subprocess.run
+        without importing subprocess, so the FIRST yes to the agent
+        question died on a NameError. The chat program itself is mocked;
+        what matters is that the command is built and launched, and that
+        the action questions still follow."""
+        doc = self.survey()
+        out = self.tmp / "out"
+        (self.tmp / "metadata").mkdir()
+        argv = ["--doc-dir", str(doc), "--responses", str(_support.CLEAN_RESPONSES),
+                "--out", str(out), "--metadata-dir", str(self.tmp / "metadata"),
+                "--run-id", "SEAM", "--timestamp", "1970-01-01T00:00:00Z"]
+        script = iter(("yes", "no", "no"))
+        asked: list[str] = []
+        launched: list[list[str]] = []
+        buf = io.StringIO()
+        with mock.patch("builtins.input",
+                        lambda prompt="": (asked.append(prompt),
+                                           next(script))[1]), \
+                mock.patch("subprocess.run",
+                           lambda cmd, *a, **k: launched.append(list(cmd))), \
+                redirect_stdout(buf):
+            code = run_full.main(argv)
+        self.assertEqual(code, 0)
+        self.assertEqual(1, len(launched))
+        joined = " ".join(launched[0])
+        self.assertIn("readiness_chat.py", joined)
+        self.assertIn("--docs", joined)
+        self.assertIn(str(self.tmp / "metadata"), joined)
+        # The agent question does not swallow the action questions.
+        self.assertEqual(3, len(asked))
+        self.assertIn("Do this? (y/n)", asked[1])
+
+    def test_metadata_dir_routes_the_log_beside_the_data_log(self):
+        """The harmonization-prep gate reads doc_log.jsonl from the
+        metadata folder. Without --metadata-dir the log landed in the
+        docreview out folder and the gate read doc-review as never run."""
+        doc = self.survey()
+        out = self.tmp / "out"
+        metadata = self.tmp / "metadata"
+        metadata.mkdir()
+        argv = ["--doc-dir", str(doc), "--responses", str(_support.CLEAN_RESPONSES),
+                "--out", str(out), "--metadata-dir", str(metadata),
+                "--run-id", "SEAM", "--timestamp", "1970-01-01T00:00:00Z"]
+        script = iter(("no", "no", "no"))
+        buf = io.StringIO()
+        with mock.patch("builtins.input", lambda prompt="": next(script)), \
+                redirect_stdout(buf):
+            code = run_full.main(argv)
+        self.assertEqual(code, 0)
+        self.assertTrue((metadata / "doc_log.jsonl").is_file())
+        self.assertFalse((out / "doc_log.jsonl").exists())
+        entries = [json.loads(line) for line
+                   in (metadata / "doc_log.jsonl").read_text().splitlines()
+                   if line.strip()]
+        kinds = [e.get("kind") for e in entries if e.get("kind")]
+        self.assertIn("consent", kinds)
+        self.assertIn("run", kinds)
+        # And the prep gate's own reader finds the run.
+        sys.path.insert(0, str(Path(doc_check.__file__).resolve().parents[1]
+                               / "readiness"))
+        import runlog  # noqa: PLC0415
+        history = runlog.History(metadata, "doc")
+        self.assertEqual(1, history.run_count())
+
+    def test_a_waived_file_is_neither_held_nor_logged_as_waiting(self):
+        """A waiver IS the person's decision. The screen must not count
+        the file as waiting for one, and the log must not record it as
+        needs_human, or the "still waiting" note would grow run after
+        run for a file nobody is waiting on."""
+        doc = self.survey()
+        root = doc.parent
+        out = self.tmp / "out"
+        metadata = self.tmp / "metadata"
+        metadata.mkdir()
+        sys.path.insert(0, str(Path(doc_check.__file__).resolve().parents[1]
+                               / "readiness"))
+        import survey_tools  # noqa: PLC0415
+        tools = survey_tools.SurveyTools(root, metadata_dir=metadata)
+        tools.waive("Doc/empty.pdf", "fine, known-empty placeholder",
+                    confirm=lambda prompt: "y")
+        argv = ["--doc-dir", str(doc), "--responses", str(_support.CLEAN_RESPONSES),
+                "--out", str(out), "--metadata-dir", str(metadata),
+                "--run-id", "SEAM", "--timestamp", "1970-01-01T00:00:00Z"]
+        script = iter(("no", "no", "no"))
+        buf = io.StringIO()
+        with mock.patch("builtins.input", lambda prompt="": next(script)), \
+                redirect_stdout(buf):
+            code = run_full.main(argv)
+        self.assertEqual(code, 0)
+        text = buf.getvalue()
+        self.assertIn("waived: fine, known-empty placeholder", text)
+        self.assertNotIn("stay where they are", text)
+        entries = [json.loads(line) for line
+                   in (metadata / "doc_log.jsonl").read_text().splitlines()
+                   if line.strip()]
+        waiting = [e for e in entries if e.get("kind") == "needs_human"]
+        self.assertEqual([], waiting)
+
     def test_a_failed_action_is_said_in_red_and_the_agent_is_offered_again(self):
         """The user's words: if the action cannot be done, say so in a red
         line and offer the agent again. The disk stays untouched."""
