@@ -601,6 +601,25 @@ class TestTheAgentOffer(unittest.TestCase):
         self.assertEqual("", self.reason())
 
 
+class TestTheAgentBoxSaysHowToLeave(unittest.TestCase):
+    """The one line in that box a person cannot work out for themselves.
+
+    Somebody who does not know opens the agent, finishes, and then sits at
+    a prompt wondering whether closing the window loses the run.
+    """
+
+    def test_exit_is_what_the_chat_actually_accepts(self) -> None:
+        """The box tells people to type exit. This checks the chat still
+        takes that word, so the instruction cannot rot."""
+        source = (Path(run_readiness.__file__).resolve().parent
+                  / "readiness_chat.py").read_text(encoding="utf-8")
+        self.assertIn('if user.lower() in {"exit", "quit"}', source)
+
+    def test_the_run_tells_people_to_type_it(self) -> None:
+        source = Path(run_readiness.__file__).read_text(encoding="utf-8")
+        self.assertIn("Type exit in the agent when you are done", source)
+
+
 class TestTheBoardAgreesWithDataCheck(unittest.TestCase):
     """The board and data-check's own tally must say the same thing.
 

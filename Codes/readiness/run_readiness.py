@@ -1200,26 +1200,16 @@ def main() -> None:
 
         if not needs_question:
             board_row("skip", "conversion", "nothing left to convert")
-            # Nothing to decide about the data, so the only question left is
-            # whether to carry on. This is a courtesy, not a gate: going on
-            # writes nothing and spends nothing, and doc-review has its own
-            # billable question. So it is asked ONLY when someone is at the
-            # keyboard to answer. A piped or scheduled run carries on, where
-            # treating silence as a no would strand it here forever.
-            if args.docs_live is not False and sys.stdin.isatty():
-                ui.styled_pair("Nothing to convert",
-                               "the data is ready. doc-review reads the "
-                               "documents next.", "")
-                try:
-                    answer = ui.ask("  Type yes to go on, or no to stop here: ")
-                except EOFError:
-                    answer = "yes"
-                if answer.strip().lower() not in ("", "y", "yes"):
-                    print("   stopped here. The reports are written.")
-                    print_board()
-                    _verdict_summary(metadata_dir, accepted["report"])
-                    ui.styled(f"\nDone. Reports are under {out_root}", wrap=False)
-                    return
+            # There used to be a courtesy question here, whether to carry
+            # on, which changed nothing either way. The agent question a
+            # few lines below now asks something real at the same moment,
+            # and two questions in a row, the first of them empty, is how
+            # people learn to stop reading them. Only the next step is
+            # named, and only when the agent will really be offered.
+            ui.styled_pair("Nothing to convert", "the data is ready.", "")
+            if not agent_offer_reason(args.no_chat, detect_model_backend()):
+                ui.styled("Would you like to spawn the data-check agent? "
+                          "If not, we go on to doc-check.", "dim")
         elif stata_exe is None:
             # Asked nothing: the step cannot run, so there is no decision
             # to spend. The remedy is the answer, not the question.
@@ -1343,20 +1333,40 @@ def main() -> None:
             # read. The remedy is in the run header, said once for the run.
             print(f"   not offered: {reason}.")
             return
-        # Two lines and the question. No panel: the agent's own verbs each
-        # ask again before they change anything, so the only facts a person
-        # needs here are that it costs money and what happens when they
-        # leave. The panel is for the gates that move files.
-        after = ("data-check runs again." if scope == "data" else
-                 "this run asks before checking the documents again.")
-        ui.styled(f"This step is BILLABLE. When you leave it, {after}",
-                  "yellow")
-        try:
-            answer = ui.ask("  Type yes to open the agent: ")
-        except EOFError:
-            # No keyboard. Silence is not consent for a billable step.
-            answer = ""
-        if not ui.is_yes(answer):
+        # HOW TO LEAVE IT is the line that earns its place here. A person
+        # who does not know that opens the agent, finishes, and then sits
+        # in a prompt wondering whether closing the window loses the run.
+        if scope == "data":
+            title, subject, after = ("open the data check agent",
+                                     "the data check",
+                                     "re-checks the data and goes on to "
+                                     "doc-review")
+            reads = ["  It answers questions about it: which datasets",
+                     "  disagree, why one could not be read, and what the",
+                     "  conversion did."]
+        else:
+            title, subject, after = ("open the document agent",
+                                     "the document check",
+                                     "asks whether to check the documents "
+                                     "again")
+            reads = ["  It answers questions about it: which documents were",
+                     "  filed, which were left for a person, and why each one",
+                     "  was named as it was."]
+        lines = [
+            f"OPEN the harmonization readiness agent over {subject}.",
+            "",
+            *reads,
+            "",
+            "  It can act on what it finds: waive a finding, rename a file,",
+            "  move one. Every change prints first and waits for a typed yes",
+            "  of its own, and each one is written to chat_changes.json.",
+            "  Nothing is deleted.",
+            "",
+            f"Type exit in the agent when you are done. The run then {after}.",
+            "",
+            "This step is BILLABLE.",
+        ]
+        if not ask_to("open the agent", lines, title):
             print("   not opened.")
             return
         print()
