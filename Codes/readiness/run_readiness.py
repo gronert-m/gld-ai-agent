@@ -1343,42 +1343,27 @@ def main() -> None:
             # read. The remedy is in the run header, said once for the run.
             print(f"   not offered: {reason}.")
             return
-        if scope == "data":
-            lines = [
-                "OPEN an agent over the data checks.",
-                "",
-                "  It reads the data-check and conversion reports and",
-                "  answers questions about them. Its verbs that CHANGE",
-                "  something, waive, rename and move, each print the exact",
-                "  change and wait for a typed yes of their own. Nothing",
-                "  is deleted.",
-                "",
-                "It has not seen the documents. doc-review has not run yet.",
-                "",
-                "Answering a question sends those reports to the model, so",
-                "this step is BILLABLE.",
-                "",
-                "When you leave it, data-check runs again, which is free,",
-                "so anything you settle counts on the board.",
-            ]
-        else:
-            lines = [
-                "OPEN an agent over the documents.",
-                "",
-                "  It reads the doc-review reports, and the data reports",
-                "  too, and answers questions about them. Its verbs that",
-                "  CHANGE something, waive, rename and move, each print the",
-                "  exact change and wait for a typed yes of their own.",
-                "  Nothing is deleted.",
-                "",
-                "Answering a question sends those reports to the model, so",
-                "this step is BILLABLE.",
-                "",
-                "When you leave it, this run asks before checking the",
-                "documents again.",
-            ]
-        label = "data agent" if scope == "data" else "document agent"
-        if not ask_to(f"open the {label}", lines, f"open the {label}"):
+        # Short on purpose. The box used to list which reports the agent
+        # reads, which is the pipeline's business and not the reader's:
+        # what a person needs to decide is what it can change, what it
+        # costs, and what happens when they leave.
+        after = ("When you leave it, data-check runs again."
+                 if scope == "data" else
+                 "When you leave it, this run asks before checking the "
+                 "documents again.")
+        lines = [
+            "OPEN the harmonization readiness agent.",
+            "",
+            "  It answers questions about this survey, and can waive,",
+            "  rename and move things. Every change it makes prints first",
+            "  and waits for a typed yes of its own. Nothing is deleted.",
+            "",
+            "This step is BILLABLE.",
+            "",
+            after,
+        ]
+        if not ask_to("open the agent", lines,
+                      "open the harmonization readiness agent"):
             print("   not opened.")
             return
         print()

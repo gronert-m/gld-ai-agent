@@ -28,15 +28,14 @@ Are this survey's data and documents in order? That is the whole question.
 2. **conversion** shows the plan and waits for a typed yes. On a yes it runs
    Stata, then re-runs data-check, so the table you read last is the one
    that judged the new `.dta` files.
-3. **the data agent** is offered once the datasets are settled and **before
-   doc-review spends anything**, so you can work on the data without buying
-   document classification first. It sees the data reports only. Leaving it
-   re-runs data-check, which is free, so anything you settle counts.
+3. **the harmonization readiness agent** is offered once the datasets are
+   settled and **before doc-review spends anything**, so you can work on the
+   data without buying document classification first. Leaving it re-runs
+   data-check, which is free, so anything you settle counts.
 4. **doc-review** asks whether to spend on classifying, prints the doc-check
    screen, and then asks a second time before it files or renames anything.
-5. **the document agent** is the same, over the documents, and it sees both
-   sets of reports. Leaving it **asks** before re-checking, because that one
-   sends documents to the model again.
+5. **the agent again**, this time over the documents. Leaving it **asks**
+   before re-checking, because that one sends documents to the model again.
 6. **the summary** prints the board and the readiness verdict, over data and
    documents only.
 
