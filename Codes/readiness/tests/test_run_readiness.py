@@ -558,8 +558,26 @@ class TestTheAgentOffer(unittest.TestCase):
     on screen and nothing about labels is in the way yet.
     """
 
-    def reason(self, no_chat=False, backend="wb_gateway") -> str:
-        return run_readiness.agent_offer_reason(no_chat, backend)
+    def reason(self, no_chat=False, backend="wb_gateway", scope="data",
+               ran_docs=True) -> str:
+        return run_readiness.agent_offer_reason(no_chat, backend, scope,
+                                                ran_docs)
+
+    def test_the_document_agent_is_not_offered_when_doc_review_did_not_run(self) -> None:
+        """Two reasons at once. There is no document report to open, and
+        the person has usually just declined the billable document step,
+        so asking them to spend again in the next breath ignores the
+        answer they gave."""
+        self.assertEqual("doc-review did not run, so there is nothing here "
+                         "to read",
+                         self.reason(scope="documents", ran_docs=False))
+
+    def test_the_document_agent_is_offered_when_doc_review_ran(self) -> None:
+        self.assertEqual("", self.reason(scope="documents", ran_docs=True))
+
+    def test_the_data_agent_does_not_care_whether_doc_review_ran(self) -> None:
+        """It is offered BEFORE doc-review, so it cannot depend on it."""
+        self.assertEqual("", self.reason(scope="data", ran_docs=False))
 
     def test_a_backend_and_no_flag_means_offer_it(self) -> None:
         self.assertEqual("", self.reason())

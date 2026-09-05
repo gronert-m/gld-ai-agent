@@ -17,35 +17,39 @@ in order? That is the whole question, and nothing else belongs in it.
   2. conversion      offered when .dta files are missing: the plan is shown,
                      a person types yes, Stata writes into Data/Stata, and
                      data-check re-runs so the fresh .dta files are verified
-  3. doc-review      first moves mis-named files back OUT of the
+  3. the data agent  offered once the datasets are settled and BEFORE
+                     doc-review spends anything, so a person can work on the
+                     data without buying document classification first. It
+                     closes back into a free re-run of data-check
+  4. doc-review      first moves mis-named files back OUT of the
                      Doc/Questionnaires and Doc/Technical subfolders (files
                      whose names do not follow the GFFS standard cannot be
                      trusted as filed), then classifies everything at the top
                      of Doc (billable; after its own question)
-  4. the summary     the board and the readiness verdict, over data and
+  5. the doc agent   the same, over the documents. Not offered when
+                     doc-review did not run: there is no report to open, and
+                     the person has usually just declined that billable
+                     step. It asks before re-checking, because that one
+                     sends documents to the model again
+  6. the summary     the board and the readiness verdict, over data and
                      documents only
-  5. the agent       offered once the data and the documents are done, over
-                     what the checks just wrote. It can waive, rename and
-                     move, each behind its own typed yes. Leaving it does
-                     NOT end the run: both checks run again, so anything
-                     settled counts in this run and not the next one
 
 PHASE TWO, the variable and categories work. Offered ONLY when phase one
 came out clear on both data-check and doc-review. There is no point
 profiling variables in a dataset that is still going to be converted, or
 labelling a survey whose documents nobody has filed yet.
 
-  6. the profiles    Stata builds the variable profile and the categories
+  7. the profiles    Stata builds the variable profile and the categories
                      profile from the raw datasets into a workbook. It reads
                      them and writes nothing back
-  7. completeness    which variables and which categories have no label;
+  8. completeness    which variables and which categories have no label;
                      closes what it can from the survey's own do-files,
                      dictionaries and .sav twin. Free, local, report-only
-  8. label proposals asks a model to propose the rest from the survey's own
+  9. label proposals asks a model to propose the rest from the survey's own
                      documents (billable; after its own question), then
                      offers to write them into the workbook
 
-  9. the chat        a conversation over everything both phases wrote, with
+ 10. the chat        a conversation over everything both phases wrote, with
                      tools that read the survey's own files and a few gated
                      write tools (waive, rename, move) that each wait for a
                      typed yes
@@ -550,19 +554,30 @@ _MARK_WORDS = {"ok": "is clear", "review": "is waiting for a person",
                "skip": "did not run", "FAIL": "failed", "": "did not run"}
 
 
-def agent_offer_reason(no_chat: bool, backend: str | None) -> str:
-    """Why the agent should not be offered, or "" when it should be.
+def agent_offer_reason(no_chat: bool, backend: str | None,
+                       scope: str = "data", ran_docs: bool = True) -> str:
+    """Why this agent should not be offered, or "" when it should be.
 
     Pulled out of the run so it can be tested without a survey, a model or
-    a terminal. Two reasons only, and both are about the machine rather
-    than the survey: the agent was turned off, or there is nothing for it
-    to talk to. A survey with no findings is still offered the agent,
-    because a person may simply want to ask what the run found.
+    a terminal.
+
+    Three reasons. Two are about the machine: the agent was turned off, or
+    there is nothing for it to talk to. The third is about the run: the
+    document agent has no document report to open when doc-review did not
+    run, and in that case the person has usually just declined the
+    billable document step, so asking them to spend again in the next
+    breath ignores the answer they gave.
+
+    A survey with no FINDINGS is still offered its agent. Nothing to fix
+    is not a reason to withhold it, because a person may simply want to
+    ask what the run found.
     """
     if no_chat:
         return "--no-chat was given"
     if backend is None:
         return "no model backend"
+    if scope != "data" and not ran_docs:
+        return "doc-review did not run, so there is nothing here to read"
     return ""
 
 
@@ -1250,6 +1265,157 @@ def main() -> None:
                     mark, finding = conversion_row(code, accepted["report"])
                     board_row(mark, "conversion", finding, convert_elapsed)
 
+    ran_docs = False
+    needs_person: list[list[str]] = []
+    doc_cmd: list[str] = []
+
+    def record_doc_review(code: int) -> None:
+        """The doc-review row, from its own outputs. A re-run replaces it.
+
+        ONE function for the first run and for the re-run after the agent.
+        A second copy would drift, and the gate into phase two reads the
+        row this writes.
+        """
+        nonlocal ran_docs, needs_person
+        # Exit 1 is a per-file filing failure, which still writes the review
+        # table and the audit log. Only 2 and 3 mean nothing was produced.
+        ran_docs = code in (0, 1)
+        if not ran_docs:
+            board_replace("FAIL", "doc-review", f"exited with code {code}",
+                          _LAST_ELAPSED)
+            return
+        logs = sorted(docreview_dir.glob("doc_actions_*.log"),
+                      key=lambda path: path.stat().st_mtime)
+        newest = logs[-1] if logs else None
+        mark, finding, needs_person = doc_review_row(
+            docreview_dir / "review_table.csv", newest)
+        filed = filed_count(newest)
+        if filed:
+            finding += f"; {filed} filed"
+        if code == 1:
+            mark, finding = "FAIL", finding + "; a file failed to move"
+        board_replace(mark, "doc-review", finding, _LAST_ELAPSED)
+
+    def build_chat_command(with_docs: bool) -> list[str]:
+        """The agent's command line, scoped to what it may look at.
+
+        The data agent is given the metadata folder only. Handing it the
+        document folder before doc-review has run would point it at
+        reports that do not exist yet.
+        """
+        provider = args.provider
+        if (provider == "company" and not gld_settings.get("WB_TEAM_NAME")
+                and os.environ.get("ANTHROPIC_API_KEY")):
+            # The default provider needs the bank sign-in. On a machine
+            # that only has an Anthropic key, launching it anyway would
+            # fail after the checks already ran, so it follows the backend
+            # that exists.
+            print("(WB_TEAM_NAME is not set; the agent uses the anthropic "
+                  "provider)")
+            provider = "anthropic"
+        command = [sys.executable, str(HERE / "readiness_chat.py"),
+                   "--data", str(metadata_dir), "--survey", str(survey),
+                   "--provider", provider]
+        if with_docs and ran_docs:
+            command += ["--docs", str(docreview_dir)]
+        return command
+
+    def offer_agent(scope: str) -> None:
+        """Offer an agent over the check that has just finished.
+
+        One per check, beside the work, which is the same rule every other
+        question in this run follows. The data agent opens when the
+        datasets are settled and BEFORE doc-review spends anything, so a
+        person can look at the data without buying document classification
+        first. The document agent opens when the documents are named.
+
+        Each closes back into a re-run of ITS OWN check, so what it
+        settles counts on the board the phase-two gate reads.
+        """
+        reason = agent_offer_reason(args.no_chat, detect_model_backend(),
+                                    scope, ran_docs)
+        if reason == "--no-chat was given":
+            # Turned off for the whole run, so it does not announce itself.
+            return
+        ui.step("data agent" if scope == "data" else "document agent")
+        if reason:
+            # Asked nothing: it could not run on a yes, or has nothing to
+            # read. The remedy is in the run header, said once for the run.
+            print(f"   not offered: {reason}.")
+            return
+        if scope == "data":
+            lines = [
+                "OPEN an agent over the data checks.",
+                "",
+                "  It reads the data-check and conversion reports and",
+                "  answers questions about them. Its verbs that CHANGE",
+                "  something, waive, rename and move, each print the exact",
+                "  change and wait for a typed yes of their own. Nothing",
+                "  is deleted.",
+                "",
+                "It has not seen the documents. doc-review has not run yet.",
+                "",
+                "Answering a question sends those reports to the model, so",
+                "this step is BILLABLE.",
+                "",
+                "When you leave it, data-check runs again, which is free,",
+                "so anything you settle counts on the board.",
+            ]
+        else:
+            lines = [
+                "OPEN an agent over the documents.",
+                "",
+                "  It reads the doc-review reports, and the data reports",
+                "  too, and answers questions about them. Its verbs that",
+                "  CHANGE something, waive, rename and move, each print the",
+                "  exact change and wait for a typed yes of their own.",
+                "  Nothing is deleted.",
+                "",
+                "Answering a question sends those reports to the model, so",
+                "this step is BILLABLE.",
+                "",
+                "When you leave it, this run asks before checking the",
+                "documents again.",
+            ]
+        label = "data agent" if scope == "data" else "document agent"
+        if not ask_to(f"open the {label}", lines, f"open the {label}"):
+            print("   not opened.")
+            return
+        print()
+        subprocess.run(build_chat_command(with_docs=(scope != "data")))
+
+        if scope == "data":
+            # Free and local, so it is done rather than asked about. The
+            # box above said it would happen.
+            started = time.time()
+            record_data_check(
+                run_step("data-check (after the agent)",
+                         [str(CODES / "datacheck" / "data_check.py"), str(survey),
+                          "--metadata-dir", str(metadata_dir)]),
+                _LAST_ELAPSED, started)
+            return
+        if not doc_cmd:
+            return
+        # Re-running doc-review sends documents to the model again, so it
+        # is asked for rather than assumed, even though the answers come
+        # from the cache and an untouched folder costs nothing.
+        ui.step("after the document agent")
+        if not ask_to("check the documents again", [
+                "CHECK the documents again, so anything you settled in the",
+                "agent counts on the board.",
+                "",
+                "  The answers come from the cache, so a document nobody",
+                "  changed costs nothing. doc-review asks again on its own",
+                "  screen before it moves any file.",
+                "",
+                "Say no to keep the board as it is.",
+        ], "check the documents again"):
+            print("   the board keeps what the earlier run found.")
+            return
+        record_doc_review(run_step("doc-review (after the agent)", doc_cmd))
+
+    offer_agent("data")
+
     # -- who the model steps would touch, settled once ---------------------
     # The document step below and the label proposals at the end both need
     # these, and neither may ask anything before they are known.
@@ -1281,36 +1447,6 @@ def main() -> None:
     if docs_action == "ask" and not docs_approved:
         docs_skip_reason = "not confirmed"
 
-    ran_docs = False
-    needs_person: list[list[str]] = []
-    doc_cmd: list[str] = []
-
-    def record_doc_review(code: int) -> None:
-        """The doc-review row, from its own outputs. A re-run replaces it.
-
-        ONE function for the first run and for the re-run after the agent.
-        A second copy would drift, and the gate into phase two reads the
-        row this writes.
-        """
-        nonlocal ran_docs, needs_person
-        # Exit 1 is a per-file filing failure, which still writes the review
-        # table and the audit log. Only 2 and 3 mean nothing was produced.
-        ran_docs = code in (0, 1)
-        if not ran_docs:
-            board_replace("FAIL", "doc-review", f"exited with code {code}",
-                          _LAST_ELAPSED)
-            return
-        logs = sorted(docreview_dir.glob("doc_actions_*.log"),
-                      key=lambda path: path.stat().st_mtime)
-        newest = logs[-1] if logs else None
-        mark, finding, needs_person = doc_review_row(
-            docreview_dir / "review_table.csv", newest)
-        filed = filed_count(newest)
-        if filed:
-            finding += f"; {filed} filed"
-        if code == 1:
-            mark, finding = "FAIL", finding + "; a file failed to move"
-        board_replace(mark, "doc-review", finding, _LAST_ELAPSED)
     if doc_dir is None:
         print("   skipped: no Doc folder found in this survey.")
         board_row("skip", "doc-review", "no Doc folder found in this survey")
@@ -1376,6 +1512,8 @@ def main() -> None:
                       "--model-config", str(live_config)]
         record_doc_review(run_step("doc-review", doc_cmd))
 
+    offer_agent("documents")
+
 
     # -- end-of-run summary ------------------------------------------------
     # The board first, one line per step, then the verdict box. data-check
@@ -1393,120 +1531,6 @@ def main() -> None:
             print(f"  +{len(needs_person) - DETAIL_ROWS} more in review_table.md")
     _verdict_summary(metadata_dir, report)
 
-    def build_chat_command() -> list[str]:
-        """The agent's command line. ONE builder, for the agent offered
-        after readiness and for the chat at the end of the run."""
-        provider = args.provider
-        if (provider == "company" and not gld_settings.get("WB_TEAM_NAME")
-                and os.environ.get("ANTHROPIC_API_KEY")):
-            # The default provider needs the bank sign-in. On a machine
-            # that only has an Anthropic key, launching it anyway would
-            # fail after the checks already ran, so it follows the backend
-            # that exists.
-            print("(WB_TEAM_NAME is not set; the agent uses the anthropic "
-                  "provider)")
-            provider = "anthropic"
-        command = [sys.executable, str(HERE / "readiness_chat.py"),
-                   "--data", str(metadata_dir), "--survey", str(survey),
-                   "--provider", provider]
-        if ran_docs:
-            command += ["--docs", str(docreview_dir)]
-        return command
-
-    def recheck_after_the_agent() -> None:
-        """Run both checks again, so the gate judges the survey as it is
-        AFTER the agent changed it.
-
-        The agent can waive a finding, rename a file and move one. The
-        board it was handed describes the survey before all that, and the
-        gate reads the board. Without this a survey somebody has just
-        cleaned would still be told it is not ready, and the fix would only
-        count on the next run.
-
-        Doc-review is re-run with the SAME command, and its answers come
-        from the cache, so a re-run over documents nobody changed costs
-        nothing.
-        """
-        started = time.time()
-        record_data_check(
-            run_step("data-check (after the agent)",
-                     [str(CODES / "datacheck" / "data_check.py"), str(survey),
-                      "--metadata-dir", str(metadata_dir)]),
-            _LAST_ELAPSED, started)
-        if doc_cmd:
-            record_doc_review(run_step("doc-review (after the agent)", doc_cmd))
-        ui.step("summary, after the agent")
-        print_board()
-        _verdict_summary(metadata_dir, accepted["report"])
-
-    def offer_the_agent() -> None:
-        """Offer the agent once the data and the documents are done.
-
-        This is the moment it is worth having: every finding about the
-        survey is on screen, nothing about labels is in the way, and the
-        agent's own verbs (waive, rename, move) are exactly what those
-        findings need. It is offered on a clean survey too, because a
-        person may simply want to ask what the run found.
-
-        Leaving the agent does NOT end the run, but it does not carry on
-        by itself either. It asks. Re-running the checks is work nobody
-        asked for at that moment, and a person who has just settled what
-        they came for may well want to stop there.
-
-        Returns whether the run should carry on to the second phase.
-        """
-        reason = agent_offer_reason(args.no_chat, detect_model_backend())
-        if reason == "--no-chat was given":
-            # Turned off for the whole run, so it does not even announce
-            # itself. The same silence the end-of-run chat keeps.
-            return True
-        ui.step("agent")
-        if reason:
-            # Asked nothing: the agent cannot run, so there is no decision
-            # to make. The remedy is in the run header, said once.
-            print(f"   not offered: {reason}.")
-            return True
-        if not ask_to("open the agent", [
-                "OPEN the agent over what the checks just wrote.",
-                "",
-                "  It reads the data-check and doc-review reports and answers",
-                "  questions about them. Its verbs that CHANGE something,",
-                "  waive, rename and move, each print the exact change and",
-                "  wait for a typed yes of their own. Nothing is deleted.",
-                "",
-                "Answering a question sends those reports to the model, so",
-                "this step is BILLABLE.",
-                "",
-                "When you leave it, this run asks whether to check the",
-                "survey again and carry on.",
-        ], "open the agent"):
-            print("   not opened.")
-            return True
-        print()
-        subprocess.run(build_chat_command())
-
-        ui.step("after the agent")
-        if not ask_to("check again and carry on", [
-                "CHECK the survey again, then carry on to the variable and",
-                "categories work.",
-                "",
-                "  data-check and doc-review both run again, so anything you",
-                "  settled in the agent counts in this run and not the next",
-                "  one. Nothing is written to the survey by the checks",
-                "  themselves.",
-                "",
-                "Say no to stop here. Everything the run wrote is already on",
-                "disk, and running the command again picks up from what is",
-                "there now.",
-        ], "check again and carry on"):
-            print("   stopped after the agent. Nothing else was run.")
-            return False
-        recheck_after_the_agent()
-        return True
-
-    if not offer_the_agent():
-        ui.styled(f"\nDone. Reports are under {out_root}", wrap=False)
-        return
 
     def variable_and_categories_phase() -> None:
         """The second half: profile, completeness, then proposed labels.

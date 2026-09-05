@@ -28,17 +28,23 @@ Are this survey's data and documents in order? That is the whole question.
 2. **conversion** shows the plan and waits for a typed yes. On a yes it runs
    Stata, then re-runs data-check, so the table you read last is the one
    that judged the new `.dta` files.
-3. **doc-review** asks whether to spend on classifying, prints the doc-check
+3. **the data agent** is offered once the datasets are settled and **before
+   doc-review spends anything**, so you can work on the data without buying
+   document classification first. It sees the data reports only. Leaving it
+   re-runs data-check, which is free, so anything you settle counts.
+4. **doc-review** asks whether to spend on classifying, prints the doc-check
    screen, and then asks a second time before it files or renames anything.
-4. **the summary** prints the board and the readiness verdict, over data and
+5. **the document agent** is the same, over the documents, and it sees both
+   sets of reports. Leaving it **asks** before re-checking, because that one
+   sends documents to the model again.
+6. **the summary** prints the board and the readiness verdict, over data and
    documents only.
-5. **the agent** is offered over what the checks just wrote. It reads the
-   data-check and doc-review reports and answers questions about them, and its
-   verbs that change something (waive, rename, move) each wait for a typed yes
-   of their own. Leaving it does not end the run: **both checks run again**, so
-   anything you settle counts in this run rather than the next one. It is not
-   offered when `--no-chat` was given or when there is no model backend, since
-   it could not run on a yes.
+
+An agent is not offered when `--no-chat` was given or when there is no model
+backend, since it could not run on a yes. The document agent is also not
+offered when doc-review did not run: there is no report for it to open, and
+you have usually just declined that billable step, so asking you to spend
+again in the next breath would ignore the answer you gave.
 
 ### Phase two: variable and categories completeness
 
@@ -47,13 +53,13 @@ doc-review. Anything else, and the run names the step that is holding it up
 and stops. There is no point profiling variables in a dataset that is still
 going to be converted, or labelling a survey whose documents nobody has filed.
 
-6. **the profiles** are built by Stata from the raw datasets: the variable
+7. **the profiles** are built by Stata from the raw datasets: the variable
    profile and the categories profile, into a harmonizer workbook under the
    survey's own `Work` folder. Stata reads the datasets and writes nothing
    back to them.
-7. **completeness** prints a table of which variables and which categories
+8. **completeness** prints a table of which variables and which categories
    have no label, one row per dataset.
-8. **label proposals** ask whether to spend, now that the table has said how
+9. **label proposals** ask whether to spend, now that the table has said how
    many datasets have a gap, and then offer to write the proposals into the
    workbook.
 
