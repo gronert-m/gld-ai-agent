@@ -901,3 +901,40 @@ Over-stating is safe. Under-stating would be a bill nobody agreed to, and
 `Exception`, and `KeyboardInterrupt` is a `BaseException`, so Ctrl-C used to walk
 straight past the flush: a batch of twenty cost twenty calls, kept none of them,
 and the next run paid again.
+
+## Converting a document nobody can read, and archiving the original
+
+A `.doc`, `.rtf` or `.odt` cannot be read by this pipeline. Before anything is
+rated, the run offers to convert them, so a document converted here is read and
+classified in the same run instead of being reported unreadable and opened by
+hand later.
+
+**Two questions, not one.** Writing a new `.docx` beside an old `.doc` changes
+nothing that was already there. Creating a folder inside the survey's `Doc` and
+moving delivered files into it is a different thing, and it gets its own typed
+yes.
+
+1. *Convert these documents?* On a yes, each one is converted. The output goes
+   to a temporary folder and is moved into place only once it exists, so a
+   converter that fails halfway leaves nothing at the name the reader was
+   promised.
+2. *Create `Doc/archive` and move the originals into it?* On a yes, the folder
+   is created and each original is moved. On a no the originals stay at the top
+   of `Doc`, where they will keep being reported as unreadable.
+
+Nothing is deleted and nothing is overwritten. An original whose name is
+already taken in the archive stays where it is and is reported, because
+deciding which of two copies to keep is a person's job.
+
+**On the folder contract.** `gffs_folder_schema.yaml` lists `Doc/Questionnaires`
+and `Doc/Technical` as the only fixed names under `Doc`, so `archive` is outside
+that list. It is created only on a typed yes, nothing is ever filed into it, and
+the folder check reports it as a place the run did not look. Nothing treats it
+as part of the standard.
+
+**All of it is logged**, at the moment it happens rather than at the end of the
+run: the file is already changed on disk by then, and a run that dies before its
+summary must not lose the note about it. The log records the conversion, the
+folder creation and each move. In `doc_log.md` a converted-then-archived file is
+ONE row, `codes.doc -> codes.docx, the original is in Doc/archive`, because two
+rows for one file read as two files.

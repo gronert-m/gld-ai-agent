@@ -205,6 +205,9 @@ def sentence(entry: dict[str, Any]) -> str:
                 + (f" with {get('converter')}" if get("converter") else "") + ".")
     if kind == "filed":
         return f"Filed {_name(get('from'))} as {get('to')}."
+    if kind == "archived":
+        return (f"Moved {_name(get('file'))} into {get('to')}"
+                + (f": {get('why')}" if get("why") else "") + ".")
     if kind == "folder_created":
         return f"Created {get('path')}."
     if kind == "readme_moved":
@@ -276,6 +279,9 @@ def _journeys(group: list[dict[str, Any]]) -> list[str]:
     """
     converted = {_name(e.get("to")): _name(e.get("from"))
                  for e in group if e.get("kind") in ("converted", "converted_dataset")}
+    archived = {_name(e.get("file")): e.get("to")
+                for e in group if e.get("kind") == "archived"}
+    origins = set(converted.values())
     rows: list[str] = []
     for entry in group:
         kind = entry.get("kind")
@@ -285,10 +291,18 @@ def _journeys(group: list[dict[str, Any]]) -> list[str]:
             note = str(entry.get("certainty") or "")
             extra = " (converted first)" if origin != source else ""
             rows.append(f"| {origin} | {entry.get('to')} | {note}{extra} |")
+        elif kind == "archived" and _name(entry.get("file")) not in origins:
+            # An original that was converted is reported once, on the
+            # conversion's own row below. Two rows for one file read as two
+            # files, and a person counting them gets the wrong number.
+            rows.append(f"| {_name(entry.get('file'))} | {entry.get('to')} | "
+                        "moved out of the way |")
         elif kind == "needs_human":
             rows.append(f"| {_name(entry.get('file'))} | unchanged | a person must decide |")
     for target, origin in converted.items():
-        rows.append(f"| {origin} | {target} | converted, not filed |")
+        note = ("converted; the original is in " + str(archived[origin])
+                if origin in archived else "converted, not filed")
+        rows.append(f"| {origin} | {target} | {note} |")
     return rows
 
 

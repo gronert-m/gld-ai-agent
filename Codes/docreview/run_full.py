@@ -220,6 +220,24 @@ def runlog_module() -> Any:
     return runlog
 
 
+def _conversion_log(out_dir: Path, doc_dir: Path, contracts: Any,
+                    run_id: str | None) -> Any:
+    """A log for the steps that run BEFORE the read path.
+
+    The survey id comes from the folder name rather than the manifest,
+    which does not exist yet. A folder whose name will not parse still
+    gets a log, under the folder's own name, because a conversion that
+    happened is worth recording whatever the folder is called.
+    """
+    try:
+        survey = (doc_check.folder_report(doc_dir, contracts).survey_id
+                  or doc_dir.parent.name or "unknown survey")
+        return runlog_module().RunLog(out_dir, "doc", survey,
+                                      run_id=run_id or None)
+    except Exception:
+        return None
+
+
 def _log(out_dir: Path, result: Any, run_id: str | None) -> Any:
     """The document log for this run, or None when it cannot be opened."""
     try:
@@ -427,7 +445,13 @@ def main(argv: list[str] | None = None) -> int:
     # somebody opens it by hand later. Skipped when consent was given up
     # front or refused outright, so a scripted run never stops here.
     if not args.live and not args.no_ask:
-        doc_check.offer_conversion(Path(args.doc_dir))
+        # The log is opened HERE, before the read path, because a
+        # conversion changes the survey before any report is written and a
+        # run that dies later must not lose the note about it.
+        doc_check.offer_conversion(
+            Path(args.doc_dir),
+            log=_conversion_log(Path(args.out), Path(args.doc_dir),
+                                contracts, args.run_id))
 
     # The screen prints on every path. What changes is whether it then asks:
     # --live is consent given up front, --no-ask refuses to ask at all, and

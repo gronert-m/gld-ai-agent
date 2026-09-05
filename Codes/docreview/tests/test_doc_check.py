@@ -604,31 +604,118 @@ class TestOfferConversion(unittest.TestCase):
                         str(source)], check=True, capture_output=True)
         return target
 
-    def call(self, answer="yes"):
+    def call(self, *answers):
+        """Drive the questions in order. There are TWO now: convert, then
+        create the archive folder and move the originals into it."""
+        answers = list(answers) or ["yes"]
         asked = []
+
+        def reply(prompt):
+            asked.append(prompt)
+            return answers[min(len(asked) - 1, len(answers) - 1)]
+
         buf = io.StringIO()
         with redirect_stdout(buf):
-            out = doc_check.offer_conversion(
-                self.doc, confirm=lambda p: (asked.append(p), answer)[1])
+            out = doc_check.offer_conversion(self.doc, confirm=reply)
         return out, asked, buf.getvalue()
 
+    @property
+    def archive(self) -> Path:
+        return self.doc / doc_check.ARCHIVE_DIRNAME
+
     def test_a_doc_is_offered_and_converted(self):
-        source = self.make_doc()
-        out, asked, text = self.call("yes")
-        self.assertEqual(len(asked), 1)
+        """ASSERTIONS CHANGED. There are two questions now, and on a yes to
+        both the original moves into Doc/archive instead of staying at the
+        top of Doc. It is still KEPT, which is what this test is for;
+        nothing is deleted."""
+        self.make_doc()
+        out, asked, text = self.call("yes", "yes")
+        self.assertEqual(len(asked), 2)
         self.assertIn("CONVERT 1 document(s)", text)
         self.assertIn("Industry_code.doc  ==>  Industry_code.docx", text)
         self.assertEqual(out["converted"], [("Industry_code.doc", "Industry_code.docx")])
         self.assertTrue((self.doc / "Industry_code.docx").is_file())
-        # The original is kept, always.
-        self.assertTrue(source.is_file())
+        self.assertTrue((self.archive / "Industry_code.doc").is_file())
 
     def test_the_converted_file_is_readable_and_the_original_is_not(self):
+        """ASSERTIONS CHANGED for the original's PATH only. It is in the
+        archive now, and it is still the same unreadable file."""
         self.make_doc()
-        self.call("yes")
-        self.assertEqual(readability.rate(self.doc / "Industry_code.doc"), "unsupported")
+        self.call("yes", "yes")
+        self.assertEqual(readability.rate(self.archive / "Industry_code.doc"),
+                         "unsupported")
         self.assertEqual(readability.rate(self.doc / "Industry_code.docx"),
                          "machine_readable")
+
+    # -- the archive, which is its own question ---------------------------
+
+    def test_the_archive_is_a_second_question(self):
+        self.make_doc()
+        _, asked, _ = self.call("yes", "yes")
+        self.assertIn("convert", asked[0])
+        self.assertIn("archive", asked[1])
+
+    def test_a_no_to_the_archive_leaves_the_original_where_it_was(self):
+        """The other direction. The conversion still happened; only the
+        move was declined."""
+        source = self.make_doc()
+        out, _, text = self.call("yes", "no")
+        self.assertTrue((self.doc / "Industry_code.docx").is_file())
+        self.assertTrue(source.is_file())
+        self.assertFalse(self.archive.exists())
+        self.assertIn("originals stay where they are", text)
+        self.assertFalse(out["archive"]["created"])
+
+    def test_the_folder_is_created_only_on_a_yes(self):
+        self.make_doc("first.doc")
+        self.call("yes", "no")
+        self.assertFalse(self.archive.exists())
+        # A SECOND file, because the first one's .docx now exists and
+        # convert_one refuses to write over a name that is already taken.
+        self.make_doc("second.doc")
+        self.call("yes", "yes")
+        self.assertTrue(self.archive.is_dir())
+        self.assertTrue((self.archive / "second.doc").is_file())
+
+    def test_nothing_is_asked_when_nothing_converted(self):
+        """A no to the conversion means there is no original to move, so
+        the second question is never put."""
+        self.make_doc()
+        _, asked, _ = self.call("no")
+        self.assertEqual(1, len(asked))
+
+    def test_an_original_is_never_overwritten_in_the_archive(self):
+        self.archive.mkdir(parents=True)
+        (self.archive / "Industry_code.doc").write_bytes(b"an older copy")
+        source = self.make_doc()
+        out, _, text = self.call("yes", "yes")
+        self.assertEqual(b"an older copy",
+                         (self.archive / "Industry_code.doc").read_bytes())
+        self.assertTrue(source.is_file())
+        self.assertEqual([], out["archive"]["archived"])
+        self.assertIn("already in", text)
+
+    def test_what_happened_is_written_to_the_log(self):
+        import sys as _sys  # noqa: PLC0415
+
+        _sys.path.insert(0, str(Path(doc_check.__file__).resolve().parents[1]
+                                / "readiness"))
+        import runlog  # noqa: PLC0415
+
+        self.make_doc()
+        log = runlog.RunLog(self.tmp / "out", "doc", "GEO_2024_LFS",
+                            run_id="r1")
+        answers = iter(["yes", "yes"])
+        with redirect_stdout(io.StringIO()):
+            doc_check.offer_conversion(self.doc, confirm=lambda p: next(answers),
+                                       log=log)
+        kinds = [entry["kind"] for entry in log.entries()]
+        self.assertIn("converted", kinds)
+        self.assertIn("folder_created", kinds)
+        self.assertIn("archived", kinds)
+        text = (self.tmp / "out" / "doc_log.md").read_text()
+        self.assertIn("Converted Industry_code.doc to Industry_code.docx", text)
+        self.assertIn("Moved Industry_code.doc into Doc/archive", text)
 
     def test_a_no_converts_nothing(self):
         self.make_doc()

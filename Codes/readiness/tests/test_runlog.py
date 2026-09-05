@@ -219,6 +219,24 @@ class TestMarkdown(LogTestCase):
         self.assertEqual(1, len(rows), text)
         self.assertIn("converted first", rows[0])
 
+    def test_a_conversion_and_its_archiving_are_one_row(self) -> None:
+        """Two rows for one file read as two files, and a person counting
+        them gets the wrong number."""
+        log = self.log()
+        log.record("converted", **{"from": "codes.doc", "to": "codes.docx",
+                                   "converter": "textutil"})
+        log.record("archived", **{"file": "codes.doc", "to": "Doc/archive",
+                                  "why": "converted to a readable format"})
+        rows = [line for line in self.render().splitlines()
+                if line.startswith("| codes.doc ")]
+        self.assertEqual(1, len(rows), self.render())
+        self.assertIn("the original is in Doc/archive", rows[0])
+
+    def test_an_archived_file_nobody_converted_gets_its_own_row(self) -> None:
+        self.log().record("archived", **{"file": "stray.doc",
+                                         "to": "Doc/archive"})
+        self.assertIn("moved out of the way", self.render())
+
     def test_a_conversion_that_was_never_filed_still_shows(self) -> None:
         self.log().record("converted", **{"from": "a.doc", "to": "a.docx"})
         self.assertIn("converted, not filed", self.render())

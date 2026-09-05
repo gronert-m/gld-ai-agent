@@ -755,7 +755,114 @@ def convert_one(source: Path, target: Path, converter: tuple[str, str]) -> str:
     return ""
 
 
-def offer_conversion(doc_dir: Path, confirm: Any = None) -> dict[str, Any]:
+ARCHIVE_DIRNAME = "archive"
+
+
+def _ask(ui: Any, lines: list[str], title: str, prompt: str,
+         confirm: Any) -> bool:
+    """One confirmation box and one typed yes. Used by both questions in
+    the conversion, so they look and behave the same."""
+    if ui:
+        ui.confirm_panel(title, [*lines, "",
+                                 "Anything but the word yes means no, "
+                                 "including Enter."])
+    else:
+        for line in lines:
+            print(line)
+    confirm = confirm or input
+    try:
+        answer = confirm(prompt)
+    except EOFError:
+        # A scheduled run has no keyboard, and silence is never consent.
+        answer = ""
+    return answer.strip().lower() == "yes"
+
+
+def archive_originals(doc_dir: Path, originals: list[Path],
+                      confirm: Any = None, log: Any = None) -> dict[str, Any]:
+    """Move the originals of converted documents into ``Doc/archive``.
+
+    Asked SEPARATELY from the conversion. Writing a new file beside an old
+    one changes nothing that was there; creating a folder inside the
+    survey's Doc and moving delivered files into it is a different thing,
+    and it deserves its own yes.
+
+    ON THE CONTRACT: ``gffs_folder_schema.yaml`` lists Doc/Questionnaires
+    and Doc/Technical as the only fixed names under Doc, so this folder is
+    outside that list. It is created only on a typed yes, nothing is ever
+    filed into it, and the folder check reports it as a place the run did
+    not look. Nothing here treats it as part of the standard.
+
+    A no leaves every original exactly where it is. Nothing is overwritten
+    and nothing is deleted: an original whose name is already taken in the
+    archive stays put and is reported.
+    """
+    doc_dir = Path(doc_dir)
+    result: dict[str, Any] = {"asked": False, "created": False,
+                              "archived": [], "kept": []}
+    if not originals:
+        return result
+    ui = _ui()
+    archive = doc_dir / ARCHIVE_DIRNAME
+    result["asked"] = True
+    lines = [f"CREATE {doc_dir.name}/{ARCHIVE_DIRNAME} and move "
+             f"{len(originals)} original(s) into it.", ""]
+    lines += [f"  {path.name}" for path in originals]
+    lines += ["",
+              "The readable copies stay where they are. Nothing is deleted "
+              "and nothing is",
+              "overwritten. Say no and the originals stay at the top of Doc, "
+              "where they",
+              "will keep being reported as unreadable."]
+    if not _ask(ui, lines, f"create {doc_dir.name}/{ARCHIVE_DIRNAME}",
+                f"  Type yes to create {ARCHIVE_DIRNAME} and move them: ",
+                confirm):
+        _say(ui, "   not archived. The originals stay where they are.")
+        return result
+
+    existed = archive.is_dir()
+    try:
+        archive.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        _say(ui, f"   {ARCHIVE_DIRNAME} could not be created: {exc}", "yellow")
+        return result
+    result["created"] = not existed
+    if result["created"]:
+        _say(ui, f"   created {doc_dir.name}/{ARCHIVE_DIRNAME}", "green")
+        if log is not None:
+            log.record("folder_created", path=f"Doc/{ARCHIVE_DIRNAME}",
+                       actor="person")
+
+    for source in originals:
+        target = archive / source.name
+        if target.exists():
+            # Never overwrite. A name already in the archive is a second
+            # copy of something, and deciding which one to keep is a
+            # person's job.
+            result["kept"].append((source.name, "a file of that name is "
+                                                "already in the archive"))
+            _say(ui, f"   {source.name} kept in place: it is already in "
+                     f"{ARCHIVE_DIRNAME}", "yellow")
+            continue
+        try:
+            shutil.move(str(source), str(target))
+        except OSError as exc:
+            result["kept"].append((source.name, str(exc)))
+            _say(ui, f"   {source.name} could not be moved: {exc}", "yellow")
+            continue
+        result["archived"].append(source.name)
+        if log is not None:
+            log.record("archived", **{"file": source.name,
+                                      "to": f"Doc/{ARCHIVE_DIRNAME}",
+                                      "why": "converted to a readable format"})
+    if result["archived"]:
+        _say(ui, f"   {len(result['archived'])} original(s) moved into "
+                 f"{ARCHIVE_DIRNAME}", "green")
+    return result
+
+
+def offer_conversion(doc_dir: Path, confirm: Any = None,
+                     log: Any = None) -> dict[str, Any]:
     """Offer to convert the documents this pipeline cannot open, and do it.
 
     Runs BEFORE the documents are rated, so a file converted here is read
@@ -782,36 +889,44 @@ def offer_conversion(doc_dir: Path, confirm: Any = None) -> dict[str, Any]:
     lines = [f"CONVERT {len(pending)} document(s) so they can be read, using "
              f"{converter[0]}.", ""]
     lines += [f"  {source.name}  ==>  {target.name}" for source, target in pending]
-    lines += ["", "Every original is kept. Nothing is overwritten. Without "
-                  "this they stay unreadable and a person has to open each one."]
-    if ui:
-        ui.confirm_panel("convert these documents", [*lines, "",
-                                                     "Anything but the word yes "
-                                                     "means no, including Enter."])
-    else:
-        for line in lines:
-            print(line)
-    confirm = confirm or input
-    try:
-        answer = confirm("  Type yes to convert them: ")
-    except EOFError:
-        answer = ""
-    if answer.strip().lower() != "yes":
+    lines += ["", "Every original is kept and nothing is overwritten. You "
+                  "are asked next",
+              "whether to move the originals into an archive folder. Without "
+              "converting",
+              "them they stay unreadable and a person has to open each one by "
+              "hand."]
+    if not _ask(ui, lines, "convert these documents",
+                "  Type yes to convert them: ", confirm):
         _say(ui, "   not converted. They will be reported as unreadable.")
-        return {"asked": True, "converted": [], "failed": []}
+        return {"asked": True, "converted": [], "failed": [],
+                "archive": {"asked": False, "created": False,
+                            "archived": [], "kept": []}}
 
-    converted, failed = [], []
+    converted, failed, originals = [], [], []
     for source, target in pending:
         problem = convert_one(source, target, converter)
         if problem:
             failed.append((source.name, problem))
-        else:
-            converted.append((source.name, target.name))
+            continue
+        converted.append((source.name, target.name))
+        originals.append(source)
+        # Recorded as it happens, not at the end of the run. The file is
+        # already changed on disk by this line, and a run that dies before
+        # its summary must not lose the note about it.
+        if log is not None:
+            log.record("converted", **{"from": source.name, "to": target.name,
+                                       "converter": converter[0],
+                                       "actor": "person"})
     for name, target in converted:
         _say(ui, f"   converted {name} to {target}", "green")
     for name, problem in failed:
         _say(ui, f"   {name} could not be converted: {problem}", "yellow")
-    return {"asked": True, "converted": converted, "failed": failed}
+    # The originals are unreadable by definition, so leaving them at the top
+    # of Doc means every later run reports them again. Moving them is its
+    # own question.
+    archive = archive_originals(doc_dir, originals, confirm=confirm, log=log)
+    return {"asked": True, "converted": converted, "failed": failed,
+            "archive": archive}
 
 
 def local_report(doc_dir: Path | str, contracts: Any, reason: str) -> str:
