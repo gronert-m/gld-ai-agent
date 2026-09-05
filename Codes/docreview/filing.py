@@ -111,8 +111,13 @@ def file_one(src: Path | str, dst: Path | str) -> dict[str, Any]:
 
     try:
         _copy_file(src, tmp)
-        with open(tmp, "rb") as fh:
-            fh.flush()
+        # Flush the copy to disk before the rename. The handle is opened
+        # WRITABLE ("rb+", which never truncates) because os.fsync maps to
+        # _commit on Windows, and _commit rejects a read-only descriptor
+        # with EBADF. Opened "rb", this line filed nothing on the first
+        # real Windows run while every POSIX test passed, because POSIX
+        # allows fsync on a read-only fd and Windows does not.
+        with open(tmp, "rb+") as fh:
             os.fsync(fh.fileno())
         # Re-check right before the rename; still never overwrite.
         reserve_target(dst)

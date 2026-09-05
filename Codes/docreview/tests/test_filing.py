@@ -196,6 +196,44 @@ class TestFileOneVerification(unittest.TestCase):
             self.assertEqual(dst.read_bytes(), payload)
 
 
+class TestTheSyncedDescriptorIsWritable(unittest.TestCase):
+    """os.fsync maps to _commit on Windows, which rejects a read-only
+    descriptor with [Errno 9] Bad file descriptor. POSIX allows fsync on
+    a read-only fd, so every test here passed while the first real
+    Windows filing moved nothing. This pins the writable-fd contract on
+    the platforms that cannot feel the difference.
+    """
+
+    @unittest.skipIf(not hasattr(__import__("os"), "O_ACCMODE") or
+                     __import__("sys").platform.startswith("win"),
+                     "fcntl flag inspection is POSIX-only")
+    def test_every_fsynced_descriptor_is_open_for_writing(self):
+        import fcntl
+        import os
+        from unittest import mock
+
+        seen: list[int] = []
+        real_fsync = os.fsync
+
+        def checking_fsync(fd):
+            seen.append(fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE)
+            return real_fsync(fd)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "layout.xls"
+            src.write_bytes(b"the bytes of a delivered layout file")
+            dst = Path(tmp) / "Technical" / "THA_2003_LFS_DataLayout.xls"
+            with mock.patch("os.fsync", checking_fsync):
+                record = filing_mod.file_one(src, dst)
+        self.assertTrue(record["verified"])
+        self.assertTrue(seen, "file_one no longer fsyncs at all")
+        for mode in seen:
+            self.assertNotEqual(
+                os.O_RDONLY, mode,
+                "a read-only descriptor reached os.fsync; Windows _commit "
+                "refuses that with EBADF and the filing halts")
+
+
 class TestHaltingFixtureFilesNothing(unittest.TestCase):
     def test_live_run_on_halting_fixture_moves_nothing(self):
         c = load_contracts()
