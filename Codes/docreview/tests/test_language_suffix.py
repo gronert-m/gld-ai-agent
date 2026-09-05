@@ -209,6 +209,49 @@ class TestDeterministicDisambiguation(unittest.TestCase):
             self.assertIn("filed", kinds)
             self.assertNotIn("consent", kinds)
 
+    def test_the_prep_gate_reads_what_the_pipeline_wrote(self):
+        """The wiring the harmonization-prep gate depends on, end to end:
+        run_full with --metadata-dir records the doc run beside the data
+        log, and prep's own gate functions read PROCEED from those exact
+        files and open. The other direction (REVIEW refuses) is pinned in
+        test_doc_check's metadata-routing test."""
+        import io  # noqa: PLC0415
+        import sys  # noqa: PLC0415
+        from contextlib import redirect_stdout  # noqa: PLC0415
+        from unittest import mock  # noqa: PLC0415
+
+        import run_full  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as tmp:
+            doc, responses = _build_survey(Path(tmp), {
+                "q_a.pdf": _response(language=None),
+            })
+            out = Path(tmp) / "out"
+            metadata = Path(tmp) / "metadata"
+            metadata.mkdir()
+            script = iter(("no", "yes"))
+            buf = io.StringIO()
+            with mock.patch("builtins.input",
+                            lambda prompt="": next(script)), \
+                    redirect_stdout(buf):
+                code = run_full.main(
+                    ["--doc-dir", str(doc), "--responses", str(responses),
+                     "--out", str(out), "--metadata-dir", str(metadata),
+                     "--run-id", "GATE",
+                     "--timestamp", "1970-01-01T00:00:00Z"])
+            self.assertEqual(0, code)
+            sys.path.insert(0, str(Path(run_full.__file__).resolve()
+                                   .parents[1] / "readiness"))
+            import run_harmonization_prep as prep  # noqa: PLC0415
+            import runlog  # noqa: PLC0415
+            runlog.RunLog(metadata, "data", "GEO_2024_LFS").record(
+                "run", check="Data check", state="OK")
+            data_state = prep.last_check_state(metadata, "data")
+            doc_state = prep.last_check_state(metadata, "doc")
+            self.assertEqual("OK", data_state)
+            self.assertEqual("PROCEED", doc_state)
+            self.assertEqual("", prep.readiness_gate(data_state, doc_state))
+
     def test_two_different_files_wanting_one_name_are_renamed_apart(self):
         """The other direction, and the reason the test above pins the
         bytes. Two DIFFERENT documents that would land on one name are a

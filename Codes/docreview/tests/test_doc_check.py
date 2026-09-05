@@ -991,6 +991,93 @@ class TestTheApprovalGate(unittest.TestCase):
         self.assertEqual(["ok.pdf"], [step["file"] for step in plan])
 
 
+class TestARealConversionThroughTheWholeRun(unittest.TestCase):
+    """A REAL .doc, made and converted by textutil, through run_full.main:
+    converted before the read path, classified in the same run, renamed,
+    filed, and every step in the metadata log. The converter tests above
+    prove offer_conversion alone; this proves the whole journey, and that
+    the text inside the document survives the conversion."""
+
+    def setUp(self):
+        self.contracts = contracts_mod.load_contracts()
+        self.tmp = Path(tempfile.mkdtemp())
+        ui.force_plain()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        ui.force_plain()
+
+    def test_a_doc_is_converted_classified_and_filed_in_one_run(self):
+        converter = doc_check.find_converter()
+        if converter is None or converter[0] != "textutil":
+            self.skipTest("this machine has no textutil to build a .doc with")
+        import subprocess  # noqa: PLC0415
+
+        dest = self.tmp / "GEO_2024_LFS_V01_M"
+        shutil.copytree(_support.CLEAN_SURVEY, dest)
+        doc = dest / "Doc"
+        seed = self.tmp / "seed.txt"
+        seed.write_text("Recode of education levels 2024\n"
+                        "ISCED mapping table\n", encoding="utf-8")
+        subprocess.run(["textutil", "-convert", "doc", "-output",
+                        str(doc / "recode_education.doc"), str(seed)],
+                       check=True, capture_output=True)
+        # The converted file's canned answer, keyed by its FUTURE name:
+        # the .doc itself is unreadable and never reaches the classifier.
+        responses = json.loads(Path(_support.CLEAN_RESPONSES).read_text())
+        responses["recode_education.docx"] = {
+            "current_file_name": "recode_education.docx",
+            "readability_status": "machine_readable",
+            "survey_identifier_determined": True,
+            "survey_identifier": "GEO_2024_LFS",
+            "type_code": "questionnaire",
+            "destination": "Questionnaires",
+            "descriptor": "Recode",
+            "language": None,
+            "certainty": "sure",
+            "evidence": [{"finding": "Recode table cover page."}],
+        }
+        responses_path = self.tmp / "responses.json"
+        responses_path.write_text(json.dumps(responses))
+        out = self.tmp / "out"
+        metadata = self.tmp / "metadata"
+        metadata.mkdir()
+        # convert yes, archive yes, agent no, then one yes per rename
+        # (annual report, questionnaire, and the converted recode).
+        script = iter(("yes", "yes", "no", "yes", "yes", "yes"))
+        asked: list[str] = []
+        buf = io.StringIO()
+        with mock.patch("builtins.input",
+                        lambda prompt="": (asked.append(prompt),
+                                           next(script))[1]), \
+                redirect_stdout(buf):
+            code = run_full.main(
+                ["--doc-dir", str(doc), "--responses", str(responses_path),
+                 "--out", str(out), "--metadata-dir", str(metadata),
+                 "--run-id", "E2E", "--timestamp", "1970-01-01T00:00:00Z"])
+        self.assertEqual(code, 0)
+        self.assertEqual(6, len(asked), asked)
+        # The original is kept in the archive; the conversion is filed
+        # under its proposed name; the text inside it survived.
+        self.assertTrue((doc / "archive" / "recode_education.doc").is_file())
+        filed = doc / "Questionnaires" / "GEO_2024_LFS_Q-Recode.docx"
+        self.assertTrue(filed.is_file(), buf.getvalue())
+        import zipfile  # noqa: PLC0415
+
+        with zipfile.ZipFile(filed) as z:
+            xml = z.read("word/document.xml").decode("utf-8", "replace")
+        self.assertIn("Recode of education levels 2024", xml)
+        self.assertIn("ISCED mapping table", xml)
+        # Every step is in the metadata log, in order.
+        entries = [json.loads(line) for line
+                   in (metadata / "doc_log.jsonl").read_text().splitlines()
+                   if line.strip()]
+        kinds = [e.get("kind") for e in entries if e.get("kind")]
+        for kind in ("converted", "archived", "run", "filed"):
+            self.assertIn(kind, kinds)
+        self.assertEqual(3, kinds.count("filed"))
+
+
 class TestTheFilingSeam(unittest.TestCase):
     """run_full's decide_live seam: the screen prints, then the answer settles
     whether anything moves. Nothing has moved when the question is asked."""
@@ -1251,6 +1338,16 @@ class TestTheFilingSeam(unittest.TestCase):
         import runlog  # noqa: PLC0415
         history = runlog.History(metadata, "doc")
         self.assertEqual(1, history.run_count())
+        # And through the gate itself, not only its reader. This survey
+        # still holds empty.pdf for a person, so the recorded state is
+        # REVIEW and prep must refuse, naming doc-review.
+        import run_harmonization_prep as prep  # noqa: PLC0415
+        runlog.RunLog(metadata, "data", "GEO_2024_LFS").record(
+            "run", check="Data check", state="OK")
+        why = prep.readiness_gate(prep.last_check_state(metadata, "data"),
+                                  prep.last_check_state(metadata, "doc"))
+        self.assertIn("doc-review", why)
+        self.assertIn("REVIEW", why)
 
     def test_a_waived_file_is_neither_held_nor_logged_as_waiting(self):
         """A waiver IS the person's decision. The screen must not count
