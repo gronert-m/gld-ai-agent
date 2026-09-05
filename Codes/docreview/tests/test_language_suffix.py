@@ -124,17 +124,44 @@ class TestDeterministicDisambiguation(unittest.TestCase):
             self.assertEqual(result.summary["auto_file"], 2)
 
     def test_two_identical_files_remain_genuine_duplicate(self):
-        # Same type, same descriptor, same/na language => a real duplicate.
+        # Same type, same descriptor, same/na language, and THE SAME BYTES:
+        # a real duplicate, one document delivered twice. _build_survey
+        # writes each file's own name into its pdf, so the copy is made
+        # explicit here; without it the two differ and are two documents.
+        with tempfile.TemporaryDirectory() as tmp:
+            doc, responses = _build_survey(Path(tmp), {
+                "q_a.pdf": _response(language=None),
+                "q_b.pdf": _response(language=None),
+            })
+            (doc / "q_b.pdf").write_bytes((doc / "q_a.pdf").read_bytes())
+            result = _run(doc, responses)
+            self.assertIn(
+                "duplicate_proposed_filename", result.summary["batch_conditions"]
+            )
+            self.assertTrue(result.summary["halted"])
+
+    def test_two_different_files_wanting_one_name_are_renamed_apart(self):
+        """The other direction, and the reason the test above pins the
+        bytes. Two DIFFERENT documents that would land on one name are a
+        naming shortage, not a duplication: the batch gives the second a
+        -2 name and files both, instead of halting for a person to settle
+        a duplicate that does not exist."""
         with tempfile.TemporaryDirectory() as tmp:
             doc, responses = _build_survey(Path(tmp), {
                 "q_a.pdf": _response(language=None),
                 "q_b.pdf": _response(language=None),
             })
             result = _run(doc, responses)
-            self.assertIn(
-                "duplicate_proposed_filename", result.summary["batch_conditions"]
-            )
-            self.assertTrue(result.summary["halted"])
+            self.assertFalse(result.summary["halted"])
+            self.assertNotIn("duplicate_proposed_filename",
+                             result.summary["batch_conditions"])
+            proposed = sorted(row["proposed_filename"] for row in result.rows
+                              if row.get("proposed_filename"))
+            self.assertEqual(len(proposed), len(set(proposed)),
+                             f"names still collide: {proposed}")
+            self.assertTrue(any(name.endswith("-2.pdf") for name in proposed),
+                            proposed)
+            self.assertEqual(result.summary["auto_file"], 2)
 
 
 class TestResolveBatchLanguage(unittest.TestCase):

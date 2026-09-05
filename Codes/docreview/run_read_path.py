@@ -273,6 +273,10 @@ def run_read_path(
             "ext": rec.ext,
             "language": result.language,
             "parts": parts,
+            # For collision resolution: two files that want one name and
+            # hold different bytes are different documents, and the batch
+            # can tell them apart instead of halting over them.
+            "sha256": rec.sha256,
         })
 
     # subfolder_files carries what is already filed, so Other-## numbering

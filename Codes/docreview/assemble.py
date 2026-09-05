@@ -283,6 +283,54 @@ def resolve_batch(
                         apply_language=True,
                     )
 
+    # Hash disambiguation. Two files that still want one name after the
+    # language pass, and hold DIFFERENT bytes, are different documents:
+    # halting the batch over them called a naming shortage a duplication.
+    # Each distinct content keeps or gets its own name, "-2", "-3" and so
+    # on before the extension, in sorted file order so the outcome is
+    # deterministic. Files with THE SAME bytes keep one shared name and
+    # stay a collision below, because a genuine duplicate is a person's
+    # decision about which copy to keep, never a renaming problem.
+    #
+    # An entry with no hash leaves its whole group untouched. Guessing
+    # that unhashed files differ would rename a real duplicate apart and
+    # hide it.
+    taken = set(final_names.values())
+    if existing_names:
+        values = (existing_names.values() if isinstance(existing_names, Mapping)
+                  else [existing_names])
+        for value in values:
+            taken.update(value or [])
+    groups_now: dict[str, list[str]] = {}
+    for file_name, final in final_names.items():
+        groups_now.setdefault(final, []).append(file_name)
+    for final, files in sorted(groups_now.items()):
+        if len(files) < 2:
+            continue
+        group = [entry_by_file[f] for f in sorted(files)]
+        if any(not entry.get("sha256") for entry in group):
+            continue
+        distinct: list[str] = []
+        for entry in group:
+            if entry["sha256"] not in distinct:
+                distinct.append(entry["sha256"])
+        if len(distinct) < 2:
+            continue
+        stem, dot, ext = final.rpartition(".")
+        if not dot:
+            stem, ext = final, ""
+        counter = 2
+        for content in distinct[1:]:
+            candidate = f"{stem}-{counter}{dot}{ext}"
+            while candidate in taken:
+                counter += 1
+                candidate = f"{stem}-{counter}{dot}{ext}"
+            taken.add(candidate)
+            counter += 1
+            for entry in group:
+                if entry["sha256"] == content:
+                    final_names[entry["file_name"]] = candidate
+
     # Within-batch collisions: two files that end up with the same final name.
     by_name: dict[str, list[str]] = {}
     for file_name, final in final_names.items():

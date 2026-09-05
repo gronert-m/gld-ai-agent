@@ -32,6 +32,7 @@ already filed in a Doc subfolder shows no readability, because none was taken.
 """
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -584,10 +585,14 @@ def state_of(folders: FolderReport, manifest: IntakeManifest, rows: list[dict[st
 # --- the screen -----------------------------------------------------------
 
 
+SCREEN_FILENAME = "doc_check_screen.json"
+
+
 def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
                     summary: dict[str, Any], contracts: Any, doc_dir: Path,
                     report_path: Path | None = None,
-                    history: Any = None) -> str:
+                    history: Any = None,
+                    save_to: Path | str | None = None) -> str:
     """Print the doc-check screen. Returns the state, so a caller can act on it.
 
     Every block goes through the ui layer, which draws it with rich on a
@@ -612,14 +617,28 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
     if why:
         _say(ui, "  " + "; ".join(why) + ".", "dim")
 
+    # The screen writes itself down as it prints, note numbers included,
+    # because those numbers exist nowhere else. A person says "note 4" to
+    # the agent, the agent reads review_table.csv, which has no note 4,
+    # and answers about the wrong thing while sounding sure.
+    screen: dict[str, Any] = {
+        "what": "the doc-check screen, exactly as the person saw it; "
+                "the note numbers a person quotes are THESE numbers",
+        "state": state, "reasons": why, "answers": [], "rows": [],
+        "notes": {}, "renames": [],
+    }
     notes: list[str] = []
     pair_rows: list[tuple[str, Any]] = []
     for answer in answers:
         text = answer.text
+        number = None
         if answer.note:
             notes.append(answer.note)
-            text += f"  [{len(notes)}]"
+            number = len(notes)
+            text += f"  [{number}]"
         pair_rows.append((answer.label, (text, answer.style)))
+        screen["answers"].append({"label": answer.label, "text": answer.text,
+                                  "note": number})
     if ui:
         ui.pairs(pair_rows)
     else:
@@ -640,6 +659,7 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
         parts.append(f"{waiting} not typed")
     parts += [f"{n} {code}" for code, n in counts.items() if n]
     _say(ui, ", ".join(parts) + ".")
+    screen["tally"] = ", ".join(parts)
 
     order = {"BL": 0, "HR": 1, "AF": 2}
     listed = sorted(rows, key=lambda r: (order[actions[r["original_filename"]]],
@@ -651,9 +671,19 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
             action = actions[name]
             reason = _reason_of(row, action)
             mark = ""
+            number = None
             if reason:
                 notes.append(f"{name}: {reason}")
-                mark = f"[{len(notes)}]"
+                number = len(notes)
+                mark = f"[{number}]"
+            screen["rows"].append({
+                "file": name,
+                "type": type_code(row.get("type"), contracts),
+                "dest": dest_code(row.get("destination")),
+                "read": read_code(row.get("readability_status")),
+                "action": actions[name],
+                "note": number,
+            })
             cells.append([
                 (name, "bold"),
                 type_code(row.get("type"), contracts),
@@ -677,6 +707,11 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
         _say(ui, _legend(listed, actions, contracts), "dim")
     for name, count in folders.unread_subfolders:
         _say(ui, f"Not looked in: Doc/{name} ({count} file(s) inside)")
+    screen["notes"] = {str(i): note for i, note in enumerate(notes, 1)}
+    if listed:
+        screen["legend"] = _legend(listed, actions, contracts)
+    screen["not_looked_in"] = [f"Doc/{name}" for name, _ in
+                               folders.unread_subfolders]
 
     # --- the renames --------------------------------------------------------
     renames = rename_table(listed, actions)
@@ -688,8 +723,22 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
             _say(ui, f"{len(renames)} file(s) could be filed. Nothing is filed "
                      "while the batch is blocked.", "bold red")
         _renames(ui, renames)
+    screen["renames"] = [
+        {"file_now": current, "proposed_name": proposed,
+         "duplicate_set": flag or None}
+        for current, proposed, flag in renames]
     if report_path:
         _say(ui, f"See {report_path}", "dim")
+    if save_to:
+        # Best effort, never fatal: the screen already printed, and losing
+        # the copy of it must not lose the run.
+        try:
+            target = Path(save_to) / SCREEN_FILENAME
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(json.dumps(screen, indent=2, default=str) + "\n",
+                              encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
     return state
 
 

@@ -133,13 +133,18 @@ def build_files() -> None:
     _assert_has_text(data, "report_with_questionnaire_inside.pdf")
     _write_bytes(DOC / "report_with_questionnaire_inside.pdf", data)
 
-    # 7. two ISIC files -> same proposed name (collision)
+    # 7. one ISIC code list delivered TWICE -> a genuine duplicate.
+    # The bytes are built once and written under both names on purpose.
+    # Collision resolution renames files apart when their CONTENT differs,
+    # so only an identical pair still tests duplicate_proposed_filename;
+    # _text_pdf is not byte-deterministic, and generating the pdf twice
+    # quietly turned this case into two different documents.
+    data = _text_pdf([[
+        "ISIC Rev.4 industry code list.",
+        "Section A: Agriculture, forestry and fishing.",
+        "Section B: Mining and quarrying.",
+    ]])
     for fname in ("GEO_2024_LFS_isic_codes.pdf", "GEO_2024_LFS_isic_codes_v2.pdf"):
-        data = _text_pdf([[
-            "ISIC Rev.4 industry code list.",
-            "Section A: Agriculture, forestry and fishing.",
-            "Section B: Mining and quarrying.",
-        ]])
         _assert_has_text(data, fname)
         _write_bytes(DOC / fname, data)
 

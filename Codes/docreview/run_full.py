@@ -357,7 +357,7 @@ def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
     """
     state = doc_check.terminal_report(
         result.manifest, result.rows, result.summary, contracts, doc_dir,
-        report_path=None, history=_history(out_dir),
+        report_path=None, history=_history(out_dir), save_to=out_dir,
     )
     if not ask or state == "BLOCKED":
         return default, state, False

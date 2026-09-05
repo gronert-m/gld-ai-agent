@@ -1222,6 +1222,76 @@ class TestTheRenameTable(unittest.TestCase):
         self.assertEqual("GEO_AR-Main.pdf", self.table(rows)[0][1])
 
 
+class TestTheScreenWritesItselfDown(unittest.TestCase):
+    """doc_check_screen.json, the screen as the person saw it.
+
+    The note numbers on the screen exist nowhere else. A person says
+    "note 4" to the agent, the agent reads review_table.csv, which has no
+    note 4, and answers about the wrong file while sounding sure.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        _support.ensure_fixtures()
+        cls.tmp = tempfile.mkdtemp()
+        cls.out = Path(cls.tmp) / "out"
+        import run_full  # noqa: PLC0415
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            bundle = run_full.run_full(
+                _support.DOC_DIR, _support.RESPONSES, contracts_mod.load_contracts(),
+                "SCREEN", "1970-01-01T00:00:00Z", live=False,
+                decide_live=lambda result: run_full.screen_and_ask(
+                    result, contracts_mod.load_contracts(), _support.DOC_DIR, ask=False,
+                    out_dir=cls.out),
+            )
+        cls.bundle = bundle
+        cls.screen = json.loads(
+            (cls.out / doc_check.SCREEN_FILENAME).read_text(encoding="utf-8"))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_the_file_is_written_beside_the_other_reports(self) -> None:
+        self.assertTrue((self.out / doc_check.SCREEN_FILENAME).is_file())
+
+    def test_every_numbered_row_resolves_to_a_note(self) -> None:
+        """The property the file exists for: "note N" always answers."""
+        for row in self.screen["rows"]:
+            if row["note"] is not None:
+                self.assertIn(str(row["note"]), self.screen["notes"], row)
+                self.assertIn(row["file"], self.screen["notes"][str(row["note"])])
+
+    def test_the_numbers_are_one_sequence_with_no_gaps(self) -> None:
+        numbers = sorted(int(k) for k in self.screen["notes"])
+        self.assertEqual(list(range(1, len(numbers) + 1)), numbers)
+
+    def test_the_state_matches_what_the_run_decided(self) -> None:
+        self.assertEqual(self.bundle["state"], self.screen["state"])
+
+    def test_the_renames_carry_the_duplicate_set_letters(self) -> None:
+        flagged = [r for r in self.screen["renames"] if r["duplicate_set"]]
+        self.assertTrue(flagged, "the fixture holds a duplicate pair")
+        letters = {r["duplicate_set"] for r in flagged}
+        self.assertEqual({"A"}, letters)
+
+    def test_the_agent_is_told_where_the_numbers_live(self) -> None:
+        readiness = Path(doc_check.__file__).resolve().parents[1] / "readiness"
+        sys.path.insert(0, str(readiness))
+        import readiness_chat  # noqa: PLC0415
+
+        self.assertIn(doc_check.SCREEN_FILENAME, readiness_chat.DOC_REPORTS)
+        self.assertIn(doc_check.SCREEN_FILENAME, readiness_chat.SYSTEM)
+
+    def test_no_save_folder_means_no_file_and_no_error(self) -> None:
+        with contextlib.redirect_stdout(io.StringIO()):
+            doc_check.terminal_report(
+                self.bundle["result"].manifest, self.bundle["result"].rows,
+                self.bundle["result"].summary, contracts_mod.load_contracts(),
+                _support.DOC_DIR)
+
+
 class TestHistoryAnswer(unittest.TestCase):
     """The history line on the screen.
 

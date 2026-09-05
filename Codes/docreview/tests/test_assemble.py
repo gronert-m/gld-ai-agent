@@ -179,5 +179,89 @@ class TestResolveBatch(unittest.TestCase):
         )
 
 
+class TestHashDisambiguation(unittest.TestCase):
+    """Two files that want one name: the bytes decide what happens.
+
+    Different bytes are two DOCUMENTS, and a naming shortage is the
+    batch's own problem to solve, so the second content gets a -2 name.
+    Identical bytes are one document delivered twice, and choosing which
+    copy to keep is a person's decision, so that stays a collision.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.c = load_contracts()
+
+    def entry(self, fn, sha, name="GEO_2024_LFS_AR-Main.pdf"):
+        return {"file_name": fn, "type_code": "annual_report", "name": name,
+                "survey_id": "GEO_2024_LFS", "ext": ".pdf", "language": None,
+                "parts": {"type_code": "annual_report", "descriptor": "Main",
+                          "language": None, "classification_version": None,
+                          "ext": ".pdf"},
+                "sha256": sha}
+
+    def resolve(self, entries, existing=None):
+        return assemble.resolve_batch(entries, self.c,
+                                      existing_names=existing or {})
+
+    def test_different_bytes_get_different_names_and_no_collision(self):
+        out = self.resolve([self.entry("a.pdf", "aaa"),
+                            self.entry("b.pdf", "bbb")])
+        self.assertEqual("GEO_2024_LFS_AR-Main.pdf",
+                         out["final_names"]["a.pdf"])
+        self.assertEqual("GEO_2024_LFS_AR-Main-2.pdf",
+                         out["final_names"]["b.pdf"])
+        self.assertEqual([], out["collisions"])
+
+    def test_the_renamed_name_is_still_well_formed(self):
+        """A rescue into a different failure would be no rescue."""
+        out = self.resolve([self.entry("a.pdf", "aaa"),
+                            self.entry("b.pdf", "bbb")])
+        result = assemble.check_name(out["final_names"]["b.pdf"],
+                                     "Technical", ".pdf", self.c)
+        self.assertTrue(result.well_formed)
+
+    def test_identical_bytes_stay_one_collision(self):
+        out = self.resolve([self.entry("a.pdf", "aaa"),
+                            self.entry("b.pdf", "aaa")])
+        self.assertEqual(1, len(out["collisions"]))
+        self.assertEqual(["a.pdf", "b.pdf"], out["collisions"][0]["files"])
+
+    def test_a_mixed_group_renames_the_pair_and_keeps_it_colliding(self):
+        """Three files, two contents: the identical pair moves to its own
+        -2 name TOGETHER and still collides there, because it is still a
+        genuine duplicate; the lone content keeps the base name."""
+        out = self.resolve([self.entry("a.pdf", "aaa"),
+                            self.entry("b.pdf", "bbb"),
+                            self.entry("c.pdf", "bbb")])
+        self.assertEqual("GEO_2024_LFS_AR-Main.pdf",
+                         out["final_names"]["a.pdf"])
+        self.assertEqual(out["final_names"]["b.pdf"],
+                         out["final_names"]["c.pdf"])
+        self.assertEqual(1, len(out["collisions"]))
+        self.assertEqual(["b.pdf", "c.pdf"], out["collisions"][0]["files"])
+
+    def test_a_missing_hash_leaves_the_group_alone(self):
+        """Guessing that unhashed files differ would rename a real
+        duplicate apart and hide it. No hash, old behaviour."""
+        second = self.entry("b.pdf", "")
+        second["sha256"] = None
+        out = self.resolve([self.entry("a.pdf", "aaa"), second])
+        self.assertEqual(1, len(out["collisions"]))
+
+    def test_a_taken_name_is_skipped_not_reused(self):
+        out = self.resolve(
+            [self.entry("a.pdf", "aaa"), self.entry("b.pdf", "bbb")],
+            existing={"Technical": ["GEO_2024_LFS_AR-Main-2.pdf"]})
+        self.assertEqual("GEO_2024_LFS_AR-Main-3.pdf",
+                         out["final_names"]["b.pdf"])
+
+    def test_the_outcome_is_deterministic(self):
+        entries = [self.entry("b.pdf", "bbb"), self.entry("a.pdf", "aaa")]
+        first = self.resolve(entries)
+        second = self.resolve(list(reversed(entries)))
+        self.assertEqual(first["final_names"], second["final_names"])
+
+
 if __name__ == "__main__":
     unittest.main()
