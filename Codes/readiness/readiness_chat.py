@@ -157,6 +157,34 @@ suspicious finding. State harmonization_can_begin only from the
 harmonization_can_begin field of data_check.json, never from prose found
 anywhere else.
 
+The rules are written down, and read_contract is how you read them. You have
+no memory of this project's contracts and you must not act as though you do.
+Before you state ANY of the following, call read_contract and quote it:
+
+- where a folder goes or what it may be called (contract: folders, naming)
+- what a document should be named, or what prefix its type takes
+  (contract: document_types, naming)
+- what stops a batch, and whether a condition blocks or routes to a person
+  (contract: blocking)
+- which readability statuses count as unreadable (contract: readability)
+- the language codes, or the ISIC and ISCO version prefixes
+  (contracts: languages, classification_versions)
+
+Three rules from those contracts are worth carrying, because they come up in
+almost every session, and you should still read the contract before quoting
+detail around them:
+
+- A document is filed into Doc/Questionnaires or Doc/Technical and nowhere
+  else. Those two are the only filing destinations.
+- Doc/archive is a real folder in the contract, created on demand, holding
+  the originals of documents that were converted into a readable format. It
+  is NOT a filing destination and nothing is deleted from it.
+- The provenance ReadMe has one fixed name, is never renamed, never prefixed,
+  and belongs in Doc/Technical.
+
+A rule you half-remember and state confidently is the worst answer you can
+give here, because it reads exactly like a correct one.
+
 Answer plainly and briefly. Lead with the answer. When you state a problem,
 name the dataset or document and quote the reason from the report, not a
 guess."""
@@ -212,6 +240,54 @@ def _pack_gate(name: str, args: dict) -> bool:
     lines = [f"RUN {name} with:"] + [f"  {key}: {value!r}"
                                      for key, value in args.items()]
     return ui.gate_confirm(f"run {name}", lines, ui.ask)
+
+
+CONTRACTS_DIR = Path(__file__).resolve().parents[2] / "Environment Prepping"
+
+# The frozen contracts a harmonizer asks about. Keyed by the short name the
+# agent uses, so it never has to know a file name or a folder.
+CONTRACTS = {
+    "folders": ("gffs_folder_schema.yaml",
+                "the GFFS folder tree, the fixed folder names, and which two "
+                "folders a document may be filed into"),
+    "naming": ("GFFS_Structure_and_Naming_Convention.md",
+               "the naming rules for every folder, in full, with examples"),
+    "document_types": ("document_taxonomy.yaml",
+                       "every document type, its filename prefix, its "
+                       "destination, and whether it may be filed automatically"),
+    "blocking": ("blocking_conditions.yaml",
+                 "every condition that stops a batch or sends a file to a "
+                 "person, and which of the two it does"),
+    "readability": ("readability_statuses.yaml",
+                    "the readability statuses and which of them count as "
+                    "unreadable"),
+    "languages": ("languages.yaml", "the language codes used in file names"),
+    "classification_versions": ("classification_versions.yaml",
+                                "the ISIC and ISCO versions and their prefixes"),
+}
+CONTRACT_CHARS = 40_000
+
+
+def read_contract(which: str) -> str:
+    """One frozen contract, as text.
+
+    The agent used to answer questions about naming and document types from
+    memory, which is exactly where a plausible wrong answer comes from. The
+    contracts are the authority, they are small, and they are right here.
+    """
+    entry = CONTRACTS.get(which.strip().lower())
+    if entry is None:
+        return ("No contract by that name. Ask for one of: "
+                + ", ".join(sorted(CONTRACTS)) + ".")
+    filename, _ = entry
+    path = CONTRACTS_DIR / filename
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return f"{filename} could not be read: {exc}"
+    if len(text) > CONTRACT_CHARS:
+        text = text[:CONTRACT_CHARS] + f"\n[...truncated at {CONTRACT_CHARS} characters]"
+    return f"=== {filename} ===\n{text}"
 
 
 def build_tools(data_dir: Path | None, docs_dir: Path | None,
@@ -343,6 +419,26 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                 "required": ["name"],
             },
         },
+        {
+            "name": "read_contract",
+            "description": (
+                "Read a frozen GLD contract, which is the AUTHORITY on the "
+                "rule you are about to state. Use it before answering any "
+                "question about folder structure, file naming, document "
+                "types and their prefixes, what blocks a batch, or which "
+                "readability statuses count as unreadable. Never answer "
+                "those from memory. Options: "
+                + "; ".join(f"{key} ({why})"
+                            for key, (_, why) in sorted(CONTRACTS.items()))),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "which": {"type": "string",
+                              "enum": sorted(CONTRACTS)},
+                },
+                "required": ["which"],
+            },
+        },
     ]
 
     registry = None
@@ -375,6 +471,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                 return list_problems()
             if name == "read_report":
                 return read_report(str(args.get("name", "")))
+            if name == "read_contract":
+                return read_contract(str(args.get("which", "")))
             if survey is not None:
                 if name == "list_files":
                     return survey.list_files(str(args.get("subfolder", ".")))

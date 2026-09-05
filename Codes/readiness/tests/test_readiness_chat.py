@@ -600,3 +600,74 @@ class TestUiLayer(unittest.TestCase):
         import ui
         importlib.reload(ui)
         self.assertIsNone(ui._rich())
+
+
+class TestReadContract(unittest.TestCase):
+    """The agent's access to the frozen contracts.
+
+    It used to answer questions about folder names, file naming and
+    document types from memory, which is exactly where a plausible wrong
+    answer comes from. The contracts are the authority, they are small,
+    and they are in the repository.
+    """
+
+    def test_every_named_contract_is_a_file_that_exists(self) -> None:
+        """A menu entry pointing at nothing would be found only when a
+        person asked the question it was added for."""
+        for key, (filename, why) in rc.CONTRACTS.items():
+            with self.subTest(contract=key):
+                self.assertTrue((rc.CONTRACTS_DIR / filename).is_file(),
+                                f"{key} -> {filename}")
+                self.assertTrue(why.strip(), key)
+
+    def test_reading_one_returns_its_text_under_its_file_name(self) -> None:
+        text = rc.read_contract("document_types")
+        self.assertIn("=== document_taxonomy.yaml ===", text)
+        self.assertIn("type_code", text)
+
+    def test_the_folder_contract_carries_the_archive(self) -> None:
+        text = rc.read_contract("folders")
+        self.assertIn("Doc/archive", text)
+        self.assertIn("doc_filing_destinations", text)
+
+    def test_the_name_is_not_case_sensitive(self) -> None:
+        self.assertEqual(rc.read_contract("Folders"), rc.read_contract("folders"))
+
+    def test_an_unknown_name_lists_the_real_ones_and_does_not_raise(self) -> None:
+        text = rc.read_contract("whatever")
+        self.assertIn("No contract by that name", text)
+        for key in rc.CONTRACTS:
+            self.assertIn(key, text)
+
+    def test_a_contract_that_cannot_be_read_is_reported_not_raised(self) -> None:
+        with mock.patch.dict(rc.CONTRACTS,
+                             {"folders": ("does_not_exist.yaml", "x")}):
+            self.assertIn("could not be read", rc.read_contract("folders"))
+
+    def test_a_very_long_contract_is_truncated_and_says_so(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            big = Path(tmp) / "big.yaml"
+            big.write_text("x" * (rc.CONTRACT_CHARS + 500), encoding="utf-8")
+            with mock.patch.object(rc, "CONTRACTS_DIR", Path(tmp)), \
+                    mock.patch.dict(rc.CONTRACTS, {"folders": ("big.yaml", "x")}):
+                text = rc.read_contract("folders")
+        self.assertIn("truncated", text)
+
+    def test_the_tool_is_offered_and_its_menu_matches(self) -> None:
+        tools, _ = rc.build_tools(None, None)
+        schema = next(t for t in tools if t["name"] == "read_contract")
+        self.assertEqual(sorted(rc.CONTRACTS),
+                         schema["input_schema"]["properties"]["which"]["enum"])
+        for key in rc.CONTRACTS:
+            self.assertIn(key, schema["description"])
+
+    def test_the_tool_dispatches(self) -> None:
+        _, dispatch = rc.build_tools(None, None)
+        self.assertIn("gffs_folder_schema.yaml",
+                      dispatch("read_contract", {"which": "folders"}))
+
+    def test_the_system_prompt_sends_the_agent_to_the_contracts(self) -> None:
+        """A tool nothing tells it to reach for is a tool it will not use."""
+        self.assertIn("read_contract", rc.SYSTEM)
+        self.assertIn("Doc/archive", rc.SYSTEM)
+        self.assertIn("Doc/Questionnaires or Doc/Technical", rc.SYSTEM)

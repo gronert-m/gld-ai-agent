@@ -952,6 +952,44 @@ class TestConvertGate(unittest.TestCase):
             self.assertRegex(board, r"(?m)^\s*skip +conversion +not confirmed")
 
 
+class TestTheFolderListMatchesTheContract(unittest.TestCase):
+    """GFFS_FOLDERS is a hand-copy of fixed_folder_names.
+
+    A copy that drifts is worse than no copy: create_folder would refuse a
+    folder the contract allows, or make one it does not. The contract is
+    the authority, and this test is what keeps the copy honest.
+    """
+
+    def schema(self) -> dict:
+        import yaml  # noqa: PLC0415
+
+        path = (Path(__file__).resolve().parents[3] / "Environment Prepping"
+                / "gffs_folder_schema.yaml")
+        return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+    def test_the_tool_allows_exactly_what_the_contract_names(self) -> None:
+        self.assertEqual(sorted(self.schema()["fixed_folder_names"]),
+                         sorted(survey_tools.GFFS_FOLDERS))
+
+    def test_the_archive_folder_is_in_the_contract(self) -> None:
+        """It started as a deviation. It is part of the standard now, and
+        the schema is where that is recorded."""
+        self.assertIn("Doc/archive", self.schema()["fixed_folder_names"])
+
+    def test_the_archive_is_not_a_filing_destination(self) -> None:
+        """The rule that keeps it from becoming a third home for
+        documents. The classifier picks from this list."""
+        paths = [d["path"] for d in self.schema()["doc_filing_destinations"]]
+        self.assertEqual(["Doc/Questionnaires", "Doc/Technical"], paths)
+
+    def test_doc_check_uses_the_name_the_contract_uses(self) -> None:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "docreview"))
+        import doc_check  # noqa: PLC0415
+
+        self.assertIn(f"Doc/{doc_check.ARCHIVE_DIRNAME}",
+                      self.schema()["fixed_folder_names"])
+
+
 class TestDependencyPreflight(unittest.TestCase):
     def test_mapping_matches_requirements_txt(self):
         import run_readiness

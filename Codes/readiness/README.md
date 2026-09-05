@@ -96,6 +96,25 @@ it falls back to the Anthropic API when ANTHROPIC_API_KEY is set. The company
 provider speaks the OpenAI Responses API, the same API the bank's own sample
 code calls; `MAIFACTORY_API=chat` switches to chat-completions if ever needed.
 
+## What the agent knows about the rules
+
+The agent has `read_contract`, which reads the frozen contracts under
+`Environment Prepping/` as text: `folders`, `naming`, `document_types`,
+`blocking`, `readability`, `languages`, `classification_versions`.
+
+Its system prompt tells it to call that tool and quote it before stating any
+rule about where a folder goes, what a document should be named, what prefix a
+type takes, what stops a batch, or which readability statuses count as
+unreadable. It used to answer those from memory, which is exactly where a
+plausible wrong answer comes from, and a half-remembered rule stated
+confidently reads exactly like a correct one.
+
+Three rules it carries in the prompt itself, because they come up in almost
+every session: documents are filed into `Doc/Questionnaires` or `Doc/Technical`
+and nowhere else; `Doc/archive` is a real folder that holds the originals of
+converted documents and is never a filing destination; the provenance ReadMe
+has one fixed name and is never renamed or prefixed.
+
 ## The chat
 
 The chat can also be run on its own against existing reports:

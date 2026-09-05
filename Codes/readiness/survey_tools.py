@@ -67,6 +67,9 @@ _MASTER_OR_HARMONIZED = re.compile(
 GFFS_FOLDERS = (
     "Data", "Data/Original", "Data/Stata", "Data/Harmonized",
     "Data/Additional Data", "Doc", "Doc/Questionnaires", "Doc/Technical",
+    # Created on demand for the originals of converted documents. Never a
+    # filing destination: doc_filing_destinations stays at two entries.
+    "Doc/archive",
     "Programs", "Work",
 )
 ASSESSMENT_FILENAME = "readiness_assessment.json"
