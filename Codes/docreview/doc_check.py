@@ -635,20 +635,26 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
     """
     plan: list[dict[str, Any]] = []
 
-    # 1) documents nobody can read that a converter could fix. Offered
-    #    ONLY when a converter exists: this plan once proposed two .doc
-    #    conversions on a machine with no converter at all, the person
-    #    paid a yes, and both steps failed without a word on screen. A
-    #    decision spent on nothing teaches people to stop reading the
-    #    question, so everything refusable is refused before it is asked.
-    if find_converter() is not None:
-        for source, target in convertible_documents(Path(doc_dir)):
-            plan.append({
-                "kind": "convert", "file": source.name, "target": target.name,
-                "sentence": (f"Convert {source.name} into {target.name}. The "
-                             f"original moves to Doc/{ARCHIVE_DIRNAME}; the "
-                             "new file is read on the next check."),
-            })
+    # 1) documents nobody can read that a converter could fix. Each is
+    #    offered ONLY when a converter for ITS format exists: this plan
+    #    once proposed two .doc conversions on a machine with no
+    #    converter at all, the person paid a yes, and both steps failed
+    #    without a word on screen. A decision spent on nothing teaches
+    #    people to stop reading the question, so everything refusable is
+    #    refused before it is asked.
+    for source, target in convertible_documents(Path(doc_dir)):
+        if converter_for(source.suffix) is None:
+            continue
+        tail = ("the new file is read on the next check."
+                if target.suffix.lower() != ".pptx" else
+                "the copy is for a person; this pipeline does not "
+                "read slides.")
+        plan.append({
+            "kind": "convert", "file": source.name, "target": target.name,
+            "sentence": (f"Convert {source.name} into {target.name}. The "
+                         f"original moves to Doc/{ARCHIVE_DIRNAME}; "
+                         f"{tail}"),
+        })
 
     # 2) byte-identical duplicates: keep one, archive the rest.
     #    Grouped by the name both want, then by hash, so only files that
@@ -714,6 +720,7 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
         dest = row.get("destination") or "Doc"
         plan.append({
             "kind": "rename", "file": current, "target": proposed,
+            "destination": dest,
             "sentence": f"Rename {current} to {proposed} and file it into {dest}.",
         })
     return plan
@@ -730,8 +737,9 @@ def ask_agent_first(confirm: Any = None) -> bool:
     confirm = confirm or input
     ui = _ui()
     line = ("Would you like to spawn the doc-check agent? It answers "
-            "questions about this screen and can waive, rename, move and "
-            "convert, each behind its own typed yes.")
+            "questions about this screen, does the proposed actions by "
+            "number, and can waive, rename, move and convert, each behind "
+            "its own typed yes.")
     if ui:
         ui.styled(line, "cyan")
     else:
@@ -798,7 +806,6 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
     doc_dir = Path(doc_dir)
     archive = doc_dir / ARCHIVE_DIRNAME
     outcome: dict[str, Any] = {"converted": [], "archived": [], "failed": []}
-    converter = None
 
     def to_archive(source: Path, why: str) -> str:
         """Move one file into the archive. Returns "" or the reason not.
@@ -835,13 +842,13 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
         if step["kind"] == "convert":
             source = doc_dir / step["file"]
             target = doc_dir / step["target"]
+            converter = converter_for(source.suffix)
             if converter is None:
-                converter = find_converter()
-            if converter is None:
-                outcome["failed"].append((step["file"], "no converter installed"))
+                why = f"no converter installed for {source.suffix or 'it'}"
+                outcome["failed"].append((step["file"], why))
                 if log is not None:
                     log.record("not_converted", outcome="failed",
-                               file=step["file"], why="no converter installed")
+                               file=step["file"], why=why)
                 continue
             problem = convert_one(source, target, converter)
             if problem:
@@ -1142,58 +1149,89 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
 # Formats a general-purpose converter turns into something readable, and
 # what it turns them into. Only formats whose conversion is lossless enough
 # to classify from: a .doc becomes a .docx with its text and tables intact.
-CONVERTIBLE = {".doc": ".docx", ".rtf": ".docx", ".odt": ".docx"}
+# Legacy format -> the modern one the same content should live in. What
+# triggers an offer is NOT the extension alone but READABILITY: a .doc
+# can never be read here, so every .doc is offered; a .xls usually reads
+# fine and is offered only when THAT file does not. One rule for all of
+# them: if the pipeline cannot read it and an Office app could, upgrade.
+CONVERTIBLE = {".doc": ".docx", ".rtf": ".docx", ".odt": ".docx",
+               ".xls": ".xlsx", ".ppt": ".pptx"}
+# Which Office application owns which source, for the COM drivers.
+_OFFICE_FAMILY = {".doc": "word", ".rtf": "word", ".odt": "word",
+                  ".xls": "excel", ".ppt": "powerpoint"}
+_OFFICE_PROGID = {"word": "Word.Application", "excel": "Excel.Application",
+                  "powerpoint": "PowerPoint.Application"}
+# Conversion cannot help these readability states: no Office app fills
+# an empty file or knows a password the person did not give.
+_UNCONVERTIBLE_STATES = {"machine_readable", "image_scan", "empty",
+                         "encrypted"}
 
 
-def find_converter() -> tuple[str, str] | None:
-    """(name, executable) of a converter on this machine, or None.
+def converter_for(suffix: str) -> tuple[str, str] | None:
+    """(name, executable) of a converter for this SOURCE format, or None.
 
-    textutil ships with every macOS. soffice is LibreOffice. Neither
-    exists on a bank Windows laptop, which is exactly the machine this
-    pipeline targets, but MICROSOFT WORD does: it is on essentially every
-    bank machine, and Word opening a .doc and saving it as .docx is the
-    highest-fidelity conversion there is. Word is driven through
-    PowerShell COM automation, so it needs no Python package and no
-    install. Detected via the registry rather than by launching Word,
-    because a probe that opens Word costs seconds and leaves a process.
+    textutil ships with every macOS but only speaks the Word family.
+    soffice is LibreOffice and converts everything here. Neither exists
+    on a bank Windows laptop, which is exactly the machine this pipeline
+    targets, but MICROSOFT OFFICE does, and the owning application
+    opening its own legacy file and saving the modern copy is the
+    highest-fidelity conversion there is. Office is driven three
+    possible ways, best first: Python COM through pywin32 (no shell, so
+    no shell policy can touch it), cscript with VBScript (the Script
+    Host is a separate engine the PowerShell policy does not constrain),
+    and PowerShell last, Word family only, because bank machines run it
+    in Constrained Language Mode where New-Object -ComObject fails.
+    Office is detected via the registry rather than by launching it,
+    because a probe that opens an app costs seconds and leaves a process.
     """
-    for name in ("textutil", "soffice", "libreoffice"):
+    family = _OFFICE_FAMILY.get(suffix.lower())
+    if family is None:
+        return None
+    if family == "word":
+        found = shutil.which("textutil")
+        if found:
+            return "textutil", found
+    for name in ("soffice", "libreoffice"):
         found = shutil.which(name)
         if found:
             return name, found
-    if _word_installed():
-        # Three ways to drive Word, best first. Python COM (pywin32)
-        # needs no shell at all, so no shell policy can touch it; it is
-        # the simplest sequence there is: open, save as .docx, close.
-        # cscript is the no-install fallback: the Windows Script Host is
-        # a separate engine the PowerShell policy does not constrain.
-        # PowerShell comes last because bank machines run it in
-        # Constrained Language Mode, where New-Object -ComObject fails
-        # with "Only core types are supported in this language mode".
+    if _office_installed(family):
         import importlib.util  # noqa: PLC0415
 
         if importlib.util.find_spec("win32com") is not None:
-            return "word_python", sys.executable
+            return "office_python", sys.executable
         cscript = shutil.which("cscript")
         if cscript:
-            return "word", cscript
-        powershell = shutil.which("powershell") or shutil.which("pwsh")
-        if powershell:
-            return "word", powershell
+            return "office_script", cscript
+        if family == "word":
+            powershell = shutil.which("powershell") or shutil.which("pwsh")
+            if powershell:
+                return "word_powershell", powershell
     return None
 
 
-def _word_installed() -> bool:
-    """Whether Microsoft Word is registered on this (Windows) machine."""
+def find_converter() -> tuple[str, str] | None:
+    """The Word-family converter, or None. Kept because "can this
+    machine convert a .doc" is the question most callers ask."""
+    return converter_for(".doc")
+
+
+def _office_installed(family: str) -> bool:
+    """Whether this family's Office app is registered on this machine."""
     try:
         import winreg  # noqa: PLC0415 - Windows only, by design
 
-        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, "Word.Application"):
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT,
+                            _OFFICE_PROGID[family]):
             return True
     except ImportError:
         return False  # not Windows
     except OSError:
-        return False  # Windows, no Word
+        return False  # Windows, app not installed
+
+
+def _word_installed() -> bool:
+    return _office_installed("word")
 
 
 def _powershell_quote(path: Path) -> str:
@@ -1207,48 +1245,67 @@ def _powershell_quote(path: Path) -> str:
     return str(path).replace("'", "''")
 
 
-def _word_vbs(source: Path, staged: Path) -> str:
-    """The VBScript that has Word save ``source`` as ``staged``.
+def _office_vbs(source: Path, staged: Path) -> str:
+    """The VBScript that has the owning Office app save ``source`` as
+    ``staged``.
 
-    Same contract as the PowerShell version: the document opens
-    READ-ONLY so the original cannot be touched, SaveAs2 with FileFormat
-    16 (wdFormatDocumentDefault) writes the modern .docx, and Word stays
-    invisible with alerts off, because a hidden prompt inside a headless
-    Word is a hang. AutomationSecurity 3 force-disables document macros:
-    these files come from outside, and a conversion must never run what
-    a document carries. Every failure prints its reason and exits nonzero,
-    so convert_one can show it. Paths are embedded directly: a double
-    quote is illegal in a Windows file name, and the caller checks
-    anyway before writing this script.
+    Same contract as the Python tool: the document opens READ-ONLY so
+    the original cannot be touched, AutomationSecurity 3 force-disables
+    document macros before anything opens (these files come from
+    outside, and a conversion must never run what a document carries),
+    the app stays invisible with alerts off where the API allows it
+    (PowerPoint refuses Visible=False, so its window is suppressed on
+    Open instead), and every failure prints its reason and exits
+    nonzero, so convert_one can show it. Paths are embedded directly: a
+    double quote is illegal in a Windows file name, and the caller
+    checks anyway before writing this script.
     """
+    family = _OFFICE_FAMILY[source.suffix.lower()]
+    app = _OFFICE_PROGID[family]
     src = str(source)
     dst = str(staged)
+    if family == "word":
+        prepare = ['w.Visible = False', 'w.DisplayAlerts = 0',
+                   "w.AutomationSecurity = 3    ' force-disable document macros"]
+        open_line = f'Set d = w.Documents.Open("{src}", False, True)'
+        save_line = f'd.SaveAs2 "{dst}", 16'
+        close_line = 'd.Close False'
+    elif family == "excel":
+        prepare = ['w.Visible = False', 'w.DisplayAlerts = False',
+                   "w.AutomationSecurity = 3    ' force-disable document macros"]
+        open_line = f'Set d = w.Workbooks.Open("{src}", 0, True)'
+        save_line = f'd.SaveAs "{dst}", 51'
+        close_line = 'd.Close False'
+    else:
+        prepare = ["w.AutomationSecurity = 3    ' force-disable document macros"]
+        open_line = f'Set d = w.Presentations.Open("{src}", -1, 0, 0)'
+        save_line = f'd.SaveAs "{dst}", 24'
+        close_line = 'd.Close'
     return "\n".join([
         'Option Explicit',
         'Dim w, d',
         'On Error Resume Next',
-        'Set w = CreateObject("Word.Application")',
+        f'Set w = CreateObject("{app}")',
         'If Err.Number <> 0 Then',
-        '    WScript.Echo "Word could not be started: " & Err.Description',
+        f'    WScript.Echo "{app} could not be started: " & Err.Description',
         '    WScript.Quit 1',
         'End If',
-        'w.Visible = False',
-        'w.DisplayAlerts = 0',
-        "w.AutomationSecurity = 3    ' force-disable document macros",
-        f'Set d = w.Documents.Open("{src}", False, True)',
+        *prepare,
+        open_line,
         'If Err.Number <> 0 Then',
-        '    WScript.Echo "Word could not open it: " & Err.Description',
+        f'    WScript.Echo "{app} could not open it: " & Err.Description',
         '    w.Quit',
         '    WScript.Quit 1',
         'End If',
-        f'd.SaveAs2 "{dst}", 16',
+        save_line,
         'If Err.Number <> 0 Then',
-        '    WScript.Echo "Word could not save the .docx: " & Err.Description',
-        '    d.Close False',
+        f'    WScript.Echo "{app} could not save the copy: " '
+        '& Err.Description',
+        f'    {close_line}',
         '    w.Quit',
         '    WScript.Quit 1',
         'End If',
-        'd.Close False',
+        close_line,
         'w.Quit',
         'WScript.Quit 0',
         '',
@@ -1286,6 +1343,8 @@ def convertible_documents(doc_dir: Path) -> list[tuple[Path, Path]]:
     out: list[tuple[Path, Path]] = []
     if not doc_dir.is_dir():
         return out
+    import readability  # noqa: PLC0415 - sibling module, imported late
+
     for child in sorted(doc_dir.iterdir()):
         if not child.is_file():
             continue
@@ -1294,6 +1353,14 @@ def convertible_documents(doc_dir: Path) -> list[tuple[Path, Path]]:
             continue
         target = child.with_suffix(target_ext)
         if target.exists():
+            continue
+        # One rule for every format: offer the upgrade when THIS file
+        # cannot be read. A .doc never can, so every .doc is offered; a
+        # healthy .xls reads fine and is left alone; a corrupted one is
+        # offered, because Excel opens files the Python readers cannot.
+        # Empty and encrypted files are excluded: no Office app fills an
+        # empty file or knows a password the person did not give.
+        if readability.rate(child) in _UNCONVERTIBLE_STATES:
             continue
         out.append((child, target))
     return out
@@ -1312,23 +1379,23 @@ def convert_one(source: Path, target: Path, converter: tuple[str, str]) -> str:
         if name == "textutil":
             cmd = [executable, "-convert", target.suffix.lstrip("."),
                    "-output", str(staged), str(source)]
-        elif name == "word_python":
-            # The Python tool: open in Word, save the .docx copy, close.
-            # A subprocess rather than an import, so a hung Word dies
-            # with the 120-second timeout instead of hanging the run.
+        elif name == "office_python":
+            # The Python tool: open in the owning Office app, save the
+            # modern copy, close. A subprocess rather than an import, so
+            # a hung app dies with the 120-second timeout instead of
+            # hanging the run.
             cmd = [executable,
-                   str(Path(__file__).resolve().parent / "word_convert.py"),
+                   str(Path(__file__).resolve().parent / "office_convert.py"),
                    str(source.resolve()), str(staged)]
-        elif name == "word":
+        elif name == "office_script":
             resolved = source.resolve()
-            if "cscript" in Path(executable).name.lower():
-                if '"' in f"{resolved}{staged}":
-                    return "the path holds a double quote, which VBScript cannot carry"
-                vbs = Path(work) / "word_convert.vbs"
-                vbs.write_text(_word_vbs(resolved, staged), encoding="utf-8")
-                cmd = [executable, "//NoLogo", str(vbs)]
-            else:
-                cmd = _word_command(executable, resolved, staged)
+            if '"' in f"{resolved}{staged}":
+                return "the path holds a double quote, which VBScript cannot carry"
+            vbs = Path(work) / "office_convert.vbs"
+            vbs.write_text(_office_vbs(resolved, staged), encoding="utf-8")
+            cmd = [executable, "//NoLogo", str(vbs)]
+        elif name == "word_powershell":
+            cmd = _word_command(executable, source.resolve(), staged)
         else:
             cmd = [executable, "--headless", "--convert-to",
                    target.suffix.lstrip("."), "--outdir", work, str(source)]
@@ -1488,22 +1555,28 @@ def offer_conversion(doc_dir: Path, confirm: Any = None,
     is refused before the question, so a typed yes is never spent on a
     conversion that cannot happen.
     """
-    pending = convertible_documents(Path(doc_dir))
-    if not pending:
+    all_pending = convertible_documents(Path(doc_dir))
+    if not all_pending:
         return {"asked": False, "converted": [], "failed": []}
     ui = _ui()
-    converter = find_converter()
-    if converter is None:
-        _say(ui, f"{len(pending)} document(s) are in a format this pipeline "
-                 "cannot open, and no converter is installed here:", "yellow")
-        for source, target in pending:
+    pending = [(s_, t_) for s_, t_ in all_pending
+               if converter_for(s_.suffix) is not None]
+    missing = [(s_, t_) for s_, t_ in all_pending
+               if converter_for(s_.suffix) is None]
+    if missing:
+        _say(ui, f"{len(missing)} document(s) are in a format this pipeline "
+                 "cannot open, and no converter for them is installed here:",
+             "yellow")
+        for source, target in missing:
             _say(ui, f"   {source.name} would become {target.name}")
         _say(ui, "   Save them by hand, or install LibreOffice.", "dim")
+    if not pending:
         return {"asked": False, "converted": [], "failed": []}
 
-    lines = [f"CONVERT {len(pending)} document(s) so they can be read, using "
-             f"{converter[0]}.", ""]
-    lines += [f"  {source.name}  ==>  {target.name}" for source, target in pending]
+    lines = [f"CONVERT {len(pending)} document(s) so they can be read.", ""]
+    lines += [f"  {source.name}  ==>  {target.name}  "
+              f"(via {converter_for(source.suffix)[0]})"
+              for source, target in pending]
     lines += ["", "Every original is kept and nothing is overwritten. You "
                   "are asked next",
               "whether to move the originals into an archive folder. Without "
@@ -1524,7 +1597,7 @@ def offer_conversion(doc_dir: Path, confirm: Any = None,
 
     converted, failed, originals = [], [], []
     for source, target in pending:
-        problem = convert_one(source, target, converter)
+        problem = convert_one(source, target, converter_for(source.suffix))
         if problem:
             failed.append((source.name, problem))
             if log is not None:
@@ -1538,7 +1611,7 @@ def offer_conversion(doc_dir: Path, confirm: Any = None,
         # its summary must not lose the note about it.
         if log is not None:
             log.record("converted", **{"from": source.name, "to": target.name,
-                                       "converter": converter[0],
+                                       "converter": converter_for(source.suffix)[0],
                                        "actor": "person"})
     for name, target in converted:
         _say(ui, f"   converted {name} to {target}", "green")

@@ -768,11 +768,11 @@ class SurveyTools:
         if target.exists():
             return (f"refusing: {target.name} already exists. Nothing is "
                     "overwritten; a person settles which copy to keep.")
-        converter = doc_check.find_converter()
+        converter = doc_check.converter_for(source.suffix)
         if converter is None:
-            return ("refusing: no converter is installed on this machine. "
-                    "Install LibreOffice, or save the file as "
-                    f"{target_ext} by hand.")
+            return ("refusing: no converter for this format is installed "
+                    "on this machine. Install LibreOffice, or save the "
+                    f"file as {target_ext} by hand.")
 
         doc_dir = source.parent
         archive = doc_dir / doc_check.ARCHIVE_DIRNAME
@@ -1035,6 +1035,110 @@ class SurveyTools:
         self._record_change("merge pdfs", ", ".join(s.name for s in sources), rel)
         return (f"wrote {rel}: {total} pages. Contents: " + "; ".join(contents)
                 + f". Each source is a bookmark. Recorded in {CHANGES_FILENAME}.")
+
+    def _doc_dir(self) -> Path | None:
+        """The survey's Doc folder, wherever the root puts it."""
+        candidates = [self.root / "Doc"]
+        candidates += sorted(self.root.glob("*_M/Doc"))
+        for candidate in candidates:
+            if candidate.is_dir():
+                return candidate
+        return None
+
+    def apply_proposed_action(self, number, confirm=input) -> str:
+        """Do ONE numbered action from doc-check's proposed_actions.json.
+
+        "Do proposed action 2" means n=2 in that file, exactly as the
+        person saw it on the doc-check screen. The mechanical kinds
+        (convert, archive a duplicate, move the ReadMe) run through the
+        SAME executor the pipeline uses, so the behavior and the log
+        entries cannot drift apart. A rename is a plain move here, with
+        a filed entry marked unverified: the pipeline's own filing does
+        the copy-verify-remove dance, and the next doc-check run judges
+        the result either way.
+        """
+        if self.metadata_dir is None:
+            return _NO_LOG_HOME
+        if self.docs_dir is None:
+            return ("no docs folder was given, so there is no "
+                    "proposed_actions.json to read.")
+        path = self.docs_dir / "proposed_actions.json"
+        if not path.is_file():
+            return ("proposed_actions.json is not there; run doc-check "
+                    "first, it writes the list.")
+        try:
+            blob = json.loads(path.read_text(encoding="utf-8"))
+            actions = blob.get("actions") or []
+        except ValueError:
+            return "proposed_actions.json could not be read."
+        try:
+            number = int(number)
+        except (TypeError, ValueError):
+            return "give the action's number, as shown on the screen."
+        step = next((a for a in actions if a.get("n") == number), None)
+        if step is None:
+            have = ", ".join(str(a.get("n")) for a in actions) or "none"
+            return (f"there is no proposed action {number}; the list "
+                    f"holds: {have}.")
+        doc_dir = self._doc_dir()
+        if doc_dir is None:
+            return "this survey has no Doc folder."
+        doc_check = _load_doc_check()
+        if doc_check is None:
+            return "the document tools could not be loaded; nothing changed."
+        sentence = str(step.get("sentence") or "")
+        ui.confirm_panel("apply a proposed action", [
+            f"The chat proposes to DO proposed action {number}:",
+            f"  {sentence}",
+            "Yes, y or yeah all mean yes. Anything else means no, "
+            "including Enter.",
+        ])
+        if not ui.is_yes(confirm("  Type yes to do it: ").strip().lower()):
+            self._record_decline(f"proposed action {number}: {sentence}",
+                                 "Doc/x")
+            return "the person at the keyboard did not confirm; nothing changed."
+
+        kind = step.get("kind")
+        log = self._run_log("Doc/x")
+        if kind in ("convert", "archive_duplicate", "move_readme"):
+            outcome = doc_check.execute_plan([step], doc_dir, log)
+            if outcome.get("failed"):
+                name, why = outcome["failed"][0]
+                return f"action {number} could not be done: {why}"
+            done = (outcome.get("converted") or outcome.get("archived")
+                    or outcome.get("moved") or [step.get("file")])[0]
+            return (f"done: {done}. Run doc-check again to refresh the "
+                    "screen and the list.")
+        if kind == "rename":
+            name = str(step.get("file") or "")
+            proposed = str(step.get("target") or "")
+            dest = Path(str(step.get("destination") or "Doc")).name
+            source = doc_dir / name
+            folder = doc_dir / dest
+            if not source.is_file():
+                return (f"{name} is not at the top of Doc any more; "
+                        "run doc-check again for a fresh list.")
+            if folder.name not in ("Questionnaires", "Technical"):
+                return (f"action {number} wants to file into {dest!r}, "
+                        "which is not a Doc subfolder this tool touches.")
+            if (folder / proposed).exists():
+                return (f"refusing: {dest}/{proposed} already exists, and "
+                        "nothing is ever overwritten.")
+            existed = folder.is_dir()
+            folder.mkdir(parents=True, exist_ok=True)
+            if not existed and log is not None:
+                log.record("folder_created", path=f"Doc/{dest}",
+                           actor="person via chat")
+            shutil.move(str(source), str(folder / proposed))
+            if log is not None:
+                log.record("filed", actor="person via chat", verified=False,
+                           **{"from": name, "to": f"Doc/{dest}/{proposed}"})
+            self._record_change("move", f"Doc/{name}",
+                                f"Doc/{dest}/{proposed}")
+            return (f"filed: {name} -> {dest}/{proposed}. Run doc-check "
+                    "again to refresh the screen and the list.")
+        return (f"action {number} is a {kind!r} step, which this tool "
+                "does not do; the pipeline's own run handles it.")
 
     def read_proposals(self) -> str:
         """What was already proposed and waived, so a session starts informed."""
@@ -1604,6 +1708,29 @@ def tool_schemas() -> list[dict]:
                                  "description": "the new file name, ending in .pdf"},
                 },
                 "required": ["path", "pages", "new_name"],
+            },
+        },
+        {
+            "name": "apply_proposed_action",
+            "description": "Do ONE numbered action from doc-check's "
+                           "proposed_actions.json, exactly as the person "
+                           "saw it on the screen: convert, archive a "
+                           "duplicate, move the ReadMe, or file a rename. "
+                           "Nothing is deleted, nothing is overwritten, "
+                           "every change lands in the document log, and "
+                           "the person at the keyboard must type yes "
+                           "first. After doing actions, tell the person "
+                           "to run doc-check again for a fresh screen.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "number": {"type": "integer",
+                               "description": "the action's number n, as "
+                                              "shown on the doc-check "
+                                              "screen and in "
+                                              "proposed_actions.json"},
+                },
+                "required": ["number"],
             },
         },
         {

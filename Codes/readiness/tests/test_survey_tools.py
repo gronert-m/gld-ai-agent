@@ -759,6 +759,120 @@ class TestTheChatWritesTheRunLog(unittest.TestCase):
         self.assertEqual("rename", record["changes"][0]["action"])
 
 
+class TestApplyProposedAction(unittest.TestCase):
+    """"Do proposed action 2" in the chat means n=2 in doc-check's
+    proposed_actions.json, exactly as the person saw it. The mechanical
+    kinds run through the pipeline's own executor, so behavior and log
+    entries cannot drift; a rename is a plain move with an unverified
+    filed entry, judged by the next doc-check run."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.survey = make_survey(tmp)
+        self.doc = self.survey / "Doc"
+        self.meta = tmp / "metadata"
+        self.meta.mkdir()
+        self.docs = tmp / "docreview"
+        self.docs.mkdir()
+        self.tools = SurveyTools(self.survey, metadata_dir=self.meta,
+                                 docs_dir=self.docs)
+
+    def write_plan(self, actions):
+        (self.docs / "proposed_actions.json").write_text(json.dumps({
+            "survey": "GEO_2024_LFS", "state": "REVIEW",
+            "actions": actions}))
+
+    def entries(self):
+        path = self.meta / "doc_log.jsonl"
+        if not path.exists():
+            return []
+        return [json.loads(line) for line
+                in path.read_text().splitlines() if "kind" in line]
+
+    def test_a_rename_action_files_the_document(self):
+        self.write_plan([{
+            "n": 1, "kind": "rename", "file": "note.txt",
+            "target": "GEO_2024_LFS_AR-Main.txt",
+            "destination": "Questionnaires",
+            "sentence": "Rename note.txt to GEO_2024_LFS_AR-Main.txt and "
+                        "file it into Questionnaires."}])
+        out = self.tools.apply_proposed_action(1, confirm=lambda _: "yes")
+        self.assertIn("filed:", out)
+        self.assertTrue((self.doc / "Questionnaires"
+                         / "GEO_2024_LFS_AR-Main.txt").is_file())
+        self.assertFalse((self.doc / "note.txt").exists())
+        entry = [e for e in self.entries() if e["kind"] == "filed"][0]
+        self.assertEqual("note.txt", entry["from"])
+        self.assertEqual("Questionnaires/GEO_2024_LFS_AR-Main.txt",
+                         entry["to"].replace("Doc/", ""))
+        self.assertEqual(False, entry["verified"])
+        self.assertEqual("person via chat", entry["actor"])
+
+    def test_a_move_readme_action_runs_the_pipelines_executor(self):
+        readme = "Where is this data from - ReadMe.txt"
+        (self.doc / readme).write_text("provenance")
+        self.write_plan([{
+            "n": 1, "kind": "move_readme", "file": readme,
+            "sentence": f"Move {readme} into Doc/Technical."}])
+        out = self.tools.apply_proposed_action(1, confirm=lambda _: "yes")
+        self.assertIn("done:", out)
+        self.assertTrue((self.doc / "Technical" / readme).is_file())
+        self.assertIn("readme_moved",
+                      [e["kind"] for e in self.entries()])
+
+    def test_a_decline_is_logged_and_changes_nothing(self):
+        self.write_plan([{
+            "n": 1, "kind": "rename", "file": "note.txt",
+            "target": "x.txt", "destination": "Questionnaires",
+            "sentence": "Rename note.txt to x.txt."}])
+        out = self.tools.apply_proposed_action(1, confirm=lambda _: "no")
+        self.assertIn("did not confirm", out)
+        self.assertTrue((self.doc / "note.txt").is_file())
+        entry = [e for e in self.entries() if e["kind"] == "consent"][0]
+        self.assertEqual("declined", entry["outcome"])
+        self.assertIn("proposed action 1", entry["question"])
+
+    def test_a_wrong_number_names_what_the_list_holds(self):
+        self.write_plan([{"n": 1, "kind": "rename", "file": "a",
+                          "target": "b", "destination": "Technical",
+                          "sentence": "Rename a to b."}])
+        out = self.tools.apply_proposed_action(7, confirm=lambda _: "yes")
+        self.assertIn("no proposed action 7", out)
+        self.assertIn("1", out)
+
+    def test_no_plan_file_says_run_doc_check_first(self):
+        out = self.tools.apply_proposed_action(1, confirm=lambda _: "yes")
+        self.assertIn("run doc-check first", out)
+
+    def test_a_rename_never_overwrites(self):
+        q = self.doc / "Questionnaires"
+        q.mkdir()
+        (q / "GEO_2024_LFS_AR-Main.txt").write_text("already there")
+        self.write_plan([{
+            "n": 1, "kind": "rename", "file": "note.txt",
+            "target": "GEO_2024_LFS_AR-Main.txt",
+            "destination": "Questionnaires",
+            "sentence": "Rename note.txt."}])
+        out = self.tools.apply_proposed_action(1, confirm=lambda _: "yes")
+        self.assertIn("refusing", out)
+        self.assertTrue((self.doc / "note.txt").is_file())
+        self.assertEqual("already there",
+                         (q / "GEO_2024_LFS_AR-Main.txt").read_text())
+
+    def test_the_chat_dispatch_reaches_the_tool(self):
+        import readiness_chat as rc_mod  # noqa: PLC0415
+
+        self.write_plan([])
+        tools, dispatch = rc_mod.build_tools(self.meta, self.docs,
+                                             survey_root=self.survey)
+        self.assertIn("apply_proposed_action",
+                      {tool["name"] for tool in tools})
+        out = dispatch("apply_proposed_action", {"number": 3})
+        self.assertIn("no proposed action 3", out)
+
+
 class TestCreateFolder(unittest.TestCase):
     """The chat can build a folder the GLD structure names, and only that."""
 

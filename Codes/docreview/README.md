@@ -810,8 +810,10 @@ The screen leads with the issues and the solutions together: the state
 line, the reasons under it, and then one numbered list of everything this
 run proposes, BEFORE the detail table. The same list is written to
 `proposed_actions.json` beside the other reports, and the doc-check agent
-reads that file, so "do proposed action 2" in the chat means action n=2
-exactly as the person saw it. The file is rewritten by the final screen
+both reads AND executes it: its `apply_proposed_action` tool takes the
+number, shows the sentence, waits for a typed yes, and runs the
+mechanical kinds through the pipeline's own executor, so "do proposed
+action 2" in the chat means action n=2 exactly as the person saw it. The file is rewritten by the final screen
 too, so a settled action leaves the list instead of standing as a stale
 offer.
 
@@ -898,28 +900,26 @@ later run, because it was never on the list the person said yes to.
 
 ## Converting what nobody can read
 
-A `.doc`, `.rtf` or `.odt` is converted to `.docx` with whatever this
-machine has, tried in this order: `textutil` (every macOS), LibreOffice's
-`soffice`, and **Microsoft Word**, which is what a bank Windows laptop
-actually has. Word itself is driven three possible ways, best first: the
-Python tool `word_convert.py` through pywin32 (the simplest sequence
-there is: open the file in Word, save the `.docx` copy, close; no shell,
-so no shell policy can touch it), then `cscript` with VBScript, then
-PowerShell. Word once ran through
-PowerShell COM here, and the first bank run killed it: those machines run
-PowerShell in Constrained Language Mode, where `New-Object -ComObject`
-fails with "Only core types are supported in this language mode". The
-Windows Script Host is a different engine that the policy does not
-constrain, so the VBScript route works where PowerShell cannot;
-PowerShell stays as the fallback for a machine without `cscript`. Word is
-detected through the registry, opens the original read-only with document
-macros force-disabled (`AutomationSecurity = 3`; the file comes from
-outside, and a conversion must never run what a document carries), and
-saves the copy as `.docx`; no Python package, no install, and the original
-is untouched and then moved to `Doc/archive`.
+One rule for every legacy Office format: if the pipeline cannot read the
+file and an Office app could, the upgrade is offered. `.doc`, `.rtf` and
+`.odt` become `.docx` (nothing here reads them); a `.xls` becomes `.xlsx`
+only when THAT file is corrupted, because a healthy `.xls` reads fine and
+Excel opens files the Python readers cannot; a `.ppt` becomes `.pptx`,
+with the honest caveat on the plan that this pipeline does not read
+slides, so the copy is for a person. Empty and encrypted files are never
+offered: no app fills an empty file or knows a password the person did
+not give.
 
-The action plan offers a conversion ONLY when one of those converters
-exists. It once proposed two `.doc` conversions on a machine with none, the
+The converter is chosen per format, best first: `textutil` (every macOS,
+Word family only), LibreOffice's `soffice` (everything), and **Microsoft
+Office**, which is what a bank Windows laptop actually has. Office is
+driven three possible ways: the Python tool `office_convert.py` through
+pywin32 (open the file in the app that owns it, save the modern copy,
+close; no shell, so no shell policy can touch it), then `cscript` with
+VBScript, then PowerShell (Word family only).
+
+The action plan offers a conversion ONLY when a converter for that
+file's format exists. It once proposed two `.doc` conversions on a machine with none, the
 person paid a yes, and both steps failed without a word on screen. Now the
 step never reaches the plan on such a machine, every executed action prints
 its outcome (converted, archived, or FAILED with the reason), and a

@@ -856,11 +856,12 @@ class TestOfferConversion(unittest.TestCase):
         # neither textutil nor LibreOffice. Asking there would promise
         # something that cannot happen.
         self.make_doc()
-        with mock.patch.object(doc_check, "find_converter", lambda: None):
+        with mock.patch.object(doc_check, "converter_for",
+                               lambda suffix: None):
             out, asked, text = self.call("yes")
         self.assertEqual(asked, [])
         self.assertFalse(out["asked"])
-        self.assertIn("no converter is installed here", text)
+        self.assertIn("no converter for them is installed here", text)
         self.assertIn("Industry_code.doc would become Industry_code.docx", text)
         self.assertIn("install LibreOffice", text)
 
@@ -874,10 +875,18 @@ class TestOfferConversion(unittest.TestCase):
         self.assertFalse((self.doc / "Industry_code.docx").exists())
         self.assertIn("could not be converted", text)
 
-    def test_only_the_formats_with_a_known_conversion_are_offered(self):
-        for name in ("notes.xyz", "book.xls", "scan.pdf"):
-            (self.doc / name).write_bytes(b"x")
-        self.assertEqual(doc_check.convertible_documents(self.doc), [])
+    def test_offers_follow_readability_not_the_extension_alone(self):
+        """The generalized rule: offer the upgrade when THIS file cannot
+        be read. A garbage .xls is corrupted, so Excel gets a chance; an
+        empty one is excluded, because no app fills an empty file; a
+        format with no known upgrade is never offered."""
+        (self.doc / "notes.xyz").write_bytes(b"x")
+        (self.doc / "scan.pdf").write_bytes(b"x")
+        (self.doc / "book.xls").write_bytes(b"not really a spreadsheet")
+        (self.doc / "blank.xls").write_bytes(b"")
+        offered = doc_check.convertible_documents(self.doc)
+        self.assertEqual([("book.xls", "book.xlsx")],
+                         [(s_.name, t.name) for s_, t in offered])
 
 
 class TestTheLocalScreen(unittest.TestCase):
@@ -1969,21 +1978,32 @@ class TestWordAsAConverter(unittest.TestCase):
         with mock.patch.object(doc_check.shutil, "which", self.which_with(
                 cscript=r"C:\Windows\System32\cscript.exe",
                 powershell=r"C:\Windows\System32\powershell.exe")), \
-                mock.patch.object(doc_check, "_word_installed",
-                                  lambda: True):
+                mock.patch.object(doc_check, "_office_installed",
+                                  lambda family: True):
             found = doc_check.find_converter()
-        self.assertEqual("word", found[0])
+        self.assertEqual("office_script", found[0])
         self.assertIn("cscript", found[1])
         self.assertNotIn("powershell", found[1])
 
     def test_word_falls_back_to_powershell_without_cscript(self):
         with mock.patch.object(doc_check.shutil, "which", self.which_with(
                 powershell=r"C:\Windows\System32\powershell.exe")), \
-                mock.patch.object(doc_check, "_word_installed",
-                                  lambda: True):
+                mock.patch.object(doc_check, "_office_installed",
+                                  lambda family: True):
             found = doc_check.find_converter()
-        self.assertEqual("word", found[0])
+        self.assertEqual("word_powershell", found[0])
         self.assertIn("powershell", found[1])
+
+    def test_powershell_never_offers_excel_or_powerpoint(self):
+        """The PS fallback speaks the Word family only: a .xls or .ppt
+        on a cscript-less, pywin32-less machine gets no converter, and
+        so is never offered, rather than offered and failed."""
+        with mock.patch.object(doc_check.shutil, "which", self.which_with(
+                powershell=r"C:\Windows\System32\powershell.exe")), \
+                mock.patch.object(doc_check, "_office_installed",
+                                  lambda family: True):
+            self.assertIsNone(doc_check.converter_for(".xls"))
+            self.assertIsNone(doc_check.converter_for(".ppt"))
 
     def test_no_word_and_no_office_tools_is_honestly_none(self):
         with mock.patch.object(doc_check.shutil, "which", lambda name: None), \
@@ -2021,8 +2041,8 @@ class TestWordAsAConverter(unittest.TestCase):
         self.assertNotIn("Angelo's", cmd[-1])
 
     def test_the_vbs_opens_read_only_saves_docx_and_fails_loudly(self):
-        script = doc_check._word_vbs(Path(r"C:\Doc\Industry_code.doc"),
-                                     Path(r"C:\Temp\Industry_code.docx"))
+        script = doc_check._office_vbs(Path(r"C:\Doc\Industry_code.doc"),
+                                       Path(r"C:\Temp\Industry_code.docx"))
         self.assertIn('CreateObject("Word.Application")', script)
         self.assertIn('", False, True)', script,
                       "the original must be opened read-only")
@@ -2037,6 +2057,25 @@ class TestWordAsAConverter(unittest.TestCase):
                       "every failure must exit nonzero with its reason")
         self.assertNotIn("New-Object", script,
                          "nothing here may depend on PowerShell")
+
+    def test_the_vbs_speaks_excel_and_powerpoint_too(self):
+        script = doc_check._office_vbs(Path(r"C:\Doc\book.xls"),
+                                       Path(r"C:\Temp\book.xlsx"))
+        self.assertIn('CreateObject("Excel.Application")', script)
+        self.assertIn('d.SaveAs "C:\\Temp\\book.xlsx", 51', script,
+                      "51 is xlOpenXMLWorkbook, .xlsx")
+        self.assertIn("w.AutomationSecurity = 3", script)
+        self.assertIn('Workbooks.Open("C:\\Doc\\book.xls", 0, True)',
+                      script, "read-only, and links never update")
+        script = doc_check._office_vbs(Path(r"C:\Doc\deck.ppt"),
+                                       Path(r"C:\Temp\deck.pptx"))
+        self.assertIn('CreateObject("PowerPoint.Application")', script)
+        self.assertIn('d.SaveAs "C:\\Temp\\deck.pptx", 24', script,
+                      "24 is ppSaveAsOpenXMLPresentation, .pptx")
+        self.assertIn('Presentations.Open("C:\\Doc\\deck.ppt", -1, 0, 0)',
+                      script, "read-only, and no window")
+        self.assertNotIn("w.Visible", script,
+                         "PowerPoint raises on Visible=False")
 
     def test_convert_one_writes_the_vbs_and_accepts_the_output(self):
         """The cscript branch end to end with a fake cscript: the staged
@@ -2059,7 +2098,7 @@ class TestWordAsAConverter(unittest.TestCase):
             with mock.patch.object(doc_check.subprocess, "run", fake_run):
                 problem = doc_check.convert_one(
                     source, target,
-                    ("word", r"C:\Windows\System32\cscript.exe"))
+                    ("office_script", r"C:\Windows\System32\cscript.exe"))
             self.assertEqual("", problem)
             self.assertEqual(b"docx bytes", target.read_bytes())
             self.assertEqual(b"old word bytes", source.read_bytes(),
@@ -2081,49 +2120,53 @@ class TestWordAsAConverter(unittest.TestCase):
 
             with mock.patch.object(doc_check.subprocess, "run", fake_run):
                 problem = doc_check.convert_one(
-                    source, target, ("word", "powershell.exe"))
+                    source, target, ("word_powershell", "powershell.exe"))
             self.assertEqual("", problem)
             self.assertEqual(b"docx bytes", target.read_bytes())
             self.assertEqual(b"old word bytes", source.read_bytes(),
                              "the original must never be touched")
 
 
-class TestThePythonWordTool(unittest.TestCase):
-    """word_convert.py: open in Word, save the .docx copy, close. The
-    first choice on Windows because it needs no shell, so no shell
-    policy (Constrained Language Mode, a disabled Script Host) can
-    touch it. Word itself cannot run here, so a fake win32com pins the
-    exact call sequence instead."""
+class TestThePythonOfficeTool(unittest.TestCase):
+    """office_convert.py: open the file in the Office app that owns it,
+    save the modern copy, close. The first choice on Windows because it
+    needs no shell, so no shell policy (Constrained Language Mode, a
+    disabled Script Host) can touch it. Office itself cannot run here,
+    so a fake win32com pins the exact call sequence per application."""
 
-    class FakeDocument:
+    class Recorder:
+        """One COM app fake: records every property set and call."""
+
         def __init__(self, log, fail_save=False):
-            self.log = log
-            self.fail_save = fail_save
+            object.__setattr__(self, "log", log)
+            object.__setattr__(self, "fail_save", fail_save)
+            object.__setattr__(self, "Documents", self)
+            object.__setattr__(self, "Workbooks", self)
+            object.__setattr__(self, "Presentations", self)
+
+        def __setattr__(self, name, value):
+            self.log.append((name, value))
+            object.__setattr__(self, name, value)
+
+        def Open(self, path, *args):
+            self.log.append(("Open", path, *args))
+            return self
 
         def SaveAs2(self, path, fmt):
             self.log.append(("SaveAs2", path, fmt))
+            self._save(path)
+
+        def SaveAs(self, path, fmt):
+            self.log.append(("SaveAs", path, fmt))
+            self._save(path)
+
+        def _save(self, path):
             if self.fail_save:
                 raise RuntimeError("disk full")
-            Path(path).write_bytes(b"docx bytes")
+            Path(path).write_bytes(b"modern bytes")
 
-        def Close(self, save):
-            self.log.append(("Close", save))
-
-    class FakeWord:
-        def __init__(self, log, fail_save=False):
-            self.log = log
-            self.fail_save = fail_save
-            self.Documents = self
-
-        def __setattr__(self, name, value):
-            if name in ("Visible", "DisplayAlerts", "AutomationSecurity"):
-                self.log.append((name, value))
-            object.__setattr__(self, name, value)
-
-        def Open(self, path, confirm, read_only):
-            self.log.append(("Open", path, confirm, read_only))
-            return TestThePythonWordTool.FakeDocument(self.log,
-                                                      self.fail_save)
+        def Close(self, *args):
+            self.log.append(("Close", *args))
 
         def Quit(self):
             self.log.append(("Quit",))
@@ -2131,28 +2174,34 @@ class TestThePythonWordTool(unittest.TestCase):
     def run_convert(self, source, target, fail_save=False):
         import types  # noqa: PLC0415
 
-        import word_convert  # noqa: PLC0415
+        import office_convert  # noqa: PLC0415
 
         log: list = []
         client = types.SimpleNamespace(
-            DispatchEx=lambda name: self.FakeWord(log, fail_save))
+            DispatchEx=lambda name: (log.append(("DispatchEx", name)),
+                                     self.Recorder(log, fail_save))[1])
         win32com = types.SimpleNamespace(client=client)
         with mock.patch.dict(sys.modules, {"win32com": win32com,
                                            "win32com.client": client}):
-            problem = word_convert.convert(source, target)
+            problem = office_convert.convert(source, target)
         return problem, log
 
-    def test_the_sequence_is_secure_open_save_close_quit(self):
+    def make(self, tmp, name):
+        source = Path(tmp) / name
+        source.write_bytes(b"legacy bytes")
+        return source
+
+    def test_word_sequence_is_secure_open_save_close_quit(self):
         with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp) / "a.doc"
-            source.write_bytes(b"doc")
+            source = self.make(tmp, "a.doc")
             target = Path(tmp) / "a.docx"
             problem, log = self.run_convert(source, target)
         self.assertEqual("", problem)
+        self.assertIn(("DispatchEx", "Word.Application"), log)
         names = [entry[0] for entry in log]
-        # Macros are force-disabled BEFORE the document opens.
         self.assertLess(names.index("AutomationSecurity"),
-                        names.index("Open"))
+                        names.index("Open"),
+                        "macros are force-disabled BEFORE the open")
         self.assertIn(("AutomationSecurity", 3), log)
         self.assertIn(("Open", str(source), False, True), log,
                       "the original must be opened read-only")
@@ -2160,70 +2209,110 @@ class TestThePythonWordTool(unittest.TestCase):
         self.assertIn(("Close", False), log)
         self.assertEqual(("Quit",), log[-1])
 
-    def test_a_failure_still_closes_word_and_names_the_reason(self):
+    def test_excel_opens_read_only_without_updating_links(self):
         with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp) / "a.doc"
-            source.write_bytes(b"doc")
+            source = self.make(tmp, "book.xls")
+            target = Path(tmp) / "book.xlsx"
+            problem, log = self.run_convert(source, target)
+        self.assertEqual("", problem)
+        self.assertIn(("DispatchEx", "Excel.Application"), log)
+        self.assertIn(("AutomationSecurity", 3), log)
+        self.assertIn(("Open", str(source), 0, True), log,
+                      "read-only, and external links never fetch")
+        self.assertIn(("SaveAs", str(target), 51), log,
+                      "51 is xlOpenXMLWorkbook, .xlsx")
+        self.assertEqual(("Quit",), log[-1])
+
+    def test_powerpoint_opens_windowless_and_saves_pptx(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = self.make(tmp, "deck.ppt")
+            target = Path(tmp) / "deck.pptx"
+            problem, log = self.run_convert(source, target)
+        self.assertEqual("", problem)
+        self.assertIn(("DispatchEx", "PowerPoint.Application"), log)
+        self.assertIn(("AutomationSecurity", 3), log)
+        self.assertIn(("Open", str(source), -1, 0, 0), log,
+                      "read-only, untitled off, and no window")
+        self.assertIn(("SaveAs", str(target), 24), log,
+                      "24 is ppSaveAsOpenXMLPresentation, .pptx")
+        self.assertNotIn(("Visible", False), log,
+                         "PowerPoint raises on Visible=False")
+        self.assertEqual(("Quit",), log[-1])
+
+    def test_a_failure_still_quits_the_app_and_names_the_reason(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = self.make(tmp, "a.doc")
             target = Path(tmp) / "a.docx"
             problem, log = self.run_convert(source, target, fail_save=True)
         self.assertIn("disk full", problem)
-        self.assertIn(("Close", False), log)
         self.assertEqual(("Quit",), log[-1],
-                         "a failed save must not leave WINWORD.EXE behind")
+                         "a failed save must not leave the app behind")
 
     def test_without_pywin32_it_says_what_to_install(self):
         # Real on this machine: the import genuinely fails here.
-        import word_convert  # noqa: PLC0415
+        import office_convert  # noqa: PLC0415
 
         with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp) / "a.doc"
-            source.write_bytes(b"doc")
-            problem = word_convert.convert(source, Path(tmp) / "a.docx")
+            source = self.make(tmp, "a.doc")
+            problem = office_convert.convert(source, Path(tmp) / "a.docx")
         self.assertIn("pip install pywin32", problem)
 
     def test_the_cli_refuses_an_existing_target(self):
-        import word_convert  # noqa: PLC0415
+        import office_convert  # noqa: PLC0415
 
         with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp) / "a.doc"
-            source.write_bytes(b"doc")
+            source = self.make(tmp, "a.doc")
             target = Path(tmp) / "a.docx"
             target.write_bytes(b"already here")
-            code = word_convert.main([str(source), str(target)])
+            code = office_convert.main([str(source), str(target)])
         self.assertEqual(1, code)
 
-    def test_pywin32_makes_it_the_first_word_route(self):
+    def test_pywin32_makes_it_the_first_route_for_every_family(self):
         def find_spec(name, *args, **kwargs):
             return object() if name == "win32com" else None
 
         with mock.patch.object(doc_check.shutil, "which",
                                lambda name: None), \
                 mock.patch("importlib.util.find_spec", find_spec), \
-                mock.patch.object(doc_check, "_word_installed",
-                                  lambda: True):
-            found = doc_check.find_converter()
-        self.assertEqual("word_python", found[0])
-        self.assertEqual(sys.executable, found[1])
+                mock.patch.object(doc_check, "_office_installed",
+                                  lambda family: True):
+            for suffix in (".doc", ".xls", ".ppt"):
+                found = doc_check.converter_for(suffix)
+                self.assertEqual("office_python", found[0], suffix)
+                self.assertEqual(sys.executable, found[1])
+
+    def test_a_missing_office_app_refuses_its_family_only(self):
+        def find_spec(name, *args, **kwargs):
+            return object() if name == "win32com" else None
+
+        with mock.patch.object(doc_check.shutil, "which",
+                               lambda name: None), \
+                mock.patch("importlib.util.find_spec", find_spec), \
+                mock.patch.object(doc_check, "_office_installed",
+                                  lambda family: family != "excel"):
+            self.assertIsNone(doc_check.converter_for(".xls"))
+            self.assertEqual("office_python",
+                             doc_check.converter_for(".ppt")[0])
 
     def test_convert_one_calls_the_tool_as_a_subprocess(self):
         with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp) / "a.doc"
-            source.write_bytes(b"old word bytes")
-            target = Path(tmp) / "a.docx"
+            source = Path(tmp) / "book.xls"
+            source.write_bytes(b"old excel bytes")
+            target = Path(tmp) / "book.xlsx"
 
             def fake_run(cmd, capture_output, text, timeout):
                 self.assertEqual(sys.executable, cmd[0])
-                self.assertTrue(cmd[1].endswith("word_convert.py"))
+                self.assertTrue(cmd[1].endswith("office_convert.py"))
                 self.assertEqual(str(source.resolve()), cmd[2])
-                Path(cmd[3]).write_bytes(b"docx bytes")
+                Path(cmd[3]).write_bytes(b"xlsx bytes")
                 return mock.Mock(returncode=0, stdout="", stderr="")
 
             with mock.patch.object(doc_check.subprocess, "run", fake_run):
                 problem = doc_check.convert_one(
-                    source, target, ("word_python", sys.executable))
+                    source, target, ("office_python", sys.executable))
             self.assertEqual("", problem)
-            self.assertEqual(b"docx bytes", target.read_bytes())
-            self.assertEqual(b"old word bytes", source.read_bytes())
+            self.assertEqual(b"xlsx bytes", target.read_bytes())
+            self.assertEqual(b"old excel bytes", source.read_bytes())
 
 
 class TestThePlanNeverOffersWhatCannotHappen(unittest.TestCase):
@@ -2240,16 +2329,32 @@ class TestThePlanNeverOffersWhatCannotHappen(unittest.TestCase):
         (self.doc / "Industry_code.doc").write_bytes(b"a .doc nobody can read")
 
     def test_no_converter_means_no_convert_step_in_the_plan(self):
-        with mock.patch.object(doc_check, "find_converter", lambda: None):
+        with mock.patch.object(doc_check, "converter_for",
+                               lambda suffix: None):
             plan = doc_check.action_plan([], {}, self.doc)
         self.assertEqual([], [s for s in plan if s["kind"] == "convert"])
 
     def test_with_a_converter_the_step_is_offered(self):
-        with mock.patch.object(doc_check, "find_converter",
-                               lambda: ("word", "powershell.exe")):
+        with mock.patch.object(doc_check, "converter_for",
+                               lambda suffix: ("office_script", "cscript")):
             plan = doc_check.action_plan([], {}, self.doc)
         kinds = [s["kind"] for s in plan]
         self.assertIn("convert", kinds)
+
+    def test_the_converter_is_judged_per_format_not_globally(self):
+        """A machine with Word but no Excel offers the .doc and holds the
+        garbage .xls, instead of all or nothing."""
+        (self.doc / "book.xls").write_bytes(b"not really a spreadsheet")
+
+        def per_format(suffix):
+            if suffix.lower() in (".doc", ".rtf", ".odt"):
+                return ("office_script", "cscript")
+            return None
+
+        with mock.patch.object(doc_check, "converter_for", per_format):
+            plan = doc_check.action_plan([], {}, self.doc)
+        offered = [s["file"] for s in plan if s["kind"] == "convert"]
+        self.assertEqual(["Industry_code.doc"], offered)
 
     def test_a_confirmed_conversion_that_fails_is_logged(self):
         """The data side logs every refusal, because "why was this one
@@ -2261,12 +2366,14 @@ class TestThePlanNeverOffersWhatCannotHappen(unittest.TestCase):
             def record(self, kind, **fields):
                 recorded.append((kind, fields))
 
-        with mock.patch.object(doc_check, "find_converter", lambda: None):
+        with mock.patch.object(doc_check, "converter_for",
+                               lambda suffix: None):
             outcome = doc_check.execute_plan(
                 [{"kind": "convert", "file": "Industry_code.doc",
                   "target": "Industry_code.docx"}], self.doc, Log())
-        self.assertEqual([("Industry_code.doc", "no converter installed")],
-                         outcome["failed"])
+        self.assertEqual(
+            [("Industry_code.doc", "no converter installed for .doc")],
+            outcome["failed"])
         kinds = [k for k, _ in recorded]
         self.assertIn("not_converted", kinds)
         _, fields = recorded[kinds.index("not_converted")]

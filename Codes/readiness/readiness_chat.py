@@ -515,6 +515,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                     return survey.rename_file(
                         str(args.get("path", "")), str(args.get("new_name", ""))
                     )
+                if name == "apply_proposed_action":
+                    return survey.apply_proposed_action(args.get("number"))
                 if name == "split_pdf":
                     return survey.split_pdf(str(args.get("path", "")),
                                             str(args.get("pages", "")),
