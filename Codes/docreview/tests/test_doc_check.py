@@ -1808,6 +1808,8 @@ class TestWordAsAConverter(unittest.TestCase):
         self.assertIn("SaveAs2", script)
         self.assertIn(",16)", script, "16 is wdFormatDocumentDefault, .docx")
         self.assertIn("$w.Quit()", script)
+        self.assertIn("$w.AutomationSecurity=3", script,
+                      "the fallback needs the same macro guard")
 
     def test_a_path_with_a_quote_cannot_break_out_of_the_string(self):
         """Bank paths carry spaces and sometimes apostrophes. A single
@@ -1825,6 +1827,10 @@ class TestWordAsAConverter(unittest.TestCase):
         self.assertIn('CreateObject("Word.Application")', script)
         self.assertIn('", False, True)', script,
                       "the original must be opened read-only")
+        self.assertIn("w.AutomationSecurity = 3", script,
+                      "document macros must be force-disabled: these files "
+                      "come from outside, and a conversion must never run "
+                      "what a document carries")
         self.assertIn('d.SaveAs2 "C:\\Temp\\Industry_code.docx", 16', script,
                       "16 is wdFormatDocumentDefault, .docx")
         self.assertIn("w.Quit", script)

@@ -1127,7 +1127,9 @@ def _word_vbs(source: Path, staged: Path) -> str:
     READ-ONLY so the original cannot be touched, SaveAs2 with FileFormat
     16 (wdFormatDocumentDefault) writes the modern .docx, and Word stays
     invisible with alerts off, because a hidden prompt inside a headless
-    Word is a hang. Every failure prints its reason and exits nonzero,
+    Word is a hang. AutomationSecurity 3 force-disables document macros:
+    these files come from outside, and a conversion must never run what
+    a document carries. Every failure prints its reason and exits nonzero,
     so convert_one can show it. Paths are embedded directly: a double
     quote is illegal in a Windows file name, and the caller checks
     anyway before writing this script.
@@ -1145,6 +1147,7 @@ def _word_vbs(source: Path, staged: Path) -> str:
         'End If',
         'w.Visible = False',
         'w.DisplayAlerts = 0',
+        "w.AutomationSecurity = 3    ' force-disable document macros",
         f'Set d = w.Documents.Open("{src}", False, True)',
         'If Err.Number <> 0 Then',
         '    WScript.Echo "Word could not open it: " & Err.Description',
@@ -1178,6 +1181,7 @@ def _word_command(executable: str, source: Path, staged: Path) -> list[str]:
         "$ErrorActionPreference='Stop';"
         "$w=New-Object -ComObject Word.Application;"
         "$w.Visible=$false;$w.DisplayAlerts=0;"
+        "$w.AutomationSecurity=3;"
         f"try{{$d=$w.Documents.Open('{_powershell_quote(source)}',$false,$true);"
         f"$d.SaveAs2('{_powershell_quote(staged)}',16);"
         "$d.Close($false)}finally{$w.Quit()}"

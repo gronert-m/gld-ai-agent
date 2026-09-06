@@ -897,9 +897,11 @@ fails with "Only core types are supported in this language mode". The
 Windows Script Host is a different engine that the policy does not
 constrain, so the VBScript route works where PowerShell cannot;
 PowerShell stays as the fallback for a machine without `cscript`. Word is
-detected through the registry, opens the original read-only, and saves
-the copy as `.docx`; no Python package, no install, and the original is
-untouched and then moved to `Doc/archive`.
+detected through the registry, opens the original read-only with document
+macros force-disabled (`AutomationSecurity = 3`; the file comes from
+outside, and a conversion must never run what a document carries), and
+saves the copy as `.docx`; no Python package, no install, and the original
+is untouched and then moved to `Doc/archive`.
 
 The action plan offers a conversion ONLY when one of those converters
 exists. It once proposed two `.doc` conversions on a machine with none, the
