@@ -192,11 +192,17 @@ class NesstarIsNamedNotIgnoredTests(unittest.TestCase):
             metadata = Path(tmp) / "metadata"
             metadata.mkdir()
 
+            # The parser package decides the route: WITHOUT it a
+            # container is unsupported with the install remedy as its
+            # note. With it installed the container is planned like any
+            # other source, which the pipeline tests cover.
             with mock.patch.object(sys, "argv", [
                 "ensure_stata_inputs.py", str(survey),
                 "--metadata-dir", str(metadata),
             ]), mock.patch.object(ensure_stata_inputs.subprocess, "run",
-                                  self.refuse_subprocess):
+                                  self.refuse_subprocess), \
+                    mock.patch.object(ensure_stata_inputs,
+                                      "nesstar_available", lambda: False):
                 ensure_stata_inputs.main()
 
             summary = json.loads(
@@ -207,7 +213,7 @@ class NesstarIsNamedNotIgnoredTests(unittest.TestCase):
             rows = (metadata / "stata_input_preparation.csv").read_text()
             self.assertIn("survey.Nesstar", rows)
             self.assertIn("unsupported_manual_conversion", rows)
-            self.assertIn("convert_nesstar_to_dta", rows)
+            self.assertIn("pip install", rows)
             # the .csv beside it is still handled the normal way
             self.assertIn("extra.csv", rows)
             self.assertEqual(summary["converted_count"], 0)
@@ -230,3 +236,139 @@ class NesstarIsNamedNotIgnoredTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PipelineConvertsNesstarTests(unittest.TestCase):
+    """The container is planned, converted, and logged like any other
+    source. The executor is Python (the nesstar-converter package), not
+    the do-file, and nothing else about the flow is special. The parser
+    and the two pandas-dependent helpers are faked the same way the
+    tool's own tests fake them."""
+
+    DDI = (
+        '<codeBook><fileDscr ID="F1"><fileTxt /></fileDscr>'
+        '<var name="person_id" files="F1"><labl>Person ID</labl></var>'
+        '<var name="weight" files="F1"><labl>Sampling weight</labl></var>'
+        "</codeBook>"
+    )
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        tmp = Path(self._tmp.name)
+        self.survey = tmp / "GEO_2024_LFS"
+        self.raw = self.survey / "GEO_2024_LFS_V01_M"
+        self.original = self.raw / "Data" / "Original"
+        self.stata = self.raw / "Data" / "Stata"
+        self.original.mkdir(parents=True)
+        self.stata.mkdir(parents=True)
+        (self.survey / "GEO_2024_LFS_V01_M_V01_A_GLD").mkdir(parents=True)
+        (self.original / "survey.Nesstar").write_bytes(b"NESSTARTdata")
+        (self.original / "ddi.xml").write_text(self.DDI, encoding="utf-8")
+        # Inside the survey, like production's Work/.../metadata: the
+        # converter's receipt writer confines itself to the workspace.
+        self.metadata = (self.survey / "GEO_2024_LFS_V01_M_V01_A_GLD"
+                         / "Work" / "harmonization-readiness" / "metadata")
+        self.metadata.mkdir(parents=True)
+        import nesstar  # noqa: PLC0415
+        self.nesstar = nesstar
+
+    @staticmethod
+    def fake_converter(nesstar_path, ddi_path, output_dir, **options):
+        del nesstar_path, ddi_path
+        output = Path(output_dir) / "level_01.parquet"
+        output.write_bytes(b"converted parquet")
+        return {"errors": [], "blocks": {
+            "level_01": {"fid": "F1", "rows": 2, "columns": 2,
+                         "validation": {"passed": True},
+                         "files": {"parquet": {"path": str(output)}}}}}
+
+    @staticmethod
+    def fake_stata_writer(parquet_path, stata_path, labels, **counts):
+        del parquet_path, labels, counts
+        stata_path.write_bytes(b"converted stata")
+        return []
+
+    def run_main(self, fail=False):
+        def broken(*a, **k):
+            raise RuntimeError("the parser choked on the container")
+
+        patches = [
+            mock.patch.object(ensure_stata_inputs, "nesstar_available",
+                              lambda: True),
+            mock.patch.object(
+                self.nesstar, "_load_nesstar_converter",
+                return_value=(broken if fail else self.fake_converter,
+                              "1.0.7-test")),
+            mock.patch.object(self.nesstar, "_write_unicode_stata",
+                              side_effect=self.fake_stata_writer),
+            mock.patch.object(self.nesstar, "_reopen_stata_output",
+                              return_value=["person_id", "weight"]),
+            mock.patch.object(sys, "argv", [
+                "ensure_stata_inputs.py", str(self.survey),
+                "--metadata-dir", str(self.metadata)]),
+            mock.patch.object(
+                ensure_stata_inputs.subprocess, "run",
+                NesstarIsNamedNotIgnoredTests.refuse_subprocess),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        ensure_stata_inputs.main()
+
+    def entries(self):
+        path = self.metadata / "data_log.jsonl"
+        return [json.loads(line) for line
+                in path.read_text().splitlines() if "kind" in line]
+
+    def test_the_container_converts_and_is_logged_like_any_source(self):
+        self.run_main()
+        # The dataset is in Data/Stata; Stata itself was never launched
+        # (refuse_subprocess proves it); the receipt is in metadata.
+        self.assertEqual(b"converted stata",
+                         (self.stata / "level_01.dta").read_bytes())
+        self.assertTrue((self.metadata / "nesstar_conversion.json").is_file())
+        summary = json.loads(
+            (self.metadata / "stata_input_preparation.json").read_text())
+        self.assertEqual("stata_created", summary["status"])
+        self.assertEqual(1, len(summary["nesstar_converted"]))
+        entry = [e for e in self.entries()
+                 if e["kind"] == "converted_dataset"][0]
+        self.assertEqual("nesstar", entry["converter"])
+        self.assertIn("survey.Nesstar", entry["from"])
+        self.assertIn("level_01.dta", entry["to"])
+
+    def test_a_second_run_skips_on_the_receipt(self):
+        self.run_main()
+        first = len([e for e in self.entries()
+                     if e["kind"] == "converted_dataset"])
+        self.run_main()
+        summary = json.loads(
+            (self.metadata / "stata_input_preparation.json").read_text())
+        self.assertEqual("already_stata_available", summary["status"])
+        rows = (self.metadata / "stata_input_preparation.csv").read_text()
+        self.assertIn("already_converted_from_nesstar", rows)
+        # No second conversion, no second log entry.
+        self.assertEqual(first, len([e for e in self.entries()
+                                     if e["kind"] == "converted_dataset"]))
+
+    def test_a_changed_container_is_offered_again(self):
+        self.run_main()
+        (self.original / "survey.Nesstar").write_bytes(b"NESSTARTnew data")
+        plan = ensure_stata_inputs.plan_nesstar(
+            [self.original / "survey.Nesstar"], self.metadata, self.survey)
+        self.assertEqual(ensure_stata_inputs.ACTION_CONVERT_NESSTAR,
+                         plan[0].action)
+
+    def test_a_failed_container_is_a_logged_failure_and_a_nonzero_exit(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.run_main(fail=True)
+        self.assertEqual(1, caught.exception.code)
+        summary = json.loads(
+            (self.metadata / "stata_input_preparation.json").read_text())
+        self.assertEqual("conversion_failed", summary["status"])
+        entry = [e for e in self.entries()
+                 if e["kind"] == "conversion_failed"][0]
+        self.assertEqual("nesstar", entry["converter"])
+        self.assertIn("survey.Nesstar", entry["why"])
+        self.assertFalse((self.stata / "level_01.dta").exists())

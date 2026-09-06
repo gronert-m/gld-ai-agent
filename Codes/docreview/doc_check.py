@@ -1081,6 +1081,15 @@ def find_converter() -> tuple[str, str] | None:
         if found:
             return name, found
     if _word_installed():
+        # cscript first, PowerShell only as a fallback. Bank machines run
+        # PowerShell in Constrained Language Mode, where New-Object
+        # -ComObject fails with "Only core types are supported in this
+        # language mode", so the PowerShell route dies on exactly the
+        # laptops this converter exists for. The Windows Script Host is a
+        # different engine that the PowerShell policy does not constrain.
+        cscript = shutil.which("cscript")
+        if cscript:
+            return "word", cscript
         powershell = shutil.which("powershell") or shutil.which("pwsh")
         if powershell:
             return "word", powershell
@@ -1109,6 +1118,51 @@ def _powershell_quote(path: Path) -> str:
     unescaped quote here would hand path text to the shell as code.
     """
     return str(path).replace("'", "''")
+
+
+def _word_vbs(source: Path, staged: Path) -> str:
+    """The VBScript that has Word save ``source`` as ``staged``.
+
+    Same contract as the PowerShell version: the document opens
+    READ-ONLY so the original cannot be touched, SaveAs2 with FileFormat
+    16 (wdFormatDocumentDefault) writes the modern .docx, and Word stays
+    invisible with alerts off, because a hidden prompt inside a headless
+    Word is a hang. Every failure prints its reason and exits nonzero,
+    so convert_one can show it. Paths are embedded directly: a double
+    quote is illegal in a Windows file name, and the caller checks
+    anyway before writing this script.
+    """
+    src = str(source)
+    dst = str(staged)
+    return "\n".join([
+        'Option Explicit',
+        'Dim w, d',
+        'On Error Resume Next',
+        'Set w = CreateObject("Word.Application")',
+        'If Err.Number <> 0 Then',
+        '    WScript.Echo "Word could not be started: " & Err.Description',
+        '    WScript.Quit 1',
+        'End If',
+        'w.Visible = False',
+        'w.DisplayAlerts = 0',
+        f'Set d = w.Documents.Open("{src}", False, True)',
+        'If Err.Number <> 0 Then',
+        '    WScript.Echo "Word could not open it: " & Err.Description',
+        '    w.Quit',
+        '    WScript.Quit 1',
+        'End If',
+        f'd.SaveAs2 "{dst}", 16',
+        'If Err.Number <> 0 Then',
+        '    WScript.Echo "Word could not save the .docx: " & Err.Description',
+        '    d.Close False',
+        '    w.Quit',
+        '    WScript.Quit 1',
+        'End If',
+        'd.Close False',
+        'w.Quit',
+        'WScript.Quit 0',
+        '',
+    ])
 
 
 def _word_command(executable: str, source: Path, staged: Path) -> list[str]:
@@ -1168,7 +1222,15 @@ def convert_one(source: Path, target: Path, converter: tuple[str, str]) -> str:
             cmd = [executable, "-convert", target.suffix.lstrip("."),
                    "-output", str(staged), str(source)]
         elif name == "word":
-            cmd = _word_command(executable, source.resolve(), staged)
+            resolved = source.resolve()
+            if "cscript" in Path(executable).name.lower():
+                if '"' in f"{resolved}{staged}":
+                    return "the path holds a double quote, which VBScript cannot carry"
+                vbs = Path(work) / "word_convert.vbs"
+                vbs.write_text(_word_vbs(resolved, staged), encoding="utf-8")
+                cmd = [executable, "//NoLogo", str(vbs)]
+            else:
+                cmd = _word_command(executable, resolved, staged)
         else:
             cmd = [executable, "--headless", "--convert-to",
                    target.suffix.lstrip("."), "--outdir", work, str(source)]

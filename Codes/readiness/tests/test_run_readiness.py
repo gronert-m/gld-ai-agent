@@ -505,6 +505,14 @@ class TestConversionPromptState(unittest.TestCase):
         needs, notes = run_readiness.conversion_prompt_state(plan, None)
         self.assertTrue(needs)
 
+    def test_a_nesstar_only_plan_still_asks(self):
+        """The container converts with Python, not the do-file, and the
+        question covers it like any other source."""
+        plan = {"to_convert": [], "to_convert_nesstar": ["survey.Nesstar"],
+                "already_present": [], "held_back": []}
+        needs, notes = run_readiness.conversion_prompt_state(plan, None)
+        self.assertTrue(needs)
+
     def test_a_clean_plan_with_a_recorded_conversion_skips(self):
         plan = {"to_convert": [], "already_present": ["a.sav", "b.sav"],
                 "held_back": []}

@@ -131,8 +131,10 @@ NON_DATA_EXTENSIONS = {
 # Without this the report tells a reader to do by hand something the tooling
 # can do for them, which is how a capability stays unused.
 UNCONVERTIBLE_HINTS = {
-    ".nesstar": (", or with convert_nesstar_to_dta in the readiness chat, "
-                 "which writes a record of what it did"),
+    ".nesstar": (". The harmonization-readiness conversion step converts it "
+                 "with Python (the nesstar-converter package) behind the "
+                 "same typed yes as every other source; the readiness chat's "
+                 "convert_nesstar_to_dta does the same by hand"),
 }
 
 # RICHNESS_ORDER, imported above, ranks the file formats by how much information

@@ -82,6 +82,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Callable
 
@@ -93,11 +94,14 @@ SUPPORTED_EXTENSIONS = {".sav", ".csv", ".tsv", ".tab", ".txt", ".xlsx", ".xls",
 # SUPPORTED_EXTENSIONS: no Stata command imports one, so there is no line this
 # script could write into the do-file. UNSUPPORTED_NOTES says what to run.
 DATA_EXTENSIONS = SUPPORTED_EXTENSIONS | {".dat", ".por", ".nesstar"}
+NESSTAR_EXTENSION = ".nesstar"
 
 UNSUPPORTED_NOTES = {
-    ".nesstar": ("no Stata command imports a Nesstar container; convert it "
-                 "with convert_nesstar_to_dta, in the readiness chat or "
-                 "wba --pack nesstar"),
+    # Reached only when the nesstar-converter package is not installed:
+    # with it installed, a container is planned and converted like any
+    # other source, by Python instead of the do-file.
+    ".nesstar": ("the Nesstar converter is not installed; run: pip install "
+                 "\"nesstar-converter>=1.0.7,<2\", then run this step again"),
 }
 HELPER_TOKENS = ("crosswalk", "lookup", "codelist", "code_list", "helper")
 JUNK_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini"}
@@ -130,10 +134,16 @@ ACTION_UNSUPPORTED = "unsupported_manual_conversion"
 # One dataset delivered in several formats. Every one of them would be written
 # to the same `<stem>.dta`, so one is converted and the rest say so.
 ACTION_SUPERSEDED = "not_converted_richer_format_used"
+# A Nesstar container is converted by Python (the nesstar-converter package),
+# not by the do-file: no Stata command can open one. It is still planned,
+# asked about, run, and logged exactly like every other conversion.
+ACTION_CONVERT_NESSTAR = "convert_nesstar"
+ACTION_NESSTAR_ALREADY = "already_converted_from_nesstar"
 
 # A skip is a source we are confident is already converted. An ambiguous match
 # is not one of those, so it counts once, as held back.
-_SKIP_ACTIONS = {ACTION_NAME_MATCH, ACTION_CONTENT_MATCH}
+_SKIP_ACTIONS = {ACTION_NAME_MATCH, ACTION_CONTENT_MATCH,
+                 ACTION_NESSTAR_ALREADY}
 _HELD_BACK_ACTIONS = {ACTION_HELD_BACK, ACTION_CONTENT_AMBIGUOUS}
 
 
@@ -315,6 +325,73 @@ def read_shapes(
         shapes = found or None
     cache[path] = shapes
     return shapes
+
+
+def nesstar_available() -> bool:
+    """Whether the Python Nesstar parser is importable on this machine."""
+    import importlib.util  # noqa: PLC0415
+
+    return importlib.util.find_spec("nesstar_converter") is not None
+
+
+def nesstar_already_converted(metadata_dir: Path, source: Path,
+                              survey_dir: Path) -> bool:
+    """Whether THIS container's conversion is on record with outputs present.
+
+    The converter's receipt (nesstar_conversion.json) binds the record to
+    the container's sha256, so a corrected container voids it by itself.
+    Recorded paths are workspace-relative and the workspace is the survey
+    folder, which is what they are resolved against here. The receipt
+    holds one conversion, the latest, so a survey with several containers
+    re-asks about the older ones; the converter refuses to overwrite, so
+    a stray yes there still cannot damage anything.
+    """
+    try:
+        blob = json.loads((Path(metadata_dir) / "nesstar_conversion.json")
+                          .read_text(encoding="utf-8"))
+        record = blob.get("record") or {}
+        recorded = str(record.get("source_sha256") or "")
+        if not recorded:
+            return False
+        digest = sha256()
+        with source.open("rb") as handle:
+            for block in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(block)
+        if digest.hexdigest() != recorded:
+            return False
+        # The record calls its published files "datasets" (one .dta per
+        # dataset inside the container), with workspace-relative paths.
+        outputs = record.get("datasets") or []
+        if not outputs:
+            return False
+        for item in outputs:
+            target = Path(str(item.get("path") or ""))
+            if not target.is_absolute():
+                target = Path(survey_dir) / target
+            if not target.is_file():
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def plan_nesstar(sources: list[Path], metadata_dir: Path,
+                 survey_dir: Path) -> list[Decision]:
+    """One decision per Nesstar container, like any other source."""
+    decisions = []
+    for source in sources:
+        if nesstar_already_converted(metadata_dir, source, survey_dir):
+            decisions.append(Decision(
+                source=source, action=ACTION_NESSTAR_ALREADY,
+                note="already converted from this container; the receipt "
+                     "matches its hash and every recorded .dta is present"))
+        else:
+            decisions.append(Decision(
+                source=source, action=ACTION_CONVERT_NESSTAR,
+                note="converted with Python (nesstar-converter), not the "
+                     "do-file; writes one .dta per dataset inside the "
+                     "container"))
+    return decisions
 
 
 def plan_conversions(sources: list[Path], existing_dta: list[Path]) -> list[Decision]:
@@ -725,7 +802,21 @@ def _record_conversions(metadata_dir: Path, summary: dict[str, Any],
             # exactly the question only the log can answer next month.
             log.record("not_converted", outcome="skipped",
                        file=runlog.within(source, root),
-                       why="unsupported format; convert it by hand")
+                       why=UNSUPPORTED_NOTES.get(
+                           source.suffix.lower(),
+                           "unsupported format; convert it by hand"))
+        for entry in summary.get("nesstar_converted") or []:
+            # The Python conversions, logged with the same kind as the
+            # do-file's: the log reader asks WHAT was converted, and the
+            # converter field answers how.
+            log.record("converted_dataset", **{
+                "from": runlog.within(entry.get("from"), root),
+                "to": entry.get("to"),
+                "converter": "nesstar",
+                "target_exists": True})
+        for why in summary.get("nesstar_errors") or []:
+            log.record("conversion_failed", outcome="failed",
+                       converter="nesstar", why=why)
     except Exception:
         pass
 
@@ -802,6 +893,8 @@ def print_plan(decisions: list[Decision], unsupported: list[Path]) -> None:
     for d in decisions:
         verb = {
             ACTION_CONVERT: "convert  ",
+            ACTION_CONVERT_NESSTAR: "convert  ",
+            ACTION_NESSTAR_ALREADY: "skip     ",
             ACTION_NAME_MATCH: "skip     ",
             ACTION_CONTENT_MATCH: "skip     ",
             ACTION_CONTENT_AMBIGUOUS: "hold back",
@@ -851,14 +944,28 @@ def main() -> None:
     stata_before = list_data_files(stata_dir, {".dta"})
     all_sources = list_data_files(original_dir, DATA_EXTENSIONS)
     supported_sources = [path for path in all_sources if path.suffix.lower() in SUPPORTED_EXTENSIONS]
-    unsupported_sources = [path for path in all_sources if path.suffix.lower() not in SUPPORTED_EXTENSIONS]
+    nesstar_sources = [path for path in all_sources
+                       if path.suffix.lower() == NESSTAR_EXTENSION]
+    unsupported_sources = [path for path in all_sources
+                           if path.suffix.lower() not in SUPPORTED_EXTENSIONS
+                           and path.suffix.lower() != NESSTAR_EXTENSION]
+    if nesstar_sources and not nesstar_available():
+        # Never plan what cannot happen. Without the parser the containers
+        # go the old unsupported route, whose note names the pip install.
+        unsupported_sources += nesstar_sources
+        nesstar_sources = []
 
     decisions = plan_conversions(supported_sources, stata_before)
     # One conversion per dataset name, not per source file. See
     # choose_conversion_sources: the do-file's target is `<stem>.dta`, so this
     # is what stops one dataset's CSV and SPSS copies both being converted.
     choose_conversion_sources(decisions)
+    # Nesstar joins AFTER the stem dedup: a container holds several datasets
+    # and no other format ever delivers the same one.
+    decisions.extend(plan_nesstar(nesstar_sources, metadata_dir, survey_dir))
     to_convert = [d.source for d in decisions if d.action == ACTION_CONVERT]
+    nesstar_to_convert = [d.source for d in decisions
+                          if d.action == ACTION_CONVERT_NESSTAR]
     skipped = [d for d in decisions if d.action in _SKIP_ACTIONS]
     held_back = [d for d in decisions if d.action in _HELD_BACK_ACTIONS]
     superseded = [d for d in decisions if d.action == ACTION_SUPERSEDED]
@@ -866,7 +973,7 @@ def main() -> None:
     # The status a run would end with, before anything executes. The same
     # value serves the dry run, the plan JSON, and the real run, which only
     # replaces it on a Stata failure, so the three can never disagree.
-    if not supported_sources:
+    if not supported_sources and not nesstar_sources:
         # A folder whose datasets are all already .dta reads as it always did.
         if stata_before:
             planned_status = "already_stata_available"
@@ -874,7 +981,7 @@ def main() -> None:
             planned_status = "unsupported_sources_only"
         else:
             planned_status = "no_source_datasets"
-    elif to_convert:
+    elif to_convert or nesstar_to_convert:
         # "stata_created_partial" says "part of this folder was already
         # converted and the rest was converted just now", which is exactly
         # the state GEO_2023 is in, and what an all-or-nothing rule cannot
@@ -895,6 +1002,7 @@ def main() -> None:
             "status_if_run": planned_status,
             "existing_dta_count": len(stata_before),
             "to_convert": [str(path) for path in to_convert],
+            "to_convert_nesstar": [str(path) for path in nesstar_to_convert],
             "already_present": [str(d.source) for d in skipped],
             "held_back": [str(d.source) for d in held_back],
             "superseded": [str(d.source) for d in superseded],
@@ -907,7 +1015,11 @@ def main() -> None:
             "decisions": [
                 {
                     "source_file": str(d.source),
-                    "expected_stata_file": str(d.matched or stata_dir / f"{d.source.stem}.dta"),
+                    "expected_stata_file": (
+                        "" if d.action in (ACTION_CONVERT_NESSTAR,
+                                           ACTION_NESSTAR_ALREADY)
+                        else str(d.matched
+                                 or stata_dir / f"{d.source.stem}.dta")),
                     "action": d.action,
                     "matched_stata_file": str(d.matched) if d.matched else "",
                     "note": d.note,
@@ -951,6 +1063,34 @@ def main() -> None:
         if result.returncode != 0:
             status = "conversion_failed"
 
+    nesstar_converted: list[dict[str, str]] = []
+    nesstar_errors: list[str] = []
+    if nesstar_to_convert and not args.dry_run:
+        tools_dir = Path(__file__).resolve().parents[1] / "tools"
+        if str(tools_dir) not in sys.path:
+            sys.path.insert(0, str(tools_dir))
+        import nesstar as nesstar_tool  # noqa: PLC0415
+
+        for container in nesstar_to_convert:
+            # One stuck container must not hold the others hostage, so
+            # each failure is collected and the loop goes on.
+            try:
+                report = nesstar_tool.convert_nesstar_to_dta(
+                    workspace=survey_dir,
+                    input_path=str(container),
+                    output_directory=str(stata_dir),
+                    metadata_dir=metadata_dir,
+                    recorded_by="harmonization-readiness (typed yes)")
+                for entry in report.get("outputs", []):
+                    target = Path(str(entry.get("path") or ""))
+                    if target.parts and target.parts[0] == raw_folder.name:
+                        target = Path(*target.parts[1:])
+                    nesstar_converted.append({
+                        "from": str(container), "to": str(target)})
+            except Exception as exc:
+                nesstar_errors.append(f"{container.name}: {exc}")
+                status = "conversion_failed"
+
     if args.dry_run:
         wrote = (f"only the plan JSON written ({args.plan_json})"
                  if args.plan_json else "nothing written")
@@ -959,7 +1099,8 @@ def main() -> None:
               f"{len(unsupported_sources)} unsupported")
         print(f"  Data/Stata:    {len(stata_before)} existing .dta")
         print_plan(decisions, unsupported_sources)
-        print(f"  would convert {len(to_convert)}, skip {len(skipped)}, "
+        print(f"  would convert {len(to_convert) + len(nesstar_to_convert)}, "
+              f"skip {len(skipped)}, "
               f"hold back {len(held_back)}, supersede {len(superseded)}")
         print(f"Stata input preparation for {survey_dir.name}: would be {status}")
         return
@@ -1001,6 +1142,8 @@ def main() -> None:
         # a count of "1 held back" tells a reviewer there is a decision to make
         # and not which file it is about.
         "converted_files": [str(path) for path in to_convert],
+        "nesstar_converted": nesstar_converted,
+        "nesstar_errors": nesstar_errors,
         "already_present_files": [str(d.source) for d in skipped],
         "held_back_files": [str(d.source) for d in held_back],
         "superseded_files": [str(d.source) for d in superseded],
@@ -1018,6 +1161,10 @@ def main() -> None:
                         unsupported=unsupported_sources)
 
     print_plan(decisions, unsupported_sources)
+    for entry in nesstar_converted:
+        print(f"  nesstar: {Path(entry['from']).name} wrote {entry['to']}")
+    for why in nesstar_errors:
+        print(f"  nesstar FAILED: {why}")
     print(f"Stata input preparation for {survey_dir.name}: {status}")
     if status == "conversion_failed":
         raise SystemExit(returncode or 1)

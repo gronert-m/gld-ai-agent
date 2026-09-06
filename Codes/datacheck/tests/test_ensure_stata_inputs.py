@@ -277,12 +277,20 @@ class TestTheDataLogHoldsEveryConversionDecision(unittest.TestCase):
         self.assertIn("richer format", entry["why"])
 
     def test_an_unsupported_source_is_a_logged_refusal(self):
-        source = self.original / "person.Nesstar"
+        source = self.original / "person.por"
         source.write_bytes(b"x")
         self.record([], [], returncode=0, unsupported=[source])
         entry = [e for e in self.entries()
                  if e["kind"] == "not_converted"][0]
         self.assertIn("unsupported format", entry["why"])
+
+    def test_a_container_without_the_parser_names_the_install(self):
+        source = self.original / "person.Nesstar"
+        source.write_bytes(b"x")
+        self.record([], [], returncode=0, unsupported=[source])
+        entry = [e for e in self.entries()
+                 if e["kind"] == "not_converted"][0]
+        self.assertIn("pip install", entry["why"])
 
     def test_a_clean_run_still_logs_the_conversions(self):
         # The other direction: the new branches must not eat the old one.

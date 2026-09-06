@@ -889,11 +889,17 @@ later run, because it was never on the list the person said yes to.
 
 A `.doc`, `.rtf` or `.odt` is converted to `.docx` with whatever this
 machine has, tried in this order: `textutil` (every macOS), LibreOffice's
-`soffice`, and **Microsoft Word driven through PowerShell COM automation**,
-which is what a bank Windows laptop actually has. Word is detected through
-the registry, opens the original read-only, and saves the copy as `.docx`;
-no Python package, no install, and the original is untouched and then moved
-to `Doc/archive`.
+`soffice`, and **Microsoft Word driven through `cscript` and VBScript**,
+which is what a bank Windows laptop actually has. Word once ran through
+PowerShell COM here, and the first bank run killed it: those machines run
+PowerShell in Constrained Language Mode, where `New-Object -ComObject`
+fails with "Only core types are supported in this language mode". The
+Windows Script Host is a different engine that the policy does not
+constrain, so the VBScript route works where PowerShell cannot;
+PowerShell stays as the fallback for a machine without `cscript`. Word is
+detected through the registry, opens the original read-only, and saves
+the copy as `.docx`; no Python package, no install, and the original is
+untouched and then moved to `Doc/archive`.
 
 The action plan offers a conversion ONLY when one of those converters
 exists. It once proposed two `.doc` conversions on a machine with none, the

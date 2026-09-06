@@ -1747,23 +1747,39 @@ class TestWordAsAConverter(unittest.TestCase):
     The bank laptops this pipeline targets have neither textutil nor
     LibreOffice, and on the first real Windows run both proposed
     conversions failed with "no converter installed" while Word sat
-    right there. Word is driven through PowerShell COM automation, so
-    it needs no Python package and no install. None of that can RUN on
-    this development machine, so these tests pin the contract instead:
-    what is detected, what command is built, and how its quoting holds.
+    right there. Word is driven through cscript and VBScript, because
+    the second real Windows run proved PowerShell COM dies on those
+    laptops: they run PowerShell in Constrained Language Mode, where
+    New-Object -ComObject fails with "Only core types are supported in
+    this language mode". The Windows Script Host is a different engine
+    that policy does not constrain. PowerShell stays as the fallback
+    for a machine without cscript. None of that can RUN on this
+    development machine, so these tests pin the contract instead: what
+    is detected, what command is built, and how its quoting holds.
     """
 
-    def test_word_is_found_when_registered_and_powershell_exists(self):
-        real_which = shutil.which
-
+    @staticmethod
+    def which_with(**named):
         def which(name):
-            if name in ("textutil", "soffice", "libreoffice"):
-                return None
-            if name == "powershell":
-                return r"C:\Windows\System32\powershell.exe"
-            return real_which(name)
+            return named.get(name)
+        return which
 
-        with mock.patch.object(doc_check.shutil, "which", which), \
+    def test_cscript_wins_so_language_mode_cannot_block_word(self):
+        """The regression this pins: with both engines present, the
+        command must not touch PowerShell at all."""
+        with mock.patch.object(doc_check.shutil, "which", self.which_with(
+                cscript=r"C:\Windows\System32\cscript.exe",
+                powershell=r"C:\Windows\System32\powershell.exe")), \
+                mock.patch.object(doc_check, "_word_installed",
+                                  lambda: True):
+            found = doc_check.find_converter()
+        self.assertEqual("word", found[0])
+        self.assertIn("cscript", found[1])
+        self.assertNotIn("powershell", found[1])
+
+    def test_word_falls_back_to_powershell_without_cscript(self):
+        with mock.patch.object(doc_check.shutil, "which", self.which_with(
+                powershell=r"C:\Windows\System32\powershell.exe")), \
                 mock.patch.object(doc_check, "_word_installed",
                                   lambda: True):
             found = doc_check.find_converter()
@@ -1802,6 +1818,47 @@ class TestWordAsAConverter(unittest.TestCase):
             Path("C:/Temp/a.docx"))
         self.assertIn("Angelo''s", cmd[-1])
         self.assertNotIn("Angelo's", cmd[-1])
+
+    def test_the_vbs_opens_read_only_saves_docx_and_fails_loudly(self):
+        script = doc_check._word_vbs(Path(r"C:\Doc\Industry_code.doc"),
+                                     Path(r"C:\Temp\Industry_code.docx"))
+        self.assertIn('CreateObject("Word.Application")', script)
+        self.assertIn('", False, True)', script,
+                      "the original must be opened read-only")
+        self.assertIn('d.SaveAs2 "C:\\Temp\\Industry_code.docx", 16', script,
+                      "16 is wdFormatDocumentDefault, .docx")
+        self.assertIn("w.Quit", script)
+        self.assertIn("WScript.Quit 1", script,
+                      "every failure must exit nonzero with its reason")
+        self.assertNotIn("New-Object", script,
+                         "nothing here may depend on PowerShell")
+
+    def test_convert_one_writes_the_vbs_and_accepts_the_output(self):
+        """The cscript branch end to end with a fake cscript: the staged
+        file appearing where SaveAs2 was pointed is what success is."""
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "Industry_code.doc"
+            source.write_bytes(b"old word bytes")
+            target = Path(tmp) / "Industry_code.docx"
+
+            def fake_run(cmd, capture_output, text, timeout):
+                self.assertIn("cscript", Path(cmd[0]).name)
+                self.assertEqual("//NoLogo", cmd[1])
+                script = Path(cmd[2]).read_text(encoding="utf-8")
+                line = [l for l in script.splitlines()
+                        if l.startswith("d.SaveAs2")][0]
+                staged = line.split('"')[1]
+                Path(staged).write_bytes(b"docx bytes")
+                return mock.Mock(returncode=0, stdout="", stderr="")
+
+            with mock.patch.object(doc_check.subprocess, "run", fake_run):
+                problem = doc_check.convert_one(
+                    source, target,
+                    ("word", r"C:\Windows\System32\cscript.exe"))
+            self.assertEqual("", problem)
+            self.assertEqual(b"docx bytes", target.read_bytes())
+            self.assertEqual(b"old word bytes", source.read_bytes(),
+                             "the original must never be touched")
 
     def test_convert_one_accepts_words_output_as_success(self):
         """The word branch, end to end with a fake PowerShell: the staged

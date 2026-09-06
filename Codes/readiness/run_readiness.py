@@ -390,7 +390,8 @@ def conversion_prompt_state(plan, history) -> tuple[bool, list[str]]:
         lines.append(f"{len(held_back)} source file(s) are held back for a "
                      "person; see stata_input_preparation.md.")
 
-    to_convert = plan.get("to_convert", [])
+    to_convert = (list(plan.get("to_convert", []))
+                  + list(plan.get("to_convert_nesstar", [])))
     if to_convert:
         if last:
             lines.append(f"a conversion last ran {_ago(last.get('at_utc'))}; "
@@ -979,6 +980,8 @@ def main() -> None:
             rows = read_csv_rows(metadata_dir / "stata_input_preparation.csv")
         items = conversion_items(rows)
         to_convert = len(plan.get("to_convert", []) if isinstance(plan, dict) else [])
+        nesstar_count = len(plan.get("to_convert_nesstar", [])
+                            if isinstance(plan, dict) else [])
         stata_exe, no_stata = find_stata()
 
         # The status first, in one word, then the file-by-file reasons under
@@ -988,7 +991,8 @@ def main() -> None:
             ui.styled_pair("conversion status", "Nothing to convert", "bold green")
         else:
             ui.styled_pair("conversion status",
-                           f"{to_convert} file(s) to convert", "bold cyan")
+                           f"{to_convert + nesstar_count} file(s) to convert",
+                           "bold cyan")
         ui.numbered(items)
         for note in notes:
             print("   " + note)
@@ -1005,18 +1009,29 @@ def main() -> None:
             if not agent_offer_reason(args.no_chat, detect_model_backend()):
                 ui.styled("Would you like to spawn the data-check agent? "
                           "If not, we go on to doc-check.", "dim")
-        elif stata_exe is None:
+        elif stata_exe is None and to_convert:
             # Asked nothing: the step cannot run, so there is no decision
-            # to spend. The remedy is the answer, not the question.
+            # to spend. The remedy is the answer, not the question. A
+            # Nesstar-only plan does NOT land here: Python converts those
+            # and needs no Stata.
             print(f"   conversion skipped: {no_stata}")
+            if nesstar_count:
+                print(f"   the {nesstar_count} Nesstar container(s) wait "
+                      "with them; one run converts both.")
             board_row("skip", "conversion", no_stata.splitlines()[0])
         else:
+            what = []
+            if to_convert:
+                what.append(f"Stata at {stata_exe} writes the {to_convert} "
+                            "file(s) marked for conversion above.")
+            if nesstar_count:
+                what.append(f"Python (nesstar-converter) writes the datasets "
+                            f"inside {nesstar_count} Nesstar container(s); "
+                            "Stata cannot open those.")
             approved = ask_to(
                 "convert these",
-                [f"Stata at {stata_exe} writes the {to_convert} file(s) marked "
-                 "for conversion above.",
-                 "Nothing existing is overwritten. data-check runs again "
-                 "afterwards and judges every new file."],
+                what + ["Nothing existing is overwritten. data-check runs "
+                        "again afterwards and judges every new file."],
                 "convert into Data/Stata")
             if not approved:
                 data_consent("convert into Data/Stata", False)
