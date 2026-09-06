@@ -851,8 +851,12 @@ to the document log; a yes needs no twin entry, because the action's own
 record (`converted`, `archived`, `filed`) is its proof.
 
 The order in the list is the order of execution: conversions, then
-duplicate copies into the archive, then the renames, because a rename of
-the kept copy only makes sense once its double is gone.
+duplicate copies into the archive, then the ReadMe move, then the
+renames, because a rename of the kept copy only makes sense once its
+double is gone. The ReadMe move is its own step, not a rename: the name
+is fixed, the destination is the contract's, and no judgment is
+involved, so a halt that takes the renames off the plan leaves this
+offer standing.
 
 After the actions, the screen prints again, so a file that was `HR`
 before the person settled it reads as `AF` (or `WA`, see below) now,

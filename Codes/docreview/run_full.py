@@ -268,14 +268,16 @@ def run_full(
                     log.record("consent", actor="person", outcome="declined",
                                answer="no", question=step["sentence"][:120])
                 continue
-            if step.get("kind") in ("convert", "archive_duplicate"):
+            if step.get("kind") in ("convert", "archive_duplicate",
+                                    "move_readme"):
                 outcome = doc_check.execute_plan([step], doc_dir, log)
                 if outcome.get("failed"):
                     doc_check.say_failed(outcome["failed"][0][1])
                     offer_agent()
                 else:
                     done = (outcome.get("converted") or
-                            outcome.get("archived") or [step["file"]])[0]
+                            outcome.get("archived") or
+                            outcome.get("moved") or [step["file"]])[0]
                     doc_check.say_done(done)
                     executed_any = True
                     if step["kind"] == "archive_duplicate":
@@ -577,7 +579,7 @@ def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
         return default, state, False, []
     waivers = doc_check.load_waivers(waivers_path, doc_dir)
     actions = doc_check.actions_of(result.rows, contracts, waivers)
-    plan = doc_check.action_plan(result.rows, actions, doc_dir)
+    plan = doc_check.action_plan(result.rows, actions, doc_dir, contracts)
 
     # A batch halted ONLY by byte-identical duplicates is a batch this plan
     # can unblock: archiving the copies removes the collision, and the

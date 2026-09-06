@@ -232,8 +232,8 @@ def readme_answer(manifest: IntakeManifest, contracts: Any) -> Answer:
     if at_top or in_questionnaires:
         where = "the top of Doc" if at_top else QUESTIONNAIRES
         return Answer("ReadMe", "in the wrong folder", "bold red",
-                      f"{name} is in {where}. It belongs in Doc/Technical. "
-                      "Move it there; nothing is filed until it is.")
+                      f"{name} is in {where}. It belongs in Doc/Technical, "
+                      "and the action plan offers the move.")
     return Answer("ReadMe", "MISSING", "bold red",
                   f"{name} does not exist. A person writes it. Nothing is filed until "
                   "it is in Doc/Technical.")
@@ -621,7 +621,7 @@ def rename_table(rows: list[dict[str, Any]],
 
 
 def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
-                doc_dir: Path | str) -> list[dict[str, Any]]:
+                doc_dir: Path | str, contracts: Any = None) -> list[dict[str, Any]]:
     """Every action this run proposes, as numbered plain sentences.
 
     The screen used to end in a table and a question about "these
@@ -683,9 +683,32 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
                                  f"{name} moves to Doc/{ARCHIVE_DIRNAME}."),
                 })
 
-    # 3) the renames, minus the copies that just left for the archive
+    # 3) the provenance ReadMe, when it sits outside Doc/Technical. Its
+    #    move is NOT a rename: the name is fixed, the destination is the
+    #    contract's, and no model judgment is involved, so this step
+    #    stays on the plan even when a halt takes the renames off. It
+    #    used to ride as an ordinary rename row, and the first halted
+    #    survey silently lost the offer along with them.
+    readme = (contracts.readme_filename() if contracts
+              else "Where is this data from - ReadMe.txt")
+    technical = Path(doc_dir) / Path(TECHNICAL).name
+    if not (technical / readme).is_file():
+        for spot in (Path(doc_dir) / readme,
+                     Path(doc_dir) / Path(QUESTIONNAIRES).name / readme):
+            if spot.is_file():
+                plan.append({
+                    "kind": "move_readme", "file": readme,
+                    "sentence": (f"Move {readme} into "
+                                 f"Doc/{Path(TECHNICAL).name} (created if "
+                                 "it is missing). The contract fixes its "
+                                 "place, and it is never renamed."),
+                })
+                break
+
+    # 4) the renames, minus the copies that just left for the archive and
+    #    the ReadMe, whose move is the dedicated step above.
     for current, proposed, _flag in rename_table(rows, actions):
-        if current in archived:
+        if current in archived or current == readme:
             continue
         row = next((r for r in rows if r["original_filename"] == current), {})
         dest = row.get("destination") or "Doc"
@@ -841,6 +864,42 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
                                  f"same bytes as {step['duplicate_of']}")
             if problem:
                 outcome["failed"].append((step["file"], problem))
+        elif step["kind"] == "move_readme":
+            name = step["file"]
+            technical = doc_dir / Path(TECHNICAL).name
+            source = doc_dir / name
+            came_from = "Doc"
+            if not source.is_file():
+                source = doc_dir / Path(QUESTIONNAIRES).name / name
+                came_from = f"Doc/{Path(QUESTIONNAIRES).name}"
+            problem = ""
+            if not source.is_file():
+                problem = f"{name} is not there any more"
+            elif (technical / name).exists():
+                problem = (f"{Path(TECHNICAL).name}/{name} already exists, "
+                           "and nothing is ever overwritten")
+            else:
+                try:
+                    existed = technical.is_dir()
+                    technical.mkdir(parents=True, exist_ok=True)
+                    if not existed and log is not None:
+                        log.record("folder_created",
+                                   path=f"Doc/{Path(TECHNICAL).name}",
+                                   actor="person")
+                    source.replace(technical / name)
+                except OSError as exc:
+                    problem = str(exc)
+            if problem:
+                outcome["failed"].append((name, problem))
+                if log is not None:
+                    log.record("not_filed", outcome="failed",
+                               **{"from": name, "why": problem})
+            else:
+                outcome.setdefault("moved", []).append(name)
+                if log is not None:
+                    log.record("readme_moved", actor="person",
+                               **{"from": f"{came_from}/{name}",
+                                  "to": f"Doc/{Path(TECHNICAL).name}/{name}"})
     return outcome
 
 

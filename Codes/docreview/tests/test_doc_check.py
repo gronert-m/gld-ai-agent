@@ -441,7 +441,10 @@ class TestTheReadMe(unittest.TestCase):
             manifest(readme_present=False, files=[record]), self.contracts)
         self.assertEqual(answer.text, "in the wrong folder")
         self.assertIn("is in the top of Doc", answer.note)
-        self.assertIn("Move it there", answer.note)
+        # WORDING CHANGED: the note used to order "Move it there" and
+        # claim filing was gated on it, which no code enforced. The plan
+        # offers the move itself now, and the note says so.
+        self.assertIn("the action plan offers the move", answer.note)
         self.assertNotIn("writes it", answer.note)
 
 
@@ -1073,6 +1076,105 @@ class TestTheApprovalGate(unittest.TestCase):
         self.assertEqual(["ok.pdf"], [step["file"] for step in plan])
 
 
+class TestTheReadMeMoveStep(unittest.TestCase):
+    """The ReadMe's move is its own plan step, not a rename. The name is
+    fixed, the destination is the contract's, and no model judgment is
+    involved, so a halt that takes the renames off the plan must not
+    take this offer with them. On the first halted real survey it did,
+    and the person was offered nothing but two conversions while the
+    screen said the ReadMe sat in the wrong place."""
+
+    README = "Where is this data from - ReadMe.txt"
+
+    def setUp(self):
+        self.contracts = contracts_mod.load_contracts()
+        self.tmp = Path(tempfile.mkdtemp())
+        self.doc = self.tmp / "GEO_2024_LFS_V01_M" / "Doc"
+        self.doc.mkdir(parents=True)
+        ui.force_plain()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        ui.force_plain()
+
+    def plan(self):
+        return doc_check.action_plan([], {}, self.doc, self.contracts)
+
+    def log(self):
+        sys.path.insert(0, str(Path(doc_check.__file__).resolve().parents[1]
+                               / "readiness"))
+        import runlog  # noqa: PLC0415
+        return runlog.RunLog(self.tmp / "out", "doc", "GEO_2024_LFS")
+
+    def test_a_readme_at_the_top_of_doc_is_offered_its_move(self):
+        (self.doc / self.README).write_text("provenance")
+        steps = self.plan()
+        self.assertEqual(["move_readme"], [s["kind"] for s in steps])
+        self.assertIn("into Doc/Technical", steps[0]["sentence"])
+
+    def test_a_readme_in_questionnaires_is_offered_too(self):
+        (self.doc / "Questionnaires").mkdir()
+        (self.doc / "Questionnaires" / self.README).write_text("provenance")
+        self.assertEqual(["move_readme"], [s["kind"] for s in self.plan()])
+
+    def test_a_readme_already_in_technical_is_left_alone(self):
+        (self.doc / "Technical").mkdir()
+        (self.doc / "Technical" / self.README).write_text("provenance")
+        self.assertEqual([], self.plan())
+
+    def test_two_readmes_are_a_person_problem_not_an_offer(self):
+        # Never overwrite, and never spend a yes on a step that must
+        # refuse: with a copy already in Technical, nothing is offered.
+        (self.doc / self.README).write_text("one")
+        (self.doc / "Technical").mkdir()
+        (self.doc / "Technical" / self.README).write_text("two")
+        self.assertEqual([], self.plan())
+
+    def test_the_readme_never_appears_as_a_rename(self):
+        (self.doc / self.README).write_text("provenance")
+        rows = [{"original_filename": self.README,
+                 "proposed_filename": self.README,
+                 "recommended_action": "auto_file",
+                 "destination": "Doc/Technical", "blocking_conditions": []}]
+        actions = {self.README: "AF"}
+        steps = doc_check.action_plan(rows, actions, self.doc, self.contracts)
+        self.assertEqual(["move_readme"], [s["kind"] for s in steps])
+
+    def test_the_move_creates_technical_moves_and_logs(self):
+        (self.doc / self.README).write_text("provenance")
+        log = self.log()
+        outcome = doc_check.execute_plan(
+            [{"kind": "move_readme", "file": self.README,
+              "sentence": "Move it."}], self.doc, log)
+        self.assertEqual([], outcome["failed"])
+        self.assertEqual([self.README], outcome["moved"])
+        self.assertEqual("provenance",
+                         (self.doc / "Technical" / self.README).read_text())
+        self.assertFalse((self.doc / self.README).exists())
+        kinds = [e["kind"] for e in log.entries()]
+        self.assertIn("folder_created", kinds)
+        self.assertIn("readme_moved", kinds)
+        entry = [e for e in log.entries() if e["kind"] == "readme_moved"][0]
+        self.assertEqual(f"Doc/{self.README}", entry["from"])
+        self.assertEqual(f"Doc/Technical/{self.README}", entry["to"])
+        self.assertEqual("person", entry["actor"])
+
+    def test_the_move_never_overwrites_and_logs_the_failure(self):
+        (self.doc / self.README).write_text("one")
+        (self.doc / "Technical").mkdir()
+        (self.doc / "Technical" / self.README).write_text("two")
+        log = self.log()
+        outcome = doc_check.execute_plan(
+            [{"kind": "move_readme", "file": self.README,
+              "sentence": "Move it."}], self.doc, log)
+        self.assertIn("already exists", outcome["failed"][0][1])
+        self.assertEqual("one", (self.doc / self.README).read_text())
+        self.assertEqual("two",
+                         (self.doc / "Technical" / self.README).read_text())
+        entry = [e for e in log.entries() if e["kind"] == "not_filed"][0]
+        self.assertEqual("failed", entry["outcome"])
+
+
 class TestARealConversionThroughTheWholeRun(unittest.TestCase):
     """A REAL .doc, made and converted by textutil, through run_full.main:
     converted before the read path, classified in the same run, renamed,
@@ -1556,6 +1658,61 @@ class TestTheFilingSeam(unittest.TestCase):
         # And the file is back to waiting for a person, logged as such.
         self.assertIn("needs_human",
                       [e.get("kind") for e in entries])
+
+    def test_a_misplaced_readme_is_moved_on_its_own_yes(self):
+        doc = self.survey()
+        readme = "Where is this data from - ReadMe.txt"
+        (doc / "Technical" / readme).rename(doc / readme)
+        code, text, asked = self.run_cli(doc, [],
+                                         answers=("no", "yes", "yes", "yes"))
+        self.assertEqual(code, 0)
+        self.assertEqual(4, len(asked))
+        self.assertIn("Move Where is this data from - ReadMe.txt into "
+                      "Doc/Technical", text)
+        self.assertTrue((doc / "Technical" / readme).is_file())
+        self.assertFalse((doc / readme).exists())
+        # The final screen shows the settled answer, and the log holds
+        # the move under the kind the renderer always knew how to say.
+        self.assertIn("in Doc/Technical", text)
+        entries = [json.loads(line) for line
+                   in (self.tmp / "out" / "doc_log.jsonl")
+                   .read_text().splitlines() if "kind" in line]
+        self.assertIn("readme_moved", [e.get("kind") for e in entries])
+
+    def test_a_halt_never_takes_the_readme_move_off_the_plan(self):
+        """The regression from the first halted real survey: the batch
+        was blocked by target_filename_exists, the renames correctly
+        came off the plan, and the ReadMe move silently left with them,
+        so the person was offered nothing but conversions while the
+        screen said the ReadMe sat in the wrong place. Its move needs no
+        judgment and no filing, so a halt must not touch it."""
+        dest = self.tmp / "GEO_2024_LFS_V01_M"
+        shutil.copytree(_support.SURVEY_ROOT, dest)
+        doc = dest / "Doc"
+        readme = "Where is this data from - ReadMe.txt"
+        (doc / "Technical" / readme).rename(doc / readme)
+        out = self.tmp / "out"
+        argv = ["--doc-dir", str(doc), "--responses", str(_support.RESPONSES),
+                "--out", str(out), "--run-id", "SEAM", "--timestamp",
+                "1970-01-01T00:00:00Z"]
+        asked: list[str] = []
+        script = iter(("no", "yes", "yes"))
+        buf = io.StringIO()
+        with mock.patch("builtins.input",
+                        lambda prompt="": (asked.append(prompt),
+                                           next(script))[1]), \
+                redirect_stdout(buf):
+            code = run_full.main(argv)
+        self.assertEqual(code, 0)
+        text = buf.getvalue()
+        # Three prompts: the agent, the duplicate archive, the ReadMe
+        # move. No rename survives the halt, but the move does.
+        self.assertEqual(3, len(asked))
+        plan_text = text.split("Proposed actions", 1)[-1]
+        self.assertNotIn("Rename ", plan_text)
+        self.assertIn("Move Where is this data from - ReadMe.txt", plan_text)
+        self.assertTrue((doc / "Technical" / readme).is_file())
+        self.assertIn("BLOCKED", text)
 
     def test_a_failed_action_is_said_in_red_and_the_agent_is_offered_again(self):
         """The user's words: if the action cannot be done, say so in a red
