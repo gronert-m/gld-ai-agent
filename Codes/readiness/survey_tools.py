@@ -235,13 +235,18 @@ class SurveyTools:
     """The tool set for one survey folder. Construct once per chat session."""
 
     def __init__(self, survey_root: Path, metadata_dir: Path | None = None,
-                 docs_dir: Path | None = None) -> None:
+                 docs_dir: Path | None = None,
+                 doc_dir: Path | None = None) -> None:
         self.root = Path(survey_root).resolve()
         self._logs: dict[str, object] = {}
         if not self.root.is_dir():
             raise NotADirectoryError(f"not a folder: {self.root}")
         self.metadata_dir = Path(metadata_dir).resolve() if metadata_dir else None
         self.docs_dir = Path(docs_dir).resolve() if docs_dir else None
+        # The Doc folder the pipeline run actually used, when the caller
+        # names it. _doc_dir() guesses otherwise, and a container with a
+        # stray Doc of its own would make the guess act on the wrong one.
+        self.doc_dir = Path(doc_dir).resolve() if doc_dir else None
         self._sha_cache: dict[tuple, str] = {}
 
     # -- confinement ------------------------------------------------------
@@ -497,7 +502,17 @@ class SurveyTools:
         finding about data nobody has looked at.
         """
         try:
-            target = self._inside(entry.get("target", ""))
+            raw = str(entry.get("target", ""))
+            target = self._inside(raw)
+            if not target.is_file():
+                # The target is stored relative to the folder that holds
+                # Doc; a container-rooted chat must look one level down.
+                for child in sorted(self.root.iterdir()):
+                    if (child.is_dir()
+                            and _MASTER_OR_HARMONIZED.fullmatch(child.name)
+                            and (child / raw).is_file()):
+                        target = self._inside(f"{child.name}/{raw}")
+                        break
         except (PermissionError, OSError):
             return "void (target unusable)"
         if not target.is_file():
@@ -547,8 +562,12 @@ class SurveyTools:
         if not ui.is_yes(answer):
             self._record_decline(f"waive findings about {rel}", rel)
             return "the person at the keyboard did not confirm; nothing was recorded."
+        # Stored relative to the folder that HOLDS Doc, not to the chat
+        # root: doc_check.load_waivers resolves targets against the
+        # master folder, and a container-rooted chat writing the longer
+        # path would record a waiver the screen can never match.
         waivers.append({
-            "target": rel,
+            "target": self._under_survey(rel),
             "sha256": _sha256(resolved),
             "reason": reason,
             "recorded_via": "readiness chat",
@@ -566,6 +585,20 @@ class SurveyTools:
                          self.root.name)
         return match.group(1) if match else self.root.name
 
+    def _under_survey(self, rel: str) -> str:
+        """The path with a leading master/harmonized folder cut off.
+
+        A container-rooted chat sees "GEO_2024_LFS_V01_M/Data/x.dta"
+        where a master-rooted one sees "Data/x.dta". Every rule that
+        branches on the first segment (the log split, the Data caution,
+        the waiver targets doc-check reads back) must judge the SAME
+        path, whichever root the chat was given.
+        """
+        parts = str(rel).replace("\\", "/").split("/")
+        if parts and _MASTER_OR_HARMONIZED.fullmatch(parts[0]):
+            parts = parts[1:]
+        return "/".join(parts)
+
     def _run_log(self, rel: str):
         """The run log a change at this path belongs to, or None.
 
@@ -575,7 +608,7 @@ class SurveyTools:
         """
         if self.metadata_dir is None:
             return None
-        which = ("data" if str(rel).replace("\\", "/").startswith("Data/")
+        which = ("data" if self._under_survey(rel).startswith("Data/")
                  else "doc")
         try:
             if which not in self._logs:
@@ -669,7 +702,7 @@ class SurveyTools:
         shown_from = "".join(ch for ch in rel_from if ch.isprintable())
         shown_to = "".join(ch for ch in rel_to if ch.isprintable())
         caution = ""
-        if rel_from.replace("\\", "/").startswith("Data/"):
+        if self._under_survey(rel_from).startswith("Data/"):
             caution = ("\n  CAUTION: this is inside the Data folder; re-run "
                        "data-check afterwards so the reports match the disk.")
         if self.metadata_dir is None:
@@ -1037,9 +1070,15 @@ class SurveyTools:
                 + f". Each source is a bookmark. Recorded in {CHANGES_FILENAME}.")
 
     def _doc_dir(self) -> Path | None:
-        """The survey's Doc folder, wherever the root puts it."""
-        candidates = [self.root / "Doc"]
-        candidates += sorted(self.root.glob("*_M/Doc"))
+        """The survey's Doc folder: the one the run used when known.
+
+        The master's Doc is preferred over a stray Doc at the container
+        top, matching run_readiness's own search order.
+        """
+        if self.doc_dir is not None and self.doc_dir.is_dir():
+            return self.doc_dir
+        candidates = sorted(self.root.glob("*_M/Doc"))
+        candidates.append(self.root / "Doc")
         for candidate in candidates:
             if candidate.is_dir():
                 return candidate
@@ -1112,6 +1151,17 @@ class SurveyTools:
         if kind == "rename":
             name = str(step.get("file") or "")
             proposed = str(step.get("target") or "")
+            # The step comes from a JSON file, and a crafted one must
+            # not walk this move outside Doc. Every field is cut to a
+            # bare name, and a field that WAS more than a name is
+            # refused out loud rather than half-obeyed.
+            if name != Path(name).name or proposed != Path(proposed).name:
+                return (f"refusing: action {number} carries a path where "
+                        "a file name belongs; run doc-check again for a "
+                        "fresh list.")
+            if PROTECTED_FILENAME in (name, proposed):
+                return ("the provenance ReadMe is protected and is never "
+                        "renamed or moved.")
             dest = Path(str(step.get("destination") or "Doc")).name
             source = doc_dir / name
             folder = doc_dir / dest
@@ -1652,9 +1702,10 @@ def tool_schemas() -> list[dict]:
         {
             "name": "convert_document",
             "description": "Convert one document this pipeline cannot read "
-                           "(.doc, .rtf, .odt) into .docx, so it can be read "
-                           "and classified. Use it when a check reports a "
-                           "document as unreadable because of its FORMAT. The "
+                           "into a format it can: .doc, .rtf and .odt "
+                           "become .docx, a corrupted .xls becomes .xlsx, "
+                           "and a .ppt becomes a PDF. Use it when a check "
+                           "reports a document as unreadable. The "
                            "original is kept and moved into Doc/archive, "
                            "nothing is deleted, nothing is overwritten, and "
                            "the person at the keyboard must type yes first. "

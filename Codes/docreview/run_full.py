@@ -229,15 +229,36 @@ def run_full(
     archived_any = False
     log_home = _log_home(out_dir, metadata_dir)
     log = _log(log_home, result, run_id) if log_home else None
+    def refresh(current: Any) -> tuple[Any, str]:
+        """Re-read the survey, best effort. Returns (result, problem).
+
+        A refresh can fail where the first read could not: a freshly
+        converted document is new to the classifier, and in fixture mode
+        the canned answers do not know it. Files have MOVED by the time
+        any refresh runs, so an exception here must never escape: it
+        would crash the run into the "classifier failed; nothing was
+        filed" handler AFTER things were filed, and lose the run and
+        filed entries from the log.
+        """
+        try:
+            return run_read_path.run_read_path(
+                doc_dir, responses_path, contracts, run_id, timestamp,
+                config=config, provider=provider), ""
+        except run_read_path.classifier_errors() as exc:
+            return current, str(exc)
+
+    agent_ran = False
     if asked and plan:
         live = False
         confirm = confirm_fn or input
+        first_offer = True
 
         def offer_agent() -> None:
-            nonlocal result
+            nonlocal result, agent_ran, first_offer
             if not out_dir:
                 return
-            opened = doc_check.ask_agent_first(confirm)
+            opened = doc_check.ask_agent_first(confirm, brief=not first_offer)
+            first_offer = False
             # BOTH answers are logged, unlike a plan action's yes: an
             # agent session leaves no action record in this log to serve
             # as proof, and the reader of doc_log.md needs the cause
@@ -249,17 +270,39 @@ def run_full(
                            question=doc_check.AGENT_QUESTION)
             if not opened:
                 return
+            agent_ran = True
             subprocess.run(_agent_command(out_dir, doc_dir, metadata_dir))
             # The agent can waive, rename, move and convert, so the rows
             # in hand describe a survey that may no longer exist. Read it
             # again (cached) before any action is judged against it.
-            result = run_read_path.run_read_path(
-                doc_dir, responses_path, contracts, run_id, timestamp,
-                config=config, provider=provider,
-            )
+            result, problem = refresh(result)
+            if problem:
+                doc_check.say_warn("the survey could not be re-read after "
+                                   f"the agent: {problem}")
 
         offer_agent()
+        if agent_ran:
+            # The agent may have DONE some of the offers, so the plan is
+            # rebuilt before anyone is asked about it, and the file the
+            # agent reads is rewritten to match. The [n/N] prompts carry
+            # the full sentences, so renumbering cannot mislead.
+            plan = build_plan(result, contracts, doc_dir,
+                              doc_check.load_waivers(
+                                  _waivers_file(out_dir, metadata_dir),
+                                  doc_dir))
+            save_plan_json(out_dir, result, state, plan)
+            if not plan:
+                doc_check.say_skipped("the agent settled every proposed "
+                                      "action.")
         for index, step in enumerate(plan, 1):
+            stale = doc_check.step_stale(step, doc_dir)
+            if stale:
+                # Settled between the screen and this question, usually
+                # by the agent. Asking would spend a yes on nothing and
+                # then log a false failure.
+                doc_check.say_skipped(f"[{index}/{len(plan)}] {stale}; "
+                                      "not asked.")
+                continue
             if not doc_check.ask_action(step, index, len(plan), confirm):
                 # A decline is a decision, and decisions are what the log
                 # keeps. The yes needs no twin entry: the action's own
@@ -267,6 +310,7 @@ def run_full(
                 if log is not None:
                     log.record("consent", actor="person", outcome="declined",
                                answer="no", question=step["sentence"][:120])
+                doc_check.say_skipped("skipped.")
                 continue
             if step.get("kind") in ("convert", "archive_duplicate",
                                     "move_readme"):
@@ -279,6 +323,13 @@ def run_full(
                             outcome.get("archived") or
                             outcome.get("moved") or [step["file"]])[0]
                     doc_check.say_done(done)
+                    for name, why in outcome.get("archive_failed", []):
+                        # The conversion landed; only the tidy-up move
+                        # did not. Said as a partial outcome, never as a
+                        # failure of the whole action.
+                        doc_check.say_warn(f"{name} converted, but the "
+                                           f"original could not be "
+                                           f"archived: {why}")
                     executed_any = True
                     if step["kind"] == "archive_duplicate":
                         archived_any = True
@@ -291,10 +342,10 @@ def run_full(
             # hand-editing rows, so the filing judges what is there
             # through the same path as always. Cached, so an untouched
             # document costs nothing.
-            result = run_read_path.run_read_path(
-                doc_dir, responses_path, contracts, run_id, timestamp,
-                config=config, provider=provider,
-            )
+            result, problem = refresh(result)
+            if problem:
+                doc_check.say_warn("the survey could not be re-read after "
+                                   f"the archive: {problem}")
         live = bool(approved_renames)
 
     rows_to_file = result.rows
@@ -313,44 +364,56 @@ def run_full(
         doc_root=doc_root,
         live=live,
     )
+    # What filing actually judged. The closing refresh replaces `result`,
+    # and building the audit or the filed log entries from the refreshed
+    # rows would lose every filed file: they are not at the top of Doc
+    # any more, so the refreshed render has no entries for them.
+    pre_filing = result
     if asked and plan:
         for rec in filing_report.records:
             doc_check.say_done(f"filed {rec.get('from_name')} as "
-                               f"{Path(str(rec.get('to'))).name}")
+                               f"{Path(str(rec.get('to'))).name} (verified)")
         if filing_report.failed:
             doc_check.say_failed(str(filing_report.failed))
             offer_agent()
-        if executed_any or filing_report.records:
-            # The screen again, so HR that was settled reads as AF or WA
-            # now instead of the person scrolling up to a stale table.
-            result = run_read_path.run_read_path(
-                doc_dir, responses_path, contracts, run_id, timestamp,
-                config=config, provider=provider,
-            )
-            waivers_path = _waivers_file(out_dir, metadata_dir)
-            print()
-            # The state the run RECORDS is this one, after the actions,
-            # not the one the first screen showed. The harmonization-prep
-            # gate reads it from the log, and a survey a person just
-            # settled must not stay recorded as needing a person. The
-            # plan is recomputed and rewritten for the same reason: a
-            # settled action must leave proposed_actions.json.
+    if executed_any or filing_report.filed_files or agent_ran:
+        # The screen again, so HR that was settled reads as AF or WA now,
+        # the state the run RECORDS is the one AFTER the actions (the
+        # harmonization-prep gate reads it from the log), and a settled
+        # action leaves proposed_actions.json. Runs on --live too: files
+        # moved, so the first screen no longer describes the survey.
+        result, refresh_problem = refresh(result)
+        waivers_path = _waivers_file(out_dir, metadata_dir)
+        print()
+        if refresh_problem:
+            # The disk changed and the re-read could not follow. The
+            # closing screen shows the survey as last read, says so, and
+            # proposed_actions.json keeps its last honest content rather
+            # than being rebuilt from stale rows.
+            doc_check.say_warn("the closing screen could not be refreshed: "
+                               f"{refresh_problem}. It shows the survey as "
+                               "it was last read.")
+            remaining = None
+        else:
             remaining = build_plan(
                 result, contracts, doc_dir,
                 doc_check.load_waivers(waivers_path, doc_dir))
-            state = doc_check.terminal_report(
-                result.manifest, result.rows, result.summary, contracts,
-                doc_dir, report_path=None, save_to=out_dir,
-                waivers_path=waivers_path, plan=remaining)
+        state = doc_check.terminal_report(
+            result.manifest, result.rows, result.summary, contracts,
+            doc_dir, report_path=None,
+            history=_history(_log_home(out_dir, metadata_dir)),
+            save_to=out_dir, waivers_path=waivers_path, plan=remaining)
+        if not refresh_problem:
             save_plan_json(out_dir, result, state, remaining)
     audit_entries = build_audit(
-        result.render.audit_entries,
+        pre_filing.render.audit_entries,
         filing_report,
         live,
-        attribution=result.summary.get("attribution"),
+        attribution=pre_filing.summary.get("attribution"),
     )
     return {
         "result": result,
+        "filed_rows": pre_filing.rows,
         "filing": filing_report,
         "audit_entries": audit_entries,
         "state": state,
@@ -400,7 +463,8 @@ def _log(out_dir: Path, result: Any, run_id: str | None) -> Any:
 
 def record_run(out_dir: Path, result: Any, state: str, filing: Any,
                doc_dir: Path, run_id: str | None = None,
-               metadata_dir: Path | str | None = None) -> None:
+               metadata_dir: Path | str | None = None,
+               filed_rows: list[dict[str, Any]] | None = None) -> None:
     """Everything this doc-review run did, in the document log.
 
     One entry for the run, one per document filed, one per document left
@@ -410,7 +474,11 @@ def record_run(out_dir: Path, result: Any, state: str, filing: Any,
     log = _log(_log_home(out_dir, metadata_dir), result, run_id)
     if log is None:
         return
-    by_name = {row.get("original_filename"): row for row in result.rows}
+    # The filed entries carry type and certainty from the rows filing
+    # JUDGED; the refreshed result no longer lists a filed file at all.
+    by_name = {row.get("original_filename"): row
+               for row in (filed_rows if filed_rows is not None
+                           else result.rows)}
     # A waived file must not be logged as waiting for a person: the
     # person decided, and the waiver is that decision's record. Logging
     # needs_human anyway would grow the "still waiting" note run after
@@ -420,12 +488,11 @@ def record_run(out_dir: Path, result: Any, state: str, filing: Any,
     voided = doc_check.voided_waivers(_waivers_file(out_dir, metadata_dir),
                                       doc_dir)
     summary = result.summary or {}
-    if state == "BLOCKED" and not summary.get("halted"):
-        # The screen said BLOCKED, the person approved the plan, and the
-        # re-read found no halt left. Both halves are true and the log
-        # says both, because "BLOCKED" beside a filed document reads as a
-        # contradiction and "REVIEW" would erase what the person fixed.
-        state = "BLOCKED, then resolved by the confirmed actions"
+    # The state is recorded EXACTLY as the closing screen said it. A
+    # composite like "BLOCKED, then resolved..." used to be written here,
+    # and the harmonization-prep gate, which string-matches "PROCEED",
+    # then refused a survey the person had just settled. The story of a
+    # resolved halt lives in the blocked/archived/filed entries above it.
     log.record("run", check="Doc check", state=state,
                files=summary.get("total_files"),
                auto=summary.get("auto_file"),
@@ -524,6 +591,7 @@ def _agent_command(out_dir: Path | str, doc_dir: Path | str,
         provider = "anthropic"
     command = [sys.executable, str(readiness / "readiness_chat.py"),
                "--docs", str(out_dir),
+               "--doc-dir", str(Path(doc_dir).resolve()),
                "--survey", str(Path(doc_dir).resolve().parent),
                "--provider", provider]
     metadata = (Path(metadata_dir) if metadata_dir
@@ -649,35 +717,43 @@ def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
 
 
 def _print_summary(bundle: dict[str, Any], paths: dict[str, Path], live: bool) -> None:
-    result = bundle["result"]
+    """The close: what moved, and where the reports are.
+
+    Everything else this block used to print (the classifier banner, the
+    intake counts, the halted flag) restates the screen a few lines up,
+    and a summary that repeats the report teaches people to skim. The
+    per-file lines print only for a NON-interactive run: an interactive
+    one already said "done: filed X as Y (verified)" at the moment it
+    happened.
+    """
     filing_report: filing_mod.FilingReport = bundle["filing"]
-    s = result.summary
     mode = "LIVE" if live else "DRY RUN"
-    print(f"=== GLD document-review FULL PATH ({mode}) ===")
-    print(f"Survey: {result.manifest.survey_id}  context: {result.manifest.folder_context}")
-    # Two independent switches, printed together so nobody confuses them.
-    run_read_path.print_classifier_banner(s)
-    print(f"Filing: {'LIVE (files will move)' if live else 'dry run (nothing moves)'}")
-    print(f"Intake files: {s['total_files']}")
-    print(f"  auto_file   : {s['auto_file']}")
-    print(f"  needs_human : {s['needs_human']}")
-    print(f"Batch halted: {s['halted']}")
-    if s["batch_conditions"]:
-        print(f"  batch conditions: {', '.join(s['batch_conditions'])}")
+    print(f"=== GLD document-review ({mode}) ===")
+    print(f"Survey: {bundle['result'].manifest.survey_id}  "
+          f"context: {bundle['result'].manifest.folder_context}")
+    interactive = bool(bundle.get("asked"))
     if filing_report.halted:
         print("Filing: NOTHING moved (batch halted).")
     elif live:
-        print(f"Filing (live): {len(filing_report.filed_files)} file(s) renamed and moved:")
-        for rec in filing_report.records:
-            print(f"  filed  {rec['from_name']}  ->  {rec['to']}  (verified)")
+        print(f"Filing (live): {len(filing_report.filed_files)} file(s) "
+              "renamed and moved.")
+        if not interactive:
+            for rec in filing_report.records:
+                print(f"  filed  {rec['from_name']}  ->  {rec['to']}  (verified)")
         if filing_report.failed:
-            print(f"  FAILED {filing_report.failed['from_name']}: {filing_report.failed['error']}")
+            print(f"  FAILED {filing_report.failed['from_name']}: "
+                  f"{filing_report.failed['error']}")
             if filing_report.not_attempted:
-                print(f"  not attempted (left in place): {', '.join(filing_report.not_attempted)}")
+                print("  not attempted (left in place): "
+                      + ", ".join(filing_report.not_attempted))
+    elif filing_report.records:
+        print(f"Filing (dry run): {len(filing_report.records)} intended "
+              "move(s), nothing moved.")
+        if not interactive:
+            for rec in filing_report.records:
+                print(f"  would file  {rec['from_name']}  ->  {rec['to']}")
     else:
-        print(f"Filing (dry run): {len(filing_report.records)} intended move(s), nothing moved:")
-        for rec in filing_report.records:
-            print(f"  would file  {rec['from_name']}  ->  {rec['to']}")
+        print("Filing (dry run): nothing to move.")
     print(f"Review table (md) : {paths['markdown']}")
     print(f"Review table (csv): {paths['csv']}")
     print(f"Audit log         : {paths['audit']}")
@@ -768,7 +844,8 @@ def main(argv: list[str] | None = None) -> int:
     paths = _write_outputs(bundle["result"], bundle["audit_entries"], Path(args.out), args.run_id)
     record_run(Path(args.out), bundle["result"], bundle.get("state") or "",
                bundle["filing"], Path(args.doc_dir), args.run_id,
-               metadata_dir=args.metadata_dir)
+               metadata_dir=args.metadata_dir,
+               filed_rows=bundle.get("filed_rows"))
     # The filing report is the truth about what moved, not the flag that was
     # typed: an answer of no turns a --live-less run into a dry run, and the
     # summary has to say what actually happened.

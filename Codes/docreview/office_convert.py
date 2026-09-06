@@ -9,9 +9,14 @@ the file in the application that owns it, save it as the modern copy,
 close the document, quit the application. Which application is decided
 by the SOURCE extension:
 
-    .doc .rtf .odt  ->  Word        -> .docx  (SaveAs2, format 16)
+    .doc .rtf .odt  ->  Word        -> .docx  (SaveAs2, format 12)
     .xls            ->  Excel       -> .xlsx  (SaveAs,  format 51)
-    .ppt            ->  PowerPoint  -> .pptx  (SaveAs,  format 24)
+    .ppt            ->  PowerPoint  -> .pdf   (SaveAs,  format 32)
+
+Slides go to PDF, not .pptx, because the pipeline reads PDFs: the point
+of every upgrade here is a file the next check can read. Word saves with
+format 12 (wdFormatXMLDocument), which is ALWAYS .docx; 16 follows
+whatever default save format the machine is configured with.
 
 The caller owns everything around it (the typed yes, moving the original
 to Doc/archive, the log entry), the same way it owns those steps for
@@ -41,9 +46,9 @@ from pathlib import Path
 
 FAMILIES = {".doc": "word", ".rtf": "word", ".odt": "word",
             ".xls": "excel", ".ppt": "powerpoint"}
-WD_FORMAT_DOCX = 16
+WD_FORMAT_DOCX = 12
 XL_FORMAT_XLSX = 51
-PP_FORMAT_PPTX = 24
+PP_FORMAT_PDF = 32
 MSO_AUTOMATION_SECURITY_FORCE_DISABLE = 3
 
 
@@ -104,7 +109,7 @@ def _convert_powerpoint(client: object, source: Path, target: Path) -> None:
         # the presentation itself windowless instead.
         app.AutomationSecurity = MSO_AUTOMATION_SECURITY_FORCE_DISABLE
         presentation = app.Presentations.Open(str(source), -1, 0, 0)
-        presentation.SaveAs(str(target), PP_FORMAT_PPTX)
+        presentation.SaveAs(str(target), PP_FORMAT_PDF)
     finally:
         if presentation is not None:
             try:

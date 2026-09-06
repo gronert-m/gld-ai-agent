@@ -817,6 +817,13 @@ def _record_conversions(metadata_dir: Path, summary: dict[str, Any],
         for why in summary.get("nesstar_errors") or []:
             log.record("conversion_failed", outcome="failed",
                        converter="nesstar", why=why)
+        for item in summary.get("nesstar_held") or []:
+            log.record("not_converted", outcome="skipped",
+                       file=item.get("file"),
+                       why=(f"{item.get('why')}; a person decides: "
+                            "convert_nesstar_to_dta with overwrite=true "
+                            "in the readiness chat backs the old .dta up "
+                            "and replaces them"))
     except Exception:
         pass
 
@@ -1065,6 +1072,7 @@ def main() -> None:
 
     nesstar_converted: list[dict[str, str]] = []
     nesstar_errors: list[str] = []
+    nesstar_held: list[tuple[str, str]] = []
     if nesstar_to_convert and not args.dry_run:
         tools_dir = Path(__file__).resolve().parents[1] / "tools"
         if str(tools_dir) not in sys.path:
@@ -1087,9 +1095,19 @@ def main() -> None:
                         target = Path(*target.parts[1:])
                     nesstar_converted.append({
                         "from": str(container), "to": str(target)})
+            except FileExistsError as exc:
+                # The receipt no longer covers this container (the NSO
+                # shipped a corrected one, or it is the older of two),
+                # and the converter refuses to overwrite. That is a
+                # decision for a person, not a failed run: the remedy is
+                # convert_nesstar_to_dta with overwrite=true in the
+                # readiness chat, which backs each replaced .dta up.
+                nesstar_held.append((container.name, str(exc)))
             except Exception as exc:
                 nesstar_errors.append(f"{container.name}: {exc}")
                 status = "conversion_failed"
+    if nesstar_held and status not in ("conversion_failed",):
+        status = "conversion_held_back"
 
     if args.dry_run:
         wrote = (f"only the plan JSON written ({args.plan_json})"
@@ -1144,6 +1162,8 @@ def main() -> None:
         "converted_files": [str(path) for path in to_convert],
         "nesstar_converted": nesstar_converted,
         "nesstar_errors": nesstar_errors,
+        "nesstar_held": [{"file": name, "why": why}
+                         for name, why in nesstar_held],
         "already_present_files": [str(d.source) for d in skipped],
         "held_back_files": [str(d.source) for d in held_back],
         "superseded_files": [str(d.source) for d in superseded],
@@ -1165,6 +1185,8 @@ def main() -> None:
         print(f"  nesstar: {Path(entry['from']).name} wrote {entry['to']}")
     for why in nesstar_errors:
         print(f"  nesstar FAILED: {why}")
+    for name, why in nesstar_held:
+        print(f"  nesstar held for a person: {name}: {why}")
     print(f"Stata input preparation for {survey_dir.name}: {status}")
     if status == "conversion_failed":
         raise SystemExit(returncode or 1)

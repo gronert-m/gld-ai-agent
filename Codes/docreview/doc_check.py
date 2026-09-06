@@ -645,15 +645,11 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
     for source, target in convertible_documents(Path(doc_dir)):
         if converter_for(source.suffix) is None:
             continue
-        tail = ("the new file is read on the next check."
-                if target.suffix.lower() != ".pptx" else
-                "the copy is for a person; this pipeline does not "
-                "read slides.")
         plan.append({
             "kind": "convert", "file": source.name, "target": target.name,
             "sentence": (f"Convert {source.name} into {target.name}. The "
-                         f"original moves to Doc/{ARCHIVE_DIRNAME}; "
-                         f"{tail}"),
+                         f"original moves to Doc/{ARCHIVE_DIRNAME}; the "
+                         "new file is read on the next check."),
         })
 
     # 2) byte-identical duplicates: keep one, archive the rest.
@@ -726,7 +722,7 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
     return plan
 
 
-def ask_agent_first(confirm: Any = None) -> bool:
+def ask_agent_first(confirm: Any = None, brief: bool = False) -> bool:
     """The question that now comes before any action: open the agent?
 
     Asked INSTEAD of a batch confirmation. A yes opens the doc-check
@@ -736,7 +732,9 @@ def ask_agent_first(confirm: Any = None) -> bool:
     """
     confirm = confirm or input
     ui = _ui()
-    line = ("Would you like to spawn the doc-check agent? It answers "
+    line = ("The agent can help with this."
+            if brief else
+            "Would you like to spawn the doc-check agent? It answers "
             "questions about this screen, does the proposed actions by "
             "number, and can waive, rename, move and convert, each behind "
             "its own typed yes.")
@@ -779,6 +777,59 @@ def say_done(text: str) -> None:
         ui.styled(f"   done: {text}", "green")
     else:
         print(f"   done: {text}")
+
+
+def say_warn(text: str) -> None:
+    """A partial outcome: something landed, something did not."""
+    ui = _ui()
+    if ui:
+        ui.styled(f"   {text}", "yellow")
+    else:
+        print(f"   {text}")
+
+
+def say_skipped(text: str) -> None:
+    """The quiet acknowledgment: a no, or a step that no longer applies.
+    Without it a decline prints nothing at all, and the person cannot
+    tell a registered no from a swallowed keystroke."""
+    ui = _ui()
+    if ui:
+        ui.styled(f"   {text}", "dim")
+    else:
+        print(f"   {text}")
+
+
+def step_stale(step: dict[str, Any], doc_dir: Path | str) -> str:
+    """Why this plan step no longer applies, or "" when it still does.
+
+    The plan is judged against the disk AT ASK TIME, because an agent
+    session or an earlier action can settle a step between the screen
+    and the question. Asking about work that is already done spends a
+    yes on nothing and then logs a false failure.
+    """
+    doc_dir = Path(doc_dir)
+    kind = step.get("kind")
+    name = str(step.get("file") or "")
+    if kind == "convert":
+        if (doc_dir / str(step.get("target") or "")).exists():
+            return f"{step.get('target')} is already there"
+        if not (doc_dir / name).is_file():
+            return f"{name} is not at the top of Doc any more"
+    elif kind == "archive_duplicate":
+        if not (doc_dir / name).is_file():
+            if (doc_dir / ARCHIVE_DIRNAME / name).is_file():
+                return f"{name} is already in the archive"
+            return f"{name} is not at the top of Doc any more"
+    elif kind == "move_readme":
+        if (doc_dir / Path(TECHNICAL).name / name).is_file():
+            return f"{name} is already in Doc/{Path(TECHNICAL).name}"
+        if not (doc_dir / name).is_file() and not (
+                doc_dir / Path(QUESTIONNAIRES).name / name).is_file():
+            return f"{name} is not there any more"
+    elif kind == "rename":
+        if not (doc_dir / name).is_file():
+            return f"{name} is not at the top of Doc any more"
+    return ""
 
 
 def say_failed(text: str) -> None:
@@ -865,10 +916,33 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
                                            "actor": "person"})
             problem = to_archive(source, "converted to a readable format")
             if problem:
-                outcome["failed"].append((step["file"], problem))
+                # The conversion SUCCEEDED; only the tidy-up move did
+                # not. Reporting it under "failed" made both consumers
+                # tell the person the whole action failed while the new
+                # readable copy sat on disk.
+                outcome.setdefault("archive_failed", []).append(
+                    (step["file"], problem))
         elif step["kind"] == "archive_duplicate":
-            problem = to_archive(doc_dir / step["file"],
-                                 f"same bytes as {step['duplicate_of']}")
+            # Re-proven at act time, never trusted from the plan: a stale
+            # or tampered step could otherwise archive the ONLY remaining
+            # copy under a false "same bytes" reason.
+            from vendored import sha256_file  # noqa: PLC0415
+
+            dup = doc_dir / step["file"]
+            keep = doc_dir / str(step.get("duplicate_of") or "")
+            problem = ""
+            if not keep.is_file():
+                problem = (f"{keep.name} is not at the top of Doc any "
+                           "more; run doc-check again for a fresh list")
+            elif not dup.is_file():
+                problem = (f"{dup.name} is not at the top of Doc any "
+                           "more; run doc-check again for a fresh list")
+            elif sha256_file(dup) != sha256_file(keep):
+                problem = (f"{dup.name} and {keep.name} no longer hold "
+                           "the same bytes; run doc-check again")
+            if not problem:
+                problem = to_archive(dup,
+                                     f"same bytes as {step['duplicate_of']}")
             if problem:
                 outcome["failed"].append((step["file"], problem))
         elif step["kind"] == "move_readme":
@@ -1004,9 +1078,13 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
                     if step.get("kind") == "archive_duplicate"}
         held = sum(1 for name, action in actions.items()
                    if action not in ("AF", "WA") and name not in planned)
-        if held:
-            _say(ui, f"{held} file(s) stay where they are until a person "
-                     "decides.")
+        hr_count = sum(1 for action in actions.values() if action == "HR")
+        if held and held != hr_count:
+            # When the counts match, the status reason above already said
+            # "N file(s) need a person"; a third phrasing of the same
+            # number teaches people to skim.
+            _say(ui, f"{held} file(s) are on no proposed action and stay "
+                     "where they are.")
 
     # The screen writes itself down as it prints, note numbers included,
     # because those numbers exist nowhere else. A person says "note 4" to
@@ -1116,7 +1194,17 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
                                folders.unread_subfolders]
 
     # --- the renames --------------------------------------------------------
+    # Skipped when it would repeat the plan sentence for sentence: every
+    # rename on the plan, no name collision letters, nothing blocked. It
+    # still prints whenever it carries something the plan list did not.
     renames = rename_table(listed, actions)
+    if renames and plan is not None and state != "BLOCKED":
+        planned_renames = {step.get("file") for step in plan
+                           if step.get("kind") == "rename"}
+        if (all(not flag for _, _, flag in renames)
+                and {current for current, _, _ in renames}
+                <= planned_renames):
+            renames = []
     if renames:
         if state == "BLOCKED":
             # The table is printed here TOO, not instead. A blocked batch is
@@ -1154,8 +1242,12 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
 # can never be read here, so every .doc is offered; a .xls usually reads
 # fine and is offered only when THAT file does not. One rule for all of
 # them: if the pipeline cannot read it and an Office app could, upgrade.
+# .ppt deliberately upgrades to .pdf, not .pptx: the pipeline reads
+# PDFs and classifies them, while a .pptx would rate unsupported forever
+# and park the survey in review. The rule is "turn it into something the
+# next check can read", and for slides that is a PDF.
 CONVERTIBLE = {".doc": ".docx", ".rtf": ".docx", ".odt": ".docx",
-               ".xls": ".xlsx", ".ppt": ".pptx"}
+               ".xls": ".xlsx", ".ppt": ".pdf"}
 # Which Office application owns which source, for the COM drivers.
 _OFFICE_FAMILY = {".doc": "word", ".rtf": "word", ".odt": "word",
                   ".xls": "excel", ".ppt": "powerpoint"}
@@ -1268,7 +1360,9 @@ def _office_vbs(source: Path, staged: Path) -> str:
         prepare = ['w.Visible = False', 'w.DisplayAlerts = 0',
                    "w.AutomationSecurity = 3    ' force-disable document macros"]
         open_line = f'Set d = w.Documents.Open("{src}", False, True)'
-        save_line = f'd.SaveAs2 "{dst}", 16'
+        # 12 is wdFormatXMLDocument: ALWAYS .docx. 16 follows whatever
+        # default save format the machine is configured with.
+        save_line = f'd.SaveAs2 "{dst}", 12'
         close_line = 'd.Close False'
     elif family == "excel":
         prepare = ['w.Visible = False', 'w.DisplayAlerts = False',
@@ -1279,7 +1373,8 @@ def _office_vbs(source: Path, staged: Path) -> str:
     else:
         prepare = ["w.AutomationSecurity = 3    ' force-disable document macros"]
         open_line = f'Set d = w.Presentations.Open("{src}", -1, 0, 0)'
-        save_line = f'd.SaveAs "{dst}", 24'
+        # 32 is ppSaveAsPDF: the pipeline reads PDFs, not .pptx.
+        save_line = f'd.SaveAs "{dst}", 32'
         close_line = 'd.Close'
     return "\n".join([
         'Option Explicit',
@@ -1348,6 +1443,10 @@ def convertible_documents(doc_dir: Path) -> list[tuple[Path, Path]]:
     for child in sorted(doc_dir.iterdir()):
         if not child.is_file():
             continue
+        if child.name.startswith("~$"):
+            # An Office lock dropping, not a document. Offering to
+            # convert one would spend a yes on Office's own litter.
+            continue
         target_ext = CONVERTIBLE.get(child.suffix.lower())
         if not target_ext:
             continue
@@ -1392,7 +1491,11 @@ def convert_one(source: Path, target: Path, converter: tuple[str, str]) -> str:
             if '"' in f"{resolved}{staged}":
                 return "the path holds a double quote, which VBScript cannot carry"
             vbs = Path(work) / "office_convert.vbs"
-            vbs.write_text(_office_vbs(resolved, staged), encoding="utf-8")
+            # UTF-16 with its BOM, never BOM-less UTF-8: the Windows
+            # Script Host reads a BOM-less file through the ANSI code
+            # page, and a Thai file name or a non-ASCII Windows user
+            # name in the temp path would mis-decode and fail the Open.
+            vbs.write_text(_office_vbs(resolved, staged), encoding="utf-16")
             cmd = [executable, "//NoLogo", str(vbs)]
         elif name == "word_powershell":
             cmd = _word_command(executable, source.resolve(), staged)
@@ -1422,13 +1525,16 @@ ARCHIVE_DIRNAME = "archive"
 
 
 def _ask(ui: Any, lines: list[str], title: str, prompt: str,
-         confirm: Any) -> bool:
+         confirm: Any, yes_rule: bool = True) -> bool:
     """One confirmation box and one typed yes. Used by both questions in
-    the conversion, so they look and behave the same."""
+    the conversion, so they look and behave the same. ``yes_rule=False``
+    drops the how-to-answer reminder: the archive question follows the
+    convert question within seconds, and saying the rule twice back to
+    back teaches people to skim."""
+    tail = (["", "Yes, y or yeah all mean yes. Anything else means no, "
+                 "including Enter."] if yes_rule else [])
     if ui:
-        ui.confirm_panel(title, [*lines, "",
-                                 "Yes, y or yeah all mean yes. Anything "
-                                 "else means no, including Enter."])
+        ui.confirm_panel(title, [*lines, *tail])
     else:
         for line in lines:
             print(line)
@@ -1472,14 +1578,13 @@ def archive_originals(doc_dir: Path, originals: list[Path],
              f"{len(originals)} original(s) into it.", ""]
     lines += [f"  {path.name}" for path in originals]
     lines += ["",
-              "The readable copies stay where they are. Nothing is deleted "
-              "and nothing is",
-              "overwritten. Say no and the originals stay at the top of Doc, "
-              "where they",
-              "will keep being reported as unreadable."]
+              "The readable copies stay where they are. Say no and the "
+              "originals stay at",
+              "the top of Doc, where they will keep being reported as "
+              "unreadable."]
     if not _ask(ui, lines, f"create {doc_dir.name}/{ARCHIVE_DIRNAME}",
                 f"  Type yes to create {ARCHIVE_DIRNAME} and move them: ",
-                confirm):
+                confirm, yes_rule=False):
         if log is not None:
             log.record("consent", actor="person", outcome="declined",
                        answer="no",

@@ -810,6 +810,7 @@ class TestOfferConversion(unittest.TestCase):
         import runlog  # noqa: PLC0415
 
         (self.doc / "copy.pdf").write_bytes(b"%PDF-1.4 twin")
+        (self.doc / "original.pdf").write_bytes(b"%PDF-1.4 twin")
         self.archive.mkdir(parents=True)
         (self.archive / "copy.pdf").write_bytes(b"already there")
         log = runlog.RunLog(self.tmp / "out", "doc", "GEO_2024_LFS")
@@ -1326,9 +1327,10 @@ class TestTheFilingSeam(unittest.TestCase):
                       "GEO_2024_LFS_AR-Main.pdf and file it into "
                       "Doc/Technical.", text)
         self.assertIn("Nothing is deleted and nothing is overwritten.", text)
-        # empty.pdf is on no plan step, so it is the one file held.
-        self.assertIn("1 file(s) stay where they are until a person decides.",
-                      text)
+        # The status reason already says "1 file(s) need a person" for
+        # empty.pdf; a second phrasing of the same count stays quiet.
+        self.assertIn("1 file(s) need a person", text)
+        self.assertNotIn("stay where they are", text)
         self.assertEqual(sorted(p.name for p in doc.iterdir()), before)
         self.assertFalse((doc / "Technical" / "GEO_2024_LFS_AR-Main.pdf").exists())
 
@@ -1470,9 +1472,10 @@ class TestTheFilingSeam(unittest.TestCase):
         self.assertNotIn("Rename ", plan_text)
         # Held means NO plan step touches it. The survey has 10 non-AF
         # files, and the duplicate pair (the archived copy and its kept
-        # half) is covered by the plan, so 8 are held, not 10.
-        self.assertIn("8 file(s) stay where they are until a person "
-                      "decides.", text)
+        # half) is covered by the plan, so 8 are held, not 10, and the
+        # line prints because 8 differs from the 7 the HR reason names.
+        self.assertIn("8 file(s) are on no proposed action and stay "
+                      "where they are.", text)
         # The yes archived the duplicate copy and filed NOTHING.
         archive = doc / "archive"
         self.assertTrue(archive.is_dir(), text)
@@ -1635,6 +1638,53 @@ class TestTheFilingSeam(unittest.TestCase):
         self.assertEqual("the disk is full", not_filed[0]["why"])
         self.assertEqual("skipped", not_filed[1]["outcome"])
         self.assertIn("batch stopped after", not_filed[1]["why"])
+
+    def test_a_mid_run_conversion_survives_the_closing_refresh(self):
+        """The worst defect the audit found. A plan conversion creates a
+        file the canned answers do not know, the closing re-read raised
+        MissingFixtureResponse, the exception escaped into the
+        "classifier failed; nothing was filed" handler AFTER two files
+        had moved, and the log lost the run and filed entries. The
+        refresh is best effort now: the run closes on the last good
+        read, says so, and the record of the moves survives."""
+        converter = doc_check.find_converter()
+        if converter is None or converter[0] != "textutil":
+            self.skipTest("this machine has no textutil to build a .doc with")
+        import subprocess  # noqa: PLC0415
+
+        doc = self.survey()
+        metadata = self.tmp / "metadata"
+        metadata.mkdir()
+        seed = self.tmp / "seed.txt"
+        seed.write_text("Recode of education levels\n", encoding="utf-8")
+        subprocess.run(["textutil", "-convert", "doc", "-output",
+                        str(doc / "recode_education.doc"), str(seed)],
+                       check=True, capture_output=True)
+        # NO seeded answer for the future .docx: the person declines the
+        # pre-read offer and approves the PLAN conversion instead, so
+        # the new file exists only at the closing refresh.
+        code, text, asked = self.run_cli(
+            doc, ["--metadata-dir", str(metadata)],
+            answers=("no", "no", "yes", "yes", "yes"))
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("the classifier failed", text)
+        self.assertIn("the closing screen could not be refreshed", text)
+        # The moves happened and the log says so.
+        self.assertTrue((doc / "Technical"
+                         / "GEO_2024_LFS_AR-Main.pdf").is_file())
+        self.assertTrue((doc / "recode_education.docx").is_file())
+        entries = [json.loads(line) for line
+                   in (metadata / "doc_log.jsonl").read_text().splitlines()
+                   if line.strip()]
+        kinds = [e.get("kind") for e in entries if e.get("kind")]
+        self.assertIn("run", kinds)
+        self.assertIn("converted", kinds)
+        self.assertEqual(2, kinds.count("filed"))
+        filed = [e for e in entries if e.get("kind") == "filed"]
+        # type/certainty come from the rows filing judged, not the
+        # refreshed rows that no longer list the moved files.
+        for entry in filed:
+            self.assertTrue(entry.get("type"), entry)
 
     def test_a_voided_waiver_reaches_the_log_and_the_screen(self):
         doc = self.survey()
@@ -2050,8 +2100,9 @@ class TestWordAsAConverter(unittest.TestCase):
                       "document macros must be force-disabled: these files "
                       "come from outside, and a conversion must never run "
                       "what a document carries")
-        self.assertIn('d.SaveAs2 "C:\\Temp\\Industry_code.docx", 16', script,
-                      "16 is wdFormatDocumentDefault, .docx")
+        self.assertIn('d.SaveAs2 "C:\\Temp\\Industry_code.docx", 12', script,
+                      "12 is wdFormatXMLDocument: ALWAYS .docx, never the "
+                      "machine's configured default format")
         self.assertIn("w.Quit", script)
         self.assertIn("WScript.Quit 1", script,
                       "every failure must exit nonzero with its reason")
@@ -2068,10 +2119,11 @@ class TestWordAsAConverter(unittest.TestCase):
         self.assertIn('Workbooks.Open("C:\\Doc\\book.xls", 0, True)',
                       script, "read-only, and links never update")
         script = doc_check._office_vbs(Path(r"C:\Doc\deck.ppt"),
-                                       Path(r"C:\Temp\deck.pptx"))
+                                       Path(r"C:\Temp\deck.pdf"))
         self.assertIn('CreateObject("PowerPoint.Application")', script)
-        self.assertIn('d.SaveAs "C:\\Temp\\deck.pptx", 24', script,
-                      "24 is ppSaveAsOpenXMLPresentation, .pptx")
+        self.assertIn('d.SaveAs "C:\\Temp\\deck.pdf", 32', script,
+                      "32 is ppSaveAsPDF: the pipeline reads PDFs, "
+                      "not .pptx")
         self.assertIn('Presentations.Open("C:\\Doc\\deck.ppt", -1, 0, 0)',
                       script, "read-only, and no window")
         self.assertNotIn("w.Visible", script,
@@ -2088,7 +2140,14 @@ class TestWordAsAConverter(unittest.TestCase):
             def fake_run(cmd, capture_output, text, timeout):
                 self.assertIn("cscript", Path(cmd[0]).name)
                 self.assertEqual("//NoLogo", cmd[1])
-                script = Path(cmd[2]).read_text(encoding="utf-8")
+                raw = Path(cmd[2]).read_bytes()
+                # The Script Host reads a BOM-less file through the ANSI
+                # code page, so a Thai file name or a non-ASCII Windows
+                # user name in the temp path would mis-decode. UTF-16
+                # with its BOM is the one encoding WSH always honors.
+                self.assertTrue(raw.startswith(b"\xff\xfe"),
+                                "the VBS must carry the UTF-16 LE BOM")
+                script = raw.decode("utf-16")
                 line = [l for l in script.splitlines()
                         if l.startswith("d.SaveAs2")][0]
                 staged = line.split('"')[1]
@@ -2205,7 +2264,8 @@ class TestThePythonOfficeTool(unittest.TestCase):
         self.assertIn(("AutomationSecurity", 3), log)
         self.assertIn(("Open", str(source), False, True), log,
                       "the original must be opened read-only")
-        self.assertIn(("SaveAs2", str(target), 16), log)
+        self.assertIn(("SaveAs2", str(target), 12), log,
+                      "12 is wdFormatXMLDocument: ALWAYS .docx")
         self.assertIn(("Close", False), log)
         self.assertEqual(("Quit",), log[-1])
 
@@ -2223,18 +2283,19 @@ class TestThePythonOfficeTool(unittest.TestCase):
                       "51 is xlOpenXMLWorkbook, .xlsx")
         self.assertEqual(("Quit",), log[-1])
 
-    def test_powerpoint_opens_windowless_and_saves_pptx(self):
+    def test_powerpoint_opens_windowless_and_saves_pdf(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = self.make(tmp, "deck.ppt")
-            target = Path(tmp) / "deck.pptx"
+            target = Path(tmp) / "deck.pdf"
             problem, log = self.run_convert(source, target)
         self.assertEqual("", problem)
         self.assertIn(("DispatchEx", "PowerPoint.Application"), log)
         self.assertIn(("AutomationSecurity", 3), log)
         self.assertIn(("Open", str(source), -1, 0, 0), log,
                       "read-only, untitled off, and no window")
-        self.assertIn(("SaveAs", str(target), 24), log,
-                      "24 is ppSaveAsOpenXMLPresentation, .pptx")
+        self.assertIn(("SaveAs", str(target), 32), log,
+                      "32 is ppSaveAsPDF: the pipeline reads PDFs, "
+                      "not .pptx")
         self.assertNotIn(("Visible", False), log,
                          "PowerPoint raises on Visible=False")
         self.assertEqual(("Quit",), log[-1])

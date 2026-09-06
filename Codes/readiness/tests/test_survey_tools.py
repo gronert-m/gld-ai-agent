@@ -861,6 +861,38 @@ class TestApplyProposedAction(unittest.TestCase):
         self.assertEqual("already there",
                          (q / "GEO_2024_LFS_AR-Main.txt").read_text())
 
+    def test_a_crafted_step_cannot_walk_outside_doc(self):
+        """proposed_actions.json is a file; a tampered one must be
+        refused out loud, never half-obeyed."""
+        outside = Path(self._tmp.name) / "stolen.txt"
+        self.write_plan([{
+            "n": 1, "kind": "rename", "file": "note.txt",
+            "target": "../../stolen.txt", "destination": "Questionnaires",
+            "sentence": "Rename note.txt."}])
+        out = self.tools.apply_proposed_action(1, confirm=lambda _: "yes")
+        self.assertIn("refusing", out)
+        self.assertIn("carries a path", out)
+        self.assertTrue((self.doc / "note.txt").is_file())
+        self.assertFalse(outside.exists())
+
+    def test_the_protected_readme_is_refused_here_too(self):
+        readme = "Where is this data from - ReadMe.txt"
+        (self.doc / readme).write_text("provenance")
+        self.write_plan([{
+            "n": 1, "kind": "rename", "file": readme,
+            "target": "renamed.txt", "destination": "Technical",
+            "sentence": "Rename the ReadMe."}])
+        out = self.tools.apply_proposed_action(1, confirm=lambda _: "yes")
+        self.assertIn("protected", out)
+        self.assertTrue((self.doc / readme).is_file())
+
+    def test_the_schema_names_every_convertible_format(self):
+        import survey_tools as st  # noqa: PLC0415
+        schema = next(tool for tool in st.tool_schemas()
+                      if tool["name"] == "convert_document")
+        for suffix in (".doc", ".rtf", ".odt", ".xls", ".ppt"):
+            self.assertIn(suffix, schema["description"], suffix)
+
     def test_the_chat_dispatch_reaches_the_tool(self):
         import readiness_chat as rc_mod  # noqa: PLC0415
 
@@ -871,6 +903,43 @@ class TestApplyProposedAction(unittest.TestCase):
                       {tool["name"] for tool in tools})
         out = dispatch("apply_proposed_action", {"number": 3})
         self.assertIn("no proposed action 3", out)
+
+
+class TestContainerRootedPaths(unittest.TestCase):
+    """A chat rooted at the CONTAINER sees "GEO_..._V01_M/Data/x" where a
+    master-rooted one sees "Data/x". The log split, the Data caution,
+    and the waiver targets must judge the same path either way."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.container = tmp / "GEO_2024_LFS"
+        self.master = self.container / "GEO_2024_LFS_V01_M"
+        (self.master / "Data" / "Stata").mkdir(parents=True)
+        (self.master / "Doc").mkdir(parents=True)
+        (self.master / "Data" / "Stata" / "old.dta").write_bytes(b"x")
+        (self.master / "Doc" / "q.pdf").write_bytes(b"%PDF-1.4 q")
+        self.meta = tmp / "metadata"
+        self.meta.mkdir()
+        self.tools = SurveyTools(self.container, metadata_dir=self.meta)
+
+    def test_a_data_rename_reaches_the_data_log(self):
+        self.tools.rename_file("GEO_2024_LFS_V01_M/Data/Stata/old.dta",
+                               "new.dta", confirm=lambda _: "yes")
+        self.assertTrue((self.meta / "data_log.jsonl").exists())
+        self.assertFalse((self.meta / "doc_log.jsonl").exists())
+
+    def test_a_waiver_reads_back_the_way_doc_check_reads_it(self):
+        self.tools.waive("GEO_2024_LFS_V01_M/Doc/q.pdf", "known issue",
+                         confirm=lambda _: "yes")
+        blob = json.loads((self.meta / "waivers.json").read_text())
+        self.assertEqual("Doc/q.pdf", blob["waivers"][0]["target"],
+                         "stored relative to the folder that holds Doc, "
+                         "which is where doc_check.load_waivers resolves")
+        # And the chat's own status check still finds the file.
+        self.assertEqual("active",
+                         self.tools.waiver_status(blob["waivers"][0]))
 
 
 class TestCreateFolder(unittest.TestCase):

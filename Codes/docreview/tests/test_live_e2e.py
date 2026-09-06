@@ -381,7 +381,9 @@ class TestYearMismatchDoesNotStopTheBatch(unittest.TestCase):
                 doc, None, self.c, RUN_ID, TS, live=True, config=config, provider=provider,
             )
             result = bundle["result"]
-            rows = {r["original_filename"]: r for r in result.rows}
+            # The judged rows: after the live move, the refreshed result
+            # no longer lists the filed file.
+            rows = {r["original_filename"]: r for r in bundle["filed_rows"]}
 
             # Both readable files were classified; the year is not a short-circuit.
             self.assertEqual(sorted(client.names), [
@@ -473,7 +475,7 @@ class TestNewTypesEndToEnd(unittest.TestCase):
         with tempfile.TemporaryDirectory() as base:
             doc = self.build_survey(Path(base))
             bundle, client = self.run_live(doc, self.answers_with("Questionnaires"))
-            rows = {r["original_filename"]: r for r in bundle["result"].rows}
+            rows = {r["original_filename"]: r for r in bundle["filed_rows"]}
 
             layout = rows["variable_layout.pdf"]
             self.assertEqual(layout["type"], "data_layout")
@@ -503,7 +505,7 @@ class TestNewTypesEndToEnd(unittest.TestCase):
         with tempfile.TemporaryDirectory() as base:
             doc = self.build_survey(Path(base))
             bundle, _client = self.run_live(doc, self.answers_with("Questionnaires"))
-            row = {r["original_filename"]: r for r in bundle["result"].rows}["field_notes.pdf"]
+            row = {r["original_filename"]: r for r in bundle["filed_rows"]}["field_notes.pdf"]
 
             self.assertEqual(row["type"], "other")
             self.assertEqual(row["destination"], "Doc/Questionnaires")
@@ -517,7 +519,7 @@ class TestNewTypesEndToEnd(unittest.TestCase):
         with tempfile.TemporaryDirectory() as base:
             doc = self.build_survey(Path(base))
             bundle, _client = self.run_live(doc, self.answers_with("Technical"))
-            row = {r["original_filename"]: r for r in bundle["result"].rows}["field_notes.pdf"]
+            row = {r["original_filename"]: r for r in bundle["filed_rows"]}["field_notes.pdf"]
             self.assertEqual(row["destination"], "Doc/Technical")
             self.assertTrue((doc / "Technical" / "GEO_2024_LFS_Other-01.pdf").is_file())
             self.assertFalse((doc / "Questionnaires" / "GEO_2024_LFS_Other-01.pdf").exists())

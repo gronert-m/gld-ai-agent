@@ -251,6 +251,8 @@ def _ago(iso: str | None) -> str:
 # lands on what will happen and then reads why.
 _CONVERSION_STYLES = {
     "convert_to_stata": "bold cyan",
+    "convert_nesstar": "bold cyan",
+    "already_converted_from_nesstar": "green",
     "already_stata_available": "green",
     "already_stata_available_content_match": "green",
     "already_stata_available_content_ambiguous": "yellow",
@@ -269,7 +271,8 @@ def conversion_items(rows: list[dict[str, str]]) -> list[tuple[str, str, str]]:
     thing a reader wants: which file is already which .dta, and how that was
     decided.
     """
-    order = {"convert_to_stata": 0, "already_stata_available_content_ambiguous": 1,
+    order = {"convert_to_stata": 0, "convert_nesstar": 0,
+             "already_stata_available_content_ambiguous": 1,
              "held_back_unverifiable": 1, "unsupported_manual_conversion": 1,
              "not_converted_richer_format_used": 1}
     items: list[tuple[str, str, str]] = []
@@ -284,6 +287,13 @@ def conversion_items(rows: list[dict[str, str]]) -> list[tuple[str, str, str]]:
             target = Path(row.get("expected_stata_file", "") or "").name
             sentence = f"Convert {source} into Data/Stata/{target}."
             detail = "No .dta in Data/Stata holds this source's data."
+        elif action == "convert_nesstar":
+            sentence = (f"Convert {source} with Python (nesstar-converter), "
+                        "one .dta per dataset inside it.")
+            detail = note
+        elif action == "already_converted_from_nesstar":
+            sentence = f"{source} is already converted from this container."
+            detail = note
         elif action == "already_stata_available":
             sentence = f"{source} is already converted as {matched}."
             detail = "The names match, ignoring case, punctuation and spacing."
@@ -756,7 +766,41 @@ def filed_count(log_path: Path | None) -> int:
                and e.get("action") == "filed" and e.get("mode") == "live")
 
 
-def doc_review_row(csv_path: Path, log_path: Path | None = None
+def active_waiver_names(metadata_dir: Path, doc_dir: Path) -> set[str]:
+    """The files whose HR finding a person waived, still binding.
+
+    The same sha256 rule doc_check.load_waivers applies: a waiver dies
+    with the content it described. Read here too, so the board and the
+    doc-check screen printed in the same run cannot disagree about who
+    still needs a person.
+    """
+    import hashlib  # noqa: PLC0415
+
+    try:
+        blob = json.loads((Path(metadata_dir) / "waivers.json")
+                          .read_text(encoding="utf-8"))
+        entries = blob.get("waivers") if isinstance(blob, dict) else blob
+        names: set[str] = set()
+        root = Path(doc_dir).parent
+        for entry in entries or []:
+            if not isinstance(entry, dict):
+                continue
+            target = root / str(entry.get("target") or "")
+            if target.parent != Path(doc_dir) or not target.is_file():
+                continue
+            digest = hashlib.sha256()
+            with target.open("rb") as handle:
+                for block in iter(lambda: handle.read(1 << 20), b""):
+                    digest.update(block)
+            if digest.hexdigest() == entry.get("sha256"):
+                names.add(target.name)
+        return names
+    except Exception:
+        return set()
+
+
+def doc_review_row(csv_path: Path, log_path: Path | None = None,
+                   waived: set[str] | None = None
                    ) -> tuple[str, str, list[list[str]]]:
     """(mark, finding, the rows that need a person) from doc-review's outputs.
 
@@ -770,7 +814,12 @@ def doc_review_row(csv_path: Path, log_path: Path | None = None
             rows = list(csv.DictReader(handle))
     except (OSError, ValueError):
         return "FAIL", "no review table was written", []
-    needs = [r for r in rows if r.get("recommended_action") == "needs_human"]
+    needs = [r for r in rows
+             if r.get("recommended_action") == "needs_human"
+             and r.get("original_filename") not in (waived or set())]
+    waived_count = sum(1 for r in rows
+                       if r.get("recommended_action") == "needs_human"
+                       and r.get("original_filename") in (waived or set()))
     auto = sum(1 for r in rows if r.get("recommended_action") == "auto_file")
     detail = [[r.get("original_filename", ""),
                r.get("blocking_conditions") or r.get("evidence_summary") or ""]
@@ -791,7 +840,8 @@ def doc_review_row(csv_path: Path, log_path: Path | None = None
                    f"until a person clears it; {len(needs)} also need a person")
         return "review", finding, detail
     finding = (f"{len(rows)} document(s): {auto} can be filed, "
-               f"{len(needs)} need a person")
+               f"{len(needs)} need a person"
+               + (f", {waived_count} waived" if waived_count else ""))
     return ("review" if needs else "ok"), finding, detail
 
 
@@ -967,8 +1017,12 @@ def main() -> None:
         # Quiet: the planner's own dry-run block listed every file with its
         # raw note, and the itemised list below says the same thing better.
         # A failure still prints everything it said.
+        # --metadata-dir matters even on a dry run: the planner reads
+        # the Nesstar receipt from it, and without the flag it looks in
+        # the old ai_run default and re-offers containers already done.
         run_step("conversion plan (dry run)",
                  [str(converter), str(survey), "--dry-run",
+                  "--metadata-dir", str(metadata_dir),
                   "--plan-json", str(plan_path)], quiet=True)
         ui.step("conversion")
         needs_question, notes = conversion_prompt_state(
@@ -1088,7 +1142,8 @@ def main() -> None:
                       key=lambda path: path.stat().st_mtime)
         newest = logs[-1] if logs else None
         mark, finding, needs_person = doc_review_row(
-            docreview_dir / "review_table.csv", newest)
+            docreview_dir / "review_table.csv", newest,
+            waived=active_waiver_names(metadata_dir, doc_dir))
         filed = filed_count(newest)
         if filed:
             finding += f"; {filed} filed"
@@ -1117,7 +1172,8 @@ def main() -> None:
                    "--data", str(metadata_dir), "--survey", str(survey),
                    "--provider", provider]
         if with_docs and ran_docs:
-            command += ["--docs", str(docreview_dir)]
+            command += ["--docs", str(docreview_dir),
+                        "--doc-dir", str(doc_dir)]
         return command
 
     def offer_data_agent() -> None:

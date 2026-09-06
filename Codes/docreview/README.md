@@ -904,9 +904,9 @@ One rule for every legacy Office format: if the pipeline cannot read the
 file and an Office app could, the upgrade is offered. `.doc`, `.rtf` and
 `.odt` become `.docx` (nothing here reads them); a `.xls` becomes `.xlsx`
 only when THAT file is corrupted, because a healthy `.xls` reads fine and
-Excel opens files the Python readers cannot; a `.ppt` becomes `.pptx`,
-with the honest caveat on the plan that this pipeline does not read
-slides, so the copy is for a person. Empty and encrypted files are never
+Excel opens files the Python readers cannot; a `.ppt` becomes a `.pdf`,
+because the pipeline reads PDFs, while a `.pptx` would rate unsupported
+forever and park the survey in review. Empty and encrypted files are never
 offered: no app fills an empty file or knows a password the person did
 not give.
 

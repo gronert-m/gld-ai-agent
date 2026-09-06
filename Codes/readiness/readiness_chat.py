@@ -309,7 +309,8 @@ def read_contract(which: str) -> str:
 
 
 def build_tools(data_dir: Path | None, docs_dir: Path | None,
-                survey_root: Path | None = None):
+                survey_root: Path | None = None,
+                doc_dir: Path | None = None):
     """Tool schemas plus a dispatch function, scoped to the given folders.
 
     With ``survey_root`` set, the survey tools are added: read-only access to
@@ -463,7 +464,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
     survey = None
     if survey_root is not None:
         survey = survey_tools_mod.SurveyTools(
-            survey_root, metadata_dir=data_dir, docs_dir=docs_dir
+            survey_root, metadata_dir=data_dir, docs_dir=docs_dir,
+            doc_dir=doc_dir,
         )
         tools = tools + survey_tools_mod.tool_schemas()
         # The GLD audit pack rides along with the survey tools: the same
@@ -809,6 +811,9 @@ def main() -> None:
     parser.add_argument("--data", type=Path, default=None,
                         help="the data-check metadata folder "
                              "(<survey>/Work/harmonization-readiness/metadata)")
+    parser.add_argument("--doc-dir", type=Path, default=None,
+                        help="The survey Doc folder the pipeline run used, "
+                             "so apply_proposed_action acts on the same one.")
     parser.add_argument("--docs", type=Path, default=None,
                         help="the doc-review output folder (review_table.*)")
     parser.add_argument("--survey", type=Path, default=None,
@@ -825,7 +830,8 @@ def main() -> None:
         if folder and not folder.is_dir():
             parser.error(f"{label}: not a folder: {folder}")
 
-    tools, dispatch = build_tools(args.data, args.docs, survey_root=args.survey)
+    tools, dispatch = build_tools(args.data, args.docs, survey_root=args.survey,
+                                  doc_dir=args.doc_dir)
     system_text = SYSTEM + (SURVEY_ADDENDUM if args.survey else "")
 
     if args.provider == "company":

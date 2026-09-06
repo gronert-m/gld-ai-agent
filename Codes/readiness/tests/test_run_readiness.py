@@ -591,6 +591,54 @@ class TestTheAgentOffer(unittest.TestCase):
         self.assertIn("def build_chat_command(with_docs: bool = True)",
                       source)
 
+    def test_the_dry_run_planner_reads_the_pipelines_metadata(self) -> None:
+        """Without --metadata-dir the planner looks for the Nesstar
+        receipt in the old ai_run default and re-offers containers the
+        pipeline already converted."""
+        source = Path(run_readiness.__file__).read_text()
+        block = source.split('"conversion plan (dry run)"', 1)[1][:400]
+        self.assertIn('"--metadata-dir", str(metadata_dir)', block)
+
+    def test_a_waived_document_is_settled_on_the_board(self) -> None:
+        """The board and the doc-check screen print in the same run; they
+        must not disagree about who still needs a person."""
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = Path(tmp) / "review_table.csv"
+            csv_path.write_text(
+                "original_filename,recommended_action,blocking_conditions,"
+                "evidence_summary\n"
+                "empty.pdf,needs_human,,unreadable\n"
+                "q.pdf,auto_file,,\n")
+            mark, finding, detail = run_readiness.doc_review_row(
+                csv_path, None, waived={"empty.pdf"})
+        self.assertEqual("ok", mark)
+        self.assertIn("0 need a person", finding)
+        self.assertIn("1 waived", finding)
+        self.assertEqual([], detail)
+
+    def test_a_nesstar_row_prints_as_a_conversion_not_held_back(self) -> None:
+        """The container the run is about to convert must not read as
+        "held back for a person" under a status line that counts it as
+        work to do."""
+        rows = [{"source_file": "x/survey.Nesstar", "action": "convert_nesstar",
+                 "note": "converted with Python", "matched_stata_file": "",
+                 "expected_stata_file": ""},
+                {"source_file": "x/old.Nesstar",
+                 "action": "already_converted_from_nesstar",
+                 "note": "receipt matches", "matched_stata_file": "",
+                 "expected_stata_file": ""}]
+        items = run_readiness.conversion_items(rows)
+        sentences = [sentence for sentence, _, _ in items]
+        self.assertIn("Convert survey.Nesstar with Python "
+                      "(nesstar-converter), one .dta per dataset inside it.",
+                      sentences)
+        self.assertIn("old.Nesstar is already converted from this container.",
+                      sentences)
+        # The pending conversion sorts first, styled like the others.
+        self.assertTrue(sentences[0].startswith("Convert survey.Nesstar"))
+        self.assertEqual("bold cyan", items[0][1])
+        self.assertNotIn("held back", " ".join(sentences))
+
     def test_the_data_side_consents_are_logged(self) -> None:
         """The conversion decline and both agent answers reach the data
         log. Source-level, like the pins above: these lines live inside

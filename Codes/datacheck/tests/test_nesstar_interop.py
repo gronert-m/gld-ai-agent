@@ -372,3 +372,27 @@ class PipelineConvertsNesstarTests(unittest.TestCase):
         self.assertEqual("nesstar", entry["converter"])
         self.assertIn("survey.Nesstar", entry["why"])
         self.assertFalse((self.stata / "level_01.dta").exists())
+
+
+class OverwriteRefusalIsHeldNotFailedTests(PipelineConvertsNesstarTests):
+    """A container whose receipt no longer covers it re-offers, and the
+    converter refuses to overwrite. That is a person's decision, not a
+    failed run: the run must not exit nonzero, and the log must say who
+    decides what next."""
+
+    def test_a_refused_overwrite_holds_the_container(self):
+        self.run_main()
+        # The receipt dies with the container's bytes; the outputs stay.
+        (self.original / "survey.Nesstar").write_bytes(b"NESSTARTcorrected")
+        self.run_main()  # no SystemExit: held, not failed
+        summary = json.loads(
+            (self.metadata / "stata_input_preparation.json").read_text())
+        self.assertEqual("conversion_held_back", summary["status"])
+        self.assertEqual(1, len(summary["nesstar_held"]))
+        entry = [e for e in self.entries()
+                 if e["kind"] == "not_converted"
+                 and "overwrite=true" in str(e.get("why"))][0]
+        self.assertEqual("skipped", entry["outcome"])
+        # The first conversion's output is untouched.
+        self.assertEqual(b"converted stata",
+                         (self.stata / "level_01.dta").read_bytes())
