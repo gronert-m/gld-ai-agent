@@ -332,11 +332,17 @@ def run_full(
             # The state the run RECORDS is this one, after the actions,
             # not the one the first screen showed. The harmonization-prep
             # gate reads it from the log, and a survey a person just
-            # settled must not stay recorded as needing a person.
+            # settled must not stay recorded as needing a person. The
+            # plan is recomputed and rewritten for the same reason: a
+            # settled action must leave proposed_actions.json.
+            remaining = build_plan(
+                result, contracts, doc_dir,
+                doc_check.load_waivers(waivers_path, doc_dir))
             state = doc_check.terminal_report(
                 result.manifest, result.rows, result.summary, contracts,
                 doc_dir, report_path=None, save_to=out_dir,
-                waivers_path=waivers_path)
+                waivers_path=waivers_path, plan=remaining)
+            save_plan_json(out_dir, result, state, remaining)
     audit_entries = build_audit(
         result.render.audit_entries,
         filing_report,
@@ -538,6 +544,57 @@ def _history(out_dir: Path | str | None) -> Any:
         return None
 
 
+def build_plan(result: Any, contracts: Any, doc_dir: Path | str,
+               waivers: dict[str, str]) -> list[dict[str, Any]]:
+    """The action plan for this read result, halts applied.
+
+    A batch halted ONLY by byte-identical duplicates is a batch the plan
+    can unblock: archiving the copies removes the collision, and the
+    re-read after execution judges the survey as it then is. Any other
+    halt stands, so the renames come OFF the plan for it: showing a
+    rename that filing will then refuse would buy a yes with a promise
+    the run cannot keep. The ReadMe move and the disk actions survive
+    every halt; none of them files anything.
+    """
+    actions = doc_check.actions_of(result.rows, contracts, waivers)
+    plan = doc_check.action_plan(result.rows, actions, doc_dir, contracts)
+    summary = result.summary or {}
+    if summary.get("halted"):
+        conditions = set(summary.get("batch_conditions") or [])
+        covered = {step["file"] for step in plan
+                   if step["kind"] == "archive_duplicate"}
+        covered |= {step["duplicate_of"] for step in plan
+                    if step["kind"] == "archive_duplicate"}
+        colliding = {row["original_filename"] for row in result.rows
+                     if "duplicate_proposed_filename"
+                     in (row.get("blocking_conditions") or [])}
+        resolvable = (conditions == {"duplicate_proposed_filename"}
+                      and colliding and colliding <= covered)
+        if not resolvable:
+            plan = [step for step in plan if step["kind"] != "rename"]
+    return plan
+
+
+def save_plan_json(out_dir: Path | str | None, result: Any, state: str,
+                   plan: list[dict[str, Any]]) -> None:
+    """proposed_actions.json: the numbered offers, for the agent.
+
+    Rewritten by the final screen too, so a settled action leaves the
+    list instead of standing as last week's stale offer.
+    """
+    if not out_dir:
+        return
+    atomic_json(Path(out_dir) / "proposed_actions.json", {
+        "what": "the actions this run proposes, numbered as the person "
+                "sees them; 'do proposed action N' means the action "
+                "with n=N in THIS file",
+        "survey": result.manifest.survey_id,
+        "state": state,
+        "actions": [{"n": number, **step}
+                    for number, step in enumerate(plan, 1)],
+    })
+
+
 def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
                    ask: bool, default: bool = False,
                    out_dir: Path | str | None = None,
@@ -570,66 +627,24 @@ def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
     would then say ``filed`` about files that never moved.
     """
     waivers_path = _waivers_file(out_dir, metadata_dir)
+    plan = build_plan(result, contracts, doc_dir,
+                      doc_check.load_waivers(waivers_path, doc_dir))
+    # The plan prints INSIDE the screen, directly under the issues, and
+    # is written down for the agent: "do proposed action 2" in the chat
+    # means action n=2 in proposed_actions.json, nothing else. Written on
+    # every run, an empty list included, so the agent never reads last
+    # week's offers about files that have since moved.
     state = doc_check.terminal_report(
         result.manifest, result.rows, result.summary, contracts, doc_dir,
         report_path=None, history=_history(_log_home(out_dir, metadata_dir)),
-        save_to=out_dir, waivers_path=waivers_path,
+        save_to=out_dir, waivers_path=waivers_path, plan=plan,
     )
-    if not ask:
+    save_plan_json(out_dir, result, state, plan)
+    if not ask or not plan:
         return default, state, False, []
-    waivers = doc_check.load_waivers(waivers_path, doc_dir)
-    actions = doc_check.actions_of(result.rows, contracts, waivers)
-    plan = doc_check.action_plan(result.rows, actions, doc_dir, contracts)
-
-    # A batch halted ONLY by byte-identical duplicates is a batch this plan
-    # can unblock: archiving the copies removes the collision, and the
-    # re-read after execution judges the survey as it then is. Any other
-    # halt stands, so the renames come OFF the plan for it: showing a
-    # rename that filing will then refuse would buy a yes with a promise
-    # the run cannot keep.
-    summary = result.summary or {}
-    if summary.get("halted"):
-        conditions = set(summary.get("batch_conditions") or [])
-        covered = {step["file"] for step in plan
-                   if step["kind"] == "archive_duplicate"}
-        covered |= {step["duplicate_of"] for step in plan
-                    if step["kind"] == "archive_duplicate"}
-        colliding = {row["original_filename"] for row in result.rows
-                     if "duplicate_proposed_filename"
-                     in (row.get("blocking_conditions") or [])}
-        resolvable = (conditions == {"duplicate_proposed_filename"}
-                      and colliding and colliding <= covered)
-        if not resolvable:
-            plan = [step for step in plan if step["kind"] != "rename"]
-
-    if not plan:
-        return default, state, False, []
-    # The plan is SHOWN here; nothing is asked yet. run_full asks the
-    # agent question first and then each action on its own, so the person
-    # can convert the .doc, decline the rename beside it, and have both
-    # answers land in the log.
-    lines = [f"Proposed actions for "
-             f"{result.manifest.survey_id or 'this survey'} ({len(plan)}):", ""]
-    lines += [f"  {i}. {step['sentence']}" for i, step in enumerate(plan, 1)]
-    lines += ["", "Nothing is deleted and nothing is overwritten. "
-                  "Every action done is written to the document log."]
-    # Held means NO step on the plan touches it. A file the plan archives
-    # or renames is not "staying where it is"; counting it here said two
-    # files were held on a screen whose only two files were both offered.
-    planned = {step.get("file") for step in plan}
-    planned |= {step.get("duplicate_of") for step in plan
-                if step.get("kind") == "archive_duplicate"}
-    held = sum(1 for name, action in actions.items()
-               if action not in ("AF", "WA") and name not in planned)
-    if held:
-        lines += ["", f"{held} file(s) stay where they are until a person "
-                      "decides."]
-    ui_mod = _ui_or_none()
-    for line in lines:
-        if ui_mod:
-            ui_mod.styled(line, "")
-        else:
-            print(line)
+    # Nothing is asked yet. run_full asks the agent question first and
+    # then each action on its own, so the person can convert the .doc,
+    # decline the rename beside it, and have both answers land in the log.
     return default, state, True, plan
 
 

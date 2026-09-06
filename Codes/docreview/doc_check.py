@@ -949,7 +949,8 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
                     report_path: Path | None = None,
                     history: Any = None,
                     save_to: Path | str | None = None,
-                    waivers_path: Path | str | None = None) -> str:
+                    waivers_path: Path | str | None = None,
+                    plan: list[dict[str, Any]] | None = None) -> str:
     """Print the doc-check screen. Returns the state, so a caller can act on it.
 
     Every block goes through the ui layer, which draws it with rich on a
@@ -981,6 +982,24 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
         # content. Without this line the return looks like a false alarm.
         _say(ui, f"  The waiver for {name} is void: the file changed. "
                  f"It said: {reason}", "yellow")
+
+    # The solutions, directly under the issues. A person reads what is
+    # wrong and what this run can do about it BEFORE the detail table,
+    # instead of finding the offers below nineteen rows of evidence.
+    if plan:
+        _say(ui, f"Proposed actions for {survey} ({len(plan)}):")
+        for number, step in enumerate(plan, 1):
+            _say(ui, f"  {number}. {step['sentence']}")
+        _say(ui, "Nothing is deleted and nothing is overwritten. Every "
+                 "action done is written to the document log.")
+        planned = {step.get("file") for step in plan}
+        planned |= {step.get("duplicate_of") for step in plan
+                    if step.get("kind") == "archive_duplicate"}
+        held = sum(1 for name, action in actions.items()
+                   if action not in ("AF", "WA") and name not in planned)
+        if held:
+            _say(ui, f"{held} file(s) stay where they are until a person "
+                     "decides.")
 
     # The screen writes itself down as it prints, note numbers included,
     # because those numbers exist nowhere else. A person says "note 4" to
@@ -1081,6 +1100,9 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
         _say(ui, f"Doc/{ARCHIVE_DIRNAME} holds {folders.archived_files} "
                  "archived file(s), each recorded in the document log.", "dim")
     screen["notes"] = {str(i): note for i, note in enumerate(notes, 1)}
+    if plan:
+        screen["proposed_actions"] = [
+            {"n": number, **step} for number, step in enumerate(plan, 1)]
     if listed:
         screen["legend"] = _legend(listed, actions, contracts)
     screen["not_looked_in"] = [f"Doc/{name}" for name, _ in
@@ -1140,12 +1162,18 @@ def find_converter() -> tuple[str, str] | None:
         if found:
             return name, found
     if _word_installed():
-        # cscript first, PowerShell only as a fallback. Bank machines run
-        # PowerShell in Constrained Language Mode, where New-Object
-        # -ComObject fails with "Only core types are supported in this
-        # language mode", so the PowerShell route dies on exactly the
-        # laptops this converter exists for. The Windows Script Host is a
-        # different engine that the PowerShell policy does not constrain.
+        # Three ways to drive Word, best first. Python COM (pywin32)
+        # needs no shell at all, so no shell policy can touch it; it is
+        # the simplest sequence there is: open, save as .docx, close.
+        # cscript is the no-install fallback: the Windows Script Host is
+        # a separate engine the PowerShell policy does not constrain.
+        # PowerShell comes last because bank machines run it in
+        # Constrained Language Mode, where New-Object -ComObject fails
+        # with "Only core types are supported in this language mode".
+        import importlib.util  # noqa: PLC0415
+
+        if importlib.util.find_spec("win32com") is not None:
+            return "word_python", sys.executable
         cscript = shutil.which("cscript")
         if cscript:
             return "word", cscript
@@ -1284,6 +1312,13 @@ def convert_one(source: Path, target: Path, converter: tuple[str, str]) -> str:
         if name == "textutil":
             cmd = [executable, "-convert", target.suffix.lstrip("."),
                    "-output", str(staged), str(source)]
+        elif name == "word_python":
+            # The Python tool: open in Word, save the .docx copy, close.
+            # A subprocess rather than an import, so a hung Word dies
+            # with the 120-second timeout instead of hanging the run.
+            cmd = [executable,
+                   str(Path(__file__).resolve().parent / "word_convert.py"),
+                   str(source.resolve()), str(staged)]
         elif name == "word":
             resolved = source.resolve()
             if "cscript" in Path(executable).name.lower():

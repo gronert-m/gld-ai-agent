@@ -125,6 +125,10 @@ DOC_REPORTS = {
     # Those numbers exist in no other report, and "note 4" answered from
     # review_table.csv is answered about the wrong thing.
     "doc_check_screen.json",
+    # The numbered action list, exactly as the person saw it. "Do
+    # proposed action 2" means action n=2 in THIS file; answering from
+    # anywhere else risks doing the wrong thing to the right file.
+    "proposed_actions.json",
 }
 
 SYSTEM = """You are a readiness assistant for one survey in the World Bank GLD.

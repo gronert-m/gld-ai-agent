@@ -806,7 +806,14 @@ python3 run_full.py --doc-dir /path/to/SURVEY_V01_M/Doc --responses fixtures/res
 
 ## The action plan
 
-The screen ends in one numbered list of everything this run proposes:
+The screen leads with the issues and the solutions together: the state
+line, the reasons under it, and then one numbered list of everything this
+run proposes, BEFORE the detail table. The same list is written to
+`proposed_actions.json` beside the other reports, and the doc-check agent
+reads that file, so "do proposed action 2" in the chat means action n=2
+exactly as the person saw it. The file is rewritten by the final screen
+too, so a settled action leaves the list instead of standing as a stale
+offer.
 
 ```
 Proposed actions for THA_2003_LFS-Q1 (3):
@@ -893,8 +900,12 @@ later run, because it was never on the list the person said yes to.
 
 A `.doc`, `.rtf` or `.odt` is converted to `.docx` with whatever this
 machine has, tried in this order: `textutil` (every macOS), LibreOffice's
-`soffice`, and **Microsoft Word driven through `cscript` and VBScript**,
-which is what a bank Windows laptop actually has. Word once ran through
+`soffice`, and **Microsoft Word**, which is what a bank Windows laptop
+actually has. Word itself is driven three possible ways, best first: the
+Python tool `word_convert.py` through pywin32 (the simplest sequence
+there is: open the file in Word, save the `.docx` copy, close; no shell,
+so no shell policy can touch it), then `cscript` with VBScript, then
+PowerShell. Word once ran through
 PowerShell COM here, and the first bank run killed it: those machines run
 PowerShell in Constrained Language Mode, where `New-Object -ComObject`
 fails with "Only core types are supported in this language mode". The

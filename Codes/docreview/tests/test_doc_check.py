@@ -1659,6 +1659,48 @@ class TestTheFilingSeam(unittest.TestCase):
         self.assertIn("needs_human",
                       [e.get("kind") for e in entries])
 
+    def test_the_solutions_print_under_the_issues_not_below_the_table(self):
+        """The user's words: issues first, then the recommended
+        solutions. The plan used to print after the full table, so on a
+        nineteen-file survey the offers sat below nineteen rows of
+        evidence."""
+        doc = self.survey()
+        _, text, _ = self.run_cli(doc, [], answers=("no", "no", "no"))
+        plan_at = text.index("Proposed actions for GEO_2024_LFS")
+        self.assertLess(text.index("Doc check for GEO_2024_LFS:"), plan_at)
+        self.assertLess(plan_at, text.index("questionnaire"),
+                        "the plan must come before the detail panel")
+        self.assertLess(plan_at, text.index("  file"),
+                        "the plan must come before the table")
+
+    def test_the_plan_is_written_as_json_for_the_agent(self):
+        doc = self.survey()
+        self.run_cli(doc, [], answers=("no", "no", "no"))
+        blob = json.loads((self.tmp / "out" / "proposed_actions.json")
+                          .read_text())
+        self.assertEqual("GEO_2024_LFS", blob["survey"])
+        self.assertEqual([1, 2], [a["n"] for a in blob["actions"]])
+        self.assertEqual(["rename", "rename"],
+                         [a["kind"] for a in blob["actions"]])
+        for action in blob["actions"]:
+            self.assertIn("sentence", action)
+        # The screen JSON carries the same numbered list, so "note 4"
+        # and "action 2" both mean what the person saw.
+        screen = json.loads((self.tmp / "out" / "doc_check_screen.json")
+                            .read_text())
+        self.assertEqual(blob["actions"], screen["proposed_actions"])
+
+    def test_a_clean_plan_still_writes_the_json_empty(self):
+        # The agent must never read last week's offers about files that
+        # have since moved: an empty plan writes an empty list.
+        doc = self.survey()
+        self.run_cli(doc, [], answers=("no", "yes", "yes"))
+        blob = json.loads((self.tmp / "out" / "proposed_actions.json")
+                          .read_text())
+        self.assertEqual([], blob["actions"],
+                         "the final re-read settled everything but "
+                         "empty.pdf, which is held, not planned")
+
     def test_a_misplaced_readme_is_moved_on_its_own_yes(self):
         doc = self.survey()
         readme = "Where is this data from - ReadMe.txt"
@@ -2044,6 +2086,144 @@ class TestWordAsAConverter(unittest.TestCase):
             self.assertEqual(b"docx bytes", target.read_bytes())
             self.assertEqual(b"old word bytes", source.read_bytes(),
                              "the original must never be touched")
+
+
+class TestThePythonWordTool(unittest.TestCase):
+    """word_convert.py: open in Word, save the .docx copy, close. The
+    first choice on Windows because it needs no shell, so no shell
+    policy (Constrained Language Mode, a disabled Script Host) can
+    touch it. Word itself cannot run here, so a fake win32com pins the
+    exact call sequence instead."""
+
+    class FakeDocument:
+        def __init__(self, log, fail_save=False):
+            self.log = log
+            self.fail_save = fail_save
+
+        def SaveAs2(self, path, fmt):
+            self.log.append(("SaveAs2", path, fmt))
+            if self.fail_save:
+                raise RuntimeError("disk full")
+            Path(path).write_bytes(b"docx bytes")
+
+        def Close(self, save):
+            self.log.append(("Close", save))
+
+    class FakeWord:
+        def __init__(self, log, fail_save=False):
+            self.log = log
+            self.fail_save = fail_save
+            self.Documents = self
+
+        def __setattr__(self, name, value):
+            if name in ("Visible", "DisplayAlerts", "AutomationSecurity"):
+                self.log.append((name, value))
+            object.__setattr__(self, name, value)
+
+        def Open(self, path, confirm, read_only):
+            self.log.append(("Open", path, confirm, read_only))
+            return TestThePythonWordTool.FakeDocument(self.log,
+                                                      self.fail_save)
+
+        def Quit(self):
+            self.log.append(("Quit",))
+
+    def run_convert(self, source, target, fail_save=False):
+        import types  # noqa: PLC0415
+
+        import word_convert  # noqa: PLC0415
+
+        log: list = []
+        client = types.SimpleNamespace(
+            DispatchEx=lambda name: self.FakeWord(log, fail_save))
+        win32com = types.SimpleNamespace(client=client)
+        with mock.patch.dict(sys.modules, {"win32com": win32com,
+                                           "win32com.client": client}):
+            problem = word_convert.convert(source, target)
+        return problem, log
+
+    def test_the_sequence_is_secure_open_save_close_quit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "a.doc"
+            source.write_bytes(b"doc")
+            target = Path(tmp) / "a.docx"
+            problem, log = self.run_convert(source, target)
+        self.assertEqual("", problem)
+        names = [entry[0] for entry in log]
+        # Macros are force-disabled BEFORE the document opens.
+        self.assertLess(names.index("AutomationSecurity"),
+                        names.index("Open"))
+        self.assertIn(("AutomationSecurity", 3), log)
+        self.assertIn(("Open", str(source), False, True), log,
+                      "the original must be opened read-only")
+        self.assertIn(("SaveAs2", str(target), 16), log)
+        self.assertIn(("Close", False), log)
+        self.assertEqual(("Quit",), log[-1])
+
+    def test_a_failure_still_closes_word_and_names_the_reason(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "a.doc"
+            source.write_bytes(b"doc")
+            target = Path(tmp) / "a.docx"
+            problem, log = self.run_convert(source, target, fail_save=True)
+        self.assertIn("disk full", problem)
+        self.assertIn(("Close", False), log)
+        self.assertEqual(("Quit",), log[-1],
+                         "a failed save must not leave WINWORD.EXE behind")
+
+    def test_without_pywin32_it_says_what_to_install(self):
+        # Real on this machine: the import genuinely fails here.
+        import word_convert  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "a.doc"
+            source.write_bytes(b"doc")
+            problem = word_convert.convert(source, Path(tmp) / "a.docx")
+        self.assertIn("pip install pywin32", problem)
+
+    def test_the_cli_refuses_an_existing_target(self):
+        import word_convert  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "a.doc"
+            source.write_bytes(b"doc")
+            target = Path(tmp) / "a.docx"
+            target.write_bytes(b"already here")
+            code = word_convert.main([str(source), str(target)])
+        self.assertEqual(1, code)
+
+    def test_pywin32_makes_it_the_first_word_route(self):
+        def find_spec(name, *args, **kwargs):
+            return object() if name == "win32com" else None
+
+        with mock.patch.object(doc_check.shutil, "which",
+                               lambda name: None), \
+                mock.patch("importlib.util.find_spec", find_spec), \
+                mock.patch.object(doc_check, "_word_installed",
+                                  lambda: True):
+            found = doc_check.find_converter()
+        self.assertEqual("word_python", found[0])
+        self.assertEqual(sys.executable, found[1])
+
+    def test_convert_one_calls_the_tool_as_a_subprocess(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "a.doc"
+            source.write_bytes(b"old word bytes")
+            target = Path(tmp) / "a.docx"
+
+            def fake_run(cmd, capture_output, text, timeout):
+                self.assertEqual(sys.executable, cmd[0])
+                self.assertTrue(cmd[1].endswith("word_convert.py"))
+                self.assertEqual(str(source.resolve()), cmd[2])
+                Path(cmd[3]).write_bytes(b"docx bytes")
+                return mock.Mock(returncode=0, stdout="", stderr="")
+
+            with mock.patch.object(doc_check.subprocess, "run", fake_run):
+                problem = doc_check.convert_one(
+                    source, target, ("word_python", sys.executable))
+            self.assertEqual("", problem)
+            self.assertEqual(b"docx bytes", target.read_bytes())
+            self.assertEqual(b"old word bytes", source.read_bytes())
 
 
 class TestThePlanNeverOffersWhatCannotHappen(unittest.TestCase):
