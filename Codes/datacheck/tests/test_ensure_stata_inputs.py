@@ -218,3 +218,80 @@ class TestContentPassComparesProfiles(unittest.TestCase):
         decision = self.decide()["income.csv"]
         self.assertEqual(decision.action, ensure_stata_inputs.ACTION_CONTENT_MATCH)
         self.assertEqual(decision.matched.name, "add1.dta")
+
+
+class TestTheDataLogHoldsEveryConversionDecision(unittest.TestCase):
+    """The data-log entries _record_conversions writes. A refusal is worth
+    as much as an action: next month the question is "why was this one
+    never converted", and only the log can still answer it."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        tmp = Path(self._tmp.name)
+        self.meta = tmp / "metadata"
+        self.meta.mkdir()
+        self.raw = tmp / "GEO_2024_LFS_V01_M"
+        self.stata = self.raw / "Data" / "Stata"
+        self.original = self.raw / "Data" / "Original"
+        self.stata.mkdir(parents=True)
+        self.original.mkdir(parents=True)
+
+    def entries(self):
+        path = self.meta / "data_log.jsonl"
+        return [json.loads(line) for line
+                in path.read_text().splitlines() if "kind" in line]
+
+    def record(self, decisions, converted, returncode, unsupported=None):
+        summary = {"survey_id": "GEO_2024_LFS", "returncode": returncode,
+                   "conversion_dofile": "convert.do"}
+        ensure_stata_inputs._record_conversions(
+            self.meta, summary, decisions, converted, self.stata,
+            unsupported=unsupported)
+
+    def test_a_failed_stata_run_is_logged(self):
+        source = self.original / "person.sav"
+        source.write_bytes(b"x")
+        decisions = [ensure_stata_inputs.Decision(
+            source=source, action=ensure_stata_inputs.ACTION_CONVERT)]
+        self.record(decisions, [source], returncode=198)
+        kinds = [e["kind"] for e in self.entries()]
+        self.assertIn("conversion_failed", kinds)
+        entry = [e for e in self.entries()
+                 if e["kind"] == "conversion_failed"][0]
+        self.assertEqual(198, entry["returncode"])
+        self.assertEqual("failed", entry["outcome"])
+        # And no converted_dataset entry: the clean exit never happened.
+        self.assertNotIn("converted_dataset", kinds)
+
+    def test_a_superseded_source_is_a_logged_refusal(self):
+        source = self.original / "person.por"
+        source.write_bytes(b"x")
+        decisions = [ensure_stata_inputs.Decision(
+            source=source, action=ensure_stata_inputs.ACTION_SUPERSEDED,
+            note="person.sav is the richer format")]
+        self.record(decisions, [], returncode=0)
+        entry = [e for e in self.entries()
+                 if e["kind"] == "not_converted"][0]
+        self.assertEqual("skipped", entry["outcome"])
+        self.assertIn("richer format", entry["why"])
+
+    def test_an_unsupported_source_is_a_logged_refusal(self):
+        source = self.original / "person.Nesstar"
+        source.write_bytes(b"x")
+        self.record([], [], returncode=0, unsupported=[source])
+        entry = [e for e in self.entries()
+                 if e["kind"] == "not_converted"][0]
+        self.assertIn("unsupported format", entry["why"])
+
+    def test_a_clean_run_still_logs_the_conversions(self):
+        # The other direction: the new branches must not eat the old one.
+        source = self.original / "person.sav"
+        source.write_bytes(b"x")
+        (self.stata / "person.dta").write_bytes(b"y")
+        decisions = [ensure_stata_inputs.Decision(
+            source=source, action=ensure_stata_inputs.ACTION_CONVERT)]
+        self.record(decisions, [source], returncode=0)
+        kinds = [e["kind"] for e in self.entries()]
+        self.assertIn("converted_dataset", kinds)
+        self.assertNotIn("conversion_failed", kinds)

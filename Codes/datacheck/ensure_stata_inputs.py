@@ -677,7 +677,8 @@ HISTORY_MAX_RUNS = 200
 
 def _record_conversions(metadata_dir: Path, summary: dict[str, Any],
                         decisions: list[Decision], converted: list[Path],
-                        stata_dir: Path) -> None:
+                        stata_dir: Path,
+                        unsupported: list[Path] | None = None) -> None:
     """One data-log entry per file this run actually converted, and one per
     file it deliberately did not.
 
@@ -694,17 +695,37 @@ def _record_conversions(metadata_dir: Path, summary: dict[str, Any],
         log = runlog.RunLog(metadata_dir, "data", summary.get("survey_id", ""))
         root = Path(stata_dir).resolve().parents[1]
         done = {p.name for p in converted}
+        returncode = summary.get("returncode")
+        if returncode not in (0, None):
+            # The do-file was written and Stata ran and failed. Without
+            # this entry the attempt is invisible: converted_dataset is
+            # gated on a clean exit, so a failed run left no data-log
+            # trace at all for the files it tried.
+            log.record("conversion_failed", outcome="failed",
+                       returncode=returncode,
+                       files=len(converted) or None,
+                       dofile=summary.get("conversion_dofile"))
         for decision in decisions:
-            if decision.source.name in done and summary.get("returncode") == 0:
+            if decision.source.name in done and returncode == 0:
                 target = stata_dir / f"{decision.source.stem}.dta"
                 log.record("converted_dataset", **{
                     "from": runlog.within(decision.source, root),
                     "to": runlog.within(target, root),
                     "target_exists": target.exists()})
-            elif decision.action in _HELD_BACK_ACTIONS | {ACTION_UNSUPPORTED}:
+            elif decision.action in (_HELD_BACK_ACTIONS
+                                     | {ACTION_UNSUPPORTED, ACTION_SUPERSEDED}):
+                # A deliberate refusal is worth as much as an action.
+                # SUPERSEDED was the one refusal this loop used to skip.
                 log.record("not_converted", outcome="skipped",
                            file=runlog.within(decision.source, root),
                            why=decision.note)
+        for source in unsupported or []:
+            # These never enter the decisions list because no plan can be
+            # made for them, and "why was this one never converted" is
+            # exactly the question only the log can answer next month.
+            log.record("not_converted", outcome="skipped",
+                       file=runlog.within(source, root),
+                       why="unsupported format; convert it by hand")
     except Exception:
         pass
 
@@ -993,7 +1014,8 @@ def main() -> None:
     write_markdown(metadata_dir / "stata_input_preparation.md", summary, rows)
     (metadata_dir / "stata_input_preparation.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     append_conversion_history(metadata_dir, summary, to_convert, stata_dir)
-    _record_conversions(metadata_dir, summary, decisions, to_convert, stata_dir)
+    _record_conversions(metadata_dir, summary, decisions, to_convert, stata_dir,
+                        unsupported=unsupported_sources)
 
     print_plan(decisions, unsupported_sources)
     print(f"Stata input preparation for {survey_dir.name}: {status}")

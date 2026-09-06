@@ -322,6 +322,9 @@ def classifier_answer(summary: dict[str, Any]) -> Answer:
     return Answer("classifier", "fixture: canned answers, no model was called", "yellow")
 
 
+AGENT_QUESTION = "spawn the doc-check agent"
+
+
 def declines_in_last_run(history: Any) -> int:
     """How many proposed actions a person declined on the most recent run.
 
@@ -335,7 +338,8 @@ def declines_in_last_run(history: Any) -> int:
     start = run_idx[-2] + 1 if len(run_idx) >= 2 else 0
     return sum(1 for e in entries[start:]
                if e.get("kind") == "consent"
-               and str(e.get("answer") or "") == "no")
+               and str(e.get("answer") or "") == "no"
+               and e.get("question") != AGENT_QUESTION)
 
 
 def history_answer(history: Any, rows: list[dict[str, Any]],
@@ -454,6 +458,51 @@ def load_waivers(waivers_path: Path | str | None,
             continue
         active[target.name] = str(entry.get("reason") or "waived")
     return active
+
+
+def voided_waivers(waivers_path: Path | str | None,
+                   doc_dir: Path | str) -> dict[str, str]:
+    """{file name: the dead waiver's reason} for waivers the file outgrew.
+
+    A waiver binds to the file's sha256. When the file's content changes,
+    load_waivers drops the waiver and the finding comes back, which is
+    right, but silently: the person who waived it sees the finding return
+    with no word about the decision that used to cover it. This names
+    those, so the run can log them and the screen can explain the return.
+
+    A waiver whose file is GONE from the top of Doc is not voided here:
+    filing and archiving both remove files legitimately, and calling a
+    settled file's waiver "dead" would flag the pipeline's own work.
+    """
+    if not waivers_path:
+        return {}
+    path = Path(waivers_path)
+    if not path.is_file():
+        return {}
+    try:
+        blob = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    entries = blob.get("waivers") if isinstance(blob, dict) else blob
+    if not isinstance(entries, list):
+        return {}
+    from vendored import sha256_file  # noqa: PLC0415
+
+    doc_dir = Path(doc_dir)
+    root = doc_dir.parent
+    voided: dict[str, str] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        target = root / str(entry.get("target") or "")
+        if target.parent != doc_dir or not target.is_file():
+            continue
+        try:
+            if sha256_file(target) != entry.get("sha256"):
+                voided[target.name] = str(entry.get("reason") or "waived")
+        except OSError:
+            continue
+    return voided
 
 
 def row_action(row: dict[str, Any], contracts: Any,
@@ -729,20 +778,34 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
     converter = None
 
     def to_archive(source: Path, why: str) -> str:
-        """Move one file into the archive. Returns "" or the reason not."""
+        """Move one file into the archive. Returns "" or the reason not.
+
+        A failure is logged HERE, not only printed: the person's yes has
+        no twin entry by design, so a failed move with no record would
+        erase the decision and the attempt together.
+        """
         target = archive / source.name
+        problem = ""
         if target.exists():
-            return f"{ARCHIVE_DIRNAME}/{source.name} already exists"
-        try:
-            archive.mkdir(parents=True, exist_ok=True)
-            source.replace(target)
-        except OSError as exc:
-            return str(exc)
+            problem = f"{ARCHIVE_DIRNAME}/{source.name} already exists"
+        else:
+            try:
+                archive.mkdir(parents=True, exist_ok=True)
+                source.replace(target)
+            except OSError as exc:
+                problem = str(exc)
+        if problem:
+            if log is not None:
+                log.record("not_archived", outcome="failed", actor="person",
+                           file=source.name, to=f"Doc/{ARCHIVE_DIRNAME}",
+                           why=problem)
+            return problem
         outcome["archived"].append(source.name)
         if log is not None:
-            log.record("archived", **{"file": source.name,
-                                      "to": f"Doc/{ARCHIVE_DIRNAME}",
-                                      "why": why})
+            log.record("archived", actor="person",
+                       **{"file": source.name,
+                          "to": f"Doc/{ARCHIVE_DIRNAME}",
+                          "why": why})
         return ""
 
     for step in plan:
@@ -836,6 +899,7 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
     ui = _ui()
     folders = folder_report(Path(doc_dir), contracts)
     waivers = load_waivers(waivers_path, doc_dir)
+    voided = voided_waivers(waivers_path, doc_dir)
     actions = actions_of(rows, contracts, waivers)
     answers = [
         questionnaire_answer(rows, manifest, actions),
@@ -852,6 +916,12 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
     _line(ui, f"Doc check for {survey}: ", state, STATE_STYLES.get(state, ""))
     if why:
         _say(ui, "  " + "; ".join(why) + ".", "dim")
+    for name, reason in sorted(voided.items()):
+        # The finding is back and the reader deserves to know why: the
+        # file changed, so the waiver that covered it died with the old
+        # content. Without this line the return looks like a false alarm.
+        _say(ui, f"  The waiver for {name} is void: the file changed. "
+                 f"It said: {reason}", "yellow")
 
     # The screen writes itself down as it prints, note numbers included,
     # because those numbers exist nowhere else. A person says "note 4" to
@@ -1183,6 +1253,12 @@ def archive_originals(doc_dir: Path, originals: list[Path],
     if not _ask(ui, lines, f"create {doc_dir.name}/{ARCHIVE_DIRNAME}",
                 f"  Type yes to create {ARCHIVE_DIRNAME} and move them: ",
                 confirm):
+        if log is not None:
+            log.record("consent", actor="person", outcome="declined",
+                       answer="no",
+                       question=f"create Doc/{ARCHIVE_DIRNAME} and move "
+                                f"{len(originals)} original(s)",
+                       count=len(originals))
         _say(ui, "   not archived. The originals stay where they are.")
         return result
 
@@ -1190,6 +1266,10 @@ def archive_originals(doc_dir: Path, originals: list[Path],
     try:
         archive.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
+        if log is not None:
+            log.record("not_archived", outcome="failed",
+                       to=f"Doc/{ARCHIVE_DIRNAME}",
+                       why=f"the folder could not be created: {exc}")
         _say(ui, f"   {ARCHIVE_DIRNAME} could not be created: {exc}", "yellow")
         return result
     result["created"] = not existed
@@ -1205,8 +1285,12 @@ def archive_originals(doc_dir: Path, originals: list[Path],
             # Never overwrite. A name already in the archive is a second
             # copy of something, and deciding which one to keep is a
             # person's job.
-            result["kept"].append((source.name, "a file of that name is "
-                                                "already in the archive"))
+            why = "a file of that name is already in the archive"
+            result["kept"].append((source.name, why))
+            if log is not None:
+                log.record("not_archived", outcome="skipped",
+                           file=source.name, to=f"Doc/{ARCHIVE_DIRNAME}",
+                           why=why)
             _say(ui, f"   {source.name} kept in place: it is already in "
                      f"{ARCHIVE_DIRNAME}", "yellow")
             continue
@@ -1214,13 +1298,18 @@ def archive_originals(doc_dir: Path, originals: list[Path],
             shutil.move(str(source), str(target))
         except OSError as exc:
             result["kept"].append((source.name, str(exc)))
+            if log is not None:
+                log.record("not_archived", outcome="failed",
+                           file=source.name, to=f"Doc/{ARCHIVE_DIRNAME}",
+                           why=str(exc))
             _say(ui, f"   {source.name} could not be moved: {exc}", "yellow")
             continue
         result["archived"].append(source.name)
         if log is not None:
-            log.record("archived", **{"file": source.name,
-                                      "to": f"Doc/{ARCHIVE_DIRNAME}",
-                                      "why": "converted to a readable format"})
+            log.record("archived", actor="person",
+                       **{"file": source.name,
+                          "to": f"Doc/{ARCHIVE_DIRNAME}",
+                          "why": "converted to a readable format"})
     if result["archived"]:
         _say(ui, f"   {len(result['archived'])} original(s) moved into "
                  f"{ARCHIVE_DIRNAME}", "green")
@@ -1263,6 +1352,11 @@ def offer_conversion(doc_dir: Path, confirm: Any = None,
               "hand."]
     if not _ask(ui, lines, "convert these documents",
                 "  Type yes to convert them: ", confirm):
+        if log is not None:
+            log.record("consent", actor="person", outcome="declined",
+                       answer="no",
+                       question=f"convert {len(pending)} document(s)",
+                       count=len(pending))
         _say(ui, "   not converted. They will be reported as unreadable.")
         return {"asked": True, "converted": [], "failed": [],
                 "archive": {"asked": False, "created": False,
@@ -1273,6 +1367,9 @@ def offer_conversion(doc_dir: Path, confirm: Any = None,
         problem = convert_one(source, target, converter)
         if problem:
             failed.append((source.name, problem))
+            if log is not None:
+                log.record("not_converted", outcome="failed",
+                           file=source.name, why=problem)
             continue
         converted.append((source.name, target.name))
         originals.append(source)

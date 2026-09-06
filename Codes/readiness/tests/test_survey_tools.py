@@ -663,6 +663,102 @@ class TestFileVerbs(unittest.TestCase):
         self.assertFalse((self.survey / "escape.txt").exists())
 
 
+class TestTheChatWritesTheRunLog(unittest.TestCase):
+    """Every chat change and every decline lands in the run log, not only
+    in chat_changes.json. The run log is the survey's memory: doc_log.md
+    is the narrative a person reads, and History reads decisions back.
+    A chat with no metadata folder refuses the file verbs, because a
+    change with no place to record it cannot be explained later."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.survey = make_survey(tmp)
+        self.meta = tmp / "metadata"
+        self.meta.mkdir()
+        self.tools = SurveyTools(self.survey, metadata_dir=self.meta)
+
+    def entries(self, which="doc"):
+        path = self.meta / f"{which}_log.jsonl"
+        if not path.exists():
+            return []
+        return [json.loads(line) for line
+                in path.read_text().splitlines()
+                if line.strip() and "kind" in line]
+
+    def test_a_confirmed_rename_is_in_the_doc_log(self):
+        self.tools.rename_file("Doc/note.txt", "renamed.txt",
+                               confirm=lambda _: "yes")
+        entry = [e for e in self.entries() if e.get("kind") == "renamed"][0]
+        self.assertEqual("Doc/note.txt", entry["from"])
+        self.assertEqual("Doc/renamed.txt", entry["to"])
+        self.assertEqual("person via chat", entry["actor"])
+
+    def test_a_declined_rename_is_a_consent_entry(self):
+        self.tools.rename_file("Doc/note.txt", "renamed.txt",
+                               confirm=lambda _: "no")
+        entry = [e for e in self.entries() if e.get("kind") == "consent"][0]
+        self.assertEqual("no", entry["answer"])
+        self.assertEqual("declined", entry["outcome"])
+        self.assertIn("rename Doc/note.txt", entry["question"])
+
+    def test_a_data_path_goes_to_the_data_log(self):
+        stata = self.survey / "Data" / "Stata"
+        stata.mkdir(parents=True, exist_ok=True)
+        (stata / "old.dta").write_bytes(b"x")
+        self.tools.rename_file("Data/Stata/old.dta", "new.dta",
+                               confirm=lambda _: "yes")
+        self.assertEqual([], self.entries("doc"))
+        entry = [e for e in self.entries("data")
+                 if e.get("kind") == "renamed"][0]
+        self.assertEqual("Data/Stata/new.dta", entry["to"])
+
+    def test_a_waiver_is_in_the_log_with_its_reason(self):
+        self.tools.waive("Doc/note.txt", "known placeholder",
+                         confirm=lambda _: "yes")
+        entry = [e for e in self.entries() if e.get("kind") == "waived"][0]
+        self.assertEqual("Doc/note.txt", entry["file"])
+        self.assertEqual("known placeholder", entry["why"])
+        self.assertIn("sha256", entry)
+
+    def test_a_declined_waiver_is_a_consent_entry(self):
+        self.tools.waive("Doc/note.txt", "some reason",
+                         confirm=lambda _: "no")
+        entry = [e for e in self.entries() if e.get("kind") == "consent"][0]
+        self.assertIn("waive findings about Doc/note.txt",
+                      entry["question"])
+
+    def test_a_created_folder_is_in_the_log(self):
+        out = self.tools.create_folder("Doc/Questionnaires",
+                                       confirm=lambda _: "yes")
+        self.assertIn("created", out)
+        entry = [e for e in self.entries()
+                 if e.get("kind") == "folder_created"][0]
+        self.assertEqual("Doc/Questionnaires", entry["path"])
+        self.assertEqual("person via chat", entry["actor"])
+
+    def test_no_metadata_folder_refuses_the_file_verbs(self):
+        """A change with no place to record it is refused BEFORE the
+        question, and the disk is untouched. Both directions: with a
+        metadata folder the same call succeeds (proven above)."""
+        bare = SurveyTools(self.survey)
+        asked = []
+        out = bare.rename_file("Doc/note.txt", "renamed.txt",
+                               confirm=lambda p: asked.append(p) or "yes")
+        self.assertIn("no metadata folder", out)
+        self.assertEqual([], asked, "it asked before refusing")
+        self.assertTrue((self.survey / "Doc" / "note.txt").exists())
+        self.assertFalse((self.survey / "Doc" / "renamed.txt").exists())
+
+    def test_chat_changes_json_is_still_written(self):
+        # The chat's own receipt stays: every tool answer names it.
+        self.tools.rename_file("Doc/note.txt", "renamed.txt",
+                               confirm=lambda _: "yes")
+        record = json.loads((self.meta / "chat_changes.json").read_text())
+        self.assertEqual("rename", record["changes"][0]["action"])
+
+
 class TestCreateFolder(unittest.TestCase):
     """The chat can build a folder the GLD structure names, and only that."""
 

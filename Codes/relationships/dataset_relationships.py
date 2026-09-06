@@ -623,6 +623,7 @@ def main(argv: list[str] | None = None) -> int:
             considered=counts.get("CONSIDER"),
             superseded=counts.get("SUPERSEDED"),
             dismissed=counts.get("DISMISS"),
+            unreadable=counts.get("UNREADABLE"),
             issues=len(result["issues"]) or None)
     except Exception:  # noqa: BLE001 - a log must never stop the check
         pass

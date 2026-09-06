@@ -197,17 +197,22 @@ class TestDeterministicDisambiguation(unittest.TestCase):
             # harmonization-prep gate reads it from the log, and a survey
             # a person just settled must not stay recorded as unsettled.
             self.assertEqual("PROCEED", bundle["state"])
-            # And the log holds the disk actions. No consent entry: every
-            # action was approved, and an approval needs no twin entry
-            # because the action's own record is its proof.
+            # And the log holds the disk actions. The only consent entry
+            # is the declined agent question: an approved action needs no
+            # twin entry because the action's own record is its proof,
+            # but the agent answer has no action record to prove it.
             run_full.record_run(out, bundle["result"], bundle["state"],
                                 bundle["filing"], doc, "PLAN")
-            kinds = [json.loads(line)["kind"]
-                     for line in (out / "doc_log.jsonl").read_text().splitlines()
-                     if "kind" in json.loads(line or "{}")]
+            entries = [json.loads(line)
+                       for line in (out / "doc_log.jsonl").read_text().splitlines()
+                       if "kind" in json.loads(line or "{}")]
+            kinds = [e["kind"] for e in entries]
             self.assertIn("archived", kinds)
             self.assertIn("filed", kinds)
-            self.assertNotIn("consent", kinds)
+            consents = [e for e in entries if e["kind"] == "consent"]
+            self.assertEqual(
+                ["spawn the doc-check agent"],
+                [e["question"] for e in consents])
 
     def test_the_prep_gate_reads_what_the_pipeline_wrote(self):
         """The wiring the harmonization-prep gate depends on, end to end:

@@ -583,6 +583,18 @@ class TestTheAgentOffer(unittest.TestCase):
         self.assertIn("def build_chat_command(with_docs: bool = True)",
                       source)
 
+    def test_the_data_side_consents_are_logged(self) -> None:
+        """The conversion decline and both agent answers reach the data
+        log. Source-level, like the pins above: these lines live inside
+        main and cannot be called without a survey and a keyboard."""
+        source = Path(run_readiness.__file__).read_text()
+        self.assertIn('data_consent("convert into Data/Stata", False)',
+                      source)
+        self.assertIn('data_consent("open the data check agent", False)',
+                      source)
+        self.assertIn('data_consent("open the data check agent", True)',
+                      source)
+
     def test_doc_review_is_launched_with_the_metadata_dir(self) -> None:
         """The harmonization-prep gate reads doc_log.jsonl from the
         metadata folder. run_full writes it wherever --metadata-dir

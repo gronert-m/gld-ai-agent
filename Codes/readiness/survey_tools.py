@@ -4,12 +4,16 @@ These are the hands the chat gets when it is given a survey root: list the
 files, open a dataset's profile, compare two datasets, read a document's text,
 tabulate and preview values, search documents, and run the review loop.
 
-Four tools write, all of them inside the metadata folder only: log_proposal
-appends to the proposals log, waive records a human-confirmed dismissal in
-waivers.json, assess_readiness writes readiness_assessment.json, and
-rerun_check snapshots the old report into history/ before refreshing it.
-Nothing here converts, renames, moves, or deletes, and nothing ever writes
-into the Data or Doc folders.
+Some tools write into the metadata folder: log_proposal appends to the
+proposals log, waive records a human-confirmed dismissal in waivers.json,
+assess_readiness writes readiness_assessment.json, and rerun_check snapshots
+the old report into history/ before refreshing it. The gated file verbs
+(rename, move, convert, create a folder, split, merge) change survey files,
+each behind its own typed yes; nothing is ever deleted or overwritten. Every
+change and every decline lands in the run log (doc_log or data_log, by the
+path it touches), so the survey's memory holds what the chat did. A chat
+opened without a metadata folder refuses the file verbs: a change with no
+place to record it is a change the next reader cannot explain.
 
 Two rules shape every function:
 
@@ -31,6 +35,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+import runlog
 import ui
 
 # The comparison engine is datacheck's, imported rather than rewritten, so the
@@ -51,6 +56,9 @@ PROPOSALS_FILENAME = "chat_proposals.md"
 WAIVERS_FILENAME = "waivers.json"
 CHANGES_FILENAME = "chat_changes.json"
 PROTECTED_FILENAME = "Where is this data from - ReadMe.txt"
+_NO_LOG_HOME = ("no metadata folder was given, so this change could not be "
+                "recorded in the run log; nothing changed. Open the chat "
+                "through the pipeline, which passes the metadata folder.")
 
 # A master folder is CCC_YYYY_Survey_V##_M and a harmonized one adds
 # _V##_A_GLD. Matched by name, because create_folder is called both on the
@@ -229,6 +237,7 @@ class SurveyTools:
     def __init__(self, survey_root: Path, metadata_dir: Path | None = None,
                  docs_dir: Path | None = None) -> None:
         self.root = Path(survey_root).resolve()
+        self._logs: dict[str, object] = {}
         if not self.root.is_dir():
             raise NotADirectoryError(f"not a folder: {self.root}")
         self.metadata_dir = Path(metadata_dir).resolve() if metadata_dir else None
@@ -536,6 +545,7 @@ class SurveyTools:
         ])
         answer = confirm("  Type yes to record this waiver: ").strip().lower()
         if not ui.is_yes(answer):
+            self._record_decline(f"waive findings about {rel}", rel)
             return "the person at the keyboard did not confirm; nothing was recorded."
         waivers.append({
             "target": rel,
@@ -545,10 +555,78 @@ class SurveyTools:
             "recorded_on": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         })
         path.write_text(json.dumps({"waivers": waivers}, indent=2))
+        log = self._run_log(rel)
+        if log is not None:
+            log.record("waived", actor="person via chat", file=rel,
+                       why=reason, sha256=waivers[-1]["sha256"])
         return f"waiver recorded for {rel}. It voids itself if the file changes."
 
+    def _survey_id(self) -> str:
+        match = re.match(r"([A-Za-z]{3}_\d{4}_[A-Za-z0-9-]+)_V\d+",
+                         self.root.name)
+        return match.group(1) if match else self.root.name
+
+    def _run_log(self, rel: str):
+        """The run log a change at this path belongs to, or None.
+
+        Data/ paths go to the data log, everything else to the doc log,
+        the same split the pipeline itself uses. One RunLog per log per
+        chat session, so every entry of the session shares a run id.
+        """
+        if self.metadata_dir is None:
+            return None
+        which = ("data" if str(rel).replace("\\", "/").startswith("Data/")
+                 else "doc")
+        try:
+            if which not in self._logs:
+                self._logs[which] = runlog.RunLog(self.metadata_dir, which,
+                                                  self._survey_id())
+            return self._logs[which]
+        except Exception:
+            return None
+
+    def _record_decline(self, question: str, rel: str = "") -> None:
+        """A typed no is a decision, and decisions are what the log keeps.
+
+        The same shape the pipeline writes for its per-action declines,
+        so History and the screen's declines note read both alike.
+        """
+        log = self._run_log(rel)
+        if log is not None:
+            log.record("consent", actor="person", outcome="declined",
+                       answer="no", question=question[:120])
+
     def _record_change(self, action: str, source: str, target: str) -> None:
-        """Append one file change to chat_changes.json, never overwriting."""
+        """One file change, in BOTH memories.
+
+        chat_changes.json is the chat's own receipt, named in every tool
+        answer. The run log is the survey's memory: History.origin_of
+        follows renames through it, missing_from_disk explains moves
+        through it, and doc_log.md is the narrative a person reads.
+        A change in only the receipt is invisible to all three.
+        """
+        log = self._run_log(target or source)
+        if log is not None:
+            actor = "person via chat"
+            if action in ("rename", "move"):
+                log.record("renamed" if action == "rename" else "moved",
+                           actor=actor, **{"from": source, "to": target})
+            elif action == "convert document":
+                log.record("converted", actor=actor,
+                           **{"from": source, "to": target})
+            elif action == "archive original":
+                log.record("archived", actor=actor,
+                           file=Path(source).name,
+                           to=str(Path(target).parent).replace("\\", "/"),
+                           why="original of a converted document")
+            elif action == "create folder":
+                log.record("folder_created", actor=actor, path=target)
+            elif action == "split pdf":
+                log.record("split_pdf", actor=actor,
+                           **{"from": source, "to": target})
+            elif action == "merge pdfs":
+                log.record("merged_pdfs", actor=actor,
+                           **{"from": source, "to": target})
         if self.metadata_dir is None:
             return
         path = self.metadata_dir / CHANGES_FILENAME
@@ -594,6 +672,8 @@ class SurveyTools:
         if rel_from.replace("\\", "/").startswith("Data/"):
             caution = ("\n  CAUTION: this is inside the Data folder; re-run "
                        "data-check afterwards so the reports match the disk.")
+        if self.metadata_dir is None:
+            return _NO_LOG_HOME
         ui.confirm_panel(action, [
             f"The chat proposes to {action.upper()}:",
             f"  from: {shown_from}",
@@ -601,6 +681,7 @@ class SurveyTools:
         ])
         answer = confirm(f"  Type yes to {action} this file: ").strip().lower()
         if not ui.is_yes(answer):
+            self._record_decline(f"{action} {rel_from} to {rel_to}", rel_to)
             return "the person at the keyboard did not confirm; nothing changed."
         if target.exists():  # re-checked at act time, same rule as filing.py
             return "refusing: the target appeared in the meantime; nothing changed."
@@ -697,6 +778,8 @@ class SurveyTools:
         archive = doc_dir / doc_check.ARCHIVE_DIRNAME
         archived = archive / source.name
         rel = source.relative_to(self.root)
+        if self.metadata_dir is None:
+            return _NO_LOG_HOME
         ui.confirm_panel("convert this document", [
             f"CONVERT one document, using {converter[0]}:",
             f"  {rel}",
@@ -709,6 +792,7 @@ class SurveyTools:
             "including Enter.",
         ])
         if not ui.is_yes(confirm("  Type yes to convert it: ")):
+            self._record_decline(f"convert {rel} to {target.name}", str(rel))
             return "the person at the keyboard did not confirm; nothing changed."
         if archived.exists():
             return (f"refusing: {doc_check.ARCHIVE_DIRNAME}/{source.name} "
@@ -716,6 +800,11 @@ class SurveyTools:
 
         failed = doc_check.convert_one(source, target, converter)
         if failed:
+            log = self._run_log(str(rel))
+            if log is not None:
+                log.record("not_converted", outcome="failed",
+                           actor="person via chat",
+                           file=source.name, why=failed)
             return f"the converter failed: {failed}. Nothing changed."
         self._record_change("convert document", str(rel),
                             str(target.relative_to(self.root)))
@@ -723,6 +812,11 @@ class SurveyTools:
             archive.mkdir(parents=True, exist_ok=True)
             source.replace(archived)
         except OSError as exc:
+            log = self._run_log(str(rel))
+            if log is not None:
+                log.record("not_archived", outcome="failed",
+                           actor="person via chat", file=source.name,
+                           to=f"Doc/{doc_check.ARCHIVE_DIRNAME}", why=str(exc))
             return (f"converted: {target.name} is there. The original could "
                     f"not be archived ({exc}), so it is still beside it and "
                     "will be reported unreadable again.")
@@ -772,6 +866,8 @@ class SurveyTools:
         missing = [p for p in (target, *target.parents)
                    if self.root in p.parents and not p.exists()]
         shown = "".join(ch for ch in str(rel) if ch.isprintable())
+        if self.metadata_dir is None:
+            return _NO_LOG_HOME
         ui.confirm_panel("create folder", [
             "The chat proposes to CREATE a folder:",
             f"  {shown}",
@@ -781,6 +877,7 @@ class SurveyTools:
         ])
         answer = confirm("  Type yes to create this folder: ").strip().lower()
         if not ui.is_yes(answer):
+            self._record_decline(f"create the folder {rel}", str(rel))
             return "the person at the keyboard did not confirm; nothing changed."
         if target.exists():  # re-checked at act time, same rule as filing.py
             return "refusing: it appeared in the meantime; nothing changed."
@@ -830,6 +927,8 @@ class SurveyTools:
                     f"{total} page(s).")
         # Everything refusable is refused before the panel, so a typed yes is
         # never spent on a split that cannot happen.
+        if self.metadata_dir is None:
+            return _NO_LOG_HOME
         ui.confirm_panel("split a PDF", [
             f"COPY {len(wanted)} page(s) out of {source.name} into a NEW file:",
             f"  {target.relative_to(self.root)}",
@@ -838,6 +937,9 @@ class SurveyTools:
             "Yes, y or yeah all mean yes. Anything else means no, including Enter.",
         ])
         if not ui.is_yes(confirm("  Type yes to write this file: ")):
+            self._record_decline(
+                f"split {source.name} into {target.relative_to(self.root)}",
+                str(target.relative_to(self.root)))
             return "the person at the keyboard did not confirm; nothing changed."
         if target.exists():  # re-checked at act time, same rule as filing.py
             return "refusing: the target appeared in the meantime; nothing changed."
@@ -902,8 +1004,14 @@ class SurveyTools:
                   for i, (src, count) in enumerate(zip(sources, counts), 1)]
         lines += ["No source is changed or deleted.",
                   "Yes, y or yeah all mean yes. Anything else means no, including Enter."]
+        if self.metadata_dir is None:
+            return _NO_LOG_HOME
         ui.confirm_panel("merge these PDFs", lines)
         if not ui.is_yes(confirm("  Type yes to merge them: ")):
+            self._record_decline(
+                f"merge {len(sources)} PDFs into "
+                f"{target.relative_to(self.root)}",
+                str(target.relative_to(self.root)))
             return "the person at the keyboard did not confirm; nothing changed."
         if target.exists():
             return "refusing: the target appeared in the meantime; nothing changed."

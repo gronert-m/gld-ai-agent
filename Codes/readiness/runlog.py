@@ -221,6 +221,28 @@ def sentence(entry: dict[str, Any]) -> str:
         return f"Converted {_name(get('from'))} to {_name(get('to'))}."
     if kind == "not_converted":
         return f"{_name(get('file'))} was not converted: {get('why', 'no reason recorded')}."
+    if kind == "renamed":
+        return f"Renamed {_name(get('from'))} to {_name(get('to'))}."
+    if kind == "moved":
+        return f"Moved {get('from')} to {get('to')}."
+    if kind == "waived":
+        return f"Waived {_name(get('file'))}: {get('why', 'no reason recorded')}."
+    if kind == "waiver_void":
+        return (f"The waiver for {_name(get('file'))} is void: "
+                f"{get('why', 'the file changed')}.")
+    if kind == "not_filed":
+        return f"{_name(get('from'))} was not filed: {get('why', 'no reason recorded')}."
+    if kind == "not_archived":
+        return (f"{_name(get('file'))} stays where it is: "
+                f"{get('why', 'no reason recorded')}.")
+    if kind == "split_pdf":
+        return f"Split {get('from')} into {_name(get('to'))}."
+    if kind == "merged_pdfs":
+        return f"Merged {get('from')} into {_name(get('to'))}."
+    if kind == "conversion_failed":
+        return (f"The Stata conversion failed"
+                + (f" (exit {get('returncode')})" if get("returncode") is not None else "")
+                + (f": {get('why')}" if get("why") else "") + ".")
     return kind.replace("_", " ").capitalize() + "."
 
 

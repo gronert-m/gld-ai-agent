@@ -743,6 +743,88 @@ class TestOfferConversion(unittest.TestCase):
         self.assertIn("Converted Industry_code.doc to Industry_code.docx", text)
         self.assertIn("Moved Industry_code.doc into Doc/archive", text)
 
+    def test_a_declined_conversion_is_a_consent_entry(self):
+        import sys as _sys  # noqa: PLC0415
+
+        _sys.path.insert(0, str(Path(doc_check.__file__).resolve().parents[1]
+                                / "readiness"))
+        import runlog  # noqa: PLC0415
+
+        self.make_doc()
+        log = runlog.RunLog(self.tmp / "out", "doc", "GEO_2024_LFS")
+        with redirect_stdout(io.StringIO()):
+            doc_check.offer_conversion(self.doc, confirm=lambda p: "no",
+                                       log=log)
+        entry = [e for e in log.entries() if e["kind"] == "consent"][0]
+        self.assertEqual("no", entry["answer"])
+        self.assertEqual("declined", entry["outcome"])
+        self.assertEqual("convert 1 document(s)", entry["question"])
+
+    def test_a_kept_original_is_logged_as_not_archived(self):
+        import sys as _sys  # noqa: PLC0415
+
+        _sys.path.insert(0, str(Path(doc_check.__file__).resolve().parents[1]
+                                / "readiness"))
+        import runlog  # noqa: PLC0415
+
+        self.archive.mkdir(parents=True)
+        (self.archive / "Industry_code.doc").write_bytes(b"an older copy")
+        self.make_doc()
+        log = runlog.RunLog(self.tmp / "out", "doc", "GEO_2024_LFS")
+        answers = iter(["yes", "yes"])
+        with redirect_stdout(io.StringIO()):
+            doc_check.offer_conversion(self.doc,
+                                       confirm=lambda p: next(answers),
+                                       log=log)
+        entry = [e for e in log.entries()
+                 if e["kind"] == "not_archived"][0]
+        self.assertEqual("Industry_code.doc", entry["file"])
+        self.assertEqual("skipped", entry["outcome"])
+        self.assertIn("already in the archive", entry["why"])
+
+    def test_an_approved_archive_carries_the_person_as_actor(self):
+        import sys as _sys  # noqa: PLC0415
+
+        _sys.path.insert(0, str(Path(doc_check.__file__).resolve().parents[1]
+                                / "readiness"))
+        import runlog  # noqa: PLC0415
+
+        self.make_doc()
+        log = runlog.RunLog(self.tmp / "out", "doc", "GEO_2024_LFS")
+        answers = iter(["yes", "yes"])
+        with redirect_stdout(io.StringIO()):
+            doc_check.offer_conversion(self.doc,
+                                       confirm=lambda p: next(answers),
+                                       log=log)
+        entry = [e for e in log.entries() if e["kind"] == "archived"][0]
+        self.assertEqual("person", entry["actor"])
+
+    def test_a_failed_plan_archive_is_logged_as_not_archived(self):
+        import sys as _sys  # noqa: PLC0415
+
+        _sys.path.insert(0, str(Path(doc_check.__file__).resolve().parents[1]
+                                / "readiness"))
+        import runlog  # noqa: PLC0415
+
+        (self.doc / "copy.pdf").write_bytes(b"%PDF-1.4 twin")
+        self.archive.mkdir(parents=True)
+        (self.archive / "copy.pdf").write_bytes(b"already there")
+        log = runlog.RunLog(self.tmp / "out", "doc", "GEO_2024_LFS")
+        plan = [{"kind": "archive_duplicate", "file": "copy.pdf",
+                 "duplicate_of": "original.pdf",
+                 "sentence": "copy.pdf holds the same bytes."}]
+        outcome = doc_check.execute_plan(plan, self.doc, log)
+        self.assertTrue(outcome["failed"])
+        entry = [e for e in log.entries()
+                 if e["kind"] == "not_archived"][0]
+        self.assertEqual("failed", entry["outcome"])
+        self.assertEqual("copy.pdf", entry["file"])
+        self.assertIn("already exists", entry["why"])
+        # The failure moved nothing and overwrote nothing.
+        self.assertEqual(b"already there",
+                         (self.archive / "copy.pdf").read_bytes())
+        self.assertTrue((self.doc / "copy.pdf").is_file())
+
     def test_a_no_converts_nothing(self):
         self.make_doc()
         out, _, text = self.call("no")
@@ -1148,12 +1230,30 @@ class TestTheFilingSeam(unittest.TestCase):
         log_path = self.tmp / "out" / "doc_log.jsonl"
         entries = [json.loads(line) for line
                    in log_path.read_text().splitlines() if line.strip()]
-        declines = [e for e in entries if e.get("kind") == "consent"]
+        consents = [e for e in entries if e.get("kind") == "consent"]
+        # Three answers, three entries: the declined agent question and
+        # the two declined actions. All of them are decisions.
+        self.assertEqual(3, len(consents))
+        agent_q = [e for e in consents
+                   if e["question"] == doc_check.AGENT_QUESTION]
+        declines = [e for e in consents
+                    if e["question"] != doc_check.AGENT_QUESTION]
+        self.assertEqual(1, len(agent_q))
+        self.assertEqual("no", agent_q[0]["answer"])
         self.assertEqual(2, len(declines))
         for entry in declines:
             self.assertEqual("no", entry["answer"])
             self.assertEqual("declined", entry["outcome"])
             self.assertIn("Rename", entry["question"])
+        # The history note counts only the ACTION declines: telling the
+        # next reviewer "3 actions declined" when one was the agent
+        # question would overstate what was refused.
+        sys.path.insert(0, str(Path(doc_check.__file__).resolve().parents[1]
+                               / "readiness"))
+        import runlog  # noqa: PLC0415
+        self.assertEqual(
+            2, doc_check.declines_in_last_run(
+                runlog.History(self.tmp / "out", "doc")))
 
     def test_a_typed_yes_files_the_documents(self):
         doc = self.survey()
@@ -1306,6 +1406,15 @@ class TestTheFilingSeam(unittest.TestCase):
         # The agent question does not swallow the action questions.
         self.assertEqual(3, len(asked))
         self.assertIn("Do this? (y/n)", asked[1])
+        # The yes is logged: an agent session leaves no action record in
+        # this log to prove it, unlike an approved plan action.
+        entries = [json.loads(line) for line
+                   in (self.tmp / "metadata" / "doc_log.jsonl")
+                   .read_text().splitlines() if "kind" in line]
+        agent_entries = [e for e in entries
+                         if e.get("kind") == "consent"
+                         and e.get("question") == doc_check.AGENT_QUESTION]
+        self.assertEqual(["yes"], [e["answer"] for e in agent_entries])
 
     def test_metadata_dir_routes_the_log_beside_the_data_log(self):
         """The harmonization-prep gate reads doc_log.jsonl from the
@@ -1382,6 +1491,71 @@ class TestTheFilingSeam(unittest.TestCase):
                    if line.strip()]
         waiting = [e for e in entries if e.get("kind") == "needs_human"]
         self.assertEqual([], waiting)
+
+    def test_a_failed_filing_is_in_the_log_with_the_unattempted_files(self):
+        """The person approved these renames one by one, and a yes has no
+        twin entry: the filed record is its proof. When the filing FAILS,
+        that proof never lands, so without not_filed entries the decision
+        and the attempt would both vanish from the log."""
+        doc = self.survey()
+        metadata = self.tmp / "metadata"
+        metadata.mkdir()
+        report = run_full.filing_mod.FilingReport(
+            mode="live", halted=False,
+            failed={"from_name": "GEO_2024_LFS_annual_report.pdf",
+                    "original_path": "x", "error": "the disk is full"},
+            not_attempted=["GEO_2024_LFS_household_questionnaire.pdf"])
+        # The agent re-offer after the failure takes the fourth answer.
+        with mock.patch.object(run_full.filing_mod, "run_filing",
+                               lambda *a, **k: report):
+            code, text, asked = self.run_cli(
+                doc, ["--metadata-dir", str(metadata)],
+                answers=("no", "yes", "yes", "no"))
+        self.assertEqual(code, 1, "a live failure must be a nonzero exit")
+        self.assertIn("action cannot be done", text)
+        entries = [json.loads(line) for line
+                   in (metadata / "doc_log.jsonl").read_text().splitlines()
+                   if line.strip()]
+        not_filed = [e for e in entries if e.get("kind") == "not_filed"]
+        self.assertEqual(2, len(not_filed))
+        self.assertEqual("failed", not_filed[0]["outcome"])
+        self.assertEqual("GEO_2024_LFS_annual_report.pdf",
+                         not_filed[0]["from"])
+        self.assertEqual("the disk is full", not_filed[0]["why"])
+        self.assertEqual("skipped", not_filed[1]["outcome"])
+        self.assertIn("batch stopped after", not_filed[1]["why"])
+
+    def test_a_voided_waiver_reaches_the_log_and_the_screen(self):
+        doc = self.survey()
+        root = doc.parent
+        out = self.tmp / "out"
+        metadata = self.tmp / "metadata"
+        metadata.mkdir()
+        sys.path.insert(0, str(Path(doc_check.__file__).resolve().parents[1]
+                               / "readiness"))
+        import survey_tools  # noqa: PLC0415
+        tools = survey_tools.SurveyTools(root, metadata_dir=metadata)
+        tools.waive("Doc/empty.pdf", "known placeholder",
+                    confirm=lambda prompt: "y")
+        # The file changes after the waiver, so the waiver dies with the
+        # old content and the finding comes back.
+        (doc / "empty.pdf").write_bytes(b"new bytes the waiver never saw")
+        code, text, _ = self.run_cli(
+            doc, ["--metadata-dir", str(metadata)],
+            answers=("no", "no", "no"))
+        self.assertEqual(code, 0)
+        self.assertIn("The waiver for empty.pdf is void: the file changed.",
+                      text)
+        entries = [json.loads(line) for line
+                   in (metadata / "doc_log.jsonl").read_text().splitlines()
+                   if line.strip()]
+        void = [e for e in entries if e.get("kind") == "waiver_void"]
+        self.assertEqual(1, len(void))
+        self.assertEqual("empty.pdf", void[0]["file"])
+        self.assertEqual("known placeholder", void[0]["reason"])
+        # And the file is back to waiting for a person, logged as such.
+        self.assertIn("needs_human",
+                      [e.get("kind") for e in entries])
 
     def test_a_failed_action_is_said_in_red_and_the_agent_is_offered_again(self):
         """The user's words: if the action cannot be done, say so in a red
@@ -1733,6 +1907,39 @@ class TestWaivedFindings(unittest.TestCase):
         return {"original_filename": "questionnaire_reused.pdf",
                 "recommended_action": "needs_human",
                 "blocking_conditions": "", "proposed_filename": ""}
+
+    def test_a_changed_file_voids_the_waiver_and_says_so(self):
+        """Both halves. The waiver stops applying (load_waivers drops it)
+        AND the death is named (voided_waivers returns it), so the
+        returning finding does not look like a false alarm."""
+        path = self.waive()
+        self.file.write_bytes(b"%PDF-1.4 corrected content")
+        self.assertEqual({}, doc_check.load_waivers(path, self.doc))
+        voided = doc_check.voided_waivers(path, self.doc)
+        self.assertIn("questionnaire_reused.pdf", voided)
+        self.assertIn("questionnaire is reused",
+                      voided["questionnaire_reused.pdf"])
+
+    def test_a_gone_file_does_not_void_its_waiver(self):
+        """Filing and archiving remove files legitimately. Calling a
+        settled file's waiver dead would flag the pipeline's own work."""
+        path = self.waive()
+        self.file.unlink()
+        self.assertEqual({}, doc_check.voided_waivers(path, self.doc))
+
+    def test_the_screen_explains_a_voided_waiver(self):
+        path = self.waive()
+        self.file.write_bytes(b"%PDF-1.4 corrected content")
+        ui.force_plain()
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            doc_check.terminal_report(manifest(), [], summary(),
+                                      load_contracts_for_tests(),
+                                      self.doc, None, waivers_path=path)
+        text = buf.getvalue()
+        self.assertIn("The waiver for questionnaire_reused.pdf is void: "
+                      "the file changed.", text)
+        self.assertIn("questionnaire is reused", text)
 
     def test_a_waiver_written_by_the_agent_reads_back_as_wa(self):
         path = self.waive()

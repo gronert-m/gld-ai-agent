@@ -888,6 +888,24 @@ def main() -> None:
     docreview_dir = out_root / "docreview"
     metadata_dir.mkdir(parents=True, exist_ok=True)
 
+    def data_consent(question: str, approved: bool) -> None:
+        """One consent entry in the data log. Never stops the run.
+
+        The disk cannot hold a decline: a survey where somebody refused
+        the conversion looks exactly like one nobody opened. The agent
+        yes is logged too, because an agent session leaves no action
+        record of its own in this log to serve as proof.
+        """
+        try:
+            import runlog  # noqa: PLC0415
+
+            runlog.RunLog(metadata_dir, "data", survey.name).record(
+                "consent", actor="person",
+                outcome="done" if approved else "declined",
+                answer="yes" if approved else "no", question=question)
+        except Exception:
+            pass
+
     # One header, so the survey, the moment and the output folder are said
     # once each. They used to arrive as a 330-character command echo before
     # every step, and the folder was printed five times in one run.
@@ -1001,6 +1019,7 @@ def main() -> None:
                  "afterwards and judges every new file."],
                 "convert into Data/Stata")
             if not approved:
+                data_consent("convert into Data/Stata", False)
                 print("   conversion skipped: not confirmed. Nothing was written.")
                 board_row("skip", "conversion", "not confirmed")
             else:
@@ -1121,7 +1140,7 @@ def main() -> None:
             "",
             "  It can act on what it finds: waive a finding, rename a file,",
             "  move one. Every change prints first and waits for a typed yes",
-            "  of its own, and each one is written to chat_changes.json.",
+            "  of its own, and each one is written to the run log.",
             "  Nothing is deleted.",
             "",
             "Type exit in the agent when you are done. The run then "
@@ -1130,8 +1149,10 @@ def main() -> None:
             "This step is BILLABLE.",
         ]
         if not ask_to("open the agent", lines, "open the data check agent"):
+            data_consent("open the data check agent", False)
             print("   not opened.")
             return
+        data_consent("open the data check agent", True)
         print()
         subprocess.run(build_chat_command(with_docs=False))
 

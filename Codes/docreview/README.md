@@ -913,6 +913,16 @@ run without the flag keeps the log in `--out`. One line per decision or
 change: the run itself, each document filed, each document left for a person,
 a halt with its blocking codes, and each proposed action a person declined.
 
+The log also holds what used to go silent: the answer to the agent question
+(both ways, because an agent session leaves no action record to prove a
+yes), every change the agent itself makes (rename, move, convert, archive,
+folder, split, merge, each as `person via chat`), a recorded waiver and a
+waiver that voids because the file changed, a filing that failed and the
+files the failure left unattempted (`not_filed`), an archive move that
+could not happen (`not_archived`), and the pre-read conversion and archive
+declines. A decision with no entry is a decision the next reader cannot
+see, and the disk cannot hold a decline at all.
+
 JSON Lines and not one JSON array. Appending a line is a single write, so two
 sessions on the same survey cannot lose each other's entries. A damaged line
 costs one entry instead of the file. `doc_log.md` is never edited by hand.

@@ -237,7 +237,17 @@ def run_full(
             nonlocal result
             if not out_dir:
                 return
-            if not doc_check.ask_agent_first(confirm):
+            opened = doc_check.ask_agent_first(confirm)
+            # BOTH answers are logged, unlike a plan action's yes: an
+            # agent session leaves no action record in this log to serve
+            # as proof, and the reader of doc_log.md needs the cause
+            # marker for whatever the session then changed.
+            if log is not None:
+                log.record("consent", actor="person",
+                           outcome="done" if opened else "declined",
+                           answer="yes" if opened else "no",
+                           question=doc_check.AGENT_QUESTION)
+            if not opened:
                 return
             subprocess.run(_agent_command(out_dir, doc_dir, metadata_dir))
             # The agent can waive, rename, move and convert, so the rows
@@ -399,6 +409,8 @@ def record_run(out_dir: Path, result: Any, state: str, filing: Any,
     # run for a file nobody is waiting on.
     waivers = doc_check.load_waivers(_waivers_file(out_dir, metadata_dir),
                                      doc_dir)
+    voided = doc_check.voided_waivers(_waivers_file(out_dir, metadata_dir),
+                                      doc_dir)
     summary = result.summary or {}
     if state == "BLOCKED" and not summary.get("halted"):
         # The screen said BLOCKED, the person approved the plan, and the
@@ -410,8 +422,15 @@ def record_run(out_dir: Path, result: Any, state: str, filing: Any,
                files=summary.get("total_files"),
                auto=summary.get("auto_file"),
                human=summary.get("needs_human"),
+               waived=len(waivers) or None,
                classifier=(summary.get("attribution") or {}).get("model")
                or summary.get("classifier_mode"))
+    for name, reason in sorted(voided.items()):
+        # The file changed, so its waiver died with the old content. The
+        # finding is back, and this entry is the only place that connects
+        # the return to the decision that used to cover it.
+        log.record("waiver_void", file=name,
+                   why="the file changed since the waiver", reason=reason)
     # Consent is logged PER ACTION now, in the approval loop itself: a
     # decline writes a consent entry there, and an approval needs no twin
     # entry because the action's own record is its proof. The batch
@@ -430,6 +449,20 @@ def record_run(out_dir: Path, result: Any, state: str, filing: Any,
             "certainty": row.get("certainty"),
             "verified": True,
         })
+    failed = getattr(filing, "failed", None)
+    if failed:
+        # The person approved this rename one by one, and the yes has no
+        # twin entry by design: the filed record is its proof. When the
+        # filing FAILS, that proof never lands, so without these entries
+        # the decision and the attempt both vanish from the log.
+        log.record("not_filed", outcome="failed",
+                   **{"from": failed.get("from_name"),
+                      "why": failed.get("error")})
+        for name in getattr(filing, "not_attempted", []) or []:
+            log.record("not_filed", outcome="skipped",
+                       **{"from": name,
+                          "why": f"the batch stopped after "
+                                 f"{failed.get('from_name')} failed"})
     for row in result.rows:
         if row.get("recommended_action") == "needs_human":
             if str(row.get("original_filename") or "") in waivers:
