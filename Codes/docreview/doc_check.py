@@ -1259,6 +1259,63 @@ _UNCONVERTIBLE_STATES = {"machine_readable", "image_scan", "empty",
                          "encrypted"}
 
 
+# One probe per route per process. The probes exist because the bank
+# laptops taught the same lesson twice: a route that LOOKS available
+# (the executable is on PATH) can be killed by policy the moment it
+# runs, and the person has already paid a yes by then.
+_ROUTE_PROBES: dict[str, bool] = {}
+
+
+def _cscript_usable(executable: str) -> bool:
+    """Whether the Windows Script Host may actually run a script here.
+
+    An application control policy (WDAC/AppLocker) can block cscript, or
+    every unsigned script, outright: "An application control policy has
+    blocked this file." One tiny probe script proves the route before it
+    is ever offered.
+    """
+    cached = _ROUTE_PROBES.get("cscript")
+    if cached is not None:
+        return cached
+    ok = False
+    try:
+        with tempfile.TemporaryDirectory() as work:
+            probe = Path(work) / "probe.vbs"
+            probe.write_text("WScript.Quit 0\n", encoding="utf-16")
+            result = subprocess.run([executable, "//NoLogo", str(probe)],
+                                    capture_output=True, text=True,
+                                    timeout=30)
+            ok = result.returncode == 0
+    except Exception:
+        ok = False
+    _ROUTE_PROBES["cscript"] = ok
+    return ok
+
+
+def _powershell_usable(executable: str) -> bool:
+    """FullLanguage PowerShell only.
+
+    Constrained Language Mode refuses New-Object -ComObject, so a
+    constrained PowerShell can never drive Word, and offering it buys a
+    yes that must fail. The language mode is asked for directly, which
+    works in every mode.
+    """
+    cached = _ROUTE_PROBES.get("powershell")
+    if cached is not None:
+        return cached
+    ok = False
+    try:
+        result = subprocess.run(
+            [executable, "-NoProfile", "-NonInteractive", "-Command",
+             "$ExecutionContext.SessionState.LanguageMode"],
+            capture_output=True, text=True, timeout=30)
+        ok = result.returncode == 0 and "FullLanguage" in (result.stdout or "")
+    except Exception:
+        ok = False
+    _ROUTE_PROBES["powershell"] = ok
+    return ok
+
+
 def converter_for(suffix: str) -> tuple[str, str] | None:
     """(name, executable) of a converter for this SOURCE format, or None.
 
@@ -1293,11 +1350,11 @@ def converter_for(suffix: str) -> tuple[str, str] | None:
         if importlib.util.find_spec("win32com") is not None:
             return "office_python", sys.executable
         cscript = shutil.which("cscript")
-        if cscript:
+        if cscript and _cscript_usable(cscript):
             return "office_script", cscript
         if family == "word":
             powershell = shutil.which("powershell") or shutil.which("pwsh")
-            if powershell:
+            if powershell and _powershell_usable(powershell):
                 return "word_powershell", powershell
     return None
 
@@ -1674,7 +1731,18 @@ def offer_conversion(doc_dir: Path, confirm: Any = None,
              "yellow")
         for source, target in missing:
             _say(ui, f"   {source.name} would become {target.name}")
-        _say(ui, "   Save them by hand, or install LibreOffice.", "dim")
+        families = {_OFFICE_FAMILY.get(s_.suffix.lower())
+                    for s_, _ in missing} - {None}
+        if any(_office_installed(f) for f in families):
+            # Office is right there and every scripting route to it is
+            # blocked or absent. pywin32 needs no shell, so no shell
+            # policy can touch it.
+            _say(ui, "   Microsoft Office is installed, but no usable "
+                     "route to it exists on this machine.", "dim")
+            _say(ui, "   Run: pip install pywin32, then run this again. "
+                     "Or save them by hand.", "dim")
+        else:
+            _say(ui, "   Save them by hand, or install LibreOffice.", "dim")
     if not pending:
         return {"asked": False, "converted": [], "failed": []}
 

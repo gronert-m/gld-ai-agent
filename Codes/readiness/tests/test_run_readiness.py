@@ -591,6 +591,19 @@ class TestTheAgentOffer(unittest.TestCase):
         self.assertIn("def build_chat_command(with_docs: bool = True)",
                       source)
 
+    def test_pywin32_is_a_windows_dependency(self) -> None:
+        """The bank laptops block PowerShell (Constrained Language Mode)
+        and the Script Host (application control policy), so the Python
+        COM driver is the one Office route left, and the first-run setup
+        must install it there. Never here: pywin32 does not exist off
+        Windows."""
+        source = Path(run_readiness.__file__).read_text()
+        self.assertIn('REQUIRED_PACKAGES["win32com"] = "pywin32"', source)
+        block = source.split('if sys.platform == "win32":', 1)[1][:600]
+        self.assertIn('REQUIRED_PACKAGES["win32com"]', block)
+        if sys.platform != "win32":
+            self.assertNotIn("win32com", run_readiness.REQUIRED_PACKAGES)
+
     def test_the_dry_run_planner_reads_the_pipelines_metadata(self) -> None:
         """Without --metadata-dir the planner looks for the Nesstar
         receipt in the old ai_run default and re-offers containers the

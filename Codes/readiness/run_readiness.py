@@ -114,6 +114,13 @@ REQUIRED_PACKAGES = {
     "chardet": "chardet",
     "charset_normalizer": "charset-normalizer",
 }
+if sys.platform == "win32":
+    # The Python COM driver for the .doc/.xls/.ppt upgrades. The bank
+    # laptops block every scripting route to Office: PowerShell runs in
+    # Constrained Language Mode (New-Object -ComObject refused) and the
+    # application control policy blocks the Windows Script Host outright.
+    # pywin32 needs no shell, so no shell policy can touch it.
+    REQUIRED_PACKAGES["win32com"] = "pywin32"
 
 
 def ensure_dependencies(auto_install: bool = True) -> None:

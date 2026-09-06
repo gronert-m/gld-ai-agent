@@ -829,6 +829,17 @@ class TestOfferConversion(unittest.TestCase):
                          (self.archive / "copy.pdf").read_bytes())
         self.assertTrue((self.doc / "copy.pdf").is_file())
 
+    def test_the_advisory_names_pywin32_when_office_sits_blocked(self):
+        self.make_doc()
+        with mock.patch.object(doc_check, "converter_for",
+                               lambda suffix: None), \
+                mock.patch.object(doc_check, "_office_installed",
+                                  lambda family: True):
+            _, asked, text = self.call("yes")
+        self.assertEqual(asked, [])
+        self.assertIn("pip install pywin32", text)
+        self.assertNotIn("install LibreOffice", text)
+
     def test_a_no_converts_nothing(self):
         self.make_doc()
         out, _, text = self.call("no")
@@ -2028,6 +2039,8 @@ class TestWordAsAConverter(unittest.TestCase):
         with mock.patch.object(doc_check.shutil, "which", self.which_with(
                 cscript=r"C:\Windows\System32\cscript.exe",
                 powershell=r"C:\Windows\System32\powershell.exe")), \
+                mock.patch.object(doc_check, "_cscript_usable",
+                                  lambda exe: True), \
                 mock.patch.object(doc_check, "_office_installed",
                                   lambda family: True):
             found = doc_check.find_converter()
@@ -2038,11 +2051,50 @@ class TestWordAsAConverter(unittest.TestCase):
     def test_word_falls_back_to_powershell_without_cscript(self):
         with mock.patch.object(doc_check.shutil, "which", self.which_with(
                 powershell=r"C:\Windows\System32\powershell.exe")), \
+                mock.patch.object(doc_check, "_powershell_usable",
+                                  lambda exe: True), \
                 mock.patch.object(doc_check, "_office_installed",
                                   lambda family: True):
             found = doc_check.find_converter()
         self.assertEqual("word_powershell", found[0])
         self.assertIn("powershell", found[1])
+
+    def test_a_policy_blocked_machine_gets_no_shell_route_at_all(self):
+        """The bank laptop, exactly: Office installed, cscript on PATH
+        but killed by the application control policy, PowerShell in
+        Constrained Language Mode, no pywin32. The plan must offer
+        NOTHING rather than sell a yes every policy will refuse."""
+        with mock.patch.object(doc_check.shutil, "which", self.which_with(
+                cscript=r"C:\Windows\System32\cscript.exe",
+                powershell=r"C:\Windows\System32\powershell.exe")), \
+                mock.patch.object(doc_check, "_cscript_usable",
+                                  lambda exe: False), \
+                mock.patch.object(doc_check, "_powershell_usable",
+                                  lambda exe: False), \
+                mock.patch.object(doc_check, "_office_installed",
+                                  lambda family: True):
+            self.assertIsNone(doc_check.find_converter())
+
+    def test_the_probes_run_once_and_remember_the_answer(self):
+        """converter_for runs per file per screen; the probe must not
+        spawn a process every time."""
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            return mock.Mock(returncode=1, stdout="", stderr="blocked")
+
+        doc_check._ROUTE_PROBES.pop("cscript", None)
+        try:
+            with mock.patch.object(doc_check.subprocess, "run", fake_run):
+                first = doc_check._cscript_usable("cscript.exe")
+                second = doc_check._cscript_usable("cscript.exe")
+        finally:
+            doc_check._ROUTE_PROBES.pop("cscript", None)
+        self.assertFalse(first)
+        self.assertFalse(second)
+        self.assertEqual(1, len(calls), "the verdict must be cached")
+
 
     def test_powershell_never_offers_excel_or_powerpoint(self):
         """The PS fallback speaks the Word family only: a .xls or .ppt
