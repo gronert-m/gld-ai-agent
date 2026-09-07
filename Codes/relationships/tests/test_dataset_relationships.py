@@ -270,3 +270,159 @@ class TestSignals(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestKeyAlignment(SurveyCase):
+    """Finding 4 and 7: ids that mean the same thing but drift in type
+    or padding must link, and the do-file must align them provably."""
+
+    def do_text(self, result) -> str:
+        self.out.mkdir(exist_ok=True)
+        path = rel.write_assembly_do(result, self.out, self.stata)
+        return path.read_text() if path else ""
+
+    def test_float_typed_ids_link_to_integer_ids(self) -> None:
+        a = person_frame()
+        b = employ_frame()
+        b["pid"] = b["pid"].astype("float64")
+        self.write("person.dta", a)
+        self.write("employ.dta", b)
+        result = self.analyze()
+        self.assertEqual(1, len(result["links"]),
+                         "1 and 1.0 are the same id")
+
+    def test_a_padded_text_id_links_to_a_numeric_id_and_is_destrung(self) -> None:
+        a = person_frame()
+        b = employ_frame()
+        b["pid"] = [f"{v:07d}" for v in b["pid"]]
+        self.write("person.dta", a)
+        self.write("employ.dta", b)
+        result = self.analyze()
+        self.assertEqual(1, len(result["links"]))
+        text = self.do_text(result)
+        self.assertIn("destring pid, replace", text)
+        self.assertIn("destrings the text side", " ".join(result["issues"]))
+
+    def test_two_text_ids_with_different_padding_destring_both(self) -> None:
+        a = person_frame()
+        a["pid"] = [f"{v:07d}" for v in a["pid"]]
+        b = employ_frame()
+        b["pid"] = [str(v) for v in b["pid"]]
+        self.write("person.dta", a)
+        self.write("employ.dta", b)
+        result = self.analyze()
+        self.assertEqual(1, len(result["links"]))
+        text = self.do_text(result)
+        self.assertEqual(2, text.count("destring pid, replace"),
+                         "both sides align to the same numeric key")
+        self.assertIn("different zero-padding", " ".join(result["issues"]))
+
+    def test_colliding_padded_ids_refuse_alignment_and_say_so(self) -> None:
+        """The other direction: '042' and '42' INSIDE one column may be
+        different people (hierarchical padding). Raw values are kept, no
+        destring is proposed, and a person is told."""
+        a = person_frame()
+        b = employ_frame()
+        pids = [f"{v:07d}" for v in b["pid"]]
+        pids[0] = "042"
+        pids[1] = "42"
+        b["pid"] = pids
+        self.write("person.dta", a)
+        self.write("employ.dta", b)
+        result = self.analyze()
+        issues = " ".join(result["issues"])
+        self.assertIn("collide once padding is ignored", issues)
+        self.assertIn("42", issues)
+        self.assertNotIn("destring", self.do_text(result))
+
+    def test_a_float_rotted_key_is_named_damaged_not_aligned(self) -> None:
+        """Ids beyond 2^24 in a Stata float are rounded at source. Both
+        sides round the same way, so the values 'match'; no conversion
+        can rebuild the real key, and the issue says fix it upstream."""
+        big = np.arange(30_000_000, 30_000_000 + 4 * N, 4)
+        a = person_frame()
+        a["pid"] = big.astype("float32")
+        b = employ_frame()
+        b["pid"] = big.astype("float32")
+        self.write("person.dta", a)
+        self.write("employ.dta", b)
+        result = self.analyze()
+        issues = " ".join(result["issues"])
+        self.assertIn("float precision", issues)
+        self.assertIn("fix the type", issues.lower())
+        self.assertNotIn("destring", self.do_text(result))
+
+
+class TestThePanelGuard(SurveyCase):
+    """Finding 2: same people plus same schema is not yet 'delivered
+    twice'. Only agreeing VALUES supersede a twin."""
+
+    def wave_frames(self):
+        one = person_frame()
+        two = one.copy()
+        # A second interview: three of five columns re-answered.
+        two["age"] = one["age"] + 1
+        two["weight"] = RNG.uniform(50, 900, N).round(6)
+        two["sex"] = one["sex"]
+        return one, two
+
+    def test_a_second_wave_is_not_superseded(self) -> None:
+        one, two = self.wave_frames()
+        self.write("wave1.dta", one)
+        self.write("wave2.dta", two)
+        result = self.analyze()
+        self.assertEqual("CONSIDER", self.verdict(result, "wave1.dta"))
+        self.assertEqual("CONSIDER", self.verdict(result, "wave2.dta"))
+        issues = " ".join(result["issues"])
+        self.assertIn("repeated measurement", issues)
+        self.assertIn("A person decides", issues)
+
+    def test_identical_bytes_still_supersede(self) -> None:
+        one = person_frame()
+        self.write("copy1.dta", one)
+        (self.stata / "copy2.dta").write_bytes(
+            (self.stata / "copy1.dta").read_bytes())
+        result = self.analyze()
+        verdicts = {self.verdict(result, "copy1.dta"),
+                    self.verdict(result, "copy2.dta")}
+        self.assertEqual({"CONSIDER", "SUPERSEDED"}, verdicts)
+        superseded = next(d for d in result["datasets"]
+                          if d["verdict"] == "SUPERSEDED")
+        self.assertIn("identical bytes", superseded["why"])
+
+    def test_a_missing_recode_twin_still_supersedes(self) -> None:
+        """The other direction: a re-export that only blanks some values
+        agrees everywhere both sides hold a value, and IS a duplicate."""
+        one = person_frame()
+        two = one.copy()
+        two.loc[two.index[:40], "age"] = np.nan
+        self.write("full.dta", one)
+        self.write("blanked.dta", two)
+        result = self.analyze()
+        self.assertEqual("SUPERSEDED", self.verdict(result, "blanked.dta"))
+        self.assertEqual("CONSIDER", self.verdict(result, "full.dta"))
+
+    def test_a_row_counter_key_is_named_as_one(self) -> None:
+        one = person_frame(start_id=1)
+        two = one.copy()
+        two["age"] = one["age"] + 2
+        two["weight"] = RNG.uniform(50, 900, N).round(6)
+        self.write("q1.dta", one)
+        self.write("q2.dta", two)
+        result = self.analyze()
+        self.assertIn("row counter", " ".join(result["issues"]))
+
+    def test_oversize_twins_are_left_for_a_person(self) -> None:
+        one, two = self.wave_frames()
+        self.write("wave1.dta", one)
+        self.write("wave2.dta", two)
+        old = rel.DUPLICATE_COMPARE_MAX_BYTES
+        rel.DUPLICATE_COMPARE_MAX_BYTES = 1
+        try:
+            result = self.analyze()
+        finally:
+            rel.DUPLICATE_COMPARE_MAX_BYTES = old
+        self.assertEqual("CONSIDER", self.verdict(result, "wave1.dta"))
+        self.assertEqual("CONSIDER", self.verdict(result, "wave2.dta"))
+        self.assertIn("too large to value-compare",
+                      " ".join(result["issues"]))
