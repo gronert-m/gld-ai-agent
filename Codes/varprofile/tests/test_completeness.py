@@ -793,3 +793,129 @@ class TestPreUnicodeStataEncoding(unittest.TestCase):
         meta = completeness.read_metadata_only(self.write_mislabelled())
         self.assertNotIn("?", meta.column_labels[0])
         self.assertNotIn("\ufffd", meta.column_labels[0])
+
+
+class TestConstantAndWeightNoise(unittest.TestCase):
+    """V4 of the reviewed proposal: constants and Stata-style weight
+    names stop buying false label gaps, in both directions."""
+
+    def profile(self, frame):
+        import types
+
+        meta = types.SimpleNamespace(column_names_to_labels={},
+                                     variable_value_labels={})
+        return {r.variable: r for r in
+                completeness.profile_variables(frame, meta)}
+
+    def test_a_constant_is_not_a_value_label_gap(self):
+        import pandas as pd
+
+        records = self.profile(pd.DataFrame({"year": [2019] * 60}))
+        record = records["year"]
+        self.assertTrue(record.is_constant)
+        self.assertFalse(record.needs_value_labels)
+        # The variable label gap stays live: a constant with no label
+        # is still a real finding.
+        self.assertTrue(record.needs_variable_label)
+
+    def test_a_real_categorical_is_still_flagged(self):
+        import pandas as pd
+
+        records = self.profile(pd.DataFrame({"sex": [1, 2] * 30}))
+        self.assertFalse(records["sex"].is_constant)
+        self.assertTrue(records["sex"].needs_value_labels)
+
+    def test_stata_weight_names_refuse_the_guess(self):
+        import pandas as pd
+
+        frame = pd.DataFrame({
+            "pweight": [1, 2, 3] * 20,
+            "hhweight": [4, 5, 6] * 20,
+            "popweight": [7, 8, 9] * 20,
+        })
+        for name, record in self.profile(frame).items():
+            self.assertFalse(record.needs_value_labels, name)
+
+    def test_a_weighty_substring_is_not_enough(self):
+        # Anchored matching survives: a variable merely containing the
+        # letters is still judged on its shape.
+        import pandas as pd
+
+        records = self.profile(pd.DataFrame({"pwtq": [1, 2, 3] * 20}))
+        self.assertTrue(records["pwtq"].needs_value_labels)
+
+
+class TestStringCodedCategoricals(unittest.TestCase):
+    """V3: a category stored as text is a real gap whose remedy is
+    ENCODING, and free text must never be mistaken for codes."""
+
+    def profile(self, frame, value_labels=None):
+        import types
+
+        # Every column gets a variable label, so the worst-first status
+        # order surfaces string_coded rather than no_variable_label.
+        meta = types.SimpleNamespace(
+            column_names_to_labels={c: f"label for {c}"
+                                    for c in frame.columns},
+            variable_value_labels=value_labels or {})
+        return {r.variable: r for r in
+                completeness.profile_variables(frame, meta)}
+
+    def test_m_f_is_flagged_for_encoding(self):
+        import pandas as pd
+
+        records = self.profile(pd.DataFrame({"sex": ["M", "F"] * 30}))
+        record = records["sex"]
+        self.assertTrue(record.needs_encoding)
+        self.assertEqual(completeness.STATUS_STRING_CODED, record.status)
+        self.assertFalse(record.needs_value_labels,
+                         "the remedy is encode, not label")
+
+    def test_free_text_is_left_alone(self):
+        import pandas as pd
+
+        answers = [f"specify other reason number {i} in words" for i in
+                   range(6)] * 10
+        records = self.profile(pd.DataFrame({"other_specify": answers}))
+        self.assertFalse(records["other_specify"].needs_encoding,
+                         "long values are prose, not codes")
+
+    def test_many_distinct_strings_are_left_alone(self):
+        import pandas as pd
+
+        names = [f"name{i}" for i in range(40)]
+        records = self.profile(pd.DataFrame({"iname": names}))
+        self.assertFalse(records["iname"].needs_encoding)
+
+    def test_the_datasets_own_string_labels_become_the_mapping(self):
+        import pandas as pd
+
+        records = self.profile(
+            pd.DataFrame({"sex": ["M", "F"] * 30}),
+            value_labels={"sex": {"M": "Male", "F": "Female"}})
+        record = records["sex"]
+        self.assertEqual({"M": "Male", "F": "Female"},
+                         record.string_value_labels)
+        self.assertIn("dataset", record.string_labels_source)
+        # Still a gap: the mapping helps the encode, it does not do it.
+        self.assertEqual(completeness.STATUS_STRING_CODED, record.status)
+
+    def test_a_string_constant_is_constant_not_string_coded(self):
+        import pandas as pd
+
+        records = self.profile(pd.DataFrame({"country": ["GEO"] * 60}))
+        self.assertTrue(records["country"].is_constant)
+        self.assertFalse(records["country"].needs_encoding)
+
+    def test_string_coded_never_reaches_the_model_packets(self):
+        import propose_from_documents as pfd
+
+        summary = {"variables": [
+            {"variable": "sex", "status": completeness.STATUS_STRING_CODED},
+            {"variable": "age", "status": completeness.STATUS_NO_VAR_LABEL},
+            {"variable": "ok", "status": completeness.STATUS_COMPLETE},
+        ]}
+        names = [r["variable"] for r in pfd.unresolved_records(summary)]
+        self.assertEqual(["age"], names,
+                         "a model cannot answer an encode question, and "
+                         "the packet would be a paid call for nothing")

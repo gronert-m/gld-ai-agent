@@ -51,7 +51,11 @@ CODE_LIKE_TOKENS = ("code", "cat", "clas", "class", "isco", "isic", "nace",
 ID_LIKE_TOKENS = ("id", "uid", "pid", "hhid", "hid", "memberno", "member",
                   "serial", "folio", "caseid", "cluster", "psu", "line",
                   "personno", "persno", "hh_no", "hhno")
-WEIGHT_TOKENS = ("weight", "wgt", "wt")
+# pweight/fweight/aweight are Stata's own weight-type names, hhweight
+# and popweight the common NSO spellings; without them a low-cardinality
+# integer frequency weight reads as an unlabelled categorical.
+WEIGHT_TOKENS = ("weight", "wgt", "wt", "pweight", "fweight", "aweight",
+                 "hhweight", "popweight")
 
 DOC_HINTS = {
     "codebook": 5, "code book": 5, "dictionary": 4, "datadictionary": 4,
@@ -64,6 +68,14 @@ STATUS_COMPLETE = "complete"
 STATUS_NO_VAR_LABEL = "no_variable_label"
 STATUS_NO_VALUE_LABELS = "no_value_labels"
 STATUS_PARTIAL_VALUE_LABELS = "partial_value_labels"
+# A category variable stored as text ("M"/"F"). Stata cannot attach value
+# labels to strings, so the remedy is ENCODING, not labelling, and the
+# status is its own word: calling it no_value_labels would send a person
+# to write labels Stata cannot hold.
+STATUS_STRING_CODED = "string_coded"
+# A string value longer than this is prose, not a code: other-specify
+# answers and interviewer names must not be flagged for encoding.
+STRING_CODE_MAX_CHARS = 24
 
 # Stata rejects a variable label longer than 80 characters.
 STATA_VAR_LABEL_MAX = 80
@@ -89,6 +101,17 @@ class VariableRecord:
     # and its value labels, and each is closed by its own source.
     needs_variable_label: bool = False
     needs_value_labels: bool = False
+    # One distinct non-missing value. Nobody value-labels the year of a
+    # quarterly extract; flagging it as a label gap was noise a person
+    # had to dismiss by hand. A constant can still lack its VARIABLE
+    # label, so that flag stays live.
+    is_constant: bool = False
+    # The string-coded categorical: the flag, and the mapping to encode
+    # WITH when an exact source states one ("M" means Male). Display
+    # and workbook material only; nothing here writes an encode.
+    needs_encoding: bool = False
+    string_value_labels: dict = field(default_factory=dict)
+    string_labels_source: str | None = None
     has_value_labels: bool = False
     resolved_from: str | None = None      # every contributing file, joined
     variable_label_source: str | None = None
@@ -167,6 +190,8 @@ def _resettle(record: "VariableRecord") -> None:
     """
     if record.needs_variable_label:
         record.status = STATUS_NO_VAR_LABEL
+    elif record.needs_encoding:
+        record.status = STATUS_STRING_CODED
     elif record.needs_value_labels:
         knows_some = bool(record.has_value_labels or record.proposed_value_labels)
         record.status = (STATUS_PARTIAL_VALUE_LABELS if knows_some
@@ -269,13 +294,40 @@ def profile_variables(frame: Any, meta: Any) -> list[VariableRecord]:
             labelled = {int(k) for k in mapping}
             unlabelled = [v for v in observed if v not in labelled]
 
+        is_constant = bool(nonmissing and distinct == 1)
+        needs_encoding = False
+        string_map: dict = {}
+        string_source = None
+        if not numeric and nonmissing and not is_constant \
+                and not _refuses_value_labels(name):
+            trimmed = non_null.astype(str).str.strip()
+            trimmed = trimmed[trimmed != ""]
+            values = trimmed.unique()
+            if (0 < len(values) <= CATEGORICAL_MAX_DISTINCT
+                    and all(len(v) <= STRING_CODE_MAX_CHARS
+                            and "\n" not in v for v in values)):
+                needs_encoding = True
+                observed = sorted(values)
+                # The dataset itself may carry the mapping: a .sav's
+                # string-keyed value labels survive into the meta.
+                keys = {str(k).strip(): str(v)
+                        for k, v in (raw_mapping or {}).items()
+                        if not str(k).strip().lstrip("-").isdigit()}
+                if keys:
+                    string_map = keys
+                    string_source = "the dataset's own value labels"
         record = VariableRecord(
             needs_variable_label=(label is None),
-            needs_value_labels=bool(categorical and (not mapping or unlabelled)),
+            needs_value_labels=bool(categorical and not is_constant
+                                    and (not mapping or unlabelled)),
             has_value_labels=bool(mapping),
             variable=name,
             variable_label=label,
             is_categorical=categorical,
+            is_constant=is_constant,
+            needs_encoding=needs_encoding,
+            string_value_labels=string_map,
+            string_labels_source=string_source,
             distinct_values=distinct,
             observed_values=observed,
             unlabelled_values=unlabelled,
@@ -412,6 +464,17 @@ def check(survey_root: Path, dataset: Path) -> dict:
         if contributed:
             sibling_origins.append(origin)
 
+    # SPSS syntax next: a human-written .sps beats only the generated
+    # DDI below it. It pays exactly when the survey ships the .sps
+    # without the .sav; with the .sav present, the sibling loop above
+    # already recovered the same labels.
+    sps_read, sps_skipped = apply_sps_sources(records, survey_root)
+
+    # The DDI codebooks, LAST in the exact tier: _apply_exact only adds,
+    # so a do-file statement or the sibling source wins every conflict,
+    # and the DDI closes what conversion dropped, chiefly value labels.
+    ddi_read, ddi_skipped = apply_ddi_sources(records, survey_root, dataset)
+
     unresolved = [r for r in records if r.status != STATUS_COMPLETE]
     documents = find_document_sources(survey_root) if unresolved else []
 
@@ -437,6 +500,9 @@ def check(survey_root: Path, dataset: Path) -> dict:
                                    and not r.closed_by_source),
         "recovered_from_source_file": sum(1 for r in records
                                           if r.recovered_from_sibling),
+        "constant": sum(1 for r in records if r.is_constant),
+        "string_coded": sum(1 for r in records
+                            if r.status == STATUS_STRING_CODED),
     }
     counts["unresolved"] = len(unresolved)
     complete = counts["unresolved"] == 0
@@ -452,6 +518,10 @@ def check(survey_root: Path, dataset: Path) -> dict:
 
     return {
         "source_file_checked": "; ".join(sibling_origins) or None,
+        "ddi_files_read": ddi_read,
+        "ddi_files_skipped": ddi_skipped,
+        "sps_files_read": sps_read,
+        "sps_statements_skipped": sps_skipped,
         "survey": survey_root.name,
         "dataset": str(dataset.relative_to(survey_root))
         if survey_root in dataset.parents else str(dataset),
@@ -505,6 +575,98 @@ def find_siblings(survey_root: Path, dataset: Path) -> list[Path]:
     candidates.sort(key=lambda p: (p.suffix.lower() != ".sav",
                                    len(p.parts), str(p)))
     return candidates
+
+
+def apply_sps_sources(records: list[VariableRecord],
+                      survey_root: Path) -> tuple[list[str], int]:
+    """Apply every readable .sps. Returns (files read, statements
+    skipped across them). Skipped statements are counted, because a
+    silent skip is indistinguishable from an absent source."""
+    read: list[str] = []
+    skipped = 0
+    for candidate in sorted(Path(survey_root).rglob("*.sps")):
+        if all(r.status == STATUS_COMPLETE for r in records):
+            break
+        rel_parts = candidate.relative_to(survey_root).parts
+        if any(part.startswith(".") for part in rel_parts)                 or "variable_completeness" in rel_parts:
+            continue
+        harvest, _reason = label_sources.read_sps(candidate)
+        if harvest is None:
+            continue
+        origin = str(candidate.relative_to(survey_root))
+        skipped += harvest.skipped_statements + harvest.skipped_groups
+        contributed = False
+        for record in records:
+            name = record.variable.lower()
+            label = harvest.variable_labels.get(name)
+            mapping = harvest.values.get(name) or {}
+            if _apply_exact(record, label, f"{origin} (SPSS syntax)",
+                            dict(mapping), f"{origin} (SPSS syntax)"):
+                contributed = True
+            strings = harvest.string_values.get(name) or {}
+            if record.needs_encoding and strings \
+                    and not record.string_value_labels:
+                record.string_value_labels = dict(strings)
+                record.string_labels_source = f"{origin} (SPSS syntax)"
+                contributed = True
+        if contributed:
+            read.append(origin)
+    return read, skipped
+
+
+def find_ddi_candidates(survey_root: Path) -> list[Path]:
+    """Every .xml worth sniffing, under the same exclusions the command
+    harvest applies: no dotted paths, never this check's own output."""
+    out: list[Path] = []
+    for path in sorted(Path(survey_root).rglob("*.xml")):
+        if not path.is_file():
+            continue
+        rel_parts = path.relative_to(survey_root).parts
+        if any(part.startswith(".") for part in rel_parts):
+            continue
+        if "variable_completeness" in rel_parts:
+            continue
+        out.append(path)
+    return out
+
+
+def apply_ddi_sources(records: list[VariableRecord], survey_root: Path,
+                      dataset: Path) -> tuple[list[str], list[dict]]:
+    """Apply every readable DDI. Returns (files read, files skipped).
+
+    A skip is recorded with its reason: a silent skip would be
+    indistinguishable from an absent source, and "the DDI answers this
+    but was refused" is a finding a person can act on.
+    """
+    read: list[str] = []
+    skipped: list[dict] = []
+    for candidate in find_ddi_candidates(survey_root):
+        if all(r.status == STATUS_COMPLETE for r in records):
+            break
+        harvest, reason = label_sources.read_ddi(candidate)
+        origin = str(candidate.relative_to(survey_root))             if Path(survey_root) in candidate.parents else candidate.name
+        if harvest is None:
+            # An arbitrary report XML is not worth a line; a refused
+            # codeBook is.
+            if reason and "not codeBook" not in reason                     and "no var elements" not in reason:
+                skipped.append({"file": origin, "why": reason})
+            continue
+        contributed = False
+        for record in records:
+            var = harvest.variable_for(record.variable, Path(dataset).stem)
+            if var is None:
+                continue
+            if _apply_exact(record, var.label, f"{origin} (DDI)",
+                            dict(var.values), f"{origin} (DDI)"):
+                contributed = True
+            if record.needs_encoding and var.string_values \
+                    and not record.string_value_labels:
+                record.string_value_labels = dict(var.string_values)
+                record.string_labels_source = f"{origin} (DDI)"
+                contributed = True
+        if contributed:
+            read.append(origin)
+    return read, skipped
 
 
 def apply_sibling_source(records: list[VariableRecord], meta: Any,
@@ -728,6 +890,7 @@ def write_reports(summary: dict, out_dir: Path) -> dict[str, Path]:
         f"| {counts['labelled_in_dataset']} |",
         f"| No variable label | {counts['no_variable_label']} |",
         f"| Categorical with no value labels | {counts['no_value_labels']} |",
+        f"| String-coded (needs encoding) | {counts.get('string_coded', 0)} |",
         f"| Categorical with some values unlabelled | {counts['partial_value_labels']} |",
         f"| Closed fully from an exact source | {counts['closed_by_exact_source']} |",
         f"| Partially recovered, still open | {counts['partially_recovered']} |",
@@ -757,7 +920,17 @@ def write_reports(summary: dict, out_dir: Path) -> dict[str, Path]:
                 record["unlabelled_values"][:12])
             if record["unlabelled_values"] and hidden > 0:
                 values += f", … ({record['unlabelled_count']} unlabelled in total)"
-            lines.append(f"| `{record['variable']}` | {record['status']} | {values} |")
+            missing = record["status"]
+            if record["status"] == STATUS_STRING_CODED:
+                missing = "string-coded: encode it (labels cannot attach "
+                missing += "to strings)"
+                mapping = record.get("string_value_labels") or {}
+                if mapping:
+                    pairs = "; ".join(f"{k} = {v}" for k, v in
+                                      sorted(mapping.items())[:8])
+                    source = record.get("string_labels_source") or "a source"
+                    missing += f". Encode with, per {source}: {pairs}"
+            lines.append(f"| `{record['variable']}` | {missing} | {values} |")
         lines.append("")
 
     recovered = [r for r in summary["variables"]

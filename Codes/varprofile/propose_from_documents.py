@@ -293,7 +293,12 @@ def gather_documents(survey_root: Path,
 
 def unresolved_records(summary: dict) -> list[dict]:
     return [record for record in summary.get("variables", [])
-            if record.get("status") != completeness.STATUS_COMPLETE]
+            if record.get("status") != completeness.STATUS_COMPLETE
+            # A string-coded variable needs ENCODING, a human decision;
+            # the proposal schema rejects non-digit codes anyway, so a
+            # packet for it would buy a model call that cannot return a
+            # usable answer.
+            and record.get("status") != completeness.STATUS_STRING_CODED]
 
 
 def _variable_block(record: dict) -> dict:

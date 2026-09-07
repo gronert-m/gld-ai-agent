@@ -39,7 +39,7 @@ which source closed a gap.
 
 1. **The dataset itself.** A label the dataset already carries is never
    overwritten by anything below.
-2. **The survey's own command files.** A `.do` that says
+2. **The survey's own command files and codebooks.** A `.do` that says
    `label variable income "Monthly income"`, or a `.dct` dictionary, states
    the meaning as a fact. The files are parsed as text; nothing is executed,
    commented-out lines are ignored, and the parser understands `///`
@@ -47,7 +47,13 @@ which source closed a gap.
    one-word labels, `quietly`/`capture` prefixes, `label drop`, the
    `replace`/`add`/`modify` options, and variable ranges and wildcards in
    `label values`. Labels on extended missing values (`.a`) are not
-   carried: the sets map integers only.
+   carried: the sets map integers only. Two more exact sources join the
+   same tier, each applied AFTER the do-files so a Stata statement wins
+   any conflict: SPSS syntax (`.sps` with `VARIABLE LABELS` / `VALUE
+   LABELS`, parsed conservatively, ranges skipped whole) and DDI
+   codebook XML (the Nesstar/IHSN companion file, entity-guarded and
+   size-capped, honoring its own per-dataset scoping). A refused file
+   or statement is counted in the summary, never skipped silently.
 3. **The source dataset it was converted from.** SPSS keeps variable and
    value labels; a conversion to `.dta` can silently drop them. When it does,
    the labels are not missing at all, they are sitting in the `.sav` next
@@ -67,6 +73,7 @@ which source closed a gap.
 | `no_variable_label` | The variable has no description |
 | `no_value_labels` | It looks categorical but carries no value labels |
 | `partial_value_labels` | Some observed values fall outside the label set |
+| `string_coded` | A category stored as text ("M"/"F"); the remedy is ENCODING, and the report shows the mapping when a source states one |
 
 The counts separate a gap **closed fully** by an exact source from one a
 source only **helped with**: a partially recovered variable stays in the
