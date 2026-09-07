@@ -96,6 +96,8 @@ def load_proposals(paths: Iterable[Path | str]) -> dict[str, dict]:
     """
     variables: dict[tuple[str, str], tuple[str, str]] = {}
     values: dict[tuple[str, str, str], tuple[str, str]] = {}
+    names_seen: dict[str, set[str]] = {}
+    collided: set[str] = set()
     for path in paths:
         path = Path(path)
         if not path.is_file():
@@ -107,6 +109,16 @@ def load_proposals(paths: Iterable[Path | str]) -> dict[str, dict]:
             # proposals from every other dataset reaching the workbook.
             continue
         dataset = _dataset_name(report.get("dataset"))
+        full = str(report.get("dataset") or "")
+        seen = names_seen.setdefault(dataset, set())
+        seen.add(full)
+        if len(seen) > 1:
+            # Two datasets in different folders reduce to one bare name
+            # (hh.dta in Q1 and in Q2). Writing either one's labels
+            # could land them in the other's cells, so BOTH are refused
+            # and the person is told, instead of first-wins-wrong.
+            collided.add(dataset)
+            continue
         for bucket, certainty in (("proposals_sure", SURE),
                                   ("proposals_unsure", UNSURE)):
             for entry in report.get(bucket, []) or []:
@@ -121,7 +133,13 @@ def load_proposals(paths: Iterable[Path | str]) -> dict[str, dict]:
                     if value_label:
                         values.setdefault((dataset, name, _code(code)),
                                           (str(value_label), certainty))
-    return {"variables": variables, "values": values}
+    if collided:
+        variables = {key: value for key, value in variables.items()
+                     if key[0] not in collided}
+        values = {key: value for key, value in values.items()
+                  if key[0] not in collided}
+    return {"variables": variables, "values": values,
+            "collided_datasets": sorted(collided)}
 
 
 # --- the sheets -----------------------------------------------------------

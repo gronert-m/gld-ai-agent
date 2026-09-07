@@ -382,6 +382,11 @@ class Harvest:
     # variable/set name -> the file(s) it was stated in, for the evidence
     # trail. Several contributing files are joined with "; ".
     provenance: dict[str, str] = field(default_factory=dict)
+    # A later file overwrote what an earlier file stated differently
+    # (an English and a local-language do-file, or a v01 beside a v02).
+    # The replay keeps Stata's own rule, the later run wins, but the
+    # conflict is RECORDED: which file won, which lost, for which name.
+    conflicts: list[dict] = field(default_factory=list)
 
     def value_labels_for(self, variable: str) -> dict[int, str]:
         """The value map a variable would get, following its label set."""
@@ -485,6 +490,13 @@ def parse_text(text: str, origin: str, into: Harvest) -> None:
                                      match.group("plain"),
                                      match.group("bare"))
                          if g is not None)
+            previous = into.variable_labels.get(name)
+            if previous is not None and previous != label:
+                into.conflicts.append({
+                    "what": f"variable label of {name}",
+                    "kept": {"from": origin, "text": label},
+                    "lost": {"from": into.provenance.get(f"var:{name}", "?"),
+                             "text": previous}})
             into.variable_labels[name] = label
             _note_provenance(into, f"var:{name}", origin, reset=True)
             continue
@@ -504,6 +516,16 @@ def parse_text(text: str, origin: str, into: Harvest) -> None:
                 into.value_label_sets[set_name].update(pairs)
                 _note_provenance(into, f"set:{set_name}", origin)
             else:
+                previous_set = into.value_label_sets.get(set_name)
+                previous_from = into.provenance.get(f"set:{set_name}", "?")
+                if previous_set is not None and previous_set != pairs \
+                        and previous_from != origin:
+                    into.conflicts.append({
+                        "what": f"value-label set {set_name}",
+                        "kept": {"from": origin,
+                                 "text": f"{len(pairs)} label(s)"},
+                        "lost": {"from": previous_from,
+                                 "text": f"{len(previous_set)} label(s)"}})
                 into.value_label_sets[set_name] = pairs
                 _note_provenance(into, f"set:{set_name}", origin, reset=True)
             continue

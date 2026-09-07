@@ -522,6 +522,12 @@ def check(survey_root: Path, dataset: Path) -> dict:
         "ddi_files_skipped": ddi_skipped,
         "sps_files_read": sps_read,
         "sps_statements_skipped": sps_skipped,
+        # Two command files stated the same thing differently; the later
+        # one won, per Stata's own rule, and a person deserves the list.
+        "label_conflicts": [
+            f"{c['what']}: {c['kept']['from']} won over "
+            f"{c['lost']['from']}"
+            for c in getattr(harvest, "conflicts", [])],
         "survey": survey_root.name,
         "dataset": str(dataset.relative_to(survey_root))
         if survey_root in dataset.parents else str(dataset),
@@ -903,6 +909,15 @@ def write_reports(summary: dict, out_dir: Path) -> dict[str, Path]:
         "explains, and it needs a person.",
         "",
     ]
+    if summary.get("label_conflicts"):
+        lines += ["## Command files that disagree", "",
+                  "The later file won, which is what Stata itself would "
+                  "do. A person should check the loser was not the "
+                  "better source (a second language, an older version).",
+                  ""]
+        lines += [f"* {conflict}"
+                  for conflict in summary["label_conflicts"][:20]]
+        lines.append("")
     if summary.get("source_file_checked"):
         lines += [f"Source dataset compared: `{summary['source_file_checked']}`",
                   ""]

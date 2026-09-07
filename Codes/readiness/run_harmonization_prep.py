@@ -150,6 +150,12 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override) -> None:
     reports = [Path(target) / "document_label_proposals.json"
                for _, target in label_gaps]
     proposals = workbook_labels.load_proposals(reports)
+    for name in proposals.get("collided_datasets") or []:
+        print(f"   {name}: two datasets in different folders share this "
+              "file name, and the workbook keys rows by the bare name. "
+              "Writing either one's labels could land them in the other's "
+              "cells, so BOTH are held back. Rename one file, or run with "
+              "one dataset's report at a time.")
     if not proposals["variables"] and not proposals["values"]:
         return
 

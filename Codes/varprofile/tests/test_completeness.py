@@ -919,3 +919,91 @@ class TestStringCodedCategoricals(unittest.TestCase):
         self.assertEqual(["age"], names,
                          "a model cannot answer an encode question, and "
                          "the packet would be a paid call for nothing")
+
+
+class TestConflictsAndCollisions(unittest.TestCase):
+    """The last three review findings: disagreeing command files are
+    recorded, colliding workbook names are refused, and the declared
+    extended-missing behavior is pinned."""
+
+    def test_two_do_files_that_disagree_are_recorded(self):
+        import label_sources
+
+        harvest = label_sources.Harvest()
+        label_sources.parse_text(
+            'label variable sex "Sex of person"', "a_english.do", harvest)
+        label_sources.parse_text(
+            'label variable sex "เพศ"', "b_thai.do", harvest)
+        # Stata's own rule stands: the later file wins.
+        self.assertEqual("เพศ", harvest.variable_labels["sex"])
+        # And the loss is on record for a person.
+        self.assertEqual(1, len(harvest.conflicts))
+        conflict = harvest.conflicts[0]
+        self.assertIn("sex", conflict["what"])
+        self.assertEqual("b_thai.do", conflict["kept"]["from"])
+        self.assertEqual("a_english.do", conflict["lost"]["from"])
+
+    def test_the_same_file_restating_a_label_is_not_a_conflict(self):
+        import label_sources
+
+        harvest = label_sources.Harvest()
+        text = ('label define yesno 1 "Yes" 0 "No"\n'
+                'label define yesno 1 "Yes" 0 "No" 9 "DK", replace\n')
+        label_sources.parse_text(text, "prep.do", harvest)
+        self.assertEqual([], harvest.conflicts,
+                         "a file refining its own set is normal Stata")
+
+    def test_colliding_workbook_names_hold_both_back(self):
+        import workbook_labels
+        import json
+        import tempfile
+        from pathlib import Path as P
+
+        with tempfile.TemporaryDirectory() as tmp:
+            reports = []
+            for quarter in ("Q1", "Q2"):
+                folder = P(tmp) / quarter
+                folder.mkdir()
+                report = folder / "document_label_proposals.json"
+                report.write_text(json.dumps({
+                    "dataset": f"Data/{quarter}/hh.dta",
+                    "proposals_sure": [{
+                        "variable": "sex",
+                        "proposed_variable_label": f"from {quarter}"}],
+                    "proposals_unsure": []}))
+                reports.append(report)
+            loaded = workbook_labels.load_proposals(reports)
+        self.assertEqual(["hh.dta"], loaded["collided_datasets"])
+        self.assertEqual({}, loaded["variables"],
+                         "neither quarter's labels may write")
+
+    def test_a_single_dataset_by_that_name_still_writes(self):
+        import workbook_labels
+        import json
+        import tempfile
+        from pathlib import Path as P
+
+        with tempfile.TemporaryDirectory() as tmp:
+            report = P(tmp) / "document_label_proposals.json"
+            report.write_text(json.dumps({
+                "dataset": "Data/hh.dta",
+                "proposals_sure": [{
+                    "variable": "sex",
+                    "proposed_variable_label": "Sex"}],
+                "proposals_unsure": []}))
+            loaded = workbook_labels.load_proposals([report])
+        self.assertEqual([], loaded["collided_datasets"])
+        self.assertIn(("hh.dta", "sex"), loaded["variables"])
+
+    def test_extended_missing_labels_are_not_carried_and_do_not_corrupt(self):
+        """The declared conservative limit, pinned at last: labels on .a
+        style codes are dropped, and the integer pairs beside them
+        survive intact."""
+        import label_sources
+
+        harvest = label_sources.Harvest()
+        label_sources.parse_text(
+            'label define empstat 1 "Employed" .a "Not applicable" '
+            '2 "Unemployed"', "prep.do", harvest)
+        self.assertEqual({1: "Employed", 2: "Unemployed"},
+                         harvest.value_label_sets["empstat"])

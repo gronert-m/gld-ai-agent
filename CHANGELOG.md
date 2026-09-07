@@ -15,6 +15,36 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-07 — Disagreements are recorded, name clashes are refused (`dc140fe`)
+
+**What changed.** Three smaller fixes from the same review that drove
+the last two entries.
+
+1. **Two program files that disagree are now recorded.** When a survey
+   ships two do-files that label the same variable differently (an
+   English one and a local-language one, or an old and a new version),
+   the later file still wins — that is what Stata itself would do —
+   but the check now writes the disagreement into its report: which
+   file won, which lost, for which variable. Before, the loser
+   vanished without a trace.
+2. **Same file name, different folder: both held back.** Two datasets
+   both named `hh.dta` in different quarter folders used to be mixed
+   up when writing labels into the harmonizer workbook, and one
+   quarter's labels could land in the other quarter's cells. Now
+   neither is written and the run says why, with the fix (rename one
+   file, or run one at a time).
+3. **A known limit is now proven by a test.** Labels on Stata's
+   special missing codes (like `.a` for "not applicable") are dropped
+   on purpose — the label sets carry whole numbers only — and a test
+   now proves the integer labels beside them survive intact.
+
+**Why.** Silent losers and silent mix-ups are the kind of small wrong
+that surfaces months later with no trail.
+
+**What you will see.** A new "Command files that disagree" section on
+the completeness report when it applies, and a clear refusal line when
+two datasets share a file name.
+
 ## 2026-09-07 — The label check reads two new sources and sees text codes (`839309f`)
 
 **What changed.** The variable label check (the tool that finds
