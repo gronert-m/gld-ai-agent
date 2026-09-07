@@ -96,6 +96,17 @@ APPEND_JACCARD = 0.75
 # The column the append chain adds so quarters stay distinguishable.
 # The harmonizer maps it to the GLD wave variable.
 GLD_SOURCE_VAR = "gld_append_source"
+# The composite-key search, for pairs no single column links: hhid plus
+# a line number is the most common person key in LFS deliveries. The
+# FIRST component is a real key (distinct >= 30: the link and group
+# columns); the SECOND may be small (a line number has ~11 distinct
+# values at any file size). Ranked by uniqueness, capped so the search
+# stays a couple of dozen pairs, judged by the same overlap and
+# unique-side bars as single keys. Triples stay out of scope, said in
+# the report when the search comes up empty.
+COMPOSITE_FIRST_MAX = 6
+COMPOSITE_SECOND_MAX = 4
+COMPOSITE_SECOND_DISTINCT = (2, 30)
 
 DO_NAME = "DatasetAssembly_PROPOSED.do"
 
@@ -235,7 +246,8 @@ def profile_datasets(stata_dir: Path) -> list[dict[str, Any]]:
             records.append({"name": path.name, "error": f"{type(exc).__name__}: {exc}",
                             "rows": 0, "columns": [], "substantive": [],
                             "link_vars": {}, "group_vars": {},
-                            "key_meta": {}, "value_labels": {}, "dtypes": {}})
+                            "small_vars": {}, "key_meta": {},
+                            "value_labels": {}, "dtypes": {}})
             continue
         signals = gld_signals.dataset_signals(frame)
         substantive = [s for s in signals
@@ -258,6 +270,37 @@ def profile_datasets(stata_dir: Path) -> list[dict[str, Any]]:
                 group_vars[column] = profile.pop("values")
                 profile["group"] = True
                 key_meta[column] = profile
+        small_vars: dict[str, float] = {}
+        # A line number is shaped exactly like a stratum (a few integer
+        # codes, each on many rows) or like a binary, so the substantive
+        # claim must not bar it from the composite-key candidate pool:
+        # the tuple-uniqueness bar is the real judge there, and hhid
+        # plus a true stratum never reaches it (households nest inside
+        # strata, so the tuple adds nothing). Age stays excluded: an
+        # age-based key can align rows and still be the wrong meaning.
+        second_ok = {s.variable for s in signals
+                     if s.gld_target in ("strata/psu",
+                                         "a binary (sex/urban/employed)")}
+        for name in frame.columns:
+            column = str(name)
+            if column in link_vars or column in group_vars:
+                continue
+            if column in claimed and column not in second_ok:
+                continue
+            series = frame[column].dropna()
+            if len(series) < 30:
+                continue
+            if pd.api.types.is_numeric_dtype(series):
+                nums = pd.to_numeric(series, errors="coerce").dropna()
+                if len(nums) == 0 or (nums % 1 == 0).mean() < 0.99:
+                    continue
+            elif not series.astype(str).str.strip().str.fullmatch(
+                    r"[0-9]+").mean() >= 0.99:
+                continue
+            distinct = series.nunique()
+            low, high = COMPOSITE_SECOND_DISTINCT
+            if low <= distinct < high:
+                small_vars[column] = distinct / len(series)
         value_labels: dict[str, dict] = {}
         try:
             import pyreadstat  # noqa: PLC0415
@@ -276,6 +319,7 @@ def profile_datasets(stata_dir: Path) -> list[dict[str, Any]]:
             "substantive": substantive,
             "link_vars": link_vars,
             "group_vars": group_vars,
+            "small_vars": small_vars,
             "key_meta": key_meta,
             "value_labels": value_labels,
             "dtypes": {str(c): str(frame[c].dtype) for c in frame.columns},
@@ -612,6 +656,108 @@ def _pair_link(rec: dict[str, Any], other: dict[str, Any]
     return best, best_mm
 
 
+def _composite_link(rec: dict[str, Any], other: dict[str, Any]
+                    ) -> tuple[dict[str, Any] | None, str | None]:
+    """(a two-column link, or a searched-and-empty note) for one pair.
+
+    Tried only when no single column links the pair. First components
+    are the pair's real key columns, second components its small
+    integer columns (a line number), both shared by exact lowercase
+    name. The two frames are re-read ONCE each with just the candidate
+    columns; tuples are canonicalized per component, and the same
+    overlap and unique-side bars as single keys decide. The note names
+    the candidates when nothing passes, because a key of three or more
+    columns stays out of scope and a person should know where to look.
+    """
+    def firsts(record: dict[str, Any]) -> dict[str, float]:
+        out = {}
+        for name in {**record["link_vars"], **record.get("group_vars", {})}:
+            out[name] = record["key_meta"].get(name, {}).get("ratio", 0.0)
+        return out
+
+    mine_first, mine_second = firsts(rec), rec.get("small_vars") or {}
+    theirs_first, theirs_second = firsts(other), other.get("small_vars") or {}
+    shared_first = sorted(
+        {n for n in mine_first if n.lower() in
+         {t.lower(): t for t in theirs_first}},
+        key=lambda n: -mine_first[n])[:COMPOSITE_FIRST_MAX]
+    theirs_first_by_lower = {t.lower(): t for t in theirs_first}
+    theirs_second_by_lower = {t.lower(): t for t in theirs_second}
+    shared_second = sorted(
+        (n for n in mine_second if n.lower() in theirs_second_by_lower),
+        key=lambda n: -mine_second[n])[:COMPOSITE_SECOND_MAX]
+    if not shared_first or not shared_second:
+        return None, None
+    if max(rec["size"], other["size"]) > DUPLICATE_COMPARE_MAX_BYTES:
+        return None, None
+    needed_a = shared_first + shared_second
+    needed_b = [theirs_first_by_lower.get(n.lower())
+                or theirs_second_by_lower[n.lower()] for n in needed_a]
+    try:
+        frame_a = read_frame(Path(rec["path"]), columns=needed_a)
+        frame_b = read_frame(Path(other["path"]), columns=needed_b)
+    except Exception:  # noqa: BLE001 - a failed read proposes nothing
+        return None, None
+    frame_a.columns = [str(c).lower() for c in frame_a.columns]
+    frame_b.columns = [str(c).lower() for c in frame_b.columns]
+
+    def tuples(frame: pd.DataFrame, k1: str, k2: str):
+        one = _canon_series(frame[k1]).reindex(frame.index)
+        two = _canon_series(frame[k2]).reindex(frame.index)
+        keep = one.notna() & two.notna()
+        pairs = list(zip(one[keep], two[keep]))
+        distinct = len(set(pairs))
+        total = len(frame)
+        return (set(pairs), distinct / len(pairs) if pairs else 0.0,
+                bool(total and keep.all() and distinct == total))
+
+    best, best_rank = None, ()
+    for k1 in shared_first:
+        for k2 in shared_second:
+            vals_a, ratio_a, exact_a = tuples(frame_a, k1.lower(), k2.lower())
+            vals_b, ratio_b, exact_b = tuples(frame_b, k1.lower(), k2.lower())
+            if not vals_a or not vals_b:
+                continue
+            overlap = len(vals_a & vals_b) / min(len(vals_a), len(vals_b))
+            if overlap < LINK_VALUE_OVERLAP:
+                continue
+            if max(ratio_a, ratio_b) < UNIQUE_SIDE_RATIO:
+                continue
+            rank = (min(ratio_a, ratio_b), overlap)
+            if best is not None and rank <= best_rank:
+                continue
+            best_rank = rank
+            if exact_a and exact_b:
+                cardinality, one_side = "1:1", "both"
+            elif exact_b:
+                cardinality, one_side = "m:1", "b"
+            elif exact_a:
+                cardinality, one_side = "1:m", "a"
+            else:
+                continue  # neither side exact: not worth a composite claim
+            destring: dict[str, list[str]] = {}
+            for record, frame_cols in ((rec, (k1, k2)),
+                                       (other, (k1, k2))):
+                for column in frame_cols:
+                    dtype = record["dtypes"].get(column, "").lower()
+                    if dtype.startswith(("object", "str")):
+                        destring.setdefault(record["name"], []).append(column)
+            best = {"a": rec["name"], "b": other["name"],
+                    "on": [k1, k2], "composite": True,
+                    "overlap": round(overlap, 4),
+                    "cardinality": cardinality, "one_side": one_side,
+                    "sizes": [len(vals_a), len(vals_b)],
+                    "missing_keys": [0, 0],
+                    "destring": destring}
+    if best is not None:
+        return best, None
+    note = (f"{rec['name']} and {other['name']}: single columns and pairs "
+            "of columns were searched and no key links them; a key of "
+            "three or more columns may exist among: "
+            + ", ".join(sorted(set(shared_first) | set(shared_second))))
+    return None, note
+
+
 def build_relationships(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Merge sets from measured id links, then append groups.
 
@@ -638,6 +784,15 @@ def build_relationships(records: list[dict[str, Any]]) -> dict[str, Any]:
                 # append proposal carrying the twin caveat instead.
                 continue
             link, mm_note = _pair_link(rec, other)
+            if link is None:
+                link, searched = _composite_link(rec, other)
+                if link is None and searched:
+                    # Carries the pair too, so a searched-and-empty note
+                    # for two quarters that end in one append group is
+                    # suppressed like any m:m note: the append IS their
+                    # relationship, and the note would be noise.
+                    mm_notes.append({"a": rec["name"], "b": other["name"],
+                                     "text": searched})
             if link is not None:
                 links.append(link)
             elif mm_note is not None:
@@ -879,15 +1034,25 @@ def find_issues(records: list[dict[str, Any]],
                         "upstream and convert again.")
 
     for link in relationships["links"]:
+        key_shown = ("+".join(link["on"]) if isinstance(link["on"], list)
+                     else link["on"])
         if link["overlap"] < 1.0:
-            a, b = by_name[link["a"]], by_name[link["b"]]
-            smaller = min(len(a["link_vars"].get(link["on"], ())),
-                          len(b["link_vars"].get(link["on"], ()))) or 1
+            smaller = min(link.get("sizes") or [1]) or 1
             orphans = round((1 - link["overlap"]) * smaller)
             issues.append(
-                f"{link['a']} and {link['b']} match on {link['on']} for "
+                f"{link['a']} and {link['b']} match on {key_shown} for "
                 f"{link['overlap']:.1%} of ids; about {orphans} id(s) on the "
                 "smaller side match nothing. Merge and list the orphans.")
+        if link.get("composite"):
+            if link.get("destring"):
+                parts = "; ".join(
+                    f"{member} destrings {', '.join(sorted(cols))}"
+                    for member, cols in sorted(link["destring"].items()))
+                issues.append(
+                    f"the two-column key {key_shown} joins {link['a']} and "
+                    f"{link['b']}, with text components aligned first: "
+                    f"{parts}.")
+            continue
         a, b = by_name[link["a"]], by_name[link["b"]]
         name_a, name_b = _link_key_names(link)
         ta = a["dtypes"].get(name_a, "")
@@ -920,8 +1085,12 @@ def find_issues(records: list[dict[str, Any]],
                 "same way. The key is damaged at source; fix the type "
                 "upstream. No conversion line is proposed.")
 
-    # pairs that connect only through repeated keys: no merge, said why.
+    # pairs that connect only through repeated keys, or where even the
+    # composite search came up empty: no merge, said why.
     for note in relationships.get("mm_notes") or []:
+        if "text" in note:
+            issues.append(note["text"])
+            continue
         issues.append(
             f"{note['a']} and {note['b']} share {note['column']} with "
             f"{note['overlap']:.0%} of values in common, but neither side "
@@ -932,10 +1101,12 @@ def find_issues(records: list[dict[str, Any]],
     # value, so those rows match each other and nothing else.
     for link in relationships["links"]:
         missing = link.get("missing_keys") or [0, 0]
+        key_shown = ("+".join(link["on"]) if isinstance(link["on"], list)
+                     else link["on"])
         for count, side in zip(missing, (link["a"], link["b"])):
             if count:
                 issues.append(
-                    f"{side}: {count} row(s) carry a missing {link['on']}; "
+                    f"{side}: {count} row(s) carry a missing {key_shown}; "
                     "they can never merge and Stata will refuse a 1:1 on "
                     "them. Settle those rows first.")
 
@@ -1053,7 +1224,11 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
             rename = link.get("rename")
             if rename and rename["in"] in ops:
                 ops[rename["in"]]["rename"] = (rename["from"], rename["to"])
-            if by_rec:
+            if link.get("composite"):
+                for member, columns in (link.get("destring") or {}).items():
+                    if member in ops:
+                        ops[member]["destring"] |= set(columns)
+            elif by_rec:
                 alignment = key_alignment(link, by_rec)
                 for member in alignment["destring"]:
                     if member in ops:
@@ -1114,14 +1289,21 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
                 break
             link = candidates[0]
             member = link["b"] if link["a"] in in_memory else link["a"]
-            key = ((link.get("rename") or {}).get("to") or link["on"])
-            member_exact = bool(((by_rec.get(member) or {}).get(
-                "key_meta") or {}).get(
-                key if not link.get("rename")
-                or (link.get("rename") or {}).get("in") != member
-                else (link.get("rename") or {}).get("from"),
-                {}).get("exact_unique"))
-            memory_unique = key.lower() in unique_in_memory
+            if isinstance(link["on"], list):
+                key = " ".join(link["on"])
+                member_side = "b" if member == link["b"] else "a"
+                member_exact = link.get("one_side") in ("both", member_side)
+                memory_unique = link.get("one_side") == "both" or (
+                    link.get("one_side") not in ("", "neither", member_side))
+            else:
+                key = ((link.get("rename") or {}).get("to") or link["on"])
+                member_exact = bool(((by_rec.get(member) or {}).get(
+                    "key_meta") or {}).get(
+                    key if not link.get("rename")
+                    or (link.get("rename") or {}).get("in") != member
+                    else (link.get("rename") or {}).get("from"),
+                    {}).get("exact_unique"))
+                memory_unique = key.lower() in unique_in_memory
             if member_exact and memory_unique:
                 merge_type = "1:1"
             elif member_exact:
@@ -1291,7 +1473,9 @@ def terminal_report(result: dict[str, Any]) -> None:
         say("  no measured links.")
     for link in result["links"]:
         kind = link.get("cardinality", "")
-        say(f"  {link['a']} + {link['b']}  on {link['on']}  "
+        shown = ("+".join(link["on"]) if isinstance(link["on"], list)
+                 else link["on"])
+        say(f"  {link['a']} + {link['b']}  on {shown}  "
             f"({link['overlap']:.1%} of ids match"
             + (f", {kind}" if kind else "") + ")")
     for issue in result["issues"]:

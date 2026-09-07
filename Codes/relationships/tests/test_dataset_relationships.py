@@ -635,3 +635,87 @@ class TestChainEmission(SurveyCase):
                       "orphan evidence must survive the merge")
         self.assertNotIn("nogenerate", text.split("generate(_mrg")[0]
                          .split("merge")[-1])
+
+
+class TestCompositeKeys(SurveyCase):
+    """Finding 5: hhid plus a line number is the most common person key
+    in LFS deliveries, and no single column can find it."""
+
+    def do_text(self, result) -> str:
+        self.out.mkdir(exist_ok=True)
+        path = rel.write_assembly_do(result, self.out, self.stata)
+        return path.read_text() if path else ""
+
+    def composite_person(self, hhid_as_text: bool = False) -> pd.DataFrame:
+        frame = pd.DataFrame({
+            "hhid": [1000 + i // 4 for i in range(N)],
+            "lineno": [1 + i % 4 for i in range(N)],
+            "age": RNG.integers(0, 95, N),
+            "sex": RNG.choice([1, 2], N),
+            "weight": RNG.uniform(50, 900, N).round(6),
+        })
+        if hhid_as_text:
+            frame["hhid"] = frame["hhid"].astype(str)
+        return frame
+
+    def composite_detail(self) -> pd.DataFrame:
+        return pd.DataFrame({
+            "hhid": [1000 + i // 4 for i in range(N)],
+            "lineno": [1 + i % 4 for i in range(N)],
+            "hours": RNG.uniform(0, 60, N).round(2),
+            "wage": RNG.uniform(100, 9000, N).round(2),
+        })
+
+    def test_hhid_plus_lineno_links_and_merges_on_both(self) -> None:
+        self.write("person.dta", self.composite_person())
+        self.write("detail.dta", self.composite_detail())
+        result = self.analyze()
+        self.assertEqual(1, len(result["links"]))
+        link = result["links"][0]
+        self.assertEqual(["hhid", "lineno"], sorted(link["on"]))
+        self.assertTrue(link.get("composite"))
+        self.assertEqual("1:1", link["cardinality"])
+        text = self.do_text(result)
+        self.assertIn("merge 1:1 hhid lineno using", text)
+
+    def test_a_text_component_is_destrung_first(self) -> None:
+        self.write("person.dta", self.composite_person(hhid_as_text=True))
+        self.write("detail.dta", self.composite_detail())
+        result = self.analyze()
+        self.assertEqual(1, len(result["links"]))
+        text = self.do_text(result)
+        self.assertIn("destring hhid, replace", text)
+        self.assertIn("two-column key", " ".join(result["issues"]))
+
+    def test_an_empty_search_names_the_candidates(self) -> None:
+        """The other direction: pairs and singles searched, nothing
+        found, and the person is told where a wider key might hide."""
+        one = self.composite_person()
+        two = self.composite_detail()
+        # Different households entirely: no tuple overlap anywhere.
+        two["hhid"] = two["hhid"] + 5000
+        self.write("person.dta", one)
+        self.write("detail.dta", two)
+        result = self.analyze()
+        self.assertEqual([], result["links"])
+        issues = " ".join(result["issues"])
+        self.assertIn("three or more columns may exist", issues)
+        self.assertIn("hhid", issues)
+
+    def test_a_repeated_composite_side_merges_m_to_1(self) -> None:
+        person = self.composite_person()
+        visits = pd.DataFrame({
+            "hhid": np.repeat([1000 + i // 4 for i in range(N)], 2),
+            "lineno": np.repeat([1 + i % 4 for i in range(N)], 2),
+            "visit": np.tile([1, 2], N),
+            "spend": RNG.uniform(5, 400, N * 2).round(2),
+        })
+        self.write("person.dta", person)
+        self.write("visits.dta", visits)
+        result = self.analyze()
+        self.assertEqual(1, len(result["links"]))
+        self.assertIn(result["links"][0]["cardinality"], ("m:1", "1:m"))
+        text = self.do_text(result)
+        self.assertIn("merge m:1 hhid lineno using", text,
+                      "the visits file has more rows, so it is the base "
+                      "and the person attributes come in m:1")
