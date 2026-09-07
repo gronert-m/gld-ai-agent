@@ -1,0 +1,152 @@
+# Glossary
+
+The objects this pipeline works with, in plain words, from the largest
+to the smallest. Every tool and every entry in
+[CHANGELOG.md](CHANGELOG.md) uses these words in exactly this meaning.
+
+## The survey and what is inside it
+
+**Survey.** One folder from a statistics office, for one survey in one
+year. Example: `THA_2003_LFS-Q1`. It contains data files, document
+files, and program files.
+
+**Dataset.** One data file inside the survey, in Stata format
+(`.dta`). A survey often has several: a person file, a household file,
+one file per quarter.
+
+**Variable.** One column inside a dataset. Example: `age`.
+A variable can carry two kinds of description:
+
+- **Variable label.** One sentence saying what the column is.
+  Example: "Age in completed years".
+- **Value labels.** The meaning of each code. Example: 1 = Male,
+  2 = Female. A variable whose codes are text ("M"/"F") cannot carry
+  value labels in Stata; it must first be **encoded** (turned into
+  numbers with labels).
+
+**Document.** A file in the survey's `Doc` folder: a questionnaire, a
+report, a codebook. The document check names and files these.
+
+## Keys and how datasets connect
+
+**Key.** A column used to connect rows across datasets.
+
+- **Person id.** A key that is unique: one row per value. Example:
+  `pid`.
+- **Grouping key.** A key that repeats: one household id appears once
+  per family member. Example: `hhid` in a person file.
+- **Composite key.** Two columns that identify a row only TOGETHER.
+  Example: household id plus line number.
+
+**Link.** A measured connection between two datasets: a key whose
+VALUES actually overlap. Every link carries its direction:
+
+- **1:1** — one row here matches one row there.
+- **m:1** — many rows here (people) match one row there (their
+  household).
+
+**Merge set.** A group of datasets connected by links. They join
+side-by-side into one wider dataset.
+
+**Append group.** Datasets with the same columns and different people
+(four quarters, ten provinces). They stack on top of each other into
+one longer dataset, with a source column saying which part each row
+came from.
+
+**Twin.** Two datasets with the same columns and the same people.
+A twin is one of two things, and only the ANSWERS can tell:
+
+- **Duplicate.** The same delivery twice. One is set aside.
+- **Panel / second wave.** The same people interviewed again. Both are
+  kept.
+
+**Verdict.** What the relationships check proposes for each dataset:
+
+- **CONSIDER** — real survey content; keep it.
+- **SUPERSEDED** — a duplicate of a fuller file; set it aside.
+- **DISMISS** — not survey content (a code list, an extract).
+- **UNREADABLE** — the file could not be opened.
+
+## Proposals and consent
+
+**Proposal.** Everything the pipeline suggests. A proposal never
+changes anything by itself; a person reads it and agrees or not.
+
+- **Proposed action.** One numbered suggestion on the document check
+  screen ("Convert X", "Rename Y", "Move the ReadMe"). The list is
+  saved as `proposed_actions.json`, so "do proposed action 2" always
+  means the same thing to the person and to the agent.
+- **The do-file proposal.** A Stata script the pipeline writes
+  (`DatasetAssembly_PROPOSED.do`, `apply_labels_PROPOSED.do`). The
+  saving line is switched off; a person runs it only after reading.
+
+**Typed yes.** Nothing changes files without a person typing yes at
+the keyboard, one yes per action. Silence, a closed window, or an
+empty line always means no.
+
+**Waiver.** A person's recorded decision that a finding is acceptable,
+with the reason. The file then shows `WA` on the screen. A waiver is
+tied to the file's exact content: change the file and the waiver dies
+by itself.
+
+**Action codes on the document screen.**
+
+- **AF** — file it automatically (after a yes).
+- **HR** — a person must decide.
+- **WA** — a person decided already: waived, with a reason.
+- **BL** — blocks the whole batch until settled.
+
+## The record of what happened
+
+**Run log.** The survey's memory: one line per decision and per
+change, kept in two files that are never rewritten, only added to.
+
+- **Data log** (`data_log.jsonl`) — everything about the datasets:
+  checks, conversions, refusals.
+- **Document log** (`doc_log.jsonl`) — everything about the
+  documents: filings, conversions, declines, waivers, agent actions.
+
+A decline is recorded like an action, because a survey where somebody
+said "no" must not look like a survey nobody opened.
+
+**Metadata folder.** The one place the shared records live: the two
+run logs, the waivers, the reports. Both commands and the chat agent
+read and write the same folder, so nothing they know can drift apart.
+
+**The gate.** `harmonization-prep` refuses to run until the logs say
+the data check and the document check both ended clean. `--force`
+overrides it, on the person's responsibility.
+
+## The label sources, in order of trust
+
+When a variable lacks a label, the check fills it from the survey's
+own files, in this order. An earlier source always wins; a later
+source only fills what is still empty.
+
+1. **The dataset itself.** A label the statistics office delivered is
+   never overwritten by anything.
+2. **Stata program files** (`.do`, `.dct`). Commands that state labels
+   as facts.
+3. **The source data file** (`.sav`). The file the dataset was
+   converted from; conversion sometimes drops labels the source still
+   holds.
+4. **SPSS syntax** (`.sps`). Label commands in SPSS's own language.
+5. **The DDI codebook** (`.xml`). The machine-readable codebook that
+   shipped with a Nesstar delivery.
+
+**Completeness status.** What the label check says about one variable:
+
+- `complete` — labelled, and every observed code has a meaning.
+- `no_variable_label` — the one-sentence description is missing.
+- `partial_value_labels` — some observed codes have no meaning.
+- `no_value_labels` — it looks like a category and no code has a
+  meaning.
+- `string_coded` — the codes are text ("M"/"F"); the fix is to encode.
+
+## Conversion
+
+**Upgrade.** Turning a file the pipeline cannot read into one it can:
+old Word files into `.docx`, a broken `.xls` into `.xlsx`, slides into
+a PDF, a Nesstar container into Stata datasets. The original is always
+kept (moved into `Doc/archive`), nothing is ever overwritten, and
+document macros are switched off during the conversion.

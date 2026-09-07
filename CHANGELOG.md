@@ -1,0 +1,191 @@
+# Change log
+
+This file is the plain-language record of what changed and why. It is
+written for a person, not for a programmer. The rules:
+
+1. Every change that alters what the tools do gets an entry here, in
+   the same commit or the same push.
+2. Write in simple words. No jargon. When a special word is needed,
+   it must be defined in [GLOSSARY.md](GLOSSARY.md) and used the same
+   way every time.
+3. Each entry says three things: what changed, why it changed, and
+   what you will see differently.
+4. Newest entries go on top. Every entry names its commits, so the
+   code that made the change is one click away.
+
+---
+
+## 2026-09-07 — The label check reads two new sources and sees text codes (`839309f`)
+
+**What changed.** The variable label check (the tool that finds
+unlabelled variables and tries to fill them from the survey's own
+files) now reads two kinds of files it used to ignore, and it now
+notices a kind of variable it used to miss.
+
+1. **DDI codebook files.** A survey converted from Nesstar comes with
+   a companion file (an XML "codebook") that lists what every variable
+   and every code means. The check now reads it. A codebook that
+   describes several datasets is applied carefully: labels for the
+   person file never land on the household file.
+2. **SPSS syntax files.** A file ending in `.sps` contains commands
+   like `VALUE LABELS sex 1 'Male' 2 'Female'`. These are facts, and
+   the check now reads them. This helps most when the survey ships the
+   `.sps` but not the SPSS data file itself.
+3. **Text-coded categories.** A variable holding "M"/"F" instead of
+   1/2 used to pass silently. It is now reported with its own status,
+   `string_coded`, and the report says the fix plainly: the variable
+   must be *encoded* (turned into numbers with labels). When any
+   source states what "M" means, the report shows that mapping.
+4. **Less noise.** A column where every row holds the same value (like
+   `year = 2019`) is no longer flagged as a missing-label problem.
+   More weight-variable names (`pweight`, `hhweight`, ...) are
+   recognized, so weights stop being flagged too.
+
+**Why.** A review found that the check reported "no label found" for
+gaps the survey's own files answered exactly, and that whole classes of
+real problems (text codes) were invisible.
+
+**What you will see.** Fewer false alarms, more real answers filled in,
+and a new row on the completeness report. Note: on surveys with text
+codes, the completeness verdict can change from "ok" to "review". That
+is the check finally seeing a real gap, not a mistake.
+
+The order of trust is unchanged and now covers the new sources: the
+dataset's own label always wins, then the survey's do-files, then the
+original SPSS data file, then the `.sps` syntax, then the DDI codebook.
+A later source only ever fills what earlier ones left empty.
+
+## 2026-09-07 — Two-column keys: household + line number (`0bf1d7f`)
+
+**What changed.** The dataset relationships check can now find keys
+made of TWO columns. Many surveys identify a person by household
+number plus line number, where neither column alone is unique. The
+check tries pairs of columns when no single column links two files,
+and the proposed Stata script then merges on both columns together.
+
+**Why.** This is the most common person key in labor force surveys,
+and the check could not see it at all.
+
+**What you will see.** Files that used to stand alone now connect. If
+even the pair search finds nothing, the report says which columns a
+wider key might hide in, so a person knows where to look.
+
+## 2026-09-07 — The relationships check understands real surveys (`33981d9`, `51c4cc7`)
+
+**What changed.** The check that maps how a survey's datasets fit
+together was rebuilt in two steps, after a formal review of the design.
+
+1. **Keys that drift still match.** The id `1`, the id `1.0`, and the
+   id `0001` are the same person. The check now compares ids in a
+   cleaned form, so files link even when one stores the id as a
+   decimal or with leading zeros. The proposed script includes the
+   line that fixes the type before merging. When cleaning would be
+   unsafe (two genuinely different ids that only differ by padding),
+   nothing is cleaned and a person is told.
+2. **A second interview is never thrown away.** Two files with the
+   same people and the same questions used to be treated as "delivered
+   twice", and one was discarded. Now the check compares the actual
+   answers, question by question, for a sample of shared people. All
+   answers match: it is a copy, discard one. Some questions have new
+   answers: it is a second interview (a panel), keep both, and say so.
+   Two files with identical bytes are still recognized as copies
+   immediately.
+3. **Household joins exist.** A household id repeats once per family
+   member, so it is not unique — and the old check refused to use it.
+   Now it links the household file to the person file, and the
+   proposed script uses the correct join type (`m:1`), measured from
+   the data, never assumed.
+4. **Quarters stack correctly.** Four quarterly files used to produce
+   six broken pairwise stack proposals. Now they produce ONE chain
+   that stacks all four and adds a column saying which quarter each
+   row came from.
+5. **The proposed script is honest.** Every merge keeps its match
+   diagnostics, so the rows that matched nothing stay visible; the
+   script never silently deletes that evidence.
+
+**Why.** A gap review built ten realistic survey shapes and showed the
+old check failed on most of them.
+
+**What you will see.** Better connection maps, correct scripts for
+quarterly surveys, and a new caution: when two files hold the same
+people with different answers, the check keeps both and asks a person,
+instead of deciding alone.
+
+## 2026-09-06 / 07 — The converter survives locked-down laptops (`59b75da`, and `9f137ee`, `65fce47` below)
+
+**What changed.** Office-file conversion on the work laptops kept
+being blocked by security policy: first PowerShell, then the Windows
+Script Host. Now, before offering any conversion, the tool test-runs
+each route and offers only routes that actually work on that machine.
+The preferred route is a small Python program that drives Word, Excel
+or PowerPoint directly, with no script engine in between, so no script
+policy can block it. The pipeline installs the needed Python package
+by itself on Windows.
+
+**Why.** Twice, a person typed "yes" to a conversion that then failed
+because of a policy the tool could not see. A yes must never be spent
+on something that cannot happen.
+
+**What you will see.** On a locked-down laptop, either the conversion
+just works (via the Python route), or the offer does not appear and
+the screen tells you the one-line fix.
+
+## 2026-09-06 — Everything is generalized: any legacy Office file (`65fce47`)
+
+**What changed.** Conversion is no longer only ".doc to .docx". The
+rule is now: if the pipeline cannot read a file and an Office program
+could, offer to convert it. Old Word files become `.docx`. A broken
+`.xls` becomes `.xlsx` (a healthy `.xls` is left alone, because the
+pipeline reads those). Slides (`.ppt`) become a PDF, because the
+pipeline reads PDFs. Also, the chat agent gained a tool that carries
+out a numbered proposed action ("do proposed action 2") after a typed
+yes.
+
+**Why.** Requested directly: a general solution instead of one rule
+per file type, and a way for the agent to execute the plan.
+
+## 2026-09-06 — The screen leads with problems and solutions (`9f137ee`, `e2178c5`, `085aeaa`)
+
+**What changed.**
+
+1. The document check screen now starts with the state, the reasons,
+   and the numbered list of proposed actions — before the big table.
+   The same list is saved as a file (`proposed_actions.json`) so the
+   chat agent reads exactly what the person saw.
+2. Moving the provenance ReadMe into its correct folder is its own
+   proposed action now, and it stays available even when other actions
+   are blocked.
+3. A large adversarial review then confirmed and fixed 21 defects in
+   the recent work (the worst: a run could crash after files had
+   already moved and then falsely claim nothing was filed), and the
+   screen was made quieter: each fact is said once, declines print a
+   small "skipped." so a registered no is visible, and the closing
+   summary keeps only the outcome and the report locations.
+
+## 2026-09-05 / 06 — One action, one yes; and a complete memory (`bcfecab`, `49f97ae`, `f203d59`, `688f65a`, `e331912`, `31bcc6e`)
+
+**What changed.**
+
+1. **One question per action.** The document check no longer asks one
+   big "confirm all?". It first offers the doc-check agent, then asks
+   about each proposed action separately. Actions run immediately,
+   print "done" in green or "action cannot be done" in red, and the
+   screen reprints at the end showing the new state.
+2. **Waivers.** A person can waive a finding with a reason ("this is
+   fine, the questionnaire is reused"). The file then shows `WA`
+   instead of "needs a person", and the waiver dies by itself if the
+   file's content changes.
+3. **The log became complete.** Every decision a person makes and
+   every change to the survey's files now lands in the run log —
+   including everything the chat agent does, every decline, every
+   failure, and every conversion. A survey where somebody said "no"
+   no longer looks like a survey nobody opened.
+4. **Nesstar joined the pipeline.** A Nesstar container is now
+   planned, asked about, converted (by Python, since Stata cannot open
+   one) and logged like any other data file.
+5. Word conversions force document macros off, so a document from
+   outside can never run code during conversion.
+
+---
+
+*Entries before 2026-09-05 predate this log.*
