@@ -10,10 +10,16 @@ last:
      the same people and the same variables and more. It is proposed
      DISMISSED only on positive evidence: no GLD-shaped variable and no
      link into the considered set.
-  2. How do the considered datasets fit together? Datasets that share an
-     identifier whose VALUES actually overlap form a merge set. Two sets
-     (or files) with the same variables and disjoint people are an
-     append.
+  2. How do the considered datasets fit together? Datasets that share a
+     key whose VALUES actually overlap form a merge set, each link with
+     its measured cardinality (a household id repeated per person joins
+     m:1; keys are compared in a canonical form so type and padding
+     drift cannot hide a link). Sets with the same variables and
+     different people form ONE append group with a source variable.
+     Out of scope, deliberately: composite keys of two columns (a
+     follow-up), concatenated ids (a split point is guesswork), and
+     repeated NON-digit grouping keys (an alphanumeric hhid that never
+     appears uniquely anywhere cannot be told from a code list).
   3. What links them, and what stands in the way: the key variables, a
      key named differently in one file, a key typed differently, and the
      rows that match nothing.
@@ -68,6 +74,28 @@ DUPLICATE_COMPARE_MAX_BYTES = 500_000_000
 # A Stata float holds integers exactly only up to 2^24. An id above it
 # is already rounded at source, and no destring can rebuild the link.
 FLOAT_EXACT_MAX = 16_777_215
+# The GROUPING-KEY shape: a household id in a person file repeats per
+# member, so it fails the id test, yet it is exactly what an m:1 merge
+# needs. The bounds come from judge probes: distinct >= 30 keeps out
+# line numbers and month codes; ratio < 0.5 is the id test's floor;
+# ratio >= 0.02 and per-value group sizes of 2..20 (median) keep out
+# strata, districts and 4-digit occupation codes, whose codes sit on
+# far more rows each. Columns a substantive detector claimed (age,
+# sex, weight, strata) are excluded before shape is even asked.
+GROUP_KEY_MIN_DISTINCT = 30
+GROUP_KEY_RATIO = (0.02, 0.5)
+GROUP_KEY_SIZE = (2, 20)
+# A merge needs a "1" side: a link is recorded only when one side's key
+# is at least this unique, and the do-file emits an UNCOMMENTED merge
+# only when that side is exactly unique (Stata aborts on duplicates).
+UNIQUE_SIDE_RATIO = 0.90
+# Append groups need agreement in both directions: containment catches
+# the 5-of-6-variable quarter, and jaccard keeps a 10-variable extract
+# out of a 40-variable group (containment 1.0, jaccard 0.25).
+APPEND_JACCARD = 0.75
+# The column the append chain adds so quarters stay distinguishable.
+# The harmonizer maps it to the GLD wave variable.
+GLD_SOURCE_VAR = "gld_append_source"
 
 DO_NAME = "DatasetAssembly_PROPOSED.do"
 
@@ -119,6 +147,30 @@ def _canon_series(series: pd.Series) -> pd.Series:
     stripped = text.str.lstrip("0")
     stripped = stripped.where(stripped != "", "0")
     return text.where(~digits, stripped)
+
+
+def _group_key_shape(series: pd.Series) -> bool:
+    """Whether a column is shaped like a grouping key (hhid in a person
+    file): id-like tokens, many distinct values, each on a few rows."""
+    values = series.dropna()
+    if len(values) < 100:
+        return False
+    if pd.api.types.is_numeric_dtype(values):
+        nums = pd.to_numeric(values, errors="coerce").dropna()
+        if len(nums) == 0 or (nums % 1 == 0).mean() < 0.99:
+            return False
+    else:
+        text = values.astype(str).str.strip()
+        if not text.str.fullmatch(r"[0-9]+").mean() >= 0.99:
+            return False
+    distinct = values.nunique()
+    if distinct < GROUP_KEY_MIN_DISTINCT:
+        return False
+    ratio = distinct / len(values)
+    if not GROUP_KEY_RATIO[0] <= ratio < GROUP_KEY_RATIO[1]:
+        return False
+    median_group = float(values.value_counts().median())
+    return GROUP_KEY_SIZE[0] <= median_group <= GROUP_KEY_SIZE[1]
 
 
 def _key_profile(series: pd.Series) -> dict[str, Any]:
@@ -182,18 +234,39 @@ def profile_datasets(stata_dir: Path) -> list[dict[str, Any]]:
         except Exception as exc:  # noqa: BLE001 - one bad file is a row, not a stop
             records.append({"name": path.name, "error": f"{type(exc).__name__}: {exc}",
                             "rows": 0, "columns": [], "substantive": [],
-                            "link_vars": {}, "dtypes": {}})
+                            "link_vars": {}, "group_vars": {},
+                            "key_meta": {}, "value_labels": {}, "dtypes": {}})
             continue
         signals = gld_signals.dataset_signals(frame)
         substantive = [s for s in signals
                        if s.gld_target != gld_signals.LINKING_TARGET]
         link_vars: dict[str, set] = {}
+        group_vars: dict[str, set] = {}
         key_meta: dict[str, dict[str, Any]] = {}
+        claimed = {s.variable for s in signals}
         for s in signals:
             if s.gld_target == gld_signals.LINKING_TARGET:
                 profile = _key_profile(frame[s.variable])
                 link_vars[s.variable] = profile.pop("values")
                 key_meta[s.variable] = profile
+        for name in frame.columns:
+            column = str(name)
+            if column in claimed or column in link_vars:
+                continue
+            if _group_key_shape(frame[column]):
+                profile = _key_profile(frame[column])
+                group_vars[column] = profile.pop("values")
+                profile["group"] = True
+                key_meta[column] = profile
+        value_labels: dict[str, dict] = {}
+        try:
+            import pyreadstat  # noqa: PLC0415
+
+            _, meta = pyreadstat.read_dta(str(path), metadataonly=True)
+            value_labels = {label: dict(mapping) for label, mapping
+                            in (meta.value_labels or {}).items()}
+        except Exception:  # noqa: BLE001 - labels are advisory here
+            value_labels = {}
         records.append({
             "name": path.name,
             "path": str(path),
@@ -202,7 +275,9 @@ def profile_datasets(stata_dir: Path) -> list[dict[str, Any]]:
             "columns": [str(c) for c in frame.columns],
             "substantive": substantive,
             "link_vars": link_vars,
+            "group_vars": group_vars,
             "key_meta": key_meta,
+            "value_labels": value_labels,
             "dtypes": {str(c): str(frame[c].dtype) for c in frame.columns},
             "missing_cells": int(frame.isna().sum().sum()),
         })
@@ -438,6 +513,10 @@ def decide_verdicts(records: list[dict[str, Any]]) -> None:
             continue
         for other in considered:
             overlap = _id_overlap(rec["link_vars"], other["link_vars"])
+            grouped = _id_overlap(rec["link_vars"],
+                                  other.get("group_vars") or {})
+            if grouped is not None and (overlap is None or grouped > overlap):
+                overlap = grouped
             if overlap is not None and overlap >= LINK_VALUE_OVERLAP:
                 rec["verdict"] = "CONSIDER"
                 rec["linked"] = True
@@ -455,47 +534,114 @@ def decide_verdicts(records: list[dict[str, Any]]) -> None:
 
 # --- stage 2: merge sets and appends --------------------------------------
 
+def _pair_link(rec: dict[str, Any], other: dict[str, Any]
+               ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """(the best qualifying link, the best m:m note) for one pair.
+
+    A candidate key is a shared column from either the unique ids
+    (link_vars, where near-name matching is allowed because near-unique
+    values are their own guard) or the grouping keys (group_vars, exact
+    lowercase names only: small code sets overlap by coincidence, so the
+    name must carry the claim). A link QUALIFIES when the values overlap
+    and one side is unique enough to be the "1" of a merge; the best
+    qualifying candidate wins by the larger MINIMUM ratio, so a person
+    id beats a household id when both connect the same pair.
+    """
+    mine = {**rec["link_vars"], **rec.get("group_vars", {})}
+    theirs = {**other["link_vars"], **other.get("group_vars", {})}
+    best: dict[str, Any] | None = None
+    best_rank: tuple = ()
+    best_mm: dict[str, Any] | None = None
+    for name, values in mine.items():
+        for other_name, their_values in theirs.items():
+            if not values or not their_values:
+                continue
+            exact = name.lower() == other_name.lower()
+            group_side = (name in rec.get("group_vars", {})
+                          or other_name in other.get("group_vars", {}))
+            if not exact:
+                if group_side:
+                    continue
+                core = name.lower().rstrip("0123456789_")
+                if core != other_name.lower().rstrip("0123456789_"):
+                    continue
+            overlap = len(values & their_values) / min(len(values),
+                                                       len(their_values))
+            if overlap < LINK_VALUE_OVERLAP:
+                continue
+            meta_a = rec["key_meta"].get(name, {})
+            meta_b = other["key_meta"].get(other_name, {})
+            ratio_a = meta_a.get("ratio", 0.0)
+            ratio_b = meta_b.get("ratio", 0.0)
+            if max(ratio_a, ratio_b) < UNIQUE_SIDE_RATIO:
+                note = {"a": rec["name"], "b": other["name"],
+                        "column": name, "overlap": round(overlap, 4)}
+                if best_mm is None or overlap > best_mm["overlap"]:
+                    best_mm = note
+                continue
+            rank = (min(ratio_a, ratio_b), overlap, exact)
+            if best is not None and rank <= best_rank:
+                continue
+            best_rank = rank
+            exact_a = bool(meta_a.get("exact_unique"))
+            exact_b = bool(meta_b.get("exact_unique"))
+            if exact_a and exact_b:
+                cardinality, one_side = "1:1", "both"
+            elif exact_b:
+                cardinality, one_side = "m:1", "b"
+            elif exact_a:
+                cardinality, one_side = "1:m", "a"
+            else:
+                cardinality, one_side = "m:m", "neither"
+            best = {"a": rec["name"], "b": other["name"],
+                    "overlap": round(overlap, 4),
+                    "cardinality": cardinality, "one_side": one_side,
+                    "sizes": [len(values), len(their_values)],
+                    "missing_keys": [meta_a.get("missing_keys", 0),
+                                     meta_b.get("missing_keys", 0)]}
+            if exact:
+                best["on"] = name if name == other_name else other_name
+            elif other_name.lower() == name.lower().rstrip("0123456789_"):
+                best["on"] = other_name
+                best["rename"] = {"in": rec["name"], "from": name,
+                                  "to": other_name}
+            else:
+                best["on"] = name
+                best["rename"] = {"in": other["name"], "from": other_name,
+                                  "to": name}
+    return best, best_mm
+
+
 def build_relationships(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Merge sets from measured id links, then appends between them."""
+    """Merge sets from measured id links, then append groups.
+
+    Every link carries its measured cardinality: a household file joins
+    its person file m:1, and a pair where neither side is unique enough
+    is never a merge, only a note. Appends are GROUPS, not pairs: four
+    quarters are one proposal with one summed row count, and a subset
+    extract stays out because jaccard vetoes what containment alone
+    would admit.
+    """
     considered = [r for r in records if r["verdict"] == "CONSIDER"]
+    twin_noted = {
+        tuple(sorted((rec["name"], note["with"])))
+        for rec in considered for note in rec.get("twin_notes") or []}
     links: list[dict[str, Any]] = []
+    mm_notes: list[dict[str, Any]] = []
     for i, rec in enumerate(considered):
         for other in considered[i + 1:]:
-            best, on, rename = 0.0, None, None
-            for name, mine in rec["link_vars"].items():
-                for other_name, theirs in other["link_vars"].items():
-                    if not mine or not theirs:
-                        continue
-                    core = name.lower().rstrip("0123456789_")
-                    other_core = other_name.lower().rstrip("0123456789_")
-                    exact = name.lower() == other_name.lower()
-                    if not exact and core != other_core:
-                        continue
-                    overlap = len(mine & theirs) / min(len(mine), len(theirs))
-                    # An exact name wins over a near-name at equal overlap.
-                    if overlap > best or (overlap == best and exact and rename):
-                        best = overlap
-                        if exact:
-                            on, rename = name, None
-                        elif other_name.lower() == core:
-                            # rec spells it with the suffix: pid2 loses its
-                            # digit, never the other way around
-                            on = other_name
-                            rename = {"in": rec["name"], "from": name,
-                                      "to": other_name}
-                        else:
-                            on = name
-                            rename = {"in": other["name"], "from": other_name,
-                                      "to": name}
-            if on and best >= LINK_VALUE_OVERLAP:
-                link = {"a": rec["name"], "b": other["name"],
-                        "on": on, "overlap": round(best, 4)}
-                if rename:
-                    # The link is real, the values prove it, and one file
-                    # simply spells the key differently. Recorded on the
-                    # link so stage 3 turns it into the rename to make.
-                    link["rename"] = rename
+            if tuple(sorted((rec["name"], other["name"]))) in twin_noted:
+                # A twin pair the value comparison left unresolved (a
+                # panel, or too large to compare) is NOT a merge: their
+                # columns are the same, so a side-by-side merge would
+                # collide every name. The pair reaches the person as an
+                # append proposal carrying the twin caveat instead.
+                continue
+            link, mm_note = _pair_link(rec, other)
+            if link is not None:
                 links.append(link)
+            elif mm_note is not None:
+                mm_notes.append(mm_note)
 
     # connected components over the measured links
     sets: list[set[str]] = []
@@ -524,37 +670,117 @@ def build_relationships(records: list[dict[str, Any]]) -> dict[str, Any]:
                       "links": [l for l in links
                                 if l["a"] in group or l["b"] in group]})
 
-    # appends: two sets (compared by their fullest member) with the same
-    # variables and different people
-    appends: list[dict[str, Any]] = []
+    # append GROUPS: sets whose fullest members share the same variables
+    # (both directions: containment for the near-miss quarter, jaccard
+    # against the subset extract) and whose people differ, or whose twin
+    # comparison already said "repeated measurement, a person decides".
     by_name = {r["name"]: r for r in considered}
+    twin_pairs = {}
+    for rec in considered:
+        for note in rec.get("twin_notes") or []:
+            twin_pairs[tuple(sorted((rec["name"], note["with"])))] = note
+    edges: list[tuple[int, int, dict[str, Any]]] = []
     for i, one in enumerate(named):
-        for two in named[i + 1:]:
+        for j in range(i + 1, len(named)):
+            two = named[j]
             big1 = max((by_name[m] for m in one["members"]),
                        key=lambda r: len(r["columns"]))
             big2 = max((by_name[m] for m in two["members"]),
                        key=lambda r: len(r["columns"]))
-            shared = _variable_overlap(big1["columns"], big2["columns"])
-            if shared < TWIN_VARIABLE_OVERLAP:
+            contained = _containment(big1["columns"], big2["columns"])
+            jaccard = _variable_overlap(big1["columns"], big2["columns"])
+            if contained < TWIN_VARIABLE_OVERLAP or jaccard < APPEND_JACCARD:
                 continue
             ids = _id_overlap(big1["link_vars"], big2["link_vars"])
-            entry = {
-                "sets": [one["set"], two["set"]],
-                "shared_variables": round(shared, 4),
-                "rows": big1["rows"] + big2["rows"],
-            }
+            twin = twin_pairs.get(tuple(sorted((big1["name"], big2["name"]))))
+            edge_info: dict[str, Any] = {}
             if ids is None:
-                # Same variables and different row counts LOOKS like two
-                # halves of a year, but without a shared id nothing here
-                # proves the people differ; one file could contain the
-                # other. Said on the proposal, decided by a person.
-                entry["caveat"] = ("no shared id proves these hold different "
-                                   "people; one could contain the other. "
-                                   "A person confirms before appending.")
+                edge_info["caveat"] = (
+                    "no shared id proves these hold different people; one "
+                    "could contain the other. A person confirms before "
+                    "appending.")
             elif ids >= SAME_PEOPLE_OVERLAP:
-                continue  # the same people twice is a supersede question
-            appends.append(entry)
-    return {"merge_sets": named, "appends": appends, "links": links}
+                if twin is None:
+                    continue  # the same people twice is a supersede question
+                edge_info["caveat"] = (
+                    "the id overlap says the same people, but " + twin["why"]
+                    + "; appending would double them, merging would compare "
+                    "waves. A person decides the shape.")
+            edges.append((i, j, edge_info))
+
+    parent = list(range(len(named)))
+
+    def find(node: int) -> int:
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    for i, j, _info in edges:
+        parent[find(i)] = find(j)
+
+    groups: dict[int, list[int]] = {}
+    for index in range(len(named)):
+        if any(index in (i, j) for i, j, _ in edges):
+            groups.setdefault(find(index), []).append(index)
+
+    appends: list[dict[str, Any]] = []
+    for members in groups.values():
+        group_sets = [named[i] for i in sorted(members)]
+        parts = [max((by_name[m] for m in g["members"]),
+                     key=lambda r: len(r["columns"])) for g in group_sets]
+        column_sets = [{c.lower() for c in p["columns"]} for p in parts]
+        common = set.intersection(*column_sets)
+        union = set.union(*column_sets)
+        uneven = sorted(union - common)
+        caveats = sorted({info["caveat"] for i, j, info in edges
+                          if find(i) == find(sorted(members)[0])
+                          and "caveat" in info})
+        entry: dict[str, Any] = {
+            "sets": [g["set"] for g in group_sets],
+            "rows": sum(p["rows"] for p in parts),
+        }
+        if uneven:
+            entry["uneven_variables"] = uneven[:12]
+            entry["caveats"] = caveats + [
+                f"{len(uneven)} variable(s) exist in some parts and not "
+                "others; Stata's append fills them with missing there: "
+                + ", ".join(uneven[:8])
+                + (", ..." if len(uneven) > 8 else "")]
+        elif caveats:
+            entry["caveats"] = caveats
+        conflicts = []
+        for column in sorted(common):
+            kinds = set()
+            for part in parts:
+                dtype = part["dtypes"].get(
+                    next((c for c in part["columns"]
+                          if c.lower() == column), column), "")
+                kinds.add("text" if dtype.startswith(("object", "str"))
+                          else "numeric")
+            if len(kinds) > 1:
+                conflicts.append(column)
+        if conflicts:
+            entry["dtype_conflicts"] = conflicts
+        appends.append(entry)
+    appends.sort(key=lambda e: e["sets"])
+
+    # m:m notes stay out of the issues for pairs that landed in one
+    # append group: same-schema quarters share every code list by
+    # construction, and the note would be noise.
+    grouped_names: list[set[str]] = []
+    for entry in appends:
+        names: set[str] = set()
+        for label in entry["sets"]:
+            names |= set(next(g["members"] for g in named
+                              if g["set"] == label))
+        grouped_names.append(names)
+    mm_kept = [note for note in mm_notes
+               if not any(note["a"] in g and note["b"] in g
+                          for g in grouped_names)]
+
+    return {"merge_sets": named, "appends": appends, "links": links,
+            "mm_notes": mm_kept}
 
 
 # --- stage 3: keys and what stands in the way -----------------------------
@@ -694,6 +920,47 @@ def find_issues(records: list[dict[str, Any]],
                 "same way. The key is damaged at source; fix the type "
                 "upstream. No conversion line is proposed.")
 
+    # pairs that connect only through repeated keys: no merge, said why.
+    for note in relationships.get("mm_notes") or []:
+        issues.append(
+            f"{note['a']} and {note['b']} share {note['column']} with "
+            f"{note['overlap']:.0%} of values in common, but neither side "
+            "is unique on it (an m:m shape): no merge is proposed. A "
+            "person decides what the pair means.")
+
+    # missing keys break the merge quietly: Stata counts missing as a
+    # value, so those rows match each other and nothing else.
+    for link in relationships["links"]:
+        missing = link.get("missing_keys") or [0, 0]
+        for count, side in zip(missing, (link["a"], link["b"])):
+            if count:
+                issues.append(
+                    f"{side}: {count} row(s) carry a missing {link['on']}; "
+                    "they can never merge and Stata will refuse a 1:1 on "
+                    "them. Settle those rows first.")
+
+    # two parts of one append that define the same value-label name with
+    # different meanings: Stata keeps the master's labels and the other
+    # part's codes land under the wrong words, silently.
+    label_sets = {g["set"]: g["members"]
+                  for g in relationships["merge_sets"]}
+    for append in relationships.get("appends") or []:
+        names = [m for label in append["sets"]
+                 for m in label_sets.get(label, [])]
+        seen: dict[str, tuple[str, dict]] = {}
+        for member in names:
+            for label, mapping in (by_name.get(member, {})
+                                   .get("value_labels") or {}).items():
+                if label in seen and seen[label][1] != mapping:
+                    issues.append(
+                        f"{member} and {seen[label][0]} both define the "
+                        f"value-label set {label} with different meanings; "
+                        "Stata's append keeps the first file's labels and "
+                        "the other's codes land under the wrong words. "
+                        "Reconcile the labels before appending.")
+                else:
+                    seen.setdefault(label, (member, mapping))
+
     # a key spelled differently in one file, proven by the values
     for link in relationships["links"]:
         rename = link.get("rename")
@@ -807,33 +1074,132 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
                 lines.append(f"destring {key}, replace")
             lines += [f"tempfile {handle}", 'save "`' + handle + "'\""]
             source[member] = '"`' + handle + "'\""
-        first, *rest = members
-        lines.append(f"use {source[first]}, clear")
-        for member in rest:
-            link = next((l for l in group["links"]
-                         if member in (l["a"], l["b"])), None)
-            key = (link.get("rename") or {}).get("to") or \
-                (link["on"] if link else "/* no measured key */")
-            lines.append(f"merge 1:1 {key} using {source[member]}, nogenerate")
+        # The chain walks the LINK GRAPH from the base, never the
+        # alphabet: the base is the member with the most rows (the
+        # finest grain, so merges run m:1, the conventional direction),
+        # and every emitted key belongs to a link whose other end is
+        # already in memory. Uniqueness is tracked as the frame grows: a
+        # 1:m step multiplies the master's rows, so afterwards only the
+        # using file's keys are still unique in memory.
+        by_rec = {r["name"]: r for r in result.get("_records") or []}
+        base = sorted(members,
+                      key=lambda m: (-(by_rec.get(m) or {}).get("rows", 0),
+                                     -len((by_rec.get(m) or {}).get(
+                                         "columns", [])), m))[0]
+        lines.append(f"use {source[base]}, clear")
+        in_memory = {base}
+        unique_in_memory = {
+            column.lower()
+            for column, meta in ((by_rec.get(base) or {}).get(
+                "key_meta") or {}).items()
+            if meta.get("exact_unique")}
+        remaining = [m for m in members if m != base]
+        step = 0
+        while remaining:
+            def rank(link: dict[str, Any]) -> tuple:
+                order = {"m:1": 0, "1:1": 0, "1:m": 1}.get(
+                    link.get("cardinality", ""), 2)
+                return (order, -link.get("overlap", 0.0), link["a"],
+                        link["b"])
+
+            candidates = sorted(
+                (l for l in group["links"]
+                 if (l["a"] in in_memory) != (l["b"] in in_memory)
+                 and (l["a"] in remaining or l["b"] in remaining)),
+                key=rank)
+            if not candidates:
+                for member in remaining:
+                    lines.append(f"* {member}: no measured link reaches it "
+                                 "from the assembled frame; not merged.")
+                break
+            link = candidates[0]
+            member = link["b"] if link["a"] in in_memory else link["a"]
+            key = ((link.get("rename") or {}).get("to") or link["on"])
+            member_exact = bool(((by_rec.get(member) or {}).get(
+                "key_meta") or {}).get(
+                key if not link.get("rename")
+                or (link.get("rename") or {}).get("in") != member
+                else (link.get("rename") or {}).get("from"),
+                {}).get("exact_unique"))
+            memory_unique = key.lower() in unique_in_memory
+            if member_exact and memory_unique:
+                merge_type = "1:1"
+            elif member_exact:
+                merge_type = "m:1"
+            elif memory_unique:
+                merge_type = "1:m"
+                lines.append("* the master must be unique on "
+                             f"{key} at this point; it is, by the "
+                             "measured keys above.")
+            else:
+                lines.append(
+                    f"* {member} links on {key}, but neither the "
+                    "assembled frame nor the file is unique on it "
+                    "(m:m): no merge is proposed. See the issues.")
+                remaining.remove(member)
+                in_memory.add(member)
+                continue
+            step += 1
+            full_match = (link.get("overlap") == 1.0
+                          and len(set(link.get("sizes") or [0, 1])) == 1)
+            if full_match:
+                options = ", assert(match) nogenerate"
+            else:
+                options = f", generate(_mrg{step})"
+            lines.append(f"merge {merge_type} {key} using "
+                         f"{source[member]}{options}")
+            if not full_match:
+                lines.append(f"* tab _mrg{step} lists the orphans; drop "
+                             f"_mrg{step} when reviewed.")
+            member_meta = (by_rec.get(member) or {}).get("key_meta") or {}
+            if merge_type == "1:m":
+                unique_in_memory = {
+                    column.lower() for column, meta in member_meta.items()
+                    if meta.get("exact_unique")}
+            elif merge_type == "1:1":
+                unique_in_memory |= {
+                    column.lower() for column, meta in member_meta.items()
+                    if meta.get("exact_unique")}
+            in_memory.add(member)
+            remaining.remove(member)
         produced[group["set"]] = f"assembled_{group['set']}"
         lines.append(f'tempfile {produced[group["set"]]}')
         lines.append(f'save "`{produced[group["set"]]}\'"')
         lines.append("")
 
     for append in result["appends"]:
-        one, two = append["sets"]
-        for name in (one, two):
+        labels = append["sets"]
+        for name in labels:
             if name not in produced:
-                group = next(g for g in result["merge_sets"] if g["set"] == name)
+                group = next(g for g in result["merge_sets"]
+                             if g["set"] == name)
                 produced[name] = group["members"][0]
-        lines.append(f"* ---- append set {one} + set {two} ----")
-        first, second = produced[one], produced[two]
+        lines.append("* ---- append " + " + ".join(
+            f"set {label}" for label in labels) + " ----")
+        for caveat in append.get("caveats") or []:
+            lines.append(f"* {caveat}")
+        for column in append.get("dtype_conflicts") or []:
+            lines.append(f"* {column} is text in one part and numeric in "
+                         "another; Stata's append will refuse it. Align "
+                         "the type first; never use force.")
 
         def ref(name: str) -> str:
-            return f'"`{name}\'"' if name.startswith("assembled_") else f'"{name}"'
+            return (f'"`{name}\'"' if name.startswith("assembled_")
+                    else f'"{name}"')
 
-        lines.append(f"use {ref(first)}, clear")
-        lines.append(f"append using {ref(second)}")
+        def stem(label: str) -> str:
+            part = produced[label]
+            return label if part.startswith("assembled_") else Path(part).stem
+
+        first_label, *rest_labels = labels
+        lines.append(f"use {ref(produced[first_label])}, clear")
+        lines.append(f'gen {GLD_SOURCE_VAR} = "{stem(first_label)}"')
+        for label in rest_labels:
+            lines.append(f"append using {ref(produced[label])}")
+            lines.append(f'replace {GLD_SOURCE_VAR} = "{stem(label)}" '
+                         f"if missing({GLD_SOURCE_VAR})")
+        lines.append(f"* {GLD_SOURCE_VAR} says which part each row came "
+                     "from; the harmonizer maps it to the wave variable.")
         lines.append("")
 
     if result["issues"]:
@@ -910,12 +1276,11 @@ def terminal_report(result: dict[str, Any]) -> None:
             data = next(d for d in datasets if d["name"] == member)
             say(f"    {member}  ({data['rows']:,} rows)")
     for append in result["appends"]:
-        say(f"  then APPEND {append['sets'][0]} + {append['sets'][1]}"
-            f"  ==>  {append['rows']:,} rows", "cyan")
-        if append.get("caveat"):
-            notes.append(f"append {append['sets'][0]} + {append['sets'][1]}: "
-                         + append["caveat"])
-            say(f"    [{len(notes)}] {append['caveat']}", "yellow")
+        joined = " + ".join(append["sets"])
+        say(f"  then APPEND {joined}  ==>  {append['rows']:,} rows", "cyan")
+        for caveat in append.get("caveats") or []:
+            notes.append(f"append {joined}: {caveat}")
+            say(f"    [{len(notes)}] {caveat}", "yellow")
     if single and (multi or result["appends"]):
         names = ", ".join(g["members"][0] for g in single)
         say(f"  standing alone: {names}", "dim")
@@ -925,8 +1290,10 @@ def terminal_report(result: dict[str, Any]) -> None:
     if not result["links"]:
         say("  no measured links.")
     for link in result["links"]:
+        kind = link.get("cardinality", "")
         say(f"  {link['a']} + {link['b']}  on {link['on']}  "
-            f"({link['overlap']:.1%} of ids match)")
+            f"({link['overlap']:.1%} of ids match"
+            + (f", {kind}" if kind else "") + ")")
     for issue in result["issues"]:
         notes.append(issue)
         say(f"  [{len(notes)}] {issue}", "yellow")
@@ -951,7 +1318,9 @@ def write_reports(result: dict[str, Any], out_dir: Path) -> None:
         lines.append(f"* set {group['set']}: " + ", ".join(group["members"]))
     lines += ["", "## Appends", ""]
     for append in result["appends"]:
-        lines.append(f"* set {append['sets'][0]} + set {append['sets'][1]}")
+        lines.append("* " + " + ".join(f"set {label}"
+                                       for label in append["sets"])
+                     + f" ({append['rows']:,} rows)")
     lines += ["", "## Issues", ""]
     lines += [f"* {issue}" for issue in result["issues"]] or ["* none"]
     (out_dir / "dataset_relationships.md").write_text(

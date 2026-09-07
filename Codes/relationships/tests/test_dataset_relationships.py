@@ -426,3 +426,212 @@ class TestThePanelGuard(SurveyCase):
         self.assertEqual("CONSIDER", self.verdict(result, "wave2.dta"))
         self.assertIn("too large to value-compare",
                       " ".join(result["issues"]))
+
+
+def digit_person_frame(start_id: int = 0, n: int = N,
+                       members: int = 4) -> pd.DataFrame:
+    """A person file whose hhid is a repeated DIGIT key (group shape)."""
+    return pd.DataFrame({
+        "hhid": [1000 + (start_id + i) // members for i in range(n)],
+        "pid": [start_id + i for i in range(n)],
+        "age": RNG.integers(0, 95, n),
+        "sex": RNG.choice([1, 2], n),
+        "weight": RNG.uniform(50, 900, n).round(6),
+    })
+
+
+def household_frame(n_households: int = N // 4) -> pd.DataFrame:
+    return pd.DataFrame({
+        "hhid": [1000 + i for i in range(n_households)],
+        "hhweight": RNG.uniform(100, 2000, n_households).round(6),
+    })
+
+
+class TestGroupKeysAndCardinality(SurveyCase):
+    """Finding 1 and 6: the household-to-person merge exists, and every
+    merge carries its measured type instead of a hardcoded 1:1."""
+
+    def do_text(self, result) -> str:
+        self.out.mkdir(exist_ok=True)
+        path = rel.write_assembly_do(result, self.out, self.stata)
+        return path.read_text() if path else ""
+
+    def test_a_household_file_links_m_to_1(self) -> None:
+        self.write("person.dta", digit_person_frame())
+        self.write("household.dta", household_frame())
+        result = self.analyze()
+        self.assertEqual(1, len(result["links"]),
+                         "the repeated hhid must link to the unique one")
+        link = result["links"][0]
+        self.assertEqual("hhid", link["on"])
+        self.assertIn(link["cardinality"], ("m:1", "1:m"))
+        text = self.do_text(result)
+        self.assertIn("merge m:1 hhid using", text,
+                      "the person file is the base, so the household "
+                      "attributes merge m:1 onto it")
+        self.assertNotIn("merge 1:1 hhid", text)
+
+    def test_a_household_roster_is_rescued_by_its_group_link(self) -> None:
+        """The other half of finding 1: a bare roster (hhid plus one
+        count) has no GLD shape of its own and used to stay DISMISSED."""
+        roster = household_frame()
+        roster["hsize"] = RNG.integers(1, 12, len(roster))
+        roster = roster[["hhid", "hsize"]]
+        self.write("person.dta", digit_person_frame())
+        self.write("roster.dta", roster)
+        result = self.analyze()
+        self.assertEqual("CONSIDER", self.verdict(result, "roster.dta"))
+        row = next(d for d in result["datasets"] if d["name"] == "roster.dta")
+        self.assertIn("auxiliary", row["why"])
+
+    def test_a_long_format_file_merges_m_to_1_not_1_to_1(self) -> None:
+        person = digit_person_frame()
+        activity = pd.DataFrame({
+            "pid": np.repeat(np.arange(N), 3),
+            "activity": RNG.integers(1, 9, N * 3),
+            "hours": RNG.uniform(0, 60, N * 3).round(2),
+        })
+        self.write("person.dta", person)
+        self.write("activity.dta", activity)
+        result = self.analyze()
+        self.assertEqual(1, len(result["links"]))
+        text = self.do_text(result)
+        self.assertIn("merge m:1 pid using", text,
+                      "the activity file is the base (more rows), and "
+                      "the person attributes merge m:1 onto it")
+        self.assertNotIn("merge 1:1 pid", text)
+
+    def test_a_pair_unique_on_neither_side_is_an_issue_not_a_merge(self) -> None:
+        one = digit_person_frame()
+        two = pd.DataFrame({
+            "hhid": [1000 + i // 3 for i in range(300)],
+            "spend": RNG.uniform(10, 500, 300).round(2),
+        })
+        self.write("person.dta", one)
+        self.write("spending.dta", two)
+        result = self.analyze()
+        self.assertEqual([], result["links"])
+        issues = " ".join(result["issues"])
+        self.assertIn("m:m shape", issues)
+        self.assertIn("no merge is proposed", issues)
+
+    def test_missing_keys_are_named_on_the_link(self) -> None:
+        person = digit_person_frame().astype({"pid": "float64"})
+        person.loc[person.index[:3], "pid"] = np.nan
+        self.write("person.dta", person)
+        self.write("employ.dta", employ_frame())
+        result = self.analyze()
+        self.assertIn("carry a missing pid", " ".join(result["issues"]))
+
+
+class TestAppendGroups(SurveyCase):
+    """Findings 3, 8, 9: quarters become ONE marked chain, near-miss
+    schemas still append, and a subset extract stays out."""
+
+    def do_text(self, result) -> str:
+        self.out.mkdir(exist_ok=True)
+        path = rel.write_assembly_do(result, self.out, self.stata)
+        return path.read_text() if path else ""
+
+    def quarters(self, count: int = 4) -> None:
+        for q in range(count):
+            self.write(f"q{q + 1}.dta", person_frame(start_id=q * N))
+
+    def test_four_quarters_are_one_chain_with_a_source_variable(self) -> None:
+        self.quarters()
+        result = self.analyze()
+        self.assertEqual(1, len(result["appends"]),
+                         "one group, not six pairs")
+        entry = result["appends"][0]
+        self.assertEqual(4, len(entry["sets"]))
+        self.assertEqual(4 * N, entry["rows"], "no pairwise double count")
+        text = self.do_text(result)
+        self.assertEqual(3, text.count("append using"),
+                         "one chain: use the first, append the other three")
+        self.assertEqual(1, text.count("use "), "one chain, one use")
+        self.assertIn('gen gld_append_source = "q1"', text)
+        for q in (2, 3, 4):
+            self.assertIn(f'replace gld_append_source = "q{q}" '
+                          "if missing(gld_append_source)", text)
+
+    def test_a_quarter_with_one_extra_variable_still_appends(self) -> None:
+        self.write("q1.dta", person_frame())
+        extra = person_frame(start_id=N)
+        extra["province"] = RNG.integers(1, 9, N)
+        self.write("q2.dta", extra)
+        result = self.analyze()
+        self.assertEqual(1, len(result["appends"]))
+        caveats = " ".join(result["appends"][0].get("caveats") or [])
+        self.assertIn("province", caveats)
+        self.assertIn("fills them with missing", caveats)
+
+    def test_a_subset_extract_never_joins_the_group(self) -> None:
+        self.write("q1.dta", person_frame())
+        extract = person_frame(start_id=N)[["pid", "age"]]
+        self.write("extract.dta", extract)
+        result = self.analyze()
+        self.assertEqual([], result["appends"],
+                         "containment says twin, jaccard says extract")
+
+    def test_conflicting_value_labels_across_parts_are_an_issue(self) -> None:
+        import pyreadstat  # noqa: PLC0415
+
+        one, two = person_frame(), person_frame(start_id=N)
+        pyreadstat.write_dta(
+            one, str(self.stata / "q1.dta"),
+            variable_value_labels={"sex": {1: "Male", 2: "Female"}})
+        pyreadstat.write_dta(
+            two, str(self.stata / "q2.dta"),
+            variable_value_labels={"sex": {1: "Man", 2: "Woman"}})
+        result = self.analyze()
+        self.assertIn("different meanings", " ".join(result["issues"]))
+
+    def test_a_panel_pair_reenters_the_append_list_with_its_caveat(self) -> None:
+        """The heuristics judge's catch: when the twin guard says
+        'repeated measurement', the pair must still be PROPOSED as an
+        append with the caveat, not silently dropped."""
+        one = person_frame()
+        two = one.copy()
+        two["age"] = one["age"] + 1
+        two["weight"] = RNG.uniform(50, 900, N).round(6)
+        self.write("wave1.dta", one)
+        self.write("wave2.dta", two)
+        result = self.analyze()
+        self.assertEqual(1, len(result["appends"]))
+        caveats = " ".join(result["appends"][0].get("caveats") or [])
+        self.assertIn("A person decides the shape", caveats)
+
+
+class TestChainEmission(SurveyCase):
+    """Finding 10: the emitted key always belongs to a link whose other
+    end is already in memory, and diagnostics survive the chain."""
+
+    def do_text(self, result) -> str:
+        self.out.mkdir(exist_ok=True)
+        path = rel.write_assembly_do(result, self.out, self.stata)
+        return path.read_text() if path else ""
+
+    def test_a_three_file_chain_walks_the_links(self) -> None:
+        person = digit_person_frame()
+        employ = pd.DataFrame({
+            "pid": np.arange(N),
+            "employed": RNG.choice([0, 1], N),
+            "hours": RNG.uniform(0, 60, N).round(2),
+        })
+        self.write("person.dta", person)
+        self.write("employ.dta", employ)
+        self.write("household.dta", household_frame())
+        result = self.analyze()
+        text = self.do_text(result)
+        self.assertIn("merge 1:1 pid using", text)
+        self.assertIn("merge m:1 hhid using", text)
+
+    def test_partial_overlap_keeps_the_merge_diagnostics(self) -> None:
+        self.write("person.dta", person_frame())
+        self.write("employ.dta", employ_frame(start_id=N // 2))
+        result = self.analyze()
+        text = self.do_text(result)
+        self.assertIn("generate(_mrg", text,
+                      "orphan evidence must survive the merge")
+        self.assertNotIn("nogenerate", text.split("generate(_mrg")[0]
+                         .split("merge")[-1])
