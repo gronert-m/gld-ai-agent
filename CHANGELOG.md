@@ -11,11 +11,13 @@ written for a person, not for a programmer. The rules:
 3. Each entry says three things: what changed, why it changed, and
    what you will see differently.
 4. Newest entries go on top. Every entry names its commits, so the
-   code that made the change is one click away.
+   code that made the change is one click away. An entry that ships in
+   the same commit as its change gets its hash stamped in the next
+   push, since a commit cannot know its own hash.
 
 ---
 
-## 2026-09-07 — Disagreements are recorded, name clashes are refused (`dc140fe`)
+## 2026-09-07 — Disagreements are recorded, name clashes are refused (`af964b3`)
 
 **What changed.** Three smaller fixes from the same review that drove
 the last two entries.
