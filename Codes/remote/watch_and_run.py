@@ -17,6 +17,11 @@ scheduler (Windows Task Scheduler, or cron). Each tick:
      output, a small status file, and copies of the run logs and key
      reports. Commit and push, so the requesting machine can pull and
      read the trace.
+  4. Rewrite runs/.last_tick.txt: the time and what the tick did,
+     including a crash. The file stays local, never pushed. It is the
+     robot's proof of life; a glance at it answers "is the watcher
+     alive?". A tick that leaves because another tick still holds the
+     lock does not touch the file; the running tick owns it.
 
 Only the commands on the allowlist run, with their own launchers; a
 request never carries a program of its own. --no-chat is always added
@@ -31,6 +36,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import time
 import platform
 import shutil
 import subprocess
@@ -42,6 +49,7 @@ REPO = Path(__file__).resolve().parents[2]
 REQUESTS = REPO / "runs" / "requests"
 RESULTS = REPO / "runs" / "results"
 LOCK = REPO / "runs" / ".watcher.lock"
+HEARTBEAT = REPO / "runs" / ".last_tick.txt"
 RUN_TIMEOUT_SECONDS = 2 * 60 * 60
 
 # What a request may run, and how this machine launches it. A request
@@ -176,12 +184,54 @@ def _git(*args: str) -> int:
     is harmless. gc.auto=0 skips that tidy-up during ticks entirely.
     A person runs git gc by hand when needed, with OneDrive paused.
     """
-    import os  # noqa: PLC0415
-
     env = {**os.environ, "GIT_ASK_YESNO": "false",
            "GIT_TERMINAL_PROMPT": "0"}
     return subprocess.run(["git", "-c", "gc.auto=0", *args],
                           cwd=REPO, env=env).returncode
+
+
+def _write_heartbeat(text: str) -> None:
+    """One line of proof that the robot ticked. Local only, never pushed.
+
+    The write goes to a scratch file first and then replaces the real
+    one in a single step, so a reader (or the sync client) never sees
+    a half-written heartbeat.
+    """
+    try:
+        stamp = datetime.now(timezone.utc).astimezone().isoformat(
+            timespec="seconds")
+        scratch = HEARTBEAT.with_name(HEARTBEAT.name + ".tmp")
+        scratch.write_text(f"last tick: {stamp}\n{text}\n",
+                           encoding="utf-8")
+        os.replace(scratch, HEARTBEAT)
+    except OSError as exc:
+        print(f"could not write the heartbeat: {exc}", file=sys.stderr)
+
+
+def _acquire_lock():
+    """Take the one-tick-at-a-time lock, or return None.
+
+    A tick killed mid-run (power loss, a forced stop) skips its
+    cleanup and leaves the lock behind, and every later tick would
+    bounce off it forever. So a lock older than the run limit plus a
+    margin counts as abandoned and is removed. A live long tick
+    refreshes the lock's timestamp between requests, so it is never
+    mistaken for a dead one.
+    """
+    for _ in range(2):
+        try:
+            return LOCK.open("x")
+        except FileExistsError:
+            try:
+                age = time.time() - LOCK.stat().st_mtime
+            except OSError:
+                continue  # the lock vanished under us; try once more
+            if age <= RUN_TIMEOUT_SECONDS + 600:
+                return None
+            print("removing an abandoned lock; a previous tick died "
+                  "holding it.")
+            LOCK.unlink(missing_ok=True)
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -197,15 +247,16 @@ def main(argv: list[str] | None = None) -> int:
     # One watcher at a time: overlapping scheduler ticks must not run
     # the same request twice.
     LOCK.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        lock = LOCK.open("x")
-    except FileExistsError:
+    lock = _acquire_lock()
+    if lock is None:
         print("another tick is still running; leaving.")
         return 0
     try:
+        _write_heartbeat("tick in progress.")
         if not args.no_git and _git("pull", "--ff-only") != 0:
             print("git pull failed; not running anything on a stale tree.",
                   file=sys.stderr)
+            _write_heartbeat("git pull failed; did not run.")
             return 1
         ran = []
         for request in pending_requests():
@@ -217,16 +268,27 @@ def main(argv: list[str] | None = None) -> int:
                     else f"refused: {status.get('refused')}")
             print(f"  {word}")
             ran.append((request["id"], word))
+            try:
+                os.utime(LOCK)  # a long tick must not look abandoned
+            except OSError:
+                pass
+        summary = "; ".join(f"{rid}: {word}" for rid, word in ran)
         if ran and not args.no_git:
             _git("add", str(RESULTS))
-            summary = "; ".join(f"{rid}: {word}" for rid, word in ran)
             if _git("commit", "-m", f"Run results: {summary}"[:200]) == 0:
                 if _git("push") != 0:
                     # Someone pushed meanwhile; take theirs, then ours.
                     _git("pull", "--rebase")
                     _git("push")
-        if not ran:
+        if ran:
+            _write_heartbeat(f"processed {summary}")
+        else:
             print("nothing to run.")
+            _write_heartbeat("nothing to run.")
+    except Exception as exc:
+        # The heartbeat must not miss the one outcome it exists for.
+        _write_heartbeat(f"tick crashed: {type(exc).__name__}: {exc}")
+        raise
     finally:
         lock.close()
         LOCK.unlink(missing_ok=True)

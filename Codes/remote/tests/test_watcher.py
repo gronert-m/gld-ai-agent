@@ -120,6 +120,69 @@ class WatcherCase(unittest.TestCase):
         self.assertEqual(1, len(copies))
         self.assertEqual("# the log", copies[0].read_text())
 
+    def _patch_tick_files(self):
+        tmp = Path(self._tmp.name)
+        for attr, name in (("LOCK", ".watcher.lock"),
+                           ("HEARTBEAT", ".last_tick.txt")):
+            patcher = mock.patch.object(watcher, attr,
+                                        tmp / "runs" / name)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return tmp / "runs" / ".last_tick.txt"
+
+    def test_an_empty_tick_writes_the_heartbeat(self):
+        beat_file = self._patch_tick_files()
+        self.assertEqual(0, watcher.main(["--no-git"]))
+        beat = beat_file.read_text()
+        self.assertIn("last tick:", beat)
+        self.assertIn("nothing to run.", beat)
+
+    def test_a_working_tick_writes_what_ran(self):
+        beat_file = self._patch_tick_files()
+        self.write_request("r1")
+        with mock.patch.object(watcher, "run_request",
+                               return_value={"exit_code": 0}):
+            self.assertEqual(0, watcher.main(["--no-git"]))
+        self.assertIn("processed r1: exit 0", beat_file.read_text())
+
+    def test_a_failed_pull_writes_the_heartbeat(self):
+        beat_file = self._patch_tick_files()
+        with mock.patch.object(watcher, "_git", return_value=1):
+            self.assertEqual(1, watcher.main([]))
+        self.assertIn("git pull failed", beat_file.read_text())
+
+    def test_a_crashing_tick_still_writes_the_heartbeat(self):
+        beat_file = self._patch_tick_files()
+        self.write_request("r1")
+        with mock.patch.object(watcher, "run_request",
+                               side_effect=OSError("boom")):
+            with self.assertRaises(OSError):
+                watcher.main(["--no-git"])
+        self.assertIn("tick crashed: OSError: boom",
+                      beat_file.read_text())
+        self.assertFalse(watcher.LOCK.exists(),
+                         "a crash must still release the lock")
+
+    def test_a_fresh_lock_leaves_the_heartbeat_alone(self):
+        beat_file = self._patch_tick_files()
+        watcher.LOCK.write_text("held by a live tick")
+        beat_file.write_text("the holder's words")
+        self.assertEqual(0, watcher.main(["--no-git"]))
+        self.assertEqual("the holder's words", beat_file.read_text(),
+                         "the running tick owns the heartbeat")
+
+    def test_an_abandoned_lock_is_removed_and_the_tick_runs(self):
+        import os
+        import time
+
+        beat_file = self._patch_tick_files()
+        watcher.LOCK.write_text("left by a dead tick")
+        old = time.time() - (watcher.RUN_TIMEOUT_SECONDS + 700)
+        os.utime(watcher.LOCK, (old, old))
+        self.assertEqual(0, watcher.main(["--no-git"]))
+        self.assertIn("nothing to run.", beat_file.read_text())
+        self.assertFalse(watcher.LOCK.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

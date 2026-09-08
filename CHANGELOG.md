@@ -17,6 +17,34 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-08 — The robot leaves a proof of life (`see next push for hash`)
+
+**What changed.** Every watcher tick now writes one small file on the
+running machine, `runs/.last_tick.txt`: the time and what the tick
+did ("tick in progress.", "nothing to run.", "processed <id>: exit
+0", "git pull failed; did not run.", or "tick crashed: ..."). The
+file stays on the laptop and is never pushed.
+
+An adversarial review of the change then drove four more fixes:
+
+1. A tick that crashes still writes the heartbeat before it dies. The
+   file must not miss the one outcome it exists for.
+2. A tick that dies holding the lock no longer wedges the watcher
+   forever. A lock older than the run limit counts as abandoned and
+   is removed; a live long tick refreshes its lock so it is never
+   mistaken for a dead one.
+3. The file is replaced in one step, never truncated in place, so a
+   reader never sees it half-written. A failed write prints a warning
+   instead of staying silent.
+4. A refused request is reported as "processed", not "ran", because
+   it never ran.
+
+**Why.** A quiet tick used to leave no trace, so "is the robot alive?"
+had no easy answer. Now one glance at one file answers it.
+
+**What you will see.** Open `runs\.last_tick.txt` in the repo folder
+on the laptop. It shows the last tick that owned the file.
+
 ## 2026-09-08 — The watcher never waits for an answer (`0f7f9bd`)
 
 **What changed.** On Windows, git asks "Deletion of directory failed.

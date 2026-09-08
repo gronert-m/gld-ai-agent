@@ -158,6 +158,13 @@ person.
 request produces: the full console output, a small status file (exit
 code, machine, times), and copies of the run's own reports.
 
+**Heartbeat.** One small file on the running machine
+(`runs/.last_tick.txt`) that the watcher rewrites at every tick it
+owns: started, finished, crashed, or stopped by a failed pull. It
+stays local and is never pushed. It answers "is the robot alive?" at
+a glance. A tick that leaves because another tick is still running
+does not touch it; the running tick owns it.
+
 ## Conversion
 
 **Upgrade.** Turning a file the pipeline cannot read into one it can:
