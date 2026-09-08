@@ -18,3 +18,12 @@ still need a person at the running machine.
 The results carry survey METADATA (file names, variable names, counts,
 verdicts) into this private repository — never the data itself. Run
 the watcher with `--status-only` to keep even the metadata local.
+
+## From a chat
+
+The intended way to use this mailbox: tell the chat agent on the Mac
+"run harmonization-readiness on <survey>". The agent writes the
+request, pushes it, watches GitHub in the background, and reads the
+result back when the laptop answers. The person types nothing on the
+laptop. Actions and billable steps still need a person there; a
+remote run only looks and reports.
