@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-08 — The watcher never waits for an answer (`4857469`)
+## 2026-09-08 — The watcher never waits for an answer (`0f7f9bd`)
 
 **What changed.** On Windows, git sometimes asks "Deletion of directory
 failed. Should I try again?" when the antivirus briefly locks a file
