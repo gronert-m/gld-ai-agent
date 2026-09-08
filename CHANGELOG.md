@@ -19,15 +19,18 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-08 — The watcher never waits for an answer (`0f7f9bd`)
 
-**What changed.** On Windows, git sometimes asks "Deletion of directory
-failed. Should I try again?" when the antivirus briefly locks a file
-git is tidying up. A scheduled watcher tick has nobody to answer, so
-the watcher now runs git in a mode where it cannot ask questions: it
-takes "no" on its own (the leftover is one empty folder, harmless) and
-skips the tidy-up during ticks altogether.
+**What changed.** On Windows, git asks "Deletion of directory failed.
+Should I try again?" when another program holds a lock on git's
+internal files while git tidies them up. On the work laptop that
+program is OneDrive: the repository sits in a OneDrive-synced folder,
+and OneDrive locks the files while it uploads them. A scheduled
+watcher tick has nobody to answer, so the watcher now runs git in a
+mode where it cannot ask questions: it takes "no" on its own (the
+leftover is harmless) and skips the tidy-up during ticks altogether.
 
-**Why.** The first real laptop setup hit exactly this question when run
-by hand. By hand you can type y; the scheduler cannot.
+**Why.** The first real laptop setup hit this question dozens of times
+in a row. By hand you can answer; the scheduler cannot. The durable
+fix is a clone outside OneDrive; the watcher now survives either way.
 
 **What you will see.** Nothing — which is the point. Ticks never stall.
 

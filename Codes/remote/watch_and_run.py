@@ -168,12 +168,13 @@ def _copy_artifacts(survey: Path, out_dir: Path) -> None:
 def _git(*args: str) -> int:
     """Run git the unattended way.
 
-    GIT_ASK_YESNO=false: on Windows, git sometimes asks "Deletion of
-    directory failed. Should I try again?" when the antivirus briefly
-    locks a file it is tidying up; a scheduled tick has nobody to
-    answer, so git must take no and move on (the leftover is an empty
-    folder, harmless). gc.auto=0 skips that tidy-up during ticks
-    entirely; git does it later on its own schedule.
+    GIT_ASK_YESNO=false: on Windows, git asks "Deletion of directory
+    failed. Should I try again?" when another program holds a lock on
+    a file git is tidying up. On the work laptop the lock comes from
+    OneDrive, which syncs the repository folder. A scheduled tick has
+    nobody to answer, so git must take no and move on; the leftover
+    is harmless. gc.auto=0 skips that tidy-up during ticks entirely.
+    A person runs git gc by hand when needed, with OneDrive paused.
     """
     import os  # noqa: PLC0415
 
