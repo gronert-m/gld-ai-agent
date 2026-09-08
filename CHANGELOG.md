@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-08 — A slip of the key costs nothing (`see next push for hash`)
+## 2026-09-08 — A slip of the key costs nothing (`8df209c`)
 
 **What changed.** In the year conversation, typing "back" (or "b") at
 the "Why is it acceptable?" prompt cancels the waive and asks the
