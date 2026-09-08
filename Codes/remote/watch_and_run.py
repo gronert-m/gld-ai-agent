@@ -180,11 +180,12 @@ def _git(*args: str) -> int:
 
     GIT_ASK_YESNO=false: on Windows, git asks "Deletion of directory
     failed. Should I try again?" when another program holds a lock on
-    a file git is tidying up. On the work laptop the lock comes from
-    OneDrive, which syncs the repository folder. A scheduled tick has
-    nobody to answer, so git must take no and move on; the leftover
-    is harmless. gc.auto=0 skips that tidy-up during ticks entirely.
-    A person runs git gc by hand when needed, with OneDrive paused.
+    a file git is tidying up. The repository once lived in a
+    OneDrive-synced folder and hit exactly this; any sync client or
+    virus scanner can do the same. A scheduled tick has nobody to
+    answer, so git must take no and move on; the leftover is
+    harmless. gc.auto=0 skips that tidy-up during ticks entirely.
+    A person runs git gc by hand when needed.
     """
     env = {**os.environ, "GIT_ASK_YESNO": "false",
            "GIT_TERMINAL_PROMPT": "0"}
