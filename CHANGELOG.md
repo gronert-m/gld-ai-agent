@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-08 — A locked file is named in plain words (`see next push for hash`)
+## 2026-09-08 — A locked file is named in plain words (`f86e987`)
 
 **What changed.** When a move fails because another program holds the
 file, the screen no longer shows a Windows error code. It says which
