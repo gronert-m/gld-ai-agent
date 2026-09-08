@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-08 — The doc check talks through its findings (`see next push for hash`)
+## 2026-09-08 — The doc check talks through its findings (`207d7aa`)
 
 **What changed.** Three things, all on the document check.
 
