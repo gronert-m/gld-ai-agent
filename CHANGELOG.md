@@ -17,6 +17,22 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-08 — A file move outlasts a moment's lock (`see next push for hash`)
+
+**What changed.** The first real archive action failed with "the
+process cannot access the file because it is being used by another
+process". The surveys live in a folder OneDrive syncs, and the sync
+(or an open Excel window, or the preview pane) can hold a file for a
+moment. Every archive and ReadMe move now retries for up to two
+seconds before giving up. A file that stays held still fails, with
+the same honest message.
+
+**Why.** A person's yes must not be lost to a lock that was gone one
+second later.
+
+**What you will see.** The action just works. If it still fails, the
+file really is open somewhere: close it and approve again.
+
 ## 2026-09-08 — The doc check talks through its findings (`207d7aa`)
 
 **What changed.** Three things, all on the document check.

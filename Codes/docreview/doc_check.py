@@ -37,6 +37,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -920,6 +921,26 @@ def step_stale(step: dict[str, Any], doc_dir: Path | str) -> str:
     return ""
 
 
+def _replace_with_retry(source: Path, target: Path) -> None:
+    """source.replace(target), retried briefly on a Windows file lock.
+
+    The surveys live in folders a sync client watches (OneDrive holds
+    the GLD library), and a sync upload, an open Excel window, or the
+    Explorer preview pane can hold a file for a moment. WinError 32
+    surfaces as PermissionError. Three short retries outlast a
+    transient lock; a real hold still fails, honestly, in under two
+    seconds.
+    """
+    for attempt in range(4):
+        try:
+            source.replace(target)
+            return
+        except PermissionError:
+            if attempt == 3:
+                raise
+            time.sleep(0.5)
+
+
 def say_failed(text: str) -> None:
     """The red line the person asked for, word for word."""
     ui = _ui()
@@ -960,7 +981,7 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
         else:
             try:
                 archive.mkdir(parents=True, exist_ok=True)
-                source.replace(target)
+                _replace_with_retry(source, target)
             except OSError as exc:
                 problem = str(exc)
         if problem:
@@ -1082,7 +1103,7 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
                         log.record("folder_created",
                                    path=f"Doc/{Path(TECHNICAL).name}",
                                    actor="person")
-                    source.replace(technical / name)
+                    _replace_with_retry(source, technical / name)
                 except OSError as exc:
                     problem = str(exc)
             if problem:

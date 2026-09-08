@@ -208,6 +208,31 @@ class TestArchiveExecution(FlowCase):
         self.assertIn("is not at the top of Doc", outcome["failed"][0][1])
 
 
+class TestLockedFileRetry(unittest.TestCase):
+    class FakeSource:
+        def __init__(self, failures):
+            self.failures = failures
+            self.calls = 0
+
+        def replace(self, target):
+            self.calls += 1
+            if self.calls <= self.failures:
+                raise PermissionError(32, "used by another process")
+
+    def test_a_transient_lock_is_outlasted(self):
+        source = self.FakeSource(failures=2)
+        with mock.patch.object(doc_check.time, "sleep"):
+            doc_check._replace_with_retry(source, Path("x"))
+        self.assertEqual(3, source.calls)
+
+    def test_a_real_hold_still_fails_honestly(self):
+        source = self.FakeSource(failures=10)
+        with mock.patch.object(doc_check.time, "sleep"):
+            with self.assertRaises(PermissionError):
+                doc_check._replace_with_retry(source, Path("x"))
+        self.assertEqual(4, source.calls, "four tries, then the truth")
+
+
 class TestChatActionGuard(FlowCase):
     def _tools(self, step):
         import survey_tools
