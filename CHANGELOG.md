@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-08 — The robot leaves a proof of life (`see next push for hash`)
+## 2026-09-08 — The robot leaves a proof of life (`562019f`)
 
 **What changed.** Every watcher tick now writes one small file on the
 running machine, `runs/.last_tick.txt`: the time and what the tick
