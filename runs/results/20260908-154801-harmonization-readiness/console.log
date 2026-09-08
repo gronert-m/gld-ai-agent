@@ -1,0 +1,48 @@
+harmonization readiness � THA_2003_LFS-Q1 � 2026-09-08 13:02
+reports: C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\THA\THA_2003_LFS-Q1\THA_2003_LFS-Q1_V01_M_V04_A_GLD\Work\harmonization-readiness
+
+=== data-check ===
+Data check for THA_2003_LFS-Q1: OK
+2 file(s) in Data/Stata (2 of them .dta), 0 in Data/Original
+2 names: 2 single files, nothing to compare, 0 not checked, 0 to convert
+
+  dataset                  formats  equivalence  issue
+  -----------------------  -------  -----------  -----
+  changwad_subnatid2_prev  .dta     single file
+  lfs461                   .dta     single file
+No issues.
+See C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\THA\THA_2003_LFS-Q1\THA_2003_LFS-Q1_V01_M_V04_A_GLD\Work\harmonization-readiness\metadata\data_check.md
+
+=== conversion ===
+conversion status: Nothing to convert
+   no earlier conversion is recorded; the .dta files were made outside this pipeline.
+Nothing to convert: the data is ready.
+
+=== doc-review ===
+These steps send data to wb_gateway and the calls are BILLABLE.
+
+  1. Classify the documents in Doc. 17 document(s) are at the top of it now. One or more calls each.
+  2. 5 document(s) are already filed in the folders below Doc. They are read to judge the survey and are not sent to the model.
+
+Classifying proposes names and writes a review table. Filing them asks you again, on its own screen, and files nothing until you type yes there.
+
+Yes, y or yeah all mean yes. Anything else means no, including Enter.
+  Type yes to run them:    skipped: not confirmed. No model call was made.
+   skipped: not confirmed
+
+=== summary ===
+
+  state  step        what it found                                time
+  -----  ----------  -------------------------------------------  ----
+  ok     data-check  2 names, 2 single files, nothing to compare  4.9s
+  skip   conversion  nothing left to convert
+  skip   doc-review  not confirmed
+readiness: data_ready
+  
+    nothing outstanding; no dataset had a second copy to compare against
+  
+  Documents have their own row on the board above. Labels are not judged here:
+  they are the next phase, and it starts from this answer.
+next: harmonization-prep C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\THA\THA_2003_LFS-Q1 for variable completeness, labels and dataset relationships
+
+Done. Reports are under C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\THA\THA_2003_LFS-Q1\THA_2003_LFS-Q1_V01_M_V04_A_GLD\Work\harmonization-readiness

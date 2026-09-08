@@ -1,0 +1,6 @@
+{
+  "what": "the actions this run proposes, numbered as the person sees them; 'do proposed action N' means the action with n=N in THIS file",
+  "survey": "THA_2003_LFS-Q1",
+  "state": "BLOCKED",
+  "actions": []
+}
