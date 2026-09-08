@@ -27,10 +27,12 @@ Only the commands on the allowlist run, with their own launchers; a
 request never carries a program of its own. --no-chat is always added
 for the two pipeline commands: a chat with no keyboard is a hang.
 
-Windows Task Scheduler setup (run once, in the repo folder):
+Windows Task Scheduler setup (run once; spell the repo path out in
+full, and keep the repo at a path WITHOUT spaces, because %CD% does
+not expand in PowerShell and a spaced path breaks schtasks quoting):
 
-  schtasks /Create /TN "GLD watcher" /SC MINUTE /MO 5 ^
-    /TR "cmd /c cd /d %CD% && python Codes\\remote\\watch_and_run.py"
+  schtasks /Create /TN "GLD watcher" /SC MINUTE /MO 5
+    /TR "cmd /c cd /d C:\\path\\to\\gld-ai-agent && python Codes\\remote\\watch_and_run.py"
 """
 from __future__ import annotations
 
