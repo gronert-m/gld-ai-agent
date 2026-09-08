@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from vendored import sha256_file
+from vendored import locked_file_message, sha256_file
 
 
 class FilingError(RuntimeError):
@@ -139,7 +139,16 @@ def file_one(src: Path | str, dst: Path | str) -> dict[str, Any]:
             f"source sha256 {from_hash} != landed sha256 {to_hash}; source kept."
         )
 
-    src.unlink()
+    try:
+        src.unlink()
+    except PermissionError:
+        # The verified copy already landed; only the original could not
+        # be removed. Saying WHO holds it beats a Windows error code,
+        # and the next doc-check run offers to archive the leftover
+        # copy, since its bytes now match a filed file.
+        raise FilingError(
+            f"a verified copy landed at {dst.name}, but "
+            + locked_file_message(src))
     return {
         "from": str(src),
         "to": str(dst),

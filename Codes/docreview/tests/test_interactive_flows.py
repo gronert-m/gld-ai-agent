@@ -233,6 +233,37 @@ class TestLockedFileRetry(unittest.TestCase):
         self.assertEqual(4, source.calls, "four tries, then the truth")
 
 
+class TestLockedFileMessages(FlowCase):
+    def test_a_held_archive_names_the_problem_in_plain_words(self):
+        self.top("held.pdf")
+        step = {"kind": "archive_file", "file": "held.pdf", "sentence": "x"}
+        with mock.patch.object(doc_check, "_replace_with_retry",
+                               side_effect=PermissionError(32, "in use")):
+            outcome = doc_check.execute_plan([step], self.doc, self.log)
+        message = outcome["failed"][0][1]
+        self.assertIn("is open in another program", message)
+        self.assertIn("Close it", message)
+        self.assertNotIn("WinError", message)
+
+    def test_a_held_filing_source_says_the_copy_landed(self):
+        import filing
+        src = self.top("report.pdf", b"the report")
+        dst = self.doc / "Questionnaires" / "Q-report.pdf"
+        with mock.patch.object(Path, "unlink",
+                               side_effect=PermissionError(32, "in use")):
+            with self.assertRaises(filing.FilingError) as caught:
+                filing.file_one(src, dst)
+        message = str(caught.exception)
+        self.assertIn("a verified copy landed at Q-report.pdf", message)
+        self.assertIn("is open in another program", message)
+        self.assertTrue(dst.is_file(), "the verified copy stays")
+        self.assertTrue(src.is_file(), "the held original stays too")
+
+    def test_off_windows_the_holder_list_is_empty(self):
+        from vendored import holders_of
+        self.assertEqual([], holders_of(self.doc))
+
+
 class TestChatActionGuard(FlowCase):
     def _tools(self, step):
         import survey_tools

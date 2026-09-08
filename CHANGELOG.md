@@ -17,6 +17,24 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-08 — A locked file is named in plain words (`see next push for hash`)
+
+**What changed.** When a move fails because another program holds the
+file, the screen no longer shows a Windows error code. It says which
+program holds it, by asking Windows directly: "Layout-Q1-46.xls is
+open in Microsoft Excel. Close it there and say yes again." When
+Windows cannot name the holder, the message lists the usual three
+(Excel, the Explorer preview pane, the OneDrive sync). A filing that
+fails at the last step also says the important half out loud: the
+verified copy already landed; only the held original stayed behind,
+and the next run offers to archive it.
+
+**Why.** Requested directly: "we don't want to guess based on that
+unclear error." The person's next move should be in the message.
+
+**What you will see.** A sentence that tells you what to close,
+instead of "[WinError 32] The process cannot access the file".
+
 ## 2026-09-08 — The shortcuts become batch files; the policy wins again (`377f210`)
 
 **What changed.** The setup-shortcuts command now writes plain .bat

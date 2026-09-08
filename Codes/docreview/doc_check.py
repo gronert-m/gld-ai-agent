@@ -982,6 +982,9 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
             try:
                 archive.mkdir(parents=True, exist_ok=True)
                 _replace_with_retry(source, target)
+            except PermissionError:
+                from vendored import locked_file_message  # noqa: PLC0415
+                problem = locked_file_message(source)
             except OSError as exc:
                 problem = str(exc)
         if problem:
@@ -1104,6 +1107,9 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
                                    path=f"Doc/{Path(TECHNICAL).name}",
                                    actor="person")
                     _replace_with_retry(source, technical / name)
+                except PermissionError:
+                    from vendored import locked_file_message  # noqa: PLC0415
+                    problem = locked_file_message(source)
                 except OSError as exc:
                     problem = str(exc)
             if problem:
