@@ -1,0 +1,9 @@
+{
+  "id": "20260908-200456-setup-shortcuts",
+  "command": "setup-shortcuts",
+  "survey": "C:\\Users\\wb510859\\GitHub\\gld-ai-agent",
+  "args": [],
+  "note": "second pass: bat launchers, and remove the profile block the policy refuses",
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-08T20:04:56.035577+00:00"
+}
