@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-08 — The shortcuts become batch files; the policy wins again (`see next push for hash`)
+## 2026-09-08 — The shortcuts become batch files; the policy wins again (`377f210`)
 
 **What changed.** The setup-shortcuts command now writes plain .bat
 launchers into the user's WindowsApps folder (on the PATH by default)
