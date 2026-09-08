@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-08 — The Mac can heal the laptop's shortcuts (`see next push for hash`)
+## 2026-09-08 — The Mac can heal the laptop's shortcuts (`56bc230`)
 
 **What changed.** A new maintenance command, "setup-shortcuts", joins
 the run-request allowlist. It writes one managed block into the
