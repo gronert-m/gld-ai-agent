@@ -758,15 +758,21 @@ def ask_year_questions(rows_of: Any, doc_dir: Path | str,
                        question=f"year mismatch on {name}"[:120])
         doc_check.say_skipped("skipped.")
 
-    def waive(name: str) -> bool:
+    def waive(name: str) -> bool | None:
+        """True: recorded. False: declined or failed. None: go back."""
         try:
             reason = str(confirm("  Why is it acceptable? (Enter keeps "
-                                 f"'{DEFAULT_YEAR_REASON}'): ")).strip()
+                                 f"'{DEFAULT_YEAR_REASON}'; back returns "
+                                 "to the question): ")).strip()
         except EOFError:
             # The keyboard closed mid-question. Silence is never a
             # reason, so nothing is recorded.
             decline(name)
             return False
+        if reason.lower() in ("back", "b"):
+            # A slip of the key costs nothing: no record, no decline,
+            # the question is asked again.
+            return None
         problem = record_screen_waiver(waivers_path, doc_dir, name,
                                        reason or DEFAULT_YEAR_REASON, log)
         if problem:
@@ -794,6 +800,46 @@ def ask_year_questions(rows_of: Any, doc_dir: Path | str,
         doc_check.say_done(name)
         return True
 
+    def converse(name: str) -> bool:
+        """One file's whole conversation. True when anything changed.
+
+        A waive that comes back with "back" re-asks the question it
+        followed: a slip of the key must cost nothing.
+        """
+        while True:
+            answer = answer_of("  Waive it, open the agent, or leave it? "
+                               "(w / a / Enter): ")
+            if answer in ("w", "waive"):
+                outcome = waive(name)
+                if outcome is None:
+                    continue
+                return bool(outcome)
+            if answer in ("a", "agent"):
+                spawn_agent()
+                fresh = doc_check.load_waivers(waivers_path, doc_dir)
+                still = {str(r.get("original_filename"))
+                         for r in year_mismatch_rows(rows_of(), fresh,
+                                                     doc_dir)}
+                if name not in still or not (doc_dir / name).is_file():
+                    doc_check.say_skipped(f"{name} is settled; no "
+                                          "closing question.")
+                    return False
+                while True:
+                    closing = answer_of(f"  Now for {name}: waive it, "
+                                        "archive it, or leave it? "
+                                        "(w / a / Enter): ")
+                    if closing in ("w", "waive"):
+                        outcome = waive(name)
+                        if outcome is None:
+                            continue
+                        return bool(outcome)
+                    if closing in ("a", "archive"):
+                        return archive(name)
+                    decline(name)
+                    return False
+            decline(name)
+            return False
+
     changed = False
     asked: set[str] = set()
     while True:
@@ -816,30 +862,7 @@ def ask_year_questions(rows_of: Any, doc_dir: Path | str,
             line = f"{line} {note}"
         print()
         print(line)
-        answer = answer_of("  Waive it, open the agent, or leave it? "
-                           "(w / a / Enter): ")
-        if answer in ("w", "waive"):
-            changed = waive(name) or changed
-        elif answer in ("a", "agent"):
-            spawn_agent()
-            waivers = doc_check.load_waivers(waivers_path, doc_dir)
-            still = {str(r.get("original_filename"))
-                     for r in year_mismatch_rows(rows_of(), waivers,
-                                                 doc_dir)}
-            if name not in still or not (doc_dir / name).is_file():
-                doc_check.say_skipped(f"{name} is settled; no closing "
-                                      "question.")
-                continue
-            closing = answer_of(f"  Now for {name}: waive it, archive "
-                                "it, or leave it? (w / a / Enter): ")
-            if closing in ("w", "waive"):
-                changed = waive(name) or changed
-            elif closing in ("a", "archive"):
-                changed = archive(name) or changed
-            else:
-                decline(name)
-        else:
-            decline(name)
+        changed = converse(name) or changed
 
 
 def build_plan(result: Any, contracts: Any, doc_dir: Path | str,

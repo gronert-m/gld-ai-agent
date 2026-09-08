@@ -17,6 +17,20 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-08 — A slip of the key costs nothing (`see next push for hash`)
+
+**What changed.** In the year conversation, typing "back" (or "b") at
+the "Why is it acceptable?" prompt cancels the waive and asks the
+question again. The same escape works at the closing question after
+an agent detour. Nothing is recorded and no decline is logged,
+because the person is still deciding.
+
+**Why.** Requested directly: a mistyped "w" locked you into giving a
+reason for a waiver you never meant to record.
+
+**What you will see.** The reason prompt now says so: "Enter keeps
+the default; back returns to the question".
+
 ## 2026-09-08 — A file move outlasts a moment's lock (`b10d5cd`)
 
 **What changed.** The first real archive action failed with "the

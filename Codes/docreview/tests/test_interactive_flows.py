@@ -434,6 +434,35 @@ class TestYearConversation(FlowCase):
         self.assertEqual(["two.pdf"],
                          list(doc_check.load_waivers(self.waivers, self.doc)))
 
+    def test_back_at_the_reason_returns_to_the_question(self):
+        self.top("old.pdf")
+        confirm, left = scripted("w", "back", "")
+        changed = self.ask(self.rows_for("old.pdf"), confirm)
+        self.assertFalse(changed)
+        self.assertEqual([], left)
+        self.assertFalse(self.waivers.exists(), "a slip records nothing")
+        self.assertEqual(1, len(self.log.of_kind("consent")),
+                         "only the final leave is a decision")
+
+    def test_back_then_waive_again_records_the_real_reason(self):
+        self.top("old.pdf")
+        confirm, left = scripted("w", "b", "w", "the real reason")
+        changed = self.ask(self.rows_for("old.pdf"), confirm)
+        self.assertTrue(changed)
+        self.assertEqual([], left)
+        self.assertEqual({"old.pdf": "the real reason"},
+                         doc_check.load_waivers(self.waivers, self.doc))
+
+    def test_back_at_the_closing_question_returns_there(self):
+        target = self.top("old.pdf")
+        confirm, left = scripted("a", "w", "back", "a", "y")
+        changed = self.ask(self.rows_for("old.pdf"), confirm,
+                           spawn=lambda: None)
+        self.assertTrue(changed)
+        self.assertEqual([], left)
+        self.assertTrue((self.doc / "archive" / target.name).is_file(),
+                        "back to the closing question, then archive")
+
     def test_a_waived_row_is_not_asked_again(self):
         target = self.top("old.pdf")
         run_full.record_screen_waiver(self.waivers, self.doc, target.name,
