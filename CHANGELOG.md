@@ -17,6 +17,25 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-08 — The shortcuts become batch files; the policy wins again (`see next push for hash`)
+
+**What changed.** The setup-shortcuts command now writes plain .bat
+launchers into the user's WindowsApps folder (on the PATH by default)
+instead of PowerShell profile functions, and it removes the profile
+block the first version wrote.
+
+**Why.** The work laptop's application-control policy refuses to load
+the PowerShell profile at all ("defined in a different language
+mode"), so a profile function can never come to life there. This is
+the third face of the same wall that blocked PowerShell and the
+Windows Script Host during conversions. A batch file is plain cmd and
+runs as an external program, the same way the scheduler's own command
+line already runs.
+
+**What you will see.** After one setup-shortcuts run: the three
+commands work in any NEW window, PowerShell or cmd, and the language-
+mode complaint at window start disappears.
+
 ## 2026-09-08 — The Mac can heal the laptop's shortcuts (`56bc230`)
 
 **What changed.** A new maintenance command, "setup-shortcuts", joins
