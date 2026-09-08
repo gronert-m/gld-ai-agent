@@ -1,0 +1,3 @@
+wrote dataset-relationships.bat, harmonization-prep.bat, harmonization-readiness.bat into C:\Users\wb510859\AppData\Local\Microsoft\WindowsApps
+removed the managed block from C:\Users\wb510859\OneDrive - WBG\Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1
+Open a NEW window (PowerShell or cmd); the commands are on the PATH.
