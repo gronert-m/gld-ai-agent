@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-08 — A file move outlasts a moment's lock (`see next push for hash`)
+## 2026-09-08 — A file move outlasts a moment's lock (`b10d5cd`)
 
 **What changed.** The first real archive action failed with "the
 process cannot access the file because it is being used by another
