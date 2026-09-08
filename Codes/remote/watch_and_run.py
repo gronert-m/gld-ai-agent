@@ -166,7 +166,21 @@ def _copy_artifacts(survey: Path, out_dir: Path) -> None:
 
 
 def _git(*args: str) -> int:
-    return subprocess.run(["git", *args], cwd=REPO).returncode
+    """Run git the unattended way.
+
+    GIT_ASK_YESNO=false: on Windows, git sometimes asks "Deletion of
+    directory failed. Should I try again?" when the antivirus briefly
+    locks a file it is tidying up; a scheduled tick has nobody to
+    answer, so git must take no and move on (the leftover is an empty
+    folder, harmless). gc.auto=0 skips that tidy-up during ticks
+    entirely; git does it later on its own schedule.
+    """
+    import os  # noqa: PLC0415
+
+    env = {**os.environ, "GIT_ASK_YESNO": "false",
+           "GIT_TERMINAL_PROMPT": "0"}
+    return subprocess.run(["git", "-c", "gc.auto=0", *args],
+                          cwd=REPO, env=env).returncode
 
 
 def main(argv: list[str] | None = None) -> int:

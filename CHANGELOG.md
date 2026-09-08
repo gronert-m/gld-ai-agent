@@ -17,6 +17,20 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-08 — The watcher never waits for an answer (`4857469`)
+
+**What changed.** On Windows, git sometimes asks "Deletion of directory
+failed. Should I try again?" when the antivirus briefly locks a file
+git is tidying up. A scheduled watcher tick has nobody to answer, so
+the watcher now runs git in a mode where it cannot ask questions: it
+takes "no" on its own (the leftover is one empty folder, harmless) and
+skips the tidy-up during ticks altogether.
+
+**Why.** The first real laptop setup hit exactly this question when run
+by hand. By hand you can type y; the scheduler cannot.
+
+**What you will see.** Nothing — which is the point. Ticks never stall.
+
 ## 2026-09-08 — One laptop can ask another to run, through git
 
 **What changed.** A new mailbox lets the MacBook ask the work laptop to
