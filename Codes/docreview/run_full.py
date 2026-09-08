@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import argparse
 import copy
+import json
 import os
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -248,7 +250,7 @@ def run_full(
             return current, str(exc)
 
     agent_ran = False
-    if asked and plan:
+    if asked:
         live = False
         confirm = confirm_fn or input
         first_offer = True
@@ -280,7 +282,8 @@ def run_full(
                 doc_check.say_warn("the survey could not be re-read after "
                                    f"the agent: {problem}")
 
-        offer_agent()
+        if plan:
+            offer_agent()
         if agent_ran:
             # The agent may have DONE some of the offers, so the plan is
             # rebuilt before anyone is asked about it, and the file the
@@ -346,6 +349,39 @@ def run_full(
             if problem:
                 doc_check.say_warn("the survey could not be re-read after "
                                    f"the archive: {problem}")
+
+        # The year conversation, after the mechanical actions, so a file
+        # the person just archived is never asked about. The agent
+        # detour logs the same consent entry as the offer above and
+        # counts as an agent run, so the closing refresh and the
+        # recorded state follow whatever the session changed.
+        year_waivers_path = _waivers_file(out_dir, metadata_dir)
+
+        def spawn_for_year() -> None:
+            nonlocal result, agent_ran
+            if not out_dir:
+                return
+            if log is not None:
+                log.record("consent", actor="person", outcome="done",
+                           answer="yes", question=doc_check.AGENT_QUESTION)
+            agent_ran = True
+            # The agent reads proposed_actions.json; rewrite it from the
+            # current rows first, so it never re-offers an action this
+            # run's loop already executed.
+            save_plan_json(out_dir, result, state,
+                           build_plan(result, contracts, doc_dir,
+                                      doc_check.load_waivers(
+                                          year_waivers_path, doc_dir)))
+            subprocess.run(_agent_command(out_dir, doc_dir, metadata_dir))
+            result, problem = refresh(result)
+            if problem:
+                doc_check.say_warn("the survey could not be re-read after "
+                                   f"the agent: {problem}")
+
+        if year_waivers_path and ask_year_questions(
+                lambda: result.rows, doc_dir, year_waivers_path,
+                confirm, log, spawn_for_year):
+            executed_any = True
         live = bool(approved_renames)
 
     rows_to_file = result.rows
@@ -612,6 +648,200 @@ def _history(out_dir: Path | str | None) -> Any:
         return None
 
 
+YEAR_MISMATCH_CODE = "document_year_mismatch"
+DEFAULT_YEAR_REASON = "the person accepted the year difference"
+
+
+def year_mismatch_rows(rows: list[dict[str, Any]],
+                       waivers: dict[str, str],
+                       doc_dir: Path | str) -> list[dict[str, Any]]:
+    """The rows the year conversation still owes a question.
+
+    Only un-waived rows whose file sits at the top of Doc: a waived
+    finding is settled, and a subfolder row (the stray ReadMe) is not
+    this conversation's to move.
+    """
+    doc_top = Path(doc_dir).resolve()
+    out = []
+    for row in rows:
+        if row.get("recommended_action") != "needs_human":
+            continue
+        if YEAR_MISMATCH_CODE not in (row.get("blocking_conditions") or []):
+            continue
+        name = str(row.get("original_filename") or "")
+        if not name or name in waivers:
+            continue
+        parent = Path(str(row.get("original_path") or "")).resolve().parent
+        if parent != doc_top:
+            continue
+        out.append(row)
+    return out
+
+
+def record_screen_waiver(waivers_path: Path | str, doc_dir: Path | str,
+                         name: str, reason: str, log: Any = None) -> str:
+    """Append one waiver from the doc-check screen. "" or the problem.
+
+    The entry has the exact shape the chat's waive tool writes, so every
+    reader (the screen, the chat, the readiness board) accepts it. The
+    file is read fresh at write time: the agent may have recorded a
+    waiver minutes ago, and rewriting from an older read would silently
+    drop that decision. A corrupt waivers.json refuses the write rather
+    than reading as empty.
+    """
+    from vendored import sha256_file  # noqa: PLC0415
+
+    target = Path(doc_dir) / name
+    if not target.is_file():
+        return f"{name} is not at the top of Doc any more"
+    reason = " ".join(str(reason).split())
+    reason = "".join(ch for ch in reason if ch.isprintable())[:500] \
+        or DEFAULT_YEAR_REASON
+    path = Path(waivers_path)
+    entries: list[Any] = []
+    if path.is_file():
+        try:
+            blob = json.loads(path.read_text(encoding="utf-8"))
+            entries = blob.get("waivers")
+            if not isinstance(entries, list):
+                raise ValueError("waivers is not a list")
+        except (ValueError, OSError):
+            return ("waivers.json could not be read; fix or remove it "
+                    "before recording a new waiver")
+    try:
+        digest = sha256_file(target)
+    except OSError as exc:
+        return str(exc)
+    entries.append({
+        "target": f"{Path(doc_dir).name}/{name}",
+        "sha256": digest,
+        "reason": reason,
+        "recorded_via": "doc-check screen",
+        "recorded_on": datetime.now(timezone.utc).strftime(
+            "%Y-%m-%d %H:%M UTC"),
+    })
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_json(path, {"waivers": entries})
+    if log is not None:
+        log.record("waived", actor="person",
+                   file=f"{Path(doc_dir).name}/{name}", why=reason,
+                   sha256=digest)
+    return ""
+
+
+def ask_year_questions(rows_of: Any, doc_dir: Path | str,
+                       waivers_path: Path | str, confirm: Any,
+                       log: Any, spawn_agent: Any) -> bool:
+    """The year conversation: one mismatched file, one question.
+
+    A document that states a different year than the survey folder has
+    no mechanical fix, so the person decides, file by file: waive it
+    (with a reason, recorded), open the agent to investigate, or leave
+    it. After an agent detour the closing question offers waive,
+    archive, or leave; the archive is confirmed through its own
+    sentence and y/n, like every disk action. Every decline is logged.
+    Silence and a closed keyboard mean leave. Returns True when
+    anything changed on disk or in the waivers.
+    """
+    doc_dir = Path(doc_dir)
+
+    def answer_of(prompt: str) -> str:
+        try:
+            return str(confirm(prompt)).strip().lower()
+        except EOFError:
+            return ""
+
+    def decline(name: str) -> None:
+        if log is not None:
+            log.record("consent", actor="person", outcome="declined",
+                       answer="no",
+                       question=f"year mismatch on {name}"[:120])
+        doc_check.say_skipped("skipped.")
+
+    def waive(name: str) -> bool:
+        try:
+            reason = str(confirm("  Why is it acceptable? (Enter keeps "
+                                 f"'{DEFAULT_YEAR_REASON}'): ")).strip()
+        except EOFError:
+            # The keyboard closed mid-question. Silence is never a
+            # reason, so nothing is recorded.
+            decline(name)
+            return False
+        problem = record_screen_waiver(waivers_path, doc_dir, name,
+                                       reason or DEFAULT_YEAR_REASON, log)
+        if problem:
+            doc_check.say_failed(problem)
+            return False
+        doc_check.say_done(f"waiver recorded for {name}. It voids "
+                           "itself if the file changes.")
+        return True
+
+    def archive(name: str) -> bool:
+        step = {"kind": "archive_file", "file": name,
+                "why": ("the document's year does not match the survey; "
+                        "a person chose to archive it"),
+                "sentence": (f"{name} moves to "
+                             f"Doc/{doc_check.ARCHIVE_DIRNAME}: the "
+                             "document's year does not match the "
+                             "survey.")}
+        if not doc_check.ask_action(step, 1, 1, confirm):
+            decline(name)
+            return False
+        outcome = doc_check.execute_plan([step], doc_dir, log)
+        if outcome.get("failed"):
+            doc_check.say_failed(outcome["failed"][0][1])
+            return False
+        doc_check.say_done(name)
+        return True
+
+    changed = False
+    asked: set[str] = set()
+    while True:
+        waivers = doc_check.load_waivers(waivers_path, doc_dir)
+        pending = [row for row in year_mismatch_rows(rows_of(), waivers,
+                                                     doc_dir)
+                   if str(row.get("original_filename")) not in asked]
+        if not pending:
+            return changed
+        row = pending[0]
+        name = str(row.get("original_filename") or "")
+        asked.add(name)
+        if not (doc_dir / name).is_file():
+            doc_check.say_skipped(f"{name} is not at the top of Doc any "
+                                  "more; not asked.")
+            continue
+        note = str(row.get("evidence_summary") or "").strip()
+        line = f"{name}: document year mismatch."
+        if note:
+            line = f"{line} {note}"
+        print()
+        print(line)
+        answer = answer_of("  Waive it, open the agent, or leave it? "
+                           "(w / a / Enter): ")
+        if answer in ("w", "waive"):
+            changed = waive(name) or changed
+        elif answer in ("a", "agent"):
+            spawn_agent()
+            waivers = doc_check.load_waivers(waivers_path, doc_dir)
+            still = {str(r.get("original_filename"))
+                     for r in year_mismatch_rows(rows_of(), waivers,
+                                                 doc_dir)}
+            if name not in still or not (doc_dir / name).is_file():
+                doc_check.say_skipped(f"{name} is settled; no closing "
+                                      "question.")
+                continue
+            closing = answer_of(f"  Now for {name}: waive it, archive "
+                                "it, or leave it? (w / a / Enter): ")
+            if closing in ("w", "waive"):
+                changed = waive(name) or changed
+            elif closing in ("a", "archive"):
+                changed = archive(name) or changed
+            else:
+                decline(name)
+        else:
+            decline(name)
+
+
 def build_plan(result: Any, contracts: Any, doc_dir: Path | str,
                waivers: dict[str, str]) -> list[dict[str, Any]]:
     """The action plan for this read result, halts applied.
@@ -628,15 +858,22 @@ def build_plan(result: Any, contracts: Any, doc_dir: Path | str,
     plan = doc_check.action_plan(result.rows, actions, doc_dir, contracts)
     summary = result.summary or {}
     if summary.get("halted"):
+        resolvable_codes = {"duplicate_proposed_filename",
+                            "target_filename_exists"}
         conditions = set(summary.get("batch_conditions") or [])
         covered = {step["file"] for step in plan
                    if step["kind"] == "archive_duplicate"}
         covered |= {step["duplicate_of"] for step in plan
                     if step["kind"] == "archive_duplicate"}
         colliding = {row["original_filename"] for row in result.rows
-                     if "duplicate_proposed_filename"
-                     in (row.get("blocking_conditions") or [])}
-        resolvable = (conditions == {"duplicate_proposed_filename"}
+                     if resolvable_codes
+                     & set(row.get("blocking_conditions") or [])}
+        # A halt is resolvable when archiving settles every file behind
+        # it: unfiled twins of each other, and unfiled copies of a file
+        # already filed under the very name they want. Same name with
+        # DIFFERENT bytes gets no archive step, stays uncovered, and
+        # the halt stands.
+        resolvable = (conditions <= resolvable_codes
                       and colliding and colliding <= covered)
         if not resolvable:
             plan = [step for step in plan if step["kind"] != "rename"]
@@ -708,7 +945,13 @@ def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
         save_to=out_dir, waivers_path=waivers_path, plan=plan,
     )
     save_plan_json(out_dir, result, state, plan)
-    if not ask or not plan:
+    # The year conversation can make the run interactive on its own: a
+    # survey whose only finding is a year mismatch has an empty plan and
+    # still gets its questions.
+    mismatches = year_mismatch_rows(
+        result.rows, doc_check.load_waivers(waivers_path, doc_dir),
+        doc_dir)
+    if not ask or not (plan or mismatches):
         return default, state, False, []
     # Nothing is asked yet. run_full asks the agent question first and
     # then each action on its own, so the person can convert the .doc,

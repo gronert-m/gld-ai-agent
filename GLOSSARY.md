@@ -89,6 +89,11 @@ with the reason. The file then shows `WA` on the screen. A waiver is
 tied to the file's exact content: change the file and the waiver dies
 by itself.
 
+**Year mismatch.** A document that states its own year, and that year
+is not the survey folder's year. It never blocks the batch; it asks a
+person. The doc check now asks the question directly, file by file:
+waive it, open the agent, or leave it.
+
 **Action codes on the document screen.**
 
 - **AF** — file it automatically (after a yes).

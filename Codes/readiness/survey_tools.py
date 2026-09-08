@@ -1140,6 +1140,24 @@ class SurveyTools:
         kind = step.get("kind")
         log = self._run_log("Doc/x")
         if kind in ("convert", "archive_duplicate", "move_readme"):
+            # The step comes from a JSON file, and a crafted 'file',
+            # 'target' or 'duplicate_of' with path parts could walk the
+            # move outside Doc. Bare names only, except duplicate_of,
+            # which may point at a filed keep one known subfolder down.
+            for field in ("file", "target"):
+                value = str(step.get(field) or "")
+                if value and value != Path(value).name:
+                    return (f"refusing: action {number} carries a path "
+                            "where a file name belongs; run doc-check "
+                            "again for a fresh list.")
+            keep = str(step.get("duplicate_of") or "")
+            if keep and keep != Path(keep).name:
+                parts = Path(keep).parts
+                if not (len(parts) == 2
+                        and parts[0] in ("Questionnaires", "Technical")
+                        and parts[1] == Path(parts[1]).name):
+                    return (f"refusing: action {number} names {keep!r}, "
+                            "which is not a file this tool touches.")
             outcome = doc_check.execute_plan([step], doc_dir, log)
             if outcome.get("failed"):
                 name, why = outcome["failed"][0]

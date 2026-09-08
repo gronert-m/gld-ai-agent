@@ -17,6 +17,46 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-08 — The doc check talks through its findings (`see next push for hash`)
+
+**What changed.** Three things, all on the document check.
+
+1. **A copy of an already-filed file gets the cheap fix.** The check
+   now compares every unfiled file, byte for byte, against the files
+   already filed in Doc/Questionnaires and Doc/Technical. A copy gets
+   a proposed action: archive it, the filed one is the keep. Before,
+   that exact case either slipped through unseen or blocked the whole
+   batch as "target filename exists", and the block also silenced the
+   rename questions. Now, approving the archive dissolves the block
+   and the renames are asked again. Same name with DIFFERENT content
+   still blocks, because that needs a person.
+2. **A year mismatch is a conversation now.** For each document whose
+   stated year differs from the survey folder's year, the check asks:
+   waive it, open the agent, or leave it? A waive records a real
+   waiver with the reason, so the next run is quiet about it, and the
+   "Still waiting for a person" history line stops counting it. The
+   agent choice opens the doc-check agent; on exit, the closing
+   question offers waive, archive, or leave, and the archive is
+   confirmed with its own sentence and y/n. Every decline is logged.
+   A run with no keyboard leaves everything, as always.
+3. **A safety hole is closed.** The chat tool that carries out a
+   numbered proposed action trusted the JSON file's field values. A
+   hand-edited step could name a path outside Doc and have a file
+   moved from there. Both the tool and the executor now refuse any
+   step whose names are not plain file names, out loud.
+
+An adversarial design review (two judges) shaped all three before a
+line was written: it caught that the year conversation would never
+fire on the exact survey it exists for, that the agent detour must
+book itself like the normal agent offer, and the safety hole in 3.
+
+**Why.** Requested directly: filed files must join the duplicate
+check, and a year mismatch should ask instead of shrug.
+
+**What you will see.** New archive proposals naming "the filed" copy,
+per-file year questions after the action questions, and fewer blocked
+batches that go silent.
+
 ## 2026-09-08 — The robot leaves a proof of life (`562019f`)
 
 **What changed.** Every watcher tick now writes one small file on the

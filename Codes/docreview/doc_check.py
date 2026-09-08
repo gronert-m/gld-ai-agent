@@ -343,7 +343,8 @@ def declines_in_last_run(history: Any) -> int:
 
 
 def history_answer(history: Any, rows: list[dict[str, Any]],
-                   survey_root: Path | str) -> Answer:
+                   survey_root: Path | str,
+                   waivers: dict[str, str] | None = None) -> Answer:
     """What earlier runs already did, read from the document log.
 
     The disk cannot say how many runs a file has been stuck for, and it
@@ -366,6 +367,10 @@ def history_answer(history: Any, rows: list[dict[str, Any]],
         if row.get("recommended_action") != "needs_human":
             continue
         name = str(row.get("original_filename") or "")
+        if waivers and name in waivers:
+            # A waived finding is settled. "Still waiting" would call
+            # the person's recorded decision a delay, forever.
+            continue
         count, since = history.stuck(name)
         if count >= 1:
             stale.append(f"{name}, {count + 1} runs now, first on {since[:10]}")
@@ -620,6 +625,52 @@ def rename_table(rows: list[dict[str, Any]],
     return out
 
 
+def filed_file_hashes(doc_dir: Path | str) -> dict[str, str]:
+    """sha256 -> "Subfolder/name" for the files already filed in Doc.
+
+    Only the two destination subfolders count, never archive/. On a tie
+    (two filed files with the same bytes) the first in sorted order wins
+    (Questionnaires before Technical, then by name), so the keep a
+    proposal names is the same on every run.
+    """
+    from vendored import sha256_file  # noqa: PLC0415
+
+    out: dict[str, str] = {}
+    for sub in (Path(QUESTIONNAIRES).name, Path(TECHNICAL).name):
+        folder = Path(doc_dir) / sub
+        if not folder.is_dir():
+            continue
+        for child in sorted(folder.iterdir()):
+            if not child.is_file():
+                continue
+            try:
+                out.setdefault(sha256_file(child), f"{sub}/{child.name}")
+            except OSError:
+                continue
+    return out
+
+
+def _bad_archive_names(name: str, keep_rel: str | None) -> bool:
+    """True when an archive step's names are not plain file names.
+
+    A step can arrive from a JSON file a person edited, so the shape is
+    checked before any path is joined under Doc: the file must be a bare
+    name, and the keep either a bare name or exactly one known
+    subfolder down.
+    """
+    if not name or name != Path(name).name:
+        return True
+    if keep_rel is None:
+        return False
+    parts = Path(keep_rel).parts
+    if len(parts) == 1:
+        return keep_rel != Path(keep_rel).name
+    return not (len(parts) == 2
+                and parts[0] in (Path(QUESTIONNAIRES).name,
+                                 Path(TECHNICAL).name)
+                and parts[1] == Path(parts[1]).name)
+
+
 def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
                 doc_dir: Path | str, contracts: Any = None) -> list[dict[str, Any]]:
     """Every action this run proposes, as numbered plain sentences.
@@ -652,15 +703,46 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
                          "new file is read on the next check."),
         })
 
-    # 2) byte-identical duplicates: keep one, archive the rest.
-    #    Grouped by the name both want, then by hash, so only files that
-    #    really hold the same bytes are called copies. Since collision
-    #    resolution renames different bytes apart, a surviving collision
-    #    group is normally one hash; the check stays, so a group this run
-    #    cannot prove identical is never quietly archived.
+    readme = (contracts.readme_filename() if contracts
+              else "Where is this data from - ReadMe.txt")
+
+    # 2) unfiled copies of files ALREADY FILED in Doc's subfolders. The
+    #    filed copy is always the keep. Only rows that sit at the top of
+    #    Doc take part: the stray ReadMe row lives in a subfolder and
+    #    would otherwise match itself. A waived row stays put; that is
+    #    what the waiver means.
     archived: set[str] = set()
+    filed_by_hash = filed_file_hashes(doc_dir)
+    doc_top = Path(doc_dir).resolve()
+    for row in sorted(rows,
+                      key=lambda r: str(r.get("original_filename") or "")):
+        name = str(row.get("original_filename") or "")
+        keep = filed_by_hash.get(str(row.get("file_hash") or ""))
+        if not name or not keep or name == readme:
+            continue
+        if actions.get(name) == "WA":
+            continue
+        parent = Path(str(row.get("original_path") or "")).resolve().parent
+        if parent != doc_top:
+            continue
+        archived.add(name)
+        plan.append({
+            "kind": "archive_duplicate", "file": name,
+            "duplicate_of": keep,
+            "sentence": (f"{name} holds the same bytes as the filed "
+                         f"{keep}. {name} moves to "
+                         f"Doc/{ARCHIVE_DIRNAME}."),
+        })
+
+    # 3) byte-identical duplicates among the unfiled: keep one, archive
+    #    the rest. Grouped by the name both want, then by hash, so only
+    #    files that really hold the same bytes are called copies. A row
+    #    already leaving for the archive above is skipped, so no file
+    #    carries two archive offers.
     by_target: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
+        if row.get("original_filename") in archived:
+            continue
         conditions = row.get("blocking_conditions") or []
         if "duplicate_proposed_filename" not in conditions:
             continue
@@ -685,14 +767,12 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
                                  f"{name} moves to Doc/{ARCHIVE_DIRNAME}."),
                 })
 
-    # 3) the provenance ReadMe, when it sits outside Doc/Technical. Its
+    # 4) the provenance ReadMe, when it sits outside Doc/Technical. Its
     #    move is NOT a rename: the name is fixed, the destination is the
     #    contract's, and no model judgment is involved, so this step
     #    stays on the plan even when a halt takes the renames off. It
     #    used to ride as an ordinary rename row, and the first halted
     #    survey silently lost the offer along with them.
-    readme = (contracts.readme_filename() if contracts
-              else "Where is this data from - ReadMe.txt")
     technical = Path(doc_dir) / Path(TECHNICAL).name
     if not (technical / readme).is_file():
         for spot in (Path(doc_dir) / readme,
@@ -707,7 +787,7 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
                 })
                 break
 
-    # 4) the renames, minus the copies that just left for the archive and
+    # 5) the renames, minus the copies that just left for the archive and
     #    the ReadMe, whose move is the dedicated step above.
     for current, proposed, _flag in rename_table(rows, actions):
         if current in archived or current == readme:
@@ -815,11 +895,19 @@ def step_stale(step: dict[str, Any], doc_dir: Path | str) -> str:
             return f"{step.get('target')} is already there"
         if not (doc_dir / name).is_file():
             return f"{name} is not at the top of Doc any more"
-    elif kind == "archive_duplicate":
+    elif kind in ("archive_duplicate", "archive_file"):
+        keep_rel = str(step.get("duplicate_of") or "")
+        if _bad_archive_names(name, keep_rel
+                              if kind == "archive_duplicate" else None):
+            return ("the step does not name a plain file; run doc-check "
+                    "again for a fresh list")
         if not (doc_dir / name).is_file():
             if (doc_dir / ARCHIVE_DIRNAME / name).is_file():
                 return f"{name} is already in the archive"
             return f"{name} is not at the top of Doc any more"
+        if kind == "archive_duplicate" \
+                and not (doc_dir / Path(keep_rel)).is_file():
+            return f"the keep {keep_rel} is not there any more"
     elif kind == "move_readme":
         if (doc_dir / Path(TECHNICAL).name / name).is_file():
             return f"{name} is already in Doc/{Path(TECHNICAL).name}"
@@ -925,26 +1013,53 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
         elif step["kind"] == "archive_duplicate":
             # Re-proven at act time, never trusted from the plan: a stale
             # or tampered step could otherwise archive the ONLY remaining
-            # copy under a false "same bytes" reason.
+            # copy under a false "same bytes" reason. The names are
+            # shape-checked FIRST: the step can come from a JSON file a
+            # person edited, and a path where a name belongs must never
+            # be joined under Doc.
             from vendored import sha256_file  # noqa: PLC0415
 
-            dup = doc_dir / step["file"]
-            keep = doc_dir / str(step.get("duplicate_of") or "")
+            name = str(step.get("file") or "")
+            keep_rel = str(step.get("duplicate_of") or "")
             problem = ""
-            if not keep.is_file():
-                problem = (f"{keep.name} is not at the top of Doc any "
-                           "more; run doc-check again for a fresh list")
-            elif not dup.is_file():
-                problem = (f"{dup.name} is not at the top of Doc any "
-                           "more; run doc-check again for a fresh list")
-            elif sha256_file(dup) != sha256_file(keep):
-                problem = (f"{dup.name} and {keep.name} no longer hold "
-                           "the same bytes; run doc-check again")
+            if _bad_archive_names(name, keep_rel):
+                problem = ("the step does not name a plain file; run "
+                           "doc-check again for a fresh list")
+            else:
+                dup = doc_dir / name
+                keep = doc_dir / Path(keep_rel)
+                if not keep.is_file():
+                    problem = (f"{keep_rel} is not there any more; run "
+                               "doc-check again for a fresh list")
+                elif not dup.is_file():
+                    problem = (f"{name} is not at the top of Doc any "
+                               "more; run doc-check again for a fresh "
+                               "list")
+                elif sha256_file(dup) != sha256_file(keep):
+                    problem = (f"{name} and {keep_rel} no longer hold "
+                               "the same bytes; run doc-check again")
             if not problem:
-                problem = to_archive(dup,
-                                     f"same bytes as {step['duplicate_of']}")
+                problem = to_archive(dup, f"same bytes as {keep_rel}")
             if problem:
-                outcome["failed"].append((step["file"], problem))
+                outcome["failed"].append((str(step.get("file")), problem))
+        elif step["kind"] == "archive_file":
+            # A person chose to set this one file aside. Same rules as
+            # every archive: shape checked, presence proven at act time,
+            # nothing overwritten, logged the moment it lands.
+            name = str(step.get("file") or "")
+            problem = ""
+            if _bad_archive_names(name, None):
+                problem = ("the step does not name a plain file; run "
+                           "doc-check again for a fresh list")
+            elif not (doc_dir / name).is_file():
+                problem = (f"{name} is not at the top of Doc any more; "
+                           "run doc-check again for a fresh list")
+            if not problem:
+                problem = to_archive(doc_dir / name,
+                                     str(step.get("why") or
+                                         "a person chose to archive it"))
+            if problem:
+                outcome["failed"].append((name, problem))
         elif step["kind"] == "move_readme":
             name = step["file"]
             technical = doc_dir / Path(TECHNICAL).name
@@ -1049,7 +1164,7 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
                "green" if folders.ok else "bold red",
                " ".join(folders.notes)),
         classifier_answer(summary),
-        history_answer(history, rows, Path(doc_dir).parent),
+        history_answer(history, rows, Path(doc_dir).parent, waivers),
     ]
     state, why = state_of(folders, manifest, rows, actions, summary, answers[0])
 
