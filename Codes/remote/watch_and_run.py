@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Run requested pipeline commands on THIS machine, through git.
+
+    python3 watch_and_run.py            one tick: pull, run, push
+    python3 watch_and_run.py --status-only
+                                        push exit status, keep logs local
+
+Meant to be called every few minutes by the operating system's own
+scheduler (Windows Task Scheduler, or cron). Each tick:
+
+  1. git pull. New requests arrive as files under runs/requests/.
+  2. For each request with no result yet: run the named command on the
+     named survey, with NO keyboard attached. Every consent question in
+     the pipeline treats no answer as no, so a requested run can look
+     and report but can never change survey files or spend money.
+  3. Write what happened under runs/results/<id>/: the full console
+     output, a small status file, and copies of the run logs and key
+     reports. Commit and push, so the requesting machine can pull and
+     read the trace.
+
+Only the commands on the allowlist run, with their own launchers; a
+request never carries a program of its own. --no-chat is always added
+for the two pipeline commands: a chat with no keyboard is a hang.
+
+Windows Task Scheduler setup (run once, in the repo folder):
+
+  schtasks /Create /TN "GLD watcher" /SC MINUTE /MO 5 ^
+    /TR "cmd /c cd /d %CD% && python Codes\\remote\\watch_and_run.py"
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import platform
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+REQUESTS = REPO / "runs" / "requests"
+RESULTS = REPO / "runs" / "results"
+LOCK = REPO / "runs" / ".watcher.lock"
+RUN_TIMEOUT_SECONDS = 2 * 60 * 60
+
+# What a request may run, and how this machine launches it. A request
+# names one of these keys and nothing else; the request file itself is
+# data, never a program.
+def _launchers() -> dict[str, list[str]]:
+    codes = REPO / "Codes"
+    return {
+        "harmonization-readiness":
+            [sys.executable, str(codes / "readiness" / "run_readiness.py")],
+        "harmonization-prep":
+            [sys.executable,
+             str(codes / "readiness" / "run_harmonization_prep.py")],
+        "dataset-relationships":
+            [sys.executable,
+             str(codes / "relationships" / "dataset_relationships.py")],
+    }
+
+
+# Reports worth carrying back beside the console output. Metadata about
+# the survey (names, counts, verdicts), never the data itself.
+ARTIFACT_NAMES = ("data_log.md", "doc_log.md", "data_check.md",
+                  "dataset_relationships.md", "variable_completeness.md",
+                  "proposed_actions.json", "stata_input_preparation.md")
+
+
+def pending_requests() -> list[dict]:
+    """Requests with no result yet, oldest first."""
+    out: list[dict] = []
+    if not REQUESTS.is_dir():
+        return out
+    for path in sorted(REQUESTS.glob("*.json")):
+        try:
+            request = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        run_id = str(request.get("id") or path.stem)
+        request["id"] = run_id
+        if not (RESULTS / run_id / "status.json").exists():
+            out.append(request)
+    return out
+
+
+def run_request(request: dict, runner=subprocess.run,
+                push_logs: bool = True) -> dict:
+    """Run one request. Writes runs/results/<id>/ and returns the status."""
+    run_id = request["id"]
+    out_dir = RESULTS / run_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    status: dict = {
+        "id": run_id,
+        "machine": platform.node(),
+        "platform": platform.platform(),
+        "started_at": datetime.now(timezone.utc).isoformat(),
+    }
+    launcher = _launchers().get(str(request.get("command") or ""))
+    survey = Path(str(request.get("survey") or ""))
+    extra = [str(a) for a in (request.get("args") or [])]
+    if launcher is None:
+        status["exit_code"] = None
+        status["refused"] = (f"{request.get('command')!r} is not a command "
+                            "requests may run")
+    elif not survey.is_dir():
+        status["exit_code"] = None
+        status["refused"] = f"no folder at {survey} on this machine"
+    elif any(not a.startswith("-") for a in extra):
+        status["exit_code"] = None
+        status["refused"] = "request args must be flags (start with -)"
+    else:
+        command = [*launcher, str(survey), *extra]
+        if request.get("command") != "dataset-relationships" \
+                and "--no-chat" not in extra:
+            # A chat with no keyboard is a hang, not a conversation.
+            command.append("--no-chat")
+        if request.get("command") == "dataset-relationships" \
+                and "--out" not in extra:
+            command += ["--out", str(out_dir / "relationships")]
+        status["command"] = command
+        try:
+            completed = runner(command, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace",
+                              timeout=RUN_TIMEOUT_SECONDS,
+                              stdin=subprocess.DEVNULL)
+            status["exit_code"] = completed.returncode
+            console = (completed.stdout or "") + \
+                ("\n--- stderr ---\n" + completed.stderr
+                 if completed.stderr else "")
+        except subprocess.TimeoutExpired:
+            status["exit_code"] = None
+            status["refused"] = f"still running after {RUN_TIMEOUT_SECONDS}s; killed"
+            console = ""
+        except Exception as exc:  # noqa: BLE001 - the status must be written
+            status["exit_code"] = None
+            status["refused"] = f"{type(exc).__name__}: {exc}"
+            console = ""
+        if push_logs:
+            (out_dir / "console.log").write_text(console, encoding="utf-8")
+            _copy_artifacts(survey, out_dir)
+        else:
+            local = out_dir / "console.local.log"
+            local.write_text(console, encoding="utf-8")
+            status["note"] = ("--status-only: the console log stays on "
+                             "this machine at " + str(local))
+    status["finished_at"] = datetime.now(timezone.utc).isoformat()
+    (out_dir / "status.json").write_text(
+        json.dumps(status, indent=2, default=str) + "\n", encoding="utf-8")
+    return status
+
+
+def _copy_artifacts(survey: Path, out_dir: Path) -> None:
+    """Copy the run's own reports beside the console output."""
+    artifacts = out_dir / "artifacts"
+    for path in sorted(survey.rglob("*")):
+        if path.name in ARTIFACT_NAMES and path.is_file():
+            rel = path.relative_to(survey)
+            target = artifacts / Path(*rel.parts[-3:])
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.copy2(path, target)
+            except OSError:
+                continue
+
+
+def _git(*args: str) -> int:
+    return subprocess.run(["git", *args], cwd=REPO).returncode
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--status-only", action="store_true",
+                        help="Push only status.json; the console log and "
+                             "artifacts stay on this machine.")
+    parser.add_argument("--no-git", action="store_true",
+                        help="Process requests already on disk; no pull, "
+                             "no push (for tests and dry tries).")
+    args = parser.parse_args(argv)
+
+    # One watcher at a time: overlapping scheduler ticks must not run
+    # the same request twice.
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        lock = LOCK.open("x")
+    except FileExistsError:
+        print("another tick is still running; leaving.")
+        return 0
+    try:
+        if not args.no_git and _git("pull", "--ff-only") != 0:
+            print("git pull failed; not running anything on a stale tree.",
+                  file=sys.stderr)
+            return 1
+        ran = []
+        for request in pending_requests():
+            print(f"running {request['id']} ...")
+            status = run_request(request,
+                                 push_logs=not args.status_only)
+            word = (f"exit {status['exit_code']}"
+                    if status.get("exit_code") is not None
+                    else f"refused: {status.get('refused')}")
+            print(f"  {word}")
+            ran.append((request["id"], word))
+        if ran and not args.no_git:
+            _git("add", str(RESULTS))
+            summary = "; ".join(f"{rid}: {word}" for rid, word in ran)
+            if _git("commit", "-m", f"Run results: {summary}"[:200]) == 0:
+                if _git("push") != 0:
+                    # Someone pushed meanwhile; take theirs, then ours.
+                    _git("pull", "--rebase")
+                    _git("push")
+        if not ran:
+            print("nothing to run.")
+    finally:
+        lock.close()
+        LOCK.unlink(missing_ok=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -17,6 +17,37 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-08 — One laptop can ask another to run, through git
+
+**What changed.** A new mailbox lets the MacBook ask the work laptop to
+run a pipeline command, and read the full trace afterwards, without
+anyone touching the laptop.
+
+- On the asking machine: `python3 Codes/remote/request_run.py
+  "<survey path on the laptop>"` writes a request file and pushes it.
+- On the running machine: a small watcher
+  (`Codes/remote/watch_and_run.py`), started every few minutes by the
+  operating system's own scheduler, pulls, sees the request, runs the
+  command, and pushes back everything it printed plus the run's own
+  reports, under `runs/results/<id>/`.
+
+Three safety rules, tested in both directions:
+
+1. A request can only name commands on a short allowlist; it can never
+   carry a program of its own.
+2. The run has NO keyboard, so every consent question answers itself
+   "no": a remote run can look and report, never change files or
+   spend money. A person at the laptop still types every yes.
+3. The results carry survey metadata (names, counts, verdicts) into
+   the private repository, never the data. `--status-only` keeps even
+   the metadata local.
+
+**Why.** Every good bug this month was found by running on the real
+laptop, and walking to it for every run does not scale.
+
+**What you will see.** Ask from the Mac, pull a few minutes later, and
+read the exact screen the laptop saw, plus its logs.
+
 ## 2026-09-07 — Disagreements are recorded, name clashes are refused (`af964b3`)
 
 **What changed.** Three smaller fixes from the same review that drove

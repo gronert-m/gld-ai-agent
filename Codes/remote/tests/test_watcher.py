@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""The watcher's promises: only allowlisted commands, no keyboard, an
+honest status either way."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import watch_and_run as watcher
+
+
+class WatcherCase(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        tmp = Path(self._tmp.name)
+        self.requests = tmp / "runs" / "requests"
+        self.results = tmp / "runs" / "results"
+        self.requests.mkdir(parents=True)
+        self.results.mkdir(parents=True)
+        self.survey = tmp / "THA_2003_LFS"
+        self.survey.mkdir()
+        for attr, value in (("REQUESTS", self.requests),
+                            ("RESULTS", self.results)):
+            patcher = mock.patch.object(watcher, attr, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def write_request(self, run_id="r1", **over):
+        request = {"id": run_id, "command": "harmonization-readiness",
+                   "survey": str(self.survey), "args": []}
+        request.update(over)
+        (self.requests / f"{run_id}.json").write_text(json.dumps(request))
+        return request
+
+    def test_a_request_with_a_result_is_not_pending(self):
+        self.write_request("done")
+        (self.results / "done").mkdir()
+        (self.results / "done" / "status.json").write_text("{}")
+        self.write_request("fresh")
+        self.assertEqual(["fresh"],
+                         [r["id"] for r in watcher.pending_requests()])
+
+    def test_the_run_has_no_keyboard_and_no_chat(self):
+        seen = {}
+
+        def fake_run(command, **kwargs):
+            seen["command"] = command
+            seen["stdin"] = kwargs.get("stdin")
+            return mock.Mock(returncode=0, stdout="screen text", stderr="")
+
+        status = watcher.run_request(self.write_request(), runner=fake_run)
+        self.assertEqual(0, status["exit_code"])
+        self.assertEqual(subprocess.DEVNULL, seen["stdin"],
+                         "no keyboard: every consent answers itself no")
+        self.assertIn("--no-chat", seen["command"],
+                      "a chat with no keyboard is a hang")
+        self.assertEqual(
+            "screen text",
+            (self.results / "r1" / "console.log").read_text())
+
+    def test_an_unknown_command_is_refused_not_run(self):
+        called = []
+        status = watcher.run_request(
+            self.write_request(command="rm -rf /"),
+            runner=lambda *a, **k: called.append(a))
+        self.assertEqual([], called, "the allowlist is the whole point")
+        self.assertIn("not a command", status["refused"])
+        self.assertTrue((self.results / "r1" / "status.json").exists(),
+                        "a refusal is still an answered request")
+
+    def test_a_missing_survey_is_refused_with_the_path(self):
+        status = watcher.run_request(
+            self.write_request(survey=str(self.survey / "nope")),
+            runner=lambda *a, **k: self.fail("must not run"))
+        self.assertIn("no folder at", status["refused"])
+
+    def test_a_non_flag_arg_is_refused(self):
+        status = watcher.run_request(
+            self.write_request(args=["; del *"]),
+            runner=lambda *a, **k: self.fail("must not run"))
+        self.assertIn("must be flags", status["refused"])
+
+    def test_status_only_keeps_the_console_local(self):
+        status = watcher.run_request(
+            self.write_request(),
+            runner=lambda *a, **k: mock.Mock(returncode=0,
+                                             stdout="secret-ish",
+                                             stderr=""),
+            push_logs=False)
+        self.assertFalse((self.results / "r1" / "console.log").exists())
+        self.assertTrue((self.results / "r1" / "console.local.log").exists())
+        self.assertIn("stays on this machine", status["note"])
+
+    def test_a_crashing_run_still_writes_an_honest_status(self):
+        def boom(*a, **k):
+            raise OSError("the disk fell over")
+
+        status = watcher.run_request(self.write_request(), runner=boom)
+        self.assertIsNone(status["exit_code"])
+        self.assertIn("disk fell over", status["refused"])
+
+    def test_artifacts_ride_back_with_the_console(self):
+        deep = self.survey / "Work" / "harmonization-readiness" / "metadata"
+        deep.mkdir(parents=True)
+        (deep / "data_log.md").write_text("# the log")
+        watcher.run_request(
+            self.write_request(),
+            runner=lambda *a, **k: mock.Mock(returncode=0, stdout="",
+                                             stderr=""))
+        copies = list((self.results / "r1" / "artifacts").rglob("data_log.md"))
+        self.assertEqual(1, len(copies))
+        self.assertEqual("# the log", copies[0].read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

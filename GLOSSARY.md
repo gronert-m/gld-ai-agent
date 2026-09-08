@@ -143,6 +143,21 @@ source only fills what is still empty.
   meaning.
 - `string_coded` — the codes are text ("M"/"F"); the fix is to encode.
 
+## Remote runs
+
+**Run request.** A file under `runs/requests/` asking another machine
+to run one allowlisted command on one survey. Written by
+`request_run.py`, delivered by git.
+
+**Watcher.** The small program on the running machine that pulls,
+runs pending requests with no keyboard attached, and pushes the
+results back. Started by the operating system's scheduler, not by a
+person.
+
+**Run result.** The folder under `runs/results/<id>/` a finished
+request produces: the full console output, a small status file (exit
+code, machine, times), and copies of the run's own reports.
+
 ## Conversion
 
 **Upgrade.** Turning a file the pipeline cannot read into one it can:

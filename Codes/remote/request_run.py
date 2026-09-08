@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Ask another machine to run a pipeline command, through git.
+
+    python3 request_run.py "C:/path/to/THA_2003_LFS" --note "shakedown"
+
+Writes one request file under runs/requests/, commits it, and pushes.
+The other machine's watcher (watch_and_run.py) pulls, runs the command
+there, and pushes the console output and the run logs back under
+runs/results/<id>/. Pull a few minutes later and read what happened.
+
+The survey path is a path ON THE MACHINE THAT RUNS, not on this one.
+
+A requested run can LOOK but cannot SAY YES: it runs with no keyboard,
+and every consent question in the pipeline treats no answer as no, by
+design. Actions still need a person at that machine.
+"""
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+REQUESTS = REPO / "runs" / "requests"
+
+# The only commands a request may name. The watcher enforces the same
+# list; everything else is refused there too.
+COMMANDS = ("harmonization-readiness", "harmonization-prep",
+            "dataset-relationships")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("survey", help="Survey folder path ON THE RUNNING "
+                                       "machine (quote Windows paths).")
+    parser.add_argument("--command", default="harmonization-readiness",
+                        choices=COMMANDS)
+    parser.add_argument("--arg", action="append", default=[],
+                        help="Extra flag for the command (repeatable), "
+                             "e.g. --arg --no-docs")
+    parser.add_argument("--note", default="", help="Why this run, in words.")
+    parser.add_argument("--no-push", action="store_true",
+                        help="Write the request file only; commit and push "
+                             "by hand.")
+    args = parser.parse_args(argv)
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    run_id = f"{stamp}-{args.command}"
+    REQUESTS.mkdir(parents=True, exist_ok=True)
+    path = REQUESTS / f"{run_id}.json"
+    path.write_text(json.dumps({
+        "id": run_id,
+        "command": args.command,
+        "survey": args.survey,
+        "args": list(args.arg),
+        "note": args.note,
+        "requested_by": getpass.getuser(),
+        "requested_at": datetime.now(timezone.utc).isoformat(),
+    }, indent=2) + "\n", encoding="utf-8")
+    print(f"request written: {path.relative_to(REPO)}")
+    if args.no_push:
+        print("not pushed (--no-push). Commit and push it yourself.")
+        return 0
+    for command in (["git", "add", str(path)],
+                    ["git", "commit", "-m", f"Request run {run_id}"],
+                    ["git", "push"]):
+        result = subprocess.run(command, cwd=REPO)
+        if result.returncode != 0:
+            print(f"stopped: {' '.join(command)} exited "
+                  f"{result.returncode}. Fix and push by hand.",
+                  file=sys.stderr)
+            return 1
+    print(f"pushed. The watcher runs it on its next tick; results will "
+          f"appear under runs/results/{run_id}/ after a git pull.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
