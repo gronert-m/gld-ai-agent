@@ -30,7 +30,7 @@ REQUESTS = REPO / "runs" / "requests"
 # The only commands a request may name. The watcher enforces the same
 # list; everything else is refused there too.
 COMMANDS = ("harmonization-readiness", "harmonization-prep",
-            "dataset-relationships")
+            "dataset-relationships", "setup-shortcuts")
 
 
 def main(argv: list[str] | None = None) -> int:

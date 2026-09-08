@@ -68,7 +68,14 @@ def _launchers() -> dict[str, list[str]]:
         "dataset-relationships":
             [sys.executable,
              str(codes / "relationships" / "dataset_relationships.py")],
+        "setup-shortcuts":
+            [sys.executable, str(codes / "remote" / "setup_shortcuts.py")],
     }
+
+
+# Maintenance commands act on this machine's own setup, not on a
+# survey: no --no-chat, and no survey reports to carry back.
+MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts"})
 
 
 # Reports worth carrying back beside the console output. Metadata about
@@ -122,7 +129,9 @@ def run_request(request: dict, runner=subprocess.run,
         status["refused"] = "request args must be flags (start with -)"
     else:
         command = [*launcher, str(survey), *extra]
-        if request.get("command") != "dataset-relationships" \
+        name = str(request.get("command") or "")
+        if name != "dataset-relationships" \
+                and name not in MAINTENANCE_COMMANDS \
                 and "--no-chat" not in extra:
             # A chat with no keyboard is a hang, not a conversation.
             command.append("--no-chat")
@@ -149,7 +158,8 @@ def run_request(request: dict, runner=subprocess.run,
             console = ""
         if push_logs:
             (out_dir / "console.log").write_text(console, encoding="utf-8")
-            _copy_artifacts(survey, out_dir)
+            if name not in MAINTENANCE_COMMANDS:
+                _copy_artifacts(survey, out_dir)
         else:
             local = out_dir / "console.local.log"
             local.write_text(console, encoding="utf-8")

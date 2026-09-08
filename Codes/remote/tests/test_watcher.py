@@ -120,6 +120,26 @@ class WatcherCase(unittest.TestCase):
         self.assertEqual(1, len(copies))
         self.assertEqual("# the log", copies[0].read_text())
 
+    def test_a_maintenance_command_gets_no_chat_flag_and_no_artifacts(self):
+        deep = self.survey / "Work" / "metadata"
+        deep.mkdir(parents=True)
+        (deep / "data_log.md").write_text("# a report that must stay put")
+        seen = {}
+
+        def fake_run(command, **kwargs):
+            seen["command"] = command
+            return mock.Mock(returncode=0, stdout="added the managed block",
+                             stderr="")
+
+        status = watcher.run_request(
+            self.write_request(command="setup-shortcuts"), runner=fake_run)
+        self.assertEqual(0, status["exit_code"])
+        self.assertNotIn("--no-chat", seen["command"])
+        self.assertTrue(str(seen["command"][1]).endswith(
+            "setup_shortcuts.py"))
+        self.assertFalse((self.results / "r1" / "artifacts").exists(),
+                         "machine setup carries no survey reports back")
+
     def _patch_tick_files(self):
         tmp = Path(self._tmp.name)
         for attr, name in (("LOCK", ".watcher.lock"),

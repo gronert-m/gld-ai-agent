@@ -17,6 +17,24 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-08 — The Mac can heal the laptop's shortcuts (`see next push for hash`)
+
+**What changed.** A new maintenance command, "setup-shortcuts", joins
+the run-request allowlist. It writes one managed block into the
+laptop's PowerShell profile: a full-path shortcut function for each
+pipeline command. The block is replaced in place on every run and
+everything else in the profile is kept byte for byte. Requested from
+the Mac like any run; the laptop needs one new PowerShell window
+afterwards.
+
+**Why.** The repo moved out of OneDrive and the old shortcuts died
+pointing at the old folder. Fixing shell profiles by hand over chat
+is slow and error-prone; the mailbox already reaches the machine.
+
+**What you will see.** "setup-shortcuts" in the request commands, and
+after a run, working harmonization-readiness, harmonization-prep and
+dataset-relationships commands in any new PowerShell window.
+
 ## 2026-09-08 — A slip of the key costs nothing (`8df209c`)
 
 **What changed.** In the year conversation, typing "back" (or "b") at
