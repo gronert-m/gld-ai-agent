@@ -1,0 +1,62 @@
+{
+  "what": "the actions this run proposes, numbered as the person sees them; 'do proposed action N' means the action with n=N in THIS file",
+  "survey": "THA_2003_LFS-Q1",
+  "state": "BLOCKED",
+  "actions": [
+    {
+      "n": 1,
+      "kind": "archive_duplicate",
+      "file": "Layout-Q1-46.xls",
+      "duplicate_of": "Questionnaires/THA_2003_LFS-Q1_DataLayout-Part1-5.xls",
+      "sentence": "Layout-Q1-46.xls holds the same bytes as the filed Questionnaires/THA_2003_LFS-Q1_DataLayout-Part1-5.xls. Layout-Q1-46.xls moves to Doc/archive."
+    },
+    {
+      "n": 2,
+      "kind": "rename",
+      "file": "Layout-Q3-46.xls",
+      "target": "THA_2003_LFS-Q1_DataLayout-Provincial.xls",
+      "destination": "Doc/Questionnaires",
+      "sentence": "Rename Layout-Q3-46.xls to THA_2003_LFS-Q1_DataLayout-Provincial.xls and file it into Doc/Questionnaires."
+    },
+    {
+      "n": 3,
+      "kind": "rename",
+      "file": "Questionaire-Q1-46.xls",
+      "target": "THA_2003_LFS-Q1_Q-Household.xls",
+      "destination": "Doc/Questionnaires",
+      "sentence": "Rename Questionaire-Q1-46.xls to THA_2003_LFS-Q1_Q-Household.xls and file it into Doc/Questionnaires."
+    },
+    {
+      "n": 4,
+      "kind": "rename",
+      "file": "REG_CWT_Code.xls",
+      "target": "THA_2003_LFS-Q1_Subnat-Class-Region-Province.xls",
+      "destination": "Doc/Technical",
+      "sentence": "Rename REG_CWT_Code.xls to THA_2003_LFS-Q1_Subnat-Class-Region-Province.xls and file it into Doc/Technical."
+    },
+    {
+      "n": 5,
+      "kind": "rename",
+      "file": "THA_2003_LFS-Q1_DataLayout-Quarterly-Provincial-Q2.xls",
+      "target": "THA_2003_LFS-Q1_DataLayout-Quarterly-Provincial.xls",
+      "destination": "Doc/Questionnaires",
+      "sentence": "Rename THA_2003_LFS-Q1_DataLayout-Quarterly-Provincial-Q2.xls to THA_2003_LFS-Q1_DataLayout-Quarterly-Provincial.xls and file it into Doc/Questionnaires."
+    },
+    {
+      "n": 6,
+      "kind": "rename",
+      "file": "THA_2003_LFS-Q1_DataLayout-Quarterly-Provincial-Q4.xls",
+      "target": "THA_2003_LFS-Q1_DataLayout-Quarterly-Provincial-2.xls",
+      "destination": "Doc/Questionnaires",
+      "sentence": "Rename THA_2003_LFS-Q1_DataLayout-Quarterly-Provincial-Q4.xls to THA_2003_LFS-Q1_DataLayout-Quarterly-Provincial-2.xls and file it into Doc/Questionnaires."
+    },
+    {
+      "n": 7,
+      "kind": "rename",
+      "file": "recode education.xls",
+      "target": "THA_2003_LFS-Q1_DataLayout-Education.xls",
+      "destination": "Doc/Questionnaires",
+      "sentence": "Rename recode education.xls to THA_2003_LFS-Q1_DataLayout-Education.xls and file it into Doc/Questionnaires."
+    }
+  ]
+}
