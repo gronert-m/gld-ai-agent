@@ -419,9 +419,27 @@ def conversion_prompt_state(plan, history) -> tuple[bool, list[str]]:
     # to convert, and the list names every file, so repeating the count here
     # said the same thing a third time.
     if last:
-        converted = last.get("converted", [])
         when = _ago(last.get("at_utc"))
-        if converted:
+        # A failed run records its planned files under "converted" with
+        # target_exists false. Only a record whose target was written is
+        # real work, so a failed run gets no credit for .dta files that
+        # somebody made by hand afterwards.
+        converted = [record for record in last.get("converted", [])
+                     if not isinstance(record, dict)
+                     or record.get("target_exists", True)]
+        failed = (last.get("status") == "conversion_failed"
+                  or last.get("returncode") not in (0, None))
+        if failed:
+            if converted:
+                lines.append(f"the last conversion run failed {when}, but it "
+                             f"wrote {len(converted)} file(s) before it "
+                             "failed; see conversion_history.json.")
+            else:
+                lines.append(f"the last conversion run failed {when} and "
+                             "wrote nothing; the .dta files present were "
+                             "made outside that run. See "
+                             "conversion_history.json.")
+        elif converted:
             lines.append(f"the conversion log records {len(converted)} "
                          f"file(s) converted {when}; see "
                          "conversion_history.json.")
@@ -756,6 +774,33 @@ def conversion_row(recheck_code: int, report: Any) -> tuple[str, str]:
     return "ok", "converted; data-check verified the new .dta"
 
 
+def conversion_failure_finding(code: int, prep: Any) -> str:
+    """The board's line for a conversion run that exited nonzero.
+
+    The exit code alone cannot name the converter that failed. A failed
+    Nesstar container makes the whole run exit 1 while Stata itself
+    exited 0, and Python (nesstar-converter) writes those containers.
+    The run's own summary carries both facts, so the line reads them
+    from it. Without a fresh summary only the exit code is known.
+    """
+    if not isinstance(prep, dict):
+        return f"the conversion exited with code {code}"
+    parts: list[str] = []
+    stata_code = prep.get("returncode")
+    stata_ran = bool(prep.get("converted_count"))
+    if stata_ran and stata_code not in (0, None):
+        parts.append(f"Stata exited with code {stata_code}")
+    nesstar_errors = prep.get("nesstar_errors") or []
+    if nesstar_errors:
+        parts.append("Python (nesstar-converter) failed on "
+                     f"{len(nesstar_errors)} container(s)")
+        if stata_ran and stata_code == 0:
+            parts.append("Stata itself exited 0")
+    if not parts:
+        return f"the conversion exited with code {code}"
+    return "; ".join(parts)
+
+
 def filed_count(log_path: Path | None) -> int:
     """How many documents this run actually moved, from its own audit log.
 
@@ -850,6 +895,25 @@ def doc_review_row(csv_path: Path, log_path: Path | None = None,
                f"{len(needs)} need a person"
                + (f", {waived_count} waived" if waived_count else ""))
     return ("review" if needs else "ok"), finding, detail
+
+
+def doc_review_command(doc_dir: Path, out_dir: Path, metadata_dir: Path,
+                       model_config: Path) -> list[str]:
+    """The doc-review command line, with a fresh run id.
+
+    run_full names its audit file doc_actions_<run id>.log and replaces
+    the file each run. Without a unique id every run falls back to
+    RUN_LOCAL, and one run's audit trail overwrites the last one's. The
+    id comes from runlog.new_run_id, so the audit file and the log
+    entries of a run group under the same id.
+    """
+    import runlog  # noqa: PLC0415
+
+    return [str(CODES / "docreview" / "run_full.py"),
+            "--doc-dir", str(doc_dir), "--out", str(out_dir),
+            "--metadata-dir", str(metadata_dir),
+            "--model-config", str(model_config),
+            "--run-id", runlog.new_run_id()]
 
 
 # Detail rows shown under the board before the reader is sent to the report.
@@ -1104,27 +1168,43 @@ def main() -> None:
                 # the subprocess too.
                 if stata_exe:
                     os.environ.setdefault("STATA_EXE", str(stata_exe))
+                convert_started = time.time()
                 code = run_step(
                     "conversion",
                     [str(converter), str(survey),
                      "--metadata-dir", str(metadata_dir)])
+                convert_elapsed = _LAST_ELAPSED
+                # Re-check immediately, on success and on failure alike.
+                # On success, data-check comparing the new .dta against
+                # its source is what proves the conversion is CORRECT.
+                # On failure, the run can still have written .dta files
+                # (each Nesstar container converts on its own), and the
+                # consent box promised that data-check judges every new
+                # file.
+                recheck_started = time.time()
+                recheck_code = run_step(
+                    "data-check (verifying the conversion)",
+                    [str(CODES / "datacheck" / "data_check.py"),
+                     str(survey), "--metadata-dir", str(metadata_dir)],
+                )
+                record_data_check(recheck_code, _LAST_ELAPSED,
+                                  recheck_started)
                 if code != 0:
+                    # The failure line must name the converter that failed,
+                    # read from a summary this run wrote. A stale summary
+                    # would describe an earlier run, so only a file newer
+                    # than this step's start is read.
+                    prep_path = metadata_dir / "stata_input_preparation.json"
+                    fresh = (prep_path.exists() and
+                             prep_path.stat().st_mtime >= convert_started - 2)
                     board_row("FAIL", "conversion",
-                              f"Stata exited with code {code}", _LAST_ELAPSED)
+                              conversion_failure_finding(
+                                  code,
+                                  load_json(prep_path) if fresh else None),
+                              convert_elapsed)
                 else:
-                    convert_elapsed = _LAST_ELAPSED
-                    # Re-check immediately: the converter proves only
-                    # that Stata exited cleanly, and data-check comparing
-                    # the new .dta against its source is what proves the
-                    # conversion is CORRECT.
-                    recheck_started = time.time()
-                    code = run_step(
-                        "data-check (verifying the conversion)",
-                        [str(CODES / "datacheck" / "data_check.py"),
-                         str(survey), "--metadata-dir", str(metadata_dir)],
-                    )
-                    record_data_check(code, _LAST_ELAPSED, recheck_started)
-                    mark, finding = conversion_row(code, accepted["report"])
+                    mark, finding = conversion_row(recheck_code,
+                                                   accepted["report"])
                     board_row(mark, "conversion", finding, convert_elapsed)
 
     ran_docs = False
@@ -1275,6 +1355,11 @@ def main() -> None:
     docs_approved = step_consent(docs_action, docs_lines, "doc-review")
     if docs_action == "ask" and not docs_approved:
         docs_skip_reason = "not confirmed"
+        # The decline is a decision a person made, and only the run log
+        # can hold it. The conversion decline and the agent decline land
+        # there the same way. A yes needs no entry here: an approved
+        # doc-review writes its own records into the doc log.
+        data_consent("billable model calls: doc-review", False)
 
     if doc_dir is None:
         print("   skipped: no Doc folder found in this survey.")
@@ -1338,10 +1423,8 @@ def main() -> None:
         # metadata folder, beside data_log.jsonl. The harmonization-prep
         # gate reads both logs from there; without this flag the doc log
         # landed in docreview/ and the gate read doc-review as never run.
-        doc_cmd = [str(CODES / "docreview" / "run_full.py"),
-                   "--doc-dir", str(doc_dir), "--out", str(docreview_dir),
-                   "--metadata-dir", str(metadata_dir),
-                   "--model-config", str(live_config)]
+        doc_cmd = doc_review_command(doc_dir, docreview_dir, metadata_dir,
+                                     live_config)
         record_doc_review(run_step("doc-review", doc_cmd))
 
     # The document agent question moved INTO doc-review: run_full asks

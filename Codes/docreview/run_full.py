@@ -60,6 +60,7 @@ def build_audit(
     filing_report: filing_mod.FilingReport,
     live: bool,
     attribution: dict[str, Any] | None = None,
+    submitted: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Patch the dry-run audit entries to reflect the filing outcome.
 
@@ -86,6 +87,13 @@ def build_audit(
     contract ``versions`` block, because "which rules were used" and "which
     model and prompt produced this answer" are the same question a year from
     now, and neither is recoverable after the fact.
+
+    ``submitted`` names the auto_file sources the caller handed to filing.
+    An interactive run withholds a declined, withdrawn, or changed rename
+    from filing, and its entry must not keep ``action: filed``: it becomes
+    ``skipped``, with ``to_name`` and ``destination`` cleared, because the
+    file did not move. None means every row was submitted, which is what a
+    non-interactive run does.
     """
     mode = "live" if live else "dry_run"
     filed_files = filing_report.filed_files  # empty in dry-run / halted
@@ -110,6 +118,16 @@ def build_audit(
             entry["to_name"] = ""
             entry["destination"] = ""
             entry["review_reason"] = halt_reason
+        elif submitted is not None and name not in submitted:
+            # The caller withheld this row from filing: the person declined
+            # it, or the re-read withdrew or changed it after the yes. The
+            # file did not move, so the entry may not claim 'filed'.
+            entry["action"] = "skipped"
+            entry["verification"] = ""
+            entry["to_name"] = ""
+            entry["destination"] = ""
+            entry["review_reason"] = ("The file was not filed in this run; "
+                                      "it stays in place.")
         elif live and name in filed_files:
             entry["verification"] = "passed"
         elif failed is not None and name == failed_name:
@@ -127,8 +145,19 @@ def build_audit(
             entry["verification"] = ""
             entry["to_name"] = ""
             entry["destination"] = ""
+        elif live:
+            # A live run reached the end of the branches with a 'filed'
+            # entry that filing never confirmed. Nothing moved for it, so
+            # nothing may claim ``action: filed``.
+            entry["action"] = "skipped"
+            entry["verification"] = ""
+            entry["to_name"] = ""
+            entry["destination"] = ""
+            entry["review_reason"] = ("The file was not filed in this run; "
+                                      "it stays in place.")
         else:
-            # dry-run, halted, or non-filed entries keep verification empty.
+            # A dry-run entry keeps 'filed' with an empty verification: the
+            # mode field already says that nothing moves in a dry run.
             entry["verification"] = ""
     return entries
 
@@ -226,9 +255,20 @@ def run_full(
     # like NOW. --live never enters here: it consented to filing the names
     # on screen and nothing else, so disk actions stay behind typed yeses.
     executed = None
-    approved_renames: set[str] = set()
+    # The approval keeps the WHOLE sentence the yes covered: the file,
+    # the target name, and the destination. Filing later checks the
+    # refreshed row against these, because a yes on one sentence is not
+    # consent to whatever a re-read proposes afterwards.
+    approved_renames: dict[str, tuple[str, str]] = {}
     executed_any = False
     archived_any = False
+    # A declined or failed archive leaves a halted batch blocked, and
+    # run_filing refuses every rename while the halt stands. The flag
+    # stops the rename questions on that path, so no yes is collected
+    # that filing must refuse. The check also reads the current halted
+    # state, because an agent detour can settle the halt and its
+    # re-read then clears the block.
+    archive_refused = False
     log_home = _log_home(out_dir, metadata_dir)
     log = _log(log_home, result, run_id) if log_home else None
     def refresh(current: Any) -> tuple[Any, str]:
@@ -240,13 +280,16 @@ def run_full(
         any refresh runs, so an exception here must never escape: it
         would crash the run into the "classifier failed; nothing was
         filed" handler AFTER things were filed, and lose the run and
-        filed entries from the log.
+        filed entries from the log. A filesystem fault is caught for the
+        same reason: the surveys live in a synced folder, so a transient
+        lock or a vanished file can break the re-read, and the run
+        record must survive it.
         """
         try:
             return run_read_path.run_read_path(
                 doc_dir, responses_path, contracts, run_id, timestamp,
                 config=config, provider=provider), ""
-        except run_read_path.classifier_errors() as exc:
+        except (OSError, *run_read_path.classifier_errors()) as exc:
             return current, str(exc)
 
     agent_ran = False
@@ -273,6 +316,18 @@ def run_full(
             if not opened:
                 return
             agent_ran = True
+            # The agent reads proposed_actions.json; rewrite it from the
+            # current rows first, so it never re-offers an action this
+            # run's loop already executed. The rows in hand can predate
+            # an executed action, so a step the disk already shows as
+            # settled comes off the list before the write.
+            save_plan_json(out_dir, result, state,
+                           [s for s in build_plan(
+                               result, contracts, doc_dir,
+                               doc_check.load_waivers(
+                                   _waivers_file(out_dir, metadata_dir),
+                                   doc_dir))
+                            if not doc_check.step_stale(s, doc_dir)])
             subprocess.run(_agent_command(out_dir, doc_dir, metadata_dir))
             # The agent can waive, rename, move and convert, so the rows
             # in hand describe a survey that may no longer exist. Read it
@@ -306,6 +361,15 @@ def run_full(
                 doc_check.say_skipped(f"[{index}/{len(plan)}] {stale}; "
                                       "not asked.")
                 continue
+            if (step.get("kind") == "rename" and archive_refused
+                    and (result.summary or {}).get("halted")):
+                # The archive that would resolve the halt did not run, so
+                # filing refuses every rename. Asking now would collect a
+                # yes the run cannot honor.
+                doc_check.say_skipped(
+                    f"[{index}/{len(plan)}] the batch is still blocked, "
+                    "so filing would refuse this rename; not asked.")
+                continue
             if not doc_check.ask_action(step, index, len(plan), confirm):
                 # A decline is a decision, and decisions are what the log
                 # keeps. The yes needs no twin entry: the action's own
@@ -314,12 +378,16 @@ def run_full(
                     log.record("consent", actor="person", outcome="declined",
                                answer="no", question=step["sentence"][:120])
                 doc_check.say_skipped("skipped.")
+                if step.get("kind") == "archive_duplicate":
+                    archive_refused = True
                 continue
             if step.get("kind") in ("convert", "archive_duplicate",
                                     "move_readme"):
                 outcome = doc_check.execute_plan([step], doc_dir, log)
                 if outcome.get("failed"):
                     doc_check.say_failed(outcome["failed"][0][1])
+                    if step.get("kind") == "archive_duplicate":
+                        archive_refused = True
                     offer_agent()
                 else:
                     done = (outcome.get("converted") or
@@ -338,7 +406,9 @@ def run_full(
                         archived_any = True
                 executed = outcome if executed is None else executed
             else:
-                approved_renames.add(step["file"])
+                approved_renames[step["file"]] = (
+                    str(step.get("target") or ""),
+                    str(step.get("destination") or "Doc"))
         if archived_any:
             # Duplicate copies left for the archive, so the collision that
             # halted the batch is gone. Read the survey again rather than
@@ -385,14 +455,59 @@ def run_full(
         live = bool(approved_renames)
 
     rows_to_file = result.rows
+    submitted = None
     if asked and plan:
-        # Only what the person approved, one by one. The re-read can
-        # propose a file the plan never showed, a freshly converted
-        # document for one, and filing it would move something nobody
-        # agreed to.
-        rows_to_file = [row for row in result.rows
-                        if row.get("recommended_action") != "auto_file"
-                        or row.get("original_filename") in approved_renames]
+        # Only what the person approved, one by one, and only under the
+        # exact name and destination the yes covered. The re-read can
+        # propose a file the plan never showed, and it can change or
+        # withdraw a proposal after the yes; filing any of those would
+        # move something nobody agreed to.
+        rows_to_file = []
+        matched: set[str] = set()
+        for row in result.rows:
+            if row.get("recommended_action") != "auto_file":
+                rows_to_file.append(row)
+                continue
+            name = str(row.get("original_filename") or "")
+            approved = approved_renames.get(name)
+            if approved is None:
+                continue
+            matched.add(name)
+            target, destination = approved
+            proposed = str(row.get("proposed_filename") or "")
+            dest_now = str(row.get("destination") or "Doc")
+            if proposed != target or dest_now != destination:
+                doc_check.say_warn(
+                    f"the approved rename of {name} is not filed: the "
+                    f"yes covered {target} in {destination}, and the "
+                    f"re-read now proposes {proposed or '(no name)'} in "
+                    f"{dest_now}. The file stays in place.")
+                if log is not None:
+                    log.record("not_filed", outcome="skipped",
+                               **{"from": name,
+                                  "why": (f"the re-read proposed "
+                                          f"{proposed or '(no name)'} in "
+                                          f"{dest_now}, and the yes "
+                                          f"covered {target} in "
+                                          f"{destination}")})
+                continue
+            rows_to_file.append(row)
+        for name in sorted(set(approved_renames) - matched):
+            # The re-read withdrew the proposal after the yes: the row
+            # is no longer auto_file, or the file left the survey. The
+            # approval must not vanish without a word.
+            doc_check.say_warn(
+                f"the approved rename of {name} is not filed: the "
+                "re-read withdrew the proposal. The file stays in "
+                "place.")
+            if log is not None:
+                log.record("not_filed", outcome="skipped",
+                           **{"from": name,
+                              "why": "the re-read withdrew the proposal "
+                                     "after the approval"})
+        submitted = {str(r.get("original_filename") or "")
+                     for r in rows_to_file
+                     if r.get("recommended_action") == "auto_file"}
 
     filing_report = filing_mod.run_filing(
         rows_to_file,
@@ -410,14 +525,21 @@ def run_full(
             doc_check.say_done(f"filed {rec.get('from_name')} as "
                                f"{Path(str(rec.get('to'))).name} (verified)")
         if filing_report.failed:
-            doc_check.say_failed(str(filing_report.failed))
+            # The red line carries the error sentence, never the raw
+            # failure dict: say_failed prints its text word for word.
+            doc_check.say_failed(f"{filing_report.failed['from_name']}: "
+                                 f"{filing_report.failed['error']}")
             offer_agent()
-    if executed_any or filing_report.filed_files or agent_ran:
+    if (executed_any or filing_report.filed_files or agent_ran
+            or (live and filing_report.failed)):
         # The screen again, so HR that was settled reads as AF or WA now,
         # the state the run RECORDS is the one AFTER the actions (the
         # harmonization-prep gate reads it from the log), and a settled
         # action leaves proposed_actions.json. Runs on --live too: files
-        # moved, so the first screen no longer describes the survey.
+        # moved, so the first screen no longer describes the survey. A
+        # failed live filing also runs it: a verified copy can land
+        # before the source is removed, so the disk can differ from the
+        # first screen even when zero files were counted as filed.
         result, refresh_problem = refresh(result)
         waivers_path = _waivers_file(out_dir, metadata_dir)
         print()
@@ -446,6 +568,7 @@ def run_full(
         filing_report,
         live,
         attribution=pre_filing.summary.get("attribution"),
+        submitted=submitted,
     )
     return {
         "result": result,
@@ -776,6 +899,14 @@ def ask_year_questions(rows_of: Any, doc_dir: Path | str,
         problem = record_screen_waiver(waivers_path, doc_dir, name,
                                        reason or DEFAULT_YEAR_REASON, log)
         if problem:
+            # The person answered yes and gave a reason; only the write
+            # failed. The log must keep the attempt, or the decision
+            # vanishes together with the error message.
+            if log is not None:
+                log.record("not_waived", outcome="failed", actor="person",
+                           file=f"{doc_dir.name}/{name}",
+                           reason=reason or DEFAULT_YEAR_REASON,
+                           why=problem)
             doc_check.say_failed(problem)
             return False
         doc_check.say_done(f"waiver recorded for {name}. It voids "

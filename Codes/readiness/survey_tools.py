@@ -32,6 +32,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -229,6 +230,30 @@ def _sha256(path: Path) -> str:
         for block in iter(lambda: handle.read(1 << 20), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def _write_json_atomic(path: Path, value: dict) -> None:
+    """Write JSON through a temporary file and one rename.
+
+    A crash in the middle of a plain write leaves a truncated file.
+    The rename is one step, so a reader sees the old content or the
+    new content, never a half-written file. The screen side writes
+    waivers.json the same way through vendored.atomic_json.
+    """
+    handle = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", newline="\n", dir=path.parent,
+        prefix=f".{path.name}.", suffix=".tmp", delete=False,
+    )
+    temporary = Path(handle.name)
+    try:
+        with handle:
+            handle.write(json.dumps(value, indent=2))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
 
 
 class SurveyTools:
@@ -551,7 +576,7 @@ class SurveyTools:
             return "a waiver needs a reason; give one."
         rel = str(resolved.relative_to(self.root))
         shown_rel = "".join(ch for ch in rel if ch.isprintable())
-        waivers, store_error = self._load_waivers_or_error()
+        _, store_error = self._load_waivers_or_error()
         if store_error:
             return f"refusing to write: {store_error}."
         ui.confirm_panel("waive", [
@@ -562,6 +587,14 @@ class SurveyTools:
         if not ui.is_yes(answer):
             self._record_decline(f"waive findings about {rel}", rel)
             return "the person at the keyboard did not confirm; nothing was recorded."
+        # The prompt can wait for minutes, and another writer (the
+        # doc-check screen, a second chat) can record a waiver in that
+        # window. The store is read again at write time, so a decision
+        # recorded while the prompt waited is kept. A store that became
+        # corrupt in the same window still refuses the write.
+        waivers, store_error = self._load_waivers_or_error()
+        if store_error:
+            return f"refusing to write: {store_error}."
         # Stored relative to the folder that HOLDS Doc, not to the chat
         # root: doc_check.load_waivers resolves targets against the
         # master folder, and a container-rooted chat writing the longer
@@ -573,7 +606,7 @@ class SurveyTools:
             "recorded_via": "readiness chat",
             "recorded_on": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         })
-        path.write_text(json.dumps({"waivers": waivers}, indent=2))
+        _write_json_atomic(path, {"waivers": waivers})
         log = self._run_log(rel)
         if log is not None:
             log.record("waived", actor="person via chat", file=rel,
@@ -660,6 +693,15 @@ class SurveyTools:
             elif action == "merge pdfs":
                 log.record("merged_pdfs", actor=actor,
                            **{"from": source, "to": target})
+        self._record_receipt(action, source, target)
+
+    def _record_receipt(self, action: str, source: str, target: str) -> None:
+        """Append one change to chat_changes.json, the chat's own receipt.
+
+        A caller that already wrote its own run-log entry for the
+        action uses this method alone. The run log then holds one
+        entry per action, and the receipt still lists the change.
+        """
         if self.metadata_dir is None:
             return
         path = self.metadata_dir / CHANGES_FILENAME
@@ -1201,8 +1243,11 @@ class SurveyTools:
             if log is not None:
                 log.record("filed", actor="person via chat", verified=False,
                            **{"from": name, "to": f"Doc/{dest}/{proposed}"})
-            self._record_change("move", f"Doc/{name}",
-                                f"Doc/{dest}/{proposed}")
+            # The filed entry above is the one run-log record for this
+            # action. A second run-log row would count one decision as
+            # two actions, so only the chat receipt is written here.
+            self._record_receipt("move", f"Doc/{name}",
+                                 f"Doc/{dest}/{proposed}")
             return (f"filed: {name} -> {dest}/{proposed}. Run doc-check "
                     "again to refresh the screen and the list.")
         return (f"action {number} is a {kind!r} step, which this tool "

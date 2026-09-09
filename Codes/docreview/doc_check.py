@@ -1062,7 +1062,15 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
                 elif sha256_file(dup) != sha256_file(keep):
                     problem = (f"{name} and {keep_rel} no longer hold "
                                "the same bytes; run doc-check again")
-            if not problem:
+            if problem:
+                # A pre-check failure never reaches to_archive, so this
+                # branch must write the not_archived record. The run log
+                # must keep both the yes and the failed attempt.
+                if log is not None:
+                    log.record("not_archived", outcome="failed",
+                               actor="person", file=name,
+                               to=f"Doc/{ARCHIVE_DIRNAME}", why=problem)
+            else:
                 problem = to_archive(dup, f"same bytes as {keep_rel}")
             if problem:
                 outcome["failed"].append((str(step.get("file")), problem))
@@ -1078,7 +1086,15 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
             elif not (doc_dir / name).is_file():
                 problem = (f"{name} is not at the top of Doc any more; "
                            "run doc-check again for a fresh list")
-            if not problem:
+            if problem:
+                # The same rule as archive_duplicate applies. A pre-check
+                # failure never reaches to_archive, so this branch must
+                # write the not_archived record.
+                if log is not None:
+                    log.record("not_archived", outcome="failed",
+                               actor="person", file=name,
+                               to=f"Doc/{ARCHIVE_DIRNAME}", why=problem)
+            else:
                 problem = to_archive(doc_dir / name,
                                      str(step.get("why") or
                                          "a person chose to archive it"))

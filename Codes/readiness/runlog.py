@@ -235,6 +235,10 @@ def sentence(entry: dict[str, Any]) -> str:
     if kind == "not_archived":
         return (f"{_name(get('file'))} stays where it is: "
                 f"{get('why', 'no reason recorded')}.")
+    if kind == "not_waived":
+        return (f"The waiver for {_name(get('file'))} could not be "
+                f"recorded: {get('why', 'no reason recorded')}. "
+                f"The intended reason was: {get('reason', 'none given')}.")
     if kind == "split_pdf":
         return f"Split {get('from')} into {_name(get('to'))}."
     if kind == "merged_pdfs":

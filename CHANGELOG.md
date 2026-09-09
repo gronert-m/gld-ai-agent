@@ -17,6 +17,49 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-09 — Every yes now leaves a true record (`see next push for hash`)
+
+**What changed.** A full audit of every typed yes in the pipeline
+(42 review agents, every finding proven by running the code and then
+defended against two skeptics) confirmed 18 defects. All 18 are
+fixed. The actions themselves were sound; the bookkeeping around
+their edges was not. The two worst, both in renames:
+
+1. **A yes is now pinned to its exact sentence.** Before, a mid-run
+   re-read could change a proposal after the yes, and the file was
+   filed under a name or folder the person never approved, with a
+   green "done". Now the approved name and folder are compared at
+   filing time; a drifted proposal is dropped, said out loud, and
+   logged. A declined rename also stops being written into the audit
+   file as "filed".
+2. **Failures stop erasing decisions.** An archive that fails its
+   safety re-proof after a yes, a waiver that fails to record, and
+   the billable classification's "no" now all land in the run log.
+   A file-system fault during the closing re-read can no longer
+   crash the run past the log writer, so the run and filed entries
+   survive.
+
+The smaller fixes: rename questions are not asked while a declined
+archive keeps the batch blocked (a yes is never collected that
+filing must refuse); a withdrawn approval is announced instead of
+silently dropped; the mid-batch failure line prints a sentence, not
+a Python dict; the agent always reads a fresh action list; the chat's
+waive cannot destroy a waiver another writer recorded while its
+prompt waited; one chat rename is one log entry, not two; a dataset
+converted with a typed yes stops being reported "missing" forever; a
+failed conversion run stops being credited with converted files; a
+Nesstar failure is named as the Python conversion's failure and no
+longer skips the verifying re-check; and each run writes its own
+audit file instead of overwriting the last one.
+
+**Why.** Requested directly: prove that the actions really happen
+after a yes, that the log keeps them, and that the next run reflects
+them. The proof found the actions honest and the records leaky.
+
+**What you will see.** More truthful logs and audit rows, a few new
+plain-language warning lines, and no behavior change on the happy
+path. 41 new tests; the suite stands at 1609.
+
 ## 2026-09-08 — A locked file is named in plain words (`f86e987`)
 
 **What changed.** When a move fails because another program holds the

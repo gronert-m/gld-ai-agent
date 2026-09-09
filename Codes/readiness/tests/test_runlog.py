@@ -359,5 +359,19 @@ class TestHistory(LogTestCase):
             runlog.History(self.tmp, "labels")
 
 
+class TestNotWaivedSentence(unittest.TestCase):
+    def test_the_failed_waiver_keeps_both_facts(self):
+        import runlog
+        line = runlog.sentence({
+            "kind": "not_waived", "file": "Doc/old.pdf",
+            "why": "waivers.json could not be read",
+            "reason": "the year note is wrong",
+        })
+        self.assertIn("old.pdf", line)
+        self.assertIn("could not be recorded", line)
+        self.assertIn("waivers.json could not be read", line)
+        self.assertIn("the year note is wrong", line)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2323,10 +2323,21 @@ def history_lines(metadata_dir: Path, survey_dir: Path | None) -> list[str]:
                          f"run(s): {whys[-1]}")
 
     if survey_dir:
+        # The converter records the target relative to the raw *_M folder,
+        # and the caller can pass either that folder or the survey container
+        # that holds it. The check must look under both, because a file the
+        # disk has must never be reported as missing.
+        roots = [Path(survey_dir)]
+        try:
+            roots.extend(sorted(
+                p for p in Path(survey_dir).iterdir()
+                if p.is_dir() and p.name.endswith("_M")))
+        except OSError:
+            pass
         for entry in history.entries:
             target = entry.get("to")
             if entry.get("kind") == "converted_dataset" and target:
-                if not (Path(survey_dir) / str(target)).is_file():
+                if not any((root / str(target)).is_file() for root in roots):
                     lines.append(f"The log says {target} was made and it is not "
                                  "there now. It counts as missing, because the "
                                  "disk is right.")
