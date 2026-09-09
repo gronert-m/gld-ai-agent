@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-09 — Every yes now leaves a true record (`see next push for hash`)
+## 2026-09-09 — Every yes now leaves a true record (`f093c92`)
 
 **What changed.** A full audit of every typed yes in the pipeline
 (42 review agents, every finding proven by running the code and then
