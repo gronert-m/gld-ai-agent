@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-10 — A settled Doc is promoted into the _A_GLD folder, behind a yes (`see next push for hash`)
+## 2026-09-10 — A settled Doc is promoted into the _A_GLD folder, behind a yes (`ad5df28`)
 
 **What changed.** When a doc-check sitting closes settled (state
 PROCEED, no open proposed actions), the run offers one more question:
