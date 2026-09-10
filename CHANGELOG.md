@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-10 — A run request can carry the person's billable consent (`see next push for hash`)
+## 2026-09-10 — A run request can carry the person's billable consent (`69d5d4f`)
 
 **What changed.** A request written with --allow-billable labels
 records the requester's consent for the label-proposal model calls
