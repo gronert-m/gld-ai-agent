@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-10 — The doc check becomes one sitting, and the chat can run it (`see next push for hash`)
+## 2026-09-10 — The doc check becomes one sitting, and the chat can run it (`c280f3d`)
 
 **What changed.** Four features, designed together, judged by six
 adversarial reviewers before a line was written, built by five
