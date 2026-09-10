@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-10 — A renumbered panel is caught by who lives together (`see next push for hash`)
+## 2026-09-10 — A renumbered panel is caught by who lives together (`dd4221e`)
 
 **What changed.** The relationships report can now warn when two
 datasets that share no id values may still hold the same people. A
