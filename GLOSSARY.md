@@ -67,6 +67,20 @@ A twin is one of two things, and only the ANSWERS can tell:
 - **DISMISS** — not survey content (a code list, an extract).
 - **UNREADABLE** — the file could not be opened.
 
+**The GFFS.** The GLD Folder and File System, the naming convention
+every filed document follows: SURVEY_Prefix-Descriptor.extension
+(example: THA_2003_LFS-Q1_Q-Household.pdf). A file whose name already
+follows the GFFS for its classified type keeps its own name; the
+screen says "no need; the name follows the GFFS". The versioned
+prefixes ISIC-R#- and ISCO-####- are reserved for the international
+standards themselves; a national classification takes Ind-Class- or
+Occ-Class-.
+
+**Session recap.** The two blocks at the end of a doc-check sitting:
+"Done this session" (every change, with names) and "Still pending"
+(every open matter, with its reason). Built from the session's own
+records, never from comparing screens.
+
 ## Proposals and consent
 
 **Proposal.** Everything the pipeline suggests. A proposal never

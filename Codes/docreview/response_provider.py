@@ -91,10 +91,14 @@ def packet_field(packet: Any, *names: str, default: Any = None) -> Any:
 
 
 def packet_file_name(packet: Any) -> str:
-    """The current file name, from a packet or from a bare string."""
+    """The current file name, from a packet, a file record, or a bare string.
+
+    ``name`` is accepted beside ``current_file_name`` so an intake file record
+    can be handed to ``misses`` directly, without a packet build.
+    """
     if isinstance(packet, str):
         return packet
-    name = packet_field(packet, "current_file_name")
+    name = packet_field(packet, "current_file_name", "name")
     if name:
         return str(name)
     raise ProviderError(f"packet has no current_file_name: {packet!r}")
@@ -176,6 +180,10 @@ class FixtureProvider:
         """No-op. A fixture run resolves nothing up front and costs nothing."""
         return None
 
+    def misses(self, packets: Sequence[Any]) -> list[str]:  # noqa: ARG002 - interface
+        """Always empty. A fixture answer is free, so no file waits on money."""
+        return []
+
     def get(self, packet: Any) -> dict[str, Any]:
         file_name = packet_file_name(packet)
         response = self._responses.get(file_name)
@@ -232,12 +240,25 @@ class LiveModelProvider:
         adapter: Any = None,
         *,
         allow_synchronous_get: bool = False,
+        cached_only: bool = False,
+        max_model_calls: int | None = None,
     ) -> None:
         self.config = config
         self.prompt_text = prompt_text
         self.contracts = contracts
         self._adapter = adapter
         self._allow_synchronous_get = allow_synchronous_get
+        # cached_only means: serve memory and disk, never call. A miss is
+        # recorded and reported through ``misses``; the caller turns it into a
+        # per-file skip. The flag is public and mutable on purpose: one session
+        # provider alternates between cached-only refreshes and one consented
+        # live read.
+        self.cached_only = bool(cached_only)
+        # max_model_calls overrides the config's cost-guard ceiling on the
+        # shared CallBudget. 0 is legal and enforces cached-only at the
+        # adapter: any surprise send raises CallBudgetExceeded. It must be set
+        # before the first call builds the adapter.
+        self.max_model_calls = max_model_calls
 
         self._results: dict[str, _CacheEntry] = {}
         self._lock = threading.Lock()
@@ -249,6 +270,7 @@ class LiveModelProvider:
         # send count is in the adapter attempts and the CallBudget.
         self._documents_called = 0
         self._cache_hits = 0
+        self._cached_only_misses: set[str] = set()
         self._skipped = 0
         self._wall_ms = 0
         self._disk_cache: dict[str, Any] | None = None
@@ -261,7 +283,14 @@ class LiveModelProvider:
             import model_adapter  # lazy: fixture runs never touch this
 
             budget = None
-            limit = _cost_guard_limit(self.config)
+            # The explicit override wins over the config ceiling. 0 builds a
+            # budget that refuses the first call, which is the child-side
+            # enforcement of a cached-only run.
+            limit = (
+                int(self.max_model_calls)
+                if self.max_model_calls is not None
+                else _cost_guard_limit(self.config)
+            )
             if limit is not None:
                 budget = model_adapter.CallBudget(limit)
             # The provider key picks the transport. Both adapters share the
@@ -344,6 +373,15 @@ class LiveModelProvider:
                 continue
             todo.append(packet)
         if not todo:
+            return
+
+        if self.cached_only:
+            # Serve memory and disk, never call. Each miss is recorded so
+            # ``misses`` and the telemetry can report it; the caller turns it
+            # into a per-file skip with the "not yet classified" evidence.
+            with self._lock:
+                for packet in todo:
+                    self._cached_only_misses.add(packet_file_name(packet))
             return
 
         # Build the adapter once, on this thread, so the workers never race to
@@ -477,6 +515,34 @@ class LiveModelProvider:
         entry = self._results.get(packet_file_name(packet))
         return None if entry is None else entry.valid
 
+    # ---- misses ----------------------------------------------------------
+    def misses(self, packets: Sequence[Any]) -> list[str]:
+        """The files in ``packets`` that a fresh billable call would classify.
+
+        This is the ONE counting authority for unclassified model-bound
+        files: both the pre-count gates and the cached-only skip path read
+        it. Memory and the disk cache are both consulted, so a file whose
+        answer any earlier run paid for is never counted as a miss.
+
+        ``packets`` accepts content packets, intake file records (``name`` +
+        ``sha256``), or bare file names. A bare name cannot be checked
+        against the disk cache (no content hash), so it counts as a miss
+        unless it is already in memory. Order is preserved; names are unique.
+        """
+        out: list[str] = []
+        for item in packets or ():
+            if item is None:
+                continue
+            name = packet_file_name(item)
+            if name in out:
+                continue
+            if name in self._results:
+                continue
+            if not isinstance(item, str) and self._read_disk_cache(item) is not None:
+                continue
+            out.append(name)
+        return out
+
     # ---- disk cache ------------------------------------------------------
     def _cache_path(self) -> Path | None:
         """Where model ANSWERS are cached on disk, or None when off.
@@ -494,7 +560,9 @@ class LiveModelProvider:
         return Path(path) if path else None
 
     def _cache_key(self, packet: Any) -> str | None:
-        file_hash = packet_field(packet, "file_hash")
+        # ``sha256`` is the same content hash under the intake record's name,
+        # so ``misses`` can consult the disk cache without a packet build.
+        file_hash = packet_field(packet, "file_hash", "sha256")
         if not file_hash:
             # No content hash means no safe key: a cached answer could be served
             # for a different file. Skip the cache rather than risk that.
@@ -588,6 +656,10 @@ class LiveModelProvider:
                 "written_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             }
             self._disk_cache_dirty = True
+            # Every valid answer reaches disk the moment it exists. The batch
+            # flush in prefetch stays as a backstop, but a paid answer must
+            # survive a hard kill between now and then.
+            self._flush_disk_cache()
 
     def _flush_disk_cache(self) -> None:
         path = self._cache_path()
@@ -620,6 +692,8 @@ class LiveModelProvider:
             "documents_called": self._documents_called,
             "model_calls_billed": self._billed_calls(),
             "cache_hits": self._cache_hits,
+            "cached_only": self.cached_only,
+            "cached_only_misses": sorted(self._cached_only_misses),
             "skipped_after_breaker": self._skipped,
             "invalid_files": sorted(
                 name for name, entry in self._results.items() if not entry.valid

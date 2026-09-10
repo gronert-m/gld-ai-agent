@@ -275,7 +275,16 @@ class TestPipeline(unittest.TestCase):
             # this run offers or gates.
             self.assertNotRegex(board, r"(?m)^\s*\w+ +variable completeness ")
             self.assertNotRegex(board, r"(?m)^\s*\w+ +label proposals ")
-            self.assertIn("next: harmonization-prep", board)
+            # ASSERTION CHANGED with the honest closing. The next-step
+            # line is a claim that both checks are settled. This run's
+            # documents were never classified (no model backend), so
+            # the closing must say what is pending instead of pointing
+            # at harmonization-prep. test_honest_summary.py pins the
+            # builders; this pins the wired output.
+            self.assertNotIn("next: harmonization-prep", board)
+            self.assertIn("Not ready for harmonization-prep", board)
+            self.assertIn("the documents were not classified this run: "
+                          "no model backend", board)
             # --no-chat suppresses the agent offered after readiness, the
             # same way it suppresses the chat at the end of the run.
             self.assertNotIn("=== agent ===", result.stdout)

@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -53,6 +54,17 @@ MAX_TAB_VALUES = 30
 PREVIEW_ROWS = 15
 PREVIEW_COLS = 25
 RERUN_TIMEOUT_SECONDS = 900
+# The doc check is slower than data-check: the pipeline's own doc-review
+# runs untimed, and one live model call can take minutes. The child gets
+# SIGINT first on a timeout, because a paid answer reaches the disk cache
+# the moment it exists and an interrupted child still flushes and reports.
+DOC_CHECK_TIMEOUT_SECONDS = 3600
+DOC_CHECK_GRACE_SECONDS = 30
+LIVE_CONFIG_FILENAME = "live_config.yaml"
+# The one question string for a declined spend. The doc screen counts
+# doc-log consent declines as declined ACTIONS (doc_check.declines_in_last_run),
+# so this decline goes into the DATA log under this question instead.
+SPEND_QUESTION = "billable model calls: doc-check re-run"
 PROPOSALS_FILENAME = "chat_proposals.md"
 WAIVERS_FILENAME = "waivers.json"
 CHANGES_FILENAME = "chat_changes.json"
@@ -98,6 +110,36 @@ def _load_doc_check():
         import doc_check  # noqa: PLC0415
 
         return doc_check
+    except Exception:
+        return None
+
+
+def _load_docreview():
+    """The doc-review modules the run_doc_check pre-count needs.
+
+    Imported late for the same reason as _load_doc_check: the chat runs
+    without docreview on a machine that only has the data half. None
+    means the modules are not there, and the caller says so plainly.
+    """
+    try:
+        docreview = str(Path(__file__).resolve().parent.parent / "docreview")
+        if docreview not in sys.path:
+            sys.path.insert(0, docreview)
+        import classifier_config  # noqa: PLC0415
+        import contracts  # noqa: PLC0415
+        import intake  # noqa: PLC0415
+        import readability  # noqa: PLC0415
+        import response_provider  # noqa: PLC0415
+        import run_read_path  # noqa: PLC0415
+
+        return {
+            "classifier_config": classifier_config,
+            "contracts": contracts,
+            "intake": intake,
+            "readability": readability,
+            "response_provider": response_provider,
+            "run_read_path": run_read_path,
+        }
     except Exception:
         return None
 
@@ -1300,6 +1342,219 @@ class SurveyTools:
             return f"data-check failed (exit {result.returncode}):\n{text}"
         return f"data-check reran. Its summary:\n{text}"
 
+    def run_doc_check(self, confirm=input) -> str:
+        """Re-run the document check, with the model-call spend gated.
+
+        The mirror of rerun_check for the document side. The pre-count
+        names the cost BEFORE any question: provider.misses is the one
+        counting authority, so a file whose answer an earlier run paid
+        for is never counted or paid again. A run with no fresh call
+        runs free with no question. A run that needs fresh calls asks
+        for one typed yes and passes the consented ceiling to the
+        child, which enforces it in its own call budget.
+        """
+        if self.metadata_dir is None:
+            return _NO_LOG_HOME
+        if self.docs_dir is None:
+            return ("no docs folder was given, so there is nowhere to read "
+                    "or write the doc-check reports. Open the chat through "
+                    "the pipeline, which passes the docs folder.")
+        if self.doc_dir is None:
+            return ("no Doc folder was given, so the doc check cannot run "
+                    "on the folder the pipeline used. Open the chat through "
+                    "the pipeline, which passes it.")
+        config_path = self.docs_dir / LIVE_CONFIG_FILENAME
+        if not config_path.is_file():
+            return (f"{LIVE_CONFIG_FILENAME} is not in the docs folder. The "
+                    "pipeline writes it on a live doc-review run; run the "
+                    "pipeline once with documents approved.")
+        mods = _load_docreview()
+        if mods is None:
+            return "the document tools could not be loaded; nothing ran."
+        try:
+            contracts = mods["contracts"].load_contracts()
+            config = mods["classifier_config"].load_classifier_config(
+                config_path)
+        except Exception as exc:
+            return (f"the doc-check setup could not be read, so nothing "
+                    f"ran: {type(exc).__name__}: {exc}")
+        # The pre-count reads the top of Doc the same way the child run
+        # will: intake, then readability, then the one model-bound test.
+        try:
+            manifest = mods["intake"].scan(self.doc_dir,
+                                           contracts.readme_filename())
+            bound = []
+            for record in manifest.files:
+                status = mods["readability"].rate(Path(record.path))
+                if mods["run_read_path"].needs_the_model(record.name, status,
+                                                         contracts):
+                    bound.append(record)
+        except Exception as exc:
+            return (f"the pre-count failed, so nothing ran: "
+                    f"{type(exc).__name__}: {exc}")
+        # The child would refuse the same run, but only after the person
+        # typed yes. The guard runs here too, so a typed yes is never
+        # spent on a run that cannot happen.
+        try:
+            mods["run_read_path"].check_cost_guard(len(bound), config)
+        except Exception as exc:
+            return f"refusing: {exc}"
+        provider_mod = mods["response_provider"]
+        fresh = provider_mod.LiveModelProvider(
+            config, contracts=contracts, cached_only=True).misses(bound)
+        cached = len(bound) - len(fresh)
+        if fresh:
+            # The ceiling is files times the config's own worst case per
+            # file. One file can cost several billed sends across repair
+            # rounds and transient retries, and a tighter ceiling would
+            # abort a consented run on a legitimate retry.
+            ceiling = (len(fresh) * config.retry.repair_total_calls
+                       * config.retry.transient_total_calls)
+            ui.confirm_panel("run doc check", [
+                "The chat proposes to RE-RUN the document check:",
+                f"  {len(fresh)} file(s) need billable model calls; "
+                f"{cached} are read from the cache free.",
+                "  A file can cost more than one billed call when the "
+                "answer needs repair.",
+                f"  The run is capped at {ceiling} billed call(s).",
+                "Yes, y or yeah all mean yes. Anything else means no, "
+                "including Enter.",
+            ])
+            try:
+                answer = confirm("  Type yes to spend the model calls: ")
+            except EOFError:
+                # A run with no keyboard is a no, and a no is a decision
+                # the log keeps.
+                answer = ""
+            if not ui.is_yes(answer):
+                # The rel routes this decline into the DATA log. See the
+                # SPEND_QUESTION comment: a doc-log decline would be
+                # counted as a declined action on the doc screen.
+                self._record_decline(SPEND_QUESTION, "Data/x")
+                return ("the person at the keyboard did not confirm; "
+                        "nothing ran and nothing was spent.")
+        else:
+            ceiling = 0
+        script = (Path(__file__).resolve().parent.parent / "docreview"
+                  / "run_full.py")
+        # --no-ask: the child never prompts inside the chat; filing and
+        # waivers stay in the chat's own gated verbs. --max-model-calls
+        # is the child-side enforcement of the consented ceiling; 0 means
+        # cached-only, and a surprise miss exits 2 REFUSED.
+        command = [sys.executable, str(script),
+                   "--doc-dir", str(self.doc_dir),
+                   "--out", str(self.docs_dir),
+                   "--metadata-dir", str(self.metadata_dir),
+                   "--model-config", str(config_path),
+                   "--run-id", runlog.new_run_id(),
+                   "--no-ask",
+                   "--max-model-calls", str(ceiling)]
+        proc = subprocess.Popen(command, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        try:
+            stdout, stderr = proc.communicate(
+                timeout=DOC_CHECK_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            # SIGINT first, then a grace period, then the kill. A paid
+            # answer reaches the disk cache the moment it exists, and an
+            # interrupted child still flushes and exits its own way.
+            try:
+                proc.send_signal(signal.SIGINT)
+            except (ValueError, OSError):
+                proc.terminate()
+            try:
+                stdout, stderr = proc.communicate(
+                    timeout=DOC_CHECK_GRACE_SECONDS)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                stdout, stderr = proc.communicate()
+            return (f"doc-check ran past {DOC_CHECK_TIMEOUT_SECONDS} "
+                    "seconds and was stopped. Every answer already paid "
+                    "for is in the cache; run the tool again to "
+                    "continue.\n"
+                    + _summary_excerpt(((stdout or "") + (stderr or ""))
+                                       .strip()))
+        output = ((stdout or "") + (stderr or "")).strip()
+        if proc.returncode == 2 and "REFUSED" in (stderr or ""):
+            if ceiling == 0:
+                return ("the survey changed since the count; ask me "
+                        "again. A document at the top of Doc is no "
+                        "longer covered by the answer cache, so a free "
+                        "run was not possible.")
+            return "doc-check refused the run (exit 2):\n" + _summary_excerpt(output)
+        if proc.returncode != 0:
+            return (f"doc-check failed (exit {proc.returncode}):\n"
+                    + _summary_excerpt(output))
+        return _capped(self._doc_check_answer(bound, fresh, cached, ceiling,
+                                              config, contracts,
+                                              provider_mod))
+
+    def _doc_check_answer(self, bound, fresh, cached, ceiling, config,
+                          contracts, provider_mod) -> str:
+        """The compact answer after a completed child run.
+
+        Read from the artifacts the child wrote, never from this
+        process's memory of the plan: doc_check_screen.json is the
+        screen as a person would have seen it, and proposed_actions.json
+        is the numbered list apply_proposed_action acts on.
+        """
+        parts: list[str] = []
+        try:
+            screen = json.loads((self.docs_dir / "doc_check_screen.json")
+                                .read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            screen = None
+        if screen is None:
+            parts.append("doc-check reran, but doc_check_screen.json could "
+                         "not be read; use read_report for the tables.")
+        else:
+            parts.append(f"doc-check reran. State: {screen.get('state')}.")
+            reasons = screen.get("reasons") or []
+            if reasons:
+                parts.append("Reasons: "
+                             + "; ".join(str(r) for r in reasons) + ".")
+            if screen.get("tally"):
+                parts.append(f"Tally: {screen['tally']}.")
+            for answer in screen.get("answers") or []:
+                if answer.get("label") == "classifier":
+                    parts.append(f"Classifier: {answer.get('text')}.")
+                    break
+        try:
+            blob = json.loads((self.docs_dir / "proposed_actions.json")
+                              .read_text(encoding="utf-8"))
+            actions = blob.get("actions") or []
+        except (OSError, ValueError):
+            actions = []
+        if actions:
+            parts.append(f"Proposed actions ({len(actions)}):")
+            parts.extend(f"  {step.get('n')}. {step.get('sentence')}"
+                         for step in actions)
+            parts.append("Each runs through apply_proposed_action, one "
+                         "typed yes each.")
+        else:
+            parts.append("No proposed actions.")
+        # The cost, proven through the same counting authority as the
+        # pre-count: a file the child paid for is in the disk cache now,
+        # so the recount says what the run actually settled.
+        still = set(provider_mod.LiveModelProvider(
+            config, contracts=contracts, cached_only=True).misses(bound))
+        if ceiling == 0:
+            parts.append(f"Cost: the re-run was free. {cached} answer(s) "
+                         "came from the cache and no model call was "
+                         "consented.")
+        else:
+            answered = len(fresh) - sum(1 for name in fresh if name in still)
+            parts.append(f"Cost: {len(fresh)} file(s) were consented for "
+                         f"fresh billable calls, capped at {ceiling} billed "
+                         f"call(s); {cached} came from the cache free. "
+                         f"{answered} of the {len(fresh)} now have cached "
+                         "answers.")
+            missing = sorted(name for name in fresh if name in still)
+            if missing:
+                parts.append("Still unclassified: "
+                             + ", ".join(missing[:10]) + ".")
+        return "\n".join(parts)
+
     def diff_reports(self) -> str:
         """Current data_check.json against the newest snapshot in history/."""
         if self.metadata_dir is None:
@@ -1877,6 +2132,21 @@ def tool_schemas() -> list[dict]:
             "description": "Re-run data-check on this survey so the reports "
                            "refresh. Snapshots the old report first for "
                            "diff_reports. Report-only and safe; takes a moment.",
+            "input_schema": {"type": "object", "properties": {}, "required": []},
+        },
+        {
+            "name": "run_doc_check",
+            "description": "Re-run the document check and read back the "
+                           "fresh state: the mirror of rerun_check for "
+                           "documents, for 'are we clear now / did the "
+                           "change reflect' questions. Run it ONCE after a "
+                           "batch of changes, not after every step; for a "
+                           "question an earlier session already answered or "
+                           "waived, read_proposals is free. The pre-count "
+                           "names the cost before anything is spent: cached "
+                           "answers are free, and fresh billable model "
+                           "calls run only after the person at the "
+                           "keyboard types yes.",
             "input_schema": {"type": "object", "properties": {}, "required": []},
         },
         {

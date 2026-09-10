@@ -209,7 +209,14 @@ SURVEY_ADDENDUM = """
 This session also carries survey tools. Read-only, confined to the survey
 folder: list_files, profile_dataset, compare_datasets, tabulate_column,
 preview_rows, read_document, search_document, read_proposals, diff_reports.
-Refreshing: rerun_check re-runs data-check (report-only). Writing:
+Refreshing: rerun_check re-runs data-check (report-only), and
+run_doc_check re-runs the document check and reads back the fresh state.
+run_doc_check is free when every model answer is already cached; when
+fresh billable model calls are needed, it says the count and the person
+at the keyboard must type yes before anything is spent. Run it once
+after a batch of changes, not after every step; for a question an
+earlier session already answered or waived, read_proposals is free.
+Writing:
 log_proposal appends to the proposals log; assess_readiness writes the one
 readiness verdict; waive records a human dismissal; rename_file and move_file
 change real files inside the survey; create_folder makes a missing GLD
@@ -542,6 +549,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                     return survey.read_proposals()
                 if name == "rerun_check":
                     return survey.rerun_check()
+                if name == "run_doc_check":
+                    return survey.run_doc_check()
                 if name == "diff_reports":
                     return survey.diff_reports()
                 if name == "assess_readiness":

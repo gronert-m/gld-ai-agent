@@ -17,6 +17,56 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-10 — The doc check becomes one sitting, and the chat can run it (`see next push for hash`)
+
+**What changed.** Four features, designed together, judged by six
+adversarial reviewers before a line was written, built by five
+owners, 113 new tests.
+
+1. **The session runs in order, and one sitting finishes a file.**
+   Conversions first; then one typed yes to classify the new files
+   (the billable step, named and counted); then the archives; then
+   the year conversations; then the renames, now including files
+   your waives just freed; then the filing. A waiver unfreezes a
+   file only when no other finding holds it, and the screen still
+   shows WA with your reason. Every re-read inside the session
+   answers from the saved classifier answers and can never spend
+   money; before this change, the closing re-read could bill a call
+   nobody consented to. Every paid answer is saved the moment it
+   arrives, so an interrupted run keeps what it paid for.
+2. **The session recap.** Every sitting ends with "Done this
+   session" and "Still pending", built from the session's own
+   records: each open matter with its reason, each declined action
+   named as still open, and one plain sentence when nothing is
+   pending.
+3. **A correctly-named file is filed, never renamed.** A name that
+   already follows the GFFS for its classified type keeps its own
+   name, wins the base name over a copy, and a missing model
+   descriptor is not held against it (the shipped name is the
+   descriptor; the suppression is recorded on the row). The table
+   says "no need; the name follows the GFFS". A name that only
+   looks right for the wrong type is renamed as before.
+4. **The chat can run the doc check.** Ask "run doc check" or "are
+   we clear now?" in the chat: the agent re-runs the check and
+   answers with the state, the pending issues, and the proposed
+   actions. Files with saved answers re-run free, and the child
+   process enforces that with a hard call ceiling; new files stop
+   at a typed-yes gate that names the count and the honest worst
+   case. The readiness board also stops saying "next:
+   harmonization-prep" unless BOTH checks are truly settled;
+   otherwise it says "Not ready" and lists the pending issues,
+   documents first.
+
+**Why.** Requested directly, all four: one sitting instead of one
+issue per run; a consistent pending list so nothing is left out;
+no pointless renames of already-correct names; and a chat that can
+answer "are we clear?" by looking.
+
+**What you will see.** The questions come in the new order, the
+sitting ends with the recap, aligned names read "File X into ..."
+instead of "Rename X to X-something", and the closing board tells
+the whole truth.
+
 ## 2026-09-10 — Run results carry the classifier's evidence (`d81fe03`)
 
 **What changed.** The watcher's result folders now also carry

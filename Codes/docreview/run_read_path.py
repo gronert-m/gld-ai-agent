@@ -169,13 +169,28 @@ def run_read_path(
     timestamp: str,
     config: Any = None,
     provider: Any = None,
+    cached_only: bool | None = None,
+    max_model_calls: int | None = None,
 ) -> ReadPathResult:
     """Run 2.1 -> 2.7 over one Doc folder.
 
     ``responses_path`` is the fixture source and is used exactly as before.
     ``config`` is a ``classifier_config.ClassifierConfig``; when it is None the
     committed fixture-mode default is used, so an existing call site keeps its
-    behaviour. ``provider`` overrides the provider factory (test injection).
+    behaviour. ``provider`` overrides the provider factory (test injection, and
+    the one-provider-per-session pattern: a session builds it once and threads
+    the same object through every read).
+
+    ``cached_only`` sets the provider's cached-only mode for this read: True
+    serves memory and disk and never calls, False allows calls, and None (the
+    default) leaves the provider's own mode alone. A cached-only read skips
+    ``check_cost_guard`` because nothing is sent, and every cache miss becomes
+    a first-class per-file skip (see ``classify.pending_result``), never a
+    model call.
+
+    ``max_model_calls`` overrides the cost-guard ceiling on the provider's
+    shared CallBudget. 0 is legal and enforces cached-only at the adapter:
+    a surprise send raises. It must reach the provider before its first call.
     """
     manifest = intake_mod.scan(doc_dir, contracts.readme_filename())
     if config is None:
@@ -186,6 +201,13 @@ def run_read_path(
             config,
             contracts,
         )
+    if cached_only is not None and hasattr(provider, "cached_only"):
+        provider.cached_only = bool(cached_only)
+    if max_model_calls is not None and hasattr(provider, "max_model_calls"):
+        provider.max_model_calls = int(max_model_calls)
+    # The provider's resulting mode is the truth, whether it was set here or
+    # by the caller that built the provider.
+    effective_cached_only = bool(getattr(provider, "cached_only", False))
     survey_id = manifest.survey_id
 
     # 2.2 readability, for every intake file, before anything is sent anywhere.
@@ -197,23 +219,37 @@ def run_read_path(
     # fixture run builds no packets and reads no document bytes.
     packets: dict[str, Any] = {}
     skipped: dict[str, str] = {}
+    pending_names: set[str] = set()
     if getattr(provider, "wants_packets", False):
         model_bound = sum(
             1 for rec in manifest.files
             if needs_the_model(rec.name, readability_by_file[rec.name], contracts)
         )
         # Before the first packet and the first call: a run that would overspend
-        # is refused for free.
-        check_cost_guard(model_bound, config)
+        # is refused for free. A cached-only read sends nothing, so the guard
+        # would refuse a run that costs nothing; it is skipped.
+        if not effective_cached_only:
+            check_cost_guard(model_bound, config)
         packets, skipped = build_packets(manifest, readability_by_file, contracts, config)
         # Resolve every answer up front so a single schema failure still halts
         # the whole batch, exactly as the contract requires.
         provider.prefetch(list(packets.values()))
+        if effective_cached_only and hasattr(provider, "misses"):
+            # The provider is the one counting authority: memory and disk are
+            # both consulted. A miss becomes a first-class per-file skip and
+            # is not counted as sent.
+            pending_names = set(provider.misses(list(packets.values())))
+            for name in sorted(pending_names):
+                skipped[name] = classify_mod.NOT_YET_CLASSIFIED
+                packets.pop(name, None)
 
     # 2.3 classify
     classify_results: dict[str, Any] = {}
     for rec in manifest.files:
         status = readability_by_file[rec.name]
+        if rec.name in pending_names:
+            classify_results[rec.name] = classify_mod.pending_result(rec.name, status)
+            continue
         if rec.name in skipped:
             classify_results[rec.name] = classify_mod.skipped_result(
                 rec.name, status, skipped[rec.name]
@@ -227,6 +263,7 @@ def run_read_path(
     proposed_entries: list[dict[str, Any]] = []
     destinations: dict[str, str | None] = {}
     readme_files: list[str] = []
+    aligned_by_file: dict[str, bool] = {}
     for rec in manifest.files:
         result = classify_results[rec.name]
         # The taxonomy hands the `other` hatch its folder choice; deterministic
@@ -257,14 +294,31 @@ def run_read_path(
             "classification_version": result.classification_version,
             "ext": rec.ext,
         }
-        # Honour the model's explicit request for a language suffix: apply it up
-        # front only when it asked AND gave a language. Deterministic batch-level
-        # disambiguation (resolve_batch) can still add a suffix later even when
-        # the model did not ask.
-        apply_language = bool(result.is_language_suffix_required) and result.language is not None
-        name = assemble_mod.build_name(
-            survey_id, parts, contracts, ext=rec.ext, apply_language=apply_language
+        # A name that already follows the GFFS for its CLASSIFIED type is
+        # kept, never rebuilt. A name that aligns in shape but for the wrong
+        # type is built as before.
+        aligned = assemble_mod.name_already_aligned(
+            rec.name,
+            survey_id,
+            result.type_code,
+            result.classification_version,
+            rec.ext,
+            contracts,
         )
+        aligned_by_file[rec.name] = aligned
+        if aligned:
+            name = rec.name
+        else:
+            # Honour the model's explicit request for a language suffix: apply
+            # it up front only when it asked AND gave a language. Deterministic
+            # batch-level disambiguation (resolve_batch) can still add a suffix
+            # later even when the model did not ask.
+            apply_language = (
+                bool(result.is_language_suffix_required) and result.language is not None
+            )
+            name = assemble_mod.build_name(
+                survey_id, parts, contracts, ext=rec.ext, apply_language=apply_language
+            )
         proposed_entries.append({
             "file_name": rec.name,
             "type_code": result.type_code,
@@ -273,6 +327,7 @@ def run_read_path(
             "ext": rec.ext,
             "language": result.language,
             "parts": parts,
+            "name_already_aligned": aligned,
             # For collision resolution: two files that want one name and
             # hold different bytes are different documents, and the batch
             # can tell them apart instead of halting over them.
@@ -318,6 +373,7 @@ def run_read_path(
         "destinations": destinations,
         "collisions": collisions,
         "checks": checks,
+        "name_already_aligned": aligned_by_file,
     }
 
     # 2.5 blocking
@@ -358,6 +414,13 @@ def run_read_path(
             "folder_context": manifest.folder_context,
             "original_path": rec.path,
             "file_hash": rec.sha256,
+            # seam fields, never rendered into the review table or the audit:
+            # the deterministic check result (decide.apply_waiver_coverage
+            # re-runs the decision from it), the kept-name flag, and any
+            # suppressed blocking codes with the reason.
+            "check_result": checks[rec.name],
+            "name_already_aligned": aligned_by_file.get(rec.name, False),
+            "suppressed_blocking": blocking_result.suppressed_per_file.get(rec.name, []),
         })
 
     # 2.7 render (+ optional batch-stop audit entry)
@@ -411,6 +474,7 @@ def run_read_path(
         # Classifier provenance: what answered, and what never got asked.
         "classifier_mode": getattr(config, "mode", None),
         "attribution": attribution,
+        "cached_only": effective_cached_only,
         "files_sent_to_model": len(packets),
         "skipped_before_classifier": dict(sorted(skipped.items())),
         "provider_telemetry": (

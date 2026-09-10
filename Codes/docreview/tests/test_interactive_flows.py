@@ -147,13 +147,36 @@ class TestFiledDuplicates(FlowCase):
                               if s["kind"] == "archive_duplicate"])
 
     def test_a_waived_row_stays_put(self):
+        """A plain waived row keeps no archive offer. The one exception
+        is a waiver-cleared row: the waiver covers every finding that
+        froze it, and a cleared copy of a filed file takes the archive
+        offer, never a rename of the same bytes (proposal F3,
+        amendment 4; the changed assertion is declared there)."""
         self.filed("Technical", "T-report.pdf")
         dup = self.top("report_copy.pdf")
         rows = [self.row(dup.name, sha=self.sha(dup), action="needs_human")]
-        plan = doc_check.action_plan(rows, {dup.name: "WA"}, self.doc,
+        waivers = {dup.name: "the person set the finding aside"}
+        actions = doc_check.actions_of(rows, self.contracts, waivers)
+        self.assertEqual({dup.name: "WA"}, actions)
+        plan = doc_check.action_plan(rows, actions, self.doc,
                                      self.contracts)
         self.assertEqual([], [s for s in plan
-                              if s["kind"] == "archive_duplicate"])
+                              if s["kind"] == "archive_duplicate"],
+                         "a waived row with an uncovered finding stays put")
+
+        cleared = [dict(rows[0], recommended_action="auto_file",
+                        waiver_cleared=True)]
+        actions = doc_check.actions_of(cleared, self.contracts, waivers)
+        self.assertEqual({dup.name: "WA"}, actions,
+                         "the screen keeps WA and the reason")
+        plan = doc_check.action_plan(cleared, actions, self.doc,
+                                     self.contracts)
+        steps = [s for s in plan if s["kind"] == "archive_duplicate"]
+        self.assertEqual(1, len(steps),
+                         "a cleared copy of a filed file gets the offer")
+        self.assertEqual("Technical/T-report.pdf", steps[0]["duplicate_of"])
+        self.assertEqual([], [s for s in plan if s["kind"] == "rename"],
+                         "the same bytes are archived, never renamed")
 
 
 class TestArchiveExecution(FlowCase):

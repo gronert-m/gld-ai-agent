@@ -33,6 +33,11 @@ class BlockingResult:
     halt: bool = False
     # Which file, if any, triggered each batch-level code (for the audit trail).
     batch_triggers: dict[str, list[str]] = field(default_factory=dict)
+    # Codes that WOULD have fired but were suppressed by a deterministic
+    # exception, per file: [{"code": ..., "why": ...}]. Today the only
+    # exception is name_already_aligned on descriptor_undeterminable. The
+    # record is what lets a reviewer see why the code did not fire.
+    suppressed_per_file: dict[str, list[dict[str, str]]] = field(default_factory=dict)
 
 
 def _dest_rel(destination: str | None) -> str | None:
@@ -60,21 +65,35 @@ def evaluate(
           'destinations': {file_name: 'Questionnaires'|'Technical'|None},
           'collisions':   [{'name', 'files'}],  # from resolve_batch
           'checks':       {file_name: CheckResult},
+          'name_already_aligned': {file_name: bool},  # optional
         }
     """
     final_names: dict[str, str | None] = proposed.get("final_names", {})
     destinations: dict[str, str | None] = proposed.get("destinations", {})
     collisions: list[dict[str, Any]] = proposed.get("collisions", [])
     checks: dict[str, Any] = proposed.get("checks", {})
+    # {file_name: True} for files whose ORIGINAL name already follows the
+    # GFFS for their classified type (assemble.name_already_aligned). For
+    # such a file the kept name IS the descriptor, so a null model
+    # descriptor is not a finding. This is a deterministic exception,
+    # documented here and in the CHANGELOG, never in the prompt: a prompt
+    # edit bumps prompt_version and would invalidate the answer cache.
+    aligned: dict[str, bool] = proposed.get("name_already_aligned", {})
 
     per_file: dict[str, list[str]] = {rec.name: [] for rec in manifest.files}
     batch: list[str] = []
     batch_triggers: dict[str, list[str]] = {}
+    suppressed_per_file: dict[str, list[dict[str, str]]] = {}
 
     def add_file(name: str, code: str) -> None:
         codes = per_file.setdefault(name, [])
         if code not in codes:
             codes.append(code)
+
+    def suppress(name: str, code: str) -> None:
+        entries = suppressed_per_file.setdefault(name, [])
+        if not any(e.get("code") == code for e in entries):
+            entries.append({"code": code, "why": "name_already_aligned"})
 
     def add_batch(code: str, trigger: str | None = None) -> None:
         if code not in batch:
@@ -87,6 +106,13 @@ def evaluate(
     # --- per-file model / schema / short-circuit flags (from 2.3) --------
     for name, result in classify_results.items():
         for code in getattr(result, "blocking_flags", []):
+            # One rule covers BOTH sources of descriptor_undeterminable:
+            # this branch filters the model-volunteered flag, the branch
+            # below skips the code-raised one, and the suppression is
+            # recorded either way.
+            if code == "descriptor_undeterminable" and aligned.get(name):
+                suppress(name, code)
+                continue
             add_file(name, code)
             # schema_validation_failed carries a block_batch action.
             if contracts.blocking_action(code) == "block_batch":
@@ -121,7 +147,14 @@ def evaluate(
             and contracts.has_prefix(type_code)
             and not (getattr(result, "descriptor", None) or "").strip()
         ):
-            add_file(name, "descriptor_undeterminable")
+            # Descriptor rescue: for a name-aligned file the kept name IS
+            # the descriptor. The name the NSO shipped is evidence enough
+            # to keep it. The certainty gate is untouched: a high-risk
+            # aligned file on "review" certainty still routes to a person.
+            if aligned.get(name):
+                suppress(name, "descriptor_undeterminable")
+            else:
+                add_file(name, "descriptor_undeterminable")
 
         # file_unrelated_to_survey: the schema requires the model to ECHO the
         # folder's survey identifier back and says it "must not invent or change
@@ -227,4 +260,10 @@ def evaluate(
         per_file[name] = sorted(per_file[name])
     batch = sorted(batch)
 
-    return BlockingResult(per_file=per_file, batch=batch, halt=halt, batch_triggers=batch_triggers)
+    return BlockingResult(
+        per_file=per_file,
+        batch=batch,
+        halt=halt,
+        batch_triggers=batch_triggers,
+        suppressed_per_file=suppressed_per_file,
+    )

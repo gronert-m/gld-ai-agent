@@ -28,8 +28,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from contracts import load_contracts, DEFAULT_CONTRACTS_DIR
 import classifier_config as classifier_config_mod
+import decide as decide_mod
 import doc_check
 import filing as filing_mod
+import intake as intake_mod
+import readability as readability_mod
+import response_provider as provider_mod
 import run_read_path
 from vendored import atomic_text, atomic_json
 
@@ -214,6 +218,7 @@ def run_full(
     out_dir: Path | str | None = None,
     confirm_fn: Any = None,
     metadata_dir: Path | str | None = None,
+    max_model_calls: int | None = None,
 ) -> dict[str, Any]:
     """Run the read path then the filing write path.
 
@@ -232,11 +237,42 @@ def run_full(
     the point: the screen shows what would happen, the answer settles whether
     it does, and a refusal costs nothing because nothing has been touched yet.
     Left as None, the run keeps whatever ``live`` it was given.
+
+    One provider serves the whole session. It is built here when the caller
+    did not pass one, and the same object is threaded through the opening
+    read, every refresh, and the closing read. Every refresh inside the
+    session is cached-only: a cache miss is carried as "not yet classified",
+    never sent. The one place a fresh billable call can happen after the
+    opening read is the classify gate's typed yes.
+
+    ``max_model_calls`` caps the billable calls on the provider's shared
+    call budget. 0 is legal and means cached answers only: a send would
+    raise instead of billing.
     """
-    result = run_read_path.run_read_path(
+    if config is None:
+        config = classifier_config_mod.default_config()
+    if provider is None:
+        provider = provider_mod.coerce_provider(
+            responses_path if responses_path is not None
+            else getattr(config, "responses_path"),
+            config,
+            contracts,
+        )
+    waivers_path = _waivers_file(out_dir, metadata_dir)
+
+    def coverage(read: Any) -> Any:
+        # This runs after EVERY read, before any plan, screen, summary,
+        # or audit is derived from it. A waived row whose blocking
+        # findings are all covered by its waiver rejoins the flow as a
+        # filing candidate; a row with any other finding stays with a
+        # person.
+        return decide_mod.apply_waiver_coverage(
+            read, doc_check.load_waivers(waivers_path, doc_dir), contracts)
+
+    result = coverage(run_read_path.run_read_path(
         doc_dir, responses_path, contracts, run_id, timestamp,
-        config=config, provider=provider,
-    )
+        config=config, provider=provider, max_model_calls=max_model_calls,
+    ))
     state, asked, plan = "", False, []
     if decide_live is not None:
         answer = decide_live(result)
@@ -261,7 +297,6 @@ def run_full(
     # consent to whatever a re-read proposes afterwards.
     approved_renames: dict[str, tuple[str, str]] = {}
     executed_any = False
-    archived_any = False
     # A declined or failed archive leaves a halted batch blocked, and
     # run_filing refuses every rename while the halt stands. The flag
     # stops the rename questions on that path, so no yes is collected
@@ -271,8 +306,19 @@ def run_full(
     archive_refused = False
     log_home = _log_home(out_dir, metadata_dir)
     log = _log(log_home, result, run_id) if log_home else None
+    # The session's own outcome records. The closing recap is built from
+    # these, never by diffing screens.
+    session: dict[str, Any] = {"converted": [], "classified": 0,
+                               "archived": [], "waived": [], "filed": [],
+                               "declined": [], "pending_classify": []}
     def refresh(current: Any) -> tuple[Any, str]:
         """Re-read the survey, best effort. Returns (result, problem).
+
+        Every refresh inside the session is CACHED-ONLY: the provider
+        serves memory and the disk cache and never calls, so a re-read
+        can never bill a classification nobody consented to. A cache
+        miss is carried as "not yet classified" by the read path. The
+        one place a fresh call can happen is the classify gate.
 
         A refresh can fail where the first read could not: a freshly
         converted document is new to the classifier, and in fixture mode
@@ -286,9 +332,9 @@ def run_full(
         record must survive it.
         """
         try:
-            return run_read_path.run_read_path(
+            return coverage(run_read_path.run_read_path(
                 doc_dir, responses_path, contracts, run_id, timestamp,
-                config=config, provider=provider), ""
+                config=config, provider=provider, cached_only=True)), ""
         except (OSError, *run_read_path.classifier_errors()) as exc:
             return current, str(exc)
 
@@ -297,6 +343,9 @@ def run_full(
         live = False
         confirm = confirm_fn or input
         first_offer = True
+        # One sentence, one question, once per session. A step that was
+        # already asked (yes or no) never comes back in a later phase.
+        asked_sentences: set[str] = set()
 
         def offer_agent() -> None:
             nonlocal result, agent_ran, first_offer
@@ -324,9 +373,7 @@ def run_full(
             save_plan_json(out_dir, result, state,
                            [s for s in build_plan(
                                result, contracts, doc_dir,
-                               doc_check.load_waivers(
-                                   _waivers_file(out_dir, metadata_dir),
-                                   doc_dir))
+                               doc_check.load_waivers(waivers_path, doc_dir))
                             if not doc_check.step_stale(s, doc_dir)])
             subprocess.run(_agent_command(out_dir, doc_dir, metadata_dir))
             # The agent can waive, rename, move and convert, so the rows
@@ -337,6 +384,166 @@ def run_full(
                 doc_check.say_warn("the survey could not be re-read after "
                                    f"the agent: {problem}")
 
+        def rebuild_plan() -> list[dict[str, Any]]:
+            return build_plan(result, contracts, doc_dir,
+                              doc_check.load_waivers(waivers_path, doc_dir))
+
+        def refresh_after(what: str) -> None:
+            nonlocal result
+            result, problem = refresh(result)
+            if problem:
+                doc_check.say_warn("the survey could not be re-read after "
+                                   f"the {what}: {problem}")
+
+        def classify_gate() -> None:
+            """Phase 2: the typed-yes gate for billable classification.
+
+            The gate arms only for a model-backed provider. Fixture
+            answers are free, so fixture mode re-reads the new files
+            with no question. ``provider.misses`` is the one counting
+            authority; the guard is compared BEFORE the question, so a
+            yes is never collected that the guard refuses; both answers
+            are logged; and the gate's live re-read catches a failure as
+            a refresh problem, so the run always reaches its record.
+            """
+            nonlocal result
+            if not getattr(provider, "wants_packets", False) \
+                    or not hasattr(provider, "misses"):
+                refresh_after("conversion")
+                return
+            records = _model_bound_files(doc_dir, contracts)
+            missing = provider.misses(records)
+            if not missing:
+                return
+            # The re-read's cost guard counts EVERY model-bound file,
+            # cached ones included, so the pre-question comparison must
+            # count the same way. Comparing only the misses could still
+            # collect a yes the guard then refuses.
+            limit = run_read_path._cost_limit(config)
+            if limit is not None and len(records) > limit:
+                doc_check.say_warn(
+                    f"{len(missing)} file(s) are not classified yet, but "
+                    f"a live re-read would send {len(records)} files and "
+                    f"cost.max_files_per_run is {limit}. No question is "
+                    "asked. The files wait for the next run.")
+                session["pending_classify"] = list(missing)
+                return
+            print()
+            print(f"{len(missing)} file(s) are not classified yet: "
+                  + ", ".join(missing) + ".")
+            print("Classifying them makes billable model calls. A no "
+                  "defers them to the next run.")
+            try:
+                answer = str(confirm("  Type yes to classify them now: "))
+            except EOFError:
+                answer = ""
+            yes = answer.strip().lower() == "yes"
+            if log is not None:
+                log.record("consent", actor="person",
+                           outcome="done" if yes else "declined",
+                           answer="yes" if yes else "no",
+                           question=doc_check.CLASSIFY_GATE_QUESTION)
+            if not yes:
+                doc_check.say_skipped("not classified. The files wait for "
+                                      "the next run.")
+                session["pending_classify"] = list(missing)
+                return
+            try:
+                fresh = run_read_path.run_read_path(
+                    doc_dir, responses_path, contracts, run_id, timestamp,
+                    config=config, provider=provider, cached_only=False)
+            except (OSError, run_read_path.CostGuardExceeded,
+                    *run_read_path.classifier_errors()) as exc:
+                doc_check.say_warn("the new files could not be classified: "
+                                   f"{exc}. They wait for the next run.")
+                session["pending_classify"] = list(missing)
+                return
+            result = coverage(fresh)
+            session["classified"] += len(missing)
+
+        def run_steps(steps: list[dict[str, Any]],
+                      kinds: set[str] | None = None) -> dict[str, int]:
+            """Ask and run the given plan steps, one question each.
+
+            Returns a count per executed kind. A rename yes is stored as
+            an approval; filing later checks the refreshed row against
+            the exact sentence the yes covered. A decline is logged as a
+            consent entry; the action's own record is the proof of a
+            yes. A sentence already asked this session is skipped.
+            """
+            nonlocal executed, executed_any, archive_refused
+            counts = {"convert": 0, "archive_duplicate": 0,
+                      "move_readme": 0, "rename": 0}
+            chosen = [s for s in steps
+                      if kinds is None or s.get("kind") in kinds]
+            total = len(chosen)
+            for index, step in enumerate(chosen, 1):
+                if step.get("sentence") in asked_sentences:
+                    continue
+                stale = doc_check.step_stale(step, doc_dir)
+                if stale:
+                    # Settled between the screen and this question,
+                    # usually by the agent. Asking would spend a yes on
+                    # nothing and then log a false failure.
+                    doc_check.say_skipped(f"[{index}/{total}] {stale}; "
+                                          "not asked.")
+                    continue
+                if (step.get("kind") == "rename" and archive_refused
+                        and (result.summary or {}).get("halted")):
+                    # The archive that would resolve the halt did not
+                    # run, so filing refuses every rename. Asking now
+                    # would collect a yes the run cannot honor.
+                    doc_check.say_skipped(
+                        f"[{index}/{total}] the batch is still blocked, "
+                        "so filing would refuse this rename; not asked.")
+                    continue
+                asked_sentences.add(str(step.get("sentence") or ""))
+                if not doc_check.ask_action(step, index, total, confirm):
+                    if log is not None:
+                        log.record("consent", actor="person",
+                                   outcome="declined", answer="no",
+                                   question=step["sentence"][:120])
+                    doc_check.say_skipped("skipped.")
+                    session["declined"].append(str(step["sentence"]))
+                    if step.get("kind") == "archive_duplicate":
+                        archive_refused = True
+                    continue
+                if step.get("kind") in ("convert", "archive_duplicate",
+                                        "move_readme"):
+                    outcome = doc_check.execute_plan([step], doc_dir, log)
+                    if outcome.get("failed"):
+                        doc_check.say_failed(outcome["failed"][0][1])
+                        if step.get("kind") == "archive_duplicate":
+                            archive_refused = True
+                        offer_agent()
+                    else:
+                        done = (outcome.get("converted") or
+                                outcome.get("archived") or
+                                outcome.get("moved") or [step["file"]])[0]
+                        doc_check.say_done(done)
+                        for name, why in outcome.get("archive_failed", []):
+                            # The conversion landed; only the tidy-up
+                            # move did not. Said as a partial outcome,
+                            # never as a failure of the whole action.
+                            doc_check.say_warn(f"{name} converted, but the "
+                                               f"original could not be "
+                                               f"archived: {why}")
+                        executed_any = True
+                        counts[step["kind"]] += 1
+                        if step["kind"] == "convert":
+                            session["converted"].append(
+                                (step["file"],
+                                 str(step.get("target") or "")))
+                        elif step["kind"] == "archive_duplicate":
+                            session["archived"].append(step["file"])
+                    executed = outcome if executed is None else executed
+                else:
+                    approved_renames[step["file"]] = (
+                        str(step.get("target") or ""),
+                        str(step.get("destination") or "Doc"))
+                    counts["rename"] += 1
+            return counts
+
         if plan:
             offer_agent()
         if agent_ran:
@@ -344,88 +551,35 @@ def run_full(
             # rebuilt before anyone is asked about it, and the file the
             # agent reads is rewritten to match. The [n/N] prompts carry
             # the full sentences, so renumbering cannot mislead.
-            plan = build_plan(result, contracts, doc_dir,
-                              doc_check.load_waivers(
-                                  _waivers_file(out_dir, metadata_dir),
-                                  doc_dir))
+            plan = rebuild_plan()
             save_plan_json(out_dir, result, state, plan)
             if not plan:
                 doc_check.say_skipped("the agent settled every proposed "
                                       "action.")
-        for index, step in enumerate(plan, 1):
-            stale = doc_check.step_stale(step, doc_dir)
-            if stale:
-                # Settled between the screen and this question, usually
-                # by the agent. Asking would spend a yes on nothing and
-                # then log a false failure.
-                doc_check.say_skipped(f"[{index}/{len(plan)}] {stale}; "
-                                      "not asked.")
-                continue
-            if (step.get("kind") == "rename" and archive_refused
-                    and (result.summary or {}).get("halted")):
-                # The archive that would resolve the halt did not run, so
-                # filing refuses every rename. Asking now would collect a
-                # yes the run cannot honor.
-                doc_check.say_skipped(
-                    f"[{index}/{len(plan)}] the batch is still blocked, "
-                    "so filing would refuse this rename; not asked.")
-                continue
-            if not doc_check.ask_action(step, index, len(plan), confirm):
-                # A decline is a decision, and decisions are what the log
-                # keeps. The yes needs no twin entry: the action's own
-                # record is its proof.
-                if log is not None:
-                    log.record("consent", actor="person", outcome="declined",
-                               answer="no", question=step["sentence"][:120])
-                doc_check.say_skipped("skipped.")
-                if step.get("kind") == "archive_duplicate":
-                    archive_refused = True
-                continue
-            if step.get("kind") in ("convert", "archive_duplicate",
-                                    "move_readme"):
-                outcome = doc_check.execute_plan([step], doc_dir, log)
-                if outcome.get("failed"):
-                    doc_check.say_failed(outcome["failed"][0][1])
-                    if step.get("kind") == "archive_duplicate":
-                        archive_refused = True
-                    offer_agent()
-                else:
-                    done = (outcome.get("converted") or
-                            outcome.get("archived") or
-                            outcome.get("moved") or [step["file"]])[0]
-                    doc_check.say_done(done)
-                    for name, why in outcome.get("archive_failed", []):
-                        # The conversion landed; only the tidy-up move
-                        # did not. Said as a partial outcome, never as a
-                        # failure of the whole action.
-                        doc_check.say_warn(f"{name} converted, but the "
-                                           f"original could not be "
-                                           f"archived: {why}")
-                    executed_any = True
-                    if step["kind"] == "archive_duplicate":
-                        archived_any = True
-                executed = outcome if executed is None else executed
-            else:
-                approved_renames[step["file"]] = (
-                    str(step.get("target") or ""),
-                    str(step.get("destination") or "Doc"))
-        if archived_any:
-            # Duplicate copies left for the archive, so the collision that
-            # halted the batch is gone. Read the survey again rather than
-            # hand-editing rows, so the filing judges what is there
-            # through the same path as always. Cached, so an untouched
-            # document costs nothing.
-            result, problem = refresh(result)
-            if problem:
-                doc_check.say_warn("the survey could not be re-read after "
-                                   f"the archive: {problem}")
+        # Phase 1: the conversions, asked first and in ONE place. Every
+        # in-session conversion meets the classify gate that follows.
+        converted_count = run_steps(plan, {"convert"})["convert"]
+        # Phase 2: the classify gate for the files the conversions made.
+        if converted_count:
+            classify_gate()
+            # Rebuild point R1: the re-read can add steps for the new
+            # files; they join before phase 3.
+            plan = rebuild_plan()
+        # Phase 3: the archives (filed-keep copies and twins).
+        if run_steps(plan, {"archive_duplicate"})["archive_duplicate"]:
+            # Rebuild point R2: duplicate copies left for the archive,
+            # so the collision that halted the batch is gone. Read the
+            # survey again rather than hand-editing rows, so the filing
+            # judges what is there through the same path as always.
+            # Cached, so an untouched document costs nothing.
+            refresh_after("archive")
 
-        # The year conversation, after the mechanical actions, so a file
-        # the person just archived is never asked about. The agent
-        # detour logs the same consent entry as the offer above and
-        # counts as an agent run, so the closing refresh and the
+        # Phase 4: the year conversation, after the mechanical actions,
+        # so a file the person just archived is never asked about. The
+        # agent detour logs the same consent entry as the offer above
+        # and counts as an agent run, so the closing refresh and the
         # recorded state follow whatever the session changed.
-        year_waivers_path = _waivers_file(out_dir, metadata_dir)
+        waived_before = set(doc_check.load_waivers(waivers_path, doc_dir))
 
         def spawn_for_year() -> None:
             nonlocal result, agent_ran
@@ -441,17 +595,40 @@ def run_full(
             save_plan_json(out_dir, result, state,
                            build_plan(result, contracts, doc_dir,
                                       doc_check.load_waivers(
-                                          year_waivers_path, doc_dir)))
+                                          waivers_path, doc_dir)))
             subprocess.run(_agent_command(out_dir, doc_dir, metadata_dir))
             result, problem = refresh(result)
             if problem:
                 doc_check.say_warn("the survey could not be re-read after "
                                    f"the agent: {problem}")
 
-        if year_waivers_path and ask_year_questions(
-                lambda: result.rows, doc_dir, year_waivers_path,
+        year_changed = False
+        if waivers_path and ask_year_questions(
+                lambda: result.rows, doc_dir, waivers_path,
                 confirm, log, spawn_for_year):
             executed_any = True
+            year_changed = True
+        session["waived"] = sorted(
+            set(doc_check.load_waivers(waivers_path, doc_dir))
+            - waived_before)
+        # Phase 5, rebuild point R3: the waivers reload and the rows
+        # re-judge through the coverage pass inside the refresh. A row
+        # whose blocking findings are all covered by its waiver rejoins
+        # the flow as a filing candidate.
+        if year_changed:
+            refresh_after("year conversation")
+        # Phase 6: the FULL plan, rebuilt from the refreshed rows. Steps
+        # freed by a waiver and steps for files created this session
+        # join here; a sentence already asked this session is not asked
+        # again.
+        plan = rebuild_plan()
+        late = run_steps(plan)
+        if late["convert"]:
+            # A conversion that only appeared in the full plan meets the
+            # same gate as a phase-1 conversion.
+            classify_gate()
+        if late["archive_duplicate"]:
+            refresh_after("archive")
         live = bool(approved_renames)
 
     rows_to_file = result.rows
@@ -530,6 +707,7 @@ def run_full(
             doc_check.say_failed(f"{filing_report.failed['from_name']}: "
                                  f"{filing_report.failed['error']}")
             offer_agent()
+    remaining: list[dict[str, Any]] | None = None
     if (executed_any or filing_report.filed_files or agent_ran
             or (live and filing_report.failed)):
         # The screen again, so HR that was settled reads as AF or WA now,
@@ -539,9 +717,10 @@ def run_full(
         # moved, so the first screen no longer describes the survey. A
         # failed live filing also runs it: a verified copy can land
         # before the source is removed, so the disk can differ from the
-        # first screen even when zero files were counted as filed.
+        # first screen even when zero files were counted as filed. This
+        # rebuild point (R4) is the closing read, cached-only like every
+        # refresh.
         result, refresh_problem = refresh(result)
-        waivers_path = _waivers_file(out_dir, metadata_dir)
         print()
         if refresh_problem:
             # The disk changed and the re-read could not follow. The
@@ -563,6 +742,24 @@ def run_full(
             save_to=out_dir, waivers_path=waivers_path, plan=remaining)
         if not refresh_problem:
             save_plan_json(out_dir, result, state, remaining)
+    recap = ""
+    if asked:
+        # The session recap: two short blocks after the closing screen
+        # and before the summary, built from the session's own outcome
+        # records. The chat's run_doc_check returns the same text, so
+        # every surface tells one story.
+        if getattr(filing_report, "mode", "") == "live":
+            session["filed"] = [
+                (str(rec.get("from_name") or ""),
+                 Path(str(rec.get("to") or "")).name)
+                for rec in filing_report.records]
+        recap = session_recap(
+            session,
+            remaining if remaining is not None else plan,
+            result.rows,
+            doc_check.load_waivers(waivers_path, doc_dir))
+        print()
+        print(recap)
     audit_entries = build_audit(
         pre_filing.render.audit_entries,
         filing_report,
@@ -580,7 +777,102 @@ def run_full(
         "live": live,
         "plan": plan,
         "executed": executed,
+        "recap": recap,
     }
+
+
+def _model_bound_files(doc_dir: Path | str, contracts: Any) -> list[Any]:
+    """The intake records with a question only the model can answer.
+
+    The same rule the read path uses to build packets, so the classify
+    gate's count and the re-read's cost never disagree. The records
+    carry name and sha256, which is what ``provider.misses`` keys on.
+    """
+    manifest = intake_mod.scan(doc_dir, contracts.readme_filename())
+    return [rec for rec in manifest.files
+            if run_read_path.needs_the_model(
+                rec.name, readability_mod.rate(rec.path), contracts)]
+
+
+def session_recap(session: dict[str, Any],
+                  plan: list[dict[str, Any]] | None,
+                  rows: list[dict[str, Any]],
+                  waivers: dict[str, str]) -> str:
+    """The closing recap: what the session changed, and what stays open.
+
+    Built from the session's own outcome records, never by diffing
+    screens. ``plan`` is the closing plan; its sentences are the open
+    proposed actions. A file that needs a person is listed once, with
+    its note; a file whose billable yes was declined is named with that
+    reason; an action declined this session is named as still open. A
+    waived file is settled and is not listed.
+    """
+    done: list[str] = []
+    for source, target in session.get("converted") or []:
+        done.append(f"converted {source} to {target}")
+    classified = int(session.get("classified") or 0)
+    if classified:
+        done.append(f"classified {classified} file(s) after the "
+                    "billable yes")
+    for name in session.get("archived") or []:
+        done.append(f"archived {name}")
+    for name in session.get("waived") or []:
+        done.append(f"waived {name}")
+    for source, target in session.get("filed") or []:
+        done.append(f"filed {source} as {target}")
+
+    declined = [str(s) for s in session.get("declined") or []]
+    pending_classify = [str(n) for n in session.get("pending_classify")
+                        or []]
+    pending: list[str] = []
+    listed: set[str] = set()
+    for step in plan or []:
+        sentence = str(step.get("sentence") or "")
+        if sentence in declined:
+            # The declined line below names it; one listing per matter.
+            continue
+        pending.append(f"proposed: {sentence}")
+        listed.add(str(step.get("file") or ""))
+    for row in rows or []:
+        if row.get("recommended_action") != "needs_human":
+            continue
+        name = str(row.get("original_filename") or "")
+        if not name or name in waivers or name in listed:
+            continue
+        listed.add(name)
+        if name in pending_classify:
+            pending.append(f"{name} is not classified yet; the billable "
+                           "yes was declined this session.")
+            continue
+        codes = row.get("blocking_conditions") or []
+        if codes:
+            note = ", ".join(str(c).replace("_", " ") for c in codes)
+        else:
+            note = (str(row.get("evidence_summary") or "").strip()
+                    or "a person must decide")
+        pending.append(f"{name}: {note.rstrip('.')}.")
+    for name in pending_classify:
+        # The closing rows can miss these when the closing refresh
+        # failed; the decline still leaves them open.
+        if name not in listed:
+            listed.add(name)
+            pending.append(f"{name} is not classified yet; the billable "
+                           "yes was declined this session.")
+    for sentence in declined:
+        pending.append(f"declined this session, still open: {sentence}")
+
+    lines = ["Done this session:"]
+    if done:
+        lines += [f"  {item}." for item in done]
+    else:
+        lines.append("  nothing changed.")
+    lines.append("")
+    if pending:
+        lines.append("Still pending:")
+        lines += [f"  {item}" for item in pending]
+    else:
+        lines.append("Nothing is pending. The doc check is settled.")
+    return "\n".join(lines)
 
 
 def runlog_module() -> Any:
@@ -593,22 +885,17 @@ def runlog_module() -> Any:
     return runlog
 
 
-def _conversion_log(out_dir: Path, doc_dir: Path, contracts: Any,
-                    run_id: str | None) -> Any:
-    """A log for the steps that run BEFORE the read path.
+def _budget_errors() -> tuple[type[BaseException], ...]:
+    """The call-budget refusal, when the model adapter is loaded.
 
-    The survey id comes from the folder name rather than the manifest,
-    which does not exist yet. A folder whose name will not parse still
-    gets a log, under the folder's own name, because a conversion that
-    happened is worth recording whatever the folder is called.
+    Looked up in ``sys.modules`` like ``classifier_errors``: a fixture
+    run never loads ``model_adapter``. The empty tuple matches nothing
+    in an except clause, which is the correct behavior for that case.
     """
-    try:
-        survey = (doc_check.folder_report(doc_dir, contracts).survey_id
-                  or doc_dir.parent.name or "unknown survey")
-        return runlog_module().RunLog(out_dir, "doc", survey,
-                                      run_id=run_id or None)
-    except Exception:
-        return None
+    model_adapter = sys.modules.get("model_adapter")
+    if model_adapter is None:
+        return ()
+    return (model_adapter.CallBudgetExceeded,)
 
 
 def _log(out_dir: Path, result: Any, run_id: str | None) -> Any:
@@ -1186,6 +1473,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-ask", action="store_true",
                         help="Print the screen and file nothing. Use it to look before "
                              "deciding, and in a run with no keyboard.")
+    parser.add_argument("--max-model-calls", type=int, default=None,
+                        help="Ceiling on billable model calls for this run, enforced at "
+                             "the provider's call budget. 0 is legal and means cached "
+                             "answers only: a cache miss refuses the run (exit 2) instead "
+                             "of calling.")
     args = parser.parse_args(argv)
 
     contracts = load_contracts(args.contracts_dir)
@@ -1196,19 +1488,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     run_read_path.warn_if_responses_ignored(args.responses, config)
 
-    # Before anything is rated. A document converted here is read and
-    # classified in this run; left alone it is reported unreadable and
-    # somebody opens it by hand later. Skipped when consent was given up
-    # front or refused outright, so a scripted run never stops here.
-    if not args.live and not args.no_ask:
-        # The log is opened HERE, before the read path, because a
-        # conversion changes the survey before any report is written and a
-        # run that dies later must not lose the note about it.
-        doc_check.offer_conversion(
-            Path(args.doc_dir),
-            log=_conversion_log(_log_home(args.out, args.metadata_dir),
-                                Path(args.doc_dir),
-                                contracts, args.run_id))
+    # Conversions are asked inside the session now, as phase 1 of the
+    # interactive flow, so every conversion is offered in ONE place and
+    # every converted file meets the same classify gate. The pre-read
+    # batch offer this block used to make is gone.
 
     # The screen prints on every path. What changes is whether it then asks:
     # --live is consent given up front, --no-ask refuses to ask at all, and
@@ -1226,11 +1509,22 @@ def main(argv: list[str] | None = None) -> int:
             args.doc_dir, args.responses, contracts, args.run_id, args.timestamp,
             live=args.live, config=config, decide_live=decide,
             out_dir=args.out, metadata_dir=args.metadata_dir,
+            max_model_calls=args.max_model_calls,
         )
     except run_read_path.CostGuardExceeded as exc:
         # Before any model call and before any file moved.
         print(f"REFUSED: {exc}", file=sys.stderr)
         _local_screen(args.doc_dir, contracts, f"the cost guard refused the run ({exc})")
+        return 2
+    except _budget_errors() as exc:
+        # The call budget refused a send, before it went out. With
+        # --max-model-calls 0 this is the cached-only promise held at
+        # the adapter: the survey has a file the cache does not cover.
+        # This clause must come before classifier_errors, because the
+        # budget error is a ModelCallError too.
+        print(f"REFUSED: {exc}", file=sys.stderr)
+        _local_screen(args.doc_dir, contracts,
+                      f"the call budget refused the run ({exc})")
         return 2
     except run_read_path.classifier_errors() as exc:
         # The classifier failed, so the read path never finished. Filing runs

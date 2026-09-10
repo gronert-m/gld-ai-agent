@@ -64,6 +64,10 @@ class ClassifyResult:
     # be handed over (see ``skipped_result``). Audit/telemetry only.
     handover_skipped: bool = False
     handover_reason: str | None = None
+    # True when a cached-only read found no cached answer for this file (see
+    # ``pending_result``). The file is readable and model-bound; the model
+    # call waits for the next consent.
+    pending_classification: bool = False
 
 
 def load_responses(path: Path | str) -> dict[str, Any]:
@@ -177,6 +181,38 @@ def skipped_result(file_name: str, readability_status: str, reason: str) -> Clas
         review_reason=f"Skipped before the classifier: {reason}",
         handover_skipped=True,
         handover_reason=reason,
+    )
+
+
+# The one evidence sentence for a cached-only miss. run_read_path carries it
+# in skipped_before_classifier and the row shows it as the reason. The exact
+# wording is a seam contract; screens and tests match it.
+NOT_YET_CLASSIFIED = "not yet classified; the model call waits for the next consent"
+
+
+def pending_result(file_name: str, readability_status: str) -> ClassifyResult:
+    """The result for a readable file a cached-only read could not serve.
+
+    The file is model-bound but no run has paid for its answer yet, and a
+    cached-only read never calls. This is a first-class SKIP, not a fault:
+    no blocking code fires, the type stays None so no name is built, and
+    ``certainty`` stays not_applicable so the decision gate routes the row
+    to needs_human on its own. It must never look like an unreadable file,
+    a schema failure, or a batch block.
+    """
+    return ClassifyResult(
+        file_name=file_name,
+        readability_status=readability_status,
+        unreadable=False,
+        schema_valid=True,
+        type_code=None,
+        destination=None,
+        certainty="not_applicable",
+        blocking_flags=[],
+        # The one sentence lives in the evidence finding alone. Setting
+        # review_reason too would print it twice on the row.
+        evidence=[{"finding": NOT_YET_CLASSIFIED}],
+        pending_classification=True,
     )
 
 

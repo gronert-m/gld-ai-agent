@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from contracts import Contracts
+from contracts import ContractError, Contracts
 
 
 # Generic GFFS doc-file pattern: CCC_YYYY_SurveyName_[FurtherDetails].ext
@@ -158,6 +158,64 @@ def build_name(
     return f"{survey_id}_{prefix}{descriptor}{language_suffix}{ext}"
 
 
+# The detail text an ALIGNED name may hold after the classified type's own
+# prefix. Deliberately tighter than _DETAILS_CHARS: the dot is legal only
+# inside the ISIC/ISCO token the prefix consumed, never in the free text.
+_ALIGNED_REMAINDER_RE = re.compile(r"^[A-Za-z0-9-]+$")
+
+
+def name_already_aligned(
+    file_name: str,
+    survey_id: str | None,
+    type_code: str | None,
+    classification_version: str | None,
+    ext: str | None,
+    contracts: Contracts,
+) -> bool:
+    """Whether the ORIGINAL name already follows the GFFS for its CLASSIFIED type.
+
+    True means the pipeline keeps the name instead of building one. Every
+    condition must hold; a False on any of them sends the file through
+    ``build_name`` exactly as before:
+
+      1. ``survey_id`` parsed, and the name starts with ``survey_id + "_"``.
+      2. ``WELL_FORMED_RE`` matches the whole name.
+      3. The segment after the survey id starts with the classified type's
+         own prefix. For ISIC/ISCO the prefix is the classification token
+         itself, so a name that lies about the type is NOT aligned.
+      4. The extension in the name is already lowercase and equals the
+         intake extension.
+      5. The type is not ``other`` (Other-## numbering owns those) and the
+         file is not the ReadMe (settled earlier, protected).
+      6. The remainder after the prefix, before the extension, is non-empty
+         and matches ``[A-Za-z0-9-]+``.
+    """
+    if not survey_id or not type_code or type_code == "other":
+        return False
+    if file_name == contracts.readme_filename():
+        return False
+    head = f"{survey_id}_"
+    if not file_name.startswith(head):
+        return False
+    if not WELL_FORMED_RE.fullmatch(file_name):
+        return False
+    ext = ext or ""
+    if not ext or ext != ext.lower() or not file_name.endswith(ext):
+        return False
+    try:
+        prefix = _prefix_for(type_code, classification_version, contracts)
+    except (ValueError, ContractError):
+        # ContractError for a type with no prefix, ValueError for a missing
+        # or unknown classification token. Either way the name cannot be
+        # judged aligned for this type, so it is built as before.
+        return False
+    after = file_name[len(head):]
+    if not after.startswith(prefix):
+        return False
+    remainder = after[len(prefix):len(after) - len(ext)]
+    return bool(_ALIGNED_REMAINDER_RE.fullmatch(remainder))
+
+
 def check_name(name: str, destination: str | None, ext: str, contracts: Contracts) -> CheckResult:
     """Check an assembled name against the GFFS rules."""
     well_formed = bool(WELL_FORMED_RE.fullmatch(name))
@@ -219,6 +277,9 @@ def resolve_batch(
         {file_name, type_code, name, survey_id, ext}
     and, when language disambiguation is wanted, also:
         {language, parts}
+    An entry may also carry ``name_already_aligned: True``, which means its
+    ``name`` is the kept original name: the language pass never rebuilds it,
+    and in hash disambiguation it wins the base name.
     where ``name`` is the built name (placeholder for ``other``), ``language``
     is the file's language code (or None), and ``parts`` is the classification
     parts dict that ``build_name`` accepts. Returns:
@@ -274,6 +335,11 @@ def resolve_batch(
             if len(distinct_langs) < 2:
                 continue
             for entry in group:
+                # An aligned entry's name is the KEPT original name. A
+                # language rebuild would discard the keep, so the suffix goes
+                # onto the other entries in the group only.
+                if entry.get("name_already_aligned"):
+                    continue
                 if entry.get("language") and entry.get("parts") is not None:
                     final_names[entry["file_name"]] = build_name(
                         entry["survey_id"],
@@ -316,6 +382,15 @@ def resolve_batch(
                 distinct.append(entry["sha256"])
         if len(distinct) < 2:
             continue
+        # An aligned entry wins the base name regardless of sort order: the
+        # first content in ``distinct`` keeps the name, so the survey's own
+        # correctly named file is never the copy renamed to "-2".
+        aligned_hashes = [
+            entry["sha256"] for entry in group if entry.get("name_already_aligned")
+        ]
+        if aligned_hashes and aligned_hashes[0] in distinct:
+            distinct.remove(aligned_hashes[0])
+            distinct.insert(0, aligned_hashes[0])
         stem, dot, ext = final.rpartition(".")
         if not dot:
             stem, ext = final, ""

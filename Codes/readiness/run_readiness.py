@@ -234,6 +234,21 @@ def load_json(path: Path):
         return None
 
 
+def fresh_json(path: Path, started: float) -> Any:
+    """The file's JSON, only when it was written at ``started`` or later.
+
+    A file from an earlier run must read as absent, the same rule
+    record_data_check applies to the data-check report. The two-second
+    margin covers file systems with coarse timestamps.
+    """
+    try:
+        if path.stat().st_mtime < started - 2:
+            return None
+    except OSError:
+        return None
+    return load_json(path)
+
+
 def _ago(iso: str | None) -> str:
     """A timestamp as a person reads one: '3 days ago (2026-08-29)'."""
     if not iso:
@@ -851,6 +866,41 @@ def active_waiver_names(metadata_dir: Path, doc_dir: Path) -> set[str]:
         return set()
 
 
+def voided_waiver_names(metadata_dir: Path, doc_dir: Path) -> dict[str, str]:
+    """{file name: the dead waiver's reason} for waivers the file outgrew.
+
+    The same sha256 rule as active_waiver_names, read the other way: an
+    entry whose target still sits at the top of Doc with different bytes
+    is a decision that no longer covers the file. A target that is gone
+    is not voided, because filing and archiving remove files
+    legitimately. The closing summary lists these, so a finding that
+    returned does not look like a false alarm.
+    """
+    import hashlib  # noqa: PLC0415
+
+    try:
+        blob = json.loads((Path(metadata_dir) / "waivers.json")
+                          .read_text(encoding="utf-8"))
+        entries = blob.get("waivers") if isinstance(blob, dict) else blob
+        voided: dict[str, str] = {}
+        root = Path(doc_dir).parent
+        for entry in entries or []:
+            if not isinstance(entry, dict):
+                continue
+            target = root / str(entry.get("target") or "")
+            if target.parent != Path(doc_dir) or not target.is_file():
+                continue
+            digest = hashlib.sha256()
+            with target.open("rb") as handle:
+                for block in iter(lambda: handle.read(1 << 20), b""):
+                    digest.update(block)
+            if digest.hexdigest() != entry.get("sha256"):
+                voided[target.name] = str(entry.get("reason") or "waived")
+        return voided
+    except Exception:
+        return {}
+
+
 def doc_review_row(csv_path: Path, log_path: Path | None = None,
                    waived: set[str] | None = None
                    ) -> tuple[str, str, list[list[str]]]:
@@ -895,6 +945,138 @@ def doc_review_row(csv_path: Path, log_path: Path | None = None,
                f"{len(needs)} need a person"
                + (f", {waived_count} waived" if waived_count else ""))
     return ("review" if needs else "ok"), finding, detail
+
+
+# What each open data-check count means, spoken as one pending item.
+_DATA_COUNT_ITEMS = {
+    "names_disagreed": "dataset name(s) disagreed between the copies",
+    "names_not_checked": "dataset name(s) were not checked",
+    "conversions_needed": "file(s) still need converting",
+    "duplicate_file_groups": "duplicate file group(s) in the data folders",
+    "formats_not_read": "format(s) no reader could open",
+}
+
+
+def data_pending_items(report: Any,
+                       board: list[tuple[str, str, str, str]]) -> list[str]:
+    """The data-side items that keep harmonization-prep waiting.
+
+    An empty list means the data check is settled: this run wrote a
+    fresh report, harmonization can begin, and every count is zero.
+    ``report`` is the report this run accepted as fresh, never one read
+    from disk, so a crash can never look settled.
+    """
+    items: list[str] = []
+    if not isinstance(report, dict):
+        items.append("data-check wrote no fresh report this run; any "
+                     "data_check.json on disk is from an earlier run")
+    else:
+        if report.get("status") == "no_source_datasets":
+            items.append("nothing delivered yet: Data/Original and "
+                         "Data/Stata are empty")
+        elif not report.get("harmonization_can_begin"):
+            items.append("no .dta in Data/Stata, so there is nothing to "
+                         "harmonize yet")
+        counts = report.get("counts", {})
+        for key, words in _DATA_COUNT_ITEMS.items():
+            n = counts.get(key, 0)
+            if n:
+                items.append(f"{n} {words}")
+        if not items and report.get("status") == "completed_with_findings":
+            # The report's own status is the last word, the same rule
+            # data_check_row follows: the closing must never read as
+            # settled over a run data-check itself marked as having
+            # findings.
+            items.append("data-check reports findings; see its row on "
+                         "the board")
+    for mark, step, finding, _ in board:
+        # A conversion row marked review repeats a count already listed
+        # (files still to convert, or no fresh report), so only a failed
+        # conversion adds an item: its finding names the converter that
+        # failed, which no count carries.
+        if step == "conversion" and mark == "FAIL":
+            items.append(f"the conversion failed: {finding}")
+    return items
+
+
+def doc_pending_items(ran_docs: bool,
+                      board: list[tuple[str, str, str, str]],
+                      screen: Any, proposed: Any,
+                      voided: dict[str, str] | None = None) -> list[str]:
+    """The document-side items that keep harmonization-prep waiting.
+
+    An empty list means the document check ran this run, ended PROCEED,
+    left no proposed action open, and no waiver died. A waived finding
+    adds no item: the doc check already reads a waived file as settled,
+    so a survey whose every remaining finding is waived ends PROCEED.
+
+    ``screen`` and ``proposed`` are doc_check_screen.json and
+    proposed_actions.json as this run left them, or None when doc-review
+    wrote no fresh copy.
+    """
+    items: list[str] = []
+    if not ran_docs:
+        row = next((r for r in board if r[1] == "doc-review"), None)
+        why = row[2] if row else "the billable step was declined or skipped"
+        items.append(f"the documents were not classified this run: {why}")
+        return items
+    if not isinstance(screen, dict):
+        items.append("doc-review ran, but wrote no fresh doc-check screen "
+                     "this run; treat the documents as unsettled")
+        return items
+    state = str(screen.get("state") or "")
+    if state != "PROCEED":
+        reasons = [str(reason) for reason in (screen.get("reasons") or [])]
+        said = "; ".join(reasons) if reasons else "no reason was recorded"
+        items.append(f"the doc check ended {state}: {said}")
+    hr_files = [str(row.get("file")) for row in (screen.get("rows") or [])
+                if isinstance(row, dict) and row.get("action") == "HR"]
+    if hr_files:
+        shown = ", ".join(hr_files[:DETAIL_ROWS])
+        if len(hr_files) > DETAIL_ROWS:
+            shown += f", +{len(hr_files) - DETAIL_ROWS} more"
+        items.append(f"the file(s) that need a person: {shown}")
+    open_actions = (proposed.get("actions") or []) \
+        if isinstance(proposed, dict) else []
+    if open_actions:
+        items.append(f"{len(open_actions)} proposed action(s) are still "
+                     "open; see proposed_actions.json")
+    for name, reason in sorted((voided or {}).items()):
+        items.append(f"the waiver for {name} is void, the file changed; "
+                     f"it said: {reason}")
+    for mark, step, finding, _ in board:
+        # ran_docs is true on exit 1 too, and exit 1 means a file failed
+        # to move. The screen alone cannot say that.
+        if step == "doc-review" and mark == "FAIL":
+            items.append(f"doc-review: {finding}")
+    return items
+
+
+def closing_lines(doc_items: list[str], data_items: list[str],
+                  survey: Path | str) -> list[tuple[str, str]]:
+    """The closing lines under the verdict box, as (text, style) pairs.
+
+    The next-step line is a claim that both checks are settled, so it
+    prints only when both pending lists are empty. Anything pending
+    prints the review instruction with the items, documents first,
+    because the doc check gates more of the downstream work.
+    """
+    if not doc_items and not data_items:
+        return [(f"next: harmonization-prep {survey} for variable "
+                 "completeness, labels and dataset relationships", "dim")]
+    lines: list[tuple[str, str]] = []
+    if doc_items:
+        lines.append(("Not ready for harmonization-prep. Please review the "
+                      "doc check for the pending issues:", "yellow"))
+        lines += [(f"  - {item}", "") for item in doc_items]
+    if data_items:
+        head = ("Please review the data check too, for the pending issues:"
+                if doc_items else
+                "Not ready for harmonization-prep. Please review the data "
+                "check for the pending issues:")
+        lines.append((head, "yellow"))
+        lines += [(f"  - {item}", "") for item in data_items]
+    return lines
 
 
 def doc_review_command(doc_dir: Path, out_dir: Path, metadata_dir: Path,
@@ -1208,6 +1390,7 @@ def main() -> None:
                     board_row(mark, "conversion", finding, convert_elapsed)
 
     ran_docs = False
+    docs_started = 0.0
     needs_person: list[list[str]] = []
 
     def record_doc_review(code: int) -> None:
@@ -1425,6 +1608,7 @@ def main() -> None:
         # landed in docreview/ and the gate read doc-review as never run.
         doc_cmd = doc_review_command(doc_dir, docreview_dir, metadata_dir,
                                      live_config)
+        docs_started = time.time()
         record_doc_review(run_step("doc-review", doc_cmd))
 
     # The document agent question moved INTO doc-review: run_full asks
@@ -1448,8 +1632,25 @@ def main() -> None:
         if len(needs_person) > DETAIL_ROWS:
             print(f"  +{len(needs_person) - DETAIL_ROWS} more in review_table.md")
     _verdict_summary(metadata_dir, report)
-    ui.styled(f"next: harmonization-prep {survey} for variable completeness, "
-              "labels and dataset relationships", "dim")
+
+    # -- the honest closing ------------------------------------------------
+    # The next-step line is a claim that both checks are settled, so it
+    # may print only when both pending lists are empty. A run whose
+    # documents were never classified must not end by pointing at
+    # harmonization-prep. This block is display only: the gate into
+    # harmonization-prep keeps reading the run logs, and no recorded
+    # state word changes here. The doc files are read only when this run
+    # wrote them, which fresh_json enforces.
+    screen = fresh_json(docreview_dir / "doc_check_screen.json",
+                        docs_started) if ran_docs else None
+    proposed = fresh_json(docreview_dir / "proposed_actions.json",
+                          docs_started) if ran_docs else None
+    voided = (voided_waiver_names(metadata_dir, doc_dir)
+              if ran_docs and doc_dir is not None else {})
+    for text, style in closing_lines(
+            doc_pending_items(ran_docs, _BOARD, screen, proposed, voided),
+            data_pending_items(report, _BOARD), survey):
+        ui.styled(text, style)
 
     # -- the chat -----------------------------------------------------------
     if args.no_chat:

@@ -1198,10 +1198,13 @@ class TestTheReadMeMoveStep(unittest.TestCase):
 
 class TestARealConversionThroughTheWholeRun(unittest.TestCase):
     """A REAL .doc, made and converted by textutil, through run_full.main:
-    converted before the read path, classified in the same run, renamed,
-    filed, and every step in the metadata log. The converter tests above
-    prove offer_conversion alone; this proves the whole journey, and that
-    the text inside the document survives the conversion."""
+    converted as phase 1 of the session, classified in the same run,
+    renamed, filed, and every step in the metadata log. This proves the
+    whole journey, and that the text inside the document survives the
+    conversion. (SCRIPT CHANGED with the sequenced-session change: the
+    pre-read offer is gone, so the agent question comes first and one
+    in-session question covers the convert-and-archive step. The count
+    drops from 6 to 5. The outcome assertions are unchanged.)"""
 
     def setUp(self):
         self.contracts = contracts_mod.load_contracts()
@@ -1247,9 +1250,10 @@ class TestARealConversionThroughTheWholeRun(unittest.TestCase):
         out = self.tmp / "out"
         metadata = self.tmp / "metadata"
         metadata.mkdir()
-        # convert yes, archive yes, agent no, then one yes per rename
-        # (annual report, questionnaire, and the converted recode).
-        script = iter(("yes", "yes", "no", "yes", "yes", "yes"))
+        # agent no, convert yes (the one step converts and archives),
+        # then one yes per rename (annual report, questionnaire, and
+        # the converted recode).
+        script = iter(("no", "yes", "yes", "yes", "yes"))
         asked: list[str] = []
         buf = io.StringIO()
         with mock.patch("builtins.input",
@@ -1261,7 +1265,7 @@ class TestARealConversionThroughTheWholeRun(unittest.TestCase):
                  "--out", str(out), "--metadata-dir", str(metadata),
                  "--run-id", "E2E", "--timestamp", "1970-01-01T00:00:00Z"])
         self.assertEqual(code, 0)
-        self.assertEqual(6, len(asked), asked)
+        self.assertEqual(5, len(asked), asked)
         # The original is kept in the archive; the conversion is filed
         # under its proposed name; the text inside it survived.
         self.assertTrue((doc / "archive" / "recode_education.doc").is_file())
@@ -1671,12 +1675,15 @@ class TestTheFilingSeam(unittest.TestCase):
         subprocess.run(["textutil", "-convert", "doc", "-output",
                         str(doc / "recode_education.doc"), str(seed)],
                        check=True, capture_output=True)
-        # NO seeded answer for the future .docx: the person declines the
-        # pre-read offer and approves the PLAN conversion instead, so
-        # the new file exists only at the closing refresh.
+        # NO seeded answer for the future .docx: the person approves the
+        # phase-1 conversion, so the new file is unknown to the canned
+        # answers at every refresh. (SCRIPT CHANGED with the
+        # sequenced-session change: the pre-read offer is gone, so the
+        # agent question comes first and the conversion is one
+        # in-session question. The assertions are unchanged.)
         code, text, asked = self.run_cli(
             doc, ["--metadata-dir", str(metadata)],
-            answers=("no", "no", "yes", "yes", "yes"))
+            answers=("no", "yes", "yes", "yes"))
         self.assertEqual(code, 0, text)
         self.assertNotIn("the classifier failed", text)
         self.assertIn("the closing screen could not be refreshed", text)
@@ -2596,7 +2603,10 @@ class TestWaivedFindings(unittest.TestCase):
         self.assertEqual({}, doc_check.load_waivers(None, self.doc))
 
     def test_a_waived_file_is_never_offered_a_rename(self):
-        """The waiver means "leave it where the person left it"."""
+        """A plain waived file stays where the person left it. The one
+        exception is a waiver-cleared row: the waiver covers every
+        finding that froze it, so it shows WA and still gets its
+        rename step (proposal F3, amendment 4)."""
         path = self.waive()
         waivers = doc_check.load_waivers(path, self.doc)
         rows = [dict(self.row(), proposed_filename="GEO_2024_LFS_Q-Main.pdf",
@@ -2605,6 +2615,15 @@ class TestWaivedFindings(unittest.TestCase):
                                        waivers)
         self.assertEqual({"questionnaire_reused.pdf": "WA"}, actions)
         self.assertEqual([], doc_check.rename_table(rows, actions))
+
+        cleared = [dict(rows[0], recommended_action="auto_file",
+                        waiver_cleared=True)]
+        actions = doc_check.actions_of(cleared, load_contracts_for_tests(),
+                                       waivers)
+        self.assertEqual({"questionnaire_reused.pdf": "WA"}, actions)
+        self.assertEqual(
+            [("questionnaire_reused.pdf", "GEO_2024_LFS_Q-Main.pdf", "")],
+            doc_check.rename_table(cleared, actions))
 
 
 def load_contracts_for_tests():

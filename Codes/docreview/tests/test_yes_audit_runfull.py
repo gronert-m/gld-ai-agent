@@ -145,6 +145,12 @@ class InteractiveCase(CliCase):
     """Drive run_full.run_full directly, with an injected provider."""
 
     def run_interactive(self, doc: Path, provider, answers):
+        """Scripted answers, one per prompt, in order.
+
+        An answer may be a callable; it runs when its prompt appears and
+        its return value is the typed answer. That is how a test changes
+        the disk between two questions of one session.
+        """
         out = self.tmp / "out"
         contracts = self.contracts
 
@@ -158,7 +164,10 @@ class InteractiveCase(CliCase):
         def confirm(prompt=""):
             if not seq:
                 raise AssertionError(f"asked one question too many: {prompt!r}")
-            return seq.pop(0)
+            answer = seq.pop(0)
+            if callable(answer):
+                answer = answer()
+            return answer
 
         buf = io.StringIO()
         with redirect_stdout(buf):
@@ -168,15 +177,25 @@ class InteractiveCase(CliCase):
                 decide_live=decide, out_dir=out, confirm_fn=confirm)
         return bundle, buf.getvalue()
 
-    def survey_with_filed_twin(self) -> Path:
-        """The clean survey plus a filed byte-copy of the annual report.
+    def twin_answers(self, doc: Path, *tail):
+        """Answers that plant a filed byte-copy of the annual report at
+        the agent question, then play ``tail``.
 
-        The unfiled copy at the top of Doc gets an archive offer, and the
-        archive triggers the mid-run refresh the flip tests need.
+        The twin lands mid-session, so its archive offer joins the plan
+        at the phase-6 rebuild, AFTER the phase-3 archives. The refresh
+        that follows a phase-6 archive then runs after the rename
+        approval, which is where a proposal can still drift away from an
+        approved sentence. Planting the twin in setUp no longer models
+        that: the seven-phase session re-reads after a phase-3 archive
+        and rebuilds the plan, so the person would be asked about the
+        drifted sentence instead. (Declared with the sequenced-session
+        change; the assertions are unchanged.)
         """
-        doc = self.survey()
-        shutil.copyfile(doc / AR, doc / "Technical" / AR_FILED)
-        return doc
+        def plant_then_no():
+            shutil.copyfile(doc / AR, doc / "Technical" / AR_FILED)
+            return "no"
+
+        return (plant_then_no, *tail)
 
 
 class TestApprovedSentenceIsTheOnlyFiling(InteractiveCase):
@@ -184,14 +203,15 @@ class TestApprovedSentenceIsTheOnlyFiling(InteractiveCase):
     proposes afterwards."""
 
     def test_a_drifted_proposal_is_dropped_said_and_logged(self):
-        doc = self.survey_with_filed_twin()
+        doc = self.survey()
         provider = FlippingProvider(
             json.loads(_support.CLEAN_RESPONSES.read_text()),
             {Q: {"descriptor": "Individual"}})
-        # Agent no, archive yes, rename yes. The approved sentence names
-        # Q-Household; the post-archive re-read proposes Q-Individual.
-        bundle, text = self.run_interactive(doc, provider,
-                                            ("no", "yes", "yes"))
+        # Agent no (planting the twin), archive yes, rename yes. The
+        # approved sentence names Q-Household; the refresh after the
+        # phase-6 archive proposes Q-Individual.
+        bundle, text = self.run_interactive(
+            doc, provider, self.twin_answers(doc, "yes", "yes"))
         # Nothing is filed under the unapproved name, and the source
         # stays in place.
         self.assertEqual([], bundle["filing"].records)
@@ -220,11 +240,11 @@ class TestApprovedSentenceIsTheOnlyFiling(InteractiveCase):
     def test_an_unchanged_proposal_still_files(self):
         # The guard must not block correct work: with no drift, the
         # approved rename goes through unchanged.
-        doc = self.survey_with_filed_twin()
+        doc = self.survey()
         provider = FlippingProvider(
             json.loads(_support.CLEAN_RESPONSES.read_text()), {})
-        bundle, text = self.run_interactive(doc, provider,
-                                            ("no", "yes", "yes"))
+        bundle, text = self.run_interactive(
+            doc, provider, self.twin_answers(doc, "yes", "yes"))
         self.assertTrue((doc / "Questionnaires" / Q_FILED).is_file())
         self.assertIn(f"done: filed {Q} as {Q_FILED}", text)
 
@@ -234,12 +254,12 @@ class TestWithdrawnApprovalIsSaidAndLogged(InteractiveCase):
     spoken line and a not_filed record, never silence."""
 
     def test_a_reclassified_row_is_said_and_logged(self):
-        doc = self.survey_with_filed_twin()
+        doc = self.survey()
         provider = FlippingProvider(
             json.loads(_support.CLEAN_RESPONSES.read_text()),
             {Q: {"certainty": "review"}})
-        bundle, text = self.run_interactive(doc, provider,
-                                            ("no", "yes", "yes"))
+        bundle, text = self.run_interactive(
+            doc, provider, self.twin_answers(doc, "yes", "yes"))
         # The file stays, and the run says why.
         self.assertEqual([], bundle["filing"].records)
         self.assertTrue((doc / Q).is_file())

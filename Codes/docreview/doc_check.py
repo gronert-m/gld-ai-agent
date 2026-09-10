@@ -325,6 +325,12 @@ def classifier_answer(summary: dict[str, Any]) -> Answer:
 
 AGENT_QUESTION = "spawn the doc-check agent"
 
+# The typed-yes question for the in-session classify gate. run_full asks
+# it after a conversion, when unclassified files need billable model
+# calls. doc_check owns the constant because run_full already imports
+# doc_check, and the other direction would make a cycle.
+CLASSIFY_GATE_QUESTION = "billable model calls: classify the new files"
+
 
 def declines_in_last_run(history: Any) -> int:
     """How many proposed actions a person declined on the most recent run.
@@ -333,6 +339,9 @@ def declines_in_last_run(history: Any) -> int:
     answer "no". The entries for the latest run sit after the previous
     run's "run" entry, so the count reads that tail. An old log's single
     batch decline lands in the same tail and counts as one.
+
+    The agent offer and the classify gate are excluded: a no to either
+    is a spend or help refusal, never a declined proposed action.
     """
     entries = getattr(history, "entries", None) or []
     run_idx = [i for i, e in enumerate(entries) if e.get("kind") == "run"]
@@ -340,7 +349,8 @@ def declines_in_last_run(history: Any) -> int:
     return sum(1 for e in entries[start:]
                if e.get("kind") == "consent"
                and str(e.get("answer") or "") == "no"
-               and e.get("question") != AGENT_QUESTION)
+               and e.get("question") not in (AGENT_QUESTION,
+                                             CLASSIFY_GATE_QUESTION))
 
 
 def history_answer(history: Any, rows: list[dict[str, Any]],
@@ -519,6 +529,11 @@ def row_action(row: dict[str, Any], contracts: Any,
     nothing is being filed, and it has to be findable on the screen. A
     waiver downgrades ONLY an HR: a person can set aside a finding that
     was theirs to decide, and cannot wave away a contract-level block.
+
+    A waiver-cleared row files, and it still shows WA: the person's
+    waiver is why it files, and the screen must keep that reason
+    visible. The check sits before the AF branch because the clearing
+    already flipped the row's recommended_action to auto_file.
     """
     codes = [c for c in _codes_of(row) if c]
     for code in codes:
@@ -527,6 +542,8 @@ def row_action(row: dict[str, Any], contracts: Any,
                 return "BL"
         except Exception:
             continue
+    if row.get("waiver_cleared"):
+        return "WA"
     if row.get("recommended_action") == "auto_file":
         return "AF"
     if waivers and row.get("original_filename") in waivers:
@@ -618,9 +635,14 @@ def rename_table(rows: list[dict[str, Any]],
     for row in rows:
         name = row["original_filename"]
         proposed = row.get("proposed_filename")
-        if not proposed or actions.get(name) in ("HR", "WA"):
+        action = actions.get(name)
+        if not proposed or action == "HR":
+            continue
+        if action == "WA" and not row.get("waiver_cleared"):
             # A waived file stays exactly where the person left it; that
-            # is what the waiver means.
+            # is what the waiver means. A waiver-cleared file is the
+            # exception: the waiver covers every finding that froze it,
+            # so its filing steps come back.
             continue
         out.append((name, proposed, letters.get(name, "")))
     return out
@@ -701,7 +723,9 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
             "kind": "convert", "file": source.name, "target": target.name,
             "sentence": (f"Convert {source.name} into {target.name}. The "
                          f"original moves to Doc/{ARCHIVE_DIRNAME}; the "
-                         "new file is read on the next check."),
+                         "new file is classified this session after its "
+                         "own billable yes, and otherwise waits for the "
+                         "next run."),
         })
 
     readme = (contracts.readme_filename() if contracts
@@ -721,7 +745,10 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
         keep = filed_by_hash.get(str(row.get("file_hash") or ""))
         if not name or not keep or name == readme:
             continue
-        if actions.get(name) == "WA":
+        if actions.get(name) == "WA" and not row.get("waiver_cleared"):
+            # A plain waived row stays put; that is what the waiver
+            # means. A waiver-cleared copy of a filed file takes this
+            # archive offer, never a rename of the same bytes.
             continue
         parent = Path(str(row.get("original_path") or "")).resolve().parent
         if parent != doc_top:
@@ -795,11 +822,22 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
             continue
         row = next((r for r in rows if r["original_filename"] == current), {})
         dest = row.get("destination") or "Doc"
-        plan.append({
+        step = {
             "kind": "rename", "file": current, "target": proposed,
             "destination": dest,
             "sentence": f"Rename {current} to {proposed} and file it into {dest}.",
-        })
+        }
+        if row.get("name_already_aligned"):
+            # The kind stays "rename" so the stale checks, the consent
+            # loop, the executor, and the suppression logic keep
+            # working. Only the words and the flag change, and the flag
+            # is absent on every other step, so non-aligned plans stay
+            # byte-identical.
+            step["name_already_aligned"] = True
+            step["sentence"] = (f"File {current} into {dest}. The name "
+                                "already follows the GFFS naming "
+                                "convention.")
+        plan.append(step)
     return plan
 
 
@@ -1356,6 +1394,8 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
     # rename on the plan, no name collision letters, nothing blocked. It
     # still prints whenever it carries something the plan list did not.
     renames = rename_table(listed, actions)
+    aligned = {row["original_filename"] for row in listed
+               if row.get("name_already_aligned")}
     if renames and plan is not None and state != "BLOCKED":
         planned_renames = {step.get("file") for step in plan
                            if step.get("kind") == "rename"}
@@ -1370,10 +1410,11 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
             # letters in the table are what say which two.
             _say(ui, f"{len(renames)} file(s) could be filed. Nothing is filed "
                      "while the batch is blocked.", "bold red")
-        _renames(ui, renames)
+        _renames(ui, renames, aligned=aligned)
     screen["renames"] = [
         {"file_now": current, "proposed_name": proposed,
-         "duplicate_set": flag or None}
+         "duplicate_set": flag or None,
+         **({"name_already_aligned": True} if current in aligned else {})}
         for current, proposed, flag in renames]
     if report_path:
         _say(ui, f"See {report_path}", "dim")
@@ -2057,21 +2098,30 @@ def _plain_table(columns: list[str], cells: list[list[Any]]) -> None:
         print("  " + line.rstrip())
 
 
-def _renames(ui: Any, renames: list[tuple[str, str, str]]) -> None:
+def _renames(ui: Any, renames: list[tuple[str, str, str]],
+             aligned: set[str] | None = None) -> None:
     """One row per rename: the name now, the name proposed, and the letter
     of the set it collides with.
 
     The ``dup`` column is empty on almost every run, which is the point.
     A letter in it means two documents want one name, and the pair that
     share a letter are the pair to look at.
+
+    ``aligned`` names the files whose name already follows the GFFS.
+    The phrase for them lives ONLY here, in the rendering: the tuple
+    keeps the real proposed file name, because the plan, the consent
+    matching, and the filing all compare real names.
     """
+    aligned = aligned or set()
     duplicated = sum(1 for _, _, flag in renames if flag)
     headline = f"Proposed renames ({len(renames)})"
     if duplicated:
         headline += f", {duplicated} of them wanting a name another file wants"
     _say(ui, headline, "bold")
     columns = ["file now", "proposed name", "dup"]
-    cells = [[(current, "bold"), (proposed, "cyan"),
+    cells = [[(current, "bold"),
+              (("no need; the name follows the GFFS", "green")
+               if current in aligned else (proposed, "cyan")),
               ((flag, "bold red") if flag else "")]
              for current, proposed, flag in renames]
     # The table ends the section. What a shared letter means is said once,
