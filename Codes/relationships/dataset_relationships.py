@@ -116,6 +116,41 @@ GLD_SOURCE_VAR = "gld_append_source"
 COMPOSITE_FIRST_MAX = 6
 COMPOSITE_SECOND_MAX = 4
 COMPOSITE_SECOND_DISTINCT = (2, 30)
+# The quasi-match, REPORT-ONLY: a renumbered panel holds the same
+# people under new ids, so no id can prove it. Household COMPOSITION
+# can: the multiset of (age, yes-no codes) across the members. Chance
+# collisions live almost entirely in 1- and 2-member households (a
+# (30, 28) couple exists everywhere), so households with fewer than
+# QUASI_MIN_MEMBERS members leave the numerator and the denominator
+# both. With that guard, a simulated chance share stays at or under
+# 0.002 even in blocks of 200 households, while a simulated true
+# panel with heaped ages and churn lands at 0.06-0.25. The numbers
+# come from a simulation, not from a real survey. The share bar sits
+# between the two, and the household floor keeps sampling noise out.
+QUASI_MATCH_SHARE = 0.15
+QUASI_MIN_HOUSEHOLDS = 50
+QUASI_MIN_MEMBERS = 3
+# A missing or topcoded age marks a placeholder convention that two
+# unrelated files of one NSO can share, which is correlation the
+# chance argument cannot see. Such households leave both sides of the
+# share. When one composition still covers more than the cap of
+# either file's comparable households, the check refuses to warn.
+QUASI_AGE_TOPCODE = 98
+QUASI_FINGERPRINT_CAP = 0.05
+# Reported ages step +1 per member INDEPENDENTLY between waves, so
+# the drift match is per member (a small bipartite check), never one
+# global shift. The check is exact up to this household size; larger
+# households compare with zero drift only.
+QUASI_MAX_MEMBERS = 12
+# A yes-no column joins the fingerprint only when it takes both
+# values inside at least this share of multi-person households, in
+# both files. Sex passes; urban is household-constant, adds nothing,
+# and a wrong pick would quietly coarsen the fingerprint.
+QUASI_BINARY_VARIATION = 0.5
+# A block column must be constant within at least this share of each
+# file's households, and its value sets must overlap on the min side.
+QUASI_BLOCK_CONSTANT = 0.99
+QUASI_BLOCK_OVERLAP = 0.5
 
 DO_NAME = "DatasetAssembly_PROPOSED.do"
 
@@ -774,6 +809,313 @@ def _composite_link(rec: dict[str, Any], other: dict[str, Any]
     return None, note
 
 
+# --- the quasi-match: same people under new ids ---------------------------
+
+def _quasi_code(value: Any) -> str | None:
+    """One code value as a canonical string, so 1, 1.0 and "1" agree
+    across files. None marks a missing value."""
+    try:
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    try:
+        number = float(value)
+        if number == int(number):
+            return str(int(number))
+        return str(number)
+    except (TypeError, ValueError):
+        text = str(value).strip()
+        return text or None
+
+
+def _quasi_columns(rec: dict[str, Any], other: dict[str, Any]
+                   ) -> tuple[dict[str, Any] | None, str | None]:
+    """(the column plan for one pair, None) or (None, why it cannot run).
+
+    Everything is found by SHAPE and shared lowercase NAME, never by an
+    English word list: the age column is the shared age-shaped column,
+    the yes-no candidates are the shared binary-shaped columns, and the
+    block candidates are the shared strata-shaped columns. The check
+    never claims which binary is sex; the sentence names the columns it
+    used. The household column is chosen per file from the group-shaped
+    columns (the finest one wins), because a renumbered panel renames
+    and renumbers its household id, so no cross-file name can be asked.
+    """
+    def by_target(record: dict[str, Any], target: str) -> dict[str, str]:
+        return {s.variable.lower(): s.variable
+                for s in record["substantive"] if s.gld_target == target}
+
+    def household(record: dict[str, Any]) -> str | None:
+        groups = record.get("group_vars") or {}
+        if not groups:
+            return None
+        return sorted(groups, key=lambda n: (-len(groups[n]), n))[0]
+
+    hh_a, hh_b = household(rec), household(other)
+    if hh_a is None or hh_b is None:
+        missing = rec["name"] if hh_a is None else other["name"]
+        return None, f"no household grouping column in {missing}"
+    ages = sorted(set(by_target(rec, "age")) & set(by_target(other, "age")))
+    if not ages:
+        return None, "no shared age-shaped column"
+    binary = "a binary (sex/urban/employed)"
+    binaries = sorted(set(by_target(rec, binary))
+                      & set(by_target(other, binary)))
+    blocks = sorted(set(by_target(rec, "strata/psu"))
+                    & set(by_target(other, "strata/psu")))
+    return {"hh": {rec["name"]: hh_a, other["name"]: hh_b},
+            "age": ages[0], "binaries": binaries, "blocks": blocks}, None
+
+
+def _quasi_prepare(record: dict[str, Any], hh_col: str, age: str,
+                   binaries: list[str], blocks: list[str],
+                   cache: dict[tuple, Any]) -> dict[str, Any] | None:
+    """One file read once, grouped into households, with the per-column
+    facts the pair-level rules need. Cached per (file, columns), so a
+    four-part append group reads each file once, not once per edge."""
+    key = (record["name"], hh_col.lower(), age, tuple(binaries),
+           tuple(blocks))
+    if key in cache:
+        return cache[key]
+    case = {c.lower(): c for c in record["columns"]}
+    wanted = [hh_col] + [case[c] for c in [age, *binaries, *blocks]
+                         if c in case and case[c] != hh_col]
+    try:
+        frame = read_frame(Path(record["path"]), columns=wanted)
+    except Exception:  # noqa: BLE001 - a failed read claims nothing
+        cache[key] = None
+        return None
+    frame.columns = [str(c).lower() for c in frame.columns]
+    hh_l = hh_col.lower()
+    households: list[dict[str, Any]] = []
+    for _, rows in frame.groupby(hh_l, sort=True, dropna=True):
+        raw_ages = pd.to_numeric(rows[age], errors="coerce")
+        age_bad = bool(raw_ages.isna().any()
+                       or (raw_ages < 0).any()
+                       or (raw_ages >= QUASI_AGE_TOPCODE).any())
+        entry: dict[str, Any] = {
+            "size": int(len(rows)),
+            "ages": ([] if age_bad
+                     else [int(a) for a in raw_ages]),
+            "age_bad": age_bad,
+            "bins": {}, "blks": {},
+        }
+        for column in binaries:
+            codes = [_quasi_code(v) for v in rows[column]]
+            entry["bins"][column] = None if None in codes else codes
+        for column in blocks:
+            codes = {_quasi_code(v) for v in rows[column]}
+            entry["blks"][column] = (sorted(codes)[0]
+                                     if len(codes) == 1
+                                     and None not in codes else None)
+        households.append(entry)
+    multi = [h for h in households if h["size"] >= 2]
+    bin_var: dict[str, float] = {}
+    for column in binaries:
+        usable = [h for h in multi if h["bins"][column] is not None]
+        varying = sum(1 for h in usable
+                      if len(set(h["bins"][column])) == 2)
+        bin_var[column] = varying / len(usable) if usable else 0.0
+    blk_const: dict[str, float] = {}
+    blk_vals: dict[str, set] = {}
+    for column in blocks:
+        constant = sum(1 for h in households
+                       if h["blks"][column] is not None)
+        blk_const[column] = constant / len(households) if households else 0.0
+        blk_vals[column] = {h["blks"][column] for h in households
+                            if h["blks"][column] is not None}
+    prepared = {"households": households, "bin_var": bin_var,
+                "blk_const": blk_const, "blk_vals": blk_vals}
+    cache[key] = prepared
+    return prepared
+
+
+def _drift_match(younger: tuple, older: tuple) -> bool:
+    """Whether every member of the younger household pairs with exactly
+    one member of the older household: equal codes, age +0 or +1. The
+    drift is PER MEMBER, because members age past their birthday
+    independently between two waves; a global shift only fits annual
+    gaps. Backtracking is exact, and households cap at
+    QUASI_MAX_MEMBERS, so the search stays tiny."""
+    n = len(younger)
+    if n != len(older):
+        return False
+    if n > QUASI_MAX_MEMBERS:
+        return younger == older
+    used = [False] * n
+
+    def fits(y: tuple, o: tuple) -> bool:
+        return y[1:] == o[1:] and o[0] - y[0] in (0, 1)
+
+    def solve(k: int) -> bool:
+        if k == n:
+            return True
+        for j in range(n):
+            if not used[j] and fits(younger[k], older[j]):
+                used[j] = True
+                if solve(k + 1):
+                    return True
+                used[j] = False
+        return False
+
+    return solve(0)
+
+
+def quasi_match_notes(rec: dict[str, Any], other: dict[str, Any],
+                      cache: dict[tuple, Any],
+                      say_not_attempted: bool) -> list[str]:
+    """REPORT-ONLY caveat sentences for one append edge, or [].
+
+    A sentence comes back in three cases: the share clears the bar (the
+    warning), a degenerate composition defeats the chance argument (a
+    refusal), or the check cannot run at all and ``say_not_attempted``
+    is set (so a missing warning is never read as evidence of different
+    people). A check that ran and stayed under the bar says nothing.
+    The warning states exactly what was measured: the numerator, the
+    denominator (the smaller file's comparable households, the same
+    min-side convention the id overlap uses), the columns, the
+    grouping columns, the blocks, and which file is the older wave.
+    Nothing here touches a verdict, a merge, or a supersede.
+    """
+    def not_attempted(reason: str) -> list[str]:
+        if not say_not_attempted:
+            return []
+        return [f"quasi-match between {rec['name']} and {other['name']} "
+                f"not attempted: {reason}. The absence of a warning here "
+                "is not evidence of different people."]
+
+    if max(rec["size"], other["size"]) > DUPLICATE_COMPARE_MAX_BYTES:
+        return not_attempted("a file exceeds the value-compare byte cap")
+    spec, reason = _quasi_columns(rec, other)
+    if spec is None:
+        return not_attempted(reason)
+    prepared = {}
+    for record in (rec, other):
+        prepared[record["name"]] = _quasi_prepare(
+            record, spec["hh"][record["name"]], spec["age"],
+            spec["binaries"], spec["blocks"], cache)
+        if prepared[record["name"]] is None:
+            return not_attempted(f"could not re-read {record['name']}")
+    kept_bins = [b for b in spec["binaries"]
+                 if all(prepared[r["name"]]["bin_var"][b]
+                        >= QUASI_BINARY_VARIATION for r in (rec, other))]
+    kept_blocks = [
+        b for b in spec["blocks"]
+        if all(prepared[r["name"]]["blk_const"][b] >= QUASI_BLOCK_CONSTANT
+               for r in (rec, other))
+        and min(len(prepared[rec["name"]]["blk_vals"][b]),
+                len(prepared[other["name"]]["blk_vals"][b])) > 0
+        and (len(prepared[rec["name"]]["blk_vals"][b]
+                 & prepared[other["name"]]["blk_vals"][b])
+             / min(len(prepared[rec["name"]]["blk_vals"][b]),
+                   len(prepared[other["name"]]["blk_vals"][b])))
+        >= QUASI_BLOCK_OVERLAP]
+
+    def clean(entry: dict[str, Any]) -> tuple | None:
+        """(block key, sorted member tuples) or None when unusable."""
+        if entry["age_bad"] or entry["size"] < QUASI_MIN_MEMBERS:
+            return None
+        codes = []
+        for column in kept_bins:
+            if entry["bins"][column] is None:
+                return None
+            codes.append(entry["bins"][column])
+        block = []
+        for column in kept_blocks:
+            if entry["blks"][column] is None:
+                return None
+            block.append(entry["blks"][column])
+        members = tuple(sorted(
+            (entry["ages"][i], *(c[i] for c in codes))
+            for i in range(entry["size"])))
+        return tuple(block), members
+
+    usable: dict[str, list[tuple]] = {}
+    for record in (rec, other):
+        usable[record["name"]] = [
+            c for c in (clean(h)
+                        for h in prepared[record["name"]]["households"])
+            if c is not None]
+
+    # The degenerate guard runs BEFORE uniqueness: a placeholder
+    # composition shared by many households fails uniqueness and would
+    # silently leave the denominator, which is exactly how a shared
+    # placeholder convention could hide.
+    from collections import Counter  # noqa: PLC0415
+
+    for record in (rec, other):
+        rows = usable[record["name"]]
+        if not rows:
+            continue
+        top = max(Counter(rows).values())
+        if top / len(rows) > QUASI_FINGERPRINT_CAP:
+            return [f"quasi-match between {rec['name']} and "
+                    f"{other['name']} refused: one member composition "
+                    f"covers {top / len(rows):.0%} of the comparable "
+                    f"households in {record['name']}. A shared "
+                    "placeholder or topcoded convention would make the "
+                    "matched share untrustworthy, so nothing is claimed."]
+
+    counts = {name: Counter(rows) for name, rows in usable.items()}
+    comparable = {name: [c for c in rows if counts[name][c] == 1]
+                  for name, rows in usable.items()}
+    smaller, larger = sorted(
+        (rec, other), key=lambda r: (len(comparable[r["name"]]), r["name"]))
+    denominator = comparable[smaller["name"]]
+    if len(denominator) < QUASI_MIN_HOUSEHOLDS:
+        return []
+    candidates: dict[tuple, list[tuple]] = {}
+    for block, members in usable[larger["name"]]:
+        candidates.setdefault((block, len(members)), []).append(members)
+    matched = {"larger_older": 0, "smaller_older": 0}
+    for block, members in denominator:
+        pool = candidates.get((block, len(members)), [])
+        as_larger_older = sum(1 for c in pool if _drift_match(members, c))
+        as_smaller_older = sum(1 for c in pool if _drift_match(c, members))
+        if as_larger_older == 1:
+            matched["larger_older"] += 1
+        if as_smaller_older == 1:
+            matched["smaller_older"] += 1
+    # Nothing says which file is the earlier wave, so both directions
+    # are tried and the sentence names the one that fit.
+    if matched["larger_older"] >= matched["smaller_older"]:
+        hits, older_file = matched["larger_older"], larger["name"]
+    else:
+        hits, older_file = matched["smaller_older"], smaller["name"]
+    if hits / len(denominator) < QUASI_MATCH_SHARE:
+        return []
+    columns_used = ", ".join([spec["age"], *kept_bins])
+    if kept_blocks:
+        cells: dict[tuple, int] = {}
+        for block, _members in denominator:
+            cells[block] = cells.get(block, 0) + 1
+        sizes = sorted(cells.values())
+        median = sizes[len(sizes) // 2]
+        block_text = (f"blocked by {', '.join(kept_blocks)} "
+                      f"(median cell: {median} comparable household(s) "
+                      f"in {smaller['name']})")
+    else:
+        block_text = ("with no shared household-constant geographic "
+                      "column, so each whole file is one block")
+    sentence = (
+        f"{hits} of the {len(denominator)} households in "
+        f"{smaller['name']} with {QUASI_MIN_MEMBERS}+ members and a "
+        "member composition unique in their cell match exactly one "
+        f"household in {larger['name']} on ({columns_used}), exactly or "
+        f"one year older per member in {older_file}. Rows were grouped "
+        f"into households by {spec['hh'][smaller['name']]} in "
+        f"{smaller['name']} and {spec['hh'][larger['name']]} in "
+        f"{larger['name']}, {block_text}. The files may hold the same "
+        "people under new ids; appending would double them. A person "
+        "decides.")
+    if spec["binaries"] and not kept_bins:
+        sentence += (" No shared yes-no column varies inside "
+                     "households, so the match used "
+                     f"{spec['age']} alone.")
+    return [sentence]
+
+
 def build_relationships(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Merge sets from measured id links, then append groups.
 
@@ -851,6 +1193,7 @@ def build_relationships(records: list[dict[str, Any]]) -> dict[str, Any]:
         for note in rec.get("twin_notes") or []:
             twin_pairs[tuple(sorted((rec["name"], note["with"])))] = note
     edges: list[tuple[int, int, dict[str, Any]]] = []
+    quasi_cache: dict[tuple, Any] = {}
     for i, one in enumerate(named):
         for j in range(i + 1, len(named)):
             two = named[j]
@@ -865,18 +1208,34 @@ def build_relationships(records: list[dict[str, Any]]) -> dict[str, Any]:
             ids = _id_overlap(big1["link_vars"], big2["link_vars"])
             twin = twin_pairs.get(tuple(sorted((big1["name"], big2["name"]))))
             edge_info: dict[str, Any] = {}
+            notes: list[str] = []
             if ids is None:
-                edge_info["caveat"] = (
+                notes.append(
                     "no shared id proves these hold different people; one "
                     "could contain the other. A person confirms before "
                     "appending.")
+                # Nothing here proves anything, so a quasi-match that
+                # cannot run must say so out loud.
+                notes.extend(quasi_match_notes(big1, big2, quasi_cache,
+                                               say_not_attempted=True))
             elif ids >= SAME_PEOPLE_OVERLAP:
                 if twin is None:
                     continue  # the same people twice is a supersede question
-                edge_info["caveat"] = (
+                notes.append(
                     "the id overlap says the same people, and " + twin["why"]
                     + ". Appending would double them; merging would "
                     "compare waves. A person decides the shape.")
+            else:
+                # A shared id column whose values are disjoint: the
+                # usual quarterly delivery, but also exactly what a
+                # RENUMBERED panel looks like. The quasi-match runs
+                # quietly and speaks only when it finds something,
+                # because the disjoint shared id is already stated
+                # evidence of different people.
+                notes.extend(quasi_match_notes(big1, big2, quasi_cache,
+                                               say_not_attempted=False))
+            if notes:
+                edge_info["caveats"] = notes
             edges.append((i, j, edge_info))
 
     parent = list(range(len(named)))
@@ -904,9 +1263,11 @@ def build_relationships(records: list[dict[str, Any]]) -> dict[str, Any]:
         common = set.intersection(*column_sets)
         union = set.union(*column_sets)
         uneven = sorted(union - common)
-        caveats = sorted({info["caveat"] for i, j, info in edges
+        # Quasi-match sentences name their two files, so one caveat per
+        # firing pair survives this set even in a multi-set group.
+        caveats = sorted({note for i, j, info in edges
                           if find(i) == find(sorted(members)[0])
-                          and "caveat" in info})
+                          for note in info.get("caveats") or []})
         entry: dict[str, Any] = {
             "sets": [g["set"] for g in group_sets],
             "rows": sum(p["rows"] for p in parts),

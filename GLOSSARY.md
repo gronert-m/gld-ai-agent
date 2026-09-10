@@ -60,6 +60,13 @@ A twin is one of two things, and only the ANSWERS can tell:
 - **Panel / second wave.** The same people interviewed again. Both are
   kept.
 
+**Quasi-match.** A report-only warning that two datasets with no
+shared id values may still hold the same people under new ids (a
+renumbered panel). The evidence is who lives together: the ages and
+the yes-no codes of a household's members, taken as one picture.
+The warning never changes a verdict or a proposal. It adds one
+sentence, and a person decides.
+
 **Verdict.** What the relationships check proposes for each dataset:
 
 - **CONSIDER** — real survey content; keep it.

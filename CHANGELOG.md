@@ -17,6 +17,45 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-10 — A renumbered panel is caught by who lives together (`see next push for hash`)
+
+**What changed.** The relationships report can now warn when two
+datasets that share no id values may still hold the same people. A
+statistics office sometimes renumbers a panel between waves: new
+household ids, new person ids, same families. No id can prove that.
+Who lives together can: the ages and the yes-no codes of the
+members, taken as one picture per household. The check compares
+households of three or more members whose picture is unique in
+their file, and lets each member be zero or one year older in the
+other file. When at least 15% of them match exactly one household
+there, the report adds one sentence that names the counts, the
+columns, the grouping columns, and which file looks older. The
+warning is report-only. Verdicts, merges, appends, and supersede
+proposals do not change.
+
+The check also refuses out loud. When one household picture covers
+more than 5% of a file's households (a placeholder convention two
+deliveries of one office could share), the report says so and
+claims nothing. When the check cannot run at all (no shared
+age-shaped column, a file too big to re-read) and there is no
+shared id either, the report says "not attempted", so a missing
+warning is never read as proof of different people.
+
+**Why.** The rotation-panel scenario from the scenario lab. The
+twin check catches a panel that keeps its ids, but a renumbered
+panel looked exactly like the safe quarterly delivery, and
+appending it would double the people. The thresholds come from a
+simulation, not from a real survey: chance matches stayed at or
+under 0.002, and simulated true panels landed at 0.06 to 0.25.
+
+**What you will see.** At most one new sentence per file pair under
+an append proposal, for example: "24 of the 64 households in w2.dta
+with 3+ members and a member composition unique in their cell match
+exactly one household in w1.dta on (age, sexlike), exactly or one
+year older per member in w2.dta. ... The files may hold the same
+people under new ids; appending would double them. A person
+decides." Verdicts are unchanged.
+
 ## 2026-09-10 — A person duplicated inside one file is reported (`fe20122`)
 
 **What changed.** Two findings from a scenario lab built on request

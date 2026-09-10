@@ -795,3 +795,209 @@ class TestCompositeKeys(SurveyCase):
         self.assertIn("merge m:1 hhid lineno using", text,
                       "the visits file has more rows, so it is the base "
                       "and the person attributes come in m:1")
+
+
+def _heap5(rng, ages: list[int], share: float = 0.25) -> list[int]:
+    """Reported ages: each adult rounds to the nearest 5 with the given
+    probability, independently per wave. The heaping model is invented
+    but plausible; it is not a measurement of a real survey."""
+    out = []
+    for age in ages:
+        if age >= 20 and rng.random() < share:
+            out.append(int(5 * round(age / 5)))
+        else:
+            out.append(int(age))
+    return out
+
+
+def _quasi_households(rng, count: int, min_members: int = 1) -> list[dict]:
+    """Invented households: up to two adults first, children after."""
+    homes = []
+    sizes = rng.choice([1, 2, 3, 4, 5], count,
+                       p=[0.08, 0.12, 0.30, 0.30, 0.20])
+    for size in sizes:
+        size = max(int(size), min_members)
+        adults = min(size, 2)
+        ages = ([int(a) for a in rng.integers(20, 76, adults)]
+                + [int(a) for a in rng.integers(0, 19, size - adults)])
+        homes.append({"region": int(rng.integers(1, 5)),
+                      "ages": ages,
+                      "sex": [int(s) for s in rng.integers(1, 3, size)],
+                      "urban": int(rng.integers(0, 2))})
+    return homes
+
+
+def _quasi_frame(rng, homes: list[dict], reports: list[list[int]],
+                 hh_name: str, pid_name: str, hh_base: int,
+                 pid_base: int, with_age: bool = True) -> pd.DataFrame:
+    """One survey file over the given households. 20 shared columns
+    when with_age is True, so the append gate passes even when the two
+    id columns are renamed (containment 20/22 = 0.91)."""
+    rows = []
+    pid = pid_base
+    for index, home in enumerate(homes):
+        for member, age in enumerate(reports[index]):
+            row = {hh_name: hh_base + index, pid_name: pid,
+                   "sexlike": home["sex"][member],
+                   "urban": home["urban"],
+                   "region": home["region"],
+                   "weight": round(float(rng.uniform(50, 900)), 6),
+                   "hours": round(float(rng.uniform(0.5, 60)), 2),
+                   "income": round(float(rng.uniform(500, 9000)), 2)}
+            if with_age:
+                row["age"] = age
+                row["educ"] = int(rng.integers(1, 9))
+                row["marital"] = int(rng.integers(1, 5))
+                row["industry"] = int(rng.integers(1, 10))
+                row["occup"] = int(rng.integers(1, 10))
+                fillers = 9
+            else:
+                fillers = 3
+            for f in range(fillers):
+                row[f"f{f + 1}"] = round(float(rng.uniform(0.01, 1)), 6)
+            rows.append(row)
+            pid += 1
+    return pd.DataFrame(rows)
+
+
+class TestQuasiMatch(SurveyCase):
+    """The quasi-match: same people under new ids, found by household
+    composition. REPORT-ONLY, so every scenario also checks that the
+    verdicts and the append proposal stay what they were."""
+
+    def caveats(self, result) -> str:
+        return " ".join(c for a in result["appends"]
+                        for c in a.get("caveats") or [])
+
+    def test_a_renumbered_rotation_panel_is_caught(self) -> None:
+        """The positive scenario: 60-plus-percent household carryover,
+        new hhid and pid names AND values, per-member 0/+1 aging over
+        the quarter, and heaped ages (a quarter of adults round to the
+        nearest 5, independently per wave). There is no relation-to-
+        head column anywhere, and the check must still speak: the
+        entropy lives in the ages."""
+        rng = np.random.default_rng(11)
+        wave1 = _quasi_households(rng, 100)
+        carried = [{**home,
+                    "ages": [age + (1 if rng.random() < 0.25 else 0)
+                             for age in home["ages"]]}
+                   for home in wave1[:55]]
+        wave2 = carried + _quasi_households(rng, 25)
+        reports1 = [_heap5(rng, home["ages"]) for home in wave1]
+        reports2 = [_heap5(rng, home["ages"]) for home in wave2]
+        self.write("w1.dta", _quasi_frame(rng, wave1, reports1,
+                                          "hhid1", "pid1", 1000, 100000))
+        self.write("w2.dta", _quasi_frame(rng, wave2, reports2,
+                                          "hhid2", "pid2", 500000, 900000))
+        result = self.analyze()
+        self.assertEqual("CONSIDER", self.verdict(result, "w1.dta"))
+        self.assertEqual("CONSIDER", self.verdict(result, "w2.dta"))
+        self.assertEqual(1, len(result["appends"]), "report-only: the "
+                         "append proposal itself is unchanged")
+        text = self.caveats(result)
+        self.assertRegex(text, r"\d+ of the \d+ households in w2\.dta "
+                               r"with 3\+ members")
+        self.assertIn("match exactly one household in w1.dta "
+                      "on (age, sexlike)", text)
+        self.assertIn("one year older per member in w2.dta", text)
+        self.assertIn("hhid1 in w1.dta", text)
+        self.assertIn("hhid2 in w2.dta", text)
+        self.assertIn("blocked by region", text)
+        self.assertIn("may hold the same people under new ids", text)
+        self.assertNotIn("urban", text, "a household-constant yes-no "
+                         "column stays out of the fingerprint")
+
+    def test_two_different_surveys_from_one_country_stay_quiet(self) -> None:
+        """The negative scenario: same schema, same geography codes,
+        DIFFERENT people. The check runs (the direct call proves it was
+        not blocked by a missing column) and says nothing."""
+        rng = np.random.default_rng(23)
+        homes_a = _quasi_households(rng, 100)
+        homes_b = _quasi_households(rng, 95)
+        self.write("lfs.dta", _quasi_frame(
+            rng, homes_a, [h["ages"] for h in homes_a],
+            "hhid", "pid", 1000, 100000))
+        self.write("hies.dta", _quasi_frame(
+            rng, homes_b, [h["ages"] for h in homes_b],
+            "hhid", "pid", 500000, 900000))
+        result = self.analyze()
+        self.assertEqual(1, len(result["appends"]))
+        self.assertNotIn("caveats", result["appends"][0])
+        records = rel.profile_datasets(self.stata)
+        self.assertEqual([], rel.quasi_match_notes(
+            records[0], records[1], {}, say_not_attempted=True),
+            "the check ran to the end and stayed under the bar")
+
+    def test_two_member_households_never_reach_the_bar(self) -> None:
+        """The probe: eighty identical 2-member households would match
+        at 100%, but chance collisions live exactly there, so they are
+        out of the numerator and the denominator both. The sixty
+        3-plus-member households differ, so the check stays quiet."""
+        rng = np.random.default_rng(31)
+        couples = _quasi_households(rng, 80, min_members=2)
+        for home in couples:
+            del home["ages"][2:]
+            del home["sex"][2:]
+        big_a = _quasi_households(rng, 60, min_members=3)
+        big_b = _quasi_households(rng, 60, min_members=3)
+        homes_a, homes_b = couples + big_a, couples + big_b
+        self.write("a.dta", _quasi_frame(
+            rng, homes_a, [h["ages"] for h in homes_a],
+            "hhid", "pid", 1000, 100000))
+        self.write("b.dta", _quasi_frame(
+            rng, homes_b, [h["ages"] for h in homes_b],
+            "hhid", "pid", 500000, 900000))
+        result = self.analyze()
+        self.assertEqual(1, len(result["appends"]))
+        self.assertNotIn("match exactly one household",
+                         self.caveats(result))
+        records = rel.profile_datasets(self.stata)
+        self.assertEqual([], rel.quasi_match_notes(
+            records[0], records[1], {}, say_not_attempted=True))
+
+    def test_no_age_column_says_not_attempted_out_loud(self) -> None:
+        """When the check cannot run at all it says so, so a missing
+        warning is never read as evidence of different people. Age is
+        the column that carries the entropy; a missing relation or sex
+        column does NOT silence the check (the positive scenario above
+        has neither)."""
+        rng = np.random.default_rng(41)
+        homes_a = _quasi_households(rng, 100)
+        homes_b = _quasi_households(rng, 90)
+        self.write("a.dta", _quasi_frame(
+            rng, homes_a, [h["ages"] for h in homes_a],
+            "hhid", "pid1", 1000, 100000, with_age=False))
+        self.write("b.dta", _quasi_frame(
+            rng, homes_b, [h["ages"] for h in homes_b],
+            "hhid", "pid2", 500000, 900000, with_age=False))
+        result = self.analyze()
+        text = self.caveats(result)
+        self.assertIn("no shared id proves these hold different people",
+                      text)
+        self.assertIn("quasi-match between a.dta and b.dta not attempted: "
+                      "no shared age-shaped column", text)
+        self.assertIn("not evidence of different people", text)
+
+    def test_a_shared_placeholder_composition_forces_a_refusal(self) -> None:
+        """The degenerate guard: ten households per file carry one
+        identical composition (a placeholder convention both deliveries
+        of one NSO could share). The chance argument cannot see that
+        correlation, so the check refuses to warn and says why."""
+        rng = np.random.default_rng(53)
+        placeholder = {"region": 1, "ages": [30, 30, 10],
+                       "sex": [1, 2, 1], "urban": 1}
+        homes_a = [dict(placeholder) for _ in range(10)] \
+            + _quasi_households(rng, 90, min_members=3)
+        homes_b = [dict(placeholder) for _ in range(10)] \
+            + _quasi_households(rng, 90, min_members=3)
+        self.write("a.dta", _quasi_frame(
+            rng, homes_a, [h["ages"] for h in homes_a],
+            "hhid", "pid", 1000, 100000))
+        self.write("b.dta", _quasi_frame(
+            rng, homes_b, [h["ages"] for h in homes_b],
+            "hhid", "pid", 500000, 900000))
+        result = self.analyze()
+        text = self.caveats(result)
+        self.assertIn("refused", text)
+        self.assertIn("placeholder", text)
+        self.assertNotIn("match exactly one household", text)
