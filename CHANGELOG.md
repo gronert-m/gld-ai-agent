@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-10 — A person duplicated inside one file is reported (`see next push for hash`)
+## 2026-09-10 — A person duplicated inside one file is reported (`fe20122`)
 
 **What changed.** Two findings from a scenario lab built on request
 ("create scenarios first"). First, a person id that is one or two
