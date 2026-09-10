@@ -96,7 +96,8 @@ ALLOWED_REQUEST_FLAGS = {
 ARTIFACT_NAMES = ("data_log.md", "doc_log.md", "data_check.md",
                   "dataset_relationships.md", "variable_completeness.md",
                   "proposed_actions.json", "stata_input_preparation.md",
-                  "review_table.md", "doc_check_screen.json")
+                  "review_table.md", "doc_check_screen.json",
+                  "run_all.log", "variable_completeness.json")
 
 
 def pending_requests() -> list[dict]:
