@@ -1006,9 +1006,10 @@ def doc_pending_items(ran_docs: bool,
     """The document-side items that keep harmonization-prep waiting.
 
     An empty list means the document check ran this run, ended PROCEED,
-    left no proposed action open, and no waiver died. A waived finding
-    adds no item: the doc check already reads a waived file as settled,
-    so a survey whose every remaining finding is waived ends PROCEED.
+    left no proposed action open, no waiver died, and no settled-Doc
+    promotion is waiting. A waived finding adds no item: the doc check
+    already reads a waived file as settled, so a survey whose every
+    remaining finding is waived ends PROCEED.
 
     ``screen`` and ``proposed`` are doc_check_screen.json and
     proposed_actions.json as this run left them, or None when doc-review
@@ -1036,6 +1037,20 @@ def doc_pending_items(ran_docs: bool,
         if len(hr_files) > DETAIL_ROWS:
             shown += f", +{len(hr_files) - DETAIL_ROWS} more"
         items.append(f"the file(s) that need a person: {shown}")
+    # The promotion block is written by run_full's closing offer. The
+    # sentence matches the session recap's pending line word for word,
+    # so the board and the recap tell one story. Reading the block here
+    # (instead of hashing the target tree) keeps this computation free
+    # of OneDrive hydration.
+    promotion = screen.get("promotion") if isinstance(screen, dict) else None
+    if state == "PROCEED" and isinstance(promotion, dict):
+        try:
+            waiting = int(promotion.get("to_copy") or 0)
+        except (TypeError, ValueError):
+            waiting = 0
+        if waiting > 0:
+            items.append("the settled Doc is not yet copied to the "
+                         "_A_GLD folder")
     open_actions = (proposed.get("actions") or []) \
         if isinstance(proposed, dict) else []
     if open_actions:

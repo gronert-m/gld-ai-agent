@@ -17,6 +17,39 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-10 — A settled Doc is promoted into the _A_GLD folder, behind a yes (`see next push for hash`)
+
+**What changed.** When a doc-check sitting closes settled (state
+PROCEED, no open proposed actions), the run offers one more question:
+copy the Doc folder from the master (_M) into the harmonized
+(_A_GLD) folder. One typed yes. The copy is verified file by file,
+never overwrites, never deletes, and the master is read-only
+throughout (a test proves the tree is byte-identical before and
+after). What copies: the filed Questionnaires and Technical files
+and the waived files at the top of Doc; the archive stays behind,
+and a nested folder or a symlink is held and reported by name, never
+followed. A file already there and identical is counted as "already
+there"; a different file at the same path is held and reported while
+the rest still copy; a held or locked file is named in plain words.
+Every copied file lands in the log, the session recap says Done or
+Still pending, and a settled survey whose promotion is outstanding
+still gets the question on its next run. The chat has the same verb:
+promote_doc, its own typed yes. A run with no keyboard records the
+offer as skipped ("no keyboard"), never as a person's decline.
+
+**Why.** Requested directly: after the doc check confirms no more
+issues, the settled documents belong in the _A_GLD folder, and a
+human approves the copy.
+
+An adversarial review shaped it first, and caught the one that
+matters: the draft said "exactly the filing discipline", and
+filing's discipline DELETES the source after the verified copy. The
+promotion got its own copy engine that stops after the verify.
+
+**What you will see.** After a settled close: "The doc check is
+settled. Copy Doc into <survey>_A_GLD\Doc? N file(s), M already
+there." Then per-file done lines, and the recap carries it.
+
 ## 2026-09-10 — The doc check becomes one sitting, and the chat can run it (`c280f3d`)
 
 **What changed.** Four features, designed together, judged by six

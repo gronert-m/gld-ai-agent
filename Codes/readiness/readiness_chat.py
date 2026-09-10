@@ -526,6 +526,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                     )
                 if name == "apply_proposed_action":
                     return survey.apply_proposed_action(args.get("number"))
+                if name == "promote_doc":
+                    return survey.promote_doc()
                 if name == "split_pdf":
                     return survey.split_pdf(str(args.get("path", "")),
                                             str(args.get("pages", "")),

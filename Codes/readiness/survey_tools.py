@@ -1153,6 +1153,96 @@ class SurveyTools:
         return (f"wrote {rel}: {total} pages. Contents: " + "; ".join(contents)
                 + f". Each source is a bookmark. Recorded in {CHANGES_FILENAME}.")
 
+    def promote_doc(self, confirm=input) -> str:
+        """Copy the settled Doc into the harmonized _A_GLD folder.
+
+        The same discovery, the same copy discipline, and the same log
+        entries as the pipeline's closing offer, behind the same kind
+        of typed yes. The master is read-only: every file is copied
+        and sha256-verified, nothing moves, nothing is deleted, and
+        nothing is overwritten. This verb is never listed in
+        proposed_actions.json: it is not a doc-check action, it is the
+        step after the doc check is settled, and it stays a chat verb
+        with its own consent.
+        """
+        if self.metadata_dir is None:
+            return _NO_LOG_HOME
+        doc_check = _load_doc_check()
+        if doc_check is None:
+            return "the document tools could not be loaded; nothing ran."
+        doc_dir = self._doc_dir()
+        if doc_dir is None:
+            return "no Doc folder was found in this survey."
+        # The promotion copies only a SETTLED Doc. The doc log's newest
+        # run entry is the same authority the harmonization-prep gate
+        # reads, and it must say PROCEED before anything is offered.
+        try:
+            history = runlog.History(self.metadata_dir, "doc")
+            runs = [e for e in history.runs()
+                    if e.get("check") == "Doc check"]
+            state = str(runs[-1].get("state") or "") if runs else ""
+        except Exception:
+            state = ""
+        if state != "PROCEED":
+            said = state or "never recorded"
+            return (f"the doc check's last recorded run ended {said}, "
+                    "not PROCEED. Settle the doc check first "
+                    "(run_doc_check), then promote.")
+        target, problem = doc_check.find_promotion_target(doc_dir)
+        if target is None:
+            return problem
+        resolved = target.resolve()
+        if resolved != self.root and self.root not in resolved.parents:
+            # The doc-check agent is rooted at the master (_M) folder,
+            # and the harmonized sibling sits outside that root.
+            # _inside stays exactly as it is; this verb refuses with a
+            # plain sentence instead.
+            return ("this chat is confined to the master folder; run "
+                    "the promotion from the readiness chat or the "
+                    "pipeline close.")
+        waivers_path = self._waivers_path()
+        waivers = (doc_check.load_waivers(waivers_path, doc_dir)
+                   if waivers_path else {})
+        manifest = doc_check.promotion_manifest(doc_dir, target, waivers)
+        notes = [f"  held, not copied: {shown}: {why}"
+                 for shown, why in manifest.held]
+        notes += [f"  in the adaptation only, left untouched: {shown}"
+                  for shown in manifest.target_only]
+        if not manifest.to_copy:
+            head = (f"everything is already there: "
+                    f"{len(manifest.already_there)} file(s) already in "
+                    f"{target.name}/Doc and identical; nothing to copy. "
+                    "Nothing in the master moved or changed.")
+            return "\n".join([head] + notes)
+        ui.confirm_panel("promote doc", [
+            doc_check.promotion_question(manifest),
+            *[f"  copy: {shown}" for _, _, shown in manifest.to_copy],
+            *notes,
+        ])
+        try:
+            answer = confirm("  Type yes to copy the settled Doc: ")
+        except EOFError:
+            answer = ""
+        if not ui.is_yes(answer):
+            self._record_decline(doc_check.PROMOTION_QUESTION, "Doc/x")
+            return ("the person at the keyboard did not confirm; "
+                    "nothing was copied.")
+        log = self._run_log("Doc/x")
+        summary = doc_check.run_promotion(manifest, log=log,
+                                          actor="person via chat")
+        for record in summary["records"]:
+            self._record_receipt("promote doc", record["from"],
+                                 record["to"])
+        lines = [f"copied {len(summary['records'])} file(s) into "
+                 f"{target.name}/Doc, each sha256-verified; "
+                 f"{len(manifest.already_there)} already there. Nothing "
+                 "in the master moved or changed. Recorded in "
+                 f"{CHANGES_FILENAME}."]
+        lines += [f"  not copied: {shown}: {why}"
+                  for shown, why in summary["held_now"]]
+        lines += notes
+        return "\n".join(lines)
+
     def _doc_dir(self) -> Path | None:
         """The survey's Doc folder: the one the run used when known.
 
@@ -2101,6 +2191,23 @@ def tool_schemas() -> list[dict]:
                 },
                 "required": ["number"],
             },
+        },
+        {
+            "name": "promote_doc",
+            "description": "Copy the settled Doc (the files at the top of "
+                           "Doc/Questionnaires and Doc/Technical, plus "
+                           "waived files at the top of Doc) from the "
+                           "master folder into the harmonized _A_GLD Doc "
+                           "folder. Copy only: each file is "
+                           "sha256-verified, nothing in the master moves "
+                           "or changes, nothing is overwritten, nothing "
+                           "is deleted, and the person at the keyboard "
+                           "must type yes first. Works only after the "
+                           "doc check's last recorded run ended PROCEED. "
+                           "Use only when the user explicitly asks to "
+                           "promote or copy the Doc folder.",
+            "input_schema": {"type": "object", "properties": {},
+                             "required": []},
         },
         {
             "name": "merge_pdfs",

@@ -232,6 +232,22 @@ def sentence(entry: dict[str, Any]) -> str:
                 f"{get('why', 'the file changed')}.")
     if kind == "not_filed":
         return f"{_name(get('from'))} was not filed: {get('why', 'no reason recorded')}."
+    if kind == "doc_promoted":
+        return f"Copied {_name(get('from'))} to {get('to')} (sha256 verified)."
+    if kind == "doc_promotion":
+        target = get("target") or "the harmonized folder"
+        if get("why"):
+            return (f"The settled Doc was not copied into {target}: "
+                    f"{get('why')}.")
+        parts = [f"Promoted the settled Doc into {target}:",
+                 f"{get('copied', 0)} file(s) copied."]
+        if get("already_there"):
+            parts.append(f"{get('already_there')} already there.")
+        if get("held"):
+            parts.append(f"{get('held')} held.")
+        if get("target_only"):
+            parts.append(f"{get('target_only')} in the adaptation only.")
+        return " ".join(parts)
     if kind == "not_archived":
         return (f"{_name(get('file'))} stays where it is: "
                 f"{get('why', 'no reason recorded')}.")

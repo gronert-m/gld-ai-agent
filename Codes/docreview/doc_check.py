@@ -33,6 +33,7 @@ already filed in a Doc subfolder shows no readability, because none was taken.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -42,7 +43,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from intake import QUESTIONNAIRES, TECHNICAL, IntakeManifest, parse_folder_name
+import filing as filing_mod
+from intake import FOLDER_RE, QUESTIONNAIRES, TECHNICAL, IntakeManifest, \
+    parse_folder_name
 from intake import scan as intake_scan
 
 # The readiness ui layer, reached by path because docreview runs both as its
@@ -2131,3 +2134,313 @@ def _renames(ui: Any, renames: list[tuple[str, str, str]],
         ui.flat_table(columns, cells, justify={"dup": "center"})
     else:
         _plain_table(columns, cells)
+
+
+# --- promoting the settled Doc into the harmonized folder -----------------
+# The promotion COPIES the settled Doc tree from the master (_M) folder
+# into the harmonized (_A_GLD) sibling, after the doc check ends PROCEED
+# and a person types yes. Every copy runs the filing discipline (temp
+# copy, fsync, atomic rename, sha256 verify) and then STOPS. The one
+# difference from filing.file_one is deliberate: file_one removes its
+# source after the verify, and a promotion must not. The master is
+# read-only throughout. Nothing is ever overwritten, and nothing in the
+# target is ever deleted: a file present only in the target is left
+# untouched and is only named in the summary.
+
+PROMOTION_QUESTION = "copy the settled Doc into the harmonized folder"
+PROMOTION_PENDING_REASON = ("the settled Doc is not yet copied to the "
+                            "_A_GLD folder")
+
+
+@dataclass
+class PromotionManifest:
+    """What a promotion would do, computed read-only at offer time."""
+
+    target: Path
+    # (source file, target file, path shown to the person). The shown
+    # path is relative to Doc, for example "Questionnaires/x.pdf".
+    to_copy: list[tuple[Path, Path, str]] = field(default_factory=list)
+    already_there: list[str] = field(default_factory=list)
+    # (shown path, why). A held file is reported and never copied.
+    held: list[tuple[str, str]] = field(default_factory=list)
+    target_only: list[str] = field(default_factory=list)
+
+
+def find_promotion_target(doc_dir: Path | str,
+                          chosen: Path | str | None = None
+                          ) -> tuple[Path | None, str]:
+    """Find the one harmonized folder the settled Doc copies into.
+
+    Returns (target, "") or (None, problem sentence). This rule is NEW
+    and stricter than find_work_folder's, on purpose: a write target
+    must not be guessed. The parent of ``doc_dir`` must parse as a
+    master folder, the target must be a sibling whose name full-matches
+    the harmonized pattern with the same country, year, survey and
+    master version, and zero or several matches refuse with a plain
+    sentence. Discovery is read-only: nothing is created here.
+    """
+    doc_dir = Path(doc_dir).resolve()
+    master = doc_dir.parent
+    want = FOLDER_RE.fullmatch(master.name)
+    if want is None or want.group("veralt") is not None:
+        return None, (f"{master.name} is not a master (_M) folder, so "
+                      "there is no harmonized sibling to copy the Doc "
+                      "into.")
+    candidates: list[Path] = []
+    for child in sorted(master.parent.iterdir(), key=lambda p: p.name):
+        # A symlinked folder is never a write target: it can point
+        # anywhere, and the copy would land outside the survey.
+        if not child.is_dir() or child.is_symlink() \
+                or child.name == master.name:
+            continue
+        got = FOLDER_RE.fullmatch(child.name)
+        if got is None or got.group("veralt") is None:
+            continue
+        same = all(got.group(part) == want.group(part)
+                   for part in ("country", "year", "survey", "vermast"))
+        if same:
+            candidates.append(child)
+    if chosen is not None:
+        chosen = Path(chosen).resolve()
+        for candidate in candidates:
+            if candidate.resolve() == chosen:
+                return candidate, ""
+        names = ", ".join(c.name for c in candidates) or "none"
+        return None, (f"--gld-dir does not name a matching harmonized "
+                      f"sibling of {master.name}. The candidates are: "
+                      f"{names}.")
+    if not candidates:
+        return None, (f"no harmonized folder was found beside "
+                      f"{master.name}; looked for a sibling named "
+                      f"{master.name}_V##_A_GLD.")
+    if len(candidates) > 1:
+        names = ", ".join(c.name for c in candidates)
+        return None, (f"more than one harmonized folder matches: {names}. "
+                      "Choose one with --gld-dir.")
+    return candidates[0], ""
+
+
+def promotion_manifest(doc_dir: Path | str, target: Path | str,
+                       waivers: dict[str, str] | None
+                       ) -> PromotionManifest:
+    """What a promotion into ``target`` would copy, hold, and skip.
+
+    WHAT COPIES, precisely: regular files at the top of
+    Doc/Questionnaires and Doc/Technical, plus waived regular files at
+    the top of Doc. Doc/archive stays behind. A nested folder inside
+    the two subfolders holds content nobody reviewed, and a symlink can
+    pull in bytes from outside the reviewed tree, so both are held and
+    reported by name, never followed and never copied.
+
+    "Already there and identical" means: the target has a file at the
+    same path with the same size AND the same sha256. Size is compared
+    first, and only a same-size pair is hashed, so an offer does not
+    hydrate cloud-only OneDrive placeholders for files that already
+    differ by size.
+
+    Read-only: nothing is created, hashed sources are only read.
+    """
+    from vendored import sha256_file  # noqa: PLC0415
+
+    doc_dir = Path(doc_dir)
+    target_doc = Path(target) / "Doc"
+    manifest = PromotionManifest(target=Path(target))
+
+    sources: list[tuple[Path, str]] = []
+    for rel in (QUESTIONNAIRES, TECHNICAL):
+        sub = doc_dir / Path(rel).name
+        if not sub.is_dir():
+            continue
+        for child in sorted(sub.iterdir(), key=lambda p: p.name):
+            shown = f"{Path(rel).name}/{child.name}"
+            if child.is_symlink():
+                manifest.held.append(
+                    (shown, "a symlink is never followed or copied"))
+            elif child.is_dir():
+                manifest.held.append(
+                    (shown, "a nested folder was not reviewed by the "
+                            "doc check"))
+            elif child.is_file():
+                sources.append((child, shown))
+    for name in sorted(waivers or {}):
+        child = doc_dir / name
+        if child.is_symlink():
+            manifest.held.append(
+                (name, "a symlink is never followed or copied"))
+        elif child.is_file():
+            sources.append((child, name))
+
+    for src, shown in sources:
+        dst = target_doc / shown
+        # is_symlink() catches a broken link that exists() misses.
+        if dst.is_symlink() or dst.exists():
+            identical = False
+            if dst.is_file() and not dst.is_symlink():
+                try:
+                    if dst.stat().st_size == src.stat().st_size:
+                        identical = sha256_file(dst) == sha256_file(src)
+                except OSError:
+                    identical = False
+            if identical:
+                manifest.already_there.append(shown)
+            else:
+                manifest.held.append(
+                    (shown, "a different file is already at the target"))
+        else:
+            manifest.to_copy.append((src, dst, shown))
+
+    # Files present only in the target are left untouched and are named
+    # as "in the adaptation only". They are never treated as pending
+    # and never removed: the promotion is a copy, not a mirror.
+    covered = {shown for _, shown in sources}
+    spots = [(target_doc, "")]
+    spots += [(target_doc / Path(rel).name, Path(rel).name + "/")
+              for rel in (QUESTIONNAIRES, TECHNICAL)]
+    for folder, prefix in spots:
+        if not folder.is_dir():
+            continue
+        for child in sorted(folder.iterdir(), key=lambda p: p.name):
+            if child.is_file() and not child.is_symlink():
+                shown = prefix + child.name
+                if shown not in covered:
+                    manifest.target_only.append(shown)
+    return manifest
+
+
+def promotion_copy(src: Path, dst: Path) -> dict[str, Any]:
+    """Copy one file with the filing discipline, and KEEP the source.
+
+    The steps are filing.file_one's: reserve the target, copy to a temp
+    file, fsync through a writable handle, re-check the target, atomic
+    rename, sha256 verify. Then stop. There is no unlink: the master
+    stays read-only. shutil.copytree is never used for a promotion,
+    because with dirs_exist_ok=True it overwrites same-path files.
+    """
+    from vendored import sha256_file  # noqa: PLC0415
+
+    src, dst = Path(src), Path(dst)
+    if not src.is_file():
+        raise filing_mod.FilingError(f"Source file not found: {src}")
+    filing_mod.reserve_target(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    from_hash = sha256_file(src)
+    handle_fd, tmp_name = tempfile.mkstemp(
+        dir=str(dst.parent), prefix=f".{dst.name}.", suffix=".tmp")
+    os.close(handle_fd)
+    tmp = Path(tmp_name)
+    try:
+        shutil.copyfile(src, tmp)
+        # "rb+" for the same Windows fsync reason filing.file_one names:
+        # _commit rejects a read-only descriptor.
+        with open(tmp, "rb+") as handle:
+            os.fsync(handle.fileno())
+        filing_mod.reserve_target(dst)
+        os.rename(tmp, dst)
+    except Exception:
+        if tmp.exists():
+            tmp.unlink()
+        raise
+    to_hash = sha256_file(dst)
+    if to_hash != from_hash:
+        # The source was never touched. Remove only our own bad copy.
+        if dst.exists():
+            dst.unlink()
+        raise filing_mod.VerificationError(
+            f"Verification failed for {src} -> {dst}: source sha256 "
+            f"{from_hash} != landed sha256 {to_hash}; source kept.")
+    return {"from": str(src), "to": str(dst), "from_name": src.name,
+            "to_name": dst.name, "verified": True, "sha256": from_hash}
+
+
+def _container_rel(path: Path, container: Path) -> str:
+    """A path as the survey container sees it, with forward slashes."""
+    try:
+        return Path(path).resolve().relative_to(
+            Path(container).resolve()).as_posix()
+    except ValueError:
+        return Path(path).name
+
+
+def promotion_question(manifest: PromotionManifest) -> str:
+    """The one offer sentence, shared by the close and the chat verb."""
+    return (f"The doc check is settled. Copy Doc into "
+            f"{manifest.target.name}/Doc? {len(manifest.to_copy)} "
+            f"file(s) to copy, {len(manifest.already_there)} already "
+            "there and identical. Nothing in the master moves or "
+            "changes.")
+
+
+def promotion_outstanding(doc_dir: Path | str,
+                          waivers: dict[str, str] | None,
+                          chosen: Path | str | None = None) -> bool:
+    """Whether a settled survey still owes the promotion copy.
+
+    True only when exactly one harmonized sibling is found and it is
+    missing settled files. Read-only, so screen_and_ask can call it to
+    make an already-settled run interactive, which is what lets the
+    offer return after a decline.
+    """
+    target, _ = find_promotion_target(doc_dir, chosen)
+    if target is None:
+        return False
+    try:
+        manifest = promotion_manifest(doc_dir, target, waivers)
+    except OSError:
+        return False
+    return bool(manifest.to_copy)
+
+
+def run_promotion(manifest: PromotionManifest, log: Any = None,
+                  actor: str = "pipeline") -> dict[str, Any]:
+    """Copy every to_copy file, one at a time, and record each one.
+
+    A PermissionError on a per-file step is reported with the locked
+    file sentence, the file is counted as held, and the REST STILL
+    COPY. This is a deliberate divergence from filing.run_filing, which
+    stops on the first failure: filing's next step removes a source, so
+    it must stop, and a promotion removes nothing, so one locked file
+    must not hold the other copies back.
+
+    Writes one "doc_promoted" entry per copied file and one
+    "doc_promotion" summary entry. The summary kind is NEVER "run":
+    the harmonization-prep gate reads the newest kind=="run" entry's
+    state, and a promotion entry must not shadow the doc check's own
+    state word.
+    """
+    from vendored import locked_file_message  # noqa: PLC0415
+
+    container = manifest.target.parent
+    copied: list[dict[str, Any]] = []
+    held_now: list[tuple[str, str]] = []
+    for src, dst, shown in manifest.to_copy:
+        try:
+            record = promotion_copy(src, dst)
+        except PermissionError:
+            # The read side (the master file open in Excel or held by
+            # the OneDrive sync) is the usual holder, so the sentence
+            # names the source.
+            held_now.append((shown, locked_file_message(src)))
+            continue
+        except (filing_mod.FilingError, OSError) as exc:
+            held_now.append((shown, str(exc)))
+            continue
+        copied.append(record)
+        if log is not None:
+            log.record("doc_promoted", actor=actor,
+                       **{"from": _container_rel(src, container),
+                          "to": _container_rel(dst, container),
+                          "sha256": record["sha256"],
+                          "verified": True})
+    held_all = list(manifest.held) + held_now
+    if log is not None:
+        log.record("doc_promotion", actor=actor,
+                   target=manifest.target.name,
+                   copied=len(copied),
+                   already_there=len(manifest.already_there) or None,
+                   held=len(held_all) or None,
+                   target_only=len(manifest.target_only) or None)
+    return {"records": copied, "held_now": held_now,
+            "held_files": held_all,
+            "already_there": list(manifest.already_there),
+            "target_only": list(manifest.target_only),
+            "target": manifest.target}

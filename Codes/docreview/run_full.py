@@ -219,6 +219,7 @@ def run_full(
     confirm_fn: Any = None,
     metadata_dir: Path | str | None = None,
     max_model_calls: int | None = None,
+    gld_dir: Path | str | None = None,
 ) -> dict[str, Any]:
     """Run the read path then the filing write path.
 
@@ -744,6 +745,18 @@ def run_full(
             save_plan_json(out_dir, result, state, remaining)
     recap = ""
     if asked:
+        # The promotion offer sits HERE, inside the interactive close,
+        # after the closing rebuild and before the recap. The placement
+        # is structural consent hygiene: --live and --no-ask make
+        # ``asked`` False, so neither ever reaches the offer, and the
+        # outcome lands in the session dict the recap reads. The offer
+        # fires only when the CLOSING plan is empty and the state is
+        # PROCEED, because state_of counts HR rows only and PROCEED
+        # alone can coexist with declined proposed actions.
+        closing_plan = remaining if remaining is not None else plan
+        if not closing_plan and state == "PROCEED":
+            offer_promotion(doc_dir, waivers_path, out_dir, confirm,
+                            log, session, gld_dir=gld_dir)
         # The session recap: two short blocks after the closing screen
         # and before the summary, built from the session's own outcome
         # records. The chat's run_doc_check returns the same text, so
@@ -820,6 +833,11 @@ def session_recap(session: dict[str, Any],
         done.append(f"waived {name}")
     for source, target in session.get("filed") or []:
         done.append(f"filed {source} as {target}")
+    promoted = session.get("promoted")
+    if promoted:
+        count, target_name = promoted
+        done.append(f"copied the settled Doc into {target_name}/Doc "
+                    f"({count} file(s), verified)")
 
     declined = [str(s) for s in session.get("declined") or []]
     pending_classify = [str(n) for n in session.get("pending_classify")
@@ -860,6 +878,8 @@ def session_recap(session: dict[str, Any],
                            "yes was declined this session.")
     for sentence in declined:
         pending.append(f"declined this session, still open: {sentence}")
+    if session.get("promotion_pending"):
+        pending.append(str(session["promotion_pending"]))
 
     lines = ["Done this session:"]
     if done:
@@ -873,6 +893,129 @@ def session_recap(session: dict[str, Any],
     else:
         lines.append("Nothing is pending. The doc check is settled.")
     return "\n".join(lines)
+
+
+def _save_promotion_block(out_dir: Path | str | None,
+                          block: dict[str, Any]) -> None:
+    """Write the promotion outcome into doc_check_screen.json.
+
+    The block is what run_readiness's pending computation reads, so the
+    board can carry "the settled Doc is not yet copied" without hashing
+    the target tree itself. Best effort, never fatal: the screen json
+    has its own kind of writer, and losing the block must not lose the
+    run.
+    """
+    if not out_dir:
+        return
+    path = Path(out_dir) / doc_check.SCREEN_FILENAME
+    try:
+        blob = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(blob, dict):
+        return
+    blob["promotion"] = block
+    try:
+        atomic_json(path, blob)
+    except OSError:
+        pass
+
+
+def offer_promotion(doc_dir: Path | str, waivers_path: Path | str | None,
+                    out_dir: Path | str | None, confirm: Any, log: Any,
+                    session: dict[str, Any],
+                    gld_dir: Path | str | None = None) -> None:
+    """The one closing offer: copy the settled Doc into the _A_GLD folder.
+
+    Runs only at the interactive close, when the closing plan is empty
+    and the state is PROCEED. Discovery is read-only, the copies run
+    only after the typed yes, and nothing in the master moves or
+    changes. A typed no is logged as a consent decline and the offer
+    returns on the next settled run. An answer that never arrives
+    (EOF, so a run with no keyboard) is logged as skipped with the
+    reason, never as a decline nobody made.
+    """
+    # The offer exists only for a Doc that sits in a master (_M)
+    # folder. run_readiness's doc_dir fallbacks (survey/Doc, */Doc)
+    # can hand this run a Doc with no _M parent, and a settled sitting
+    # there must close quietly, not warn about a promotion that does
+    # not apply.
+    _, context = intake_mod.parse_folder_name(
+        Path(doc_dir).resolve().parent.name)
+    if context != "master":
+        return
+    waivers = doc_check.load_waivers(waivers_path, doc_dir)
+    chosen = Path(gld_dir) if gld_dir else None
+    target, problem = doc_check.find_promotion_target(doc_dir, chosen)
+    if target is None:
+        # The offer is replaced by one plain line naming what was
+        # looked for, or which candidates are ambiguous.
+        print()
+        doc_check.say_warn(f"the settled Doc was not offered for "
+                           f"copying: {problem}")
+        _save_promotion_block(out_dir, {"target": None,
+                                        "problem": problem})
+        return
+    manifest = doc_check.promotion_manifest(doc_dir, target, waivers)
+    block: dict[str, Any] = {
+        "target": target.name,
+        "to_copy": len(manifest.to_copy),
+        "already_there": len(manifest.already_there),
+        "held": len(manifest.held),
+        "target_only": len(manifest.target_only),
+    }
+    if not manifest.to_copy:
+        if manifest.already_there:
+            print()
+            doc_check.say_skipped(
+                f"the settled Doc is already in {target.name}/Doc "
+                f"({len(manifest.already_there)} file(s) identical); "
+                "nothing to copy.")
+        _save_promotion_block(out_dir, dict(block,
+                                            outcome="already there"))
+        return
+    print()
+    for shown, why in manifest.held:
+        doc_check.say_warn(f"held, not copied: {shown}: {why}")
+    for shown in manifest.target_only:
+        doc_check.say_skipped(
+            f"in the adaptation only, left untouched: {shown}")
+    print(doc_check.promotion_question(manifest))
+    try:
+        answer = confirm("  Copy them now? (y/n): ")
+    except EOFError:
+        if log is not None:
+            log.record("doc_promotion", outcome="skipped",
+                       target=target.name, why="no keyboard")
+        session["promotion_pending"] = doc_check.PROMOTION_PENDING_REASON
+        _save_promotion_block(out_dir, dict(block, outcome="skipped"))
+        return
+    if not doc_check._yes(answer):
+        if log is not None:
+            log.record("consent", actor="person", outcome="declined",
+                       answer="no",
+                       question=doc_check.PROMOTION_QUESTION)
+        doc_check.say_skipped("not copied. The offer returns on the "
+                              "next settled run.")
+        session["promotion_pending"] = doc_check.PROMOTION_PENDING_REASON
+        _save_promotion_block(out_dir, dict(block, outcome="declined"))
+        return
+    summary = doc_check.run_promotion(manifest, log=log)
+    for record in summary["records"]:
+        shown = doc_check._container_rel(Path(str(record["to"])),
+                                         target.parent)
+        doc_check.say_done(f"copied {record['from_name']} to {shown} "
+                           "(verified)")
+    for shown, why in summary["held_now"]:
+        doc_check.say_failed(f"{shown}: {why}")
+    session["promoted"] = (len(summary["records"]), target.name)
+    # After the run every to_copy file was either copied or held, so
+    # to_copy is 0 on this snapshot. The next run recomputes it fresh,
+    # which is how a cleared lock brings a held file back.
+    _save_promotion_block(out_dir, dict(
+        block, outcome="copied", to_copy=0,
+        copied=len(summary["records"]),
+        held=len(summary["held_files"])))
 
 
 def runlog_module() -> Any:
@@ -1344,7 +1487,8 @@ def save_plan_json(out_dir: Path | str | None, result: Any, state: str,
 def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
                    ask: bool, default: bool = False,
                    out_dir: Path | str | None = None,
-                   metadata_dir: Path | str | None = None) -> bool:
+                   metadata_dir: Path | str | None = None,
+                   gld_dir: Path | str | None = None) -> bool:
     """Print the doc-check screen and LIST the proposed actions.
 
     Returns (live_default, state, interactive, plan). Nothing is asked
@@ -1392,7 +1536,17 @@ def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,
     mismatches = year_mismatch_rows(
         result.rows, doc_check.load_waivers(waivers_path, doc_dir),
         doc_dir)
-    if not ask or not (plan or mismatches):
+    # The third interactive trigger: a settled survey whose Doc is not
+    # yet copied into the harmonized folder. Without it the promotion
+    # offer could never return on a survey that opens already settled,
+    # because a settled survey has an empty plan and no year questions.
+    # Checked only on PROCEED with nothing else open, and read-only.
+    promotion_open = False
+    if ask and state == "PROCEED" and not plan and not mismatches:
+        promotion_open = doc_check.promotion_outstanding(
+            doc_dir, doc_check.load_waivers(waivers_path, doc_dir),
+            chosen=gld_dir)
+    if not ask or not (plan or mismatches or promotion_open):
         return default, state, False, []
     # Nothing is asked yet. run_full asks the agent question first and
     # then each action on its own, so the person can convert the .doc,
@@ -1473,6 +1627,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-ask", action="store_true",
                         help="Print the screen and file nothing. Use it to look before "
                              "deciding, and in a run with no keyboard.")
+    parser.add_argument("--gld-dir", default=None,
+                        help="The harmonized _A_GLD folder the closing promotion offer "
+                             "copies the settled Doc into. Needed only when more than "
+                             "one sibling matches; the single match is found on its own.")
     parser.add_argument("--max-model-calls", type=int, default=None,
                         help="Ceiling on billable model calls for this run, enforced at "
                              "the provider's call budget. 0 is legal and means cached "
@@ -1497,10 +1655,15 @@ def main(argv: list[str] | None = None) -> int:
     # --live is consent given up front, --no-ask refuses to ask at all, and
     # the everyday run shows the screen and waits for a typed yes.
     def decide(result: Any) -> bool:
+        # ask carries the promotion offer's whole exclusion list: a
+        # --live run consented to filing only, and a --no-ask run has
+        # no keyboard, so neither becomes interactive and neither ever
+        # reaches the closing promotion offer.
         return screen_and_ask(result, contracts, args.doc_dir,
                               ask=not args.live and not args.no_ask,
                               default=args.live, out_dir=args.out,
-                              metadata_dir=args.metadata_dir)
+                              metadata_dir=args.metadata_dir,
+                              gld_dir=args.gld_dir)
 
     # (the closure above returns the 4-tuple run_full unpacks)
 
@@ -1510,6 +1673,7 @@ def main(argv: list[str] | None = None) -> int:
             live=args.live, config=config, decide_live=decide,
             out_dir=args.out, metadata_dir=args.metadata_dir,
             max_model_calls=args.max_model_calls,
+            gld_dir=args.gld_dir,
         )
     except run_read_path.CostGuardExceeded as exc:
         # Before any model call and before any file moved.

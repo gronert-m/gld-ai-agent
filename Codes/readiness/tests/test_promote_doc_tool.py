@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Tests for the chat's promote_doc verb and the readiness plumbing.
+
+The contracts under test, both directions:
+
+  * promote_doc copies the settled Doc with the same discovery, the
+    same copy discipline, and the same log entries as the pipeline's
+    closing offer, behind its own typed yes. The master tree is
+    byte-identical before and after.
+  * The verb refuses when the doc check's last recorded run is not
+    PROCEED, and when no run was ever recorded.
+  * A second call after the copy says everything is already there and
+    asks nothing.
+  * A chat rooted at the master (_M) folder refuses with the plain
+    confinement sentence; _inside is not weakened for the verb.
+  * The verb is registered in the tool schemas and dispatched by the
+    chat, and it never appears in proposed_actions.json.
+  * doc_pending_items carries "the settled Doc is not yet copied" from
+    the screen's promotion block, and only from it.
+  * The doc_promotion summary entry never changes what the
+    harmonization-prep gate reads as the last check state.
+  * runlog renders both new kinds as sentences.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parents[1] / "docreview"))
+
+import runlog  # noqa: E402
+import run_harmonization_prep  # noqa: E402
+import run_readiness  # noqa: E402
+import survey_tools as survey_tools_mod  # noqa: E402
+from survey_tools import SurveyTools  # noqa: E402
+
+MASTER = "GEO_2024_LFS_V01_M"
+GLD = "GEO_2024_LFS_V01_M_V01_A_GLD"
+Q_FILED = "GEO_2024_LFS_Q-Household.pdf"
+README = "Where is this data from - ReadMe.txt"
+
+
+def hash_tree(root: Path) -> dict[str, str]:
+    import hashlib
+
+    return {p.relative_to(root).as_posix():
+            hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+class PromoteDocCase(unittest.TestCase):
+    """A survey container holding a settled master and its sibling."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.container = Path(self._tmp.name) / "survey"
+        self.master = self.container / MASTER
+        self.doc = self.master / "Doc"
+        (self.doc / "Questionnaires").mkdir(parents=True)
+        (self.doc / "Technical").mkdir()
+        (self.doc / "Questionnaires" / Q_FILED).write_bytes(b"%PDF q")
+        (self.doc / "Technical" / README).write_text("From the NSO.")
+        self.gld = self.container / GLD
+        self.gld.mkdir()
+        self.meta = Path(self._tmp.name) / "metadata"
+        self.meta.mkdir()
+
+    def record_doc_state(self, state: str) -> None:
+        log = runlog.RunLog(self.meta, "doc", "GEO_2024_LFS")
+        log.record("run", check="Doc check", state=state)
+
+    def tools(self, root: Path | None = None) -> SurveyTools:
+        return SurveyTools(root or self.container, metadata_dir=self.meta,
+                           doc_dir=self.doc)
+
+    def log_entries(self) -> list[dict]:
+        return list(runlog.read_entries(self.meta / "doc_log.jsonl"))
+
+    def never_asked(self, prompt=""):
+        raise AssertionError(f"the verb asked a question: {prompt!r}")
+
+
+class TestTheVerbCopies(PromoteDocCase):
+    def test_a_yes_copies_verifies_logs_and_keeps_the_master(self):
+        self.record_doc_state("PROCEED")
+        before = hash_tree(self.master)
+        out = self.tools().promote_doc(confirm=lambda _: "yes")
+        self.assertIn(f"copied 2 file(s) into {GLD}/Doc", out)
+        self.assertIn("sha256-verified", out)
+        self.assertIn("Nothing in the master moved or changed.", out)
+        self.assertEqual(hash_tree(self.doc), hash_tree(self.gld / "Doc"))
+        self.assertEqual(before, hash_tree(self.master))
+
+        promoted = [e for e in self.log_entries()
+                    if e.get("kind") == "doc_promoted"]
+        self.assertEqual(2, len(promoted))
+        for entry in promoted:
+            self.assertEqual("person via chat", entry.get("actor"))
+            self.assertTrue(entry["verified"])
+        summary = [e for e in self.log_entries()
+                   if e.get("kind") == "doc_promotion"]
+        self.assertEqual(1, len(summary))
+        self.assertEqual(2, summary[0]["copied"])
+
+        receipts = json.loads(
+            (self.meta / "chat_changes.json").read_text())["changes"]
+        self.assertEqual(2, len([r for r in receipts
+                                 if r["action"] == "promote doc"]))
+
+    def test_a_second_call_says_everything_is_already_there(self):
+        self.record_doc_state("PROCEED")
+        self.tools().promote_doc(confirm=lambda _: "yes")
+        out = self.tools().promote_doc(confirm=self.never_asked)
+        self.assertIn("everything is already there", out)
+        self.assertIn("2 file(s) already in", out)
+
+    def test_a_no_declines_and_copies_nothing(self):
+        self.record_doc_state("PROCEED")
+        out = self.tools().promote_doc(confirm=lambda _: "no")
+        self.assertIn("did not confirm; nothing was copied", out)
+        self.assertEqual([], [p for p in self.gld.rglob("*")])
+        import doc_check
+        declines = [e for e in self.log_entries()
+                    if e.get("kind") == "consent"
+                    and e.get("question") == doc_check.PROMOTION_QUESTION]
+        self.assertEqual(1, len(declines))
+        self.assertEqual("no", declines[0]["answer"])
+
+
+class TestTheVerbRefuses(PromoteDocCase):
+    def test_a_non_proceed_state_refuses_before_any_question(self):
+        self.record_doc_state("REVIEW")
+        out = self.tools().promote_doc(confirm=self.never_asked)
+        self.assertIn("ended REVIEW, not PROCEED", out)
+        self.assertEqual([], [p for p in self.gld.rglob("*")])
+
+    def test_no_recorded_run_refuses_before_any_question(self):
+        out = self.tools().promote_doc(confirm=self.never_asked)
+        self.assertIn("never recorded", out)
+        self.assertEqual([], [p for p in self.gld.rglob("*")])
+
+    def test_the_master_rooted_chat_refuses_with_the_plain_sentence(self):
+        # The doc-check agent is rooted at the _M folder, and the
+        # _A_GLD sibling sits outside it. The verb refuses; _inside is
+        # not weakened for it.
+        self.record_doc_state("PROCEED")
+        out = self.tools(root=self.master).promote_doc(
+            confirm=self.never_asked)
+        self.assertIn("this chat is confined to the master folder", out)
+        self.assertEqual([], [p for p in self.gld.rglob("*")])
+
+    def test_a_missing_gld_folder_is_one_plain_sentence(self):
+        self.record_doc_state("PROCEED")
+        shutil.rmtree(self.gld)
+        out = self.tools().promote_doc(confirm=self.never_asked)
+        self.assertIn("no harmonized folder was found", out)
+        self.assertIn(f"{MASTER}_V##_A_GLD", out)
+
+
+class TestTheChatWiring(PromoteDocCase):
+    def test_the_verb_is_in_the_schemas_and_dispatched(self):
+        names = [t["name"] for t in survey_tools_mod.tool_schemas()]
+        self.assertIn("promote_doc", names)
+        import readiness_chat as rc
+        self.record_doc_state("PROCEED")
+        _, dispatch = rc.build_tools(self.meta, None,
+                                     survey_root=self.container,
+                                     doc_dir=self.doc)
+        # Dispatch reaches the verb; the state gate answers, which
+        # proves the routing without a keyboard.
+        self.record_doc_state("REVIEW")
+        out = dispatch("promote_doc", {})
+        self.assertIn("ended REVIEW, not PROCEED", out)
+
+    def test_the_verb_is_not_a_proposed_action(self):
+        # promote_doc is the step AFTER the doc check is settled, so it
+        # must never appear in proposed_actions.json. The plan builder
+        # lives in doc_check.action_plan; its kinds are fixed, and this
+        # guards the choice explicitly.
+        import doc_check
+        source = Path(doc_check.__file__).read_text(encoding="utf-8")
+        plan_kinds = {"convert", "archive_duplicate", "move_readme",
+                      "rename"}
+        for kind in plan_kinds:
+            self.assertIn(f'"{kind}"', source)
+        self.assertNotIn('"kind": "promote', source)
+
+
+class TestReadinessPlumbing(PromoteDocCase):
+    BOARD = [("OK", "doc-review", "state PROCEED", "1s")]
+
+    def pending(self, screen):
+        return run_readiness.doc_pending_items(
+            True, self.BOARD, screen, {"actions": []}, {})
+
+    def test_the_pending_item_comes_from_the_promotion_block(self):
+        screen = {"state": "PROCEED", "reasons": [], "rows": [],
+                  "promotion": {"target": GLD, "to_copy": 2,
+                                "outcome": "declined"}}
+        items = self.pending(screen)
+        self.assertIn("the settled Doc is not yet copied to the "
+                      "_A_GLD folder", items)
+
+    def test_no_item_when_the_copy_landed_or_no_block_exists(self):
+        done = {"state": "PROCEED", "reasons": [], "rows": [],
+                "promotion": {"target": GLD, "to_copy": 0,
+                              "outcome": "copied"}}
+        self.assertEqual([], self.pending(done))
+        absent = {"state": "PROCEED", "reasons": [], "rows": []}
+        self.assertEqual([], self.pending(absent))
+
+    def test_the_summary_entry_never_shadows_the_gate_state(self):
+        self.record_doc_state("PROCEED")
+        self.tools().promote_doc(confirm=lambda _: "yes")
+        state = run_harmonization_prep.last_check_state(self.meta, "doc")
+        self.assertEqual("PROCEED", state)
+
+    def test_runlog_renders_both_kinds_as_sentences(self):
+        line = runlog.sentence({"kind": "doc_promoted",
+                                "from": f"{MASTER}/Doc/Technical/{README}",
+                                "to": f"{GLD}/Doc/Technical/{README}",
+                                "verified": True})
+        self.assertEqual(f"Copied {README} to {GLD}/Doc/Technical/"
+                         f"{README} (sha256 verified).", line)
+        summary = runlog.sentence({"kind": "doc_promotion", "target": GLD,
+                                   "copied": 2, "already_there": 1,
+                                   "held": 1, "target_only": 1})
+        self.assertEqual(f"Promoted the settled Doc into {GLD}: "
+                         "2 file(s) copied. 1 already there. 1 held. "
+                         "1 in the adaptation only.", summary)
+        skipped = runlog.sentence({"kind": "doc_promotion", "target": GLD,
+                                   "why": "no keyboard"})
+        self.assertEqual(f"The settled Doc was not copied into {GLD}: "
+                         "no keyboard.", skipped)
+
+
+if __name__ == "__main__":
+    unittest.main()
