@@ -58,6 +58,15 @@ LINK_VALUE_OVERLAP = 0.50
 # Twins with id overlap above this hold the same people (supersede);
 # below it they hold different people (append).
 SAME_PEOPLE_OVERLAP = 0.50
+
+# An id this close to unique is a real person key with a few doubled
+# rows, and a person must look; below this it is simply not a key.
+NEAR_UNIQUE_RATIO = 0.99
+
+# An id fills its numeric range densely (300 ids across a span of a
+# few hundred); a measure scatters sparsely (300 wages across many
+# thousands). The floor separates the two without reading names.
+ID_DENSITY_FLOOR = 0.5
 # Same people is not the same as delivered twice: a panel interviews the
 # same people again. A twin is a DUPLICATE only when every shared column
 # agrees at least this much on cells where both sides hold a value
@@ -205,16 +214,22 @@ def _key_profile(series: pd.Series) -> dict[str, Any]:
         colliding = [str(g) for g, n in groups.items() if n > 1][:5]
     use = raw.astype(str) if collision else canon
     max_int = None
+    min_int = None
     as_digits = use[use.str.fullmatch(r"[0-9]+")] if len(use) else use
     if len(as_digits):
         try:
-            max_int = int(as_digits.astype("int64").abs().max())
+            nums = as_digits.astype("int64").abs()
+            max_int = int(nums.max())
+            min_int = int(nums.min())
         except (OverflowError, ValueError):
             max_int = None
+            min_int = None
     total = len(series)
     return {
         "values": set(use),
         "ratio": (raw_distinct / len(raw)) if len(raw) else 0.0,
+        "distinct": raw_distinct,
+        "nonmissing": int(len(raw)),
         # Stata's merge counts a missing key as a value, so exactness is
         # judged over ALL rows: one missing key already breaks 1:1.
         "exact_unique": bool(total and series.notna().all()
@@ -231,6 +246,7 @@ def _key_profile(series: pd.Series) -> dict[str, Any]:
         "collision": collision,
         "colliding": colliding,
         "max_int": max_int,
+        "min_int": min_int,
     }
 
 
@@ -466,16 +482,16 @@ def twin_is_duplicate(rec: dict[str, Any],
                              "shared ids")
     counter = _row_counter_key(rec, key) and _row_counter_key(other, key)
     if counter:
-        return "repeated", (f"{key} runs 1..n in both files, so it may be a "
-                            "row counter rather than a person id; the "
+        return "repeated", (f"{key} runs 1..n in both files, so it may be "
+                            "a row counter rather than a person id; the "
                             f"answers differ in {len(disagreeing)} shared "
-                            "column(s). A person decides")
-    return "repeated", (f"the shared key matches but answers differ in "
+                            "column(s)")
+    return "repeated", (f"the answers differ in "
                         f"{len(disagreeing)} shared column(s) "
                         f"({', '.join(disagreeing[:4])}"
                         f"{', ...' if len(disagreeing) > 4 else ''}): "
                         "repeated measurement (waves or a panel), or the "
-                        "key is a row counter. A person decides")
+                        "key may be a row counter")
 
 
 def decide_verdicts(records: list[dict[str, Any]]) -> None:
@@ -858,9 +874,9 @@ def build_relationships(records: list[dict[str, Any]]) -> dict[str, Any]:
                 if twin is None:
                     continue  # the same people twice is a supersede question
                 edge_info["caveat"] = (
-                    "the id overlap says the same people, but " + twin["why"]
-                    + "; appending would double them, merging would compare "
-                    "waves. A person decides the shape.")
+                    "the id overlap says the same people, and " + twin["why"]
+                    + ". Appending would double them; merging would "
+                    "compare waves. A person decides the shape.")
             edges.append((i, j, edge_info))
 
     parent = list(range(len(named)))
@@ -1000,6 +1016,38 @@ def find_issues(records: list[dict[str, Any]],
                     "carry meaning (hierarchical ids), so no automatic "
                     "alignment is proposed. A person decides.")
 
+    # a nearly unique id: a person key with a few doubled rows. It was
+    # invisible before, because it only silently failed the "1" side of
+    # every merge, and nobody was told a person sits twice in the file.
+    for rec in records:
+        for column, meta in (rec.get("key_meta") or {}).items():
+            if meta.get("group"):
+                continue
+            distinct = meta.get("distinct")
+            nonmissing = meta.get("nonmissing")
+            if not distinct or not nonmissing:
+                continue
+            dups = nonmissing - distinct
+            ratio = meta.get("ratio") or 0.0
+            # Digit-shaped and range-dense only: a wage can be nearly
+            # unique by chance and digit-shaped when its values are
+            # whole numbers, but a wage scatters across a wide range
+            # while an id fills its range densely. Storage type cannot
+            # decide it, because Stata files come back float64.
+            max_int = meta.get("max_int")
+            min_int = meta.get("min_int")
+            span = (max_int - min_int + 1) if (
+                max_int is not None and min_int is not None) else 0
+            dense = bool(span) and (distinct / span) >= ID_DENSITY_FLOOR
+            if dups and ratio >= NEAR_UNIQUE_RATIO \
+                    and meta.get("all_digits") and dense:
+                issues.append(
+                    f"{rec['name']}: {column} is nearly unique: {dups} id "
+                    f"value(s) appear on more than one row ({distinct} "
+                    f"distinct on {nonmissing} rows). A duplicated person, "
+                    "or a correction delivered as an extra row; a person "
+                    "looks before this key carries a merge.")
+
     # twins that held the same people but NOT the same answers: nothing
     # was superseded, and the reader deserves the reason.
     said: set[tuple[str, str]] = set()
@@ -1010,7 +1058,8 @@ def find_issues(records: list[dict[str, Any]],
                 continue
             said.add(pair)
             issues.append(f"{pair[0]} and {pair[1]} hold the same people "
-                          f"and variables, but {note['why']}.")
+                          f"and variables, but {note['why']}. "
+                          "A person decides.")
 
     # a shared float key rounded at source can silently fail to link.
     considered = [r for r in records if r["verdict"] == "CONSIDER"]

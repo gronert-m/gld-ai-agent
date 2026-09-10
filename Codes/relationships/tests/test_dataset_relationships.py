@@ -268,6 +268,82 @@ class TestSignals(unittest.TestCase):
         self.assertEqual(1, len(gld_signals.dataset_signals(frame)))
 
 
+class TestTwinLabScenarios(unittest.TestCase):
+    """The scenarios Angelo asked to see run: one changed column, and a
+    person duplicated inside one file."""
+
+    def _survey(self, frames: dict) -> Path:
+        import pyreadstat
+        import tempfile
+
+        tmp = tempfile.mkdtemp()
+        stata = Path(tmp) / "Data" / "Stata"
+        stata.mkdir(parents=True)
+        for name, frame in frames.items():
+            pyreadstat.write_dta(frame, str(stata / name))
+        return stata
+
+    def _people(self, n=120):
+        import numpy as np
+        import pandas as pd
+
+        rng = np.random.default_rng(3)
+        pids = list(range(5000, 5000 + n))
+        return pd.DataFrame({
+            "pid": pids,
+            "hhid": [900 + p // 3 for p in pids],
+            "age": rng.integers(15, 80, n),
+            "sex": rng.integers(1, 3, n),
+            "income": rng.integers(500, 9000, n).astype(float),
+            "hours": rng.integers(0, 60, n),
+        })
+
+    def test_one_changed_column_keeps_both_and_names_the_column(self):
+        base = self._people()
+        fixed = base.copy()
+        fixed.loc[fixed.index[:40], "income"] += 1111.0
+        stata = self._survey({"v1.dta": base, "v2.dta": fixed})
+        records = rel.profile_datasets(stata)
+        rel.decide_verdicts(records)
+        self.assertEqual({"CONSIDER"}, {r["verdict"] for r in records},
+                         "one changed column supersedes nothing")
+        notes = [n for r in records for n in r.get("twin_notes") or []]
+        self.assertTrue(notes)
+        why = notes[0]["why"]
+        self.assertIn("(income)", why, "the differing column is named")
+        self.assertTrue(why.startswith("the answers differ"),
+                        "the sentence composes cleanly under its prefixes")
+        graph = rel.build_relationships(records)
+        issues = rel.find_issues(records, graph)
+        line = next(i for i in issues if "hold the same people" in i)
+        self.assertNotIn("but the shared key matches but", line)
+
+    def test_a_duplicated_person_inside_one_file_is_reported(self):
+        base = self._people()
+        extra = base.iloc[[5]].copy()
+        extra["income"] += 500.0
+        import pandas as pd
+
+        doubled = pd.concat([base, extra], ignore_index=True)
+        stata = self._survey({"lfs.dta": doubled})
+        records = rel.profile_datasets(stata)
+        rel.decide_verdicts(records)
+        graph = rel.build_relationships(records)
+        issues = rel.find_issues(records, graph)
+        line = next((i for i in issues if "nearly unique" in i), None)
+        self.assertIsNotNone(line, "the doubled person must be reported")
+        self.assertIn("1 id value(s) appear on more than one row", line)
+
+    def test_a_fully_unique_id_raises_no_near_unique_issue(self):
+        stata = self._survey({"lfs.dta": self._people()})
+        records = rel.profile_datasets(stata)
+        rel.decide_verdicts(records)
+        graph = rel.build_relationships(records)
+        issues = rel.find_issues(records, graph)
+        self.assertEqual([], [i for i in issues if "nearly unique" in i],
+                         "a clean key must not be flagged")
+
+
 if __name__ == "__main__":
     unittest.main()
 

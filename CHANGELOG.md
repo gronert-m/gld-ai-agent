@@ -17,6 +17,30 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-10 — A person duplicated inside one file is reported (`see next push for hash`)
+
+**What changed.** Two findings from a scenario lab built on request
+("create scenarios first"). First, a person id that is one or two
+short of unique is now an issue on the relationships report: "pid is
+nearly unique: 1 id value(s) appear on more than one row". Before,
+a person sitting twice in one file was invisible: the key silently
+failed every merge and nobody was told. The rule fires only for
+digit-shaped, range-dense columns, so a wage that is nearly unique
+by chance stays quiet (proven in both directions; the first two
+drafts of the rule flagged a wage and were caught by the tests).
+Second, the twin notes read cleanly now: "the answers differ in 1
+shared column(s) (income): repeated measurement (waves or a panel),
+or the key may be a row counter. A person decides."
+
+**Why.** The scenario lab ran five cases through the real check: an
+exact copy, a re-saved copy, twins differing in one variable, a
+rotation panel, and a person duplicated inside one file. Four
+behaved exactly as designed; the fifth was invisible, and one
+sentence stacked two "but"s.
+
+**What you will see.** A new issue line when an id is nearly
+unique, and cleaner twin sentences. Verdicts are unchanged.
+
 ## 2026-09-10 — A settled Doc is promoted into the _A_GLD folder, behind a yes (`ad5df28`)
 
 **What changed.** When a doc-check sitting closes settled (state
