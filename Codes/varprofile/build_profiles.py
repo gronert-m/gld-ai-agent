@@ -82,9 +82,35 @@ def stage_profiler(out_root: Path | str) -> Path:
             raise FileNotFoundError(f"the profiler has no {name} folder: {source}")
         target = project_root / name
         if target.exists():
-            shutil.rmtree(target)
+            _remove_tree(target)
         shutil.copytree(source, target)
     return project_root
+
+
+def _remove_tree(target: Path) -> None:
+    """rmtree that survives a synced folder.
+
+    OneDrive marks synced files read-only and holds short locks while
+    it uploads, so a plain rmtree dies with access denied. The
+    read-only bit is cleared on the failing path and the whole
+    removal retries briefly; a folder that stays held still fails,
+    with the real error.
+    """
+    import stat  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    def clear_and_retry(func, path, exc_info):  # noqa: ARG001
+        Path(path).chmod(stat.S_IWRITE)
+        func(path)
+
+    for attempt in range(4):
+        try:
+            shutil.rmtree(target, onerror=clear_and_retry)
+            return
+        except PermissionError:
+            if attempt == 3:
+                raise
+            time.sleep(0.5)
 
 
 def _stata_path(path: Path) -> str:
@@ -131,11 +157,38 @@ def write_config(project_root: Path | str, stata_dir: Path | str, stub: str,
     return path
 
 
+def _stata_batch_log(project_root: Path) -> Path | None:
+    """The log a Stata batch run of run_all.do actually wrote.
+
+    Stata names the batch log after a do-argument, and the platforms
+    disagree: macOS names it after the LAST argument (config.do ->
+    config.log, verified on a live staged run), Windows after the
+    do-file (run_all.log, seen in a laptop run). Both names are
+    checked; when both exist, the newer one is the one this run wrote.
+    """
+    found = [p for p in (project_root / "config.log",
+                         project_root / "run_all.log") if p.is_file()]
+    if not found:
+        return None
+    return max(found, key=lambda p: p.stat().st_mtime)
+
+
 def build(survey_root: Path | str, out_root: Path | str, stata_exe: str,
-          runner: Callable[..., Any] = subprocess.run) -> dict:
+          runner: Callable[..., Any] = subprocess.run,
+          engine: str = "stata") -> dict:
     """Build both profiles for one survey. Returns what happened.
 
-    ``runner`` is injected so the tests drive the whole path without Stata.
+    ``runner`` is injected so the tests drive the Stata path without
+    Stata.
+
+    ``engine`` picks who computes: "stata" (the default, and the
+    primary engine), "python" (the pyreadstat twin in
+    python_profiles.py), or "auto" (Stata when ``stata_exe`` is set,
+    the twin when it is not). The twin exists for machines without
+    Stata; where both engines are available, Stata stays primary. The
+    result says which engine built under the "engine" key, and only
+    there: the workbook itself carries no engine marker, because the
+    two engines' workbooks must match cell for cell.
 
     Success is decided by the WORKBOOK BEING THERE, not by the exit code.
     Stata in batch mode reports 0 for a do-file that stopped early, so the
@@ -143,8 +196,14 @@ def build(survey_root: Path | str, out_root: Path | str, stata_exe: str,
     """
     survey_root = Path(survey_root)
     result: dict[str, Any] = {"status": "failed", "workbook": None,
-                              "returncode": None, "reason": "", "log": None}
-    if not stata_exe:
+                              "returncode": None, "reason": "", "log": None,
+                              "engine": None}
+    if engine == "auto":
+        engine = "stata" if stata_exe else "python"
+    if engine not in ("stata", "python"):
+        result.update(reason=f"unknown engine {engine!r}")
+        return result
+    if engine == "stata" and not stata_exe:
         result.update(status="no_stata", reason="Stata was not found")
         return result
 
@@ -161,25 +220,45 @@ def build(survey_root: Path | str, out_root: Path | str, stata_exe: str,
     config = write_config(project_root, stata_dir, stub, workbook, files)
     result["workbook"] = str(workbook)
     result["datasets"] = files
+    result["engine"] = engine
 
     before = workbook.stat().st_mtime if workbook.is_file() else None
-    completed = runner(
-        [stata_exe, "-b", "do",
-         _stata_path(project_root / "do" / "run_all.do"), _stata_path(config)],
-        cwd=str(project_root), text=True, capture_output=True,
-    )
-    result["returncode"] = getattr(completed, "returncode", None)
-    log = project_root / "run_all.log"
-    result["log"] = str(log) if log.is_file() else None
 
+    if engine == "python":
+        import python_profiles
+        log = project_root / "logs" / f"{stub}_python_engine.log"
+        try:
+            reason = python_profiles.build_from_datasets(
+                project_root, stata_dir, stub, workbook, files, log)
+        except Exception as exc:  # noqa: BLE001 - reported, not raised
+            reason = f"{type(exc).__name__}: {exc}"
+        result["log"] = str(log) if log.is_file() else None
+        if reason:
+            result["reason"] = reason
+            return result
+    else:
+        completed = runner(
+            [stata_exe, "-b", "do",
+             _stata_path(project_root / "do" / "run_all.do"),
+             _stata_path(config)],
+            cwd=str(project_root), text=True, capture_output=True,
+        )
+        result["returncode"] = getattr(completed, "returncode", None)
+        log = _stata_batch_log(project_root)
+        result["log"] = str(log) if log else None
+
+    where = (f"{result['log']} and the step logs under "
+             f"{project_root / 'logs'}" if result["log"]
+             else f"the logs under {project_root / 'logs'}")
     if not workbook.is_file():
-        result["reason"] = ("the profiler ran but wrote no workbook; see "
-                            f"{result['log'] or 'the Stata log'}")
+        result["reason"] = (result["reason"] or
+                            f"the profiler ran but wrote no workbook; "
+                            f"see {where}")
         return result
     if before is not None and workbook.stat().st_mtime == before:
         result.update(status="stale",
-                      reason=("the workbook on disk was not rewritten; see "
-                              f"{result['log'] or 'the Stata log'}"))
+                      reason=("the workbook on disk was not rewritten; "
+                              f"see {where}"))
         return result
     result["status"] = "built"
     return result

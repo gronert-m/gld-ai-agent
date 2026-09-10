@@ -196,5 +196,23 @@ class TestTheBuild(BuildCase):
         self.assertEqual(before, after)
 
 
+class TestStagerSurvivesReadOnly(unittest.TestCase):
+    def test_a_read_only_file_in_the_stage_is_replaced(self):
+        import stat
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_root = Path(tmp)
+            stale = out_root / build_profiles.STAGE_DIRNAME / "do" / "old"
+            stale.mkdir(parents=True)
+            held = stale / "readonly.do"
+            held.write_text("old code")
+            held.chmod(stat.S_IREAD)
+            project_root = build_profiles.stage_profiler(out_root)
+            self.assertFalse(held.exists(),
+                             "the read-only leftover must be replaced")
+            self.assertTrue((project_root / "do").is_dir())
+
+
 if __name__ == "__main__":
     unittest.main()

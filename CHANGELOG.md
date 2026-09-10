@@ -17,6 +17,20 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-10 — The profiler stager survives OneDrive's read-only bit (`see next push for hash`)
+
+**What changed.** Refreshing the staged profiler under a
+OneDrive-synced Work folder died with access denied, because the
+sync marks files read-only and a plain folder removal cannot clear
+them. The removal now clears the bit on the failing path and
+retries briefly, the same medicine the archive moves already use.
+
+**Why.** The first THA prep run through the mailbox failed exactly
+here, one step before the Python fix from earlier today could show
+itself.
+
+**What you will see.** Step 1 builds the workbook on the laptop.
+
 ## 2026-09-10 — A run request can carry the person's billable consent (`69d5d4f`)
 
 **What changed.** A request written with --allow-billable labels
