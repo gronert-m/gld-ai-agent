@@ -203,12 +203,12 @@ class TestStagerSurvivesReadOnly(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             out_root = Path(tmp)
-            stale = out_root / build_profiles.STAGE_DIRNAME / "do" / "old"
+            stale = out_root / bp.STAGE_DIRNAME / "do" / "old"
             stale.mkdir(parents=True)
             held = stale / "readonly.do"
             held.write_text("old code")
             held.chmod(stat.S_IREAD)
-            project_root = build_profiles.stage_profiler(out_root)
+            project_root = bp.stage_profiler(out_root)
             self.assertFalse(held.exists(),
                              "the read-only leftover must be replaced")
             self.assertTrue((project_root / "do").is_dir())
