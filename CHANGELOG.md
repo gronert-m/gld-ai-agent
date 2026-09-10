@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-10 — Run results carry the classifier's evidence (`see next push for hash`)
+## 2026-09-10 — Run results carry the classifier's evidence (`d81fe03`)
 
 **What changed.** The watcher's result folders now also carry
 review_table.md and doc_check_screen.json, so the evidence behind
