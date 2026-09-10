@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-10 — The profiler stager survives OneDrive's read-only bit (`see next push for hash`)
+## 2026-09-10 — The profiler stager survives OneDrive's read-only bit (`7e86b43`)
 
 **What changed.** Refreshing the staged profiler under a
 OneDrive-synced Work folder died with access denied, because the
