@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-10 — The workbook is built by Python, proven equal to Stata's
+## 2026-09-10 — The workbook is built by Python, proven equal to Stata's (`55766c4`)
 
 **Update, same day.** On Angelo's direction the Python engine is now
 PRIMARY everywhere; Stata is the fallback and the verifier inside
