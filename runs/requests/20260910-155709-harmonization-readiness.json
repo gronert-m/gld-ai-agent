@@ -1,0 +1,9 @@
+{
+  "id": "20260910-155709-harmonization-readiness",
+  "command": "harmonization-readiness",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\THA\\THA_2003_LFS-Q1",
+  "args": [],
+  "note": "fetch the classifier evidence for the industry_code ISIC naming question",
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-10T15:57:09.030580+00:00"
+}
