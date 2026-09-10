@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-10 — The profiler finds the real Python on Windows (`see next push for hash`)
+## 2026-09-10 — The profiler finds the real Python on Windows (`5b46b9a`)
 
 **What changed.** The Stata profiler's last step has always been a
 Python script (Python writes the Excel workbook from Stata's CSV,
