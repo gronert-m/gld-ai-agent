@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-10 — A run request cannot smuggle a consent (`see next push for hash`)
+## 2026-09-10 — A run request cannot smuggle a consent (`d48df8d`)
 
 **What changed.** The watcher now accepts only a short allowed list
 of flags per command, all of them look-and-report flags. A request
