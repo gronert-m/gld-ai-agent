@@ -103,7 +103,7 @@ can appear when raw labels are long, while keeping the CSV as the transparent
 intermediate file.
 */
 capture erase "`combined_xlsx'"
-shell python3 "${GLDVP_project_root}/scripts/csv_to_xlsx.py" ///
+shell "${GLDVP_python_exe}" "${GLDVP_project_root}/scripts/csv_to_xlsx.py" ///
     "`combined_csv'" ///
     "`combined_xlsx'" ///
     "raw_variable_profile"

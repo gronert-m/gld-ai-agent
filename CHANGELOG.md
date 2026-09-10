@@ -17,6 +17,24 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-10 — The profiler finds the real Python on Windows (`see next push for hash`)
+
+**What changed.** The Stata profiler's last step has always been a
+Python script (Python writes the Excel workbook from Stata's CSV,
+past Stata's export limits). The do-files called it by the bare name
+"python3", and on Windows that name is Microsoft's Store stub, not
+an interpreter, so the profiler computed everything and then wrote
+no workbook, ending with "file could not be opened, r(603)". The
+config now carries the SAME Python that runs the pipeline, by full
+path, and all four call sites use it.
+
+**Why.** The first real laptop prep run failed exactly this way, and
+the Stata log said so plainly once it could be read from the Mac.
+
+**What you will see.** The workbook appears. The profiler is staged
+fresh from the repo on every run, so the laptop heals on its next
+robot tick with no hand work.
+
 ## 2026-09-10 — A run request cannot smuggle a consent (`d48df8d`)
 
 **What changed.** The watcher now accepts only a short allowed list

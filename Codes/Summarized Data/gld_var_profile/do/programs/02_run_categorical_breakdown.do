@@ -110,7 +110,7 @@ save "`combined_dta'", replace
 export delimited using "`combined_csv'", replace
 
 capture erase "`combined_xlsx'"
-shell python3 "${GLDVP_project_root}/scripts/csv_to_xlsx.py" ///
+shell "${GLDVP_python_exe}" "${GLDVP_project_root}/scripts/csv_to_xlsx.py" ///
     "`combined_csv'" ///
     "`combined_xlsx'" ///
     "categorical_values"

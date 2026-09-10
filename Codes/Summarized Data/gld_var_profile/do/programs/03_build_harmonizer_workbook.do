@@ -60,7 +60,7 @@ if _rc != 0 {
 
 capture erase "`candidate_csv'"
 capture erase "`candidate_xlsx'"
-shell python3 "${GLDVP_project_root}/scripts/build_candidate_mapping.py" ///
+shell "${GLDVP_python_exe}" "${GLDVP_project_root}/scripts/build_candidate_mapping.py" ///
     --project-root "${GLDVP_project_root}" ///
     --output-stub "${GLDVP_output_stub}" ///
     --profile-csv "`profile_csv'" ///
@@ -82,7 +82,7 @@ if _rc != 0 {
 }
 
 capture erase "${GLDVP_workbook_xlsx}"
-shell python3 "${GLDVP_project_root}/scripts/build_harmonizer_workbook.py" ///
+shell "${GLDVP_python_exe}" "${GLDVP_project_root}/scripts/build_harmonizer_workbook.py" ///
     --project-root "${GLDVP_project_root}" ///
     --output-stub "${GLDVP_output_stub}" ///
     --profile-csv "`profile_csv'" ///

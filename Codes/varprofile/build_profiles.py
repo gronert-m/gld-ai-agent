@@ -25,6 +25,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Callable
 
@@ -111,6 +112,11 @@ def write_config(project_root: Path | str, stata_dir: Path | str, stub: str,
         "* Written by the readiness pipeline. Edits here are overwritten on",
         "* the next run; change the pipeline, not this file.",
         "",
+        # The do-suite shells Python for the workbook step. On Windows
+        # the bare name "python3" is the Microsoft Store stub, not an
+        # interpreter, so the config carries the SAME Python that runs
+        # this pipeline, by full path.
+        f'global GLDVP_python_exe "{_stata_path(Path(sys.executable))}"',
         f'global GLDVP_project_root "{_stata_path(project_root)}"',
         f'global GLDVP_raw_stata_dir "{_stata_path(stata_dir)}"',
         f'global GLDVP_output_stub "{stub}"',
