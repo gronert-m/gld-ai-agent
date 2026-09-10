@@ -17,6 +17,21 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-10 — A run request cannot smuggle a consent (`see next push for hash`)
+
+**What changed.** The watcher now accepts only a short allowed list
+of flags per command, all of them look-and-report flags. A request
+carrying --live, --labels-live, --force, or any other flag that
+pre-consents spending or file changes is refused in writing.
+
+**Why.** The founding rule of the mailbox is that a remote run can
+look and report, never spend or change. The pipeline's own
+convenience flags for a person at the keyboard could ride a request
+and break that rule silently.
+
+**What you will see.** Nothing, unless a request carries such a
+flag; then an honest refusal in its result.
+
 ## 2026-09-10 — A renumbered panel is caught by who lives together (`dd4221e`)
 
 **What changed.** The relationships report can now warn when two

@@ -78,6 +78,19 @@ def _launchers() -> dict[str, list[str]]:
 MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts"})
 
 
+# The flags a request may carry, per command. A remote run can look
+# and report, never spend or change, so every flag that pre-consents
+# a billable step or a file change (--live, --labels-live, --force)
+# stays off this list. A flag with a value glued on ("--x=y") is
+# judged by the name before the "=".
+ALLOWED_REQUEST_FLAGS = {
+    "harmonization-readiness": frozenset({"--no-chat", "--no-docs"}),
+    "harmonization-prep": frozenset({"--no-chat"}),
+    "dataset-relationships": frozenset(),
+    "setup-shortcuts": frozenset(),
+}
+
+
 # Reports worth carrying back beside the console output. Metadata about
 # the survey (names, counts, verdicts), never the data itself.
 ARTIFACT_NAMES = ("data_log.md", "doc_log.md", "data_check.md",
@@ -128,6 +141,19 @@ def run_request(request: dict, runner=subprocess.run,
     elif any(not a.startswith("-") for a in extra):
         status["exit_code"] = None
         status["refused"] = "request args must be flags (start with -)"
+    elif any(a.split("=", 1)[0] not in
+             ALLOWED_REQUEST_FLAGS.get(str(request.get("command") or ""),
+                                       frozenset())
+             for a in extra):
+        allowed = sorted(ALLOWED_REQUEST_FLAGS.get(
+            str(request.get("command") or ""), frozenset()))
+        status["exit_code"] = None
+        status["refused"] = (
+            "a request may carry only flags that keep the run "
+            "look-and-report: "
+            + (", ".join(allowed) if allowed else "none for this command")
+            + ". A flag that pre-consents spending or file changes "
+            "needs a person at this keyboard.")
     else:
         command = [*launcher, str(survey), *extra]
         name = str(request.get("command") or "")

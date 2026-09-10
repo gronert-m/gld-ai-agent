@@ -83,6 +83,26 @@ class WatcherCase(unittest.TestCase):
             runner=lambda *a, **k: self.fail("must not run"))
         self.assertIn("no folder at", status["refused"])
 
+    def test_a_spending_flag_is_refused(self):
+        for flag in ("--labels-live", "--live", "--force",
+                     "--labels-live=1"):
+            status = watcher.run_request(
+                self.write_request(args=[flag]),
+                runner=lambda *a, **k: self.fail("must not run"))
+            self.assertIn("look-and-report", status["refused"], flag)
+
+    def test_an_allowed_flag_still_runs(self):
+        seen = {}
+
+        def fake_run(command, **kwargs):
+            seen["command"] = command
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        status = watcher.run_request(
+            self.write_request(args=["--no-docs"]), runner=fake_run)
+        self.assertEqual(0, status["exit_code"])
+        self.assertIn("--no-docs", seen["command"])
+
     def test_a_non_flag_arg_is_refused(self):
         status = watcher.run_request(
             self.write_request(args=["; del *"]),
