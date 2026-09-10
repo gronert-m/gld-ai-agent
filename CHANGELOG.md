@@ -17,6 +17,19 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-10 — Run results carry the classifier's evidence (`see next push for hash`)
+
+**What changed.** The watcher's result folders now also carry
+review_table.md and doc_check_screen.json, so the evidence behind
+every classification (what the model read on which page) can be read
+from the other machine. Still metadata only: names, verdicts, and
+short evidence sentences, never the survey data.
+
+**Why.** A real question ("why was the industry code list named
+ISIC?") could only be answered by walking to the laptop.
+
+**What you will see.** Two more files under runs/results/<id>/artifacts.
+
 ## 2026-09-09 — Every yes now leaves a true record (`f093c92`)
 
 **What changed.** A full audit of every typed yes in the pipeline

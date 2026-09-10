@@ -112,12 +112,16 @@ class WatcherCase(unittest.TestCase):
         deep = self.survey / "Work" / "harmonization-readiness" / "metadata"
         deep.mkdir(parents=True)
         (deep / "data_log.md").write_text("# the log")
+        (deep / "review_table.md").write_text("# the evidence")
         watcher.run_request(
             self.write_request(),
             runner=lambda *a, **k: mock.Mock(returncode=0, stdout="",
                                              stderr=""))
         copies = list((self.results / "r1" / "artifacts").rglob("data_log.md"))
         self.assertEqual(1, len(copies))
+        evidence = list((self.results / "r1" / "artifacts").rglob("review_table.md"))
+        self.assertEqual(1, len(evidence),
+                         "the classifier's evidence rides back too")
         self.assertEqual("# the log", copies[0].read_text())
 
     def test_a_maintenance_command_gets_no_chat_flag_and_no_artifacts(self):

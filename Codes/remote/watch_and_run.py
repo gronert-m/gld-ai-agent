@@ -82,7 +82,8 @@ MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts"})
 # the survey (names, counts, verdicts), never the data itself.
 ARTIFACT_NAMES = ("data_log.md", "doc_log.md", "data_check.md",
                   "dataset_relationships.md", "variable_completeness.md",
-                  "proposed_actions.json", "stata_input_preparation.md")
+                  "proposed_actions.json", "stata_input_preparation.md",
+                  "review_table.md", "doc_check_screen.json")
 
 
 def pending_requests() -> list[dict]:
