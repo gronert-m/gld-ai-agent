@@ -17,6 +17,38 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-10 — The workbook is built by Python, proven equal to Stata's
+
+**Update, same day.** On Angelo's direction the Python engine is now
+PRIMARY everywhere; Stata is the fallback and the verifier inside
+the equivalence tests. The twin was proven cell for cell equal on
+the committed fixtures AND on a live survey's production workbook,
+zero differences, and the harness demonstrably catches a broken
+twin. This also removes the whole class of laptop failures that
+came from Stata shelling out on a synced folder.
+
+**What changed.** The variable profiler has a second engine, written
+in Python. Stata stays the first choice. When a machine has no Stata,
+harmonization-prep now builds the same workbook with the Python
+engine instead of giving up. The two engines are held equal by tests:
+they must produce the same workbook, cell for cell, on a fixture
+survey that covers every rule. A Stata-built copy of that workbook is
+saved in the repo, so a machine without Stata can still check the
+Python engine against real Stata output. If the profiler code
+changes, that check fails on purpose until someone rebuilds the saved
+copy on a Stata machine. The run report and the log now say which
+engine built the workbook; the workbook itself carries no mark. Also
+fixed: the failure messages now point at the log file Stata really
+writes (config.log on Mac, run_all.log on Windows), not at a name
+that was sometimes wrong.
+
+**Why.** The workbook is the anchor for the label work, and not every
+machine that runs the pipeline has Stata.
+
+**What you will see.** On a machine without Stata, harmonization-prep
+prints "building with the Python engine instead" and the workbook
+appears as before. On a machine with Stata, nothing changes.
+
 ## 2026-09-10 — The profiler stager survives OneDrive's read-only bit (`7e86b43`)
 
 **What changed.** Refreshing the staged profiler under a

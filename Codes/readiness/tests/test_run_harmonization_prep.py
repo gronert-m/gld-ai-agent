@@ -180,8 +180,8 @@ class TestTheCLIRefuses(unittest.TestCase):
 
 class TestDatasetRelationshipsRanAsPartOfPrep(unittest.TestCase):
     """The last step: a real 12-line survey, one dataset, so the whole
-    chain (profiles skipped, no Stata; completeness; relationships) runs
-    for real and lands in the board."""
+    chain (profiles with whichever engine the machine has, completeness,
+    relationships) runs for real and lands in the board."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()

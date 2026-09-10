@@ -100,15 +100,24 @@ KNOWN_DIVERGENCES = [
 def g16(value: float | None) -> str:
     """A double the way ``export delimited`` writes it.
 
-    Stata writes doubles as C %.16g: 16 significant digits, trailing
-    zeros trimmed, no decimal point for integral values, and a missing
-    value becomes an empty field. Verified against the live CSV:
-    7006/150 -> "46.70666666666666". Python repr() gives 17 digits and
-    does NOT match.
+    Stata writes doubles as C %.16g with Stata's own %g habit of
+    dropping the leading zero: 16 significant digits, trailing zeros
+    trimmed, no decimal point for integral values, ".5" not "0.5", and
+    a missing value becomes an empty field. Verified against real
+    exports: 7006/150 -> "46.70666666666666" and 0.5 -> ".5". Python
+    repr() gives 17 digits and does NOT match.
     """
     if value is None or (isinstance(value, float) and math.isnan(value)):
         return ""
-    return f"{value:.16g}"
+    return _drop_leading_zero(f"{value:.16g}")
+
+
+def _drop_leading_zero(text: str) -> str:
+    if text.startswith("0."):
+        return text[1:]
+    if text.startswith("-0."):
+        return "-" + text[2:]
+    return text
 
 
 def g24_0(value: float) -> str:
@@ -119,12 +128,7 @@ def g24_0(value: float) -> str:
     leading zero and plain shapes are pinned by fixtures; see
     KNOWN_DIVERGENCES["g_format_exotic_shapes"].
     """
-    text = f"{value:.16g}"
-    if text.startswith("0."):
-        text = text[1:]
-    elif text.startswith("-0."):
-        text = "-" + text[2:]
-    return text[:24]
+    return _drop_leading_zero(f"{value:.16g}")[:24]
 
 
 def stata_truncate(text: str, width: int) -> str:
@@ -191,12 +195,16 @@ def storage_type(meta: Any, name: str) -> str:
     if kind in NUMERIC_STORAGE:
         return NUMERIC_STORAGE[kind]
     if kind == "string":
-        width = (meta.variable_storage_width or {}).get(name)
-        if not width:
+        # pyreadstat's storage width is ONE MORE than Stata's str
+        # width (it counts a terminator byte). Verified against Stata:
+        # a str5 variable reports width 6. A width of 0 or 1 has no
+        # str<width> to report and marks a strL.
+        width = (meta.variable_storage_width or {}).get(name) or 0
+        if width < 2:
             raise ValueError(
                 f"{name} looks like a strL variable; the Python engine "
                 "does not profile strL (see KNOWN_DIVERGENCES)")
-        return f"str{width}"
+        return f"str{width - 1}"
     raise ValueError(f"{name} has readstat type {kind!r}, which the "
                      "Python engine does not map to a Stata storage type")
 

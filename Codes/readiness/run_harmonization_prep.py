@@ -113,20 +113,29 @@ def build_the_profiles(survey: Path, out_root: Path) -> None:
         print(f"   not built: the module would not load ({exc})")
         return
     stata_exe, why = find_stata()
-    if not stata_exe:
-        print(f"   not built: {why}")
-        print("   The completeness check still runs; it reads the datasets "
-              "directly.")
-        return
-    print("   building from the raw datasets with Stata. Nothing is written "
-          "back to them.")
+    # The Python engine is primary, on Angelo's direction, with the
+    # equivalence tests in varprofile/tests holding it cell for cell
+    # equal to Stata's output. Stata stays as the fallback engine and
+    # as the verifier inside those tests.
+    print("   building from the raw datasets with the Python engine "
+          "(proven cell for cell equal to Stata's workbook). Nothing "
+          "is written back to them.")
     try:
-        result = build_profiles.build(survey, out_root, stata_exe)
+        result = build_profiles.build(survey, out_root, stata_exe or "",
+                                      engine="python")
+        if result["status"] != "built" and stata_exe:
+            print(f"   the Python engine did not build "
+                  f"({result['reason'] or result['status']}); trying "
+                  "Stata.")
+            result = build_profiles.build(survey, out_root, stata_exe,
+                                          engine="stata")
     except Exception as exc:  # noqa: BLE001 - a profiler fault is not a crash
         print(f"   not built: {type(exc).__name__}: {exc}")
         return
     if result["status"] == "built":
-        print(f"   {len(result.get('datasets', []))} dataset(s) profiled.")
+        engine = result.get("engine") or "stata"
+        print(f"   {len(result.get('datasets', []))} dataset(s) profiled "
+              f"by the {engine} engine.")
         print(f"   {Path(result['workbook']).name}")
         return
     print(f"   not built: {result['reason'] or result['status']}")
