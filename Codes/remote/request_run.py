@@ -43,6 +43,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="Extra flag for the command (repeatable), "
                              "e.g. --arg --no-docs")
     parser.add_argument("--note", default="", help="Why this run, in words.")
+    parser.add_argument("--allow-billable", action="append", default=[],
+                        choices=["labels"],
+                        help="Record YOUR consent for a billable step in "
+                             "the request itself (repeatable). The watcher "
+                             "then accepts the matching flag; without this "
+                             "the flag is refused there.")
     parser.add_argument("--no-push", action="store_true",
                         help="Write the request file only; commit and push "
                              "by hand.")
@@ -58,10 +64,15 @@ def main(argv: list[str] | None = None) -> int:
         "survey": args.survey,
         "args": list(args.arg),
         "note": args.note,
+        "billable_ok": list(args.allow_billable),
         "requested_by": getpass.getuser(),
         "requested_at": datetime.now(timezone.utc).isoformat(),
     }, indent=2) + "\n", encoding="utf-8")
     print(f"request written: {path.relative_to(REPO)}")
+    if args.allow_billable:
+        print("this request AUTHORIZES billable model calls for: "
+              + ", ".join(args.allow_billable)
+              + ". The consent is recorded in the request under your name.")
     if args.no_push:
         print("not pushed (--no-push). Commit and push it yourself.")
         return 0

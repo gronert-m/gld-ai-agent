@@ -91,6 +91,31 @@ class WatcherCase(unittest.TestCase):
                 runner=lambda *a, **k: self.fail("must not run"))
             self.assertIn("look-and-report", status["refused"], flag)
 
+    def test_a_billable_flag_needs_recorded_consent(self):
+        status = watcher.run_request(
+            self.write_request(args=["--labels-live"]),
+            runner=lambda *a, **k: self.fail("must not run"))
+        self.assertIn("look-and-report", status["refused"])
+
+    def test_recorded_consent_admits_the_billable_flag(self):
+        seen = {}
+
+        def fake_run(command, **kwargs):
+            seen["command"] = command
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        status = watcher.run_request(
+            self.write_request(command="harmonization-prep",
+                               args=["--labels-live"],
+                               billable_ok=["labels"],
+                               requested_by="angelo"),
+            runner=fake_run)
+        self.assertEqual(0, status["exit_code"])
+        self.assertIn("--labels-live", seen["command"])
+        self.assertEqual(["labels"], status["billable_ok"],
+                         "the result echoes the consent it ran under")
+        self.assertEqual("angelo", status["requested_by"])
+
     def test_an_allowed_flag_still_runs(self):
         seen = {}
 

@@ -85,10 +85,25 @@ MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts"})
 # judged by the name before the "=".
 ALLOWED_REQUEST_FLAGS = {
     "harmonization-readiness": frozenset({"--no-chat", "--no-docs"}),
-    "harmonization-prep": frozenset({"--no-chat"}),
+    "harmonization-prep": frozenset({"--no-chat", "--force"}),
     "dataset-relationships": frozenset(),
     "setup-shortcuts": frozenset(),
 }
+
+# A flag that spends money runs ONLY when the request itself records
+# the person's consent for it. The request is written by a person,
+# committed under their name, and kept in git, so the consent has an
+# author and a date the way a typed yes has a keyboard.
+BILLABLE_FLAGS = {"--labels-live": "labels"}
+
+
+def _allowed_flags(request: dict) -> frozenset:
+    base = ALLOWED_REQUEST_FLAGS.get(str(request.get("command") or ""),
+                                     frozenset())
+    consented = set(request.get("billable_ok") or [])
+    extra = {flag for flag, kind in BILLABLE_FLAGS.items()
+             if kind in consented}
+    return frozenset(base | extra)
 
 
 # Reports worth carrying back beside the console output. Metadata about
@@ -97,7 +112,13 @@ ARTIFACT_NAMES = ("data_log.md", "doc_log.md", "data_check.md",
                   "dataset_relationships.md", "variable_completeness.md",
                   "proposed_actions.json", "stata_input_preparation.md",
                   "review_table.md", "doc_check_screen.json",
-                  "run_all.log", "variable_completeness.json")
+                  "run_all.log", "variable_completeness.json",
+                  "dataset_relationships.json",
+                  "document_label_proposals.json",
+                  "document_label_proposals.md",
+                  "apply_labels_FROM_DOCS_PROPOSED.do",
+                  "apply_labels_PROPOSED.do",
+                  "DatasetAssembly_PROPOSED.do")
 
 
 def pending_requests() -> list[dict]:
@@ -129,6 +150,11 @@ def run_request(request: dict, runner=subprocess.run,
         "platform": platform.platform(),
         "started_at": datetime.now(timezone.utc).isoformat(),
     }
+    if request.get("billable_ok"):
+        # The result echoes the consent it ran under, so the record
+        # of who authorized the spend travels with the output.
+        status["billable_ok"] = list(request["billable_ok"])
+        status["requested_by"] = request.get("requested_by")
     launcher = _launchers().get(str(request.get("command") or ""))
     survey = Path(str(request.get("survey") or ""))
     extra = [str(a) for a in (request.get("args") or [])]
@@ -142,12 +168,9 @@ def run_request(request: dict, runner=subprocess.run,
     elif any(not a.startswith("-") for a in extra):
         status["exit_code"] = None
         status["refused"] = "request args must be flags (start with -)"
-    elif any(a.split("=", 1)[0] not in
-             ALLOWED_REQUEST_FLAGS.get(str(request.get("command") or ""),
-                                       frozenset())
+    elif any(a.split("=", 1)[0] not in _allowed_flags(request)
              for a in extra):
-        allowed = sorted(ALLOWED_REQUEST_FLAGS.get(
-            str(request.get("command") or ""), frozenset()))
+        allowed = sorted(_allowed_flags(request))
         status["exit_code"] = None
         status["refused"] = (
             "a request may carry only flags that keep the run "

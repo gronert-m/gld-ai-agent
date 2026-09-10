@@ -17,6 +17,26 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-10 — A run request can carry the person's billable consent (`see next push for hash`)
+
+**What changed.** A request written with --allow-billable labels
+records the requester's consent for the label-proposal model calls
+inside the request file itself, under the requester's name, in git.
+The watcher then accepts --labels-live for that run and echoes the
+consent in the result. Without the recorded consent the flag stays
+refused, exactly as before. Run results also now carry every prep
+report: the label proposals, both proposed do-files, and the
+relationships JSON.
+
+**Why.** Angelo authorized label proposals on remote prep runs in
+his own words. The mailbox rule is that nothing spends without a
+person's consent; the honest extension is consent that travels with
+the request and stays auditable, not a hole in the wall.
+
+**What you will see.** request_run prints "this request AUTHORIZES
+billable model calls" when you use the flag, and the result's
+status names who consented.
+
 ## 2026-09-10 — The profiler finds the real Python on Windows (`5b46b9a`)
 
 **What changed.** The Stata profiler's last step has always been a
