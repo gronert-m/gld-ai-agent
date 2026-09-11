@@ -1,0 +1,14 @@
+{
+  "id": "20260911-220524-harmonization-prep",
+  "command": "harmonization-prep",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\THA\\THA_2003_LFS-Q1",
+  "args": [
+    "--labels-live"
+  ],
+  "note": "THA labels, third pass: the codebook now enters the packet; standing consent",
+  "billable_ok": [
+    "labels"
+  ],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-11T22:05:24.139887+00:00"
+}
