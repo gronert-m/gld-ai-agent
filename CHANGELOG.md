@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-11 — The chat writes chosen labels; the integration proof ran (`see next push for hash`)
+## 2026-09-11 — The chat writes chosen labels; the integration proof ran (`38d2d9e`)
 
 **What changed.** The chat gains apply_label_proposals: with no
 numbers it lists the WRITABLE proposals (built from the workbook
