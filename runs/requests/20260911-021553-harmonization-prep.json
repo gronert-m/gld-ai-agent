@@ -1,0 +1,15 @@
+{
+  "id": "20260911-021553-harmonization-prep",
+  "command": "harmonization-prep",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS",
+  "args": [
+    "--labels-live",
+    "--force"
+  ],
+  "note": "first prep look, gate forced; labels consented by Angelo",
+  "billable_ok": [
+    "labels"
+  ],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-11T02:15:53.850972+00:00"
+}
