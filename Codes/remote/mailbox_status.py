@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Show the state of the runs/ mailbox, from local files only.
+
+    python3 mailbox_status.py
+
+Three sections: the pending requests (with their age), the arrived
+results (with the one-line verdict from each brief.md), and the
+watcher's heartbeat. The script reads files and never runs git, so it
+is safe on any machine at any time.
+
+Two machines share the mailbox through git, and this script cannot
+see past the local checkout. So every request and result line is true
+"as of the last pull": the laptop may hold newer ones. The heartbeat
+file (runs/.last_tick.txt) is written by the watcher and never
+pushed. On a machine that runs no watcher the file does not exist,
+and that absence means "this machine runs no watcher", never "the
+watcher is dead". The header reports the age of .git/FETCH_HEAD, when
+one exists, so the reader knows how stale "the last pull" is.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from datetime import datetime
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+
+# How many arrived results the report lists, newest first.
+RESULTS_SHOWN = 10
+
+
+def _age_words(seconds: float) -> str:
+    """A time span in words: 45s, 3m, 2h 5m, 3d."""
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    if seconds < 48 * 3600:
+        return f"{seconds // 3600}h {(seconds % 3600) // 60}m"
+    return f"{seconds // 86400}d"
+
+
+def _parse_when(value) -> float | None:
+    try:
+        return datetime.fromisoformat(str(value)).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def _load_json(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _fetch_head(repo: Path) -> Path | None:
+    """The FETCH_HEAD file for this checkout, without running git.
+
+    .git is a folder in a plain clone and a one-line "gitdir: <path>"
+    file in a worktree. A worktree keeps its own FETCH_HEAD inside
+    its private gitdir; when that is absent the shared common dir may
+    hold one (its path sits in the gitdir's commondir file).
+    """
+    dot_git = repo / ".git"
+    if dot_git.is_dir():
+        candidate = dot_git / "FETCH_HEAD"
+        return candidate if candidate.exists() else None
+    if dot_git.is_file():
+        try:
+            text = dot_git.read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
+        if not text.startswith("gitdir:"):
+            return None
+        gitdir = Path(text.split(":", 1)[1].strip())
+        candidate = gitdir / "FETCH_HEAD"
+        if candidate.exists():
+            return candidate
+        common = gitdir / "commondir"
+        if common.exists():
+            try:
+                rel = common.read_text(encoding="utf-8").strip()
+            except OSError:
+                return None
+            candidate = (gitdir / rel).resolve() / "FETCH_HEAD"
+            if candidate.exists():
+                return candidate
+    return None
+
+
+def _pending_lines(repo: Path, now: float) -> list[str]:
+    requests_dir = repo / "runs" / "requests"
+    results_dir = repo / "runs" / "results"
+    lines: list[str] = []
+    if not requests_dir.is_dir():
+        return lines
+    for path in sorted(requests_dir.glob("*.json")):
+        request = _load_json(path)
+        if not isinstance(request, dict):
+            lines.append(f"- {path.name}: does not parse.")
+            continue
+        run_id = str(request.get("id") or path.stem)
+        if (results_dir / run_id / "status.json").exists():
+            continue
+        asked = _parse_when(request.get("requested_at"))
+        if asked is None:
+            try:
+                asked = path.stat().st_mtime
+            except OSError:
+                asked = now
+        who = request.get("requested_by")
+        tail = f" (requested by {who})" if who else ""
+        lines.append(f"- {run_id}: waiting for "
+                     f"{_age_words(now - asked)}{tail}")
+    return lines
+
+
+def _brief_verdict(result_dir: Path) -> str:
+    """The first content line of brief.md, or a placeholder."""
+    brief = result_dir / "brief.md"
+    if not brief.exists():
+        return "(no brief.md in this result)"
+    try:
+        text = brief.read_text(encoding="utf-8")
+    except OSError:
+        return "(brief.md is unreadable)"
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            return stripped
+    return "(brief.md is empty)"
+
+
+def _result_lines(repo: Path, now: float) -> list[str]:
+    results_dir = repo / "runs" / "results"
+    lines: list[str] = []
+    if not results_dir.is_dir():
+        return lines
+    folders = sorted((p for p in results_dir.iterdir() if p.is_dir()),
+                     key=lambda p: p.name, reverse=True)
+    for folder in folders[:RESULTS_SHOWN]:
+        status = _load_json(folder / "status.json")
+        if isinstance(status, dict):
+            finished = _parse_when(status.get("finished_at"))
+            age = (f", {_age_words(now - finished)} ago"
+                   if finished else "")
+            if status.get("refused"):
+                word = "refused"
+            elif status.get("exit_code") is not None:
+                word = f"exit {status['exit_code']}"
+            else:
+                word = "no exit code"
+            lines.append(f"- {folder.name}: {word}{age}")
+        else:
+            lines.append(f"- {folder.name}: no readable status.json "
+                         "(incomplete or in progress)")
+        lines.append(f"  {_brief_verdict(folder)}")
+    hidden = len(folders) - RESULTS_SHOWN
+    if hidden > 0:
+        lines.append(f"- and {hidden} older result(s) not listed.")
+    return lines
+
+
+def _heartbeat_lines(repo: Path, now: float) -> list[str]:
+    beat = repo / "runs" / ".last_tick.txt"
+    if not beat.exists():
+        return ["No heartbeat on this machine; the watcher and its "
+                "heartbeat live on the laptop."]
+    try:
+        text = beat.read_text(encoding="utf-8").strip()
+        age = _age_words(now - beat.stat().st_mtime)
+    except OSError:
+        return ["The heartbeat file exists but cannot be read."]
+    lines = [f"Written {age} ago:"]
+    lines += [f"  {line}" for line in text.splitlines()]
+    return lines
+
+
+def status_text(repo: Path | None = None,
+                now: float | None = None) -> str:
+    """The whole mailbox report, as plain text."""
+    repo = Path(repo) if repo else REPO
+    now = time.time() if now is None else now
+
+    fetched = _fetch_head(repo)
+    if fetched is not None:
+        try:
+            fetch_line = ("Last git fetch on this machine: "
+                          + _age_words(now - fetched.stat().st_mtime)
+                          + " ago.")
+        except OSError:
+            fetch_line = "The fetch record cannot be read."
+    else:
+        fetch_line = "No git fetch is recorded on this machine."
+
+    lines = ["# Mailbox status", "",
+             "Read from local files only. The requests and results "
+             "show the state as of the last pull; the other machine "
+             "may hold newer ones.",
+             fetch_line, ""]
+
+    pending = _pending_lines(repo, now)
+    lines.append("## Pending requests (as of the last pull)")
+    lines += pending or ["(none)"]
+    lines.append("")
+
+    results = _result_lines(repo, now)
+    lines.append("## Arrived results, newest first "
+                 "(as of the last pull)")
+    lines += results or ["(none)"]
+    lines.append("")
+
+    lines.append("## Watcher heartbeat (local file, never pushed)")
+    lines += _heartbeat_lines(repo, now)
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", default=None,
+                        help="Repository root (default: this "
+                             "checkout).")
+    args = parser.parse_args(argv)
+    print(status_text(Path(args.repo) if args.repo else None), end="")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

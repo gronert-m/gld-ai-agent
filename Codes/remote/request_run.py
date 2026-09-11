@@ -30,13 +30,17 @@ REQUESTS = REPO / "runs" / "requests"
 # The only commands a request may name. The watcher enforces the same
 # list; everything else is refused there too.
 COMMANDS = ("harmonization-readiness", "harmonization-prep",
-            "dataset-relationships", "setup-shortcuts")
+            "dataset-relationships", "survey-board",
+            "setup-shortcuts")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("survey", help="Survey folder path ON THE RUNNING "
-                                       "machine (quote Windows paths).")
+                                       "machine (quote Windows paths). "
+                                       "For survey-board, give the "
+                                       "contributor root that holds the "
+                                       "surveys.")
     parser.add_argument("--command", default="harmonization-readiness",
                         choices=COMMANDS)
     parser.add_argument("--arg", action="append", default=[],

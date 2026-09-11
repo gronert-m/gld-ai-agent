@@ -1,0 +1,391 @@
+#!/usr/bin/env python3
+"""Summarize one remote run result into a small brief.md.
+
+    python3 digest.py runs/results/20260910-224505-harmonization-prep
+
+The watcher calls write_brief() on every result before it commits, so
+each result arrives pre-summarized. A person (or the Mac's chat agent)
+reads brief.md first and opens console.log only when the brief points
+at a problem.
+
+The brief reads its facts in this order:
+
+  1. status.json: id, machine, command, exit code, refusal, times,
+     and the billable consent the run carried.
+  2. The run's own report files in JSON form: doc_check_screen.json
+     (the doc state word), proposed_actions.json (pending actions),
+     variable_completeness.json (unresolved counts, both the flat
+     and the per-dataset layout), dataset_relationships.json (issues).
+  3. console.log, only for the stable lines the reports do not carry:
+     "Data check for <survey>: <STATE>", "Doc check for <survey>:
+     <STATE>", "readiness: <verdict>", and the first error line after
+     the "--- stderr ---" marker.
+
+data_check.json is not on the watcher's artifact list, on purpose:
+the data-check line of the brief comes from the console line and from
+data_check.md, so the artifact list does not grow for the digest.
+
+The artifact folder is copied BY NAME from the whole survey tree, so
+it can hold files an earlier run wrote. shutil.copy2 keeps the source
+file's date, and status.json records when this run started and
+finished. The brief compares the two and labels every file "this
+run", "from an earlier run", or "dates rewritten" (a git checkout or
+a sync client stamped a new date after the run; freshness cannot be
+judged). Headline numbers come ONLY from files this run wrote.
+
+A refused request writes no console.log at all. The brief then reports
+the refusal from status.json and does not treat the missing log as a
+fault. The digest reads local files only and never runs git.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+
+# The report files whose numbers the brief may quote.
+HEADLINE_JSON_NAMES = ("doc_check_screen.json", "proposed_actions.json",
+                       "variable_completeness.json",
+                       "dataset_relationships.json")
+
+# The digest's own outputs and the watcher's bookkeeping files. They
+# are not "files that rode back" and stay out of the file lists.
+OWN_FILES = ("status.json", "console.log", "console.local.log",
+             "brief.md")
+
+# A file dated up to this many seconds outside the run window still
+# counts as this run's: some filesystems keep dates in 2-second
+# steps. The window is tight on purpose. The watcher copies the
+# artifacts BEFORE it stamps finished_at, and copy2 keeps the source
+# file's date, so a genuine copy always dates inside the run. A date
+# later than that means a git checkout or a sync client re-stamped
+# the file, and even a pull one minute after the run must read as
+# "dates rewritten", not as fresh.
+CLOCK_SLACK_SECONDS = 5
+
+
+def _parse_when(value) -> float | None:
+    """An ISO timestamp from status.json, as an epoch number."""
+    try:
+        return datetime.fromisoformat(str(value)).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def _load_json(path: Path):
+    """The parsed file, or None when it is missing or half-written."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _survey_name(status: dict) -> str:
+    """The survey folder's name, from the recorded command line.
+
+    The watcher builds every command as [python, script, survey,
+    flags...], so the survey is the third element. The path may be a
+    Windows path read on a Mac, so the split handles both separators.
+    """
+    command = status.get("command") or []
+    if len(command) >= 3 and not str(command[2]).startswith("-"):
+        path = str(command[2]).replace("\\", "/").rstrip("/")
+        return path.rsplit("/", 1)[-1]
+    return ""
+
+
+def _command_name(status: dict) -> str:
+    """The requested command, parsed from the run id.
+
+    Run ids look like 20260910-224505-harmonization-prep: a stamp,
+    then the command. A stem that does not fit falls back to the
+    launcher script's name.
+    """
+    run_id = str(status.get("id") or "")
+    parts = run_id.split("-", 2)
+    if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+        return parts[2]
+    command = status.get("command") or []
+    if len(command) >= 2:
+        return Path(str(command[1])).stem
+    return "(unknown command)"
+
+
+def _duration(status: dict) -> str:
+    started = _parse_when(status.get("started_at"))
+    finished = _parse_when(status.get("finished_at"))
+    if started is None or finished is None or finished < started:
+        return ""
+    seconds = int(finished - started)
+    if seconds < 60:
+        return f"{seconds}s"
+    return f"{seconds // 60}m {seconds % 60}s"
+
+
+def _freshness(path: Path, started: float | None,
+               finished: float | None) -> str:
+    """'this run', 'earlier', or 'unknown' for one carried-back file."""
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return "unknown"
+    if started is None:
+        return "unknown"
+    if mtime < started - CLOCK_SLACK_SECONDS:
+        return "earlier"
+    if finished is not None and \
+            mtime > finished + CLOCK_SLACK_SECONDS:
+        return "unknown"
+    return "this run"
+
+
+def _carried_files(result_dir: Path) -> list[Path]:
+    """Every file that rode back beside the watcher's own files."""
+    out = []
+    for path in sorted(result_dir.rglob("*")):
+        if path.is_file() and path.name not in OWN_FILES:
+            out.append(path)
+    return out
+
+
+def _console_facts(console: str) -> dict:
+    """The stable lines of console.log, keyed by what they state.
+
+    The last occurrence wins: when a step runs twice, the newer state
+    is the one that stands.
+    """
+    facts: dict = {}
+    lines = console.splitlines()
+    for line in lines:
+        text = line.strip()
+        if text.startswith("Data check for ") and ": " in text:
+            facts["data"] = text
+        elif text.startswith("Doc check for ") and ": " in text:
+            facts["doc"] = text
+        elif text.startswith("readiness: "):
+            facts["readiness"] = text
+    for index, line in enumerate(lines):
+        if line.strip() == "--- stderr ---":
+            for later in lines[index + 1:]:
+                if later.strip():
+                    facts["first_error"] = later.strip()
+                    break
+            break
+    if "first_error" not in facts:
+        for line in reversed(lines):
+            if line.strip():
+                facts["last_line"] = line.strip()
+                break
+    return facts
+
+
+def _unresolved_count(data: dict):
+    """The unresolved count from either completeness layout.
+
+    A per-dataset file carries counts at the top. The flat
+    single-dataset file under metadata/ carries them under
+    summary.counts.
+    """
+    for holder in (data, data.get("summary") or {}):
+        counts = holder.get("counts")
+        if isinstance(counts, dict) and "unresolved" in counts:
+            return counts.get("unresolved")
+    return None
+
+
+def _headline_lines(fresh_reports: list[tuple[Path, dict]]) -> list[str]:
+    """One sentence per headline number, from this run's files only."""
+    lines: list[str] = []
+    unresolved_total = 0
+    unresolved_files = 0
+    for path, data in fresh_reports:
+        if path.name != "variable_completeness.json":
+            continue
+        count = _unresolved_count(data)
+        if isinstance(count, int):
+            unresolved_total += count
+            unresolved_files += 1
+    if unresolved_files:
+        lines.append(f"- {unresolved_total} unresolved label(s) across "
+                     f"{unresolved_files} dataset file(s).")
+    for path, data in fresh_reports:
+        if path.name == "doc_check_screen.json" and data.get("state"):
+            lines.append(f"- Doc check screen state: {data['state']}.")
+        elif path.name == "proposed_actions.json":
+            actions = data.get("actions")
+            if isinstance(actions, list):
+                lines.append(f"- {len(actions)} proposed document "
+                             "action(s).")
+        elif path.name == "dataset_relationships.json":
+            issues = data.get("issues")
+            if isinstance(issues, list):
+                lines.append(f"- {len(issues)} dataset relationship "
+                             "issue(s).")
+    return lines
+
+
+def build_brief(result_dir: Path) -> str:
+    """The whole brief for one runs/results/<id> folder, as text."""
+    result_dir = Path(result_dir)
+    status = _load_json(result_dir / "status.json")
+    if not isinstance(status, dict):
+        return (f"# Brief: {result_dir.name}\n\n"
+                "This result has no readable status.json. The run is "
+                "incomplete or still in progress.\n")
+
+    started = _parse_when(status.get("started_at"))
+    finished = _parse_when(status.get("finished_at"))
+    command = _command_name(status)
+    survey = _survey_name(status)
+    machine = str(status.get("machine") or "an unknown machine")
+    exit_code = status.get("exit_code")
+    refused = status.get("refused")
+
+    console_path = result_dir / "console.log"
+    console = ""
+    if console_path.exists():
+        try:
+            console = console_path.read_text(encoding="utf-8",
+                                             errors="replace")
+        except OSError:
+            console = ""
+    facts = _console_facts(console)
+
+    # Sort every carried-back file by freshness, and parse the fresh
+    # report JSONs for the headline numbers.
+    files: dict[str, list[Path]] = {"this run": [], "earlier": [],
+                                    "unknown": []}
+    fresh_reports: list[tuple[Path, dict]] = []
+    unreadable: list[Path] = []
+    for path in _carried_files(result_dir):
+        label = _freshness(path, started, finished)
+        files[label].append(path)
+        if label == "this run" and path.name in HEADLINE_JSON_NAMES:
+            data = _load_json(path)
+            if isinstance(data, dict):
+                fresh_reports.append((path, data))
+            else:
+                unreadable.append(path)
+
+    lines: list[str] = [f"# Brief: {result_dir.name}", ""]
+
+    # The verdict line. mailbox_status quotes it, so it stands alone.
+    subject = f"{command} on {survey}" if survey else command
+    if refused:
+        lines.append(f"{subject}: refused on {machine}. {refused}")
+    elif exit_code == 0:
+        word = facts.get("readiness", "")
+        tail = f" ({word})" if word else ""
+        lines.append(f"{subject}: exit 0 on {machine}.{tail}")
+    else:
+        lines.append(f"{subject}: FAILED with exit code {exit_code} "
+                     f"on {machine}.")
+    when = str(status.get("started_at") or "")[:16].replace("T", " ")
+    took = _duration(status)
+    if when:
+        lines.append(f"Started {when} UTC"
+                     + (f", took {took}." if took else "."))
+    if status.get("billable_ok"):
+        lines.append("The request carried billable consent for: "
+                     + ", ".join(status["billable_ok"]) + ".")
+    lines.append("")
+
+    # The state words, exactly as the pipeline printed or wrote them.
+    state_lines = [facts[key] for key in ("data", "doc", "readiness")
+                   if key in facts]
+    if state_lines:
+        lines.append("## State words")
+        lines += [f"- {text}" for text in state_lines]
+        lines.append("")
+
+    headline = _headline_lines(fresh_reports)
+    if headline:
+        lines.append("## Headline numbers")
+        lines.append("The numbers come only from files this run wrote.")
+        lines += headline
+        lines.append("")
+
+    if refused:
+        lines.append("## Why nothing ran")
+        lines.append("The watcher refused the request before running "
+                     "anything, so there is no console log.")
+        lines.append(f"Reason: {refused}")
+        lines.append("")
+    elif exit_code not in (0, None):
+        lines.append("## Error")
+        error = facts.get("first_error") or facts.get("last_line")
+        if error:
+            lines.append("First error line from the console:")
+            lines.append(f"    {error}")
+        else:
+            lines.append("The console log holds no error line. Read "
+                         "console.log in full.")
+        lines.append("")
+
+    any_files = any(files.values())
+    if any_files:
+        lines.append("## Files that rode back")
+        if files["this run"]:
+            lines.append("This run wrote:")
+            lines += _file_list(files["this run"], result_dir)
+        if files["earlier"]:
+            lines.append("From an earlier run (the numbers above "
+                         "exclude these):")
+            lines += _file_list(files["earlier"], result_dir)
+        if files["unknown"]:
+            lines.append("Dates rewritten after the run; age unknown "
+                         "(the numbers above exclude these):")
+            lines += _file_list(files["unknown"], result_dir)
+        lines.append("")
+    if unreadable:
+        lines.append("These report files did not parse; they may be "
+                     "half-written:")
+        lines += _file_list(unreadable, result_dir)
+        lines.append("")
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _file_list(paths: list[Path], result_dir: Path,
+               cap: int = 40) -> list[str]:
+    shown = [f"- {p.relative_to(result_dir).as_posix()}"
+             for p in paths[:cap]]
+    if len(paths) > cap:
+        shown.append(f"- and {len(paths) - cap} more.")
+    return shown
+
+
+def write_brief(result_dir: Path) -> Path:
+    """Write brief.md into the result folder and return its path."""
+    result_dir = Path(result_dir)
+    path = result_dir / "brief.md"
+    path.write_text(build_brief(result_dir), encoding="utf-8")
+    return path
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("results", nargs="+",
+                        help="One or more runs/results/<id> folders.")
+    parser.add_argument("--stdout", action="store_true",
+                        help="Print each brief instead of writing "
+                             "brief.md.")
+    args = parser.parse_args(argv)
+    bad = 0
+    for name in args.results:
+        folder = Path(name)
+        if not folder.is_dir():
+            print(f"no result folder at {folder}", file=sys.stderr)
+            bad += 1
+            continue
+        if args.stdout:
+            print(build_brief(folder))
+        else:
+            print(f"brief written: {write_brief(folder)}")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

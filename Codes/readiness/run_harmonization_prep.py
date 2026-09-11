@@ -143,11 +143,112 @@ def build_the_profiles(survey: Path, out_root: Path) -> None:
           "directly.")
 
 
-def write_labels_to_workbook(survey: Path, label_gaps: list, override) -> None:
-    """Offer to write the proposed labels into the harmonizer workbook.
+def group_label_proposals(outcome: dict) -> list[dict]:
+    """The plan's proposed writes as one numbered list, grouped per dataset.
+
+    Returns [{"dataset": name, "items": [...]}, ...]. Each item is
+    {"n": number, "key": stable key, "text": one display line}. The
+    number exists only for the person at the keyboard. The write itself
+    is aimed by key, (dataset, variable) or (dataset, variable, code),
+    so a workbook edit between the question and the answer cannot move a
+    label onto another row. The order is fixed, datasets alphabetically
+    and rows in sheet order, so the same plan shows the same numbers on
+    every run.
+    """
+    by_dataset: dict[str, list[dict]] = {}
+    for detail in outcome.get("sheets", {}).values():
+        for change in detail.get("changes", []):
+            if change.get("label") is None:
+                continue
+            key = change["key"]
+            # The mark words come from workbook_labels.SURE and UNSURE.
+            word = "sure" if change["mark"] == "proposed (sure)" else "unsure"
+            if len(key) == 3:
+                text = f'{key[1]} = {key[2]}: "{change["label"]}" ({word})'
+            else:
+                text = f'{key[1]}: "{change["label"]}" ({word})'
+            by_dataset.setdefault(key[0], []).append({"key": key, "text": text})
+    groups: list[dict] = []
+    number = 0
+    for dataset in sorted(by_dataset):
+        items = by_dataset[dataset]
+        for item in items:
+            number += 1
+            item["n"] = number
+        groups.append({"dataset": dataset or "(dataset unknown)",
+                       "items": items})
+    return groups
+
+
+def read_group_choice(answer: str, valid: set[int]) -> tuple[str, set[int]]:
+    """What one group answer means.
+
+    Returns ("all", every number), ("skip", empty), ("some", the chosen
+    numbers) or ("invalid", empty). The word all and number lists like
+    "1-3,7" are accepted, with spaces ignored. A number outside ``valid``
+    makes the whole answer invalid, because writing a different subset
+    than the person named is worse than asking again. Enter means skip,
+    because silence is no.
+    """
+    text = str(answer or "").replace(" ", "").lower()
+    if not text:
+        return "skip", set()
+    if text == "all":
+        return "all", set(valid)
+    numbers: set[int] = set()
+    for token in text.split(","):
+        first, dash, last = token.partition("-")
+        if not dash:
+            last = first
+        if not (first.isdigit() and last.isdigit()):
+            return "invalid", set()
+        low, high = int(first), int(last)
+        if low > high:
+            return "invalid", set()
+        numbers.update(range(low, high + 1))
+    if not numbers or not numbers <= valid:
+        return "invalid", set()
+    return "some", numbers
+
+
+def label_group_question(dataset: str, count: int, book_name: str) -> str:
+    """The consent question one skipped dataset group is logged under."""
+    return f"write {count} proposed label(s) for {dataset} into {book_name}"
+
+
+# Said under the chooser and on the confirmation box. One text, so the
+# person reads the same rule at both moments.
+LABEL_WRITE_EXPLAINER = [
+    "Only BLANK cells are filled. A label the survey already carries is",
+    "never overwritten, and every row gets a label_source column saying",
+    "whether its label is raw or proposed.",
+    "",
+    "The raw .dta files are not touched by this."]
+
+
+def write_labels_to_workbook(survey: Path, label_gaps: list, override,
+                             metadata_dir: Path) -> None:
+    """Offer each proposed label for acceptance, grouped per dataset.
 
     The raw datasets are never touched. The workbook is the profiler's
     review artifact, and only a BLANK label cell in it is ever filled.
+
+    One batch yes used to cover every proposal, which does not scale to
+    hundreds of labels. So the offer is grouped: the proposals are shown
+    numbered, per dataset, and per group a person writes all of them,
+    chooses numbers, or presses Enter to skip. The choice is a selection,
+    not a consent. The one typed yes at the end is the consent, and it
+    covers exactly the chosen set.
+
+    Every decision lands in the DATA log: one consent entry for the
+    confirmed write, and one decline per group for the labels a person
+    skipped, with the count. The data log on purpose: the doc screen
+    counts doc-log consent declines as declined document actions, and a
+    skipped label group is not one. SPEND_QUESTION declines go to the
+    data log for the same reason.
+
+    A run with no keyboard writes nothing and logs nothing. A logged
+    decline is a person's decision, and silence has no person behind it.
     """
     try:
         sys.path.insert(0, str(CODES / "varprofile"))
@@ -194,29 +295,115 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override) -> None:
               "already filled. Nothing to write.")
         return
 
-    lines = [f"WRITE {outcome['filled']} proposed label(s) into {book.name}.", ""]
-    for name, detail in outcome["sheets"].items():
-        if detail["filled"]:
-            lines.append(f"  {name}: {detail['filled']} blank cell(s) "
-                         f"({detail['sure']} sure, {detail['unsure']} unsure)")
-    lines += ["",
-              "Only BLANK cells are filled. A label the survey already "
-              "carries is",
-              "never overwritten, and every row gets a label_source column "
-              "saying",
-              "whether its label is raw or proposed.",
-              "",
-              "The raw .dta files are not touched by this."]
-    if not ask_to("write the labels", lines, "write labels into the workbook"):
-        print("   nothing written.")
-        return
     try:
-        written = workbook_labels.apply(book, proposals)
+        consent_log = runlog.RunLog(metadata_dir, "data", survey.name)
+    except Exception:  # noqa: BLE001
+        consent_log = None
+
+    def record_consent(question: str, approved: bool, **details) -> None:
+        # RunLog.record never raises, so a log fault cannot stop the offer.
+        if consent_log is not None:
+            consent_log.record("consent", actor="person",
+                               outcome="done" if approved else "declined",
+                               answer="yes" if approved else "no",
+                               question=question, **details)
+
+    groups = group_label_proposals(outcome)
+    total = outcome["filled"]
+    print(f"   {total} proposed label(s) for {book.name}, in {len(groups)} "
+          "dataset group(s). Choose per group; one typed yes at the end "
+          "covers the chosen set.")
+    picked: list[tuple[dict, set[int]]] = []
+    try:
+        for group in groups:
+            print(f"\n   {group['dataset']}: "
+                  f"{len(group['items'])} proposed label(s)")
+            for item in group["items"]:
+                print(f"     {item['n']}. {item['text']}")
+            valid = {item["n"] for item in group["items"]}
+            while True:
+                answer = ui.ask(
+                    f"  {group['dataset']}: type all to write all "
+                    f"{len(valid)}, numbers (like 1-3,7) for some, "
+                    "or Enter to skip: ")
+                meaning, numbers = read_group_choice(answer, valid)
+                if meaning != "invalid":
+                    break
+                print(f"   The answer is all, numbers between {min(valid)} "
+                      f"and {max(valid)} (like 1-3,7), or Enter to skip.")
+            picked.append((group, numbers))
+    except EOFError:
+        # A run with no keyboard reaches EOF on the first question.
+        print("   nothing written: no keyboard. The proposals wait for a "
+              "person at the laptop or in the chat.")
+        return
+
+    chosen_keys = [item["key"] for group, numbers in picked
+                   for item in group["items"] if item["n"] in numbers]
+
+    def record_group_declines(count_chosen: bool) -> None:
+        """One decline per group for the labels not written, with the count.
+
+        count_chosen False treats every label in every group as declined.
+        That is the final no: one answer covering the whole write.
+        """
+        for group, numbers in picked:
+            declined = len(group["items"]) - (len(numbers) if count_chosen
+                                              else 0)
+            if declined:
+                record_consent(
+                    label_group_question(group["dataset"], declined,
+                                         book.name),
+                    False, dataset=group["dataset"], labels=declined)
+
+    if not chosen_keys:
+        print("   nothing written: every group was skipped.")
+        record_group_declines(True)
+        return
+
+    lines = [f"WRITE {len(chosen_keys)} of {total} proposed label(s) "
+             f"into {book.name}.", ""]
+    for group, numbers in picked:
+        size = len(group["items"])
+        if not numbers:
+            lines.append(f"  {group['dataset']}: skipped")
+        elif len(numbers) == size:
+            lines.append(f"  {group['dataset']}: all {size}")
+        else:
+            lines.append(f"  {group['dataset']}: {len(numbers)} of {size}")
+    lines += ["", *LABEL_WRITE_EXPLAINER]
+
+    # The same shape as ask_to, drawn by hand for one reason: ask_to reads
+    # EOF as a no, and a no here is logged as a person's decline. EOF must
+    # stay unlogged, so the two are told apart.
+    ui.confirm_panel("write labels into the workbook",
+                     [*lines, "", CONSENT_CONTRACT])
+    try:
+        answer = ui.ask("  Type yes to write the chosen labels: ")
+    except EOFError:
+        print("   nothing written: no keyboard. The proposals wait for a "
+              "person at the laptop or in the chat.")
+        return
+    if not ui.is_yes(answer):
+        print("   nothing written.")
+        record_group_declines(False)
+        return
+
+    record_consent(f"write {len(chosen_keys)} of {total} proposed "
+                   f"label(s) into {book.name}", True,
+                   labels=len(chosen_keys))
+    record_group_declines(True)
+    try:
+        written = workbook_labels.apply(book, proposals, keys=chosen_keys)
     except Exception as exc:  # noqa: BLE001
         print(f"   FAILED to write {book.name}: {type(exc).__name__}: {exc}")
         return
     print(f"   {book.name}: {written['filled']} label(s) written, "
           f"{written['marked_raw']} row(s) marked as raw.")
+    skipped = total - len(chosen_keys)
+    if skipped:
+        print(f"   {skipped} proposed label(s) skipped. They stay in the "
+              "reports, and a later run offers them again.")
 
 
 def completeness_row(totals: dict, datasets: int) -> tuple[str, str]:
@@ -503,7 +690,8 @@ def main(argv: list[str] | None = None) -> int:
                   "dataset relationships", finding,
                   format_elapsed(time.perf_counter() - started))
 
-    write_labels_to_workbook(survey, label_gaps, getattr(args, "workbook", None))
+    write_labels_to_workbook(survey, label_gaps,
+                             getattr(args, "workbook", None), metadata_dir)
 
     ui.step("summary")
     print_board()

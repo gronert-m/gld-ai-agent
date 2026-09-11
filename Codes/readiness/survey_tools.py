@@ -54,6 +54,11 @@ MAX_TAB_VALUES = 30
 PREVIEW_ROWS = 15
 PREVIEW_COLS = 25
 RERUN_TIMEOUT_SECONDS = 900
+# read_run_log's entry ceilings. The default keeps one answer short; the
+# maximum keeps one tool call from flooding the conversation with a whole
+# history, the same reason every other cap here exists.
+RUN_LOG_DEFAULT_ENTRIES = 20
+RUN_LOG_MAX_ENTRIES = 100
 # The doc check is slower than data-check: the pipeline's own doc-review
 # runs untimed, and one live model call can take minutes. The child gets
 # SIGINT first on a timeout, because a paid answer reaches the disk cache
@@ -140,6 +145,21 @@ def _load_docreview():
             "response_provider": response_provider,
             "run_read_path": run_read_path,
         }
+    except Exception:
+        return None
+
+
+def _load_survey_board():
+    """The portfolio board module, or None when it is not there.
+
+    survey_board.py is a sibling module that is shipped separately. A
+    machine without it still gets a working chat, and the survey_board
+    tool says plainly that the board is not available.
+    """
+    try:
+        import survey_board  # noqa: PLC0415
+
+        return survey_board
     except Exception:
         return None
 
@@ -654,6 +674,125 @@ class SurveyTools:
             log.record("waived", actor="person via chat", file=rel,
                        why=reason, sha256=waivers[-1]["sha256"])
         return f"waiver recorded for {rel}. It voids itself if the file changes."
+
+    def _waiver_store_target(self, raw: str) -> str:
+        """The waiver-store form of a model-supplied target path.
+
+        The store keeps targets relative to the folder that holds Doc
+        (see waive). A chat can be rooted at that folder or at the
+        container above it, so the given path is normalized the same way
+        before it is compared with the stored strings.
+        """
+        raw = str(raw).replace("\\", "/").strip().strip("/")
+        try:
+            resolved = self._inside(raw)
+            rel = str(resolved.relative_to(self.root)).replace("\\", "/")
+            return self._under_survey(rel)
+        except (PermissionError, OSError):
+            # A path that does not resolve inside the survey can still
+            # match a stored string. Matching is a read; nothing acts on
+            # the raw path itself.
+            return self._under_survey(raw)
+
+    def revoke_waiver(self, target: str, confirm=input) -> str:
+        """Remove the ACTIVE waiver for one file, after a typed yes.
+
+        The entry is REMOVED, not marked revoked, and that choice is
+        load-bearing. Three readers decide activeness on their own:
+        doc_check.load_waivers, this module's waiver_status, and
+        assess_readiness. A "revoked" flag would silence a finding until
+        every one of them learns the flag. An entry that is gone is
+        inactive to every reader, current and future.
+
+        EVERY active entry for the target is removed, not the first one
+        found. The store can hold duplicates for one file, and the
+        readers build {name: reason} dicts that overwrite by name, so
+        one surviving duplicate would keep the finding silenced.
+        """
+        path = self._waivers_path()
+        if path is None:
+            return "no metadata folder was given, so waivers cannot be revoked."
+        waivers, store_error = self._load_waivers_or_error()
+        if store_error:
+            return f"refusing to write: {store_error}."
+        wanted = self._waiver_store_target(target)
+        matches = [e for e in waivers
+                   if str(e.get("target") or "") == wanted]
+        if not matches:
+            # A bare file name is accepted when it names exactly one
+            # stored target. Two targets sharing the name is ambiguous,
+            # and a guess here removes a decision the person never named.
+            name = Path(wanted).name
+            named = sorted({str(e.get("target") or "") for e in waivers
+                            if Path(str(e.get("target") or "")).name == name})
+            if len(named) > 1:
+                return ("several waived files share that name: "
+                        + ", ".join(named) + ". Give the full target path.")
+            if named:
+                wanted = named[0]
+                matches = [e for e in waivers
+                           if str(e.get("target") or "") == wanted]
+        if not matches:
+            targets = sorted({str(e.get("target") or "") for e in waivers})
+            tail = (" Recorded waivers: " + ", ".join(targets) + "."
+                    if targets else " No waivers are recorded.")
+            return f"no waiver is recorded for {wanted!r}.{tail}"
+        active = [e for e in matches if self.waiver_status(e) == "active"]
+        if not active:
+            status = self.waiver_status(matches[-1])
+            return (f"the waiver for {wanted} is already {status}. It "
+                    "silences nothing, so there is nothing to revoke.")
+        shown = "".join(ch for ch in wanted if ch.isprintable())
+        lines = [f"The chat proposes to REVOKE the waiver for {shown}:"]
+        for entry in active:
+            reason = " ".join(str(entry.get("reason")
+                                  or "no reason recorded").split())
+            reason = "".join(ch for ch in reason if ch.isprintable())
+            lines.append(f"  waived on "
+                         f"{entry.get('recorded_on', 'an unknown date')}: "
+                         f"{reason}")
+        if len(active) > 1:
+            lines.append(f"  {len(active)} recorded entries name this "
+                         "file; all of them are removed together.")
+        lines.append("The finding it silenced returns on the next run.")
+        ui.confirm_panel("revoke waiver", lines)
+        answer = confirm("  Type yes to revoke this waiver: ").strip().lower()
+        if not ui.is_yes(answer):
+            self._record_decline(f"revoke the waiver for {wanted}", wanted)
+            return "the person at the keyboard did not confirm; nothing changed."
+        # The prompt can wait for minutes, and another writer can change
+        # the store in that window. The store is read again at write
+        # time, the rule waive() keeps: an entry recorded meanwhile
+        # survives, and a store that became corrupt refuses the write.
+        waivers, store_error = self._load_waivers_or_error()
+        if store_error:
+            return f"refusing to write: {store_error}."
+        keep, removed = [], []
+        for entry in waivers:
+            if (str(entry.get("target") or "") == wanted
+                    and self.waiver_status(entry) == "active"):
+                removed.append(entry)
+            else:
+                keep.append(entry)
+        if not removed:
+            return (f"no active waiver for {wanted} was in the store at "
+                    "write time; nothing changed.")
+        _write_json_atomic(path, {"waivers": keep})
+        reasons: list[str] = []
+        for entry in removed:
+            reason = str(entry.get("reason") or "no reason recorded")
+            if reason not in reasons:
+                reasons.append(reason)
+        log = self._run_log(wanted)
+        if log is not None:
+            log.record("waiver_revoked", actor="person via chat",
+                       file=wanted, why="; ".join(reasons),
+                       revoked_on=datetime.now(timezone.utc)
+                       .strftime("%Y-%m-%d %H:%M UTC"))
+        word = "entry" if len(removed) == 1 else "entries"
+        return (f"the waiver for {wanted} is revoked ({len(removed)} "
+                f"recorded {word} removed). The finding it silenced "
+                "returns on the next run.")
 
     def _survey_id(self) -> str:
         match = re.match(r"([A-Za-z]{3}_\d{4}_[A-Za-z0-9-]+)_V\d+",
@@ -1406,6 +1545,76 @@ class SurveyTools:
             parts.append("(no waivers recorded)")
         return _capped("\n\n".join(parts))
 
+    def read_run_log(self, which: str, last_n=None, contains: str = "") -> str:
+        """The survey's run log as plain sentences, newest first. Read-only.
+
+        Each line is runlog.sentence over one jsonl entry, so the words
+        match data_log.md and doc_log.md exactly, gate state words
+        included. The jsonl is safe to read while a run appends to it:
+        read_entries skips a partial line.
+        """
+        if self.metadata_dir is None:
+            return "no metadata folder was given, so there is no log to read."
+        which = str(which or "").strip().lower()
+        if which not in runlog.KINDS:
+            return "give one of: " + ", ".join(sorted(runlog.KINDS)) + "."
+        entries = list(runlog.read_entries(
+            self.metadata_dir / f"{which}_log.jsonl"))
+        if not entries:
+            return (f"the {which} log has no entries yet. Nothing has "
+                    "been recorded for this survey.")
+        try:
+            count = (int(last_n) if last_n is not None
+                     else RUN_LOG_DEFAULT_ENTRIES)
+        except (TypeError, ValueError):
+            count = RUN_LOG_DEFAULT_ENTRIES
+        count = max(1, min(count, RUN_LOG_MAX_ENTRIES))
+        needle = str(contains or "").strip().lower()
+        lines: list[str] = []
+        for entry in reversed(entries):
+            line = f"{entry.get('at', '')}  {runlog.sentence(entry)}"
+            outcome = str(entry.get("outcome", "done"))
+            if outcome != "done":
+                line += f"  [{outcome}]"
+            if needle and needle not in line.lower():
+                continue
+            lines.append(line)
+            if len(lines) >= count:
+                break
+        total = len(entries)
+        word = "entry" if total == 1 else "entries"
+        if not lines:
+            return (f"nothing in the {which} log matches {contains!r} "
+                    f"({total} {word} in all).")
+        head = f"{which} log: {total} {word}, newest first"
+        if needle:
+            head += f", filtered by {contains!r}"
+        if len(lines) < total:
+            head += f", showing {len(lines)}"
+        return _capped("\n".join([head] + lines))
+
+    def survey_board(self) -> str:
+        """The portfolio board over this chat's root, as text. Read-only.
+
+        One row per survey under the root, built by survey_board.py from
+        the reports that already exist. The board writes nothing into
+        any survey, and a survey with no metadata reads never-run.
+        """
+        module = _load_survey_board()
+        if module is None:
+            return ("the survey board module is not on this machine, so "
+                    "the board cannot be built. Use list_problems for "
+                    "the one survey this chat covers.")
+        try:
+            # build_board takes an iterable of paths, one path per row
+            # source. A bare Path is not iterable, so the root rides in
+            # a one-element list.
+            board = module.build_board([self.root])
+            return _capped(str(module.render_board(board)))
+        except Exception as exc:
+            return (f"the board could not be built: "
+                    f"{type(exc).__name__}: {exc}")
+
     def rerun_check(self) -> str:
         """Re-run data-check on this survey so the reports refresh.
 
@@ -2053,6 +2262,25 @@ def tool_schemas() -> list[dict]:
             },
         },
         {
+            "name": "revoke_waiver",
+            "description": "Remove the ACTIVE waiver for one file, so the "
+                           "finding it silenced returns on the next run. "
+                           "Shows the original reason, and the person at "
+                           "the keyboard must type yes before anything is "
+                           "removed. Every recorded entry for the file is "
+                           "removed together. Use only when the user "
+                           "explicitly asks to revoke or remove a waiver.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string",
+                               "description": "the waived file, as "
+                                              "read_proposals lists it"},
+                },
+                "required": ["target"],
+            },
+        },
+        {
             "name": "rename_file",
             "description": "Rename one file inside the survey, in place. The "
                            "person at the keyboard must type yes first, "
@@ -2233,6 +2461,48 @@ def tool_schemas() -> list[dict]:
             "description": "What was already proposed and waived in earlier "
                            "sessions, so nothing is rediscovered.",
             "input_schema": {"type": "object", "properties": {}, "required": []},
+        },
+        {
+            "name": "read_run_log",
+            "description": "Read the survey's run log as plain sentences, "
+                           "newest first: the data log or the doc log, "
+                           "the same words data_log.md and doc_log.md "
+                           "carry. Use it for questions like 'what "
+                           "happened on the last run' and 'why is this "
+                           "file marked WA': every run, waiver, decline, "
+                           "rename and conversion is in here with its "
+                           "reason. Read-only and free.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "which": {"type": "string",
+                              "enum": ["data", "doc"],
+                              "description": "which log to read"},
+                    "last_n": {"type": "integer",
+                               "description": "how many entries, newest "
+                                              f"first; default "
+                                              f"{RUN_LOG_DEFAULT_ENTRIES}, "
+                                              f"max {RUN_LOG_MAX_ENTRIES}"},
+                    "contains": {"type": "string",
+                                 "description": "keep only the lines that "
+                                                "hold this text, matched "
+                                                "without case"},
+                },
+                "required": ["which"],
+            },
+        },
+        {
+            "name": "survey_board",
+            "description": "The portfolio board: one row per survey under "
+                           "this chat's root folder, read from the "
+                           "reports that already exist - check states, "
+                           "pending counts, unresolved labels, waivers, "
+                           "and the newest activity. Read-only and free; "
+                           "it writes nothing into any survey. Use it "
+                           "when the chat is rooted at a folder that "
+                           "holds many surveys.",
+            "input_schema": {"type": "object", "properties": {},
+                             "required": []},
         },
         {
             "name": "rerun_check",

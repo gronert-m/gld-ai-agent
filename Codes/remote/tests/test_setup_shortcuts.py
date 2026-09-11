@@ -23,7 +23,8 @@ class ShortcutCase(unittest.TestCase):
         written = setup_shortcuts.write_launchers(self.target)
         self.assertEqual(["dataset-relationships.bat",
                           "harmonization-prep.bat",
-                          "harmonization-readiness.bat"], written)
+                          "harmonization-readiness.bat",
+                          "survey-board.bat"], written)
         text = (self.target / "harmonization-readiness.bat").read_text()
         self.assertIn("run_readiness.py", text)
         self.assertIn("%*", text, "arguments are forwarded")

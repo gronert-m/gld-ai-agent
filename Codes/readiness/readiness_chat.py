@@ -208,7 +208,13 @@ SURVEY_ADDENDUM = """
 
 This session also carries survey tools. Read-only, confined to the survey
 folder: list_files, profile_dataset, compare_datasets, tabulate_column,
-preview_rows, read_document, search_document, read_proposals, diff_reports.
+preview_rows, read_document, search_document, read_proposals, diff_reports,
+read_run_log, survey_board.
+read_run_log reads the survey's own memory as plain sentences, newest
+first: every run, waiver, decline, rename and conversion, with its reason.
+Use it for questions like "what happened on the last run" and "why is this
+file marked WA". survey_board renders one row per survey when the chat is
+rooted at a folder that holds many surveys; it writes nothing.
 Refreshing: rerun_check re-runs data-check (report-only), and
 run_doc_check re-runs the document check and reads back the fresh state.
 run_doc_check is free when every model answer is already cached; when
@@ -218,13 +224,16 @@ after a batch of changes, not after every step; for a question an
 earlier session already answered or waived, read_proposals is free.
 Writing:
 log_proposal appends to the proposals log; assess_readiness writes the one
-readiness verdict; waive records a human dismissal; rename_file and move_file
+readiness verdict; waive records a human dismissal; revoke_waiver removes an
+active waiver so the finding it silenced returns on the next run, and it
+removes every recorded entry for the file; rename_file and move_file
 change real files inside the survey; create_folder makes a missing GLD
 folder; convert_document turns a .doc, .rtf or .odt into .docx and moves the
 original into Doc/archive; split_pdf and merge_pdfs write a new PDF and
 change no source. file_hash is read-only and gives the same checksum
 Get-FileHash does.
-waive, rename_file, move_file, create_folder, convert_document, split_pdf
+waive, revoke_waiver, rename_file, move_file, create_folder,
+convert_document, split_pdf
 and merge_pdfs all require the person at the keyboard to type yes, and you never call them
 unless the user explicitly asked for that exact action - propose first, act
 on instruction. Nothing you have can overwrite or delete a file, and the
@@ -520,6 +529,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                     return survey.waive(
                         str(args.get("target", "")), str(args.get("reason", ""))
                     )
+                if name == "revoke_waiver":
+                    return survey.revoke_waiver(str(args.get("target", "")))
                 if name == "rename_file":
                     return survey.rename_file(
                         str(args.get("path", "")), str(args.get("new_name", ""))
@@ -549,6 +560,12 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                     )
                 if name == "read_proposals":
                     return survey.read_proposals()
+                if name == "read_run_log":
+                    return survey.read_run_log(
+                        str(args.get("which", "")), args.get("last_n"),
+                        str(args.get("contains") or ""))
+                if name == "survey_board":
+                    return survey.survey_board()
                 if name == "rerun_check":
                     return survey.rerun_check()
                 if name == "run_doc_check":

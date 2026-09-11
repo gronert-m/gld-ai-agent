@@ -230,6 +230,10 @@ def sentence(entry: dict[str, Any]) -> str:
     if kind == "waiver_void":
         return (f"The waiver for {_name(get('file'))} is void: "
                 f"{get('why', 'the file changed')}.")
+    if kind == "waiver_revoked":
+        return (f"Revoked the waiver for {_name(get('file'))}. "
+                f"The original reason was: {get('why', 'no reason recorded')}. "
+                "The finding returns on the next run.")
     if kind == "not_filed":
         return f"{_name(get('from'))} was not filed: {get('why', 'no reason recorded')}."
     if kind == "doc_promoted":

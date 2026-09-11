@@ -156,7 +156,14 @@ def _blank(value: Any) -> bool:
 
 
 def _plan_sheet(sheet, label_column: str, key_of, lookup) -> list[dict]:
-    """What would change in one sheet. Reads only, writes nothing."""
+    """What would change in one sheet. Reads only, writes nothing.
+
+    Every change carries the row's stable key: (dataset, variable) for a
+    variable label, (dataset, variable, code) for a value label. A caller
+    that offers a per-proposal choice must hold keys, never row numbers,
+    because a row number can move between the question and the write and
+    a key cannot.
+    """
     headers = _headers(sheet)
     if label_column not in headers or "variable" not in headers:
         return []
@@ -169,14 +176,17 @@ def _plan_sheet(sheet, label_column: str, key_of, lookup) -> list[dict]:
             # An earlier run already decided about this row. Deciding again
             # would relabel a proposal as raw the moment it was written.
             continue
+        key = key_of(sheet, headers, row)
         label = sheet.cell(row, label_at).value
         if not _blank(label):
-            changes.append({"row": row, "mark": RAW, "label": None})
+            changes.append({"row": row, "mark": RAW, "label": None,
+                            "key": key})
             continue
-        found = lookup.get(key_of(sheet, headers, row))
+        found = lookup.get(key)
         if found is None:
             continue
-        changes.append({"row": row, "mark": found[1], "label": found[0]})
+        changes.append({"row": row, "mark": found[1], "label": found[0],
+                        "key": key})
     return changes
 
 
@@ -229,13 +239,23 @@ def plan(workbook_path: Path | str, proposals: dict) -> dict:
         book.close()
 
 
-def apply(workbook_path: Path | str, proposals: dict) -> dict:
+def apply(workbook_path: Path | str, proposals: dict,
+          keys: Iterable[tuple] | None = None) -> dict:
     """Write the proposals into the workbook. Only blank labels are filled.
+
+    ``keys`` narrows the write to a chosen subset. Each key is a change's
+    stable key from the plan: (dataset, variable) for a variable label,
+    (dataset, variable, code) for a value label. None means every
+    proposal, which is the old behavior. Rows whose label came with the
+    dataset are marked raw on every write, chosen subset or not, because
+    the mark records a fact about the dataset and writes no label.
 
     The plan is recomputed here rather than passed in, so the cells are
     checked again against the file as it is NOW. A person may have opened
     the workbook and typed a label in themselves between the question and
-    the answer, and theirs must win.
+    the answer, and theirs must win. The keys make the same guarantee for
+    a chosen subset: the write is aimed by key, never by row number, so a
+    row that moved cannot receive another row's label.
 
     The file is written through a temporary name and moved into place, so
     an interrupted write cannot leave a half-saved workbook where a
@@ -245,6 +265,22 @@ def apply(workbook_path: Path | str, proposals: dict) -> dict:
 
     path = Path(workbook_path)
     outcome = plan(path, proposals)
+    if keys is not None:
+        chosen = {tuple(key) for key in keys}
+        for detail in outcome["sheets"].values():
+            kept = [change for change in detail["changes"]
+                    if change["label"] is None or change["key"] in chosen]
+            filled = [change for change in kept
+                      if change["label"] is not None]
+            detail["changes"] = kept
+            detail["filled"] = len(filled)
+            detail["sure"] = sum(1 for c in filled if c["mark"] == SURE)
+            detail["unsure"] = sum(1 for c in filled if c["mark"] == UNSURE)
+            detail["marked_raw"] = len(kept) - len(filled)
+        outcome["filled"] = sum(d["filled"]
+                                for d in outcome["sheets"].values())
+        outcome["marked_raw"] = sum(d["marked_raw"]
+                                    for d in outcome["sheets"].values())
     if not outcome["filled"] and not outcome["marked_raw"]:
         outcome["written"] = False
         return outcome

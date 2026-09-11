@@ -252,6 +252,106 @@ class WatcherCase(unittest.TestCase):
         self.assertIn("nothing to run.", beat_file.read_text())
         self.assertFalse(watcher.LOCK.exists())
 
+    def test_survey_board_runs_without_chat_and_with_out_routed(self):
+        seen = {}
+
+        def fake_run(command, **kwargs):
+            seen["command"] = command
+            return mock.Mock(returncode=0, stdout="3 survey(s)",
+                             stderr="")
+
+        status = watcher.run_request(
+            self.write_request(command="survey-board"), runner=fake_run)
+        self.assertEqual(0, status["exit_code"])
+        self.assertTrue(str(seen["command"][1]).endswith(
+            "survey_board.py"))
+        self.assertNotIn("--no-chat", seen["command"],
+                         "the board has no chat; the flag would be "
+                         "an unknown argument")
+        out_value = seen["command"][seen["command"].index("--out") + 1]
+        self.assertEqual(str(self.results / "r1" / "board"), out_value,
+                         "the board's own output rides back inside "
+                         "the result")
+
+    def test_survey_board_copies_nothing_from_the_contributor_tree(self):
+        # The request's survey path is a contributor root holding
+        # many surveys. The by-name artifact sweep would push every
+        # survey's reports and collapse same-named files onto one
+        # target path, so the board must skip the copy entirely.
+        for name in ("THA_2003_LFS-Q1", "THA_2004_LFS-Q2"):
+            deep = (self.survey / "THA" / name / "Work"
+                    / "harmonization-readiness" / "metadata")
+            deep.mkdir(parents=True)
+            (deep / "data_log.md").write_text("# one survey's log")
+        watcher.run_request(
+            self.write_request(command="survey-board"),
+            runner=lambda *a, **k: mock.Mock(returncode=0, stdout="",
+                                             stderr=""))
+        self.assertFalse((self.results / "r1" / "artifacts").exists(),
+                         "only the board's own --out files ride back")
+
+    def test_request_run_and_the_watcher_agree_on_commands(self):
+        import request_run
+
+        self.assertIn("survey-board", request_run.COMMANDS)
+        self.assertEqual(set(request_run.COMMANDS),
+                         set(watcher._launchers()),
+                         "a command a request may name must be one "
+                         "the watcher can launch")
+
+    def _main_with_fake_runner(self, stdout: str):
+        """run_request with a fake runner, for main() tests.
+
+        main() calls run_request without a runner argument, and the
+        default runner is the real subprocess.run, bound at function
+        definition. Patching the subprocess module cannot reach that
+        bound default, so the wrapper injects the fake explicitly.
+        """
+        real = watcher.run_request
+
+        def fake_runner(command, **kwargs):
+            return mock.Mock(returncode=0, stdout=stdout, stderr="")
+
+        def wrapped(request, push_logs=True):
+            return real(request, runner=fake_runner,
+                        push_logs=push_logs)
+
+        return mock.patch.object(watcher, "run_request", wrapped)
+
+    def test_the_watcher_writes_a_brief_into_each_result(self):
+        self._patch_tick_files()
+        self.write_request("r1")
+        with self._main_with_fake_runner("readiness: data_ready\n"):
+            self.assertEqual(0, watcher.main(["--no-git"]))
+        brief = (self.results / "r1" / "brief.md").read_text(
+            encoding="utf-8")
+        self.assertIn("readiness: data_ready", brief)
+        self.assertIn("exit 0", brief)
+
+    def test_status_only_writes_no_brief(self):
+        # --status-only keeps the console and the reports local, and
+        # a brief quotes both, so it must stay local too (it is
+        # simply not written).
+        self._patch_tick_files()
+        self.write_request("r1")
+        with self._main_with_fake_runner("secret-ish"):
+            self.assertEqual(0, watcher.main(["--no-git",
+                                              "--status-only"]))
+        self.assertFalse((self.results / "r1" / "brief.md").exists())
+
+    def test_a_broken_digest_does_not_stop_the_tick(self):
+        self._patch_tick_files()
+        self.write_request("r1")
+        # None in sys.modules makes "import digest" raise, the same
+        # way a missing or broken module would.
+        with self._main_with_fake_runner(""), \
+                mock.patch.dict(sys.modules, {"digest": None}):
+            self.assertEqual(0, watcher.main(["--no-git"]))
+        self.assertTrue(
+            (self.results / "r1" / "status.json").exists(),
+            "the result still answers even when the digest breaks")
+        self.assertFalse((self.results / "r1" / "brief.md").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

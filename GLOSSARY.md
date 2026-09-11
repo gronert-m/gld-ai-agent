@@ -101,6 +101,13 @@ changes anything by itself; a person reads it and agrees or not.
   (`DatasetAssembly_PROPOSED.do`, `apply_labels_PROPOSED.do`). The
   saving line is switched off; a person runs it only after reading.
 
+**Label choice.** The proposed workbook labels are offered as one
+numbered list, grouped per dataset. For each group a person types
+`all`, some numbers (like `1-3,7`), or Enter to skip. The one typed
+yes at the end covers exactly the chosen labels. A skipped label
+stays a proposal, and a later run offers it again. Every skip is
+recorded in the data log as a decline.
+
 **Typed yes.** Nothing changes files without a person typing yes at
 the keyboard, one yes per action. Silence, a closed window, or an
 empty line always means no.
@@ -108,7 +115,10 @@ empty line always means no.
 **Waiver.** A person's recorded decision that a finding is acceptable,
 with the reason. The file then shows `WA` on the screen. A waiver is
 tied to the file's exact content: change the file and the waiver dies
-by itself.
+by itself. A person can also revoke a waiver in the chat, behind a
+typed yes: the entry is removed from the store, the removal is
+recorded in the run log with the original reason, and the finding
+returns on the next run.
 
 **Year mismatch.** A document that states its own year, and that year
 is not the survey folder's year. It never blocks the batch; it asks a
@@ -138,6 +148,15 @@ said "no" must not look like a survey nobody opened.
 **Metadata folder.** The one place the shared records live: the two
 run logs, the waivers, the reports. Both commands and the chat agent
 read and write the same folder, so nothing they know can drift apart.
+
+**Survey board.** One table with one row per survey: the recorded
+check states, the pending document actions, the unresolved labels,
+the waivers, and the newest activity. The board only reads the logs
+and reports that already exist. It writes nothing into any survey,
+and it shows every state word exactly as the check recorded it. A
+survey with no log entry reads "never run". Built by
+`survey_board.py`, by the chat's survey_board tool, or through a
+run request rooted at a contributor folder.
 
 **The gate.** `harmonization-prep` refuses to run until the logs say
 the data check and the document check both ended clean. `--force`
@@ -183,6 +202,18 @@ person.
 **Run result.** The folder under `runs/results/<id>/` a finished
 request produces: the full console output, a small status file (exit
 code, machine, times), and copies of the run's own reports.
+
+**Brief.** The one-page summary (`brief.md`) the watcher writes into
+each run result before it is pushed: the verdict, the state words
+from the console, the headline numbers, and each carried-back file
+labelled "this run", "from an earlier run", or "dates rewritten".
+The headline numbers come only from files the run itself wrote.
+
+**Mailbox status.** A report built from local files only
+(`mailbox_status.py`): the pending requests with their age, the
+arrived results with each brief's verdict line, and the watcher's
+heartbeat. Everything is true as of the last pull; the other
+machine may hold newer entries.
 
 **Heartbeat.** One small file on the running machine
 (`runs/.last_tick.txt`) that the watcher rewrites at every tick it

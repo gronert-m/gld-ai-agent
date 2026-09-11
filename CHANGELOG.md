@@ -17,6 +17,87 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-10 — The survey board: one row per survey
+
+**What changed.** A new read-only board shows where every survey
+stands, one row each: the recorded check states, the pending document
+actions, the unresolved labels, the waivers, and the newest activity.
+Point `survey_board.py` at one survey or at a contributor folder that
+holds many. The chat has the same board as a tool, and a run request
+can ask the laptop for it (`--command survey-board`). The board only
+reads the reports and logs that already exist. It writes nothing into
+any survey, makes no model call, and shows every state word exactly
+as the check recorded it. A report file caught mid-write reads
+"unreadable right now", never "never run".
+
+**Why.** With many surveys in flight, "where does each one stand"
+took one command per survey. Now it takes one command.
+
+**What you will see.** A Markdown table on the screen and in
+`board.md`, written into `--out`, never into a survey. A survey
+nobody has run reads "never run" in both check columns.
+
+## 2026-09-10 — Run results arrive pre-summarized, and the mailbox has a status page
+
+**What changed.** Two additions to the remote mailbox. First, the
+watcher now writes a one-page `brief.md` into every run result before
+it pushes: the verdict, the state words from the console, the
+headline numbers, and each carried-back file labelled "this run",
+"from an earlier run", or "dates rewritten". The headline numbers
+come only from files the run itself wrote, because the artifact copy
+can carry files an earlier run left behind. Second,
+`mailbox_status.py` prints the whole mailbox at a glance: pending
+requests with their age, arrived results with each brief's verdict
+line, and the watcher's heartbeat. It reads local files only and
+never runs git, so it says plainly that everything is "as of the
+last pull".
+
+**Why.** Reading a raw console log to learn "did it work" is slow,
+and "is anything still waiting" had no answer at all.
+
+**What you will see.** New results carry a `brief.md` you can read in
+ten seconds. Results from before this change have none, and the
+status page says so instead of guessing.
+
+## 2026-09-10 — Proposed labels are accepted one by one
+
+**What changed.** When harmonization-prep offers to write proposed
+labels into the workbook, the offer is no longer one yes for the
+whole batch. The proposals are shown as a numbered list, grouped per
+dataset. For each group you type `all`, some numbers (like `1-3,7`),
+or Enter to skip. One typed yes at the end covers exactly the chosen
+set. Each write is aimed by the row's stable key, never by its row
+number, so a workbook edited between the question and the answer
+cannot receive a label on the wrong row. Every skip is recorded in
+the data log as a decline, with the count. A run with no keyboard
+writes nothing and logs nothing.
+
+**Why.** One yes covering hundreds of labels is not a real decision.
+
+**What you will see.** A per-dataset chooser before the confirmation
+box. Skipped labels stay in the reports, and a later run offers them
+again.
+
+## 2026-09-10 — The chat reads the survey's memory and can revoke a waiver
+
+**What changed.** Two new chat tools. `read_run_log` reads the data
+log or the doc log as plain sentences, newest first, with an optional
+text filter: every run, waiver, decline, rename, and conversion, with
+its reason. It is read-only and free. `revoke_waiver` removes the
+active waiver for one file, behind a typed yes: the chat shows the
+original reason first, every recorded entry for the file is removed
+together, the removal lands in the run log, and the finding returns
+on the next run. A chat rooted at a contributor folder can also call
+the survey board as a tool.
+
+**Why.** "What happened on the last run" and "why is this file marked
+WA" had answers only in the raw log files, and a wrong waiver could
+only be edited by hand.
+
+**What you will see.** The chat answers history questions from the
+log's own words. A revoked waiver shows its removal in `doc_log.md`,
+and the next doc check reports the finding again.
+
 ## 2026-09-10 — The workbook is built by Python, proven equal to Stata's (`55766c4`)
 
 **Update, same day.** On Angelo's direction the Python engine is now

@@ -14,9 +14,10 @@ scheduler (Windows Task Scheduler, or cron). Each tick:
      the pipeline treats no answer as no, so a requested run can look
      and report but can never change survey files or spend money.
   3. Write what happened under runs/results/<id>/: the full console
-     output, a small status file, and copies of the run logs and key
-     reports. Commit and push, so the requesting machine can pull and
-     read the trace.
+     output, a small status file, copies of the run logs and key
+     reports, and a one-page brief.md summary (see digest.py).
+     Commit and push, so the requesting machine can pull and read
+     the trace.
   4. Rewrite runs/.last_tick.txt: the time and what the tick did,
      including a crash. The file stays local, never pushed. It is the
      robot's proof of life; a glance at it answers "is the watcher
@@ -68,6 +69,9 @@ def _launchers() -> dict[str, list[str]]:
         "dataset-relationships":
             [sys.executable,
              str(codes / "relationships" / "dataset_relationships.py")],
+        "survey-board":
+            [sys.executable,
+             str(codes / "readiness" / "survey_board.py")],
         "setup-shortcuts":
             [sys.executable, str(codes / "remote" / "setup_shortcuts.py")],
     }
@@ -76,6 +80,23 @@ def _launchers() -> dict[str, list[str]]:
 # Maintenance commands act on this machine's own setup, not on a
 # survey: no --no-chat, and no survey reports to carry back.
 MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts"})
+
+# These commands have no chat, so --no-chat would be an unknown
+# argument and an instant error.
+NO_CHAT_EXEMPT = frozenset({"dataset-relationships", "survey-board"}) \
+    | MAINTENANCE_COMMANDS
+
+# These commands get an --out folder inside the result, so their own
+# reports ride back with the console.
+OUT_SUBDIR = {"dataset-relationships": "relationships",
+              "survey-board": "board"}
+
+# The artifact copy sweeps the WHOLE tree under the request's survey
+# path for files with artifact names. The board's survey path is a
+# contributor root holding many surveys, so that sweep would push
+# every survey's reports and collapse same-named files onto one
+# target path. The board carries back only its own --out files.
+NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board"})
 
 
 # The flags a request may carry, per command. A remote run can look
@@ -87,6 +108,7 @@ ALLOWED_REQUEST_FLAGS = {
     "harmonization-readiness": frozenset({"--no-chat", "--no-docs"}),
     "harmonization-prep": frozenset({"--no-chat", "--force"}),
     "dataset-relationships": frozenset(),
+    "survey-board": frozenset(),
     "setup-shortcuts": frozenset(),
 }
 
@@ -181,14 +203,12 @@ def run_request(request: dict, runner=subprocess.run,
     else:
         command = [*launcher, str(survey), *extra]
         name = str(request.get("command") or "")
-        if name != "dataset-relationships" \
-                and name not in MAINTENANCE_COMMANDS \
-                and "--no-chat" not in extra:
+        if name not in NO_CHAT_EXEMPT and "--no-chat" not in extra:
             # A chat with no keyboard is a hang, not a conversation.
             command.append("--no-chat")
-        if request.get("command") == "dataset-relationships" \
-                and "--out" not in extra:
-            command += ["--out", str(out_dir / "relationships")]
+        subdir = OUT_SUBDIR.get(name)
+        if subdir and "--out" not in extra:
+            command += ["--out", str(out_dir / subdir)]
         status["command"] = command
         try:
             completed = runner(command, capture_output=True, text=True,
@@ -209,7 +229,7 @@ def run_request(request: dict, runner=subprocess.run,
             console = ""
         if push_logs:
             (out_dir / "console.log").write_text(console, encoding="utf-8")
-            if name not in MAINTENANCE_COMMANDS:
+            if name not in NO_ARTIFACT_COPY:
                 _copy_artifacts(survey, out_dir)
         else:
             local = out_dir / "console.local.log"
@@ -234,6 +254,22 @@ def _copy_artifacts(survey: Path, out_dir: Path) -> None:
                 shutil.copy2(path, target)
             except OSError:
                 continue
+
+
+def _write_brief(out_dir: Path) -> None:
+    """Summarize the result into brief.md before it is committed.
+
+    A digest fault must not stop the tick: the result still carries
+    status.json and console.log, so the error is only printed. The
+    import sits inside the function so a broken or missing digest
+    module cannot stop the watcher from starting.
+    """
+    try:
+        import digest
+        digest.write_brief(out_dir)
+    except Exception as exc:  # noqa: BLE001 - the tick must go on
+        print(f"could not write brief.md for {out_dir.name}: "
+              f"{type(exc).__name__}: {exc}", file=sys.stderr)
 
 
 def _git(*args: str) -> int:
@@ -327,6 +363,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"running {request['id']} ...")
             status = run_request(request,
                                  push_logs=not args.status_only)
+            if not args.status_only:
+                # A brief quotes console lines and report numbers, so
+                # --status-only (keep the logs local) skips it too.
+                _write_brief(RESULTS / request["id"])
             word = (f"exit {status['exit_code']}"
                     if status.get("exit_code") is not None
                     else f"refused: {status.get('refused')}")
