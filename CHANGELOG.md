@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-11 — The label step reads .xls documents (`see next push for hash`)
+## 2026-09-11 — The label step reads .xls documents (`aad4bd1`)
 
 **What changed.** The label-proposal step can now read old-format
 .xls files. They were ranked as candidate documents all along (the
