@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-11 — The label screen asks the two basic questions (`see next push for hash`)
+## 2026-09-11 — The label screen asks the two basic questions (`8e8ff2c`)
 
 **What changed.** The completeness screen is now exactly the two
 questions a person has. First it presents, with names: how many
