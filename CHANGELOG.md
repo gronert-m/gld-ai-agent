@@ -17,6 +17,27 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-11 — The chat writes chosen labels; the integration proof ran (`see next push for hash`)
+
+**What changed.** The chat gains apply_label_proposals: with no
+numbers it lists the WRITABLE proposals (built from the workbook
+plan, so a number always names a change the write can make); with
+numbers like 1-3,7 or all it writes exactly those behind one typed
+yes, blank cells only. The tool had fallen between two owners in
+the tool wave; the integration proof against the real chat caught
+it, and every proof ran against the real surfaces: the real
+harmonization-prep command showed the label chooser, wrote the one
+chosen label, and logged both the yes and the skip; the watcher's
+own main loop produced board.md and a pre-written brief.md for a
+survey-board request; and the chat answered through read_run_log,
+survey_board, and the new tool.
+
+**Why.** Angelo's rule: a tool is not done when its tests pass; it
+is done when it appears where a person stands.
+
+**What you will see.** "apply label proposals" works in the chat,
+and the pipeline's own chooser keeps working exactly as before.
+
 ## 2026-09-10 — The survey board: one row per survey (`c37901d`)
 
 **What changed.** A new read-only board shows where every survey

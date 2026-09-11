@@ -564,6 +564,9 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                     return survey.read_run_log(
                         str(args.get("which", "")), args.get("last_n"),
                         str(args.get("contains") or ""))
+                if name == "apply_label_proposals":
+                    return survey.apply_label_proposals(
+                        str(args.get("numbers") or ""))
                 if name == "survey_board":
                     return survey.survey_board()
                 if name == "rerun_check":

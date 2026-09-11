@@ -1907,6 +1907,10 @@ def archive_originals(doc_dir: Path, originals: list[Path],
     return result
 
 
+# This function has no production caller since the sequenced session
+# absorbed the pre-read conversion offer into phase 1. Its tests still
+# pin convert_one consent seams, so it stays until a considered pass
+# verifies the plan-loop tests cover every one of those pins.
 def offer_conversion(doc_dir: Path, confirm: Any = None,
                      log: Any = None) -> dict[str, Any]:
     """Offer to convert the documents this pipeline cannot open, and do it.

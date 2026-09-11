@@ -1292,6 +1292,123 @@ class SurveyTools:
         return (f"wrote {rel}: {total} pages. Contents: " + "; ".join(contents)
                 + f". Each source is a bookmark. Recorded in {CHANGES_FILENAME}.")
 
+    def _label_proposal_menu(self):
+        """The numbered, writable label proposals, deterministic.
+
+        Built from workbook_labels.plan over the one workbook, so a
+        number always names a change the write can actually make (a
+        blank cell in an existing row). A proposal for a variable the
+        workbook does not hold is never offered; the pipeline's own
+        chooser follows the same rule.
+        """
+        varprofile = str(Path(__file__).resolve().parent.parent
+                         / "varprofile")
+        if varprofile not in sys.path:
+            sys.path.insert(0, varprofile)
+        import workbook_labels  # noqa: PLC0415
+
+        if self.metadata_dir is None:
+            return None, None, None, _NO_LOG_HOME
+        reports = sorted(self.metadata_dir.rglob(
+            "document_label_proposals.json"))
+        proposals = workbook_labels.load_proposals(reports)
+        books = workbook_labels.find_workbooks(self.root)
+        if not books:
+            return None, None, None, (
+                "no harmonizer workbook under this survey's Work "
+                "folder; run harmonization-prep first.")
+        if len(books) > 1:
+            return None, None, None, (
+                f"{len(books)} harmonizer workbooks found, so none was "
+                "chosen: " + ", ".join(b.name for b in books))
+        outline = workbook_labels.plan(books[0], proposals)
+        menu = []
+        for sheet_name in sorted(outline.get("sheets") or {}):
+            for change in outline["sheets"][sheet_name]["changes"]:
+                if change.get("label") is None:
+                    continue
+                key = tuple(change["key"])
+                shown = " ".join(str(part) for part in key)
+                menu.append((key, f'{shown}: "{change["label"]}"'))
+        menu.sort(key=lambda item: item[0])
+        return menu, proposals, books[0], None
+
+    def apply_label_proposals(self, numbers="", confirm=input) -> str:
+        """List the writable label proposals, or write a chosen subset.
+
+        With no numbers: the numbered listing, read-only. With numbers
+        ("1,3", "1-4", or "all"): the chosen labels are written into
+        the harmonizer workbook behind one typed yes, blank cells
+        only, the same rule the pipeline's own chooser follows.
+        """
+        menu, proposals, book, problem = self._label_proposal_menu()
+        if problem:
+            return problem
+        if not menu:
+            return ("no writable label proposals for this survey; run "
+                    "harmonization-prep's label step first.")
+        listing = "\n".join(f"  {i}. {line}"
+                            for i, (_, line) in enumerate(menu, 1))
+        if not str(numbers).strip():
+            return (f"{len(menu)} writable label proposal(s):\n"
+                    f"{listing}\n"
+                    "Call again with numbers (like 1-3,7) or all to "
+                    "write a chosen set.")
+        text = str(numbers).strip().lower()
+        chosen: set[int] = set()
+        if text == "all":
+            chosen = set(range(1, len(menu) + 1))
+        else:
+            try:
+                for part in text.split(","):
+                    part = part.strip()
+                    if "-" in part:
+                        low, high = part.split("-", 1)
+                        chosen.update(range(int(low), int(high) + 1))
+                    elif part:
+                        chosen.add(int(part))
+            except ValueError:
+                return ("numbers look like 1-3,7 or all; nothing was "
+                        "written.")
+        bad = [n for n in chosen if n < 1 or n > len(menu)]
+        if bad:
+            return (f"there is no proposal {bad[0]}; the list runs 1 "
+                    f"to {len(menu)}. Nothing was written.")
+        varprofile = str(Path(__file__).resolve().parent.parent
+                         / "varprofile")
+        if varprofile not in sys.path:
+            sys.path.insert(0, varprofile)
+        import workbook_labels  # noqa: PLC0415
+
+        keys = {menu[n - 1][0] for n in sorted(chosen)}
+        picked = [menu[n - 1][1] for n in sorted(chosen)]
+        ui.confirm_panel("write labels into the workbook", [
+            f"The chat proposes to WRITE {len(keys)} chosen label(s) "
+            f"into {book.name}:",
+            *[f"  {line}" for line in picked[:10]],
+            *(["  ..."] if len(picked) > 10 else []),
+            "Only BLANK cells are filled; the raw datasets are not "
+            "touched.",
+        ])
+        answer = confirm("  Type yes to write the chosen labels: ")
+        if not ui.is_yes(str(answer).strip().lower()):
+            self._record_decline(
+                f"write {len(keys)} chosen label(s) into {book.name}",
+                "Data/x")
+            return ("the person at the keyboard did not confirm; "
+                    "nothing was written.")
+        outcome = workbook_labels.apply(book, proposals, keys=keys)
+        log = self._run_log("Data/x")
+        if log is not None:
+            log.record("consent", actor="person via chat", answer="yes",
+                       question=(f"write {len(keys)} chosen label(s) "
+                                 f"into {book.name}")[:120],
+                       labels=len(keys))
+        written = outcome.get("filled", len(keys)) if isinstance(
+            outcome, dict) else len(keys)
+        return (f"{written} label(s) written into {book.name}. Blank "
+                "cells only; the rest of the proposals stay recorded.")
+
     def promote_doc(self, confirm=input) -> str:
         """Copy the settled Doc into the harmonized _A_GLD folder.
 
@@ -2489,6 +2606,27 @@ def tool_schemas() -> list[dict]:
                                                 "without case"},
                 },
                 "required": ["which"],
+            },
+        },
+        {
+            "name": "apply_label_proposals",
+            "description": "List the writable label proposals for this "
+                           "survey, or write a chosen subset into the "
+                           "harmonizer workbook. Call with no numbers "
+                           "to see the numbered list; call with "
+                           "numbers like 1-3,7 or all to write those "
+                           "labels behind one typed yes. Blank cells "
+                           "only; the raw datasets are never touched.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "numbers": {
+                        "type": "string",
+                        "description": "empty to list; 1-3,7 or all "
+                                       "to write",
+                    },
+                },
+                "required": [],
             },
         },
         {
