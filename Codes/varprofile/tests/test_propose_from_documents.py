@@ -484,7 +484,10 @@ class TestDocumentGathering(unittest.TestCase):
         ])
         self.assertEqual([d["file"] for d in used], ["codebook.txt"])
         notes = {d["file"]: d["note"] for d in skipped}
-        self.assertIn("no text extractor", notes["legacy.doc"])
+        # ASSERTION CHANGED with the .xls extractor land: a .doc's skip
+        # note now names its remedy (the conversion to .docx) instead of
+        # the generic no-extractor sentence.
+        self.assertIn("conversion", notes["legacy.doc"])
         self.assertEqual(notes["gone.pdf"], "missing")
 
     def test_paths_outside_the_survey_are_refused(self):
@@ -637,6 +640,45 @@ class TestRealAdapterOffline(unittest.TestCase):
         sent = json.dumps(client.calls[0], default=str)
         self.assertIn("codebook.txt", sent)
         self.assertIn("sex", sent)
+
+
+class TestXlsExtraction(unittest.TestCase):
+    """The .xls reader: the most common document format in older
+    deliveries becomes readable text; the .doc note names the fix."""
+
+    FIXTURE = Path(__file__).resolve().parent / "fixtures" / "layout_sample.xls"
+
+    def test_a_real_xls_extracts_to_text(self):
+        text, note = pfd.extract_document_text(
+            self.FIXTURE)
+        self.assertIn("What is your age?", text)
+        self.assertIn("### sheet", text)
+        self.assertEqual("", note)
+
+    def test_a_doc_file_names_the_conversion_remedy(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "old_format.doc"
+            path.write_bytes(b"\xd0\xcf\x11\xe0 fake")
+            text, note = pfd.extract_document_text(path)
+        self.assertEqual("", text)
+        self.assertIn("conversion", note)
+        self.assertIn(".docx", note)
+
+    def test_gather_uses_an_xls_candidate(self):
+        import shutil
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            doc = root / "Doc" / "Questionnaires"
+            doc.mkdir(parents=True)
+            shutil.copy2(self.FIXTURE, doc / "TST_2020_LFS_Q-Main.xls")
+            used, skipped = pfd.gather_documents(
+                root, [{"file": "Doc/Questionnaires/TST_2020_LFS_Q-Main.xls"}])
+        self.assertEqual(1, len(used), skipped)
+        self.assertIn("What is your age?", used[0]["text"])
 
 
 if __name__ == "__main__":

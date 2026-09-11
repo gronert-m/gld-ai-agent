@@ -246,10 +246,26 @@ def extract_document_text(path: Path) -> tuple[str, str]:
                     parts.append(" | ".join("" if v is None else str(v)
                                             for v in row))
             return "\n".join(parts), ""
+        if suffix == ".xls":
+            import xlrd  # noqa: PLC0415
+
+            book = xlrd.open_workbook(str(path))
+            parts = []
+            for sheet in book.sheets()[:12]:
+                parts.append(f"### sheet {sheet.name}")
+                for row_index in range(min(sheet.nrows, 200)):
+                    row = sheet.row_values(row_index)[:20]
+                    parts.append(" | ".join("" if value in ("", None)
+                                            else str(value)
+                                            for value in row))
+            return "\n".join(parts), ""
         if suffix in {".txt", ".md", ".csv"}:
             return path.read_text(encoding="utf-8", errors="replace"), ""
     except Exception as exc:
         return "", f"unreadable: {type(exc).__name__}: {exc}"
+    if suffix == ".doc":
+        return "", ("old Word format; the doc check offers a conversion "
+                    "to .docx, and the converted copy is readable here")
     return "", f"no text extractor for {suffix}"
 
 

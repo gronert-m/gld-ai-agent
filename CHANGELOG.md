@@ -17,6 +17,24 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-11 — The label step reads .xls documents (`see next push for hash`)
+
+**What changed.** The label-proposal step can now read old-format
+.xls files. They were ranked as candidate documents all along (the
+Thai layouts and questionnaires are exactly this format, and the
+xlrd dependency was already installed for them), but the text
+extractor had no .xls branch, so every one was skipped and a survey
+whose documents are .xls plus scanned PDFs ended with "no readable
+documents". A .doc file's skip note now also names its remedy: the
+doc check's conversion to .docx.
+
+**Why.** Angelo ran the label step on the laptop and got the flag;
+the trace led to the missing extractor branch, not to the ranking.
+
+**What you will see.** On THA and its siblings the label step now
+reads the .xls layouts and questionnaires. A scanned PDF stays an
+honest skip: "no text layer (a scanned PDF needs a person)".
+
 ## 2026-09-11 — The chat writes chosen labels; the integration proof ran (`38d2d9e`)
 
 **What changed.** The chat gains apply_label_proposals: with no
