@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-11 — Stata joins the loop: merges proven by running
+## 2026-09-11 — Stata joins the loop: merges proven by running (`c2ad1c2`)
 
 **What changed.** Three tools arrived together. First, a guarded
 `run_stata` verb in the chat: you show it Stata code, type yes, and it
