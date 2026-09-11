@@ -17,6 +17,27 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-11 — The label screen asks the two basic questions (`see next push for hash`)
+
+**What changed.** The completeness screen is now exactly the two
+questions a person has. First it presents, with names: how many
+variables have no label, and how many categorical variables have
+codes without labels (a text-coded variable is listed apart, with
+encoding named as its fix). Then it asks them: "fill in the missing
+variable labels?" and "fill in the missing category labels?", each
+its own consent, and only the consented kind is proposed and
+offered into the workbook. The accounting table (complete, exact,
+partial) left the screen and lives in the report. The profile step
+also says what it does in plain words: "Creating the variable and
+category profiles" and, when done, "Compiled in <the workbook
+path>". Both changes supersede yesterday's tier wording; the tier
+tests were rewritten to the new spec, declared in place.
+
+**Why.** Angelo's words: stop flagging issues; it is this simple.
+
+**What you will see.** Two lines of names, two questions, and a
+workbook path.
+
 ## 2026-09-11 — The completeness screen names the variables (`2fd1a9f`)
 
 **What changed.** Under the counts table, the screen now answers the

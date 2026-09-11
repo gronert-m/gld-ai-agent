@@ -117,9 +117,7 @@ def build_the_profiles(survey: Path, out_root: Path) -> None:
     # equivalence tests in varprofile/tests holding it cell for cell
     # equal to Stata's output. Stata stays as the fallback engine and
     # as the verifier inside those tests.
-    print("   building from the raw datasets with the Python engine "
-          "(proven cell for cell equal to Stata's workbook). Nothing "
-          "is written back to them.")
+    print("   Creating the variable and category profiles.")
     try:
         result = build_profiles.build(survey, out_root, stata_exe or "",
                                       engine="python")
@@ -133,10 +131,8 @@ def build_the_profiles(survey: Path, out_root: Path) -> None:
         print(f"   not built: {type(exc).__name__}: {exc}")
         return
     if result["status"] == "built":
-        engine = result.get("engine") or "stata"
-        print(f"   {len(result.get('datasets', []))} dataset(s) profiled "
-              f"by the {engine} engine.")
-        print(f"   {Path(result['workbook']).name}")
+        print(f"   {len(result.get('datasets', []))} dataset(s) "
+              f"profiled. Compiled in {result['workbook']}")
         return
     print(f"   not built: {result['reason'] or result['status']}")
     print("   The completeness check still runs; it reads the datasets "
@@ -227,7 +223,9 @@ LABEL_WRITE_EXPLAINER = [
 
 
 def write_labels_to_workbook(survey: Path, label_gaps: list, override,
-                             metadata_dir: Path) -> None:
+                             metadata_dir: Path,
+                             kinds: frozenset = frozenset(
+                                 {"variables", "values"})) -> None:
     """Offer each proposed label for acceptance, grouped per dataset.
 
     The raw datasets are never touched. The workbook is the profiler's
@@ -260,6 +258,12 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
     reports = [Path(target) / "document_label_proposals.json"
                for _, target in label_gaps]
     proposals = workbook_labels.load_proposals(reports)
+    # The person consented per kind. Emptying the other kind here
+    # filters the plan, the chooser, and the write in one move.
+    if "variables" not in kinds:
+        proposals["variables"] = {}
+    if "values" not in kinds:
+        proposals["values"] = {}
     for name in proposals.get("collided_datasets") or []:
         print(f"   {name}: two datasets in different folders share this "
               "file name, and the workbook keys rows by the bare name. "
@@ -406,42 +410,39 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
               "reports, and a later run offers them again.")
 
 
-GAP_TIER_CAP = 8
-
-# The tiers a person acts on, in the order a person fixes them: first
-# the variables with no one-sentence label, then the coded variables
-# whose codes have no meanings, then the text-coded ones that need
-# encoding. Each tier names the remedy in its heading.
-GAP_TIERS = (
-    ("no_variable_label", "missing the variable label"),
-    ("no_value_labels", "codes without meanings"),
-    ("partial_value_labels", "some codes without meanings"),
-    ("string_coded", "text codes; the fix is to encode"),
-)
+GAP_NAME_CAP = 8
 
 
-def tiered_gap_lines(summary: dict) -> list[str]:
-    """The variables that need a person, by name, grouped by remedy.
+def simple_gap_blocks(summary: dict) -> tuple[list[str], list[str], list[str]]:
+    """The two basic questions, answered with names.
 
-    The counts row answers the auditor; this answers the person: WHICH
-    variables, and what kind of fix each group needs. Long groups are
-    capped and say how many more the report holds, so the screen stays
-    one glance and the full list stays one click away.
+    Returns (variables with no label, categorical variables with codes
+    that have no labels, text-coded variables whose fix is to encode).
+    The two gaps are independent flags on each record, so one variable
+    can appear in both lists, and each list feeds its own question.
     """
-    grouped: dict[str, list[str]] = {}
+    no_label: list[str] = []
+    no_categories: list[str] = []
+    to_encode: list[str] = []
     for record in summary.get("variables", []):
-        grouped.setdefault(str(record.get("status")), []).append(
-            str(record.get("variable")))
-    lines: list[str] = []
-    for status, heading in GAP_TIERS:
-        names = grouped.get(status) or []
-        if not names:
-            continue
-        shown = ", ".join(names[:GAP_TIER_CAP])
-        more = len(names) - GAP_TIER_CAP
-        tail = f", and {more} more in the report" if more > 0 else ""
-        lines.append(f"{heading} ({len(names)}): {shown}{tail}")
-    return lines
+        name = str(record.get("variable"))
+        if record.get("needs_variable_label"):
+            no_label.append(name)
+        if record.get("status") == "string_coded":
+            to_encode.append(name)
+        elif record.get("needs_value_labels"):
+            unlabelled = record.get("unlabelled_count", 0)
+            observed = record.get("observed_count", 0)
+            no_categories.append(
+                f"{name} ({unlabelled} of {observed} codes)")
+    return no_label, no_categories, to_encode
+
+
+def _named_line(dataset: str, count_phrase: str, names: list[str]) -> str:
+    shown = ", ".join(names[:GAP_NAME_CAP])
+    more = len(names) - GAP_NAME_CAP
+    tail = f", and {more} more in the report" if more > 0 else ""
+    return f"{dataset}: {len(names)} {count_phrase}: {shown}{tail}"
 
 
 def completeness_row(totals: dict, datasets: int) -> tuple[str, str]:
@@ -576,7 +577,9 @@ def main(argv: list[str] | None = None) -> int:
                              if len(datasets) > 1 else metadata_dir)
         rows: list[list[Any]] = []
         notes: list[str] = []
-        gap_lines: list[str] = []
+        var_gap_lines: list[str] = []
+        cat_gap_lines: list[str] = []
+        encode_lines: list[str] = []
         for dataset in datasets:
             try:
                 summary = varcomplete.check(survey, dataset)
@@ -608,8 +611,21 @@ def main(argv: list[str] | None = None) -> int:
             ])
             if unresolved:
                 label_gaps.append((dataset, target))
-                for line in tiered_gap_lines(summary):
-                    gap_lines.append(f"{dataset.name}: {line}")
+                no_label, no_cats, encode = simple_gap_blocks(summary)
+                if no_label:
+                    var_gap_lines.append(_named_line(
+                        dataset.name, "variable(s) without a label",
+                        no_label))
+                if no_cats:
+                    cat_gap_lines.append(_named_line(
+                        dataset.name,
+                        "categorical variable(s) with codes that have "
+                        "no labels", no_cats))
+                if encode:
+                    encode_lines.append(_named_line(
+                        dataset.name,
+                        "text-coded variable(s); the fix is to encode",
+                        encode))
             elif varproposals is not None:
                 varproposals.remove_stale_outputs(target)
         if rows:
@@ -617,21 +633,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{len(datasets)} datasets: {totals['variables']} variables, "
                   f"{totals['complete']} complete, {totals['unresolved']} "
                   f"unresolved in {gapped} dataset(s)")
-            rows.sort(key=lambda r: (-_as_int(r[5][0]), r[0][0]))
-            ui.flat_table(
-                ["dataset", "variables", "complete", "exact", "partial",
-                 "unresolved", "note"], rows,
-                justify={"variables": "right", "complete": "right",
-                         "exact": "right", "partial": "right",
-                         "unresolved": "right", "note": "right"})
+            # The full accounting table lives in the report. The screen
+            # answers the two basic questions with names.
+            for line in var_gap_lines:
+                print(f"  {line}")
+            for line in cat_gap_lines:
+                print(f"  {line}")
+            for line in encode_lines:
+                print(f"  {line}")
             if notes:
                 ui.footnotes(f"Notes ({len(notes)})", notes)
-            ui.styled("complete = every label known · exact = closed from an "
-                      "exact source · partial = some labels recovered", "dim")
-            if gap_lines:
-                print("What needs a person, by name:")
-                for line in gap_lines:
-                    print(f"  {line}")
     if varcomplete is not None and datasets:
         mark, finding = completeness_row(totals, len(datasets))
         board_row(mark, "variable completeness", finding,
@@ -658,7 +669,26 @@ def main(argv: list[str] | None = None) -> int:
         label_gap_count=len(label_gaps) if varproposals is not None else 0,
         doc_dir=None, documents=0, misfiled=0, labels_reason=labels_reason,
     )
-    labels_approved = step_consent(labels_action, labels_lines, "label proposals")
+    fill_variables = fill_categories = False
+    if labels_action != "ask":
+        approved = step_consent(labels_action, labels_lines,
+                                "label proposals")
+        fill_variables = fill_categories = approved
+    else:
+        ui.step("label proposals")
+        for line in labels_lines:
+            print("   " + line)
+        if var_gap_lines:
+            fill_variables = ask_to(
+                "fill in the missing variable labels", [],
+                "billable model calls: fill the missing variable labels")
+        if cat_gap_lines:
+            fill_categories = ask_to(
+                "fill in the missing category labels", [],
+                "billable model calls: fill the missing category labels")
+        if not (fill_variables or fill_categories):
+            print("   skipped: not confirmed. No model call was made.")
+    labels_approved = fill_variables or fill_categories
     if labels_action == "ask" and not labels_approved:
         labels_skip_reason = "not confirmed"
 
@@ -736,7 +766,10 @@ def main(argv: list[str] | None = None) -> int:
                   format_elapsed(time.perf_counter() - started))
 
     write_labels_to_workbook(survey, label_gaps,
-                             getattr(args, "workbook", None), metadata_dir)
+                             getattr(args, "workbook", None), metadata_dir,
+                             kinds=frozenset(
+                                 ({"variables"} if fill_variables else set())
+                                 | ({"values"} if fill_categories else set())))
 
     ui.step("summary")
     print_board()

@@ -224,38 +224,44 @@ class TestDatasetRelationshipsRanAsPartOfPrep(unittest.TestCase):
         self.assertIn("Dataset relationships", checks)
 
 
-class TestTieredGapLines(unittest.TestCase):
-    """The screen names the variables that need a person, by remedy."""
+class TestSimpleGapBlocks(unittest.TestCase):
+    """The two basic questions, answered with names. These tests
+    supersede the one-day-old tier tests: Angelo simplified the spec
+    to the two independent gap lists, so the tier grouping went."""
 
-    def _summary(self, statuses):
-        return {"variables": [
-            {"variable": f"v{i}", "status": status}
-            for i, status in enumerate(statuses, 1)]}
+    def _summary(self, records):
+        return {"variables": records}
 
-    def test_groups_appear_in_remedy_order_with_names(self):
-        lines = prep.tiered_gap_lines(self._summary(
-            ["no_value_labels", "no_variable_label", "string_coded",
-             "complete"]))
-        self.assertEqual(3, len(lines))
-        self.assertTrue(lines[0].startswith(
-            "missing the variable label (1): v2"))
-        self.assertTrue(lines[1].startswith(
-            "codes without meanings (1): v1"))
-        self.assertIn("encode", lines[2])
+    def test_the_two_gaps_are_independent_and_can_overlap(self):
+        no_label, no_cats, encode = prep.simple_gap_blocks(self._summary([
+            {"variable": "both", "needs_variable_label": True,
+             "needs_value_labels": True, "status": "no_variable_label",
+             "unlabelled_count": 3, "observed_count": 5},
+            {"variable": "only_label", "needs_variable_label": True,
+             "status": "no_variable_label"},
+            {"variable": "fine", "status": "complete"},
+        ]))
+        self.assertEqual(["both", "only_label"], no_label)
+        self.assertEqual(["both (3 of 5 codes)"], no_cats)
+        self.assertEqual([], encode)
 
-    def test_a_long_group_is_capped_and_counted(self):
-        lines = prep.tiered_gap_lines(self._summary(
-            ["no_variable_label"] * 12))
-        self.assertEqual(1, len(lines))
-        self.assertIn("(12):", lines[0])
-        self.assertIn("and 4 more in the report", lines[0])
-        self.assertEqual(8, lines[0].count("v")
-                         - lines[0].count("variable"),
-                         "eight names shown, no more")
+    def test_a_text_coded_variable_goes_to_encode_not_categories(self):
+        no_label, no_cats, encode = prep.simple_gap_blocks(self._summary([
+            {"variable": "sex_str", "needs_value_labels": True,
+             "status": "string_coded"},
+        ]))
+        self.assertEqual([], no_cats,
+                         "encoding is its own fix, not a label gap")
+        self.assertEqual(["sex_str"], encode)
 
-    def test_a_complete_dataset_yields_no_lines(self):
-        self.assertEqual([], prep.tiered_gap_lines(
-            self._summary(["complete", "complete"])))
+    def test_the_named_line_caps_at_eight_and_counts_the_rest(self):
+        line = prep._named_line("lfs.dta", "variable(s) without a label",
+                                [f"v{i}" for i in range(1, 13)])
+        self.assertIn("12 variable(s) without a label", line)
+        self.assertIn("v8", line)
+        self.assertNotIn("v9", line)
+        self.assertIn("and 4 more in the report", line)
+
 
 
 if __name__ == "__main__":
