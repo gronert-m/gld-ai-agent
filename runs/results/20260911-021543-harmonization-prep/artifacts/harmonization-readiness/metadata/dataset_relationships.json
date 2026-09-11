@@ -1,0 +1,193 @@
+{
+  "datasets": [
+    {
+      "name": "changwad_subnatid2_prev.dta",
+      "rows": 77,
+      "variables": 2,
+      "gld_shaped": 1,
+      "signals": [
+        {
+          "variable": "subnatid2",
+          "gld_target": "age",
+          "why": "integers from 10 to 96 with 77 distinct values: the shape of age"
+        }
+      ],
+      "verdict": "CONSIDER",
+      "why": "1 GLD-shaped variable(s); first: subnatid2, integers from 10 to 96 with 77 distinct values: the shape of age"
+    },
+    {
+      "name": "lfs461.dta",
+      "rows": 213993,
+      "variables": 61,
+      "gld_shaped": 29,
+      "signals": [
+        {
+          "variable": "reg",
+          "gld_target": "strata/psu",
+          "why": "5 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "cwd",
+          "gld_target": "age",
+          "why": "integers from 10 to 96 with 76 distinct values: the shape of age"
+        },
+        {
+          "variable": "area",
+          "gld_target": "a binary (sex/urban/employed)",
+          "why": "two codes ['1', '2'] split 58%/42%: the shape of a GLD yes-no variable"
+        },
+        {
+          "variable": "rota_gr",
+          "gld_target": "strata/psu",
+          "why": "4 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "hh_mem",
+          "gld_target": "strata/psu",
+          "why": "19 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "listing",
+          "gld_target": "age",
+          "why": "integers from 0 to 98 with 74 distinct values: the shape of age"
+        },
+        {
+          "variable": "rela",
+          "gld_target": "strata/psu",
+          "why": "10 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "sex",
+          "gld_target": "a binary (sex/urban/employed)",
+          "why": "two codes ['1', '2'] split 53%/47%: the shape of a GLD yes-no variable"
+        },
+        {
+          "variable": "age",
+          "gld_target": "age",
+          "why": "integers from 0 to 98 with 99 distinct values: the shape of age"
+        },
+        {
+          "variable": "mrstat",
+          "gld_target": "strata/psu",
+          "why": "6 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "study",
+          "gld_target": "a binary (sex/urban/employed)",
+          "why": "two codes ['1.0', '2.0'] split 69%/31%: the shape of a GLD yes-no variable"
+        },
+        {
+          "variable": "grade",
+          "gld_target": "age",
+          "why": "integers from 0 to 99 with 88 distinct values: the shape of age"
+        },
+        {
+          "variable": "wklw",
+          "gld_target": "a binary (sex/urban/employed)",
+          "why": "two codes ['1.0', '2.0'] split 67%/33%: the shape of a GLD yes-no variable"
+        },
+        {
+          "variable": "absent",
+          "gld_target": "a binary (sex/urban/employed)",
+          "why": "two codes ['1.0', '2.0'] split 61%/39%: the shape of a GLD yes-no variable"
+        },
+        {
+          "variable": "reunwk",
+          "gld_target": "strata/psu",
+          "why": "7 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "dr_seek",
+          "gld_target": "strata/psu",
+          "why": "6 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "everwk",
+          "gld_target": "a binary (sex/urban/employed)",
+          "why": "two codes ['1.0', '2.0'] split 70%/30%: the shape of a GLD yes-no variable"
+        },
+        {
+          "variable": "status",
+          "gld_target": "strata/psu",
+          "why": "7 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "hour_po",
+          "gld_target": "age",
+          "why": "integers from 0 to 98 with 98 distinct values: the shape of age"
+        },
+        {
+          "variable": "total_hr",
+          "gld_target": "age",
+          "why": "integers from 0 to 98 with 98 distinct values: the shape of age"
+        },
+        {
+          "variable": "more_hr",
+          "gld_target": "age",
+          "why": "integers from 2 to 70 with 53 distinct values: the shape of age"
+        },
+        {
+          "variable": "finding",
+          "gld_target": "a binary (sex/urban/employed)",
+          "why": "two codes ['1.0', '2.0'] split 67%/33%: the shape of a GLD yes-no variable"
+        },
+        {
+          "variable": "wage_type",
+          "gld_target": "strata/psu",
+          "why": "7 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "lastmem",
+          "gld_target": "a binary (sex/urban/employed)",
+          "why": "two codes ['0', '1'] split 71%/29%: the shape of a GLD yes-no variable"
+        },
+        {
+          "variable": "re_wk",
+          "gld_target": "strata/psu",
+          "why": "13 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "re_ed",
+          "gld_target": "strata/psu",
+          "why": "15 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "wt",
+          "gld_target": "weight",
+          "why": "positive and continuous, 84843 distinct values, 100% with decimals: the shape of a sampling weight"
+        },
+        {
+          "variable": "wtpop",
+          "gld_target": "weight",
+          "why": "positive and continuous, 119993 distinct values, 100% with decimals: the shape of a sampling weight"
+        },
+        {
+          "variable": "wt_new",
+          "gld_target": "weight",
+          "why": "positive and continuous, 119990 distinct values, 100% with decimals: the shape of a sampling weight"
+        }
+      ],
+      "verdict": "CONSIDER",
+      "why": "29 GLD-shaped variable(s); first: reg, 5 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+    }
+  ],
+  "merge_sets": [
+    {
+      "set": "changwad_subnatid2_prev.dta",
+      "members": [
+        "changwad_subnatid2_prev.dta"
+      ],
+      "links": []
+    },
+    {
+      "set": "lfs461.dta",
+      "members": [
+        "lfs461.dta"
+      ],
+      "links": []
+    }
+  ],
+  "appends": [],
+  "links": [],
+  "issues": []
+}

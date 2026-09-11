@@ -1,0 +1,55 @@
+harmonization prep � PHL_2022_LFS � 2026-09-10 22:46
+reports: C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\PHL\PHL_2022_LFS\PHL_2022_LFS_V01_M_V02_A_GLD\Work\harmonization-readiness
+--force given, proceeding anyway: data-check's last recorded run was never run, not clean; doc-review's last recorded run was never run, not clean.
+
+=== variable and categories profile ===
+   building from the raw datasets with the Python engine (proven cell for cell equal to Stata's workbook). Nothing is written back to them.
+   1 dataset(s) profiled by the python engine.
+   phl_2022_lfs_raw_harmonizer_workbook.xlsx
+
+=== variable completeness ===
+1 datasets: 55 variables, 27 complete, 28 unresolved in 1 dataset(s)
+
+  dataset           variables  complete  exact  partial  unresolved  note
+  ----------------  ---------  --------  -----  -------  ----------  ----
+  PHL_LFS_2022.dta         55        27      0        0          28
+complete = every label known � exact = closed from an exact source � partial = some labels recovered
+
+=== label proposals ===
+   This step sends data to wb_gateway and the calls are BILLABLE.
+   
+     1. Propose labels for the variables no exact source explains, in 1 dataset(s). One or more calls each.
+
+=== label proposals ===
+   (backend: wb_gateway; billable model calls, at most 300 calls)
+   PHL_LFS_2022.dta: nothing_to_propose, 0 sure, 0 unsure
+
+=== dataset relationships ===
+Stage 1 of 3: which datasets belong in the GLD
+1 datasets: 1 considered, 0 superseded, 0 proposed for dismissal
+
+  dataset           rows       gld-shaped  verdict   note
+  ----------------  ---------  ----------  --------  ----
+  PHL_LFS_2022.dta  1,655,205    32 of 55  CONSIDER   [1]
+
+Stage 2 of 3: how the considered datasets fit together
+  nothing to relate: each considered dataset stands alone.
+
+Stage 3 of 3: what links them
+  no measured links.
+  [2] PHL_LFS_2022.dta: distinct values of pufhhnum collide once padding is ignored (1, 10, 100, 1000, 10000); the padding may carry meaning (hierarchical ids), so no automatic alignment is proposed. A person decides.
+Notes (2)
+  [1] PHL_LFS_2022.dta: 32 GLD-shaped variable(s); first: pufreg, 17 integer codes, every code on 5+ rows: the shape of a stratum or cluster
+  [2] PHL_LFS_2022.dta: distinct values of pufhhnum collide once padding is ignored (1, 10, 100, 1000, 10000); the padding may carry meaning (hierarchical ids), so no automatic alignment is proposed. A person decides.
+
+See C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\PHL\PHL_2022_LFS\PHL_2022_LFS_V01_M_V02_A_GLD\Work\harmonization-readiness\metadata\dataset_relationships.md
+
+=== summary ===
+
+  state   step                   what it found                                       time
+  ------  ---------------------  --------------------------------------------------  -----
+  review  variable completeness  1 dataset(s), 28 unresolved                         1m04s
+  ok      label proposals        0 sure, 0 unsure                                     0.1s
+  review  dataset relationships  1 datasets, 0 to dismiss, 0 superseded, 1 issue(s)  46.1s
+
+Done. Reports are under C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\PHL\PHL_2022_LFS\PHL_2022_LFS_V01_M_V02_A_GLD\Work\harmonization-readiness

@@ -1,0 +1,264 @@
+{
+  "survey": "IND_2023_PLFS",
+  "dataset": "IND_2023_PLFS_V01_M\\Data\\Stata\\perrv.dta",
+  "proposed_at_utc": "2026-09-11T02:41:50.132893+00:00",
+  "unresolved_variables": 15,
+  "documents_used": [
+    {
+      "file": "IND_2023_PLFS_V01_M\\Doc\\Questionnaires\\Data_LayoutPLFS_2023-24.xlsx",
+      "chars": 25000,
+      "note": ""
+    },
+    {
+      "file": "IND_2023_PLFS_V01_M_V01_A_GLD\\Doc\\Questionnaires\\Data_LayoutPLFS_2023-24.xlsx",
+      "chars": 25000,
+      "note": ""
+    },
+    {
+      "file": "IND_2023_PLFS_V01_M\\Doc\\Technical\\2_1 Instruction manual PLFS Vol I.pdf",
+      "chars": 25000,
+      "note": "first 40 of 135 pages"
+    },
+    {
+      "file": "IND_2023_PLFS_V01_M\\Doc\\Technical\\2_2 Instruction Manual PLFS Vol-II.pdf",
+      "chars": 5000,
+      "note": ""
+    }
+  ],
+  "documents_skipped": [
+    {
+      "file": "IND_2023_PLFS_V01_M_V01_A_GLD\\Doc\\Technical\\2_1 Instruction manual PLFS Vol I.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_2023_PLFS_V01_M_V01_A_GLD\\Doc\\Technical\\2_2 Instruction Manual PLFS Vol-II.pdf",
+      "note": "budget reached"
+    }
+  ],
+  "proposals_sure": [
+    {
+      "variable": "b6q6_act2_3pt1_perrv",
+      "proposed_variable_label": null,
+      "proposed_value_labels": {
+        "0": "0 hours",
+        "1": "1 hour",
+        "2": "2 hours",
+        "3": "3 hours",
+        "4": "4 hours",
+        "5": "5 hours",
+        "6": "6 hours",
+        "7": "7 hours",
+        "8": "8 hours",
+        "9": "9 hours",
+        "10": "10 hours"
+      },
+      "evidence": "Data_LayoutPLFS_2023-24.xlsx, Data Layout: \u201chours actuallly worked for activity 2 on 7 th day.\u201d"
+    },
+    {
+      "variable": "b6q8_3pt1_perrv",
+      "proposed_variable_label": null,
+      "proposed_value_labels": {
+        "0": "0 hours",
+        "1": "1 hour",
+        "2": "2 hours",
+        "3": "3 hours",
+        "4": "4 hours",
+        "5": "5 hours"
+      },
+      "evidence": "Data_LayoutPLFS_2023-24.xlsx, Data Layout: \u201chours available for aditional worked on 7th day.\u201d"
+    },
+    {
+      "variable": "b6q6_act2_3pt2_perrv",
+      "proposed_variable_label": null,
+      "proposed_value_labels": {
+        "0": "0 hours",
+        "1": "1 hour",
+        "2": "2 hours",
+        "3": "3 hours",
+        "4": "4 hours",
+        "5": "5 hours",
+        "6": "6 hours",
+        "7": "7 hours",
+        "8": "8 hours",
+        "9": "9 hours",
+        "10": "10 hours"
+      },
+      "evidence": "Data_LayoutPLFS_2023-24.xlsx, Data Layout: \u201chours actuallly worked for activity 2 on 6 th day.\u201d"
+    },
+    {
+      "variable": "b6q8_3pt2_perrv",
+      "proposed_variable_label": null,
+      "proposed_value_labels": {
+        "0": "0 hours",
+        "1": "1 hour",
+        "2": "2 hours",
+        "3": "3 hours",
+        "4": "4 hours",
+        "5": "5 hours",
+        "6": "6 hours"
+      },
+      "evidence": "Data_LayoutPLFS_2023-24.xlsx, Data Layout: \u201chours available for aditional worked on 6th day.\u201d"
+    },
+    {
+      "variable": "b6q6_act2_3pt3_perrv",
+      "proposed_variable_label": null,
+      "proposed_value_labels": {
+        "0": "0 hours",
+        "1": "1 hour",
+        "2": "2 hours",
+        "3": "3 hours",
+        "4": "4 hours",
+        "5": "5 hours",
+        "6": "6 hours",
+        "7": "7 hours",
+        "8": "8 hours",
+        "9": "9 hours",
+        "10": "10 hours"
+      },
+      "evidence": "Data_LayoutPLFS_2023-24.xlsx, Data Layout: \u201chours actuallly worked for activity 2 on 5 th day.\u201d"
+    },
+    {
+      "variable": "b6q8_3pt3_perrv",
+      "proposed_variable_label": null,
+      "proposed_value_labels": {
+        "0": "0 hours",
+        "1": "1 hour",
+        "2": "2 hours",
+        "3": "3 hours",
+        "4": "4 hours",
+        "5": "5 hours",
+        "6": "6 hours"
+      },
+      "evidence": "Data_LayoutPLFS_2023-24.xlsx, Data Layout: \u201chours available for aditional worked on 5th day.\u201d"
+    },
+    {
+      "variable": "b6q6_act2_3pt4_perrv",
+      "proposed_variable_label": null,
+      "proposed_value_labels": {
+        "0": "0 hours",
+        "1": "1 hour",
+        "2": "2 hours",
+        "3": "3 hours",
+        "4": "4 hours",
+        "5": "5 hours",
+        "6": "6 hours",
+        "7": "7 hours",
+        "8": "8 hours",
+        "9": "9 hours",
+        "10": "10 hours"
+      },
+      "evidence": "Data_LayoutPLFS_2023-24.xlsx, Data Layout: \u201chours actuallly worked for activity 2 on 4th day.\u201d"
+    },
+    {
+      "variable": "b6q8_3pt4_perrv",
+      "proposed_variable_label": null,
+      "proposed_value_labels": {
+        "0": "0 hours",
+        "1": "1 hour",
+        "2": "2 hours",
+        "3": "3 hours",
+        "4": "4 hours",
+        "5": "5 hours",
+        "7": "7 hours"
+      },
+      "evidence": "Data_LayoutPLFS_2023-24.xlsx, Data Layout: \u201chours available for aditional worked on 4th day.\u201d"
+    },
+    {
+      "variable": "b6q6_act2_3pt5_perrv",
+      "proposed_variable_label": null,
+      "proposed_value_labels": {
+        "0": "0 hours",
+        "1": "1 hour",
+        "2": "2 hours",
+        "3": "3 hours",
+        "4": "4 hours",
+        "5": "5 hours",
+        "6": "6 hours",
+        "7": "7 hours",
+        "8": "8 hours",
+        "9": "9 hours"
+      },
+      "evidence": "Data_LayoutPLFS_2023-24.xlsx, Data Layout: \u201chours actuallly worked for activity 2 on 3rd day.\u201d"
+    },
+    {
+      "variable": "b6q8_3pt5_perrv",
+      "proposed_variable_label": null,
+      "proposed_value_labels": {
+        "0": "0 hours",
+        "1": "1 hour",
+        "2": "2 hours",
+        "3": "3 hours",
+        "4": "4 hours",
+        "5": "5 hours",
+        "6": "6 hours"
+      },
+      "evidence": "Data_LayoutPLFS_2023-24.xlsx, Data Layout: \u201chours available for aditional worked on 3rd day.\u201d"
+    },
+    {
+      "variable": "b6q6_act2_3pt6_perrv",
+      "proposed_variable_label": null,
+      "proposed_value_labels": {
+        "0": "0 hours",
+        "1": "1 hour",
+        "2": "2 hours",
+        "3": "3 hours",
+        "4": "4 hours",
+        "5": "5 hours",
+        "6": "6 hours",
+        "7": "7 hours",
+        "8": "8 hours",
+        "9": "9 hours",
+        "10": "10 hours"
+      },
+      "evidence": "Data_LayoutPLFS_2023-24.xlsx, Data Layout: \u201chours actuallly worked for activity 2 on 2nd day.\u201d"
+    },
+    {
+      "variable": "b6q8_3pt6_perrv",
+      "proposed_variable_label": null,
+      "proposed_value_labels": {
+        "0": "0 hours",
+        "1": "1 hour",
+        "2": "2 hours",
+        "3": "3 hours",
+        "4": "4 hours",
+        "5": "5 hours",
+        "7": "7 hours"
+      },
+      "evidence": "Data_LayoutPLFS_2023-24.xlsx, Data Layout: Block 6 item 8/3.6 records hours available for additional work on the 2nd day."
+    },
+    {
+      "variable": "no_qtr_perrv",
+      "proposed_variable_label": null,
+      "proposed_value_labels": {
+        "1": "1 contributing quarter",
+        "2": "2 contributing quarters",
+        "3": "3 contributing quarters",
+        "4": "4 contributing quarters"
+      },
+      "evidence": "Data_LayoutPLFS_2023-24.xlsx, Data Layout: \u201cCount of contributing State x Sector x Stratum x SubStratum in 4 Quarters,\u201d remark No_Qtr."
+    }
+  ],
+  "proposals_unsure": [],
+  "dropped": [],
+  "cache_hits": 0,
+  "attribution": {
+    "model_id": "gpt-5.6-sol",
+    "prompt_version": "p2",
+    "max_output_tokens": 16000,
+    "thinking": "gateway-managed",
+    "effort": "not sent (gateway-managed)",
+    "structured_outputs": false,
+    "prompt_caching": false,
+    "sampling_parameters": "none sent",
+    "repair_attempts": 1,
+    "transient_total_calls": 3,
+    "usage": {
+      "input_tokens": 106002,
+      "output_tokens": 4323,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    "provider": "wb_gateway"
+  },
+  "status": "proposals_written"
+}

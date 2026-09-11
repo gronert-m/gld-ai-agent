@@ -1,0 +1,70 @@
+harmonization prep � IND_2023_PLFS � 2026-09-10 22:20
+reports: C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\IND\IND_2023_PLFS\IND_2023_PLFS_V01_M_V01_A_GLD\Work\harmonization-readiness
+--force given, proceeding anyway: data-check's last recorded run was never run, not clean; doc-review's last recorded run was never run, not clean.
+
+=== variable and categories profile ===
+   building from the raw datasets with the Python engine (proven cell for cell equal to Stata's workbook). Nothing is written back to them.
+   4 dataset(s) profiled by the python engine.
+   ind_2023_plfs_raw_harmonizer_workbook.xlsx
+
+=== variable completeness ===
+4 datasets: 312 variables, 188 complete, 124 unresolved in 4 dataset(s)
+
+  dataset    variables  complete  exact  partial  unresolved  note
+  ---------  ---------  --------  -----  -------  ----------  ----
+  perv1.dta        139        78      0        0          61
+  perrv.dta        104        70      0        0          34
+  hhv1.dta          37        22      0        0          15
+  hhrv.dta          32        18      0        0          14
+complete = every label known � exact = closed from an exact source � partial = some labels recovered
+
+=== label proposals ===
+   This step sends data to wb_gateway and the calls are BILLABLE.
+   
+     1. Propose labels for the variables no exact source explains, in 4 dataset(s). One or more calls each.
+
+=== label proposals ===
+   (backend: wb_gateway; billable model calls, at most 300 calls)
+   hhrv.dta: proposals_written, 1 sure, 0 unsure
+     proposed labels from documents (NOT run): apply_labels_FROM_DOCS_PROPOSED.do
+   hhv1.dta: proposals_written, 0 sure, 1 unsure
+   perrv.dta: proposals_written, 13 sure, 0 unsure
+     proposed labels from documents (NOT run): apply_labels_FROM_DOCS_PROPOSED.do
+   perv1.dta: nothing_found, 0 sure, 0 unsure
+
+=== dataset relationships ===
+Stage 1 of 3: which datasets belong in the GLD
+4 datasets: 4 considered, 0 superseded, 0 proposed for dismissal
+
+  dataset    rows     gld-shaped  verdict   note
+  ---------  -------  ----------  --------  ----
+  hhrv.dta   132,844    18 of 32  CONSIDER   [1]
+  hhv1.dta   101,920    18 of 37  CONSIDER   [2]
+  perrv.dta  504,440   44 of 104  CONSIDER   [3]
+  perv1.dta  418,159   64 of 139  CONSIDER   [4]
+
+Stage 2 of 3: how the considered datasets fit together
+  nothing to relate: each considered dataset stands alone.
+
+Stage 3 of 3: what links them
+  no measured links.
+Notes (4)
+  [1] hhrv.dta: 18 GLD-shaped variable(s); first: state_hhrv, 34 integer codes, every code on 5+ rows: the shape of a stratum or cluster
+  [2] hhv1.dta: 18 GLD-shaped variable(s); first: b1q3_hhv1, two codes ['1', '2'] split 55%/45%: the shape of a GLD yes-no variable
+  [3] perrv.dta: 44 GLD-shaped variable(s); first: state_perrv, 34 integer codes, every code on 5+ rows: the shape of a stratum or cluster
+  [4] perv1.dta: 64 GLD-shaped variable(s); first: b1q3_perv1, two codes ['1', '2'] split 58%/42%: the shape of a GLD yes-no variable
+
+See C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\IND\IND_2023_PLFS\IND_2023_PLFS_V01_M_V01_A_GLD\Work\harmonization-readiness\metadata\dataset_relationships.md
+
+=== labels into the variable profile ===
+   ind_2023_plfs_raw_harmonizer_workbook.xlsx: every label cell the proposals cover is already filled. Nothing to write.
+
+=== summary ===
+
+  state   step                   what it found                                       time
+  ------  ---------------------  --------------------------------------------------  ------
+  review  variable completeness  4 dataset(s), 124 unresolved                        13m49s
+  ok      label proposals        14 sure, 1 unsure, 1 nothing found                   1m47s
+  ok      dataset relationships  4 datasets, 0 to dismiss, 0 superseded, 0 issue(s)   3m49s
+
+Done. Reports are under C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\IND\IND_2023_PLFS\IND_2023_PLFS_V01_M_V01_A_GLD\Work\harmonization-readiness

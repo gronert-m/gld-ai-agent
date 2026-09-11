@@ -1,0 +1,797 @@
+{
+  "datasets": [
+    {
+      "name": "hhrv.dta",
+      "rows": 132844,
+      "variables": 32,
+      "gld_shaped": 18,
+      "signals": [
+        {
+          "variable": "state_hhrv",
+          "gld_target": "strata/psu",
+          "why": "34 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "distcode_hhrv",
+          "gld_target": "age",
+          "why": "integers from 1 to 75 with 69 distinct values: the shape of age"
+        },
+        {
+          "variable": "nss_region_hhrv",
+          "gld_target": "strata/psu",
+          "why": "85 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q5_hhrv",
+          "gld_target": "strata/psu",
+          "why": "6 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q6_hhrv",
+          "gld_target": "strata/psu",
+          "why": "6 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q11_hhrv",
+          "gld_target": "a binary (sex/urban/employed)",
+          "why": "two codes ['1', '2'] split 50%/50%: the shape of a GLD yes-no variable"
+        },
+        {
+          "variable": "b1q12_hhrv",
+          "gld_target": "strata/psu",
+          "why": "169 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q14_hhrv",
+          "gld_target": "strata/psu",
+          "why": "4 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q15_hhrv",
+          "gld_target": "strata/psu",
+          "why": "8 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q9_hhrv",
+          "gld_target": "strata/psu",
+          "why": "12 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q17_hhrv",
+          "gld_target": "strata/psu",
+          "why": "5 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b3q2_hhrv",
+          "gld_target": "strata/psu",
+          "why": "4 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b3q3_hhrv",
+          "gld_target": "strata/psu",
+          "why": "8 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b3q4_hhrv",
+          "gld_target": "strata/psu",
+          "why": "4 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b2q2i_hhrv",
+          "gld_target": "strata/psu",
+          "why": "365 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "nss_hhrv",
+          "gld_target": "strata/psu",
+          "why": "17 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "nsc_hhrv",
+          "gld_target": "strata/psu",
+          "why": "32 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "no_qtr_hhrv",
+          "gld_target": "strata/psu",
+          "why": "4 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        }
+      ],
+      "verdict": "CONSIDER",
+      "why": "18 GLD-shaped variable(s); first: state_hhrv, 34 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+    },
+    {
+      "name": "hhv1.dta",
+      "rows": 101920,
+      "variables": 37,
+      "gld_shaped": 18,
+      "signals": [
+        {
+          "variable": "b1q3_hhv1",
+          "gld_target": "a binary (sex/urban/employed)",
+          "why": "two codes ['1', '2'] split 55%/45%: the shape of a GLD yes-no variable"
+        },
+        {
+          "variable": "state_hhv1",
+          "gld_target": "strata/psu",
+          "why": "36 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "distcode_hhv1",
+          "gld_target": "age",
+          "why": "integers from 1 to 75 with 75 distinct values: the shape of age"
+        },
+        {
+          "variable": "nss_region_hhv1",
+          "gld_target": "strata/psu",
+          "why": "87 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q5_hhv1",
+          "gld_target": "strata/psu",
+          "why": "6 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q6_hhv1",
+          "gld_target": "strata/psu",
+          "why": "41 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q11_hhv1",
+          "gld_target": "a binary (sex/urban/employed)",
+          "why": "two codes ['1', '2'] split 50%/50%: the shape of a GLD yes-no variable"
+        },
+        {
+          "variable": "b1q12_hhv1",
+          "gld_target": "strata/psu",
+          "why": "169 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q13_hhv1",
+          "gld_target": "a binary (sex/urban/employed)",
+          "why": "two codes ['1', '2'] split 77%/23%: the shape of a GLD yes-no variable"
+        },
+        {
+          "variable": "b1q14_hhv1",
+          "gld_target": "strata/psu",
+          "why": "4 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q15_hhv1",
+          "gld_target": "strata/psu",
+          "why": "8 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q9_hhv1",
+          "gld_target": "strata/psu",
+          "why": "12 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q17_hhv1",
+          "gld_target": "strata/psu",
+          "why": "5 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q19_hhv1",
+          "gld_target": "strata/psu",
+          "why": "4 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b3q2_hhv1",
+          "gld_target": "strata/psu",
+          "why": "6 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b3q4_hhv1",
+          "gld_target": "strata/psu",
+          "why": "4 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "nss_hhv1",
+          "gld_target": "strata/psu",
+          "why": "15 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "nsc_hhv1",
+          "gld_target": "strata/psu",
+          "why": "22 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        }
+      ],
+      "verdict": "CONSIDER",
+      "why": "18 GLD-shaped variable(s); first: b1q3_hhv1, two codes ['1', '2'] split 55%/45%: the shape of a GLD yes-no variable"
+    },
+    {
+      "name": "perrv.dta",
+      "rows": 504440,
+      "variables": 104,
+      "gld_shaped": 44,
+      "signals": [
+        {
+          "variable": "state_perrv",
+          "gld_target": "strata/psu",
+          "why": "34 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "dist_code_perrv",
+          "gld_target": "age",
+          "why": "integers from 1 to 75 with 69 distinct values: the shape of age"
+        },
+        {
+          "variable": "nss_region_perrv",
+          "gld_target": "strata/psu",
+          "why": "85 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q5_perrv",
+          "gld_target": "strata/psu",
+          "why": "6 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q6_perrv",
+          "gld_target": "strata/psu",
+          "why": "6 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q11_perrv",
+          "gld_target": "a binary (sex/urban/employed)",
+          "why": "two codes ['1', '2'] split 50%/50%: the shape of a GLD yes-no variable"
+        },
+        {
+          "variable": "b1q12_perrv",
+          "gld_target": "strata/psu",
+          "why": "169 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q1_perrv",
+          "gld_target": "strata/psu",
+          "why": "5386 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q14_perrv",
+          "gld_target": "strata/psu",
+          "why": "4 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q15_perrv",
+          "gld_target": "strata/psu",
+          "why": "8 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b4q4_perrv",
+          "gld_target": "strata/psu",
+          "why": "9 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b4q6_perrv",
+          "gld_target": "age",
+          "why": "integers from 0 to 106 with 107 distinct values: the shape of age"
+        },
+        {
+          "variable": "b4q7",
+          "gld_target": "strata/psu",
+          "why": "4 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b4q8_perrv",
+          "gld_target": "strata/psu",
+          "why": "12 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b4q9_perrv",
+          "gld_target": "strata/psu",
+          "why": "16 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q4_3pt1_perrv",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q5_3pt1_perrv",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 86 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q5_act2_3pt1_perrv",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 62 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q8_3pt1_perrv",
+          "gld_target": "strata/psu",
+          "why": "6 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q4_3pt2_perrv",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q5_3pt2_perrv",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 86 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q5_act2_3pt2_perrv",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 64 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q4_3pt3_perrv",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q5_3pt3_perrv",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 86 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q5_act2_3pt3_perrv",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 60 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q4_3pt4_perrv",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q5_3pt4_perrv",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 86 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q5_act2_3pt4_perrv",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 60 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q4_3pt5_perrv",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q5_3pt5_perrv",
+          "gld_target": "age",
+          "why": "integers from 1 to 99 with 87 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q5_act2_3pt5_perrv",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 61 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q4_3pt6_perrv",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q5_3pt6_perrv",
+          "gld_target": "age",
+          "why": "integers from 1 to 99 with 87 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q5_act2_3pt6_perrv",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 62 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q4_3pt7_perrv",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q5_3pt7_perrv",
+          "gld_target": "age",
+          "why": "integers from 1 to 99 with 87 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q5_act2_3pt7_perrv",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 59 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q6_act2_3pt7_perrv",
+          "gld_target": "strata/psu",
+          "why": "10 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q5_perrv",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q6_perrv",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 86 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q7_perrv",
+          "gld_target": "strata/psu",
+          "why": "127 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "NSS_perrv",
+          "gld_target": "strata/psu",
+          "why": "17 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "NSC_perrv",
+          "gld_target": "strata/psu",
+          "why": "32 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "no_qtr_perrv",
+          "gld_target": "strata/psu",
+          "why": "4 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        }
+      ],
+      "verdict": "CONSIDER",
+      "why": "44 GLD-shaped variable(s); first: state_perrv, 34 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+    },
+    {
+      "name": "perv1.dta",
+      "rows": 418159,
+      "variables": 139,
+      "gld_shaped": 64,
+      "signals": [
+        {
+          "variable": "b1q3_perv1",
+          "gld_target": "a binary (sex/urban/employed)",
+          "why": "two codes ['1', '2'] split 58%/42%: the shape of a GLD yes-no variable"
+        },
+        {
+          "variable": "state_perv1",
+          "gld_target": "strata/psu",
+          "why": "36 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "distcode_perv1",
+          "gld_target": "age",
+          "why": "integers from 1 to 75 with 75 distinct values: the shape of age"
+        },
+        {
+          "variable": "nss_region_perv1",
+          "gld_target": "strata/psu",
+          "why": "87 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q5_perv1",
+          "gld_target": "strata/psu",
+          "why": "6 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q6_perv1",
+          "gld_target": "strata/psu",
+          "why": "41 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q11_perv1",
+          "gld_target": "a binary (sex/urban/employed)",
+          "why": "two codes ['1', '2'] split 50%/50%: the shape of a GLD yes-no variable"
+        },
+        {
+          "variable": "b1q12_perv1",
+          "gld_target": "strata/psu",
+          "why": "169 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q13_perv1",
+          "gld_target": "a binary (sex/urban/employed)",
+          "why": "two codes ['1', '2'] split 76%/24%: the shape of a GLD yes-no variable"
+        },
+        {
+          "variable": "b1q14_perv1",
+          "gld_target": "strata/psu",
+          "why": "4 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b1q15_perv1",
+          "gld_target": "strata/psu",
+          "why": "8 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b4q4_perv1",
+          "gld_target": "strata/psu",
+          "why": "9 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b4q7_perv1",
+          "gld_target": "strata/psu",
+          "why": "4 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b4q8_perv1",
+          "gld_target": "strata/psu",
+          "why": "12 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b4q9_perv1",
+          "gld_target": "strata/psu",
+          "why": "16 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b4q12_perv1",
+          "gld_target": "strata/psu",
+          "why": "6 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b4pt1q4_perv1",
+          "gld_target": "strata/psu",
+          "why": "22 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b4pt1q5_perv1",
+          "gld_target": "strata/psu",
+          "why": "6 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt1q3_perv1",
+          "gld_target": "strata/psu",
+          "why": "14 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt1q8_perv1",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt1q9_perv1",
+          "gld_target": "strata/psu",
+          "why": "12 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt1q10_perv1",
+          "gld_target": "strata/psu",
+          "why": "5 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt1q11_perv1",
+          "gld_target": "strata/psu",
+          "why": "4 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt1q13_perv1",
+          "gld_target": "strata/psu",
+          "why": "9 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt1q14_perv1",
+          "gld_target": "strata/psu",
+          "why": "4 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt2q3_perv1",
+          "gld_target": "strata/psu",
+          "why": "6 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt2q7_perv1",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt2q8_perv1",
+          "gld_target": "strata/psu",
+          "why": "12 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt2q9_perv1",
+          "gld_target": "strata/psu",
+          "why": "5 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt2q10_perv1",
+          "gld_target": "strata/psu",
+          "why": "4 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt2q13_perv1",
+          "gld_target": "strata/psu",
+          "why": "4 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt3q6_perv1",
+          "gld_target": "strata/psu",
+          "why": "5 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt3q7_perv1",
+          "gld_target": "strata/psu",
+          "why": "5 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt3q8_perv1",
+          "gld_target": "strata/psu",
+          "why": "7 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt3q9_perv1",
+          "gld_target": "strata/psu",
+          "why": "5 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt3q11_perv1",
+          "gld_target": "strata/psu",
+          "why": "10 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b5pt3q12_perv1",
+          "gld_target": "strata/psu",
+          "why": "8 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q4_3pt1_perv1",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q5_3pt1_perv1",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 86 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q5_act2_3pt1_perv1",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 61 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q4_3pt2",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q5_3pt2",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 86 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q5_act2_3pt2_perv1",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 66 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q4_3pt3_perv1",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q5_3pt3_perv1",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 86 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q5_act2_3pt3_perv1",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 64 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q4_3pt4_perv1",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q5_3pt4_perv1",
+          "gld_target": "age",
+          "why": "integers from 1 to 99 with 87 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q5_act2_3pt4_perv1",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 65 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q6_act2_3pt4_perv1",
+          "gld_target": "strata/psu",
+          "why": "10 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q4_3pt5_perv1",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q5_3pt5_perv1",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 86 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q5_act2_3pt5_perv1",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 66 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q4_3pt6_perv1",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q5_3pt6_perv1",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 86 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q5_act2_3pt6_perv1",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 62 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q4_3pt7_perv1",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q5_3pt7",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 86 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q5_act2_3pt7_perv1",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 64 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q5_perv1",
+          "gld_target": "strata/psu",
+          "why": "21 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "b6q6_perv1",
+          "gld_target": "age",
+          "why": "integers from 1 to 97 with 86 distinct values: the shape of age"
+        },
+        {
+          "variable": "b6q7_perv1",
+          "gld_target": "strata/psu",
+          "why": "127 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "NSS_perv1",
+          "gld_target": "strata/psu",
+          "why": "15 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        },
+        {
+          "variable": "NSC_perv1",
+          "gld_target": "strata/psu",
+          "why": "22 integer codes, every code on 5+ rows: the shape of a stratum or cluster"
+        }
+      ],
+      "verdict": "CONSIDER",
+      "why": "64 GLD-shaped variable(s); first: b1q3_perv1, two codes ['1', '2'] split 58%/42%: the shape of a GLD yes-no variable"
+    }
+  ],
+  "merge_sets": [
+    {
+      "set": "hhrv.dta",
+      "members": [
+        "hhrv.dta"
+      ],
+      "links": []
+    },
+    {
+      "set": "hhv1.dta",
+      "members": [
+        "hhv1.dta"
+      ],
+      "links": []
+    },
+    {
+      "set": "perrv.dta",
+      "members": [
+        "perrv.dta"
+      ],
+      "links": []
+    },
+    {
+      "set": "perv1.dta",
+      "members": [
+        "perv1.dta"
+      ],
+      "links": []
+    }
+  ],
+  "appends": [],
+  "links": [],
+  "issues": []
+}

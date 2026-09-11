@@ -1,0 +1,1745 @@
+
+  ___  ____  ____  ____  ____ ®
+ /__    /   ____/   /   ____/      StataNow 19.5
+___/   /   /___/   /   /___/       MP—Parallel Edition
+
+ Statistics and Data Science       Copyright 1985-2025 StataCorp LLC
+                                   StataCorp
+                                   4905 Lakeway Drive
+                                   College Station, Texas 77845 USA
+                                   800-782-8272        https://www.stata.com
+                                   979-696-4600        service@stata.com
+
+Stata license: Unlimited-user 6-core network, expiring 16 Dec 2028
+Serial number: 501909318806
+  Licensed to: WBG User
+               World Bank
+
+Notes:
+      1. Stata is running in batch mode.
+      2. Unicode is supported; see help unicode_advice.
+      3. More than 2 billion observations are allowed; see help obs_advice.
+      4. Maximum number of variables is set to 5,000 but can be increased;
+          see help set_maxvar.
+
+. do "C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1999_EUS
+> /IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/do/run_al
+> l.do" "C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1999_
+> EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/config
+> .do" 
+
+. version 16.0
+
+. clear all
+
+. set more off
+
+. set varabbrev off
+
+. 
+. args config_file
+
+. if `"`config_file'"' == "" {
+.     capture confirm file "do/00_config.do"
+.     if !_rc {
+.         local config_file "do/00_config.do"
+.     }
+.     else {
+.         capture confirm file "00_config.do"
+.         if !_rc {
+.             local config_file "00_config.do"
+.         }
+.         else {
+.             display as error "No config file was provided, and the default conf
+> ig was not found."
+.             error 601
+.         }
+.     }
+. }
+
+. do `"`config_file'"'
+
+. version 16.0
+
+. 
+. * Written by the readiness pipeline. Edits here are overwritten on
+. * the next run; change the pipeline, not this file.
+. 
+. global GLDVP_python_exe "C:/WBG/Python313/python.exe"
+
+. global GLDVP_project_root "C:/Users/wb510859/WBG/GLD - Current Contributors/510
+> 859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readine
+> ss/varprofile"
+
+. global GLDVP_raw_stata_dir "C:/Users/wb510859/WBG/GLD - Current Contributors/51
+> 0859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M/Data/Stata"
+
+. global GLDVP_output_stub "ind_1999_eus_raw"
+
+. global GLDVP_workbook_xlsx "C:/Users/wb510859/WBG/GLD - Current Contributors/51
+> 0859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readin
+> ess/varprofile/output/ind_1999_eus_raw_harmonizer_workbook.xlsx"
+
+. 
+. global GLDVP_raw_files ///
+>     `" "Block3-sch10--Household-Characteristics-records.dta" "Block31-sch10-Ind
+> ebtedness-rural-labour-households-Records.dta" "Block4-sch10-and-10dot1-Records
+> -combined.dta" "Block4-sch10-persons-demographic-migration-records.dta" "Block5
+> 1-sch10-Persons-usual-principal-activity-Records.dta" "Block51-sch10-and-10dot1
+> -Records-combined.dta" "Block52-sch10-Persons-subsidiary-activity-Records.dta" 
+> "Block52-sch10-and-10dot1-Records-combined.dta" "Block53-sch10-Persons-daily-ac
+> tivity-time-disposition-Records.dta" "Block53-sch10-and-10dot1-Records-combined
+> .dta" "Block6-sch10-persons-unemployed-7daysweek-Records.dta" "Block71-sch10-Pe
+> rsons-availability-for-work-Records.dta" "Block72-sch10-Persons-change-of-work-
+> Records.dta" "Block8-sch10-Females-domestic-duties-Records.dta" "India_occup_co
+> rrespondences.dta" "'
+
+. 
+end of do-file
+
+. 
+. /*
+> Run the full metadata workflow in order:
+> 1. profile raw variables
+> 2. list observed categorical values
+> 3. build GLD candidate hints and the harmonizer workbook
+> 
+> The steps are kept separate because each output has a distinct review purpose.
+> If a later step fails, the earlier outputs can still be inspected.
+> */
+. 
+. do "${GLDVP_project_root}/do/programs/01_run_variable_profile.do" `"`config_fil
+> e'"'
+
+. version 16.0
+
+. clear all
+
+. set more off
+
+. set varabbrev off
+
+. 
+. capture log close
+
+. args config_file
+
+. 
+. /*
+> Step 1 profiles each raw Stata file. The output is a row-per-variable inventory
+> that helps the harmonizer see the raw package before writing GLD code.
+> 
+> This step is deliberately descriptive. It does not recode values, merge raw
+> files, or make harmonized variables. It only records metadata, missingness,
+> simple distributions, and a rule-based type flag for manual review.
+> */
+. 
+. if `"`config_file'"' == "" {
+.     capture confirm file "do/00_config.do"
+.     if !_rc {
+.         local config_file "do/00_config.do"
+.     }
+.     else {
+.         capture confirm file "00_config.do"
+.         if !_rc {
+.             local config_file "00_config.do"
+.         }
+.         else {
+.             display as error "No config file was provided, and the default conf
+> ig was not found."
+.             error 601
+.         }
+.     }
+. }
+
+. do `"`config_file'"'
+
+. version 16.0
+
+. 
+. * Written by the readiness pipeline. Edits here are overwritten on
+. * the next run; change the pipeline, not this file.
+. 
+. global GLDVP_python_exe "C:/WBG/Python313/python.exe"
+
+. global GLDVP_project_root "C:/Users/wb510859/WBG/GLD - Current Contributors/510
+> 859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readine
+> ss/varprofile"
+
+. global GLDVP_raw_stata_dir "C:/Users/wb510859/WBG/GLD - Current Contributors/51
+> 0859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M/Data/Stata"
+
+. global GLDVP_output_stub "ind_1999_eus_raw"
+
+. global GLDVP_workbook_xlsx "C:/Users/wb510859/WBG/GLD - Current Contributors/51
+> 0859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readin
+> ess/varprofile/output/ind_1999_eus_raw_harmonizer_workbook.xlsx"
+
+. 
+. global GLDVP_raw_files ///
+>     `" "Block3-sch10--Household-Characteristics-records.dta" "Block31-sch10-Ind
+> ebtedness-rural-labour-households-Records.dta" "Block4-sch10-and-10dot1-Records
+> -combined.dta" "Block4-sch10-persons-demographic-migration-records.dta" "Block5
+> 1-sch10-Persons-usual-principal-activity-Records.dta" "Block51-sch10-and-10dot1
+> -Records-combined.dta" "Block52-sch10-Persons-subsidiary-activity-Records.dta" 
+> "Block52-sch10-and-10dot1-Records-combined.dta" "Block53-sch10-Persons-daily-ac
+> tivity-time-disposition-Records.dta" "Block53-sch10-and-10dot1-Records-combined
+> .dta" "Block6-sch10-persons-unemployed-7daysweek-Records.dta" "Block71-sch10-Pe
+> rsons-availability-for-work-Records.dta" "Block72-sch10-Persons-change-of-work-
+> Records.dta" "Block8-sch10-Females-domestic-duties-Records.dta" "India_occup_co
+> rrespondences.dta" "'
+
+. 
+end of do-file
+
+. 
+. foreach d in logs output output/dta output/csv output/xlsx {
+  2.     capture mkdir "${GLDVP_project_root}/`d'"
+  3. }
+
+. 
+. local log_file "${GLDVP_project_root}/logs/${GLDVP_output_stub}_variable_profil
+> e.log"
+
+. log using "`log_file'", replace text
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/logs/ind_1999_eus_raw_variable_profile.
+    > log not found)
+---------------------------------------------------------------------------------
+      name:  <unnamed>
+       log:  C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1
+> 999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/lo
+> gs/ind_1999_eus_raw_variable_profile.log
+  log type:  text
+ opened on:  10 Sep 2026, 23:10:32
+
+. 
+. do "${GLDVP_project_root}/do/programs/profile_variables_program.do"
+
+. capture program drop profile_variables
+
+. program define profile_variables
+  1.     version 16.0
+  2.     syntax varlist [if] [in], DATASET(string) SAVING(string)
+  3. 
+.     /*
+>     This program creates the raw-variable profile used at the start of a GLD
+>     review. The goal is not to harmonize the data. The goal is to give the
+>     harmonizer a readable inventory of each raw variable: what it is called,
+>     how it is labelled, how much information it contains, and whether it looks
+>     like an ID, category, text field, or continuous measure.
+> 
+>     The classification is intentionally rule-based. It helps prioritize manual
+>     review, but it should not be treated as a final harmonization decision.
+>     */
+. 
+.     marksample touse, novarlist strok
+  4. 
+.     tempfile results
+  5.     tempname memhold
+  6. 
+.     postfile `memhold' ///
+>         str64 source_dataset ///
+>         str64 variable ///
+>         str16 storage_type ///
+>         str244 variable_label ///
+>         str24 display_format ///
+>         str32 value_label_name ///
+>         double total_obs ///
+>         double nonmissing ///
+>         double missing ///
+>         double distinct_nonmissing ///
+>         double mean ///
+>         double min ///
+>         double max ///
+>         str24 rule_based_type ///
+>         str80 classification_reason ///
+>         str32 review_flag ///
+>         using `results', replace
+  7. 
+.     quietly count if `touse'
+  8.     local total_sample = r(N)
+  9. 
+.     quietly {
+ 10.         foreach v of varlist `varlist' {
+ 11. 
+.             * Start with metadata that is visible to a reviewer before looking
+.             * at any observed values.
+.             local storage_type : type `v'
+ 12.             local variable_label : variable label `v'
+ 13.             local display_format : format `v'
+ 14.             local value_label_name : value label `v'
+ 15. 
+.             * Name patterns are only hints. They make likely IDs and coded
+.             * categories easier to find, but they do not replace review of the
+.             * questionnaire or raw value labels.
+.             local lname = lower("`v'")
+ 16.             local id_like = regexm("`lname'", "(^|_)(id|uid|pid|hhid|hid|mem
+> berno|member|serial|folio|caseid|cluster|psu|line|personno|persno|hh_no|hhno)($
+> |_)")
+ 17.             local code_like = regexm("`lname'", "(^|_)(code|cat|clas|class|i
+> sco|isic|nace|industry|occup|occupation|status|type|sector|region|district|geo|
+> educ|level|quarterno|quarterno)($|_)")
+ 18. 
+.             count if `touse' & !missing(`v')
+ 19.             local nonmissing = r(N)
+ 20.             local missing = `total_sample' - `nonmissing'
+ 21. 
+.             local mean = .
+ 22.             local min = .
+ 23.             local max = .
+ 24.             local distinct_nonmissing = 0
+ 25.             local rule_based_type = ""
+ 26.             local classification_reason = ""
+ 27.             local review_flag = "none"
+ 28. 
+.             * All-missing variables are retained in the profile because their
+.             * absence may itself matter for harmonization.
+.             if `nonmissing' == 0 {
+ 29.                 local rule_based_type = "all_missing"
+ 30.                 local classification_reason = "No nonmissing observations"
+ 31. 
+.                 post `memhold' ///
+>                     ("`dataset'") ///
+>                     ("`v'") ///
+>                     ("`storage_type'") ///
+>                     (`"`variable_label'"') ///
+>                     ("`display_format'") ///
+>                     ("`value_label_name'") ///
+>                     (`total_sample') ///
+>                     (`nonmissing') ///
+>                     (`missing') ///
+>                     (`distinct_nonmissing') ///
+>                     (`mean') ///
+>                     (`min') ///
+>                     (`max') ///
+>                     ("`rule_based_type'") ///
+>                     (`"`classification_reason'"') ///
+>                     ("`review_flag'")
+ 32.                 continue
+ 33.             }
+ 34. 
+.             tempvar tag
+ 35.             egen `tag' = tag(`v') if `touse' & !missing(`v')
+ 36.             count if `tag' == 1
+ 37.             local distinct_nonmissing = r(N)
+ 38. 
+.             * Constant variables are kept because they often identify survey
+.             * year, quarter, file type, or another useful design feature.
+.             if `distinct_nonmissing' == 1 {
+ 39.                 local rule_based_type = "constant"
+ 40.                 local classification_reason = "Exactly one distinct nonmissi
+> ng value"
+ 41. 
+.                 post `memhold' ///
+>                     ("`dataset'") ///
+>                     ("`v'") ///
+>                     ("`storage_type'") ///
+>                     (`"`variable_label'"') ///
+>                     ("`display_format'") ///
+>                     ("`value_label_name'") ///
+>                     (`total_sample') ///
+>                     (`nonmissing') ///
+>                     (`missing') ///
+>                     (`distinct_nonmissing') ///
+>                     (`mean') ///
+>                     (`min') ///
+>                     (`max') ///
+>                     ("`rule_based_type'") ///
+>                     (`"`classification_reason'"') ///
+>                     ("`review_flag'")
+ 42.                 continue
+ 43.             }
+ 44. 
+.             capture confirm string variable `v'
+ 45.             if !_rc {
+ 46.                 * String variables with many distinct values are usually tex
+> t
+.                 * or identifiers. The profile flags them so a reviewer does not
+.                 * treat free text as a harmonized category by accident.
+.                 if `id_like' & `distinct_nonmissing' == `nonmissing' & `missing
+> ' == 0 {
+ 47.                     local rule_based_type = "string_id"
+ 48.                     local classification_reason = "String, fully unique, no 
+> missing, and ID-like name"
+ 49.                 }
+ 50.                 else if `distinct_nonmissing' == 2 {
+ 51.                     local rule_based_type = "binary_string"
+ 52.                     local classification_reason = "String variable with two 
+> distinct nonmissing values"
+ 53.                 }
+ 54.                 else if `distinct_nonmissing' <= 20 {
+ 55.                     local rule_based_type = "categorical_string"
+ 56.                     local classification_reason = "String variable with limi
+> ted number of distinct values"
+ 57.                 }
+ 58.                 else {
+ 59.                     local rule_based_type = "text_string"
+ 60.                     local classification_reason = "String variable with many
+>  distinct values"
+ 61.                     local review_flag = "check_text_string"
+ 62.                 }
+ 63. 
+.                 post `memhold' ///
+>                     ("`dataset'") ///
+>                     ("`v'") ///
+>                     ("`storage_type'") ///
+>                     (`"`variable_label'"') ///
+>                     ("`display_format'") ///
+>                     ("`value_label_name'") ///
+>                     (`total_sample') ///
+>                     (`nonmissing') ///
+>                     (`missing') ///
+>                     (`distinct_nonmissing') ///
+>                     (`mean') ///
+>                     (`min') ///
+>                     (`max') ///
+>                     ("`rule_based_type'") ///
+>                     (`"`classification_reason'"') ///
+>                     ("`review_flag'")
+ 64.                 continue
+ 65.             }
+ 66. 
+.             summarize `v' if `touse', meanonly
+ 67.             local mean = r(mean)
+ 68.             local min = r(min)
+ 69.             local max = r(max)
+ 70. 
+.             capture assert `v' == floor(`v') if `touse' & !missing(`v')
+ 71.             local is_integer = (_rc == 0)
+ 72. 
+.             local uniqueness_share = `distinct_nonmissing' / `nonmissing'
+ 73. 
+.             * Numeric rules separate likely identifiers and categories from
+.             * continuous measures. Ambiguous integer variables are flagged
+.             * rather than forced into a GLD concept.
+.             if `is_integer' & `distinct_nonmissing' == `nonmissing' & `missing'
+>  == 0 & `id_like' {
+ 74.                 local rule_based_type = "numeric_id"
+ 75.                 local classification_reason = "Numeric integer, fully unique
+> , no missing, and ID-like name"
+ 76.             }
+ 77.             else if `is_integer' & `distinct_nonmissing' == `nonmissing' & `
+> missing' == 0 & `uniqueness_share' > 0.98 {
+ 78.                 local rule_based_type = "numeric_id"
+ 79.                 local classification_reason = "Numeric integer, essentially 
+> unique, and no missing"
+ 80.                 local review_flag = "check_unique_numeric"
+ 81.             }
+ 82.             else if `distinct_nonmissing' == 2 {
+ 83.                 local rule_based_type = "binary"
+ 84.                 local classification_reason = "Numeric variable with two dis
+> tinct nonmissing values"
+ 85.             }
+ 86.             else if `is_integer' & ("`value_label_name'" != "" | `code_like'
+>  | `distinct_nonmissing' <= 12) {
+ 87.                 local rule_based_type = "categorical"
+ 88.                 local classification_reason = "Integer variable with value l
+> abel, code-like name, or limited distinct values"
+ 89.             }
+ 90.             else {
+ 91.                 local rule_based_type = "continuous"
+ 92.                 local classification_reason = "Numeric variable not meeting 
+> ID, binary, or categorical rules"
+ 93.                 if `is_integer' & `distinct_nonmissing' > 12 {
+ 94.                     local review_flag = "check_high_cardinality_integer"
+ 95.                 }
+ 96.             }
+ 97. 
+.             post `memhold' ///
+>                 ("`dataset'") ///
+>                 ("`v'") ///
+>                 ("`storage_type'") ///
+>                 (`"`variable_label'"') ///
+>                 ("`display_format'") ///
+>                 ("`value_label_name'") ///
+>                 (`total_sample') ///
+>                 (`nonmissing') ///
+>                 (`missing') ///
+>                 (`distinct_nonmissing') ///
+>                 (`mean') ///
+>                 (`min') ///
+>                 (`max') ///
+>                 ("`rule_based_type'") ///
+>                 (`"`classification_reason'"') ///
+>                 ("`review_flag'")
+ 98.         }
+ 99.     }
+100. 
+.     postclose `memhold'
+101.     use `results', clear
+102.     order source_dataset variable storage_type variable_label display_format
+>  value_label_name ///
+>         total_obs nonmissing missing distinct_nonmissing mean min max ///
+>         rule_based_type classification_reason review_flag
+103.     save "`saving'", replace
+104. end
+
+. 
+end of do-file
+
+. 
+. local combined_dta "${GLDVP_project_root}/output/dta/${GLDVP_output_stub}_varia
+> ble_profile_combined.dta"
+
+. local combined_csv "${GLDVP_project_root}/output/csv/${GLDVP_output_stub}_varia
+> ble_profile_combined.csv"
+
+. local combined_xlsx "${GLDVP_project_root}/output/xlsx/${GLDVP_output_stub}_var
+> iable_profile_combined.xlsx"
+
+. 
+. local combined_started = 0
+
+. 
+. foreach f in $GLDVP_raw_files {
+  2.     display as text "Profiling `f'..."
+  3. 
+.     capture confirm file "${GLDVP_raw_stata_dir}/`f'"
+  4.     if _rc != 0 {
+  5.         display as error "Raw Stata file not found: ${GLDVP_raw_stata_dir}/`
+> f'"
+  6.         error 601
+  7.     }
+  8. 
+.     use "${GLDVP_raw_stata_dir}/`f'", clear
+  9. 
+.     local stub = subinstr("`f'", ".dta", "", .)
+ 10.     local out_dta "${GLDVP_project_root}/output/dta/`stub'_variable_profile.
+> dta"
+ 11. 
+.     profile_variables _all, dataset("`f'") saving("`out_dta'")
+ 12. 
+.     if `combined_started' == 0 {
+ 13.         save "`combined_dta'", replace
+ 14.         local combined_started = 1
+ 15.     }
+ 16.     else {
+ 17.         append using "`combined_dta'"
+ 18.         save "`combined_dta'", replace
+ 19.     }
+ 20. }
+Profiling Block3-sch10--Household-Characteristics-records.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block3-sch10--Household-Char
+    > acteristics-records_variable_profile.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block3-sch10--Household-Char
+    > acteristics-records_variable_profile.dta saved
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/ind_1999_eus_raw_variable_pr
+    > ofile_combined.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/ind_1999_eus_raw_variable_pr
+    > ofile_combined.dta saved
+Profiling Block31-sch10-Indebtedness-rural-labour-households-Records.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block31-sch10-Indebtedness-r
+    > ural-labour-households-Records_variable_profile.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block31-sch10-Indebtedness-r
+    > ural-labour-households-Records_variable_profile.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/ind_1999_eus_raw_variable_pr
+    > ofile_combined.dta saved
+Profiling Block4-sch10-and-10dot1-Records-combined.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block4-sch10-and-10dot1-Reco
+    > rds-combined_variable_profile.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block4-sch10-and-10dot1-Reco
+    > rds-combined_variable_profile.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/ind_1999_eus_raw_variable_pr
+    > ofile_combined.dta saved
+Profiling Block4-sch10-persons-demographic-migration-records.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block4-sch10-persons-demogra
+    > phic-migration-records_variable_profile.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block4-sch10-persons-demogra
+    > phic-migration-records_variable_profile.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/ind_1999_eus_raw_variable_pr
+    > ofile_combined.dta saved
+Profiling Block51-sch10-Persons-usual-principal-activity-Records.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block51-sch10-Persons-usual-
+    > principal-activity-Records_variable_profile.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block51-sch10-Persons-usual-
+    > principal-activity-Records_variable_profile.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/ind_1999_eus_raw_variable_pr
+    > ofile_combined.dta saved
+Profiling Block51-sch10-and-10dot1-Records-combined.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block51-sch10-and-10dot1-Rec
+    > ords-combined_variable_profile.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block51-sch10-and-10dot1-Rec
+    > ords-combined_variable_profile.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/ind_1999_eus_raw_variable_pr
+    > ofile_combined.dta saved
+Profiling Block52-sch10-Persons-subsidiary-activity-Records.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block52-sch10-Persons-subsid
+    > iary-activity-Records_variable_profile.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block52-sch10-Persons-subsid
+    > iary-activity-Records_variable_profile.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/ind_1999_eus_raw_variable_pr
+    > ofile_combined.dta saved
+Profiling Block52-sch10-and-10dot1-Records-combined.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block52-sch10-and-10dot1-Rec
+    > ords-combined_variable_profile.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block52-sch10-and-10dot1-Rec
+    > ords-combined_variable_profile.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/ind_1999_eus_raw_variable_pr
+    > ofile_combined.dta saved
+Profiling Block53-sch10-Persons-daily-activity-time-disposition-Records.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block53-sch10-Persons-daily-
+    > activity-time-disposition-Records_variable_profile.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block53-sch10-Persons-daily-
+    > activity-time-disposition-Records_variable_profile.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/ind_1999_eus_raw_variable_pr
+    > ofile_combined.dta saved
+Profiling Block53-sch10-and-10dot1-Records-combined.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block53-sch10-and-10dot1-Rec
+    > ords-combined_variable_profile.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block53-sch10-and-10dot1-Rec
+    > ords-combined_variable_profile.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/ind_1999_eus_raw_variable_pr
+    > ofile_combined.dta saved
+Profiling Block6-sch10-persons-unemployed-7daysweek-Records.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block6-sch10-persons-unemplo
+    > yed-7daysweek-Records_variable_profile.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block6-sch10-persons-unemplo
+    > yed-7daysweek-Records_variable_profile.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/ind_1999_eus_raw_variable_pr
+    > ofile_combined.dta saved
+Profiling Block71-sch10-Persons-availability-for-work-Records.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block71-sch10-Persons-availa
+    > bility-for-work-Records_variable_profile.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block71-sch10-Persons-availa
+    > bility-for-work-Records_variable_profile.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/ind_1999_eus_raw_variable_pr
+    > ofile_combined.dta saved
+Profiling Block72-sch10-Persons-change-of-work-Records.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block72-sch10-Persons-change
+    > -of-work-Records_variable_profile.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block72-sch10-Persons-change
+    > -of-work-Records_variable_profile.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/ind_1999_eus_raw_variable_pr
+    > ofile_combined.dta saved
+Profiling Block8-sch10-Females-domestic-duties-Records.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block8-sch10-Females-domesti
+    > c-duties-Records_variable_profile.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/Block8-sch10-Females-domesti
+    > c-duties-Records_variable_profile.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/ind_1999_eus_raw_variable_pr
+    > ofile_combined.dta saved
+Profiling India_occup_correspondences.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/India_occup_correspondences_
+    > variable_profile.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/India_occup_correspondences_
+    > variable_profile.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/ind_1999_eus_raw_variable_pr
+    > ofile_combined.dta saved
+
+. 
+. if `combined_started' == 0 {
+.     display as error "No raw files were profiled. Check GLDVP_raw_files in 00_c
+> onfig.do."
+.     error 498
+. }
+
+. 
+. use "`combined_dta'", clear
+
+. sort source_dataset variable
+
+. 
+. /*
+> Line breaks and tabs in labels make CSV/Excel review hard. They are flattened
+> after profiling so the workbook is readable without changing the raw data.
+> */
+. foreach s in source_dataset variable storage_type variable_label display_format
+>  ///
+>     value_label_name rule_based_type classification_reason review_flag {
+  2.     replace `s' = subinstr(`s', char(10), " ", .)
+  3.     replace `s' = subinstr(`s', char(13), " ", .)
+  4.     replace `s' = subinstr(`s', char(9),  " ", .)
+  5. }
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+
+. 
+. save "`combined_dta'", replace
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/dta/ind_1999_eus_raw_variable_pr
+    > ofile_combined.dta saved
+
+. 
+. export delimited using "`combined_csv'", replace
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/csv/ind_1999_eus_raw_variable_pr
+    > ofile_combined.csv not found)
+file C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1999_EUS/
+> IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/output/csv
+> /ind_1999_eus_raw_variable_profile_combined.csv saved
+
+. 
+. /*
+> Python writes the Excel copy from the CSV. This avoids Stata export limits that
+> can appear when raw labels are long, while keeping the CSV as the transparent
+> intermediate file.
+> */
+. capture erase "`combined_xlsx'"
+
+. shell "${GLDVP_python_exe}" "${GLDVP_project_root}/scripts/csv_to_xlsx.py" ///
+>     "`combined_csv'" ///
+>     "`combined_xlsx'" ///
+>     "raw_variable_profile"
+
+. 
+. capture confirm file "`combined_xlsx'"
+
+. if _rc != 0 {
+.     display as error "Python did not create the expected Excel output: `combine
+> d_xlsx'"
+.     display as error "Check that python3, pandas, and openpyxl are available."
+.     error 603
+. }
+
+. 
+. log close
+      name:  <unnamed>
+       log:  C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1
+> 999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/lo
+> gs/ind_1999_eus_raw_variable_profile.log
+  log type:  text
+ closed on:  11 Sep 2026, 00:05:02
+---------------------------------------------------------------------------------
+
+. 
+. display as result "Done. Variable profile written to:"
+Done. Variable profile written to:
+
+. display as result "`combined_dta'"
+C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1999_EUS/IND_1
+> 999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/output/dta/ind_
+> 1999_eus_raw_variable_profile_combined.dta
+
+. display as result "`combined_csv'"
+C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1999_EUS/IND_1
+> 999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/output/csv/ind_
+> 1999_eus_raw_variable_profile_combined.csv
+
+. display as result "`combined_xlsx'"
+C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1999_EUS/IND_1
+> 999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/output/xlsx/ind
+> _1999_eus_raw_variable_profile_combined.xlsx
+
+. 
+end of do-file
+
+. do "${GLDVP_project_root}/do/programs/02_run_categorical_breakdown.do" `"`confi
+> g_file'"'
+
+. version 16.0
+
+. clear all
+
+. set more off
+
+. set varabbrev off
+
+. 
+. capture log close
+
+. args config_file
+
+. 
+. /*
+> Step 2 creates the category dictionary for variables that Step 1 classified as
+> binary or categorical. The purpose is to put the raw categories, decoded value
+> labels, and counts in one review table before harmonization decisions are made.
+> 
+> This step depends on the variable profile because the profile decides which
+> variables are likely categorical. If a variable was classified as continuous or
+> text, it is not expanded into the category dictionary unless the classification
+> rules are changed in the profiling program.
+> */
+. 
+. if `"`config_file'"' == "" {
+.     capture confirm file "do/00_config.do"
+.     if !_rc {
+.         local config_file "do/00_config.do"
+.     }
+.     else {
+.         capture confirm file "00_config.do"
+.         if !_rc {
+.             local config_file "00_config.do"
+.         }
+.         else {
+.             display as error "No config file was provided, and the default conf
+> ig was not found."
+.             error 601
+.         }
+.     }
+. }
+
+. do `"`config_file'"'
+
+. version 16.0
+
+. 
+. * Written by the readiness pipeline. Edits here are overwritten on
+. * the next run; change the pipeline, not this file.
+. 
+. global GLDVP_python_exe "C:/WBG/Python313/python.exe"
+
+. global GLDVP_project_root "C:/Users/wb510859/WBG/GLD - Current Contributors/510
+> 859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readine
+> ss/varprofile"
+
+. global GLDVP_raw_stata_dir "C:/Users/wb510859/WBG/GLD - Current Contributors/51
+> 0859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M/Data/Stata"
+
+. global GLDVP_output_stub "ind_1999_eus_raw"
+
+. global GLDVP_workbook_xlsx "C:/Users/wb510859/WBG/GLD - Current Contributors/51
+> 0859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readin
+> ess/varprofile/output/ind_1999_eus_raw_harmonizer_workbook.xlsx"
+
+. 
+. global GLDVP_raw_files ///
+>     `" "Block3-sch10--Household-Characteristics-records.dta" "Block31-sch10-Ind
+> ebtedness-rural-labour-households-Records.dta" "Block4-sch10-and-10dot1-Records
+> -combined.dta" "Block4-sch10-persons-demographic-migration-records.dta" "Block5
+> 1-sch10-Persons-usual-principal-activity-Records.dta" "Block51-sch10-and-10dot1
+> -Records-combined.dta" "Block52-sch10-Persons-subsidiary-activity-Records.dta" 
+> "Block52-sch10-and-10dot1-Records-combined.dta" "Block53-sch10-Persons-daily-ac
+> tivity-time-disposition-Records.dta" "Block53-sch10-and-10dot1-Records-combined
+> .dta" "Block6-sch10-persons-unemployed-7daysweek-Records.dta" "Block71-sch10-Pe
+> rsons-availability-for-work-Records.dta" "Block72-sch10-Persons-change-of-work-
+> Records.dta" "Block8-sch10-Females-domestic-duties-Records.dta" "India_occup_co
+> rrespondences.dta" "'
+
+. 
+end of do-file
+
+. 
+. foreach d in logs output output/categorical_dta output/categorical_csv output/c
+> ategorical_xlsx {
+  2.     capture mkdir "${GLDVP_project_root}/`d'"
+  3. }
+
+. 
+. local profile_dta "${GLDVP_project_root}/output/dta/${GLDVP_output_stub}_variab
+> le_profile_combined.dta"
+
+. local combined_dta "${GLDVP_project_root}/output/categorical_dta/${GLDVP_output
+> _stub}_categorical_breakdown_combined.dta"
+
+. local combined_csv "${GLDVP_project_root}/output/categorical_csv/${GLDVP_output
+> _stub}_categorical_breakdown_combined.csv"
+
+. local combined_xlsx "${GLDVP_project_root}/output/categorical_xlsx/${GLDVP_outp
+> ut_stub}_categorical_breakdown_combined.xlsx"
+
+. local log_file "${GLDVP_project_root}/logs/${GLDVP_output_stub}_categorical_bre
+> akdown.log"
+
+. 
+. log using "`log_file'", replace text
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/logs/ind_1999_eus_raw_categorical_break
+    > down.log not found)
+---------------------------------------------------------------------------------
+      name:  <unnamed>
+       log:  C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1
+> 999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/lo
+> gs/ind_1999_eus_raw_categorical_breakdown.log
+  log type:  text
+ opened on:  11 Sep 2026, 00:05:03
+
+. 
+. do "${GLDVP_project_root}/do/programs/categorical_value_breakdown_program.do"
+
+. capture program drop categorical_value_breakdown
+
+. program define categorical_value_breakdown
+  1.     version 16.0
+  2.     syntax varlist [if] [in], DATASET(string) SAVING(string)
+  3. 
+.     /*
+>     This program creates the category dictionary that sits next to the raw
+>     variable profile. It lists the observed values for variables that the
+>     profile step identifies as binary or categorical. This is the piece a
+>     harmonizer needs when deciding whether a raw code can map cleanly to a GLD
+>     variable.
+> 
+>     Missing values are excluded from the category table because the profile fil
+> e
+>     already reports missingness. Keeping the category table to observed values
+>     makes the workbook easier to read.
+>     */
+. 
+.     marksample touse, novarlist strok
+  4. 
+.     tempfile results
+  5.     tempname memhold
+  6. 
+.     postfile `memhold' ///
+>         str64 source_dataset ///
+>         str64 variable ///
+>         str244 variable_label ///
+>         str80 raw_value ///
+>         str244 value_label ///
+>         double n_obs ///
+>         using `results', replace
+  7. 
+.     quietly {
+  8.         foreach v of varlist `varlist' {
+  9.             local variable_label : variable label `v'
+ 10. 
+.             preserve
+ 11.                 * Contract gives one row per observed raw category and keeps
+>  the
+.                 * count beside the value, which is easier to review than a tab
+.                 * pasted into a log file.
+.                 keep if `touse' & !missing(`v')
+ 12.                 contract `v'
+ 13.                 rename _freq n_obs
+ 14. 
+.                 * Value labels are decoded when they exist. If a numeric
+.                 * category has no value label, the raw value is repeated as the
+.                 * readable label so the workbook remains self-contained.
+.                 capture confirm string variable `v'
+ 15.                 if !_rc {
+ 16.                     gen str80 raw_value = `v'
+ 17.                     gen str244 value_label = `v'
+ 18.                 }
+ 19.                 else {
+ 20.                     local value_label_name : value label `v'
+ 21.                     gen str80 raw_value = string(`v', "%24.0g")
+ 22.                     if "`value_label_name'" != "" {
+ 23.                         decode `v', gen(value_label)
+ 24.                     }
+ 25.                     else {
+ 26.                         gen str244 value_label = raw_value
+ 27.                     }
+ 28.                 }
+ 29. 
+.                 replace raw_value   = subinstr(raw_value, char(10), " ", .)
+ 30.                 replace raw_value   = subinstr(raw_value, char(13), " ", .)
+ 31.                 replace raw_value   = subinstr(raw_value, char(9),  " ", .)
+ 32.                 replace raw_value   = subinstr(raw_value, `"""', "'", .)
+ 33.                 replace value_label = subinstr(value_label, char(10), " ", .
+> )
+ 34.                 replace value_label = subinstr(value_label, char(13), " ", .
+> )
+ 35.                 replace value_label = subinstr(value_label, char(9),  " ", .
+> )
+ 36.                 replace value_label = subinstr(value_label, `"""', "'", .)
+ 37. 
+.                 forvalues i = 1/`=_N' {
+ 38.                     local raw = raw_value[`i']
+ 39.                     local vallab = value_label[`i']
+ 40.                     local n = n_obs[`i']
+ 41. 
+.                     post `memhold' ///
+>                         ("`dataset'") ///
+>                         ("`v'") ///
+>                         (`"`variable_label'"') ///
+>                         (`"`raw'"') ///
+>                         (`"`vallab'"') ///
+>                         (`n')
+ 42.                 }
+ 43.             restore
+ 44.         }
+ 45.     }
+ 46. 
+.     postclose `memhold'
+ 47.     use `results', clear
+ 48.     sort source_dataset variable raw_value
+ 49.     save "`saving'", replace
+ 50. end
+
+. 
+end of do-file
+
+. 
+. capture confirm file "`profile_dta'"
+
+. if _rc != 0 {
+.     display as error "Profile file not found. Run 01_run_variable_profile.do fi
+> rst."
+.     error 601
+. }
+
+. 
+. local combined_started = 0
+
+. 
+. foreach f in $GLDVP_raw_files {
+  2. 
+.     use "`profile_dta'", clear
+  3.     keep if source_dataset == "`f'"
+  4.     keep if inlist(rule_based_type, "binary", "binary_string", "categorical"
+> , "categorical_string")
+  5.     levelsof variable, local(catvars) clean
+  6. 
+.     if "`catvars'" == "" {
+  7.         display as text "No categorical variables selected for `f'."
+  8.         continue
+  9.     }
+ 10. 
+.     display as text "Building categorical breakdown for `f'..."
+ 11.     use "${GLDVP_raw_stata_dir}/`f'", clear
+ 12. 
+.     local stub = subinstr("`f'", ".dta", "", .)
+ 13.     local out_dta "${GLDVP_project_root}/output/categorical_dta/`stub'_categ
+> orical_breakdown.dta"
+ 14. 
+.     categorical_value_breakdown `catvars', dataset("`f'") saving("`out_dta'")
+ 15. 
+.     if `combined_started' == 0 {
+ 16.         save "`combined_dta'", replace
+ 17.         local combined_started = 1
+ 18.     }
+ 19.     else {
+ 20.         append using "`combined_dta'"
+ 21.         save "`combined_dta'", replace
+ 22.     }
+ 23. }
+(487 observations deleted)
+(18 observations deleted)
+B3_q2 B3_q3 B3_q4 Nss Reasn_substn Region Sector Seg_no Stg2_stratm Sub_round Sub
+> _sample Survey_code ss_replicate
+Building categorical breakdown for Block3-sch10--Household-Characteristics-record
+> s.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block3-sch10--Ho
+    > usehold-Characteristics-records_categorical_breakdown.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block3-sch10--Ho
+    > usehold-Characteristics-records_categorical_breakdown.dta saved
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/ind_1999_eus_raw
+    > _categorical_breakdown_combined.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/ind_1999_eus_raw
+    > _categorical_breakdown_combined.dta saved
+(475 observations deleted)
+(36 observations deleted)
+Nss Region Stg2_stratm Sub_sample seg_no ss_replicate sub_round
+Building categorical breakdown for Block31-sch10-Indebtedness-rural-labour-househ
+> olds-Records.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block31-sch10-In
+    > debtedness-rural-labour-households-Records_categorical_breakdown.dta not
+    found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block31-sch10-In
+    > debtedness-rural-labour-households-Records_categorical_breakdown.dta
+    saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/ind_1999_eus_raw
+    > _categorical_breakdown_combined.dta saved
+(480 observations deleted)
+(16 observations deleted)
+B4_q10 B4_q11 B4_q12 B4_q13 B4_q15 B4_q18 B4_q20 B4_q3 B4_q4 B4_q6 B4_q7 B4_q8 Ns
+> s Region Round_sch Sector Stg2_stratm Sub_sample seg_no ss_replicate sub_round 
+> visit_no
+Building categorical breakdown for Block4-sch10-and-10dot1-Records-combined.dta..
+> .
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block4-sch10-and
+    > -10dot1-Records-combined_categorical_breakdown.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block4-sch10-and
+    > -10dot1-Records-combined_categorical_breakdown.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/ind_1999_eus_raw
+    > _categorical_breakdown_combined.dta saved
+(480 observations deleted)
+(18 observations deleted)
+B4_q10 B4_q11 B4_q12 B4_q13 B4_q15 B4_q18 B4_q20 B4_q3 B4_q4 B4_q6 B4_q7 B4_q8 Ns
+> s Region Sector Stg2_stratm Sub_sample seg_no ss_replicate sub_round
+Building categorical breakdown for Block4-sch10-persons-demographic-migration-rec
+> ords.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block4-sch10-per
+    > sons-demographic-migration-records_categorical_breakdown.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block4-sch10-per
+    > sons-demographic-migration-records_categorical_breakdown.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/ind_1999_eus_raw
+    > _categorical_breakdown_combined.dta saved
+(479 observations deleted)
+(17 observations deleted)
+B51_q10 B51_q11 B51_q12 B51_q13 B51_q14 B51_q15 B51_q16 B51_q17 B51_q18 B51_q20 B
+> 51_q3 B51_q7 B51_q8 B51_q9 Nss Region Sector Stg2_stratm Sub_sample seg_no ss_r
+> eplicate sub_round
+Building categorical breakdown for Block51-sch10-Persons-usual-principal-activity
+> -Records.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block51-sch10-Pe
+    > rsons-usual-principal-activity-Records_categorical_breakdown.dta not
+    found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block51-sch10-Pe
+    > rsons-usual-principal-activity-Records_categorical_breakdown.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/ind_1999_eus_raw
+    > _categorical_breakdown_combined.dta saved
+(479 observations deleted)
+(15 observations deleted)
+B51_q10 B51_q11 B51_q12 B51_q13 B51_q14 B51_q15 B51_q16 B51_q17 B51_q18 B51_q20 B
+> 51_q3 B51_q7 B51_q8 B51_q9 Nss Region Round_sch Sector Stg2_stratm Sub_sample s
+> eg_no ss_replicate sub_round visit_no
+Building categorical breakdown for Block51-sch10-and-10dot1-Records-combined.dta.
+> ..
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block51-sch10-an
+    > d-10dot1-Records-combined_categorical_breakdown.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block51-sch10-an
+    > d-10dot1-Records-combined_categorical_breakdown.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/ind_1999_eus_raw
+    > _categorical_breakdown_combined.dta saved
+(481 observations deleted)
+(17 observations deleted)
+B52_q10 B52_q11 B52_q12 B52_q13 B52_q14 B52_q15 B52_q16 B52_q17 B52_q3 B52_q7 B52
+> _q8 B52_q9 Nss Region Sector Stg2_stratm Sub_sample seg_no ss_replicate sub_rou
+> nd
+Building categorical breakdown for Block52-sch10-Persons-subsidiary-activity-Reco
+> rds.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block52-sch10-Pe
+    > rsons-subsidiary-activity-Records_categorical_breakdown.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block52-sch10-Pe
+    > rsons-subsidiary-activity-Records_categorical_breakdown.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/ind_1999_eus_raw
+    > _categorical_breakdown_combined.dta saved
+(481 observations deleted)
+(15 observations deleted)
+B52_q10 B52_q11 B52_q12 B52_q13 B52_q14 B52_q15 B52_q16 B52_q17 B52_q3 B52_q7 B52
+> _q8 B52_q9 Nss Region Round_sch Sector Stg2_stratm Sub_sample seg_no ss_replica
+> te sub_round visit_no
+Building categorical breakdown for Block52-sch10-and-10dot1-Records-combined.dta.
+> ..
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block52-sch10-an
+    > d-10dot1-Records-combined_categorical_breakdown.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block52-sch10-an
+    > d-10dot1-Records-combined_categorical_breakdown.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/ind_1999_eus_raw
+    > _categorical_breakdown_combined.dta saved
+(518 observations deleted)
+(0 observations deleted)
+
+No categorical variables selected for Block53-sch10-Persons-daily-activity-time-d
+> isposition-Records.dta.
+(484 observations deleted)
+(21 observations deleted)
+B53_q19 B53_q3 B53_q6 Nss Region Round_sch Sector Stg2_stratm Sub_sample seg_no s
+> s_replicate sub_round visit_no
+Building categorical breakdown for Block53-sch10-and-10dot1-Records-combined.dta.
+> ..
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block53-sch10-an
+    > d-10dot1-Records-combined_categorical_breakdown.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block53-sch10-an
+    > d-10dot1-Records-combined_categorical_breakdown.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/ind_1999_eus_raw
+    > _categorical_breakdown_combined.dta saved
+(489 observations deleted)
+(16 observations deleted)
+B6_q3 B6_q4 B6_q5 B6_q8 B6_q9 Nss Region SS_replicate Sector Stg2_stratm Sub_samp
+> le seg_no sub_round
+Building categorical breakdown for Block6-sch10-persons-unemployed-7daysweek-Reco
+> rds.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block6-sch10-per
+    > sons-unemployed-7daysweek-Records_categorical_breakdown.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block6-sch10-per
+    > sons-unemployed-7daysweek-Records_categorical_breakdown.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/ind_1999_eus_raw
+    > _categorical_breakdown_combined.dta saved
+(485 observations deleted)
+(14 observations deleted)
+B71_q10 B71_q11 B71_q12 B71_q13 B71_q3 B71_q4 B71_q5 B71_q6 B71_q7 B71_q8 B71_q9 
+> Nss Region Sector Stg2_stratm Sub_sample seg_no ss_replicate sub_round
+Building categorical breakdown for Block71-sch10-Persons-availability-for-work-Re
+> cords.dta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block71-sch10-Pe
+    > rsons-availability-for-work-Records_categorical_breakdown.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block71-sch10-Pe
+    > rsons-availability-for-work-Records_categorical_breakdown.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/ind_1999_eus_raw
+    > _categorical_breakdown_combined.dta saved
+(482 observations deleted)
+(16 observations deleted)
+B72_q10 B72_q11 B72_q13 B72_q15 B72_q16 B72_q3 B72_q4 B72_q5 B72_q6 B72_q7 B72_q8
+>  B72_q9 Nss Region Sector Stg2_stratm Sub_sample seg_no ss_replicate sub_round
+Building categorical breakdown for Block72-sch10-Persons-change-of-work-Records.d
+> ta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block72-sch10-Pe
+    > rsons-change-of-work-Records_categorical_breakdown.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block72-sch10-Pe
+    > rsons-change-of-work-Records_categorical_breakdown.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/ind_1999_eus_raw
+    > _categorical_breakdown_combined.dta saved
+(473 observations deleted)
+(15 observations deleted)
+B8_q10 B8_q11 B8_q12 B8_q13 B8_q14 B8_q15 B8_q16 B8_q17 B8_q18 B8_q19 B8_q21 B8_q
+> 22 B8_q23 B8_q24 B8_q25 B8_q3 B8_q4 B8_q5 B8_q6 B8_q7 B8_q8 B8_q9 Nss Region SS
+> _replicate Sector Seg_no Stg2_stratm Sub_round Sub_sample
+Building categorical breakdown for Block8-sch10-Females-domestic-duties-Records.d
+> ta...
+(file C:\Users\wb510859\AppData\Local\Temp\ST_d4_000001.tmp not found)
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block8-sch10-Fem
+    > ales-domestic-duties-Records_categorical_breakdown.dta not found)
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/Block8-sch10-Fem
+    > ales-domestic-duties-Records_categorical_breakdown.dta saved
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/ind_1999_eus_raw
+    > _categorical_breakdown_combined.dta saved
+(515 observations deleted)
+(3 observations deleted)
+
+No categorical variables selected for India_occup_correspondences.dta.
+
+. 
+. if `combined_started' == 0 {
+.     display as error "No categorical breakdown was produced. Review the profile
+>  classification rules."
+.     error 498
+. }
+
+. 
+. use "`combined_dta'", clear
+
+. sort source_dataset variable raw_value
+
+. 
+. /*
+> Flatten control characters so category labels can be reviewed in Excel without
+> accidental line breaks or hidden tabs.
+> */
+. foreach s in source_dataset variable variable_label raw_value value_label {
+  2.     replace `s' = subinstr(`s', char(10), " ", .)
+  3.     replace `s' = subinstr(`s', char(13), " ", .)
+  4.     replace `s' = subinstr(`s', char(9),  " ", .)
+  5. }
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+(0 real changes made)
+
+. 
+. save "`combined_dta'", replace
+file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_dta/ind_1999_eus_raw
+    > _categorical_breakdown_combined.dta saved
+
+. 
+. export delimited using "`combined_csv'", replace
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/output/categorical_csv/ind_1999_eus_raw
+    > _categorical_breakdown_combined.csv not found)
+file C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1999_EUS/
+> IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/output/cat
+> egorical_csv/ind_1999_eus_raw_categorical_breakdown_combined.csv saved
+
+. 
+. capture erase "`combined_xlsx'"
+
+. shell "${GLDVP_python_exe}" "${GLDVP_project_root}/scripts/csv_to_xlsx.py" ///
+>     "`combined_csv'" ///
+>     "`combined_xlsx'" ///
+>     "categorical_values"
+
+. 
+. capture confirm file "`combined_xlsx'"
+
+. if _rc != 0 {
+.     display as error "Python did not create the expected Excel output: `combine
+> d_xlsx'"
+.     display as error "Check that python3, pandas, and openpyxl are available."
+.     error 603
+. }
+
+. 
+. log close
+      name:  <unnamed>
+       log:  C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1
+> 999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/lo
+> gs/ind_1999_eus_raw_categorical_breakdown.log
+  log type:  text
+ closed on:  11 Sep 2026, 00:05:49
+---------------------------------------------------------------------------------
+
+. 
+. display as result "Done. Categorical breakdown written to:"
+Done. Categorical breakdown written to:
+
+. display as result "`combined_dta'"
+C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1999_EUS/IND_1
+> 999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/output/categori
+> cal_dta/ind_1999_eus_raw_categorical_breakdown_combined.dta
+
+. display as result "`combined_csv'"
+C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1999_EUS/IND_1
+> 999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/output/categori
+> cal_csv/ind_1999_eus_raw_categorical_breakdown_combined.csv
+
+. display as result "`combined_xlsx'"
+C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1999_EUS/IND_1
+> 999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/output/categori
+> cal_xlsx/ind_1999_eus_raw_categorical_breakdown_combined.xlsx
+
+. 
+end of do-file
+
+. do "${GLDVP_project_root}/do/programs/03_build_harmonizer_workbook.do" `"`confi
+> g_file'"'
+
+. version 16.0
+
+. clear all
+
+. set more off
+
+. set varabbrev off
+
+. 
+. capture log close
+
+. args config_file
+
+. 
+. /*
+> Step 3 turns the two review tables into harmonizer-facing outputs.
+> 
+> First, it applies transparent keyword rules to suggest likely GLD targets for
+> raw variables. These are only hints for review. Then it combines the raw
+> variable profile and categorical-value dictionary into one workbook so the
+> harmonizer can inspect names, labels, categories, and candidate targets in a
+> single file.
+> */
+. 
+. if `"`config_file'"' == "" {
+.     capture confirm file "do/00_config.do"
+.     if !_rc {
+.         local config_file "do/00_config.do"
+.     }
+.     else {
+.         capture confirm file "00_config.do"
+.         if !_rc {
+.             local config_file "00_config.do"
+.         }
+.         else {
+.             display as error "No config file was provided, and the default conf
+> ig was not found."
+.             error 601
+.         }
+.     }
+. }
+
+. do `"`config_file'"'
+
+. version 16.0
+
+. 
+. * Written by the readiness pipeline. Edits here are overwritten on
+. * the next run; change the pipeline, not this file.
+. 
+. global GLDVP_python_exe "C:/WBG/Python313/python.exe"
+
+. global GLDVP_project_root "C:/Users/wb510859/WBG/GLD - Current Contributors/510
+> 859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readine
+> ss/varprofile"
+
+. global GLDVP_raw_stata_dir "C:/Users/wb510859/WBG/GLD - Current Contributors/51
+> 0859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M/Data/Stata"
+
+. global GLDVP_output_stub "ind_1999_eus_raw"
+
+. global GLDVP_workbook_xlsx "C:/Users/wb510859/WBG/GLD - Current Contributors/51
+> 0859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readin
+> ess/varprofile/output/ind_1999_eus_raw_harmonizer_workbook.xlsx"
+
+. 
+. global GLDVP_raw_files ///
+>     `" "Block3-sch10--Household-Characteristics-records.dta" "Block31-sch10-Ind
+> ebtedness-rural-labour-households-Records.dta" "Block4-sch10-and-10dot1-Records
+> -combined.dta" "Block4-sch10-persons-demographic-migration-records.dta" "Block5
+> 1-sch10-Persons-usual-principal-activity-Records.dta" "Block51-sch10-and-10dot1
+> -Records-combined.dta" "Block52-sch10-Persons-subsidiary-activity-Records.dta" 
+> "Block52-sch10-and-10dot1-Records-combined.dta" "Block53-sch10-Persons-daily-ac
+> tivity-time-disposition-Records.dta" "Block53-sch10-and-10dot1-Records-combined
+> .dta" "Block6-sch10-persons-unemployed-7daysweek-Records.dta" "Block71-sch10-Pe
+> rsons-availability-for-work-Records.dta" "Block72-sch10-Persons-change-of-work-
+> Records.dta" "Block8-sch10-Females-domestic-duties-Records.dta" "India_occup_co
+> rrespondences.dta" "'
+
+. 
+end of do-file
+
+. 
+. foreach d in logs output output/candidate_csv output/candidate_xlsx {
+  2.     capture mkdir "${GLDVP_project_root}/`d'"
+  3. }
+
+. 
+. local log_file "${GLDVP_project_root}/logs/${GLDVP_output_stub}_harmonizer_work
+> book.log"
+
+. log using "`log_file'", replace text
+(file C:/Users/wb510859/WBG/GLD - Current
+    Contributors/510859_AS/IND/IND_1999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/h
+    > armonization-readiness/varprofile/logs/ind_1999_eus_raw_harmonizer_workbo
+    > ok.log not found)
+---------------------------------------------------------------------------------
+      name:  <unnamed>
+       log:  C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1
+> 999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/lo
+> gs/ind_1999_eus_raw_harmonizer_workbook.log
+  log type:  text
+ opened on:  11 Sep 2026, 00:05:49
+
+. 
+. local profile_csv "${GLDVP_project_root}/output/csv/${GLDVP_output_stub}_variab
+> le_profile_combined.csv"
+
+. local categorical_csv "${GLDVP_project_root}/output/categorical_csv/${GLDVP_out
+> put_stub}_categorical_breakdown_combined.csv"
+
+. local candidate_csv "${GLDVP_project_root}/output/candidate_csv/${GLDVP_output_
+> stub}_gld_candidate_mapping.csv"
+
+. local candidate_xlsx "${GLDVP_project_root}/output/candidate_xlsx/${GLDVP_outpu
+> t_stub}_gld_candidate_mapping.xlsx"
+
+. 
+. capture confirm file "`profile_csv'"
+
+. if _rc != 0 {
+.     display as error "Profile CSV not found. Run 01_run_variable_profile.do fir
+> st."
+.     error 601
+. }
+
+. 
+. capture confirm file "`categorical_csv'"
+
+. if _rc != 0 {
+.     display as error "Categorical CSV not found. Run 02_run_categorical_breakdo
+> wn.do first."
+.     error 601
+. }
+
+. 
+. capture erase "`candidate_csv'"
+
+. capture erase "`candidate_xlsx'"
+
+. shell "${GLDVP_python_exe}" "${GLDVP_project_root}/scripts/build_candidate_mapp
+> ing.py" ///
+>     --project-root "${GLDVP_project_root}" ///
+>     --output-stub "${GLDVP_output_stub}" ///
+>     --profile-csv "`profile_csv'" ///
+>     --out-csv "`candidate_csv'" ///
+>     --out-xlsx "`candidate_xlsx'"
+Wrote 155 candidate rows
+C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\IND\IND_1999_EUS\IND_1
+> 999_EUS_V01_M_V06_A_GLD\Work\harmonization-readiness\varprofile\output\candidat
+> e_csv\ind_1999_eus_raw_gld_candidate_mapping.csv
+C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\IND\IND_1999_EUS\IND_1
+> 999_EUS_V01_M_V06_A_GLD\Work\harmonization-readiness\varprofile\output\candidat
+> e_xlsx\ind_1999_eus_raw_gld_candidate_mapping.xlsx
+
+. 
+. capture confirm file "`candidate_csv'"
+
+. if _rc != 0 {
+.     display as error "Python did not create the expected candidate CSV: `candid
+> ate_csv'"
+.     display as error "Check that python3, pandas, and openpyxl are available."
+.     error 603
+. }
+
+. 
+. capture confirm file "`candidate_xlsx'"
+
+. if _rc != 0 {
+.     display as error "Python did not create the expected candidate workbook: `c
+> andidate_xlsx'"
+.     display as error "Check that python3, pandas, and openpyxl are available."
+.     error 603
+. }
+
+. 
+. capture erase "${GLDVP_workbook_xlsx}"
+
+. shell "${GLDVP_python_exe}" "${GLDVP_project_root}/scripts/build_harmonizer_wor
+> kbook.py" ///
+>     --project-root "${GLDVP_project_root}" ///
+>     --output-stub "${GLDVP_output_stub}" ///
+>     --profile-csv "`profile_csv'" ///
+>     --categorical-csv "`categorical_csv'" ///
+>     --candidate-csv "`candidate_csv'" ///
+>     --out-xlsx "${GLDVP_workbook_xlsx}"
+C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\IND\IND_1999_EUS\IND_1
+> 999_EUS_V01_M_V06_A_GLD\Work\harmonization-readiness\varprofile\output\ind_1999
+> _eus_raw_harmonizer_workbook.xlsx
+
+. 
+. capture confirm file "${GLDVP_workbook_xlsx}"
+
+. if _rc != 0 {
+.     display as error "Python did not create the expected harmonizer workbook: $
+> {GLDVP_workbook_xlsx}"
+.     display as error "Check that python3, pandas, and openpyxl are available."
+.     error 603
+. }
+
+. 
+. log close
+      name:  <unnamed>
+       log:  C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1
+> 999_EUS/IND_1999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/lo
+> gs/ind_1999_eus_raw_harmonizer_workbook.log
+  log type:  text
+ closed on:  11 Sep 2026, 00:06:03
+---------------------------------------------------------------------------------
+
+. 
+. display as result "Done. Harmonizer workbook written to:"
+Done. Harmonizer workbook written to:
+
+. display as result "${GLDVP_workbook_xlsx}"
+C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1999_EUS/IND_1
+> 999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/output/ind_1999
+> _eus_raw_harmonizer_workbook.xlsx
+
+. display as result "Candidate mapping written to:"
+Candidate mapping written to:
+
+. display as result "`candidate_csv'"
+C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1999_EUS/IND_1
+> 999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/output/candidat
+> e_csv/ind_1999_eus_raw_gld_candidate_mapping.csv
+
+. display as result "`candidate_xlsx'"
+C:/Users/wb510859/WBG/GLD - Current Contributors/510859_AS/IND/IND_1999_EUS/IND_1
+> 999_EUS_V01_M_V06_A_GLD/Work/harmonization-readiness/varprofile/output/candidat
+> e_xlsx/ind_1999_eus_raw_gld_candidate_mapping.xlsx
+
+. 
+end of do-file
+
