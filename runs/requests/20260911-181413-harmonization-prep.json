@@ -1,0 +1,14 @@
+{
+  "id": "20260911-181413-harmonization-prep",
+  "command": "harmonization-prep",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\THA\\THA_2003_LFS-Q1",
+  "args": [
+    "--labels-live"
+  ],
+  "note": "THA label retry after the .xls extractor fix; same consent recorded by Angelo",
+  "billable_ok": [
+    "labels"
+  ],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-11T18:14:13.751040+00:00"
+}
