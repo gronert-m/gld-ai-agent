@@ -17,6 +17,22 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-11 — The completeness screen names the variables (`see next push for hash`)
+
+**What changed.** Under the counts table, the screen now answers the
+person's actual question: "What needs a person, by name", grouped by
+the remedy. Missing the variable label: the names. Codes without
+meanings: the names. Text codes whose fix is to encode: the names.
+A long group shows eight names and says how many more the report
+holds.
+
+**Why.** Angelo's words: counts of complete versus partial answer an
+auditor; a person seeing the screen has a basic question, which
+variables, and had to dig for it.
+
+**What you will see.** The names, on the screen, at a glance, with
+the full table still one click away in variable_completeness.md.
+
 ## 2026-09-11 — The label step reads .xls documents (`aad4bd1`)
 
 **What changed.** The label-proposal step can now read old-format

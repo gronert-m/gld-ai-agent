@@ -406,6 +406,44 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
               "reports, and a later run offers them again.")
 
 
+GAP_TIER_CAP = 8
+
+# The tiers a person acts on, in the order a person fixes them: first
+# the variables with no one-sentence label, then the coded variables
+# whose codes have no meanings, then the text-coded ones that need
+# encoding. Each tier names the remedy in its heading.
+GAP_TIERS = (
+    ("no_variable_label", "missing the variable label"),
+    ("no_value_labels", "codes without meanings"),
+    ("partial_value_labels", "some codes without meanings"),
+    ("string_coded", "text codes; the fix is to encode"),
+)
+
+
+def tiered_gap_lines(summary: dict) -> list[str]:
+    """The variables that need a person, by name, grouped by remedy.
+
+    The counts row answers the auditor; this answers the person: WHICH
+    variables, and what kind of fix each group needs. Long groups are
+    capped and say how many more the report holds, so the screen stays
+    one glance and the full list stays one click away.
+    """
+    grouped: dict[str, list[str]] = {}
+    for record in summary.get("variables", []):
+        grouped.setdefault(str(record.get("status")), []).append(
+            str(record.get("variable")))
+    lines: list[str] = []
+    for status, heading in GAP_TIERS:
+        names = grouped.get(status) or []
+        if not names:
+            continue
+        shown = ", ".join(names[:GAP_TIER_CAP])
+        more = len(names) - GAP_TIER_CAP
+        tail = f", and {more} more in the report" if more > 0 else ""
+        lines.append(f"{heading} ({len(names)}): {shown}{tail}")
+    return lines
+
+
 def completeness_row(totals: dict, datasets: int) -> tuple[str, str]:
     if not datasets:
         return "skip", "no .dta to check"
@@ -538,6 +576,7 @@ def main(argv: list[str] | None = None) -> int:
                              if len(datasets) > 1 else metadata_dir)
         rows: list[list[Any]] = []
         notes: list[str] = []
+        gap_lines: list[str] = []
         for dataset in datasets:
             try:
                 summary = varcomplete.check(survey, dataset)
@@ -569,6 +608,8 @@ def main(argv: list[str] | None = None) -> int:
             ])
             if unresolved:
                 label_gaps.append((dataset, target))
+                for line in tiered_gap_lines(summary):
+                    gap_lines.append(f"{dataset.name}: {line}")
             elif varproposals is not None:
                 varproposals.remove_stale_outputs(target)
         if rows:
@@ -587,6 +628,10 @@ def main(argv: list[str] | None = None) -> int:
                 ui.footnotes(f"Notes ({len(notes)})", notes)
             ui.styled("complete = every label known · exact = closed from an "
                       "exact source · partial = some labels recovered", "dim")
+            if gap_lines:
+                print("What needs a person, by name:")
+                for line in gap_lines:
+                    print(f"  {line}")
     if varcomplete is not None and datasets:
         mark, finding = completeness_row(totals, len(datasets))
         board_row(mark, "variable completeness", finding,

@@ -224,5 +224,39 @@ class TestDatasetRelationshipsRanAsPartOfPrep(unittest.TestCase):
         self.assertIn("Dataset relationships", checks)
 
 
+class TestTieredGapLines(unittest.TestCase):
+    """The screen names the variables that need a person, by remedy."""
+
+    def _summary(self, statuses):
+        return {"variables": [
+            {"variable": f"v{i}", "status": status}
+            for i, status in enumerate(statuses, 1)]}
+
+    def test_groups_appear_in_remedy_order_with_names(self):
+        lines = prep.tiered_gap_lines(self._summary(
+            ["no_value_labels", "no_variable_label", "string_coded",
+             "complete"]))
+        self.assertEqual(3, len(lines))
+        self.assertTrue(lines[0].startswith(
+            "missing the variable label (1): v2"))
+        self.assertTrue(lines[1].startswith(
+            "codes without meanings (1): v1"))
+        self.assertIn("encode", lines[2])
+
+    def test_a_long_group_is_capped_and_counted(self):
+        lines = prep.tiered_gap_lines(self._summary(
+            ["no_variable_label"] * 12))
+        self.assertEqual(1, len(lines))
+        self.assertIn("(12):", lines[0])
+        self.assertIn("and 4 more in the report", lines[0])
+        self.assertEqual(8, lines[0].count("v")
+                         - lines[0].count("variable"),
+                         "eight names shown, no more")
+
+    def test_a_complete_dataset_yields_no_lines(self):
+        self.assertEqual([], prep.tiered_gap_lines(
+            self._summary(["complete", "complete"])))
+
+
 if __name__ == "__main__":
     unittest.main()
