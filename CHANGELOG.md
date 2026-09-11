@@ -17,6 +17,44 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-11 — The conversion tool tells the truth to the end (`see next push for hash`)
+
+**What changed.** An adversarial review of the office-conversion
+machinery (Angelo remembered an error there; his .ppt suspicion
+itself came back clean, the ppt-to-PDF design holds everywhere)
+confirmed twelve defects by running them, and all twelve are fixed.
+
+The worst: a locked file at a conversion's final move crashed the
+whole run with a traceback AFTER the typed yes, losing the log
+record and abandoning the remaining steps. Now the failure names
+the file's holder, removes a half-written product, writes the
+not_converted record, and the rest of the plan runs. Also fixed: a
+converted-but-unarchived original was stranded forever with no
+offer ever returning (it now gets an archive offer, re-proven at
+act time against its readable product); textutil could "convert"
+garbage bytes and report success (the product's first bytes are
+now checked, PK for docx and xlsx, %PDF for pdf); a hand-edited
+action file could pick an arbitrary target extension (the executor
+re-proves the pair against the pipeline's own offer list); the
+session recap could claim a classification that never happened
+(the count now comes from re-asking the cache, before minus
+after); the chat's action tool hid the "converted, but the
+original could not be archived" partial outcome; the chat's
+convert verb crashed on a closed keyboard instead of recording the
+no, archived into a nested off-contract folder for filed sources,
+and spent a yes on a refusal it could have made first; the chat
+prompt under-described the conversions; and Doc/archive's creation
+is now logged everywhere. A follow-up edge found in integration
+(a stranded offer's product wrongly counting toward halt coverage)
+is closed with its own test.
+
+**Why.** Angelo asked for the review; the probes did the rest.
+
+**What you will see.** Honest sentences where there were crashes,
+silences, and false dones. Twenty-four paths were verified sound
+along the way, macro safety and the remote no-conversion rule
+among them.
+
 ## 2026-09-11 — The label screen asks the two basic questions (`8e8ff2c`)
 
 **What changed.** The completeness screen is now exactly the two

@@ -362,6 +362,31 @@ class TestResolvableHalt(FlowCase):
                          "same name, different bytes: a person decides")
 
 
+class TestStrandedOfferNeverCoversAHalt(FlowCase):
+    def test_the_conversion_product_does_not_join_the_covered_set(self):
+        import run_full as rf
+        from types import SimpleNamespace
+
+        plan = [{"kind": "archive_duplicate", "file": "old.doc",
+                 "duplicate_of": "old.docx", "already_converted": True,
+                 "sentence": "x"},
+                {"kind": "rename", "file": "other.pdf", "target": "T.pdf",
+                 "destination": "Doc/Technical", "sentence": "y"}]
+        rows = [{"original_filename": "old.docx",
+                 "blocking_conditions": ["duplicate_proposed_filename"],
+                 "recommended_action": "needs_human"}]
+        with mock.patch.object(rf.doc_check, "actions_of",
+                               return_value={}), \
+             mock.patch.object(rf.doc_check, "action_plan",
+                               return_value=list(plan)):
+            result = SimpleNamespace(rows=rows, summary={
+                "halted": True,
+                "batch_conditions": ["duplicate_proposed_filename"]})
+            out = rf.build_plan(result, None, self.doc, {})
+        self.assertEqual([], [s2 for s2 in out if s2["kind"] == "rename"],
+                         "the product stays, so its collision stays too")
+
+
 class TestScreenWaiver(FlowCase):
     def test_the_entry_satisfies_both_readers(self):
         import survey_tools

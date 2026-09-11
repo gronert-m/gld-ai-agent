@@ -228,7 +228,8 @@ readiness verdict; waive records a human dismissal; revoke_waiver removes an
 active waiver so the finding it silenced returns on the next run, and it
 removes every recorded entry for the file; rename_file and move_file
 change real files inside the survey; create_folder makes a missing GLD
-folder; convert_document turns a .doc, .rtf or .odt into .docx and moves the
+folder; convert_document turns a .doc, .rtf or .odt into .docx, a
+corrupted .xls into .xlsx, and a .ppt into a PDF, and moves the
 original into Doc/archive; split_pdf and merge_pdfs write a new PDF and
 change no source. file_hash is read-only and gives the same checksum
 Get-FileHash does.

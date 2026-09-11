@@ -18,6 +18,9 @@ The contracts under test:
   * The session recap: done and pending, from the session's own
     records; a declined action reads as still open; a settled survey
     says so.
+  * The gate's classified count is measured AFTER the re-read: a
+    file the packet builder skips stays a miss and is never claimed
+    as classified.
   * The --max-model-calls flag reaches the read path, and the budget
     refusal exits 2 REFUSED.
 """
@@ -61,6 +64,8 @@ Q_FILED = "GEO_2024_LFS_Q-Household.pdf"
 SRC = "session_notes.src"
 NOTES = "session_notes_2024.txt"
 NOTES_FILED = "GEO_2024_LFS_Q-Notes.txt"
+SRC2 = "field_log.src"
+STUB = "field_log_2024.txt"
 
 
 def live_yaml(cache_path: Path, max_files_per_run: int | None = None) -> str:
@@ -387,6 +392,82 @@ class TestTheDeclinedGate(SessionCase):
         recap = bundle["recap"]
         self.assertIn(f"{NOTES} is not classified yet; the billable yes "
                       "was declined this session.", recap)
+
+
+class TestTheGateCountsOnlyRealClassifications(SessionCase):
+    """C8: the classified count comes from a second ``misses`` call
+    after the consented re-read. Two files reach the gate; the packet
+    builder skips one of them (too little text), so the misses list
+    shrinks only partially. The recap must claim the one real
+    classification and must never claim the skipped file."""
+
+    def test_a_skipped_file_is_not_claimed_as_classified(self):
+        doc = self.survey(with_source=True)
+        (doc / SRC2).write_bytes(b"image-only legacy bytes")
+
+        def two_convertibles(doc_dir):
+            out = []
+            for src, target in ((SRC, NOTES), (SRC2, STUB)):
+                source = Path(doc_dir) / src
+                if source.is_file():
+                    out.append((source, source.with_name(target)))
+            return out
+
+        def convert_one_stub(source, target, converter):  # noqa: ARG001
+            if Path(target).name == STUB:
+                # 4 non-whitespace characters. The packet builder's
+                # minimum is 40, so this converted file is skipped
+                # before the classifier.
+                Path(target).write_text("scan\n", encoding="utf-8")
+                return ""
+            return fake_convert(source, target, converter)
+
+        answers = json.loads(_support.CLEAN_RESPONSES.read_text())
+        answers[NOTES] = notes_answer()
+        # STUB has no canned answer on purpose. The adapter raises on
+        # any attempt to bill it, so a billed call fails the test.
+        provider, adapter, config = self.live_stack(answers)
+
+        with mock.patch.object(doc_check, "convertible_documents",
+                               two_convertibles), \
+                mock.patch.object(doc_check, "convert_one",
+                                  convert_one_stub):
+            bundle, text, asked = self.run_session(
+                doc, provider, config,
+                ("no",                  # the agent offer
+                 "yes", "yes",          # phase 1: the two conversions
+                 "yes",                 # phase 2: the classify gate
+                 "no", "no", "no"))     # phase 6: decline the renames
+
+        # The gate asked about both files, and the yes was typed.
+        self.assertIn("2 file(s) are not classified yet", text)
+        self.assertIn(NOTES, text)
+        self.assertIn(STUB, text)
+        gate = self.consents(doc_check.CLASSIFY_GATE_QUESTION)
+        self.assertEqual(1, len(gate))
+        self.assertEqual("yes", gate[0]["answer"])
+
+        # The money rule: the re-read billed NOTES and never STUB.
+        self.assertEqual(sorted(adapter.seen), sorted([AR, Q, NOTES]))
+
+        # The closing rows carry the skipped file as needs_human.
+        row = next(r for r in bundle["result"].rows
+                   if r["original_filename"] == STUB)
+        self.assertEqual("needs_human", row["recommended_action"])
+
+        # Direction one: the recap claims the one real classification,
+        # so the fix does not block correct work.
+        recap = bundle["recap"]
+        self.assertIn("classified 1 file(s) after the billable yes.",
+                      recap)
+        # Direction two: the recap never counts the skipped file.
+        self.assertNotIn("classified 2 file(s)", recap)
+        # The skipped file stays pending with its own reason. The yes
+        # was typed, so the decline wording must not appear for it.
+        pending = recap.split("Still pending:")[1]
+        self.assertIn(STUB, pending)
+        self.assertNotIn(f"{STUB} is not classified yet; the billable "
+                         "yes was declined this session.", recap)
 
 
 class TestTheGuardIsComparedBeforeTheQuestion(SessionCase):

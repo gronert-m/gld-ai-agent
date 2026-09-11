@@ -995,9 +995,10 @@ class SurveyTools:
     def convert_document(self, path: str, confirm=input) -> str:
         """Convert one document the pipeline cannot read, after a typed yes.
 
-        A .doc, .rtf or .odt is unreadable to this pipeline, so it is
-        reported as unreadable on every run and nobody can act on it. This
-        makes the readable copy without leaving the chat.
+        A .doc, .rtf, .odt or .ppt, or a corrupted .xls, is unreadable
+        to this pipeline, so it is reported as unreadable on every run
+        and nobody can act on it. This makes the readable copy without
+        leaving the chat.
 
         The original is KEPT and moved into Doc/archive, which the GFFS
         contract names for exactly this. Nothing is deleted and nothing is
@@ -1030,12 +1031,36 @@ class SurveyTools:
                     "on this machine. Install LibreOffice, or save the "
                     f"file as {target_ext} by hand.")
 
+        # The original archives into the Doc folder's own archive, the
+        # one folder the GFFS contract names for this. A source inside
+        # Doc/Questionnaires or Doc/Technical must not grow a nested
+        # archive there, because the promotion holds a nested folder
+        # forever.
         doc_dir = source.parent
+        for ancestor in source.parents:
+            if ancestor.name == "Doc":
+                doc_dir = ancestor
+                break
+            if ancestor == self.root:
+                break
         archive = doc_dir / doc_check.ARCHIVE_DIRNAME
         archived = archive / source.name
         rel = source.relative_to(self.root)
         if self.metadata_dir is None:
             return _NO_LOG_HOME
+        if archived.exists():
+            # Refused BEFORE the ask: a typed yes is never spent on a
+            # conversion that cannot happen. The refusal is recorded,
+            # because a refusal with no record erases the attempt and
+            # the reason together.
+            log = self._run_log(str(rel))
+            if log is not None:
+                log.record("not_converted", outcome="refused",
+                           actor="person via chat", file=source.name,
+                           why=(f"{doc_check.ARCHIVE_DIRNAME}/"
+                                f"{source.name} already exists"))
+            return (f"refusing: {doc_check.ARCHIVE_DIRNAME}/{source.name} "
+                    "already exists. Nothing changed.")
         ui.confirm_panel("convert this document", [
             f"CONVERT one document, using {converter[0]}:",
             f"  {rel}",
@@ -1047,12 +1072,15 @@ class SurveyTools:
             "Yes, y or yeah all mean yes. Anything else means no, "
             "including Enter.",
         ])
-        if not ui.is_yes(confirm("  Type yes to convert it: ")):
+        try:
+            answer = confirm("  Type yes to convert it: ")
+        except EOFError:
+            # A run with no keyboard is a no, and a no is a decision
+            # the log keeps.
+            answer = ""
+        if not ui.is_yes(answer):
             self._record_decline(f"convert {rel} to {target.name}", str(rel))
             return "the person at the keyboard did not confirm; nothing changed."
-        if archived.exists():
-            return (f"refusing: {doc_check.ARCHIVE_DIRNAME}/{source.name} "
-                    "already exists. Nothing changed.")
 
         failed = doc_check.convert_one(source, target, converter)
         if failed:
@@ -1594,8 +1622,17 @@ class SurveyTools:
                 return f"action {number} could not be done: {why}"
             done = (outcome.get("converted") or outcome.get("archived")
                     or outcome.get("moved") or [step.get("file")])[0]
-            return (f"done: {done}. Run doc-check again to refresh the "
-                    "screen and the list.")
+            parts = [f"done: {done}."]
+            for name, why in outcome.get("archive_failed", []):
+                # The conversion landed and only the tidy-up move did
+                # not. run_full reports this partial outcome, and the
+                # chat answer must report it too.
+                parts.append(f"The original {name} could not move to "
+                             f"Doc/{doc_check.ARCHIVE_DIRNAME}: {why}. "
+                             "It still sits beside the new copy.")
+            parts.append("Run doc-check again to refresh the screen "
+                         "and the list.")
+            return " ".join(parts)
         if kind == "rename":
             name = str(step.get("file") or "")
             proposed = str(step.get("target") or "")

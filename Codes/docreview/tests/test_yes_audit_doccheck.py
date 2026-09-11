@@ -5,7 +5,8 @@ The contract under test: a yes on an archive step has no consent twin
 in the log, so the step itself must leave the record. When the act-time
 pre-check fails, execute_plan writes exactly one not_archived entry
 with the outcome, the file, and the reason. When the step succeeds, it
-writes exactly one archived entry and no other entry. When to_archive
+writes exactly one archived entry, plus one folder_created entry when
+the move itself creates Doc/archive (finding C12). When to_archive
 itself fails, the log holds one not_archived entry, never two.
 """
 from __future__ import annotations
@@ -110,7 +111,16 @@ class TestPreCheckFailuresAreLogged(YesAuditCase):
 
 
 class TestSuccessStillWritesOneEntry(YesAuditCase):
-    """The success path writes exactly one archived entry and no extra."""
+    """The success path writes exactly one archived entry for the move.
+
+    ASSERTIONS CHANGED (finding C12). to_archive now records
+    folder_created when the move itself creates Doc/archive, the same
+    row every other folder-creating path writes. These two tests run
+    with no archive folder, so the log now holds exactly two entries:
+    folder_created, then archived. The archived entry itself is pinned
+    as before. test_conversion_fixes.py pins the other direction: a
+    folder that already exists adds no folder_created row.
+    """
 
     def test_a_good_archive_duplicate_logs_one_archived_entry(self):
         (self.doc / "copy.pdf").write_bytes(b"%PDF-1.4 twin")
@@ -120,8 +130,11 @@ class TestSuccessStillWritesOneEntry(YesAuditCase):
         outcome, entries = self.run_one(step)
         self.assertEqual([], outcome["failed"])
         self.assertEqual(["copy.pdf"], outcome["archived"])
-        self.assertEqual(1, len(entries))
-        entry = entries[0]
+        self.assertEqual(2, len(entries))
+        folder, entry = entries
+        self.assertEqual("folder_created", folder["kind"])
+        self.assertEqual(f"Doc/{doc_check.ARCHIVE_DIRNAME}", folder["path"])
+        self.assertEqual("person", folder["actor"])
         self.assertEqual("archived", entry["kind"])
         self.assertEqual("person", entry["actor"])
         self.assertEqual("copy.pdf", entry["file"])
@@ -135,8 +148,10 @@ class TestSuccessStillWritesOneEntry(YesAuditCase):
         outcome, entries = self.run_one(step)
         self.assertEqual([], outcome["failed"])
         self.assertEqual(["notes.pdf"], outcome["archived"])
-        self.assertEqual(1, len(entries))
-        entry = entries[0]
+        self.assertEqual(2, len(entries))
+        folder, entry = entries
+        self.assertEqual("folder_created", folder["kind"])
+        self.assertEqual(f"Doc/{doc_check.ARCHIVE_DIRNAME}", folder["path"])
         self.assertEqual("archived", entry["kind"])
         self.assertEqual("person", entry["actor"])
         self.assertEqual("notes.pdf", entry["file"])

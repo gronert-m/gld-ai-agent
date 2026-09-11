@@ -406,6 +406,9 @@ def run_full(
             yes is never collected that the guard refuses; both answers
             are logged; and the gate's live re-read catches a failure as
             a refresh problem, so the run always reaches its record.
+            The classified count comes from a second ``misses`` call
+            after the re-read. A file the packet builder skips stays a
+            miss and is never claimed as classified.
             """
             nonlocal result
             if not getattr(provider, "wants_packets", False) \
@@ -460,7 +463,24 @@ def run_full(
                 session["pending_classify"] = list(missing)
                 return
             result = coverage(fresh)
-            session["classified"] += len(missing)
+            # The re-read can leave a file unclassified: the packet
+            # builder skips a converted file with too little text, and
+            # a skipped file stays a miss. Ask the provider again and
+            # count only the files that stopped being misses, so the
+            # recap never claims a classification that did not happen.
+            try:
+                after = set(provider.misses(
+                    _model_bound_files(doc_dir, contracts)))
+            except OSError as exc:
+                # The recount reads the same directory the fresh read
+                # just read, so this failure is unlikely. Claim nothing
+                # rather than guess: an uncounted classification is a
+                # smaller error than a claimed one that never happened.
+                doc_check.say_warn("the classified files could not be "
+                                   f"recounted: {exc}.")
+                after = set(missing)
+            session["classified"] += sum(
+                1 for name in missing if name not in after)
 
         def run_steps(steps: list[dict[str, Any]],
                       kinds: set[str] | None = None) -> dict[str, int]:
@@ -759,8 +779,8 @@ def run_full(
                             log, session, gld_dir=gld_dir)
         # The session recap: two short blocks after the closing screen
         # and before the summary, built from the session's own outcome
-        # records. The chat's run_doc_check returns the same text, so
-        # every surface tells one story.
+        # records. The chat's run_doc_check composes its own answer
+        # from the saved screen and action files, not from this text.
         if getattr(filing_report, "mode", "") == "live":
             session["filed"] = [
                 (str(rec.get("from_name") or ""),
@@ -1447,8 +1467,13 @@ def build_plan(result: Any, contracts: Any, doc_dir: Path | str,
         conditions = set(summary.get("batch_conditions") or [])
         covered = {step["file"] for step in plan
                    if step["kind"] == "archive_duplicate"}
+        # A stranded-original offer's keep is the conversion product,
+        # which STAYS at the top of Doc after the archive, so it can
+        # never cover a collision of its own. Only true duplicate
+        # keeps join the covered set.
         covered |= {step["duplicate_of"] for step in plan
-                    if step["kind"] == "archive_duplicate"}
+                    if step["kind"] == "archive_duplicate"
+                    and not step.get("already_converted")}
         colliding = {row["original_filename"] for row in result.rows
                      if resolvable_codes
                      & set(row.get("blocking_conditions") or [])}

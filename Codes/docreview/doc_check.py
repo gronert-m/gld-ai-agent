@@ -731,6 +731,29 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
                          "next run."),
         })
 
+    # 1b) originals a finished conversion left behind. A convert whose
+    #     tidy-up move failed strands the source at the top of Doc: the
+    #     convert offer is suppressed because the target exists, and the
+    #     same-bytes duplicate offer cannot fire because a .doc never
+    #     shares bytes with its .docx. Without this offer the original
+    #     has no path back, and the survey waits in review over a file
+    #     that is already converted. The kind stays "archive_duplicate"
+    #     so every consumer (the phase loops, the stale checks, the chat
+    #     shape checks) keeps routing the step; the marker switches the
+    #     act-time re-proof from same-bytes to same-conversion.
+    stranded: set[str] = set()
+    for original, product in stranded_originals(Path(doc_dir)):
+        stranded.add(original.name)
+        plan.append({
+            "kind": "archive_duplicate", "file": original.name,
+            "duplicate_of": product.name,
+            "already_converted": True,
+            "sentence": (f"{original.name} is already converted: "
+                         f"{product.name} sits beside it and is "
+                         "readable. The original moves to "
+                         f"Doc/{ARCHIVE_DIRNAME}."),
+        })
+
     readme = (contracts.readme_filename() if contracts
               else "Where is this data from - ReadMe.txt")
 
@@ -739,14 +762,19 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
     #    Doc take part: the stray ReadMe row lives in a subfolder and
     #    would otherwise match itself. A waived row stays put; that is
     #    what the waiver means.
-    archived: set[str] = set()
+    # A stranded original already leaving for the archive above must not
+    # collect a second archive offer or a rename below.
+    archived: set[str] = set(stranded)
     filed_by_hash = filed_file_hashes(doc_dir)
     doc_top = Path(doc_dir).resolve()
     for row in sorted(rows,
                       key=lambda r: str(r.get("original_filename") or "")):
         name = str(row.get("original_filename") or "")
         keep = filed_by_hash.get(str(row.get("file_hash") or ""))
-        if not name or not keep or name == readme:
+        if not name or not keep or name == readme or name in archived:
+            # A name in archived already has the stranded-original
+            # offer from 1b. A second offer here would fail at act
+            # time after the first one moves the file.
             continue
         if actions.get(name) == "WA" and not row.get("waiver_cleared"):
             # A plain waived row stays put; that is what the waiver
@@ -1021,7 +1049,17 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
             problem = f"{ARCHIVE_DIRNAME}/{source.name} already exists"
         else:
             try:
+                existed = archive.is_dir()
                 archive.mkdir(parents=True, exist_ok=True)
+                if not existed and log is not None:
+                    # Every other path that makes Doc/archive records
+                    # the folder's appearance (archive_originals, the
+                    # move_readme branch). Without the same record here
+                    # the doc log never shows when or why the archive
+                    # folder appeared on the live path.
+                    log.record("folder_created",
+                               path=f"Doc/{ARCHIVE_DIRNAME}",
+                               actor="person")
                 _replace_with_retry(source, target)
             except PermissionError:
                 from vendored import locked_file_message  # noqa: PLC0415
@@ -1046,6 +1084,23 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
         if step["kind"] == "convert":
             source = doc_dir / step["file"]
             target = doc_dir / step["target"]
+            # The step can come from a JSON file a person edited, and on
+            # the textutil and soffice routes the target suffix decides
+            # the output format. The pair is re-proven against the
+            # pipeline's own offer list at act time, never trusted from
+            # the plan: a crafted target such as report.txt would turn a
+            # consented convert into a transcode to an arbitrary format.
+            offered = {(s.name, t.name)
+                       for s, t in convertible_documents(doc_dir)}
+            if (source.name, target.name) not in offered:
+                why = (f"{step['file']} to {step['target']} is not a "
+                       "conversion this pipeline offers; run doc-check "
+                       "again for a fresh list")
+                outcome["failed"].append((step["file"], why))
+                if log is not None:
+                    log.record("not_converted", outcome="failed",
+                               file=step["file"], why=why)
+                continue
             converter = converter_for(source.suffix)
             if converter is None:
                 why = f"no converter installed for {source.suffix or 'it'}"
@@ -1100,6 +1155,14 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
                     problem = (f"{name} is not at the top of Doc any "
                                "more; run doc-check again for a fresh "
                                "list")
+                elif step.get("already_converted"):
+                    # The stranded-original offer: the keep is not a
+                    # byte-twin but the file's own readable conversion
+                    # product. The pair is re-proven from the disk with
+                    # the same tests the offer uses, so a tampered
+                    # marker can at most archive a file whose readable
+                    # product truly sits beside it.
+                    problem = _conversion_pair_problem(dup, keep)
                 elif sha256_file(dup) != sha256_file(keep):
                     problem = (f"{name} and {keep_rel} no longer hold "
                                "the same bytes; run doc-check again")
@@ -1724,6 +1787,105 @@ def convertible_documents(doc_dir: Path) -> list[tuple[Path, Path]]:
     return out
 
 
+def _conversion_pair_problem(original: Path, product: Path) -> str:
+    """Why product is not original's own readable conversion, or "".
+
+    The stranded-original offer archives a file whose conversion is
+    already done. The pair is proven from the disk, never trusted from
+    the plan: a tampered step could otherwise archive a live file under
+    a false "already converted" reason.
+    """
+    issued = CONVERTIBLE.get(original.suffix.lower())
+    if issued is None or product.name != original.with_suffix(issued).name:
+        return (f"{product.name} is not the conversion this pipeline "
+                f"issues for {original.name}; run doc-check again for a "
+                "fresh list")
+    if not product.is_file():
+        return (f"{product.name} is not there any more; run doc-check "
+                "again for a fresh list")
+    import readability  # noqa: PLC0415 - sibling module, imported late
+
+    if readability.rate(original) in _UNCONVERTIBLE_STATES:
+        return (f"{original.name} is not a file this pipeline offers to "
+                "convert; run doc-check again for a fresh list")
+    if readability.rate(product) != "machine_readable":
+        return (f"{product.name} does not read as machine_readable, and "
+                f"archiving {original.name} beside a bad copy could set "
+                "aside the only real content")
+    return ""
+
+
+def stranded_originals(doc_dir: Path) -> list[tuple[Path, Path]]:
+    """(original, product) for each source a finished conversion left.
+
+    A convert whose tidy-up move failed leaves the original at the top
+    of Doc beside its readable product. convertible_documents then
+    suppresses the convert offer (the target exists), and the duplicate
+    offer cannot fire (the two files never share bytes), so the original
+    is stranded unless a fresh offer names it.
+    """
+    doc_dir = Path(doc_dir)
+    out: list[tuple[Path, Path]] = []
+    if not doc_dir.is_dir():
+        return out
+    for child in sorted(doc_dir.iterdir()):
+        if not child.is_file() or child.name.startswith("~$"):
+            continue
+        issued = CONVERTIBLE.get(child.suffix.lower())
+        if issued is None:
+            continue
+        product = child.with_suffix(issued)
+        if product.is_file() and not _conversion_pair_problem(child, product):
+            out.append((child, product))
+    return out
+
+
+# What the first bytes of a good conversion product look like. The
+# transcoding converters exit 0 on input that is not a real document:
+# textutil decodes arbitrary bytes as text and writes a well-formed file
+# of mojibake, and the classify gate later pays a billable call for it.
+_MAGIC_BYTES = {".docx": b"PK", ".xlsx": b"PK", ".pdf": b"%PDF"}
+# The Office routes are exempt from the signature check: the owning
+# application refuses input it cannot open, so a zero exit there already
+# proves the input was genuine.
+_APP_ROUTES = ("office_python", "office_script", "word_powershell")
+
+
+def _wrong_signature(staged: Path, source: Path, target: Path,
+                     route: str) -> str:
+    """Why the staged output is not a real file of target's type, or ""."""
+    if route in _APP_ROUTES:
+        return ""
+    expected = _MAGIC_BYTES.get(target.suffix.lower())
+    if expected is None:
+        return ""
+    try:
+        head = staged.read_bytes()[:len(expected)]
+    except OSError as exc:
+        return f"the converted file could not be read back: {exc}"
+    if head != expected:
+        return (f"the converter reported success, but the output does "
+                f"not start with the {expected.decode('ascii')} "
+                f"signature of a real {target.suffix} file; "
+                f"{source.name} probably does not hold real "
+                f"{source.suffix} content")
+    return ""
+
+
+def _remove_partial(target: Path) -> None:
+    """Remove a half-written file at the promised target name.
+
+    shutil.move falls back to a copy across devices, and a fault
+    mid-copy leaves a partial file where a good one was promised. The
+    contract is that a failed conversion leaves nothing at that name.
+    """
+    try:
+        if target.exists():
+            target.unlink()
+    except OSError:
+        pass
+
+
 def convert_one(source: Path, target: Path, converter: tuple[str, str]) -> str:
     """Convert one file. Returns "" on success, or why it failed.
 
@@ -1774,9 +1936,24 @@ def convert_one(source: Path, target: Path, converter: tuple[str, str]) -> str:
             if not candidates:
                 return "the converter wrote nothing"
             staged = candidates[0]
+        problem = _wrong_signature(staged, source, target, name)
+        if problem:
+            return problem
         if target.exists():
             return "a file appeared at that name in the meantime"
-        shutil.move(str(staged), str(target))
+        try:
+            shutil.move(str(staged), str(target))
+        except PermissionError:
+            # The same hazard to_archive guards: a sync client or an
+            # open program can hold the destination. A raise here would
+            # escape execute_plan, lose the not_converted record, and
+            # stop the remaining plan steps.
+            from vendored import locked_file_message  # noqa: PLC0415
+            _remove_partial(target)
+            return locked_file_message(target)
+        except OSError as exc:
+            _remove_partial(target)
+            return str(exc)
     return ""
 
 
