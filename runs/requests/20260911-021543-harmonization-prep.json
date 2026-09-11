@@ -1,0 +1,14 @@
+{
+  "id": "20260911-021543-harmonization-prep",
+  "command": "harmonization-prep",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\THA\\THA_2003_LFS-Q1",
+  "args": [
+    "--labels-live"
+  ],
+  "note": "full prep with label proposals; consent recorded by Angelo in chat 2026-09-10",
+  "billable_ok": [
+    "labels"
+  ],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-11T02:15:43.449442+00:00"
+}
