@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-11 — The completeness screen names the variables (`see next push for hash`)
+## 2026-09-11 — The completeness screen names the variables (`2fd1a9f`)
 
 **What changed.** Under the counts table, the screen now answers the
 person's actual question: "What needs a person, by name", grouped by
