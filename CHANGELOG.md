@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-11 — The conversion tool tells the truth to the end (`see next push for hash`)
+## 2026-09-11 — The conversion tool tells the truth to the end (`5cef724`)
 
 **What changed.** An adversarial review of the office-conversion
 machinery (Angelo remembered an error there; his .ppt suspicion
