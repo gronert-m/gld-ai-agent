@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-10 — The survey board: one row per survey
+## 2026-09-10 — The survey board: one row per survey (`c37901d`)
 
 **What changed.** A new read-only board shows where every survey
 stands, one row each: the recorded check states, the pending document
@@ -37,7 +37,7 @@ took one command per survey. Now it takes one command.
 `board.md`, written into `--out`, never into a survey. A survey
 nobody has run reads "never run" in both check columns.
 
-## 2026-09-10 — Run results arrive pre-summarized, and the mailbox has a status page
+## 2026-09-10 — Run results arrive pre-summarized, and the mailbox has a status page (`c37901d`)
 
 **What changed.** Two additions to the remote mailbox. First, the
 watcher now writes a one-page `brief.md` into every run result before
@@ -59,7 +59,7 @@ and "is anything still waiting" had no answer at all.
 ten seconds. Results from before this change have none, and the
 status page says so instead of guessing.
 
-## 2026-09-10 — Proposed labels are accepted one by one
+## 2026-09-10 — Proposed labels are accepted one by one (`c37901d`)
 
 **What changed.** When harmonization-prep offers to write proposed
 labels into the workbook, the offer is no longer one yes for the
@@ -78,7 +78,7 @@ writes nothing and logs nothing.
 box. Skipped labels stay in the reports, and a later run offers them
 again.
 
-## 2026-09-10 — The chat reads the survey's memory and can revoke a waiver
+## 2026-09-10 — The chat reads the survey's memory and can revoke a waiver (`c37901d`)
 
 **What changed.** Two new chat tools. `read_run_log` reads the data
 log or the doc log as plain sentences, newest first, with an optional
