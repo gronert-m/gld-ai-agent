@@ -18,7 +18,7 @@ refuses and says which one is not, because there is no point profiling
 variables in a dataset that is still going to be converted, or labelling
 a survey whose documents nobody has filed. Pass --force to override.
 
-Four steps, in order, each building on the last, all free and local
+Five steps, in order, each building on the last, all free and local
 except the label proposals:
 
   1. the profiles     Stata builds the variable profile and the categories
@@ -35,6 +35,11 @@ except the label proposals:
                       which merge, which append, on which keys, and what
                       stands in the way. Writes DatasetAssembly_PROPOSED.do,
                       whose save is commented out
+  5. assembly         runs DatasetAssembly_VERIFY.do in Stata, after its
+     verification     own consent question (or the --verify-assembly flag,
+                      which is the consent). Free and local. It parses the
+                      VERIFY sentinel lines and writes what each merge or
+                      append measured into assembly_verification.json/.md
 
 It writes into the SAME metadata folder harmonization-readiness uses, so
 both commands share one data log and one doc log per survey.
@@ -42,10 +47,14 @@ both commands share one data log and one doc log per survey.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
+import os
+import re
 import subprocess
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -480,6 +489,363 @@ def build_chat_command(metadata_dir: Path, docreview_dir: Path, survey: Path,
     return command
 
 
+# -- the assembly verification pass ----------------------------------------
+# A merge verdict earned by RUNNING the merge replaces a verdict inferred
+# from value shapes. dataset_relationships emits DatasetAssembly_VERIFY.do
+# beside the PROPOSED one; this pass runs the twin in Stata, parses its
+# sentinel lines, and writes what it measured into two sidecar reports.
+# The static check's verdicts are unchanged; the pass only adds.
+
+VERIFY_STEP = "assembly verification"
+VERIFY_DO_NAME = "DatasetAssembly_VERIFY.do"
+VERIFICATION_JSON = "assembly_verification.json"
+VERIFICATION_MD = "assembly_verification.md"
+
+# The per-do time budget. On expiry the runner kills the Stata process,
+# the pass marks the run "not verified: timed out", and the pipeline
+# keeps going.
+VERIFY_TIMEOUT_SECONDS = 20 * 60
+
+# A remote run must finish inside the watcher's own window. The margin
+# leaves room for the sidecars, the label offer, and the git push after
+# the pass.
+VERIFY_MARGIN_SECONDS = 60
+
+# The watcher tells a requested run its whole time budget through this
+# environment variable. A local run does not carry it, so a local run
+# is never refused for time.
+WATCHER_BUDGET_ENV = "GLD_RUN_TIMEOUT_SECONDS"
+
+# The exact sentinel the VERIFY twin displays after each merge or append:
+#   VERIFY set=<label> step=<n> matched=<n> master=<n> using=<n>
+# The emitter (_verify_sentinel in dataset_relationships.py) and this
+# parser share the format; a line that does not match it exactly is
+# ordinary log text.
+SENTINEL_LINE = re.compile(
+    r"^VERIFY\s+set=(?P<set>\S+)\s+step=(?P<step>\d+)"
+    r"\s+matched=(?P<matched>\d+)"
+    r"\s+master=(?P<master>\d+)\s+using=(?P<using>\d+)$")
+
+# Stata's batch log ends a failed do-file with an r(NNN); line. The line
+# right before it is Stata's own error message.
+R_CODE_LINE = re.compile(r"^r\((\d+)\);?$")
+
+# What the three expected failure codes mean, in words. Any other code
+# is reported by its number alone. The exit code of the Stata process is
+# informational only; the log content is the verdict.
+R_CODE_MEANING = {
+    9: "an assert failed",
+    106: "a variable type mismatch",
+    459: "the keys do not uniquely identify the observations",
+}
+
+
+def parse_verify_log(text: str) -> dict:
+    """The sentinel lines and the failure, read from the console log.
+
+    Returns {"steps": [...], "failure": ...}. Each step carries the set
+    name, the step number, and the three merge counts. The failure is
+    None on a clean run, or {"r_code", "line", "meaning"} where line is
+    the Stata error line right before the first r(NNN) marker.
+    """
+    steps: list[dict] = []
+    failure: dict | None = None
+    last_text_line = ""
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        found = SENTINEL_LINE.match(line)
+        if found:
+            steps.append({
+                "set": found["set"],
+                "step": int(found["step"]),
+                "matched": int(found["matched"]),
+                "master_only": int(found["master"]),
+                "using_only": int(found["using"]),
+            })
+            last_text_line = ""
+            continue
+        marker = R_CODE_LINE.match(line)
+        if marker and failure is None:
+            code = int(marker.group(1))
+            failure = {"r_code": code, "line": last_text_line,
+                       "meaning": R_CODE_MEANING.get(code)}
+            continue
+        last_text_line = line
+    return {"steps": steps, "failure": failure}
+
+
+def step_result_words(step: dict) -> str:
+    """One step's measurement, in the report's fixed wording."""
+    return (f"verified: {step['matched']} matched, "
+            f"{step['master_only']} master-only, "
+            f"{step['using_only']} using-only")
+
+
+def failure_words(failure: dict) -> str:
+    """One failed run's classification, in words."""
+    code = failure.get("r_code")
+    meaning = failure.get("meaning") or "no known meaning"
+    line = failure.get("line") or "no error line in the log"
+    return f"r({code}): {meaning}. The Stata error line: {line}"
+
+
+def verification_row(outcome: dict) -> tuple[str, str]:
+    """(mark, finding) for the assembly verification board row.
+
+    The counts are additive: the verified steps keep their number even
+    when a later step failed or the run timed out, so the board never
+    hides work that did complete.
+    """
+    verified = len(outcome.get("steps") or [])
+    kind = outcome.get("outcome")
+    if kind == "verified":
+        return "ok", f"{verified} step(s) verified"
+    if kind == "failed":
+        words = failure_words(outcome.get("failure") or {})
+        return "review", f"{verified} verified, 1 failed ({words})"
+    if kind == "timed_out":
+        tail = ("not verified: timed out after "
+                + format_elapsed(outcome.get("timeout_seconds")
+                                 or VERIFY_TIMEOUT_SECONDS))
+        if verified:
+            return "review", f"{verified} verified, then {tail}"
+        return "review", tail
+    if kind == "no_sentinel":
+        return "review", "the do-file ran but printed no VERIFY line"
+    if kind == "refused":
+        return "FAIL", ("the guard refused the do-file: "
+                        f"{outcome.get('flagged', 0)} flagged line(s)")
+    return "FAIL", f"the runner failed: {outcome.get('error') or 'unknown'}"
+
+
+def verification_markdown(outcome: dict) -> str:
+    """The whole assembly_verification.md, as text."""
+    lines = [f"# Assembly verification: {outcome.get('survey', '?')}", "",
+             f"Generated {outcome.get('generated_at', '?')}. "
+             f"Verifies `{outcome.get('do_file', '?')}` "
+             f"(sha256 `{outcome.get('do_sha256', '?')}`).", ""]
+    steps = outcome.get("steps") or []
+    if steps:
+        lines += ["| Set | Step | Result |", "|---|---|---|"]
+        for step in steps:
+            lines.append(f"| {step['set']} | {step['step']} | "
+                         f"{step_result_words(step)} |")
+        lines.append("")
+    kind = outcome.get("outcome")
+    if kind == "failed":
+        lines += [f"The run failed. {failure_words(outcome.get('failure') or {})}", ""]
+    elif kind == "timed_out":
+        lines += ["not verified: timed out after "
+                  + format_elapsed(outcome.get("timeout_seconds")
+                                   or VERIFY_TIMEOUT_SECONDS)
+                  + ". The steps above did complete before the kill.", ""]
+    elif kind == "no_sentinel":
+        lines += ["The do-file ran but printed no VERIFY line, so nothing "
+                  "was measured.", ""]
+    elif kind == "refused":
+        lines += ["The guard refused the do-file before anything ran: "
+                  f"{outcome.get('flagged', 0)} flagged line(s). The "
+                  "emitter and the guard disagree; that is a code fault, "
+                  "not a data finding.", ""]
+    elif kind == "error":
+        lines += [f"The runner failed: {outcome.get('error') or 'unknown'}.", ""]
+    elif not steps:
+        lines += ["Nothing was measured.", ""]
+    return "\n".join(lines)
+
+
+def write_verification_sidecars(outcome: dict, metadata_dir: Path) -> None:
+    """assembly_verification.json and .md, beside the relationships report."""
+    metadata_dir = Path(metadata_dir)
+    (metadata_dir / VERIFICATION_JSON).write_text(
+        json.dumps(outcome, indent=2, default=str) + "\n", encoding="utf-8")
+    (metadata_dir / VERIFICATION_MD).write_text(
+        verification_markdown(outcome), encoding="utf-8")
+
+
+def _load_stata_exec():
+    """(the guarded runner module, why there is none).
+
+    stata_exec is built beside this command and may not be on this
+    machine yet. The pass skips with the honest sentence instead of
+    crashing the pipeline.
+    """
+    try:
+        import stata_exec  # noqa: PLC0415
+        return stata_exec, ""
+    except Exception as exc:  # noqa: BLE001 - a missing runner is a skip
+        return None, f"{type(exc).__name__}: {exc}"
+
+
+def watcher_budget_refusal(run_started: float,
+                           environ: dict | None = None) -> str:
+    """Why the verification does not fit the watcher's window, or "".
+
+    A remote run must stay inside the watcher's timeout. When the run
+    so far plus the verification budget would cross it, the pass skips
+    and says so. A local run carries no budget variable and never
+    refuses for time.
+    """
+    text = (environ if environ is not None else os.environ).get(
+        WATCHER_BUDGET_ENV, "")
+    if not text:
+        return ""
+    try:
+        total = float(text)
+    except ValueError:
+        return ""
+    elapsed = time.perf_counter() - run_started
+    if total - elapsed >= VERIFY_TIMEOUT_SECONDS + VERIFY_MARGIN_SECONDS:
+        return ""
+    return (f"the run has used {format_elapsed(elapsed)} of the watcher's "
+            f"{int(total)}s window, and the "
+            f"{format_elapsed(VERIFY_TIMEOUT_SECONDS)} verification budget "
+            "does not fit the rest")
+
+
+def _skip_verification(reason: str) -> None:
+    print(f"   skipped: {reason}.")
+    board_row("skip", VERIFY_STEP, reason)
+
+
+def verify_assembly_pass(survey: Path, metadata_dir: Path, *,
+                         consented_by_flag: bool,
+                         run_started: float) -> None:
+    """Run DatasetAssembly_VERIFY.do and record what it measured.
+
+    Free and local: no model call. The pass never stops the pipeline;
+    every outcome, a failure and a timeout included, is written down
+    and the run goes on.
+    """
+    ui.step(VERIFY_STEP)
+    started = time.perf_counter()
+    verify_do = Path(metadata_dir) / VERIFY_DO_NAME
+    if not verify_do.is_file():
+        _skip_verification("no proposed assembly to verify: "
+                           f"{VERIFY_DO_NAME} was not written")
+        return
+    stata_exe, _why = find_stata()
+    if not stata_exe:
+        _skip_verification("Stata was not found on this machine")
+        return
+    stata_exec, why_not = _load_stata_exec()
+    if stata_exec is None:
+        _skip_verification("the guarded Stata runner is not available "
+                           f"yet ({why_not})")
+        return
+    budget_refusal = watcher_budget_refusal(run_started)
+    if budget_refusal:
+        _skip_verification(budget_refusal)
+        return
+    if consented_by_flag:
+        print("   --verify-assembly was given; the flag is the consent.")
+    else:
+        approved = ask_to(
+            "verify the proposed assembly by running it",
+            [f"RUN {VERIFY_DO_NAME} in Stata against the real data.", "",
+             "Free and local: no model call is made.",
+             "The twin reads the raw datasets and saves nothing real;",
+             "every save in it targets a tempfile, and the final save",
+             "is a comment.",
+             "The run is killed after "
+             + format_elapsed(VERIFY_TIMEOUT_SECONDS)
+             + " and the pipeline goes on."],
+            "verify the proposed assembly (free, local)")
+        if not approved:
+            print("   skipped: not confirmed. Nothing was run.")
+            board_row("skip", VERIFY_STEP, "not confirmed")
+            return
+
+    outcome: dict = {
+        "generated_at": datetime.now(timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"),
+        "survey": survey.name,
+        "do_file": verify_do.name,
+        "do_sha256": hashlib.sha256(verify_do.read_bytes()).hexdigest(),
+        "timeout_seconds": VERIFY_TIMEOUT_SECONDS,
+        "steps": [],
+        "failure": None,
+    }
+    try:
+        # stata_exec.run_guarded runs the staged do-file under the
+        # five-part guard (read-only Data, cwd in Work/stata_scratch,
+        # the lint, the inventory, the kill on timeout). Its result
+        # carries "exit" (informational), "log_path" (the full log,
+        # streamed during the run so a kill keeps the evidence),
+        # "log_tail", "timed_out", "refused", and "flagged_lines".
+        result = stata_exec.run_guarded(
+            survey, verify_do, stata_exe,
+            timeout_seconds=VERIFY_TIMEOUT_SECONDS)
+    except Exception as exc:  # noqa: BLE001 - the pipeline keeps going
+        outcome["outcome"] = "error"
+        outcome["error"] = f"{type(exc).__name__}: {exc}"
+        result = None
+    if result is not None and not isinstance(result, dict):
+        outcome["outcome"] = "error"
+        outcome["error"] = ("the runner returned "
+                            f"{type(result).__name__}, not a dict")
+        result = None
+    if result is not None:
+        log_text = ""
+        if result.get("log_path"):
+            try:
+                log_text = Path(str(result["log_path"])).read_text(
+                    encoding="utf-8", errors="replace")
+            except OSError:
+                log_text = ""
+        if not log_text:
+            log_text = str(result.get("log_tail") or "")
+        parsed = parse_verify_log(log_text)
+        outcome["steps"] = parsed["steps"]
+        outcome["failure"] = parsed["failure"]
+        if result.get("exit") is not None:
+            outcome["exit_code"] = result.get("exit")
+        if result.get("log_path"):
+            outcome["log_path"] = str(result["log_path"])
+        if result.get("refused"):
+            outcome["outcome"] = "refused"
+            outcome["flagged"] = len(result.get("flagged_lines") or [])
+        elif result.get("timed_out"):
+            outcome["outcome"] = "timed_out"
+        elif parsed["failure"] is not None:
+            outcome["outcome"] = "failed"
+        elif parsed["steps"]:
+            outcome["outcome"] = "verified"
+        else:
+            outcome["outcome"] = "no_sentinel"
+
+    try:
+        write_verification_sidecars(outcome, Path(metadata_dir))
+    except OSError as exc:
+        print(f"   the sidecars could not be written: {exc}")
+
+    # The measurements go into the data log. RunLog.record never raises.
+    log = runlog.RunLog(Path(metadata_dir), "data", survey.name)
+    for step in outcome["steps"]:
+        log.record("merge_verified", do_file=verify_do.name, **step)
+    if outcome.get("failure") is not None:
+        failure = outcome["failure"]
+        log.record("merge_failed", outcome="failed", do_file=verify_do.name,
+                   r_code=failure.get("r_code"), error=failure.get("line"),
+                   meaning=failure.get("meaning"))
+
+    mark, finding = verification_row(outcome)
+    for step in outcome["steps"]:
+        print(f"   {step['set']} step {step['step']}: "
+              f"{step_result_words(step)}")
+    if outcome["outcome"] == "failed":
+        print(f"   {failure_words(outcome['failure'])}")
+    elif outcome["outcome"] == "timed_out":
+        print("   not verified: timed out after "
+              + format_elapsed(VERIFY_TIMEOUT_SECONDS) + ".")
+    elif outcome["outcome"] == "refused":
+        print(f"   {finding}. See {VERIFICATION_MD}.")
+    board_row(mark, VERIFY_STEP, finding,
+              format_elapsed(time.perf_counter() - started))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -499,6 +865,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="the harmonizer workbook to write the proposed "
                              "labels into. Only needed when the survey holds "
                              "more than one")
+    parser.add_argument("--verify-assembly", dest="verify_assembly",
+                        action="store_true",
+                        help="verify the proposed assembly by running its "
+                             "VERIFY twin in Stata. Free and local: no model "
+                             "call, and nothing outside Work is written. "
+                             "Passing this flag IS the consent, so it does "
+                             "not ask")
     parser.add_argument("--no-chat", action="store_true",
                         help="run the steps and stop; do not open the agent")
     parser.add_argument("--no-install", action="store_true",
@@ -507,6 +880,7 @@ def main(argv: list[str] | None = None) -> int:
                         default="company", help="which model answers the agent")
     parser.set_defaults(labels_live=None)
     args = parser.parse_args(argv)
+    run_started = time.perf_counter()
 
     survey = args.survey_dir.resolve()
     if not survey.is_dir():
@@ -764,6 +1138,11 @@ def main(argv: list[str] | None = None) -> int:
         board_row("review" if dismissed or superseded or issues else "ok",
                   "dataset relationships", finding,
                   format_elapsed(time.perf_counter() - started))
+
+    # -- assembly verification: the proposed merges, proven by running ------
+    verify_assembly_pass(survey, metadata_dir,
+                         consented_by_flag=args.verify_assembly,
+                         run_started=run_started)
 
     write_labels_to_workbook(survey, label_gaps,
                              getattr(args, "workbook", None), metadata_dir,

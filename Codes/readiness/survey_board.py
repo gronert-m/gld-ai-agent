@@ -247,6 +247,48 @@ def relationships_cell(metadata_dir: Path) -> str:
     return f"{n_issues} issue(s), {n_datasets} dataset(s)"
 
 
+
+def investigations_cell(metadata_dir: Path) -> str:
+    """Merge investigation pairs from merge_investigations.json.
+
+    A pair is verified when any hypothesis outcome is "verified",
+    dead-ended when every recorded hypothesis is "dead_end", and open
+    otherwise. The counts are additive, so a verified pair stays
+    visible beside an open one.
+    """
+    status, blob = load_json(metadata_dir / "merge_investigations.json")
+    if status == "unreadable":
+        return "unreadable right now"
+    if blob is None:
+        return "-"
+    pairs = blob.get("investigations")
+    if not isinstance(pairs, list) or not pairs:
+        return "-"
+    verified = dead = open_count = 0
+    for pair in pairs:
+        if not isinstance(pair, dict):
+            continue
+        hypotheses = pair.get("hypotheses")
+        outcomes = [h.get("outcome") for h in hypotheses
+                    if isinstance(h, dict)] \
+            if isinstance(hypotheses, list) else []
+        if "verified" in outcomes:
+            verified += 1
+        elif outcomes and all(o == "dead_end" for o in outcomes):
+            dead += 1
+        else:
+            open_count += 1
+    if verified + dead + open_count == 0:
+        return "-"
+    parts = []
+    if verified:
+        parts.append(f"{verified} verified")
+    if dead:
+        parts.append(f"{dead} dead-ended")
+    if open_count:
+        parts.append(f"{open_count} open")
+    return ", ".join(parts)
+
 def waived_cell(doc_run: dict[str, Any] | None) -> str:
     """The waived count the last doc-check run recorded.
 
@@ -320,6 +362,7 @@ def read_survey(survey: Path) -> dict[str, str]:
         "actions": actions_cell(docreview_dir),
         "unresolved": completeness_cell(metadata_dir),
         "relationships": relationships_cell(metadata_dir),
+        "investigations": investigations_cell(metadata_dir),
         "waived": waived_cell(doc_run),
         "activity": newest_activity(metadata_dir, docreview_dir),
         "note": stale_work_note(survey, work),
@@ -331,8 +374,8 @@ def build_board(paths: Iterable[Path | str]) -> list[dict[str, str]]:
 
     Each path can be one survey folder or a container that holds surveys,
     such as a contributor root. The rows are dicts with the keys survey,
-    data, doc, actions, unresolved, relationships, waived, activity, and
-    note. Every value is a string. This function only reads.
+    data, doc, actions, unresolved, relationships, investigations,
+    waived, activity, and note. Every value is a string. This function only reads.
     """
     rows: list[dict[str, str]] = []
     seen: set[Path] = set()
@@ -355,6 +398,7 @@ _COLUMNS = [
     ("actions", "doc actions"),
     ("unresolved", "labels"),
     ("relationships", "relationships [1]"),
+    ("investigations", "merge inv. [3]"),
     ("waived", "waived [2]"),
     ("activity", "last activity"),
 ]
@@ -373,6 +417,8 @@ _LEGEND = [
     "into the survey.",
     "[2] as of the last doc run. A waiver whose file changed later is "
     "void, and this count cannot see that.",
+    "[3] merge investigation pairs from merge_investigations.json. "
+    '"open" means a recorded hypothesis has not yet run.',
 ]
 
 

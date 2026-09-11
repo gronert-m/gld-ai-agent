@@ -104,9 +104,15 @@ NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board"})
 # a billable step or a file change (--live, --labels-live, --force)
 # stays off this list. A flag with a value glued on ("--x=y") is
 # judged by the name before the "=".
+#
+# --verify-assembly is on prep's list because the verification run is
+# free and writes only reports under Work: no model call, no change to
+# the survey's data or documents. The same doctrine admits prep's
+# --force, which only overrides the readiness gate.
 ALLOWED_REQUEST_FLAGS = {
     "harmonization-readiness": frozenset({"--no-chat", "--no-docs"}),
-    "harmonization-prep": frozenset({"--no-chat", "--force"}),
+    "harmonization-prep": frozenset({"--no-chat", "--force",
+                                     "--verify-assembly"}),
     "dataset-relationships": frozenset(),
     "survey-board": frozenset(),
     "setup-shortcuts": frozenset(),
@@ -140,7 +146,12 @@ ARTIFACT_NAMES = ("data_log.md", "doc_log.md", "data_check.md",
                   "document_label_proposals.md",
                   "apply_labels_FROM_DOCS_PROPOSED.do",
                   "apply_labels_PROPOSED.do",
-                  "DatasetAssembly_PROPOSED.do")
+                  "DatasetAssembly_PROPOSED.do",
+                  "assembly_verification.json",
+                  "assembly_verification.md",
+                  "DatasetAssembly_VERIFY.do",
+                  "merge_investigations.json",
+                  "merge_investigations.md")
 
 
 def pending_requests() -> list[dict]:
@@ -211,10 +222,16 @@ def run_request(request: dict, runner=subprocess.run,
             command += ["--out", str(out_dir / subdir)]
         status["command"] = command
         try:
+            # The child learns its whole time budget from the
+            # environment, so a long step near the end of the window
+            # (the assembly verification) can skip itself honestly
+            # instead of being killed mid-run.
+            env = {**os.environ,
+                   "GLD_RUN_TIMEOUT_SECONDS": str(RUN_TIMEOUT_SECONDS)}
             completed = runner(command, capture_output=True, text=True,
                               encoding="utf-8", errors="replace",
                               timeout=RUN_TIMEOUT_SECONDS,
-                              stdin=subprocess.DEVNULL)
+                              stdin=subprocess.DEVNULL, env=env)
             status["exit_code"] = completed.returncode
             console = (completed.stdout or "") + \
                 ("\n--- stderr ---\n" + completed.stderr

@@ -429,5 +429,53 @@ class TestCli(BoardTestCase):
                       (out / "board.md").read_text(encoding="utf-8"))
 
 
+class TestInvestigationsColumn(BoardTestCase):
+    """The merge inv. column counts investigation pairs additively."""
+
+    def test_mixed_outcomes_count_per_pair(self) -> None:
+        survey = self.make_survey("PRY_2020_EPH")
+        metadata = self.metadata_dir(survey)
+        (metadata / "merge_investigations.json").write_text(json.dumps({
+            "schema": 1, "investigations": [
+                {"pair": "a.dta + b.dta", "hypotheses": [
+                    {"outcome": "dead_end"}, {"outcome": "verified"}]},
+                {"pair": "a.dta + c.dta", "hypotheses": [
+                    {"outcome": "dead_end"}]},
+                {"pair": "a.dta + d.dta", "hypotheses": [
+                    {"outcome": "not yet run"}]},
+            ]}), encoding="utf-8")
+        row = survey_board.read_survey(survey)
+        self.assertEqual("1 verified, 1 dead-ended, 1 open",
+                         row["investigations"])
+
+    def test_a_missing_record_reads_dash(self) -> None:
+        survey = self.make_survey("PRY_2020_EPH")
+        self.metadata_dir(survey)
+        row = survey_board.read_survey(survey)
+        self.assertEqual("-", row["investigations"])
+
+    def test_a_truncated_record_reads_unreadable(self) -> None:
+        survey = self.make_survey("PRY_2020_EPH")
+        metadata = self.metadata_dir(survey)
+        (metadata / "merge_investigations.json").write_text(
+            '{"investigations": [', encoding="utf-8")
+        row = survey_board.read_survey(survey)
+        self.assertEqual("unreadable right now", row["investigations"])
+
+    def test_the_rendered_board_carries_the_column(self) -> None:
+        survey = self.make_survey("PRY_2020_EPH")
+        metadata = self.metadata_dir(survey)
+        (metadata / "merge_investigations.json").write_text(json.dumps({
+            "schema": 1, "investigations": [
+                {"pair": "a.dta + b.dta", "hypotheses": [
+                    {"outcome": "verified"}]},
+            ]}), encoding="utf-8")
+        text = survey_board.render_board(
+            survey_board.build_board([survey]))
+        self.assertIn("merge inv. [3]", text)
+        self.assertIn("1 verified", text)
+        self.assertIn("[3] merge investigation pairs", text)
+
+
 if __name__ == "__main__":
     unittest.main()

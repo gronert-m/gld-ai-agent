@@ -45,7 +45,10 @@ def main(argv: list[str] | None = None) -> int:
                         choices=COMMANDS)
     parser.add_argument("--arg", action="append", default=[],
                         help="Extra flag for the command (repeatable), "
-                             "e.g. --arg --no-docs")
+                             "e.g. --arg --no-docs, or --arg "
+                             "--verify-assembly for harmonization-prep "
+                             "(free; it runs the proposed assembly's "
+                             "VERIFY twin in Stata there)")
     parser.add_argument("--note", default="", help="Why this run, in words.")
     parser.add_argument("--allow-billable", action="append", default=[],
                         choices=["labels"],

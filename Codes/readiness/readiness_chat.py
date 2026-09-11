@@ -117,6 +117,13 @@ DATA_REPORTS = {
     "document_label_proposals.json",
     "document_label_proposals.md",
     "apply_labels_FROM_DOCS_PROPOSED.do",
+    "assembly_verification.json",
+    "assembly_verification.md",
+    "DatasetAssembly_VERIFY.do",
+    # The chat's own investigation record: every hypothesis, run, and
+    # outcome, per the merge investigation playbook.
+    "merge_investigations.json",
+    "merge_investigations.md",
 }
 DOC_REPORTS = {
     "review_table.md",
@@ -262,7 +269,31 @@ them. Every conversion also leaves a record: a script in the raw folder's
 Programs/ that runs it again, nesstar_conversion.json and .md, an entry in
 conversion_history.json, and a provenance entry in manual_conversions.json
 that data-check reads and re-checks against the container's hash. Point the
-user at those files rather than describing the conversion from memory."""
+user at those files rather than describing the conversion from memory.
+
+The merge investigation loop. When dataset_relationships leaves a CONSIDER
+dataset in a singleton set, or a proposed merge failed verification, the
+playbook applies: read it FIRST with read_contract merge_playbook and
+follow its steps in order. The short shape: describe the candidate key
+columns in both files with run_stata before proposing anything; record
+every hypothesis with record_hypothesis BEFORE its run, with non-shape
+evidence (a label, questionnaire text, a lookup shape); run the merge with
+run_stata and read the _merge tabulation; a person-level merge also needs
+its falsification measurement; close every hypothesis with record_outcome,
+verified or dead end alike. The bound is three hypotheses per pair;
+record_hypothesis refuses the fourth unless the person explicitly said to
+continue. A verified merge becomes a log_proposal for the assembly do-file
+with saves still off and the measured caveats; it never silently overrides
+the static check's verdicts.
+run_stata runs Stata in batch under the guard: the raw Data folders are
+set read-only for the run, the working folder is the Work scratch, the
+code is linted and every flagged line is named, and the person at the
+keyboard sees the full code (or the do-file plus its sha256) and must
+type yes for every single run. Stata can still write files inside the
+scratch; the run log records the code hash, the files created, and the
+before/after inventory of the survey tree. The exit code is
+informational: read the r() codes and the log. You never call run_stata
+unless the user asked to run or measure something in Stata this session."""
 
 
 # ---------------------------------------------------------------------------
@@ -299,6 +330,16 @@ CONTRACTS = {
     "languages": ("languages.yaml", "the language codes used in file names"),
     "classification_versions": ("classification_versions.yaml",
                                 "the ISIC and ISCO versions and their prefixes"),
+    # Not a frozen contract but the working playbook for the merge
+    # investigation loop. It lives beside the contracts because
+    # load_contracts reads only its 11 named files, so a new file here
+    # joins no fingerprint and invalidates no answer cache (verified
+    # against docreview/contracts.py on 2026-09-11).
+    "merge_playbook": ("merge_investigation_playbook.md",
+                       "the step-by-step playbook for singleton datasets "
+                       "and unproven merges: describe first, evidence "
+                       "before hypothesis, bounded runs, both outcomes "
+                       "documented"),
 }
 CONTRACT_CHARS = 40_000
 
@@ -587,6 +628,28 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                 if name == "search_document":
                     return survey.search_document(
                         str(args.get("path", "")), str(args.get("phrase", ""))
+                    )
+                if name == "run_stata":
+                    return survey.run_stata(
+                        str(args.get("code") or ""),
+                        str(args.get("do_file") or ""),
+                        str(args.get("sha256") or ""),
+                        args.get("timeout_minutes"),
+                    )
+                if name == "record_hypothesis":
+                    return survey.record_hypothesis(
+                        str(args.get("pair", "")),
+                        str(args.get("hypothesis", "")),
+                        str(args.get("evidence", "")),
+                        args.get("override", False),
+                    )
+                if name == "record_outcome":
+                    return survey.record_outcome(
+                        str(args.get("pair", "")),
+                        args.get("number"),
+                        str(args.get("outcome", "")),
+                        str(args.get("measurement", "")),
+                        str(args.get("code_sha256") or ""),
                     )
             if registry is not None and registry.has(name):
                 return registry.execute(name, args)

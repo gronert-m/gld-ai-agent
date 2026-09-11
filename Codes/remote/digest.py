@@ -48,7 +48,9 @@ from pathlib import Path
 # The report files whose numbers the brief may quote.
 HEADLINE_JSON_NAMES = ("doc_check_screen.json", "proposed_actions.json",
                        "variable_completeness.json",
-                       "dataset_relationships.json")
+                       "dataset_relationships.json",
+                       "assembly_verification.json",
+                       "merge_investigations.json")
 
 # The digest's own outputs and the watcher's bookkeeping files. They
 # are not "files that rode back" and stay out of the file lists.
@@ -223,7 +225,75 @@ def _headline_lines(fresh_reports: list[tuple[Path, dict]]) -> list[str]:
             if isinstance(issues, list):
                 lines.append(f"- {len(issues)} dataset relationship "
                              "issue(s).")
+        elif path.name == "assembly_verification.json":
+            lines.append("- " + _verification_phrase(data))
+        elif path.name == "merge_investigations.json":
+            phrase = _investigations_phrase(data)
+            if phrase:
+                lines.append("- " + phrase)
     return lines
+
+
+def _verification_phrase(data: dict) -> str:
+    """The assembly verification outcome, counted additively.
+
+    The verified steps keep their number even when a later step failed
+    or the run timed out, so the brief never hides work that did
+    complete.
+    """
+    steps = data.get("steps")
+    verified = len(steps) if isinstance(steps, list) else 0
+    outcome = str(data.get("outcome") or "")
+    phrase = f"Assembly verification: {verified} step(s) verified"
+    if outcome == "failed":
+        phrase += ", 1 failed"
+    elif outcome == "timed_out":
+        phrase += ", then not verified: timed out"
+    elif outcome == "error":
+        phrase += "; the runner failed"
+    elif outcome == "no_sentinel":
+        phrase += "; the do-file printed no VERIFY line"
+    return phrase + "."
+
+
+def _investigations_phrase(data: dict) -> str:
+    """The merge investigations, counted per pair.
+
+    A pair is verified when any hypothesis outcome is "verified",
+    dead-ended when every recorded hypothesis is "dead_end", and open
+    otherwise. The counts are additive: a verified pair stays counted
+    beside an open one. An empty record returns "" and the brief says
+    nothing, because a sidecar with no investigations is not news.
+    """
+    pairs = data.get("investigations")
+    if not isinstance(pairs, list) or not pairs:
+        return ""
+    verified = dead = open_count = 0
+    for pair in pairs:
+        if not isinstance(pair, dict):
+            continue
+        hypotheses = pair.get("hypotheses")
+        outcomes = [h.get("outcome") for h in hypotheses
+                    if isinstance(h, dict)] \
+            if isinstance(hypotheses, list) else []
+        if "verified" in outcomes:
+            verified += 1
+        elif outcomes and all(o == "dead_end" for o in outcomes):
+            dead += 1
+        else:
+            open_count += 1
+    total = verified + dead + open_count
+    if total == 0:
+        return ""
+    parts = []
+    if verified:
+        parts.append(f"{verified} verified")
+    if dead:
+        parts.append(f"{dead} dead-ended")
+    if open_count:
+        parts.append(f"{open_count} open")
+    return (f"Merge investigations: {total} pair(s), "
+            + ", ".join(parts) + ".")
 
 
 def build_brief(result_dir: Path) -> str:

@@ -1001,3 +1001,226 @@ class TestQuasiMatch(SurveyCase):
         self.assertIn("refused", text)
         self.assertIn("placeholder", text)
         self.assertNotIn("match exactly one household", text)
+
+
+class TestTheVerifyTwin(SurveyCase):
+    """Amendment 3: the emitter writes DatasetAssembly_VERIFY.do beside
+    the proposal, from the same code path, with a profile flag. The
+    twin measures and never asserts."""
+
+    def quarterly(self) -> None:
+        self.write("person_h1.dta", person_frame(0))
+        self.write("employ_h1.dta", employ_frame(0))
+        self.write("person_h2.dta", person_frame(N))
+        self.write("employ_h2.dta", employ_frame(N))
+
+    def both_texts(self, result) -> tuple[str, str]:
+        self.out.mkdir(exist_ok=True)
+        proposed = rel.write_assembly_do(result, self.out, self.stata)
+        verify = rel.write_assembly_do(result, self.out, self.stata,
+                                       profile="verify")
+        return proposed.read_text(), verify.read_text()
+
+    def test_the_twin_measures_every_merge_and_never_asserts(self) -> None:
+        self.quarterly()
+        result = self.analyze()
+        _, verify = self.both_texts(result)
+        self.assertTrue((self.out / rel.VERIFY_DO_NAME).exists())
+        self.assertIn("generate(_vrfy1)", verify)
+        # The header comment may say the word "asserts"; the code must
+        # not carry the command or the merge option in any form.
+        self.assertNotIn("assert(", verify)
+        self.assertNotRegex(verify, r"(?m)^assert\b")
+        self.assertNotIn("nogenerate", verify)
+        self.assertNotIn("_mrg", verify)
+
+    def test_the_twin_has_no_cd_and_uses_absolute_paths(self) -> None:
+        self.quarterly()
+        result = self.analyze()
+        _, verify = self.both_texts(result)
+        self.assertNotRegex(verify, r"(?m)^cd ")
+        base = self.stata.resolve()
+        self.assertIn(f'use "{base / "person_h1.dta"}", clear', verify)
+        self.assertIn(f'using "{base / "employ_h1.dta"}"', verify)
+
+    def test_a_sentinel_line_follows_every_merge_and_append(self) -> None:
+        self.quarterly()
+        result = self.analyze()
+        _, verify = self.both_texts(result)
+        # Two merge sets of two files each make two merges; the append
+        # chains set A and set B, which is one append step. Three
+        # sentinel lines in total.
+        self.assertEqual(3, verify.count('display "VERIFY set='))
+        self.assertIn(
+            'display "VERIFY set=A step=1 matched=`vrfy_matched\' '
+            "master=`vrfy_master' using=`vrfy_using'\"", verify)
+        self.assertIn('display "VERIFY set=A+B step=1 ', verify)
+        self.assertIn("quietly count if _vrfy1 == 3", verify)
+        self.assertIn("local vrfy_using = `vrfy_matched' - `vrfy_master'",
+                      verify)
+
+    def test_the_twin_keeps_the_tempfile_save_rule(self) -> None:
+        self.quarterly()
+        result = self.analyze()
+        _, verify = self.both_texts(result)
+        # An uncommented save may target only a tempfile macro; the
+        # final real save stays a comment.
+        self.assertNotRegex(verify, r'(?m)^save "[^`]')
+        self.assertIn('* save "assembled_survey.dta", replace', verify)
+
+    def test_the_proposal_is_unchanged_beside_the_twin(self) -> None:
+        self.quarterly()
+        result = self.analyze()
+        proposed, _ = self.both_texts(result)
+        self.assertIn("cd ", proposed)
+        self.assertIn("assert(match) nogenerate", proposed)
+        self.assertNotIn("VERIFY", proposed)
+        self.assertNotIn("_vrfy", proposed)
+
+    def test_nothing_to_assemble_writes_no_twin(self) -> None:
+        self.write("person.dta", person_frame())
+        result = self.analyze()
+        self.out.mkdir()
+        self.assertIsNone(rel.write_assembly_do(result, self.out,
+                                                self.stata,
+                                                profile="verify"))
+        self.assertFalse((self.out / rel.VERIFY_DO_NAME).exists())
+
+    def test_a_fixed_key_copy_reads_the_raw_file_absolutely(self) -> None:
+        """A member whose key needs a rename is read into a tempfile
+        first; the twin reads that raw file by absolute path too."""
+        self.write("person_h1.dta", person_frame(0))
+        self.write("employ_h1.dta", employ_frame(0, pid_name="pid2"))
+        result = self.analyze()
+        _, verify = self.both_texts(result)
+        base = self.stata.resolve()
+        self.assertIn(f'use "{base / "employ_h1.dta"}", clear', verify)
+        self.assertIn("rename pid2 pid", verify)
+
+
+class TestSuffixHiddenKeys(SurveyCase):
+    """Amendment 7, static side: the IND-shaped case where each file
+    suffixes its own key names, so no shared name exists and the
+    composite search never starts. One honest note, no proposal."""
+
+    def suffixed_pair(self) -> None:
+        # fsu is a grouping key (50 distinct values on 400 rows, eight
+        # rows each); hhno is a small integer column. The names carry
+        # a per-file suffix, so no lowercase name is shared.
+        self.write("person.dta", pd.DataFrame({
+            "fsu_p": [1000 + i // 8 for i in range(N)],
+            "hhno_p": [1 + i % 8 for i in range(N)],
+            "age": RNG.integers(0, 95, N),
+            "sex": RNG.choice([1, 2], N),
+            "weight": RNG.uniform(50, 900, N).round(6),
+        }))
+        self.write("household.dta", pd.DataFrame({
+            "fsu_h": [1000 + i // 8 for i in range(N)],
+            "hhno_h": [1 + i % 8 for i in range(N)],
+            "wt": RNG.uniform(100, 2000, N).round(6),
+        }))
+
+    def test_per_file_suffixes_raise_one_honest_note(self) -> None:
+        self.suffixed_pair()
+        result = self.analyze()
+        self.assertEqual([], result["links"])
+        matching = [i for i in result["issues"]
+                    if "per-file suffixes may hide the key" in i]
+        self.assertEqual(1, len(matching), result["issues"])
+        # household.dta sorts first, so it is side a of the note.
+        self.assertIn("fsu_h / fsu_p", matching[0])
+        self.assertIn("hhno_h / hhno_p", matching[0])
+
+    def test_the_note_carries_structured_candidates(self) -> None:
+        self.suffixed_pair()
+        result = self.analyze()
+        entries = [e for e in result["searched_candidates"]
+                   if e["reason"] == "per_file_suffixes"]
+        self.assertEqual(1, len(entries), result["searched_candidates"])
+        entry = entries[0]
+        self.assertEqual({"household.dta", "person.dta"},
+                         {entry["a"], entry["b"]})
+        self.assertEqual({"fsu", "hhno"},
+                         {p["stem"] for p in entry["candidates"]})
+
+    def test_a_linked_survey_raises_no_suffix_note(self) -> None:
+        """The other direction: files whose keys share names and link
+        must never carry the suffix note."""
+        self.write("person_h1.dta", person_frame(0))
+        self.write("employ_h1.dta", employ_frame(0))
+        result = self.analyze()
+        self.assertNotIn("per-file suffixes",
+                         " ".join(result["issues"]))
+        self.assertEqual([], [e for e in result["searched_candidates"]
+                              if e["reason"] == "per_file_suffixes"])
+
+    def test_one_coincidental_stem_is_not_enough(self) -> None:
+        """One matched stem stays silent: a single column is single-key
+        territory, and one coincidence is not a naming convention."""
+        self.write("person.dta", pd.DataFrame({
+            "fsu_p": [1000 + i // 8 for i in range(N)],
+            "age": RNG.integers(0, 95, N),
+            "sex": RNG.choice([1, 2], N),
+            "weight": RNG.uniform(50, 900, N).round(6),
+        }))
+        self.write("lookup.dta", pd.DataFrame({
+            "fsu_h": [1000 + i // 8 for i in range(N)],
+            "wt": RNG.uniform(100, 2000, N).round(6),
+        }))
+        result = self.analyze()
+        self.assertNotIn("per-file suffixes",
+                         " ".join(result["issues"]))
+
+
+class TestSearchedCandidatesJson(SurveyCase):
+    """Amendment 7, static side: the searched candidates join the JSON
+    as structure, not only as an issue sentence."""
+
+    def empty_search_pair(self) -> None:
+        # The TestCompositeKeys empty-search shape: shared names, no
+        # tuple overlap anywhere.
+        self.write("person.dta", pd.DataFrame({
+            "hhid": [1000 + i // 4 for i in range(N)],
+            "lineno": [1 + i % 4 for i in range(N)],
+            "age": RNG.integers(0, 95, N),
+            "sex": RNG.choice([1, 2], N),
+            "weight": RNG.uniform(50, 900, N).round(6),
+        }))
+        self.write("detail.dta", pd.DataFrame({
+            "hhid": [6000 + i // 4 for i in range(N)],
+            "lineno": [1 + i % 4 for i in range(N)],
+            "hours": RNG.uniform(0, 60, N).round(2),
+            "wage": RNG.uniform(100, 9000, N).round(2),
+        }))
+
+    def test_an_empty_search_lands_in_the_json_with_its_names(self) -> None:
+        self.empty_search_pair()
+        result = self.analyze()
+        entries = result["searched_candidates"]
+        self.assertEqual(1, len(entries), entries)
+        entry = entries[0]
+        self.assertEqual("pairs_searched_empty", entry["reason"])
+        self.assertEqual({"detail.dta", "person.dta"},
+                         {entry["a"], entry["b"]})
+        self.assertIn("hhid", entry["candidates"])
+        self.assertIn("lineno", entry["candidates"])
+
+    def test_the_written_json_carries_the_structure(self) -> None:
+        self.empty_search_pair()
+        result = self.analyze()
+        rel.write_reports(result, self.out)
+        import json  # noqa: PLC0415
+        report = json.loads(
+            (self.out / "dataset_relationships.json").read_text())
+        self.assertIn("searched_candidates", report)
+        self.assertEqual("pairs_searched_empty",
+                         report["searched_candidates"][0]["reason"])
+
+    def test_an_append_group_pair_is_suppressed_here_too(self) -> None:
+        """Two quarters of one survey relate by the append; their
+        empty key search is noise, in the issues and in the JSON."""
+        self.write("person_h1.dta", person_frame(0))
+        self.write("person_h2.dta", person_frame(N))
+        result = self.analyze()
+        self.assertEqual(1, len(result["appends"]))
+        self.assertEqual([], result["searched_candidates"])

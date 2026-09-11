@@ -153,6 +153,10 @@ QUASI_BLOCK_CONSTANT = 0.99
 QUASI_BLOCK_OVERLAP = 0.5
 
 DO_NAME = "DatasetAssembly_PROPOSED.do"
+# The verification twin, emitted beside the proposal from the same code
+# path. It measures every merge and append with a sentinel line and
+# never asserts, so the verification pass can parse the counts.
+VERIFY_DO_NAME = "DatasetAssembly_VERIFY.do"
 
 
 def read_frame(path: Path, columns: list[str] | None = None) -> pd.DataFrame:
@@ -708,7 +712,7 @@ def _pair_link(rec: dict[str, Any], other: dict[str, Any]
 
 
 def _composite_link(rec: dict[str, Any], other: dict[str, Any]
-                    ) -> tuple[dict[str, Any] | None, str | None]:
+                    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """(a two-column link, or a searched-and-empty note) for one pair.
 
     Tried only when no single column links the pair. First components
@@ -719,6 +723,8 @@ def _composite_link(rec: dict[str, Any], other: dict[str, Any]
     overlap and unique-side bars as single keys decide. The note names
     the candidates when nothing passes, because a key of three or more
     columns stays out of scope and a person should know where to look.
+    The note is a dict: "text" carries the sentence for the issues,
+    "candidates" carries the searched column names for the JSON.
     """
     def firsts(record: dict[str, Any]) -> dict[str, float]:
         out = {}
@@ -802,11 +808,64 @@ def _composite_link(rec: dict[str, Any], other: dict[str, Any]
                     "destring": destring}
     if best is not None:
         return best, None
-    note = (f"{rec['name']} and {other['name']}: single columns and pairs "
-            "of columns were searched and no key links them; a key of "
-            "three or more columns may exist among: "
-            + ", ".join(sorted(set(shared_first) | set(shared_second))))
+    candidates = sorted(set(shared_first) | set(shared_second))
+    note = {
+        "text": (f"{rec['name']} and {other['name']}: single columns and "
+                 "pairs of columns were searched and no key links them; a "
+                 "key of three or more columns may exist among: "
+                 + ", ".join(candidates)),
+        "candidates": candidates,
+    }
     return None, note
+
+
+def _suffix_hidden_candidates(rec: dict[str, Any], other: dict[str, Any]
+                              ) -> list[dict[str, str]]:
+    """Key-shaped name pairs that match once each file's own suffix
+    goes. The IND PLFS delivery names its keys per file (fsu_p in the
+    person file, fsu_h in the household file), so no shared name
+    exists and the composite search never starts. The scan is static
+    and name-based. It proposes no merge; it tells a person where to
+    look.
+
+    The trigger is strict so the note stays honest. A name's stem is
+    the part before its last underscore; an underscore-less name is
+    its own stem. At least two distinct stems must match, because a
+    key of one column is single-key territory. Each file must use one
+    suffix across the matched pairs, because a per-file suffix is
+    constant within its file by definition.
+    """
+    def pool(record: dict[str, Any]) -> list[str]:
+        names = set(record.get("link_vars") or {})
+        names |= set(record.get("group_vars") or {})
+        names |= set(record.get("small_vars") or {})
+        return sorted(names)
+
+    def split(name: str) -> tuple[str, str]:
+        base, sep, tail = name.lower().rpartition("_")
+        if sep and base:
+            return base, tail
+        return name.lower(), ""
+
+    pairs: list[dict[str, str]] = []
+    for name in pool(rec):
+        stem_a, suffix_a = split(name)
+        if len(stem_a) < 2:
+            continue
+        for their in pool(other):
+            if their.lower() == name.lower():
+                continue
+            stem_b, suffix_b = split(their)
+            if stem_a != stem_b or suffix_a == suffix_b:
+                continue
+            pairs.append({"in_a": name, "in_b": their, "stem": stem_a})
+    if len({p["stem"] for p in pairs}) < 2:
+        return []
+    if len({split(p["in_a"])[1] for p in pairs}) != 1:
+        return []
+    if len({split(p["in_b"])[1] for p in pairs}) != 1:
+        return []
+    return sorted(pairs, key=lambda p: p["stem"])
 
 
 # --- the quasi-match: same people under new ids ---------------------------
@@ -1132,6 +1191,7 @@ def build_relationships(records: list[dict[str, Any]]) -> dict[str, Any]:
         for rec in considered for note in rec.get("twin_notes") or []}
     links: list[dict[str, Any]] = []
     mm_notes: list[dict[str, Any]] = []
+    searched_pairs: list[dict[str, Any]] = []
     for i, rec in enumerate(considered):
         for other in considered[i + 1:]:
             if tuple(sorted((rec["name"], other["name"]))) in twin_noted:
@@ -1150,7 +1210,33 @@ def build_relationships(records: list[dict[str, Any]]) -> dict[str, Any]:
                     # suppressed like any m:m note: the append IS their
                     # relationship, and the note would be noise.
                     mm_notes.append({"a": rec["name"], "b": other["name"],
-                                     "text": searched})
+                                     "text": searched["text"]})
+                    searched_pairs.append({
+                        "a": rec["name"], "b": other["name"],
+                        "reason": "pairs_searched_empty",
+                        "candidates": searched["candidates"]})
+                elif link is None:
+                    # The composite search never started: the pair
+                    # shares no candidate name at all. The suffix scan
+                    # asks whether per-file naming hides the key.
+                    hidden = _suffix_hidden_candidates(rec, other)
+                    if hidden:
+                        shown = ", ".join(f"{p['in_a']} / {p['in_b']}"
+                                          for p in hidden)
+                        mm_notes.append({
+                            "a": rec["name"], "b": other["name"],
+                            "text": (
+                                f"{rec['name']} and {other['name']}: no "
+                                "shared column name links them, but "
+                                "key-shaped names match once each file's "
+                                f"own suffix is removed ({shown}); "
+                                "per-file suffixes may hide the key. A "
+                                "person confirms the stems before any "
+                                "merge.")})
+                        searched_pairs.append({
+                            "a": rec["name"], "b": other["name"],
+                            "reason": "per_file_suffixes",
+                            "candidates": hidden})
             if link is not None:
                 links.append(link)
             elif mm_note is not None:
@@ -1310,9 +1396,14 @@ def build_relationships(records: list[dict[str, Any]]) -> dict[str, Any]:
     mm_kept = [note for note in mm_notes
                if not any(note["a"] in g and note["b"] in g
                           for g in grouped_names)]
+    # The structured searched-candidates follow the same suppression:
+    # a pair whose relationship is the append needs no key hunt.
+    searched_kept = [entry for entry in searched_pairs
+                     if not any(entry["a"] in g and entry["b"] in g
+                                for g in grouped_names)]
 
     return {"merge_sets": named, "appends": appends, "links": links,
-            "mm_notes": mm_kept}
+            "mm_notes": mm_kept, "searched_candidates": searched_kept}
 
 
 # --- stage 3: keys and what stands in the way -----------------------------
@@ -1580,6 +1671,7 @@ def analyze(stata_dir: Path) -> dict[str, Any]:
         "merge_sets": relationships["merge_sets"],
         "appends": relationships["appends"],
         "links": relationships["links"],
+        "searched_candidates": relationships["searched_candidates"],
         "issues": issues,
         "_records": records,
     }
@@ -1587,8 +1679,32 @@ def analyze(stata_dir: Path) -> dict[str, Any]:
 
 # --- the do-file proposal -------------------------------------------------
 
+def _verify_sentinel(label: str, step: int) -> str:
+    """The sentinel line the verification pass parses exactly. The
+    three counts come from local macros the emitted block fills."""
+    return (f'display "VERIFY set={label} step={step} '
+            "matched=`vrfy_matched' master=`vrfy_master' "
+            'using=`vrfy_using\'"')
+
+
+def _verify_merge_block(label: str, step: int) -> list[str]:
+    """The measurement after one merge in the verify twin. _merge
+    codes: 1 is master only, 2 is using only, 3 is matched. The counts
+    are measured, never asserted."""
+    return [
+        f"quietly count if _vrfy{step} == 3",
+        "local vrfy_matched = r(N)",
+        f"quietly count if _vrfy{step} == 1",
+        "local vrfy_master = r(N)",
+        f"quietly count if _vrfy{step} == 2",
+        "local vrfy_using = r(N)",
+        _verify_sentinel(label, step),
+    ]
+
+
 def write_assembly_do(result: dict[str, Any], out_dir: Path,
-                      stata_dir: Path) -> Path | None:
+                      stata_dir: Path,
+                      profile: str = "proposed") -> Path | None:
     """DatasetAssembly_PROPOSED.do: the merges and appends, as Stata code.
 
     A PROPOSAL, like the label do-files: the save at the end is commented
@@ -1596,25 +1712,59 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
     comment a person can disagree with. Written only when there is an
     assembly to propose, because an empty proposal is noise with a
     filename.
+
+    profile="verify" emits DatasetAssembly_VERIFY.do from the same code
+    path: the same merges and appends, with three constraints. Every
+    merge keeps its result in a generate(_vrfyN) variable and never
+    asserts, because the twin measures instead of trusting. The twin
+    never changes directory into the data; every raw dataset is used by
+    its absolute path. After every merge and append a sentinel line
+    reports the counts for the verification pass to parse. The save
+    rule is the same in both profiles: an uncommented save may target
+    only a tempfile macro, and the final real save stays a comment.
     """
+    verify = profile == "verify"
     sets = [g for g in result["merge_sets"] if len(g["members"]) > 1]
     if not sets and not result["appends"]:
         return None
+    data_dir = Path(stata_dir).resolve()
+
+    def raw(name: str) -> str:
+        # The verify twin uses absolute paths because it has no cd.
+        return f'"{data_dir / name}"' if verify else f'"{name}"'
+
     considered = {d["name"] for d in result["datasets"]
                   if d["verdict"] == "CONSIDER"}
-    lines = [
-        "* DatasetAssembly_PROPOSED.do",
-        "* Written by the dataset-relationships check. A PROPOSAL: read it,",
-        "* disagree with it, run it only when you agree. The save at the end",
-        "* is commented out on purpose. Nothing has been written anywhere.",
-        "*",
-        "* Verdicts this assembly rests on:",
-    ]
+    if verify:
+        lines = [
+            f"* {VERIFY_DO_NAME}",
+            "* The verification twin of DatasetAssembly_PROPOSED.do,",
+            "* emitted from the same analysis. It measures instead of",
+            "* trusting: every merge keeps its result in a _vrfyN",
+            "* variable and never asserts, and a sentinel line after",
+            "* every merge and append reports the counts for the",
+            "* verification pass to parse. The save at the end is",
+            "* commented out on purpose. Nothing is written into the",
+            "* survey.",
+            "*",
+            "* Verdicts this assembly rests on:",
+        ]
+    else:
+        lines = [
+            "* DatasetAssembly_PROPOSED.do",
+            "* Written by the dataset-relationships check. A PROPOSAL: read it,",
+            "* disagree with it, run it only when you agree. The save at the end",
+            "* is commented out on purpose. Nothing has been written anywhere.",
+            "*",
+            "* Verdicts this assembly rests on:",
+        ]
     for d in result["datasets"]:
         if d["verdict"] != "CONSIDER":
             lines.append(f"*   {d['name']}: {d['verdict']}. {d['why']}")
-    lines += ["", "version 16.0", "clear all",
-              f'cd "{Path(stata_dir).resolve()}"', ""]
+    lines += ["", "version 16.0", "clear all"]
+    if not verify:
+        lines.append(f'cd "{data_dir}"')
+    lines.append("")
 
     produced: dict[str, str] = {}
     for group in sets:
@@ -1643,7 +1793,7 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
                 for member in alignment["destring"]:
                     if member in ops:
                         ops[member]["destring"].add(link["on"])
-        source: dict[str, str] = {m: f'"{m}"' for m in members}
+        source: dict[str, str] = {m: raw(m) for m in members}
         fixed = 0
         for member in members:
             todo = ops[member]
@@ -1652,7 +1802,7 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
             fixed += 1
             handle = f"fixed_{group['set']}_{fixed}"
             lines.append(f"* {member} needs its key aligned first:")
-            lines.append(f'use "{member}", clear')
+            lines.append(f"use {raw(member)}, clear")
             if todo["rename"]:
                 lines.append(f"rename {todo['rename'][0]} {todo['rename'][1]}")
             for key in sorted(todo["destring"]):
@@ -1734,13 +1884,19 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
             step += 1
             full_match = (link.get("overlap") == 1.0
                           and len(set(link.get("sizes") or [0, 1])) == 1)
-            if full_match:
+            if verify:
+                # The twin never asserts, a full match included: the
+                # point is the measured count, not the abort.
+                options = f", generate(_vrfy{step})"
+            elif full_match:
                 options = ", assert(match) nogenerate"
             else:
                 options = f", generate(_mrg{step})"
             lines.append(f"merge {merge_type} {key} using "
                          f"{source[member]}{options}")
-            if not full_match:
+            if verify:
+                lines += _verify_merge_block(group["set"], step)
+            elif not full_match:
                 lines.append(f"* tab _mrg{step} lists the orphans; drop "
                              f"_mrg{step} when reviewed.")
             member_meta = (by_rec.get(member) or {}).get("key_meta") or {}
@@ -1777,19 +1933,35 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
 
         def ref(name: str) -> str:
             return (f'"`{name}\'"' if name.startswith("assembled_")
-                    else f'"{name}"')
+                    else raw(name))
 
         def stem(label: str) -> str:
             part = produced[label]
             return label if part.startswith("assembled_") else Path(part).stem
 
         first_label, *rest_labels = labels
+        set_label = "+".join(labels)
+        if verify and rest_labels:
+            lines.append("* For an append, matched counts the combined "
+                         "rows, master the rows before the append, and "
+                         "using the rows the appended part added.")
         lines.append(f"use {ref(produced[first_label])}, clear")
         lines.append(f'gen {GLD_SOURCE_VAR} = "{stem(first_label)}"')
+        append_step = 0
         for label in rest_labels:
+            if verify:
+                lines += ["quietly count", "local vrfy_master = r(N)"]
             lines.append(f"append using {ref(produced[label])}")
             lines.append(f'replace {GLD_SOURCE_VAR} = "{stem(label)}" '
                          f"if missing({GLD_SOURCE_VAR})")
+            if verify:
+                append_step += 1
+                lines += [
+                    "quietly count",
+                    "local vrfy_matched = r(N)",
+                    "local vrfy_using = `vrfy_matched' - `vrfy_master'",
+                    _verify_sentinel(set_label, append_step),
+                ]
         lines.append(f"* {GLD_SOURCE_VAR} says which part each row came "
                      "from; the harmonizer maps it to the wave variable.")
         lines.append("")
@@ -1800,7 +1972,7 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
         lines.append("")
     lines += ["* When you agree with all of the above:",
               '* save "assembled_survey.dta", replace', ""]
-    path = Path(out_dir) / DO_NAME
+    path = Path(out_dir) / (VERIFY_DO_NAME if verify else DO_NAME)
     path.write_text("\n".join(lines), encoding="utf-8")
     return path
 
@@ -1952,11 +2124,18 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:  # noqa: BLE001 - a log must never stop the check
         pass
     do_path = write_assembly_do(result, args.out, stata_dir)
+    verify_path = None
+    if do_path:
+        verify_path = write_assembly_do(result, args.out, stata_dir,
+                                        profile="verify")
     terminal_report(result)
     print(f"\nSee {args.out / 'dataset_relationships.md'}")
     if do_path:
         print(f"Proposed assembly: {do_path} (a proposal; its save is "
               "commented out)")
+    if verify_path:
+        print(f"Verification twin: {verify_path} (the same assembly, "
+              "emitted to measure; its save is commented out)")
     return 0
 
 

@@ -263,6 +263,55 @@ def sentence(entry: dict[str, Any]) -> str:
         return f"Split {get('from')} into {_name(get('to'))}."
     if kind == "merged_pdfs":
         return f"Merged {get('from')} into {_name(get('to'))}."
+    if kind == "merge_verified":
+        # Two writers share this kind. The verification pass names a set
+        # and a step; the chat's investigation loop names a pair and its
+        # measured counts as prose.
+        if get("pair"):
+            return (f"Verified the merge for {get('pair')} "
+                    f"(hypothesis {get('number', '?')}): "
+                    f"{get('measurement', 'no measurement recorded')}.")
+        return (f"Verified {get('set', '?')} step {get('step', '?')} of "
+                f"{_name(get('do_file'))}: {get('matched', 0)} matched, "
+                f"{get('master_only', 0)} master-only, "
+                f"{get('using_only', 0)} using-only.")
+    if kind == "merge_failed":
+        if get("pair"):
+            return (f"The merge for {get('pair')} "
+                    f"(hypothesis {get('number', '?')}) is a dead end: "
+                    f"{get('why', 'no reason recorded')}.")
+        code = get("r_code")
+        return (f"The assembly verification failed"
+                + (f" with r({code})" if code is not None else "")
+                + (f", {get('meaning')}" if get("meaning") else "")
+                + (f": {get('error')}" if get("error") else "") + ".")
+    if kind == "stata_run":
+        parts = [f"Ran Stata code {str(get('code_sha256') or '')[:8]}"
+                 + (f" (exit {get('exit')}, informational)"
+                    if get("exit") is not None else "")
+                 + "."]
+        if get("timed_out"):
+            parts.append(f"Not verified: timed out after "
+                         f"{get('budget_minutes', '?')} minute(s).")
+        codes = get("r_codes") or []
+        if codes:
+            parts.append("Error codes "
+                         + ", ".join(f"r({c})" for c in codes) + ".")
+        if get("log"):
+            parts.append(f"Log {_name(get('log'))}.")
+        created = get("scratch_new") or []
+        parts.append(f"{len(created)} new file(s) in the scratch.")
+        outside = get("changed_outside_work")
+        if outside:
+            parts.append("CHANGED OUTSIDE WORK: "
+                         + ", ".join(str(p) for p in outside) + ".")
+        elif outside is not None:
+            parts.append("The survey tree outside Work is unchanged.")
+        return " ".join(parts)
+    if kind == "hypothesis":
+        return (f"Hypothesis {get('number', '?')} for "
+                f"{get('pair', '?')}: {get('hypothesis', '?')} "
+                f"Evidence: {get('evidence', 'none recorded')}")
     if kind == "conversion_failed":
         return (f"The Stata conversion failed"
                 + (f" (exit {get('returncode')})" if get("returncode") is not None else "")

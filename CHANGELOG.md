@@ -17,6 +17,36 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-11 — Stata joins the loop: merges proven by running
+
+**What changed.** Three tools arrived together. First, a guarded
+`run_stata` verb in the chat: you show it Stata code, type yes, and it
+runs the code in batch and reads the console back. While it runs, the
+raw data files are locked read-only by the operating system, the code
+is screened for shell escapes and saves, and the whole survey tree is
+inventoried before and after, so nothing can change the delivered
+data. Second, the pipeline gains a free verification pass: after the
+relationship check proposes merges, a twin do-file
+(`DatasetAssembly_VERIFY.do`) actually runs them against the real data
+and reports the matched counts, or the exact Stata error. Third, the
+chat gains a bounded investigation loop for datasets the static check
+could not connect: each merge idea is written down with its evidence
+BEFORE it runs, and every outcome, working or dead end, is recorded in
+`merge_investigations.json` so nobody repeats the hunt. The remote
+watcher carries the new records home, the brief counts them, and the
+survey board shows a merge inv. column.
+
+**Why.** The static relationship check reads value shapes, and on
+IND_2023_PLFS the shapes said "cannot merge" when the files do merge
+on a three-column key with per-file names. A verdict earned by running
+the merge replaces a verdict inferred from shapes.
+
+**What you will see.** After the relationships step, the pipeline asks
+"Verify the proposed assembly by running it?". A yes prints one line
+per merge with its counts. In the chat, "run stata" works behind its
+own typed yes, and a singleton dataset triggers the investigation
+playbook. The board and the brief count the investigations.
+
 ## 2026-09-11 — The codebook wins the document budget (`48d337e`)
 
 **What changed.** The label step's document ranking prefers

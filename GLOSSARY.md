@@ -229,3 +229,33 @@ old Word files into `.docx`, a broken `.xls` into `.xlsx`, slides into
 a PDF, a Nesstar container into Stata datasets. The original is always
 kept (moved into `Doc/archive`), nothing is ever overwritten, and
 document macros are switched off during the conversion.
+
+## Stata in the loop
+
+**Guarded Stata run.** A Stata batch run started from the chat
+(`run_stata`) behind one typed yes. Five parts protect the delivered
+data: the raw data files are made read-only by the operating system
+for the run; the code is screened as text and shell escapes, saves
+into real folders, and do-file chains are refused; the run is
+confined to a scratch folder under `Work`; the whole survey tree is
+inventoried before and after; and the log records everything.
+
+**Verification pass.** The free pipeline step after the relationship
+check: a twin do-file (`DatasetAssembly_VERIFY.do`) runs the proposed
+merges against the real data with all saves off and prints one
+`VERIFY` line per step. The pass reads those lines back and reports
+"verified: N matched, M master-only, K using-only", or the exact
+Stata error. Recorded in `assembly_verification.json`.
+
+**Merge investigation.** The bounded hunt for a connection the static
+check could not see. Each idea (a hypothesis) is written into
+`merge_investigations.json` BEFORE it runs, with evidence that is not
+a value shape: a variable label, questionnaire text, or a lookup
+file's shape. Every outcome is recorded, working or dead end, so the
+next person does not repeat the hunt. At most three hypotheses per
+pair without an explicit human override.
+
+**Playbook.** The written procedure the chat follows for a merge
+investigation (`Environment Prepping/merge_investigation_playbook.md`):
+when to start, what to measure first, how to record a hypothesis, and
+when to stop.
