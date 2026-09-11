@@ -422,7 +422,11 @@ def find_document_sources(survey_root: Path) -> list[dict]:
         if score:
             found.append({"file": str(rel), "score": score,
                           "size_bytes": path.stat().st_size})
-    found.sort(key=lambda entry: (-entry["score"], entry["file"]))
+    # Substance breaks score ties: on the THA retry, six skeletal
+    # DataLayout sheets (a thousand characters each) outranked the
+    # one fat codebook and starved it out of the document budget.
+    found.sort(key=lambda entry: (-entry["score"], -entry["size_bytes"],
+                                  entry["file"]))
     return found[:25]
 
 

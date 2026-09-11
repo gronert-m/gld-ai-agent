@@ -200,7 +200,7 @@ class LabelContracts:
 # document text extraction
 # ---------------------------------------------------------------------------
 
-MAX_DOCS = 6
+MAX_DOCS = 12  # the character budget governs; slots only stop pathological counts
 MAX_CHARS_PER_DOC = 25_000
 MAX_TOTAL_DOC_CHARS = 80_000
 MAX_PDF_PAGES = 40

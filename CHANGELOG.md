@@ -17,6 +17,20 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-11 — The codebook wins the document budget (`see next push for hash`)
+
+**What changed.** The label step's document ranking prefers
+substance on score ties, and the slot cap rose so the character
+budget governs. On the THA retry the model read six skeletal
+DataLayout sheets (a thousand characters each) and never saw
+Codebook-Main.xls, which was "budget reached"; the .xls extractor
+worked, the diet was wrong.
+
+**Why.** The retry's own artifact showed the starvation exactly.
+
+**What you will see.** The codebook enters the packet; the next
+consented retry can propose from it.
+
 ## 2026-09-11 — The conversion tool tells the truth to the end (`5cef724`)
 
 **What changed.** An adversarial review of the office-conversion
