@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-11 — The codebook wins the document budget (`see next push for hash`)
+## 2026-09-11 — The codebook wins the document budget (`48d337e`)
 
 **What changed.** The label step's document ranking prefers
 substance on score ties, and the slot cap rose so the character
