@@ -1,0 +1,37 @@
+{
+  "what": "the doc-check screen, exactly as the person saw it; the note numbers a person quotes are THESE numbers",
+  "state": "PROCEED",
+  "reasons": [],
+  "answers": [
+    {
+      "label": "questionnaire",
+      "text": "yes, 4: THA_2003_LFS-Q1_Q-Household.xls, THA_2003_LFS-Q1_Q-Q2.pdf, THA_2003_LFS-Q1_Q-Q3.pdf, THA_2003_LFS-Q1_Q-Q4.pdf",
+      "note": null
+    },
+    {
+      "label": "ReadMe",
+      "text": "in Doc/Technical",
+      "note": null
+    },
+    {
+      "label": "folders",
+      "text": "GLD structure",
+      "note": null
+    },
+    {
+      "label": "classifier",
+      "text": "live: unknown model, prompt p2",
+      "note": null
+    },
+    {
+      "label": "history",
+      "text": "6 earlier run(s)",
+      "note": null
+    }
+  ],
+  "rows": [],
+  "notes": {},
+  "renames": [],
+  "tally": "18 files: 18 filed",
+  "not_looked_in": []
+}

@@ -1,0 +1,51 @@
+harmonization prep � THA_2003_LFS-Q1 � 2026-09-11 17:35
+reports: C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\THA\THA_2003_LFS-Q1\THA_2003_LFS-Q1_V01_M_V04_A_GLD\Work\harmonization-readiness
+
+=== variable and categories profile ===
+   Creating the variable and category profiles.
+   2 dataset(s) profiled. Compiled in C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\THA\THA_2003_LFS-Q1\THA_2003_LFS-Q1_V01_M_V04_A_GLD\Work\harmonization-readiness\varprofile\output\tha_2003_lfs_q1_raw_harmonizer_workbook.xlsx
+
+=== variable completeness ===
+2 datasets: 63 variables, 36 complete, 27 unresolved in 1 dataset(s)
+  lfs461.dta: 2 variable(s) without a label: yround, wt_new
+  lfs461.dta: 3 categorical variable(s) with codes that have no labels: rota_gr (4 of 4 codes), month (3 of 3 codes), enum (3 of 3 codes)
+  lfs461.dta: 22 text-coded variable(s); the fix is to encode: samset, mrstat, study, wklw, receive, perjob, absent, seeking, and 14 more in the report
+
+=== label proposals ===
+   This step sends data to wb_gateway and the calls are BILLABLE.
+   
+     1. Propose labels for the variables no exact source explains, in 1 dataset(s). One or more calls each.
+
+=== label proposals ===
+   (backend: wb_gateway; billable model calls, at most 300 calls)
+   lfs461.dta: nothing_found, 0 sure, 0 unsure, 1 answered from cache
+
+=== dataset relationships ===
+Stage 1 of 3: which datasets belong in the GLD
+2 datasets: 2 considered, 0 superseded, 0 proposed for dismissal
+
+  dataset                      rows     gld-shaped  verdict   note
+  ---------------------------  -------  ----------  --------  ----
+  changwad_subnatid2_prev.dta       77      1 of 2  CONSIDER   [1]
+  lfs461.dta                   213,993    29 of 61  CONSIDER   [2]
+
+Stage 2 of 3: how the considered datasets fit together
+  nothing to relate: each considered dataset stands alone.
+
+Stage 3 of 3: what links them
+  no measured links.
+Notes (2)
+  [1] changwad_subnatid2_prev.dta: 1 GLD-shaped variable(s); first: subnatid2, integers from 10 to 96 with 77 distinct values: the shape of age
+  [2] lfs461.dta: 29 GLD-shaped variable(s); first: reg, 5 integer codes, every code on 5+ rows: the shape of a stratum or cluster
+
+See C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\THA\THA_2003_LFS-Q1\THA_2003_LFS-Q1_V01_M_V04_A_GLD\Work\harmonization-readiness\metadata\dataset_relationships.md
+
+=== summary ===
+
+  state   step                   what it found                                       time
+  ------  ---------------------  --------------------------------------------------  -----
+  review  variable completeness  2 dataset(s), 27 unresolved                         11.1s
+  ok      label proposals        0 sure, 0 unsure, 1 nothing found                    0.6s
+  ok      dataset relationships  2 datasets, 0 to dismiss, 0 superseded, 0 issue(s)   6.7s
+
+Done. Reports are under C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\THA\THA_2003_LFS-Q1\THA_2003_LFS-Q1_V01_M_V04_A_GLD\Work\harmonization-readiness
