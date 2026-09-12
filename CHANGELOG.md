@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-12 — The model interprets the datasets; the code verifies
+## 2026-09-12 — The model interprets the datasets; the code verifies (`aa723c0`)
 
 **What changed.** Harmonization prep gains a dataset interpretation
 step. On every survey with two or more datasets, the pipeline offers
