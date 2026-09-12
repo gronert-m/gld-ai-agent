@@ -121,8 +121,11 @@ ALLOWED_REQUEST_FLAGS = {
 # A flag that spends money runs ONLY when the request itself records
 # the person's consent for it. The request is written by a person,
 # committed under their name, and kept in git, so the consent has an
-# author and a date the way a typed yes has a keyboard.
-BILLABLE_FLAGS = {"--labels-live": "labels"}
+# author and a date the way a typed yes has a keyboard. These flags
+# never join ALLOWED_REQUEST_FLAGS; the recorded consent is the only
+# door.
+BILLABLE_FLAGS = {"--labels-live": "labels",
+                  "--interpret-live": "interpretation"}
 
 
 def _allowed_flags(request: dict) -> frozenset:
@@ -151,7 +154,9 @@ ARTIFACT_NAMES = ("data_log.md", "doc_log.md", "data_check.md",
                   "assembly_verification.md",
                   "DatasetAssembly_VERIFY.do",
                   "merge_investigations.json",
-                  "merge_investigations.md")
+                  "merge_investigations.md",
+                  "dataset_interpretation.json",
+                  "dataset_interpretation.md")
 
 
 def pending_requests() -> list[dict]:

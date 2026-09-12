@@ -259,3 +259,24 @@ pair without an explicit human override.
 investigation (`Environment Prepping/merge_investigation_playbook.md`):
 when to start, what to measure first, how to record a hypothesis, and
 when to stop.
+
+
+## Dataset interpretation
+
+**Interpretation step.** One billable model call per survey: the
+model reads the survey's documents and the datasets' metadata (never
+a data value) and proposes what each dataset is and how the datasets
+relate. Offered on every survey with two or more datasets, behind a
+typed yes. Recorded in `dataset_interpretation.json` and `.md`.
+
+**Hypothesis measurement.** The code's check of a proposed key: it
+reads only the named key columns, canonicalizes them, and applies
+the same bars as the shape check (overlap, uniqueness, measured
+cardinality). A proposal that fails creates no merge and leaves one
+honest line. The measured cardinality always wins over the model's
+expectation.
+
+**Provenance.** Every relationship edge names how it was found:
+`shapes` (the value-shape check), `suffix_stems` (the free pass over
+per-file suffixed names), or `interpretation` (proposed by the model,
+confirmed by measurement). The do-file comments carry the same words.

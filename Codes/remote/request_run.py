@@ -51,11 +51,13 @@ def main(argv: list[str] | None = None) -> int:
                              "VERIFY twin in Stata there)")
     parser.add_argument("--note", default="", help="Why this run, in words.")
     parser.add_argument("--allow-billable", action="append", default=[],
-                        choices=["labels"],
+                        choices=["labels", "interpretation"],
                         help="Record YOUR consent for a billable step in "
                              "the request itself (repeatable). The watcher "
                              "then accepts the matching flag; without this "
-                             "the flag is refused there.")
+                             "the flag is refused there. 'labels' admits "
+                             "--labels-live, 'interpretation' admits "
+                             "--interpret-live.")
     parser.add_argument("--no-push", action="store_true",
                         help="Write the request file only; commit and push "
                              "by hand.")

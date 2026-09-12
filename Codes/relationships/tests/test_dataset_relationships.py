@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import dataset_relationships as rel
 import gld_signals
+import stata_exec
 
 RNG = np.random.default_rng(7)
 N = 400
@@ -1099,9 +1100,12 @@ class TestTheVerifyTwin(SurveyCase):
 
 
 class TestSuffixHiddenKeys(SurveyCase):
-    """Amendment 7, static side: the IND-shaped case where each file
-    suffixes its own key names, so no shared name exists and the
-    composite search never starts. One honest note, no proposal."""
+    """The IND-shaped case where each file suffixes its own key names,
+    so no shared name exists and the composite search never starts.
+    F8 amendment 1 changed this fixture's meaning: the stems are now
+    MEASURED in the same free run, and this pair clears every native
+    bar, so the old honest note became a real edge. The failing
+    direction lives in TestSuffixStemFreePass."""
 
     def suffixed_pair(self) -> None:
         # fsu is a grouping key (50 distinct values on 400 rows, eight
@@ -1120,28 +1124,33 @@ class TestSuffixHiddenKeys(SurveyCase):
             "wt": RNG.uniform(100, 2000, N).round(6),
         }))
 
-    def test_per_file_suffixes_raise_one_honest_note(self) -> None:
+    def test_per_file_suffixes_now_measure_and_link(self) -> None:
+        """Changed by F8 amendment 1. This test used to assert one
+        honest note and no link. The free pass now measures the stems
+        the note named, and this fixture's values match exactly, so
+        the honest outcome is an edge with found_by suffix_stems."""
         self.suffixed_pair()
         result = self.analyze()
-        self.assertEqual([], result["links"])
-        matching = [i for i in result["issues"]
-                    if "per-file suffixes may hide the key" in i]
-        self.assertEqual(1, len(matching), result["issues"])
-        # household.dta sorts first, so it is side a of the note.
-        self.assertIn("fsu_h / fsu_p", matching[0])
-        self.assertIn("hhno_h / hhno_p", matching[0])
+        self.assertEqual(1, len(result["links"]), result["issues"])
+        link = result["links"][0]
+        self.assertEqual("suffix_stems", link["found_by"])
+        self.assertEqual("1:1", link["cardinality"])
+        self.assertEqual(["fsu_p", "hhno_p"], link["on"])
+        self.assertNotIn("per-file suffixes",
+                         " ".join(result["issues"]))
 
-    def test_the_note_carries_structured_candidates(self) -> None:
+    def test_a_measured_pair_leaves_no_searched_note(self) -> None:
+        """Changed by F8 amendment 1, with the test above: a pair the
+        free pass links carries an edge, not a searched-candidates
+        entry."""
         self.suffixed_pair()
         result = self.analyze()
-        entries = [e for e in result["searched_candidates"]
-                   if e["reason"] == "per_file_suffixes"]
-        self.assertEqual(1, len(entries), result["searched_candidates"])
-        entry = entries[0]
-        self.assertEqual({"household.dta", "person.dta"},
-                         {entry["a"], entry["b"]})
-        self.assertEqual({"fsu", "hhno"},
-                         {p["stem"] for p in entry["candidates"]})
+        self.assertEqual([], [e for e in result["searched_candidates"]
+                              if e["reason"] == "per_file_suffixes"])
+        self.assertEqual(
+            [{"from": "fsu_h", "to": "fsu_p"},
+             {"from": "hhno_h", "to": "hhno_p"}],
+            result["links"][0]["renames"]["household.dta"])
 
     def test_a_linked_survey_raises_no_suffix_note(self) -> None:
         """The other direction: files whose keys share names and link
@@ -1224,3 +1233,390 @@ class TestSearchedCandidatesJson(SurveyCase):
         result = self.analyze()
         self.assertEqual(1, len(result["appends"]))
         self.assertEqual([], result["searched_candidates"])
+
+
+class TestSuffixStemFreePass(SurveyCase):
+    """F8 amendment 1, the free pass: the suffix-hidden candidates the
+    scan names are measured in the ordinary static run, at zero cost.
+    A pair that clears every native bar becomes a real edge with
+    found_by suffix_stems. A failing pair keeps the honest note. No
+    model is involved anywhere on this path."""
+
+    def ind_pair(self, overlap: bool = True) -> None:
+        # The IND PLFS shape: a three-column composite key whose names
+        # carry a per-file suffix. 200 households, two persons each.
+        # (fsu, seg, hhno) identifies a household exactly; no two of
+        # the three columns do.
+        homes = list(range(200))
+        self.write("person.dta", pd.DataFrame({
+            "fsu_p": [1000 + h // 4 for h in homes for _ in (0, 1)],
+            "seg_p": [1 + (h // 2) % 2 for h in homes for _ in (0, 1)],
+            "hhno_p": [1 + h % 2 for h in homes for _ in (0, 1)],
+            "age": RNG.integers(0, 95, 400),
+            "sex": RNG.choice([1, 2], 400),
+            "weight": RNG.uniform(50, 900, 400).round(6),
+        }))
+        base = 1000 if overlap else 9000
+        self.write("household.dta", pd.DataFrame({
+            "fsu_h": [base + h // 4 for h in homes],
+            "seg_h": [1 + (h // 2) % 2 for h in homes],
+            "hhno_h": [1 + h % 2 for h in homes],
+            "hhweight": RNG.uniform(100, 2000, 200).round(6),
+        }))
+
+    def test_the_ind_shaped_pair_links_end_to_end(self) -> None:
+        self.ind_pair()
+        result = self.analyze()
+        self.assertEqual(1, len(result["links"]), result["issues"])
+        link = result["links"][0]
+        self.assertEqual("suffix_stems", link["found_by"])
+        self.assertEqual(["fsu_p", "hhno_p", "seg_p"], link["on"])
+        self.assertEqual(1.0, link["overlap"])
+        # person.dta has the finer grain, so the household file is the
+        # exactly unique side of the measured cardinality.
+        self.assertIn(link["cardinality"], ("m:1", "1:m"))
+        self.assertEqual(
+            [{"from": "fsu_h", "to": "fsu_p"},
+             {"from": "hhno_h", "to": "hhno_p"},
+             {"from": "seg_h", "to": "seg_p"}],
+            link["renames"]["household.dta"])
+        self.assertEqual([], result["searched_candidates"])
+        self.assertNotIn("per-file suffixes", " ".join(result["issues"]))
+        multi = [g for g in result["merge_sets"] if len(g["members"]) > 1]
+        self.assertEqual(1, len(multi))
+        self.assertEqual({"household.dta", "person.dta"},
+                         set(multi[0]["members"]))
+
+    def test_both_do_files_carry_the_renames_and_the_provenance(self) -> None:
+        self.ind_pair()
+        result = self.analyze()
+        self.out.mkdir()
+        proposed = rel.write_assembly_do(
+            result, self.out, self.stata).read_text()
+        verify = rel.write_assembly_do(
+            result, self.out, self.stata, profile="verify").read_text()
+        for text in (proposed, verify):
+            self.assertIn("rename fsu_h fsu_p", text)
+            self.assertIn("rename hhno_h hhno_p", text)
+            self.assertIn("rename seg_h seg_p", text)
+            self.assertIn("merge m:1 fsu_p hhno_p seg_p using", text)
+            self.assertIn("* key hidden by per-file suffixes, "
+                          "confirmed by measurement", text)
+
+    def test_the_verify_twin_passes_the_stata_lint(self) -> None:
+        self.ind_pair()
+        result = self.analyze()
+        self.out.mkdir()
+        path = rel.write_assembly_do(result, self.out, self.stata,
+                                     profile="verify")
+        self.assertEqual([], stata_exec.lint(path.read_text()))
+
+    def test_a_failing_pair_keeps_the_honest_note(self) -> None:
+        """The liar direction of the free pass: the names align but the
+        values do not overlap, so no edge forms and the note says the
+        stems were measured."""
+        self.ind_pair(overlap=False)
+        result = self.analyze()
+        self.assertEqual([], result["links"])
+        matching = [i for i in result["issues"]
+                    if "per-file suffixes may hide the key" in i]
+        self.assertEqual(1, len(matching), result["issues"])
+        self.assertIn("do not link", matching[0])
+        self.assertIn("overlap 0.00", matching[0])
+        entries = [e for e in result["searched_candidates"]
+                   if e["reason"] == "per_file_suffixes"]
+        self.assertEqual(1, len(entries))
+        self.assertIn("overlap 0.00", entries[0]["measured"])
+
+    def test_a_native_link_carries_found_by_shapes(self) -> None:
+        self.write("person.dta", person_frame())
+        self.write("employ.dta", employ_frame())
+        result = self.analyze()
+        self.assertEqual(1, len(result["links"]))
+        self.assertEqual("shapes", result["links"][0]["found_by"])
+
+    def test_a_composite_link_carries_found_by_shapes(self) -> None:
+        self.write("person.dta", pd.DataFrame({
+            "hhid": [1000 + i // 4 for i in range(N)],
+            "lineno": [1 + i % 4 for i in range(N)],
+            "age": RNG.integers(0, 95, N),
+            "sex": RNG.choice([1, 2], N),
+            "weight": RNG.uniform(50, 900, N).round(6),
+        }))
+        self.write("detail.dta", pd.DataFrame({
+            "hhid": [1000 + i // 4 for i in range(N)],
+            "lineno": [1 + i % 4 for i in range(N)],
+            "hours": RNG.uniform(0, 60, N).round(2),
+            "wage": RNG.uniform(100, 9000, N).round(2),
+        }))
+        result = self.analyze()
+        self.assertEqual(1, len(result["links"]))
+        self.assertEqual("shapes", result["links"][0]["found_by"])
+
+
+class TestHypotheses(SurveyCase):
+    """F8 amendments 4, 5 and 6: analyze(stata_dir, hypotheses=...)
+    validates membership before any read, reads only the named key
+    columns, applies every native bar, and never lets a hypothesis
+    touch a verdict. No model runs anywhere here: the hypotheses are
+    literal dicts, the way the pipeline hands them over."""
+
+    def hyp(self, **over) -> dict:
+        base = {"kind": "merge", "left": "person.dta",
+                "right": "household.dta", "left_key": ["hhid_p"],
+                "right_key": ["hhid_h"], "expected": "1:1",
+                "certainty": "unsure", "evidence": "the NSO manual",
+                "source": "interpretation"}
+        base.update(over)
+        return base
+
+    def alias_pair(self) -> None:
+        # A single-column key named per file: the group-shaped side
+        # bars the native near-name match, only one stem matches so
+        # the suffix scan stays silent, and only a hypothesis can
+        # propose the pair.
+        self.write("person.dta", pd.DataFrame({
+            "hhid_p": [1000 + i // 4 for i in range(N)],
+            "age": RNG.integers(0, 95, N),
+            "sex": RNG.choice([1, 2], N),
+            "weight": RNG.uniform(50, 900, N).round(6),
+        }))
+        self.write("household.dta", pd.DataFrame({
+            "hhid_h": [1000 + i for i in range(N // 4)],
+            "hhweight": RNG.uniform(100, 2000, N // 4).round(6),
+        }))
+
+    def test_a_confirmed_hypothesis_becomes_an_edge_with_renames(self) -> None:
+        self.alias_pair()
+        result = rel.analyze(self.stata,
+                             hypotheses=[self.hyp(expected=None)])
+        block = result["hypotheses"]
+        self.assertEqual((1, 1, 1, 0),
+                         (block["proposed"], block["measured"],
+                          block["confirmed"], block["rejected"]))
+        self.assertEqual(1, len(result["links"]), block["lines"])
+        link = result["links"][0]
+        self.assertEqual("interpretation", link["found_by"])
+        self.assertEqual(["hhid_p"], link["on"])
+        self.assertEqual("m:1", link["cardinality"])
+        self.assertEqual([{"from": "hhid_h", "to": "hhid_p"}],
+                         link["renames"]["household.dta"])
+        multi = [g for g in result["merge_sets"] if len(g["members"]) > 1]
+        self.assertEqual(1, len(multi))
+        self.assertEqual("A", multi[0]["set"])
+
+    def test_the_measured_cardinality_wins_over_the_expected_word(self) -> None:
+        self.alias_pair()
+        result = rel.analyze(self.stata, hypotheses=[self.hyp()])
+        self.assertEqual("m:1", result["links"][0]["cardinality"])
+        lines = " ".join(result["hypotheses"]["lines"])
+        self.assertIn("expected 1:1", lines)
+        self.assertIn("the measured cardinality is m:1", lines)
+        self.assertEqual(1, result["hypotheses"]["confirmed"])
+
+    def test_both_do_files_state_the_interpretation_provenance(self) -> None:
+        self.alias_pair()
+        result = rel.analyze(self.stata, hypotheses=[self.hyp()])
+        self.out.mkdir()
+        proposed = rel.write_assembly_do(
+            result, self.out, self.stata).read_text()
+        verify = rel.write_assembly_do(
+            result, self.out, self.stata, profile="verify").read_text()
+        for text in (proposed, verify):
+            self.assertIn("rename hhid_h hhid_p", text)
+            self.assertIn("merge m:1 hhid_p using", text)
+            self.assertIn("* key proposed by the interpretation step, "
+                          "confirmed by measurement", text)
+        self.assertEqual([], stata_exec.lint(verify))
+
+    def test_a_liar_hypothesis_is_rejected_with_no_edge(self) -> None:
+        """The values do not overlap. Measurement rejects, no edge
+        forms, one honest line names the measured overlap, and the
+        verdicts are what shapes alone said."""
+        self.write("person.dta", person_frame(0))
+        self.write("other.dta", employ_frame(2 * N))
+        hyp = self.hyp(right="other.dta", left_key=["pid"],
+                       right_key=["pid"], expected=None)
+        result = rel.analyze(self.stata, hypotheses=[hyp])
+        self.assertEqual([], result["links"])
+        block = result["hypotheses"]
+        self.assertEqual((1, 1, 0, 1),
+                         (block["proposed"], block["measured"],
+                          block["confirmed"], block["rejected"]))
+        self.assertIn("measured overlap 0.00", block["lines"][0])
+        self.assertIn("not used", block["lines"][0])
+        self.assertEqual("CONSIDER", self.verdict(result, "person.dta"))
+        self.assertEqual("CONSIDER", self.verdict(result, "other.dta"))
+
+    def test_a_missing_column_is_dropped_before_any_read(self) -> None:
+        self.alias_pair()
+        calls: list = []
+        real = rel.read_frame
+
+        def spy(path, columns=None):
+            calls.append((Path(path).name,
+                          tuple(columns) if columns else None))
+            return real(path, columns)
+
+        rel.read_frame = spy
+        try:
+            rel.analyze(self.stata)
+            baseline = len(calls)
+            calls.clear()
+            result = rel.analyze(
+                self.stata, hypotheses=[self.hyp(left_key=["ghost"])])
+        finally:
+            rel.read_frame = real
+        self.assertEqual(baseline, len(calls),
+                         "a dropped hypothesis must read nothing")
+        block = result["hypotheses"]
+        self.assertEqual(0, block["measured"])
+        self.assertIn("dropped before any read", block["lines"][0])
+        self.assertIn("ghost", block["lines"][0])
+        self.assertEqual([], result["links"])
+
+    def test_measurement_reads_only_the_key_columns(self) -> None:
+        self.alias_pair()
+        calls: list = []
+        real = rel.read_frame
+
+        def spy(path, columns=None):
+            calls.append((Path(path).name,
+                          tuple(columns) if columns else None))
+            return real(path, columns)
+
+        rel.read_frame = spy
+        try:
+            rel.analyze(self.stata, hypotheses=[self.hyp()])
+        finally:
+            rel.read_frame = real
+        restricted = [c for c in calls if c[1] is not None]
+        self.assertEqual([("person.dta", ("hhid_p",)),
+                          ("household.dta", ("hhid_h",))], restricted)
+
+    def test_membership_violations_each_drop_with_a_reason(self) -> None:
+        self.alias_pair()
+        self.write("xwalk.dta", pd.DataFrame({
+            "nace2": [f"{i:04d}" for i in range(300)],
+            "isic4": [f"{i + 7:04d}" for i in range(300)],
+        }))
+        hyps = [
+            self.hyp(right="person.dta"),
+            self.hyp(right="ghost.dta"),
+            self.hyp(right="xwalk.dta"),
+            self.hyp(right_key=["hhid_h", "hhid_h"]),
+            self.hyp(left_key=list("abcdef"), right_key=list("uvwxyz")),
+        ]
+        result = rel.analyze(self.stata, hypotheses=hyps)
+        block = result["hypotheses"]
+        self.assertEqual(5, block["proposed"])
+        self.assertEqual(0, block["measured"])
+        self.assertEqual(5, len(block["lines"]))
+        for line in block["lines"]:
+            self.assertIn("dropped before any read", line)
+        self.assertEqual([], result["links"])
+
+    def test_a_duplicate_of_a_shapes_edge_is_dropped(self) -> None:
+        self.write("person.dta", person_frame())
+        self.write("employ.dta", employ_frame())
+        hyp = self.hyp(left="person.dta", right="employ.dta",
+                       left_key=["pid"], right_key=["pid"],
+                       expected=None)
+        result = rel.analyze(self.stata, hypotheses=[hyp])
+        block = result["hypotheses"]
+        self.assertEqual(0, block["measured"])
+        self.assertIn("duplicates an edge", block["lines"][0])
+        self.assertEqual(1, len(result["links"]))
+        self.assertEqual("shapes", result["links"][0]["found_by"])
+
+    def test_a_shapes_edge_wins_a_conflict(self) -> None:
+        """A confirmed hypothesis on a DIFFERENT key of an already
+        linked pair joins nothing: the shapes edge stands and the
+        conflict is one report line."""
+        person = person_frame()
+        person["altid"] = np.arange(700000, 700000 + N)
+        employ = employ_frame()
+        employ["altid"] = np.arange(700000, 700000 + N)
+        self.write("person.dta", person)
+        self.write("employ.dta", employ)
+        hyp = self.hyp(left="person.dta", right="employ.dta",
+                       left_key=["altid"], right_key=["altid"],
+                       expected=None)
+        result = rel.analyze(self.stata, hypotheses=[hyp])
+        self.assertEqual(1, len(result["links"]))
+        self.assertEqual("shapes", result["links"][0]["found_by"])
+        lines = " ".join(result["hypotheses"]["lines"])
+        self.assertIn("the shapes edge stands", lines)
+        self.assertEqual(1, result["hypotheses"]["confirmed"])
+
+    def test_the_verdicts_are_byte_identical_with_and_without(self) -> None:
+        import json  # noqa: PLC0415
+
+        self.alias_pair()
+        without = rel.analyze(self.stata)
+        with_h = rel.analyze(self.stata, hypotheses=[self.hyp()])
+        self.assertEqual(
+            json.dumps(without["datasets"], sort_keys=True, default=str),
+            json.dumps(with_h["datasets"], sort_keys=True, default=str))
+
+    def test_an_oversize_file_skips_with_an_honest_line(self) -> None:
+        self.alias_pair()
+        old = rel.HYPOTHESIS_READ_MAX_BYTES
+        rel.HYPOTHESIS_READ_MAX_BYTES = 1
+        try:
+            result = rel.analyze(self.stata, hypotheses=[self.hyp()])
+        finally:
+            rel.HYPOTHESIS_READ_MAX_BYTES = old
+        block = result["hypotheses"]
+        self.assertEqual(0, block["measured"])
+        self.assertIn("hypothesis read cap", block["lines"][0])
+        self.assertEqual([], result["links"])
+
+    def test_an_append_hypothesis_failing_the_gate_is_rejected(self) -> None:
+        self.write("q1.dta", person_frame(0))
+        self.write("extract.dta", person_frame(N)[["pid", "age"]])
+        hyp = self.hyp(kind="append", left="q1.dta",
+                       right="extract.dta", left_key=[], right_key=[],
+                       expected=None)
+        result = rel.analyze(self.stata, hypotheses=[hyp])
+        block = result["hypotheses"]
+        self.assertEqual((1, 0, 1),
+                         (block["measured"], block["confirmed"],
+                          block["rejected"]))
+        self.assertIn("jaccard", block["lines"][0])
+        self.assertIn("not used", block["lines"][0])
+        self.assertEqual([], result["appends"])
+
+    def test_an_append_hypothesis_passing_the_gate_is_confirmed(self) -> None:
+        self.write("q1.dta", person_frame(0))
+        self.write("q2.dta", person_frame(N))
+        hyp = self.hyp(kind="append", left="q1.dta", right="q2.dta",
+                       left_key=[], right_key=[], expected=None)
+        result = rel.analyze(self.stata, hypotheses=[hyp])
+        block = result["hypotheses"]
+        self.assertEqual(1, block["confirmed"])
+        self.assertIn("the append gate passes", block["lines"][0])
+        self.assertEqual(1, len(result["appends"]),
+                         "the native append proposal is unchanged")
+
+    def test_the_cli_flag_feeds_the_hypotheses(self) -> None:
+        import json  # noqa: PLC0415
+
+        self.alias_pair()
+        hyp_file = Path(self._tmp.name) / "hyps.json"
+        hyp_file.write_text(json.dumps([self.hyp()]), encoding="utf-8")
+        code = rel.main([str(self.root), "--out", str(self.out),
+                         "--hypotheses", str(hyp_file)])
+        self.assertEqual(0, code)
+        report = json.loads(
+            (self.out / "dataset_relationships.json").read_text())
+        self.assertEqual(1, report["hypotheses"]["confirmed"])
+        self.assertEqual("interpretation",
+                         report["links"][0]["found_by"])
+
+    def test_an_unreadable_hypotheses_file_fails_honestly(self) -> None:
+        self.alias_pair()
+        code = rel.main([str(self.root), "--out", str(self.out),
+                         "--hypotheses",
+                         str(self.stata / "missing.json")])
+        self.assertEqual(2, code)

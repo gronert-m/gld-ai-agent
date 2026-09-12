@@ -17,6 +17,38 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-12 — The model interprets the datasets; the code verifies
+
+**What changed.** Harmonization prep gains a dataset interpretation
+step. On every survey with two or more datasets, the pipeline offers
+one billable model call: the model reads the survey's own documents
+and the datasets' metadata (names, labels, formats, shapes; never a
+data value), says what each dataset is (household file, person
+roster, lookup), and proposes how they relate: merge on these keys,
+or append. The code then checks every proposed key against the
+actual files before anything is written, and the Stata verification
+pass proves the merge by running it. A proposal the measurement
+rejects creates no merge and leaves one honest line saying why.
+Separately, the free shape check grew: it now measures the
+suffix-hidden keys it could only name before (fsu_h against fsu_p),
+so some surveys connect with no model call at all.
+
+**Why.** The shape check reads value shapes, and shapes cannot see
+meaning. On IND_2023_PLFS it said four unrelated files where a
+three-column key with per-file names merges cleanly. Angelo's
+design: interpret first with the model, then implement the merge or
+append, with the checks underneath.
+
+**What you will see.** After the relationships step, the pipeline
+asks "Ask the model to read the documents and interpret each dataset
+and the relationships between them?" with the cost ceiling named
+(one call per survey). A yes writes dataset_interpretation.json and
+.md, re-measures, and regenerates DatasetAssembly_PROPOSED.do with
+the renames and merges. In the chat, "interpret datasets" does the
+same behind its own yes. Remote runs need --allow-billable
+interpretation recorded in the request. The design note lives at
+Environment Prepping/dataset_interpretation_design.md.
+
 ## 2026-09-11 — Stata joins the loop: merges proven by running (`c2ad1c2`)
 
 **What changed.** Three tools arrived together. First, a guarded

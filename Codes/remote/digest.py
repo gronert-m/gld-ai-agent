@@ -50,7 +50,8 @@ HEADLINE_JSON_NAMES = ("doc_check_screen.json", "proposed_actions.json",
                        "variable_completeness.json",
                        "dataset_relationships.json",
                        "assembly_verification.json",
-                       "merge_investigations.json")
+                       "merge_investigations.json",
+                       "dataset_interpretation.json")
 
 # The digest's own outputs and the watcher's bookkeeping files. They
 # are not "files that rode back" and stay out of the file lists.
@@ -231,6 +232,10 @@ def _headline_lines(fresh_reports: list[tuple[Path, dict]]) -> list[str]:
             phrase = _investigations_phrase(data)
             if phrase:
                 lines.append("- " + phrase)
+        elif path.name == "dataset_interpretation.json":
+            phrase = _interpretation_phrase(data)
+            if phrase:
+                lines.append("- " + phrase)
     return lines
 
 
@@ -294,6 +299,32 @@ def _investigations_phrase(data: dict) -> str:
         parts.append(f"{open_count} open")
     return (f"Merge investigations: {total} pair(s), "
             + ", ".join(parts) + ".")
+
+
+def _interpretation_phrase(data: dict) -> str:
+    """The interpretation outcome, counted from the measured results.
+
+    A proposal counts as confirmed or rejected only when its own
+    measured outcome says so; a proposal the measurement never reached
+    stays in the total alone. An empty record returns "" and the brief
+    says nothing, because a sidecar with no proposals is not news.
+    """
+    proposals = data.get("hypotheses")
+    if not isinstance(proposals, list):
+        proposals = data.get("proposals")
+    if not isinstance(proposals, list) or not proposals:
+        return ""
+    confirmed = rejected = 0
+    for item in proposals:
+        if not isinstance(item, dict):
+            continue
+        outcome = str(item.get("outcome") or "")
+        if outcome == "confirmed":
+            confirmed += 1
+        elif outcome in ("rejected", "dead_end"):
+            rejected += 1
+    return (f"Interpretation: {len(proposals)} proposal(s), {confirmed} "
+            f"confirmed by measurement, {rejected} rejected.")
 
 
 def build_brief(result_dir: Path) -> str:

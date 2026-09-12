@@ -124,6 +124,10 @@ DATA_REPORTS = {
     # outcome, per the merge investigation playbook.
     "merge_investigations.json",
     "merge_investigations.md",
+    # The interpretation step's sidecars: the roles, every proposal
+    # verbatim, and what the static measurement said about each.
+    "dataset_interpretation.json",
+    "dataset_interpretation.md",
 }
 DOC_REPORTS = {
     "review_table.md",
@@ -285,6 +289,14 @@ record_hypothesis refuses the fourth unless the person explicitly said to
 continue. A verified merge becomes a log_proposal for the assembly do-file
 with saves still off and the measured caveats; it never silently overrides
 the static check's verdicts.
+interpret_datasets is the billable second opinion in that loop: the model
+reads the survey's documents and metadata (never raw data values) and
+proposes merge or append keys, the free static check measures every
+proposal, and the measured results land in merge_investigations.json
+tagged source=interpretation without spending the person's per-pair
+budget. It costs one packet call plus the adapter's repair budget, the
+person at the keyboard must type yes first, and you never call it unless
+the user explicitly asked for the interpretation or a second opinion.
 run_stata runs Stata in batch under the guard: the raw Data folders are
 set read-only for the run, the working folder is the Work scratch, the
 code is linted and every flagged line is named, and the person at the
@@ -651,6 +663,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                         str(args.get("measurement", "")),
                         str(args.get("code_sha256") or ""),
                     )
+                if name == "interpret_datasets":
+                    return survey.interpret_datasets()
             if registry is not None and registry.has(name):
                 return registry.execute(name, args)
             return f"unknown tool: {name}"

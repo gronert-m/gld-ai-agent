@@ -29,6 +29,12 @@ local. Nothing is written into the survey; the do-file this stage emits
 is a proposal with its save commented out, like the label do-files.
 
     python3 dataset_relationships.py <survey folder> --out <folder>
+        [--hypotheses <json file>]
+
+The hypotheses file carries relationship proposals from the
+interpretation step. Every proposal is validated before any read and
+then measured with the same bars the native search uses. A proposal
+never changes a verdict; measurement decides every edge.
 """
 from __future__ import annotations
 
@@ -105,6 +111,11 @@ APPEND_JACCARD = 0.75
 # The column the append chain adds so quarters stay distinguishable.
 # The harmonizer maps it to the GLD wave variable.
 GLD_SOURCE_VAR = "gld_append_source"
+# A hypothesis from the interpretation step is measured with reads that
+# fetch ONLY the named key columns, so no whole-frame size guard applies.
+# A file above this byte cap still skips with an honest line, so a model
+# proposal can never force an unbounded read.
+HYPOTHESIS_READ_MAX_BYTES = 2_000_000_000
 # The composite-key search, for pairs no single column links: hhid plus
 # a line number is the most common person key in LFS deliveries. The
 # FIRST component is a real key (distinct >= 30: the link and group
@@ -693,6 +704,7 @@ def _pair_link(rec: dict[str, Any], other: dict[str, Any]
             else:
                 cardinality, one_side = "m:m", "neither"
             best = {"a": rec["name"], "b": other["name"],
+                    "found_by": "shapes",
                     "overlap": round(overlap, 4),
                     "cardinality": cardinality, "one_side": one_side,
                     "sizes": [len(values), len(their_values)],
@@ -801,6 +813,7 @@ def _composite_link(rec: dict[str, Any], other: dict[str, Any]
                         destring.setdefault(record["name"], []).append(column)
             best = {"a": rec["name"], "b": other["name"],
                     "on": [k1, k2], "composite": True,
+                    "found_by": "shapes",
                     "overlap": round(overlap, 4),
                     "cardinality": cardinality, "one_side": one_side,
                     "sizes": [len(vals_a), len(vals_b)],
@@ -866,6 +879,181 @@ def _suffix_hidden_candidates(rec: dict[str, Any], other: dict[str, Any]
     if len({split(p["in_b"])[1] for p in pairs}) != 1:
         return []
     return sorted(pairs, key=lambda p: p["stem"])
+
+
+# --- measured multi-column keys (suffix stems and hypotheses) -------------
+
+def _canon_component(series: pd.Series) -> tuple[pd.Series, bool]:
+    """(canonical strings for one key component, collision flag).
+
+    The canonical-collision rule from _key_profile, applied per
+    component. When canonical strings collide inside a text column, the
+    padding may carry meaning, so the raw strings are used and no
+    destring may be proposed for that component. A numeric column
+    cannot collide: distinct numbers keep distinct canonical strings.
+    """
+    values = series.dropna()
+    if pd.api.types.is_numeric_dtype(values):
+        return _canon_series(series), False
+    raw = values.astype(str).str.strip()
+    raw = raw[raw != ""]
+    canon = _canon_series(series)
+    if int(canon.nunique()) != int(raw.nunique()):
+        return raw, True
+    return canon, False
+
+
+def _tuple_side(frame: pd.DataFrame, columns: list[str]) -> dict[str, Any]:
+    """One file's side of an aligned key tuple, measured.
+
+    The components canonicalize through _canon_component, the tuples
+    keep only rows where every component is present, and exactness is
+    judged over ALL rows, the same convention the single-key profile
+    uses (one missing key already breaks 1:1).
+    """
+    parts: list[pd.Series] = []
+    collisions: list[int] = []
+    for index, column in enumerate(columns):
+        canon, collision = _canon_component(frame[column])
+        parts.append(canon.reindex(frame.index))
+        if collision:
+            collisions.append(index)
+    keep = parts[0].notna()
+    for part in parts[1:]:
+        keep &= part.notna()
+    tuples = list(zip(*(part[keep] for part in parts)))
+    distinct = len(set(tuples))
+    total = len(frame)
+    return {
+        "values": set(tuples),
+        "ratio": distinct / len(tuples) if tuples else 0.0,
+        "exact": bool(total and keep.all() and distinct == total),
+        "missing": int(total - int(keep.sum())),
+        "collisions": collisions,
+    }
+
+
+def _judge_tuple(side_a: dict[str, Any], side_b: dict[str, Any]
+                 ) -> tuple[dict[str, Any] | None, str | None]:
+    """(the measured facts for an edge, None) or (None, why it fails).
+
+    Every native bar applies: the value-overlap floor, the unique-side
+    ratio, and at least one side exactly unique on the tuple. The
+    cardinality is measured, never assumed.
+    """
+    if not side_a["values"] or not side_b["values"]:
+        return None, "one side holds no complete key tuple"
+    overlap = (len(side_a["values"] & side_b["values"])
+               / min(len(side_a["values"]), len(side_b["values"])))
+    if overlap < LINK_VALUE_OVERLAP:
+        return None, (f"measured overlap {overlap:.2f} is under "
+                      f"{LINK_VALUE_OVERLAP}")
+    if max(side_a["ratio"], side_b["ratio"]) < UNIQUE_SIDE_RATIO:
+        return None, ("neither side is near-unique on the tuple (ratios "
+                      f"{side_a['ratio']:.2f} and {side_b['ratio']:.2f})")
+    if side_a["exact"] and side_b["exact"]:
+        cardinality, one_side = "1:1", "both"
+    elif side_b["exact"]:
+        cardinality, one_side = "m:1", "b"
+    elif side_a["exact"]:
+        cardinality, one_side = "1:m", "a"
+    else:
+        return None, "no side is exactly unique on the tuple"
+    return {"overlap": round(overlap, 4),
+            "cardinality": cardinality, "one_side": one_side,
+            "sizes": [len(side_a["values"]), len(side_b["values"])],
+            "missing_keys": [side_a["missing"], side_b["missing"]]}, None
+
+
+def _emit_order(record: dict[str, Any]) -> tuple:
+    """The sort key the do-file emitter uses to pick its base member.
+    The record that sorts first keeps its key names; the other side
+    renames to them, so the using side renames to the in-memory side."""
+    return (-record.get("rows", 0), -len(record.get("columns", [])),
+            record["name"])
+
+
+def _measured_tuple_link(rec: dict[str, Any], other: dict[str, Any],
+                         cols_a: list[str], cols_b: list[str],
+                         found_by: str
+                         ) -> tuple[dict[str, Any] | None, str | None]:
+    """(a measured edge over an aligned key tuple, None) or (None, why).
+
+    Shared by the suffix-stem free pass and the hypothesis path. The
+    reads fetch ONLY the named columns. The keeper side (the emitter's
+    base order) keeps its names; the other side carries a per-member
+    rename list, and link["on"] holds the post-rename names.
+    """
+    try:
+        frame_a = read_frame(Path(rec["path"]), columns=cols_a)
+        frame_b = read_frame(Path(other["path"]), columns=cols_b)
+    except Exception as exc:  # noqa: BLE001 - a failed read proposes nothing
+        return None, f"could not read the key columns: {exc}"
+    side_a = _tuple_side(frame_a, cols_a)
+    side_b = _tuple_side(frame_b, cols_b)
+    facts, why = _judge_tuple(side_a, side_b)
+    if facts is None:
+        return None, why
+    keeper_is_a = _emit_order(rec) <= _emit_order(other)
+    if keeper_is_a:
+        keeper, follower = rec, other
+        keeper_cols, follower_cols = cols_a, cols_b
+    else:
+        keeper, follower = other, rec
+        keeper_cols, follower_cols = cols_b, cols_a
+    follower_lower = {c.lower() for c in follower["columns"]}
+    renames: list[dict[str, str]] = []
+    for from_name, to_name in zip(follower_cols, keeper_cols):
+        if from_name.lower() == to_name.lower():
+            continue
+        if to_name.lower() in follower_lower:
+            return None, (f"renaming {from_name} to {to_name} would "
+                          f"collide with a column {follower['name']} "
+                          "already holds")
+        renames.append({"from": from_name, "to": to_name})
+    # Every position's post-rename name is the keeper's column there.
+    # A collision component proposes no destring, like the single-key
+    # rule: the padding may carry meaning.
+    blocked = set(side_a["collisions"]) | set(side_b["collisions"])
+    destring: dict[str, list[str]] = {}
+    for record, own_cols in ((rec, cols_a), (other, cols_b)):
+        for index, column in enumerate(own_cols):
+            if index in blocked:
+                continue
+            dtype = record["dtypes"].get(column, "").lower()
+            if dtype.startswith(("object", "str")):
+                destring.setdefault(record["name"],
+                                    []).append(keeper_cols[index])
+    link: dict[str, Any] = {
+        "a": rec["name"], "b": other["name"],
+        "on": list(keeper_cols),
+        "found_by": found_by,
+        **facts,
+        "destring": destring,
+    }
+    if len(keeper_cols) > 1:
+        link["composite"] = True
+    if renames:
+        link["renames"] = {follower["name"]: renames}
+    return link, None
+
+
+def _suffix_stem_link(rec: dict[str, Any], other: dict[str, Any],
+                      hidden: list[dict[str, str]]
+                      ) -> tuple[dict[str, Any] | None, str | None]:
+    """Amendment 1, the free pass: measure the suffix-hidden stems.
+
+    The candidates the suffix scan names are aligned stem by stem and
+    measured with every native bar, at zero cost, in the ordinary
+    static run. A pair that passes becomes a real edge with
+    found_by "suffix_stems". A failing pair keeps the honest note,
+    extended with the measured reason.
+    """
+    if max(rec["size"], other["size"]) > DUPLICATE_COMPARE_MAX_BYTES:
+        return None, "a file exceeds the value-compare byte cap"
+    cols_a = [p["in_a"] for p in hidden]
+    cols_b = [p["in_b"] for p in hidden]
+    return _measured_tuple_link(rec, other, cols_a, cols_b, "suffix_stems")
 
 
 # --- the quasi-match: same people under new ids ---------------------------
@@ -1218,9 +1406,14 @@ def build_relationships(records: list[dict[str, Any]]) -> dict[str, Any]:
                 elif link is None:
                     # The composite search never started: the pair
                     # shares no candidate name at all. The suffix scan
-                    # asks whether per-file naming hides the key.
+                    # asks whether per-file naming hides the key, and
+                    # the free pass measures the candidates it finds.
                     hidden = _suffix_hidden_candidates(rec, other)
+                    measured_why = None
                     if hidden:
+                        link, measured_why = _suffix_stem_link(
+                            rec, other, hidden)
+                    if hidden and link is None:
                         shown = ", ".join(f"{p['in_a']} / {p['in_b']}"
                                           for p in hidden)
                         mm_notes.append({
@@ -1230,12 +1423,13 @@ def build_relationships(records: list[dict[str, Any]]) -> dict[str, Any]:
                                 "shared column name links them, but "
                                 "key-shaped names match once each file's "
                                 f"own suffix is removed ({shown}); "
-                                "per-file suffixes may hide the key. A "
-                                "person confirms the stems before any "
-                                "merge.")})
+                                "per-file suffixes may hide the key. The "
+                                "stems were measured and do not link: "
+                                f"{measured_why}. A person decides.")})
                         searched_pairs.append({
                             "a": rec["name"], "b": other["name"],
                             "reason": "per_file_suffixes",
+                            "measured": measured_why,
                             "candidates": hidden})
             if link is not None:
                 links.append(link)
@@ -1544,13 +1738,15 @@ def find_issues(records: list[dict[str, Any]],
                 f"{link['a']} and {link['b']} match on {key_shown} for "
                 f"{link['overlap']:.1%} of ids; about {orphans} id(s) on the "
                 "smaller side match nothing. Merge and list the orphans.")
-        if link.get("composite"):
+        if isinstance(link["on"], list):
             if link.get("destring"):
                 parts = "; ".join(
                     f"{member} destrings {', '.join(sorted(cols))}"
                     for member, cols in sorted(link["destring"].items()))
+                width = ("two-column" if len(link["on"]) == 2
+                         else f"{len(link['on'])}-column")
                 issues.append(
-                    f"the two-column key {key_shown} joins {link['a']} and "
+                    f"the {width} key {key_shown} joins {link['a']} and "
                     f"{link['b']}, with text components aligned first: "
                     f"{parts}.")
             continue
@@ -1643,15 +1839,281 @@ def find_issues(records: list[dict[str, Any]],
                 f"says {rename['to']}, and {link['overlap']:.0%} of the "
                 f"values match. Rename {rename['from']} to {rename['to']} "
                 "before the merge.")
+        for member, pairs in sorted((link.get("renames") or {}).items()):
+            shown = ", ".join(f"{p['from']} to {p['to']}" for p in pairs)
+            other_side = link["a"] if member != link["a"] else link["b"]
+            issues.append(
+                f"{member} names the key parts differently from "
+                f"{other_side}, and {link['overlap']:.0%} of the values "
+                f"match once aligned. Rename {shown} before the merge; "
+                "the proposed do-file does this in a tempfile copy.")
     return issues
+
+
+# --- hypotheses from the interpretation step ------------------------------
+
+def _hyp_words(hyp: dict[str, Any]) -> str:
+    """The stable opening words for every report line on one hypothesis."""
+    left_key = "+".join(hyp.get("left_key") or []) or "?"
+    right_key = "+".join(hyp.get("right_key") or []) or "?"
+    return (f"the interpretation proposed {hyp.get('kind', '?')} of "
+            f"{hyp.get('left', '?')} and {hyp.get('right', '?')} on "
+            f"{left_key} / {right_key}")
+
+
+def _link_side_names(link: dict[str, Any]) -> dict[str, tuple[str, ...]]:
+    """Each member's own key column names on one link, lowercased."""
+    if isinstance(link["on"], list):
+        names = {link["a"]: list(link["on"]), link["b"]: list(link["on"])}
+        for member, pairs in (link.get("renames") or {}).items():
+            back = {p["to"].lower(): p["from"] for p in pairs}
+            names[member] = [back.get(n.lower(), n) for n in names[member]]
+        return {m: tuple(n.lower() for n in v) for m, v in names.items()}
+    name_a, name_b = _link_key_names(link)
+    return {link["a"]: (name_a.lower(),), link["b"]: (name_b.lower(),)}
+
+
+def _hyp_claim(hyp: dict[str, Any]) -> tuple:
+    """The identity of one hypothesis, for the duplicate rule."""
+    if hyp.get("kind") == "append":
+        return ("append", tuple(sorted((hyp["left"], hyp["right"]))))
+    sides = ((hyp["left"], tuple(c.lower() for c in hyp["left_key"])),
+             (hyp["right"], tuple(c.lower() for c in hyp["right_key"])))
+    return ("merge", tuple(sorted(sides)))
+
+
+def _hyp_membership_problem(hyp: dict[str, Any],
+                            by_name: dict[str, dict[str, Any]],
+                            seen: set,
+                            links: list[dict[str, Any]]) -> str | None:
+    """Amendment 4: the first membership violation, or None.
+
+    Every check here runs BEFORE any read. The caller drops a violating
+    hypothesis with one honest line that carries the returned reason.
+    """
+    if not isinstance(hyp, dict):
+        return "the hypothesis is not an object"
+    if hyp.get("kind") not in ("merge", "append"):
+        return "the kind is not merge or append"
+    for side in ("left", "right"):
+        name = hyp.get(side)
+        if not isinstance(name, str) or name not in by_name:
+            return f"{name!r} is not a dataset of this survey"
+        verdict = by_name[name]["verdict"]
+        if verdict != "CONSIDER":
+            return f"{name} is not CONSIDER (it is {verdict})"
+    if hyp["left"] == hyp["right"]:
+        return "the left and right files are the same"
+    if hyp["kind"] == "merge":
+        left_key, right_key = hyp.get("left_key"), hyp.get("right_key")
+        for key in (left_key, right_key):
+            if (not isinstance(key, list) or not key
+                    or not all(isinstance(c, str) for c in key)):
+                return "the key lists must hold column names"
+        if len(left_key) != len(right_key):
+            return "left_key and right_key have different lengths"
+        if not 1 <= len(left_key) <= 5:
+            return (f"the key has {len(left_key)} column(s); the allowed "
+                    "arity is 1 to 5")
+        for name, key in ((hyp["left"], left_key),
+                          (hyp["right"], right_key)):
+            for column in key:
+                if column not in by_name[name]["columns"]:
+                    return f"{column} is not a column of {name}"
+        claim_sides = {hyp["left"]: tuple(c.lower() for c in left_key),
+                       hyp["right"]: tuple(c.lower() for c in right_key)}
+        for link in links:
+            if {link["a"], link["b"]} != {hyp["left"], hyp["right"]}:
+                continue
+            if _link_side_names(link) == {
+                    link["a"]: claim_sides[link["a"]],
+                    link["b"]: claim_sides[link["b"]]}:
+                return "it duplicates an edge the shape search already found"
+    if _hyp_claim(hyp) in seen:
+        return "it duplicates an earlier hypothesis"
+    return None
+
+
+def _grouped_append_names(relationships: dict[str, Any]) -> list[set[str]]:
+    """The member names of each proposed append group."""
+    label_sets = {g["set"]: set(g["members"])
+                  for g in relationships["merge_sets"]}
+    return [set().union(*(label_sets.get(label, set())
+                          for label in entry["sets"]))
+            for entry in relationships.get("appends") or []]
+
+
+def _join_hypothesis_edge(relationships: dict[str, Any],
+                          link: dict[str, Any]) -> list[str]:
+    """Join one confirmed hypothesis edge into the merge sets.
+
+    Two singleton sets merge under the next free letter. A lettered set
+    absorbs a singleton and keeps its letter. Two lettered sets keep
+    the alphabetically first letter. Append entries follow a relabeled
+    set; an entry left with one member set is removed, and the returned
+    lines say so.
+    """
+    lines: list[str] = []
+    sets = relationships["merge_sets"]
+    relationships["links"].append(link)
+    pair = {link["a"], link["b"]}
+    relationships["mm_notes"] = [
+        n for n in relationships["mm_notes"] if {n["a"], n["b"]} != pair]
+    relationships["searched_candidates"] = [
+        e for e in relationships["searched_candidates"]
+        if {e["a"], e["b"]} != pair]
+    home_a = next(s for s in sets if link["a"] in s["members"])
+    home_b = next(s for s in sets if link["b"] in s["members"])
+    if home_a is home_b:
+        home_a["links"].append(link)
+        return lines
+    lettered = [s["set"] for s in sets if len(s["members"]) > 1]
+    multi_a = len(home_a["members"]) > 1
+    multi_b = len(home_b["members"]) > 1
+    if multi_a and multi_b:
+        keep, drop = sorted((home_a, home_b), key=lambda s: s["set"])
+    elif multi_b:
+        keep, drop = home_b, home_a
+    else:
+        keep, drop = home_a, home_b
+    relabels = {drop["set"]: keep["set"]}
+    if not multi_a and not multi_b:
+        new_label = chr(ord("A") + len(lettered))
+        relabels[keep["set"]] = new_label
+        relabels[drop["set"]] = new_label
+        keep["set"] = new_label
+    keep["members"] = sorted(set(keep["members"]) | set(drop["members"]))
+    keep["links"] = keep["links"] + drop["links"] + [link]
+    sets.remove(drop)
+    sets.sort(key=lambda s: (len(s["members"]) < 2,
+                             sorted(s["members"])[0]))
+    kept_appends = []
+    for entry in relationships["appends"]:
+        labels: list[str] = []
+        for label in entry["sets"]:
+            new = relabels.get(label, label)
+            if new not in labels:
+                labels.append(new)
+        if len(labels) >= 2:
+            entry["sets"] = labels
+            kept_appends.append(entry)
+        else:
+            lines.append(
+                "the confirmed key merges the parts of one append "
+                "proposal, so that append entry is removed: "
+                + " + ".join(entry["sets"]))
+    relationships["appends"] = kept_appends
+    return lines
+
+
+def _measure_hypotheses(records: list[dict[str, Any]],
+                        relationships: dict[str, Any],
+                        hypotheses: list[dict[str, Any]]
+                        ) -> dict[str, Any]:
+    """Amendments 4, 5 and 6: measure every membership-valid hypothesis.
+
+    Validation runs before any read; a violation drops that hypothesis
+    with one honest line. Measurement reads only the named key columns
+    and applies every native bar. The measured cardinality always wins
+    over the expected word. Certainty never gates. Hypotheses never
+    touch the verdicts; an edge joins only a CONSIDER pair with no
+    existing edge, and a shapes edge wins a conflict.
+    """
+    by_name = {r["name"]: r for r in records}
+    block: dict[str, Any] = {"proposed": len(hypotheses), "measured": 0,
+                             "confirmed": 0, "rejected": 0, "lines": []}
+    seen: set = set()
+    for hyp in hypotheses:
+        words = _hyp_words(hyp) if isinstance(hyp, dict) else \
+            "the interpretation proposed something that is not an object"
+        problem = _hyp_membership_problem(hyp, by_name, seen,
+                                          relationships["links"])
+        if problem:
+            block["lines"].append(
+                f"{words}; dropped before any read: {problem}.")
+            continue
+        seen.add(_hyp_claim(hyp))
+        left, right = by_name[hyp["left"]], by_name[hyp["right"]]
+        if hyp["kind"] == "append":
+            block["measured"] += 1
+            contained = _containment(left["columns"], right["columns"])
+            jaccard = _variable_overlap(left["columns"], right["columns"])
+            measured = (f"measured containment {contained:.2f} and "
+                        f"jaccard {jaccard:.2f}")
+            if (contained >= TWIN_VARIABLE_OVERLAP
+                    and jaccard >= APPEND_JACCARD):
+                block["confirmed"] += 1
+                already = any(
+                    hyp["left"] in group and hyp["right"] in group
+                    for group in _grouped_append_names(relationships))
+                tail = ("; the append is already proposed" if already
+                        else "; a person decides whether to append")
+                block["lines"].append(
+                    f"{words}; {measured}; the append gate passes"
+                    + tail + ".")
+            else:
+                block["rejected"] += 1
+                block["lines"].append(
+                    f"{words}; {measured}; the append gate refuses it; "
+                    "not used.")
+            continue
+        oversized = next(
+            (r for r in (left, right)
+             if r["size"] > HYPOTHESIS_READ_MAX_BYTES), None)
+        if oversized is not None:
+            block["lines"].append(
+                f"{words}; skipped before the read: {oversized['name']} "
+                "is larger than the hypothesis read cap; not measured.")
+            continue
+        link, why = _measured_tuple_link(left, right, hyp["left_key"],
+                                         hyp["right_key"],
+                                         "interpretation")
+        if link is None and why.startswith("could not read"):
+            block["lines"].append(f"{words}; {why}; not measured.")
+            continue
+        block["measured"] += 1
+        if link is None:
+            block["rejected"] += 1
+            block["lines"].append(f"{words}; {why}; not used.")
+            continue
+        block["confirmed"] += 1
+        expected = hyp.get("expected")
+        if expected and expected != link["cardinality"]:
+            block["lines"].append(
+                f"{words}; the interpretation expected {expected}; the "
+                f"measured cardinality is {link['cardinality']}; the "
+                "measured word stands.")
+        existing = next(
+            (l for l in relationships["links"]
+             if {l["a"], l["b"]} == {hyp["left"], hyp["right"]}), None)
+        if existing is not None:
+            found = existing.get("found_by", "shapes")
+            winner = ("the shapes edge" if found == "shapes"
+                      else f"the {found} edge")
+            block["lines"].append(
+                f"{words}; confirmed by measurement, but the pair "
+                f"already carries an edge; {winner} stands.")
+            continue
+        block["lines"].append(
+            f"{words}; measured overlap {link['overlap']:.2f}, "
+            f"cardinality {link['cardinality']}; confirmed.")
+        block["lines"].extend(_join_hypothesis_edge(relationships, link))
+    return block
 
 
 # --- the whole analysis ---------------------------------------------------
 
-def analyze(stata_dir: Path) -> dict[str, Any]:
+def analyze(stata_dir: Path,
+            hypotheses: list[dict[str, Any]] | None = None
+            ) -> dict[str, Any]:
     records = profile_datasets(Path(stata_dir))
     decide_verdicts(records)
     relationships = build_relationships(records)
+    hyp_block: dict[str, Any] = {"proposed": 0, "measured": 0,
+                                 "confirmed": 0, "rejected": 0,
+                                 "lines": []}
+    if hypotheses:
+        hyp_block = _measure_hypotheses(records, relationships, hypotheses)
     issues = find_issues(records, relationships)
     return {
         "datasets": [{
@@ -1672,6 +2134,7 @@ def analyze(stata_dir: Path) -> dict[str, Any]:
         "appends": relationships["appends"],
         "links": relationships["links"],
         "searched_candidates": relationships["searched_candidates"],
+        "hypotheses": hyp_block,
         "issues": issues,
         "_records": records,
     }
@@ -1778,13 +2241,26 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
         # normalization found; a collision or a float-rotted key emits
         # an issue instead of a line.
         by_rec = {r["name"]: r for r in result.get("_records") or []}
+        # Amendment 7: rename is a LIST of per-member {from, to} pairs.
+        # A single-key rename contributes one pair; a suffix-stem or
+        # hypothesis link contributes its whole per-member rename map,
+        # so the using side renames to the in-memory side's names
+        # inside its tempfile block.
         ops: dict[str, dict[str, Any]] = {
-            m: {"rename": None, "destring": set()} for m in members}
+            m: {"rename": [], "destring": set()} for m in members}
         for link in group["links"]:
             rename = link.get("rename")
             if rename and rename["in"] in ops:
-                ops[rename["in"]]["rename"] = (rename["from"], rename["to"])
-            if link.get("composite"):
+                pair = {"from": rename["from"], "to": rename["to"]}
+                if pair not in ops[rename["in"]]["rename"]:
+                    ops[rename["in"]]["rename"].append(pair)
+            for member, pairs in (link.get("renames") or {}).items():
+                if member not in ops:
+                    continue
+                for pair in pairs:
+                    if pair not in ops[member]["rename"]:
+                        ops[member]["rename"].append(pair)
+            if isinstance(link.get("destring"), dict):
                 for member, columns in (link.get("destring") or {}).items():
                     if member in ops:
                         ops[member]["destring"] |= set(columns)
@@ -1803,8 +2279,8 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
             handle = f"fixed_{group['set']}_{fixed}"
             lines.append(f"* {member} needs its key aligned first:")
             lines.append(f"use {raw(member)}, clear")
-            if todo["rename"]:
-                lines.append(f"rename {todo['rename'][0]} {todo['rename'][1]}")
+            for pair in todo["rename"]:
+                lines.append(f"rename {pair['from']} {pair['to']}")
             for key in sorted(todo["destring"]):
                 lines.append(f"destring {key}, replace")
             lines += [f"tempfile {handle}", 'save "`' + handle + "'\""]
@@ -1882,6 +2358,13 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
                 in_memory.add(member)
                 continue
             step += 1
+            found = link.get("found_by")
+            if found == "interpretation":
+                lines.append("* key proposed by the interpretation "
+                             "step, confirmed by measurement")
+            elif found == "suffix_stems":
+                lines.append("* key hidden by per-file suffixes, "
+                             "confirmed by measurement")
             full_match = (link.get("overlap") == 1.0
                           and len(set(link.get("sizes") or [0, 1])) == 1)
             if verify:
@@ -2063,6 +2546,16 @@ def terminal_report(result: dict[str, Any]) -> None:
     for issue in result["issues"]:
         notes.append(issue)
         say(f"  [{len(notes)}] {issue}", "yellow")
+    block = result.get("hypotheses") or {}
+    if block.get("proposed"):
+        say("", "")
+        say("Hypotheses from the interpretation step", "bold")
+        say(f"  {block['proposed']} proposed, {block['measured']} "
+            f"measured, {block['confirmed']} confirmed, "
+            f"{block['rejected']} rejected")
+        for line in block["lines"]:
+            notes.append(line)
+            say(f"  [{len(notes)}] {line}", "yellow")
     if notes and ui:
         ui.footnotes(f"Notes ({len(notes)})", notes)
 
@@ -2089,6 +2582,13 @@ def write_reports(result: dict[str, Any], out_dir: Path) -> None:
                      + f" ({append['rows']:,} rows)")
     lines += ["", "## Issues", ""]
     lines += [f"* {issue}" for issue in result["issues"]] or ["* none"]
+    block = result.get("hypotheses") or {}
+    if block.get("proposed"):
+        lines += ["", "## Hypotheses", "",
+                  f"* proposed: {block['proposed']}, measured: "
+                  f"{block['measured']}, confirmed: {block['confirmed']}, "
+                  f"rejected: {block['rejected']}"]
+        lines += [f"* {line}" for line in block["lines"]]
     (out_dir / "dataset_relationships.md").write_text(
         "\n".join(lines) + "\n", encoding="utf-8")
 
@@ -2097,14 +2597,32 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("survey_dir", type=Path)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--hypotheses", type=Path, default=None,
+                        help="a JSON file with relationship hypotheses "
+                             "to measure (a list, or an object with a "
+                             "hypotheses list)")
     args = parser.parse_args(argv)
+    hypotheses = None
+    if args.hypotheses is not None:
+        try:
+            loaded = json.loads(
+                Path(args.hypotheses).read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001 - a bad file is a clear stop
+            print(f"could not read the hypotheses file: {exc}")
+            return 2
+        hypotheses = (loaded.get("hypotheses")
+                      if isinstance(loaded, dict) else loaded)
+        if not isinstance(hypotheses, list):
+            print("the hypotheses file must hold a JSON list of "
+                  "hypothesis objects.")
+            return 2
     candidates = sorted(Path(args.survey_dir).rglob("Data/Stata"))
     stata_dir = next((c for c in candidates
                       if c.is_dir() and any(c.glob("*.dta"))), None)
     if stata_dir is None:
         print("no .dta files under Data/Stata; nothing to relate.")
         return 0
-    result = analyze(stata_dir)
+    result = analyze(stata_dir, hypotheses=hypotheses)
     write_reports(result, args.out)
     try:
         import runlog  # noqa: PLC0415

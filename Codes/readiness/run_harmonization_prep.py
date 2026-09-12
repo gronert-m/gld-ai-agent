@@ -18,8 +18,8 @@ refuses and says which one is not, because there is no point profiling
 variables in a dataset that is still going to be converted, or labelling
 a survey whose documents nobody has filed. Pass --force to override.
 
-Five steps, in order, each building on the last, all free and local
-except the label proposals:
+Six steps, in order, each building on the last, all free and local
+except the label proposals and the dataset interpretation:
 
   1. the profiles     Stata builds the variable profile and the categories
                       profile from the raw datasets into a workbook. It
@@ -35,7 +35,15 @@ except the label proposals:
                       which merge, which append, on which keys, and what
                       stands in the way. Writes DatasetAssembly_PROPOSED.do,
                       whose save is commented out
-  5. assembly         runs DatasetAssembly_VERIFY.do in Stata, after its
+  5. dataset          on every survey with two or more datasets,
+     interpretation   offers ONE billable model call that reads the
+                      survey's documents, interprets each dataset, and
+                      proposes the relationships and keys
+                      (after its own question, or the --interpret-live
+                      flag, which is the consent). The static check then
+                      measures every proposal; a proposal that fails the
+                      measurement creates no edge
+  6. assembly         runs DatasetAssembly_VERIFY.do in Stata, after its
      verification     own consent question (or the --verify-assembly flag,
                       which is the consent). Free and local. It parses the
                       VERIFY sentinel lines and writes what each merge or
@@ -53,6 +61,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -846,6 +855,421 @@ def verify_assembly_pass(survey: Path, metadata_dir: Path, *,
               format_elapsed(time.perf_counter() - started))
 
 
+# -- the dataset interpretation step ----------------------------------------
+# The static relationships check is free and sees only value shapes. When
+# it leaves CONSIDER datasets in separate groups, a model can read the
+# survey's own documents and propose keys. The proposals are hypotheses
+# only: the static check measures every one, and a proposal that fails
+# the measurement creates no edge. The call is billable, so it runs after
+# one typed yes, or after the --interpret-live flag, which is the consent.
+
+INTERPRET_STEP = "dataset interpretation"
+INTERPRETATION_JSON = "dataset_interpretation.json"
+INTERPRETATION_MD = "dataset_interpretation.md"
+HYPOTHESES_JSON = "interpretation_hypotheses.json"
+
+# The second relationships run, the one that measures the hypotheses.
+# One name for its banner and its board row.
+MEASURE_STEP = "dataset relationships (measured)"
+
+# One row per status that applies nothing: (mark, short finding, full
+# sentence). The sentences mirror the label step's statuses. The pipeline
+# continues on every one, and the shapes verdict stands.
+INTERPRET_STATUS_ROWS = {
+    "no_readable_documents": (
+        "skip", "no readable documents",
+        "no readable documents, so no model call was made"),
+    "model_call_failed": (
+        "FAIL", "the model call failed",
+        "the model call failed; nothing was applied, and the shapes "
+        "verdict stands"),
+    "model_output_invalid": (
+        "FAIL", "the model answer failed the schema",
+        "the model's answer failed the schema; nothing was applied, and "
+        "the shapes verdict stands"),
+    "nothing_proposed": (
+        "ok", "nothing proposed",
+        "the model proposed no relationship; the shapes verdict stands"),
+}
+
+
+def interpretation_status_row(status: str) -> tuple[str, str, str]:
+    """(mark, short finding, full sentence) for a run that applied nothing.
+
+    Call it for a failure status, an empty answer, or a proposals_ready
+    answer that carried no usable hypothesis.
+    """
+    row = INTERPRET_STATUS_ROWS.get(status)
+    if row is not None:
+        return row
+    if status == "proposals_ready":
+        return ("review", "no usable hypothesis",
+                "the answer carried no usable hypothesis; the shapes "
+                "verdict stands")
+    return ("review", f"status {status or 'missing'}",
+            "the interpretation returned status "
+            f"{status or 'missing'}; the shapes verdict stands")
+
+
+def consider_components(report: dict) -> int:
+    """The number of connected components in the CONSIDER graph.
+
+    Each merge set in the relationships report is one component over the
+    measured links, and a one-member set counts. An append group joins
+    its sets, because a measured append already relates its datasets,
+    and the offer is only for what stays unrelated.
+    """
+    labels = [g.get("set") for g in report.get("merge_sets") or []
+              if g.get("set")]
+    parent = {label: label for label in labels}
+
+    def find(label: str) -> str:
+        while parent[label] != label:
+            parent[label] = parent[parent[label]]
+            label = parent[label]
+        return label
+
+    for append in report.get("appends") or []:
+        group = [s for s in append.get("sets") or [] if s in parent]
+        for other in group[1:]:
+            parent[find(other)] = find(group[0])
+    return len({find(label) for label in labels})
+
+
+def interpretation_question(components: int) -> str:
+    """The consent question, asked once. A decline logs these exact words."""
+    if components >= 2:
+        state = (f"The shape check left {components} groups of datasets "
+                 "unconnected.")
+    else:
+        state = ("The shape check connected every dataset on its own.")
+    return (state + " Ask the model to read the documents and interpret "
+            "each dataset and the relationships between them? This is a "
+            "billable call: at most one model call for the whole survey, "
+            "plus the adapter's own retry budget.")
+
+
+def relationships_screen(code: int, report: dict, step_name: str,
+                         elapsed: str = "") -> None:
+    """The board row for one relationships run.
+
+    The free run and the hypothesis-measuring re-run both report
+    through this one path, so the two rows read the same way.
+    """
+    rows_ = report.get("datasets", [])
+    if code != 0 or not rows_:
+        board_row("FAIL" if code != 0 else "skip", step_name,
+                  f"exited with code {code}" if code != 0
+                  else "nothing to relate")
+        return
+    dismissed = sum(1 for d in rows_ if d["verdict"] == "DISMISS")
+    superseded = sum(1 for d in rows_ if d["verdict"] == "SUPERSEDED")
+    issues = len(report.get("issues", []))
+    finding = (f"{len(rows_)} datasets, {dismissed} to dismiss, "
+               f"{superseded} superseded, {issues} issue(s)")
+    board_row("review" if dismissed or superseded or issues else "ok",
+              step_name, finding, elapsed)
+
+
+def _load_interpret_module():
+    """(the interpretation module, why there is none).
+
+    interpret_datasets is built beside the relationships check and may
+    not be on this machine yet. The step skips with the honest sentence
+    instead of crashing the pipeline.
+    """
+    relationships_dir = str(CODES / "relationships")
+    sys.path.insert(0, relationships_dir)
+    try:
+        import interpret_datasets  # noqa: PLC0415
+        return interpret_datasets, ""
+    except Exception as exc:  # noqa: BLE001 - a missing module is a skip
+        return None, f"{type(exc).__name__}: {exc}"
+    finally:
+        while relationships_dir in sys.path:
+            sys.path.remove(relationships_dir)
+
+
+def _build_interpretation_adapter(interp, backend: str):
+    """The adapter the interpretation spends through.
+
+    The interpretation module carries its own build_adapter when it can.
+    The label step's builder is the fallback, because both steps ride
+    the same doc-review adapter stack.
+    """
+    build = getattr(interp, "build_adapter", None)
+    if build is not None:
+        return build(backend)
+    varprofile_dir = str(CODES / "varprofile")
+    sys.path.insert(0, varprofile_dir)
+    try:
+        import propose_from_documents  # noqa: PLC0415
+        return propose_from_documents.build_adapter(backend)
+    finally:
+        while varprofile_dir in sys.path:
+            sys.path.remove(varprofile_dir)
+
+
+def _find_stata_dir(survey: Path) -> Path | None:
+    """The Data/Stata folder the relationships step analyzed."""
+    candidates = sorted(Path(survey).rglob("Data/Stata"))
+    return next((c for c in candidates
+                 if c.is_dir() and any(c.glob("*.dta"))), None)
+
+
+def _write_hypotheses_file(path: Path, hypotheses: list[dict]) -> None:
+    """Write the hypotheses through a temporary file and one rename.
+
+    The measuring re-run reads this file. The rename is one step, so
+    the re-run sees the whole file or no file, never a half-written one.
+    """
+    payload = {
+        "generated_at": datetime.now(timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"),
+        "hypotheses": hypotheses,
+    }
+    handle = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", newline="\n", dir=path.parent,
+        prefix=f".{path.name}.", suffix=".tmp", delete=False)
+    temporary = Path(handle.name)
+    try:
+        with handle:
+            handle.write(json.dumps(payload, indent=2) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def _remove_stale_interpretation(metadata_dir: Path) -> None:
+    """Remove an earlier run's interpretation outputs after a decline.
+
+    The remove_stale_outputs doctrine: a declined run must not leave
+    yesterday's proposals standing as if they were today's.
+    """
+    for name in (INTERPRETATION_JSON, INTERPRETATION_MD, HYPOTHESES_JSON):
+        (Path(metadata_dir) / name).unlink(missing_ok=True)
+
+
+def _record_investigations(metadata_dir: Path, hypotheses: list[dict],
+                           report: dict) -> None:
+    """Write the measured proposals into merge_investigations.json.
+
+    survey_tools owns the record. record_interpretation_results takes
+    the hypotheses joined with what the measurement said, and
+    survey_tools._measured_results builds that join from the measured
+    report, so both the chat verb and this pipeline record one way.
+    The parts are new there and may not be on this machine yet; the
+    honest sentence covers the gap, and a record fault never stops the
+    pipeline.
+    """
+    try:
+        import survey_tools  # noqa: PLC0415
+    except Exception as exc:  # noqa: BLE001 - a missing module is a skip
+        print("   the proposals were not recorded in "
+              "merge_investigations.json: survey_tools would not load "
+              f"({type(exc).__name__}: {exc}).")
+        return
+    recorder = getattr(survey_tools, "record_interpretation_results", None)
+    join = getattr(survey_tools, "_measured_results", None)
+    if recorder is None or join is None:
+        print("   the proposals were not recorded in "
+              "merge_investigations.json: survey_tools does not carry "
+              "the interpretation record yet.")
+        return
+    try:
+        reply = recorder(Path(metadata_dir), join(hypotheses, report))
+    except Exception as exc:  # noqa: BLE001 - a record fault is not a crash
+        print("   the proposals could not be recorded in "
+              f"merge_investigations.json: {type(exc).__name__}: {exc}.")
+        return
+    if reply:
+        print(f"   {reply}")
+
+
+def interpretation_pass(survey: Path, metadata_dir: Path,
+                        backend: str | None, report: dict, *,
+                        live_flag: bool | None) -> None:
+    """Offer one billable interpretation of the datasets.
+
+    The offer fires on every survey with two or more CONSIDER datasets:
+    the model reads the documents and interprets each dataset and the
+    relationships between them, whether or not the shape check already
+    connected them. On a yes the model proposes key hypotheses,
+    the pass writes them to a file, and the relationships check runs
+    once more to MEASURE them; a proposal the measurement rejects
+    creates no edge. Every failure prints its sentence and the pipeline
+    continues, so the shapes verdict stands on any failure.
+    """
+    ui.step(INTERPRET_STEP)
+    metadata_dir = Path(metadata_dir)
+    if live_flag is False:
+        print("   skipped: --no-interpret was given. No model call was "
+              "made.")
+        board_row("skip", INTERPRET_STEP, "--no-interpret was given")
+        return
+    if not report.get("merge_sets"):
+        print("   skipped: the relationships report holds no CONSIDER "
+              "dataset, so there is nothing to interpret.")
+        board_row("skip", INTERPRET_STEP, "nothing to interpret")
+        return
+    datasets = sum(len(g.get("members") or [])
+                   for g in report.get("merge_sets") or [])
+    if datasets < 2:
+        print("   skipped: only one CONSIDER dataset, so there is no "
+              "relationship to interpret.")
+        board_row("skip", INTERPRET_STEP, "only one dataset")
+        return
+    components = consider_components(report)
+    if backend is None:
+        print("   skipped: no model backend.")
+        board_row("skip", INTERPRET_STEP, "no model backend")
+        return
+    interp, why_not = _load_interpret_module()
+    if interp is None:
+        print("   skipped: the interpretation module is not available "
+              f"yet ({why_not}).")
+        board_row("skip", INTERPRET_STEP, "module not available")
+        return
+    stata_dir = _find_stata_dir(survey)
+    if stata_dir is None:
+        print("   skipped: no .dta under Data/Stata.")
+        board_row("skip", INTERPRET_STEP, "no .dta under Data/Stata")
+        return
+
+    try:
+        consent_log = runlog.RunLog(metadata_dir, "data", survey.name)
+    except Exception:  # noqa: BLE001
+        consent_log = None
+
+    def record_consent(question: str, approved: bool) -> None:
+        # RunLog.record never raises, so a log fault cannot stop the offer.
+        if consent_log is not None:
+            consent_log.record("consent", actor="person",
+                               outcome="done" if approved else "declined",
+                               answer="yes" if approved else "no",
+                               question=question)
+
+    question = interpretation_question(components)
+    if live_flag is True:
+        print("   --interpret-live was given; the flag is the consent.")
+    else:
+        # The same shape as ask_to, drawn by hand for one reason: ask_to
+        # reads EOF as a no, and a no here is logged as a person's
+        # decline. EOF must stay unlogged, so the two are told apart.
+        ui.confirm_panel("billable model call: dataset interpretation",
+                         [question, "", CONSENT_CONTRACT])
+        try:
+            answer = ui.ask("  Type yes to ask the model: ")
+        except EOFError:
+            print("   skipped: no keyboard, and --interpret-live did "
+                  "not arrive. No model call was made.")
+            board_row("skip", INTERPRET_STEP, "no keyboard and no flag")
+            return
+        if not ui.is_yes(answer):
+            print("   skipped: not confirmed. No model call was made.")
+            record_consent(question, False)
+            _remove_stale_interpretation(metadata_dir)
+            board_row("skip", INTERPRET_STEP, "not confirmed")
+            return
+        record_consent(question, True)
+
+    started = time.perf_counter()
+    try:
+        adapter = _build_interpretation_adapter(interp, backend)
+    except Exception as exc:  # noqa: BLE001 - the pipeline keeps going
+        print(f"   FAILED to start: {type(exc).__name__}: {exc}. No "
+              "model call was made, and the shapes verdict stands.")
+        board_row("FAIL", INTERPRET_STEP,
+                  f"could not start: {type(exc).__name__}")
+        return
+    try:
+        result = interp.run_interpretation(stata_dir, metadata_dir,
+                                           adapter, survey)
+    except Exception as exc:  # noqa: BLE001 - the pipeline keeps going
+        print(f"   FAILED: {type(exc).__name__}: {exc}. Nothing was "
+              "applied, and the shapes verdict stands.")
+        board_row("FAIL", INTERPRET_STEP, f"failed: {type(exc).__name__}")
+        return
+    if not isinstance(result, dict):
+        print("   FAILED: run_interpretation returned "
+              f"{type(result).__name__}, not a dict. The shapes verdict "
+              "stands.")
+        board_row("FAIL", INTERPRET_STEP, "bad result shape")
+        return
+
+    status = str(result.get("status") or "")
+    hypotheses = [h for h in (result.get("hypotheses") or [])
+                  if isinstance(h, dict)]
+    sure = sum(1 for h in hypotheses if h.get("certainty") == "sure")
+    calls = result.get("calls_made")
+    log = runlog.RunLog(metadata_dir, "data", survey.name)
+    # The fields runlog's interpretation sentence renders, one shape
+    # for the chat verb and this pipeline.
+    log_fields = {"status": status or None,
+                  "datasets": len(report.get("datasets") or []),
+                  "proposals": len(hypotheses), "sure": sure,
+                  "unsure": len(hypotheses) - sure,
+                  "cache_hits": result.get("cache_hits"),
+                  "calls_made": calls}
+
+    if status != "proposals_ready" or not hypotheses:
+        mark, short, sentence = interpretation_status_row(status)
+        print(f"   {sentence}.")
+        failed = status in ("model_call_failed", "model_output_invalid")
+        log.record("interpretation",
+                   outcome="failed" if failed else "done", **log_fields)
+        board_row(mark, INTERPRET_STEP, short,
+                  format_elapsed(time.perf_counter() - started))
+        return
+
+    if calls is not None:
+        print(f"   {calls} model call(s) made.")
+    print(f"   {len(hypotheses)} hypothesis(es) proposed ({sure} sure, "
+          f"{len(hypotheses) - sure} unsure). The static check measures "
+          "every one before any edge is made.")
+    hyp_file = metadata_dir / HYPOTHESES_JSON
+    try:
+        _write_hypotheses_file(hyp_file, hypotheses)
+    except OSError as exc:
+        print(f"   the hypotheses file could not be written: {exc}. "
+              "Nothing was measured, and the shapes verdict stands.")
+        board_row("FAIL", INTERPRET_STEP, "hypotheses file not written")
+        return
+    code = run_step(
+        MEASURE_STEP,
+        [str(CODES / "relationships" / "dataset_relationships.py"),
+         str(survey), "--out", str(metadata_dir),
+         "--hypotheses", str(hyp_file)])
+    print("   the measuring run reads the .dta files a second time; "
+          "that cost buys the measurement.")
+    new_report = load_json(metadata_dir / "dataset_relationships.json") or {}
+    relationships_screen(code, new_report, MEASURE_STEP)
+    if code != 0:
+        print("   the measuring run failed, so nothing was recorded and "
+              "the shapes verdict stands.")
+        log.record("interpretation", outcome="failed", measured=0,
+                   **log_fields)
+        board_row("FAIL", INTERPRET_STEP,
+                  f"the measuring run exited with code {code}",
+                  format_elapsed(time.perf_counter() - started))
+        return
+    block = new_report.get("hypotheses") or {}
+    for line in block.get("lines") or []:
+        print(f"   {line}")
+    confirmed = int(block.get("confirmed") or 0)
+    rejected = int(block.get("rejected") or 0)
+    log.record("interpretation", confirmed=confirmed, rejected=rejected,
+               **log_fields)
+    _record_investigations(metadata_dir, hypotheses, new_report)
+    board_row("ok" if confirmed else "review", INTERPRET_STEP,
+              f"{len(hypotheses)} proposed, {confirmed} confirmed, "
+              f"{rejected} rejected",
+              format_elapsed(time.perf_counter() - started))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -861,6 +1285,17 @@ def main(argv: list[str] | None = None) -> int:
                              "consent, so it does not ask")
     parser.add_argument("--no-labels", dest="labels_live", action="store_false",
                         help="skip the label proposals; makes no model call")
+    parser.add_argument("--interpret-live", dest="interpret_live",
+                        action="store_true",
+                        help="ask the model to read the documents and "
+                             "interpret the datasets and their "
+                             "relationships. It asks first because the "
+                             "call is billable. Passing this flag IS "
+                             "the consent, so it does not ask")
+    parser.add_argument("--no-interpret", dest="interpret_live",
+                        action="store_false",
+                        help="skip the dataset interpretation; makes no "
+                             "model call")
     parser.add_argument("--workbook", default=None,
                         help="the harmonizer workbook to write the proposed "
                              "labels into. Only needed when the survey holds "
@@ -878,7 +1313,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="fail on a missing package instead of installing it")
     parser.add_argument("--provider", choices=("company", "anthropic"),
                         default="company", help="which model answers the agent")
-    parser.set_defaults(labels_live=None)
+    parser.set_defaults(labels_live=None, interpret_live=None)
     args = parser.parse_args(argv)
     run_started = time.perf_counter()
 
@@ -1125,19 +1560,12 @@ def main(argv: list[str] | None = None) -> int:
         [str(CODES / "relationships" / "dataset_relationships.py"),
          str(survey), "--out", str(metadata_dir)])
     report = load_json(metadata_dir / "dataset_relationships.json") or {}
-    rows_ = report.get("datasets", [])
-    if code != 0 or not rows_:
-        board_row("FAIL" if code != 0 else "skip", "dataset relationships",
-                  f"exited with code {code}" if code != 0 else "nothing to relate")
-    else:
-        dismissed = sum(1 for d in rows_ if d["verdict"] == "DISMISS")
-        superseded = sum(1 for d in rows_ if d["verdict"] == "SUPERSEDED")
-        issues = len(report.get("issues", []))
-        finding = (f"{len(rows_)} datasets, {dismissed} to dismiss, "
-                   f"{superseded} superseded, {issues} issue(s)")
-        board_row("review" if dismissed or superseded or issues else "ok",
-                  "dataset relationships", finding,
-                  format_elapsed(time.perf_counter() - started))
+    relationships_screen(code, report, "dataset relationships",
+                         format_elapsed(time.perf_counter() - started))
+
+    # -- dataset interpretation: a billable second opinion on the keys ------
+    interpretation_pass(survey, metadata_dir, backend, report,
+                        live_flag=args.interpret_live)
 
     # -- assembly verification: the proposed merges, proven by running ------
     verify_assembly_pass(survey, metadata_dir,
