@@ -1,7 +1,13 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+import hashlib
+import os
 from pathlib import Path
+import shutil
+import tempfile
 
 import pandas as pd
 
@@ -41,6 +47,10 @@ INSTRUCTIONS = [
     {
         "topic": "Safe use",
         "note": "Do not copy candidate targets directly into a harmonization do-file without documenting the evidence behind the coding decision.",
+    },
+    {
+        "topic": "Refreshing a review",
+        "note": "Refreshes preserve review decisions and proposed labels by dataset, variable, and category. Changed or removed rows are retained in review_archive; changed variables need review again. Other sheets remain in the workbook.",
     },
 ]
 
@@ -188,7 +198,7 @@ COLUMN_DICTIONARY = [
     {
         "sheet": "categorical_values",
         "column": "value_label",
-        "definition": "Decoded Stata value label when available; otherwise repeats the raw value.",
+        "definition": "Source value label or string category; blank for numeric codes without a label. label_source distinguishes raw, missing, and proposed labels.",
     },
     {
         "sheet": "categorical_values",
@@ -196,6 +206,244 @@ COLUMN_DICTIONARY = [
         "definition": "Number of observations with this raw value in the source dataset.",
     },
 ]
+
+REVIEW_COLUMNS = ("harmonizer_review_status", "selected_gld_target", "harmonizer_note")
+PROFILE_SHEET = "raw_variable_profile"
+VALUES_SHEET = "categorical_values"
+
+
+def _text(value) -> str:
+    return "" if pd.isna(value) else str(value)
+
+
+def _same(left, right) -> bool:
+    if not _text(left) and not _text(right):
+        return True
+    return left == right
+
+
+def _row_key(row: dict, sheet: str, *, numeric: bool = True) -> tuple:
+    key = (_text(row.get("source_dataset")), _text(row.get("variable")))
+    if sheet == VALUES_SHEET:
+        value = _text(row.get("raw_value"))
+        # Excel can return an integral code as 2 or 2.0. Decimal avoids
+        # truncating fractional categories or losing large integer keys.
+        if numeric:
+            try:
+                number = Decimal(value)
+                value = str(number.normalize()) if number.is_finite() else value
+            except InvalidOperation:
+                pass
+        key += (value,)
+    return key
+
+
+def prepare_labels(profile: pd.DataFrame, categorical: pd.DataFrame) -> None:
+    """Separate numeric display fallbacks from actual source labels.
+
+    Both engines' CSVs repeat the code when no label set is attached.
+    The profile's metadata distinguishes that fallback from a genuine
+    source label such as the literal string "1".
+    """
+    metadata = {_row_key(row, PROFILE_SHEET): row
+                for row in profile.to_dict("records")}
+    profile["variable_label"] = profile["variable_label"].astype(object)
+    categorical["value_label"] = categorical["value_label"].astype(object)
+    for index, row in categorical.iterrows():
+        raw = metadata.get(_row_key(row, PROFILE_SHEET), {})
+        if (raw and not _text(raw.get("storage_type")).startswith("str")
+                and not _text(raw.get("value_label_name"))):
+            categorical.at[index, "value_label"] = ""
+    for frame, label in ((profile, "variable_label"),
+                         (categorical, "value_label")):
+        frame["label_source"] = frame[label].map(
+            lambda value: "raw" if _text(value).strip() else "missing")
+
+
+def preserve_review(sheets: dict[str, pd.DataFrame], previous) -> list[dict]:
+    """Carry review by identity; keep a readable record of source changes.
+
+    Generated metadata refreshes. Human columns and labels fill the same
+    identities in the new tables. Removed identities and changed source
+    rows stay in an archive, so a source revision cannot erase the only
+    copy of a review decision.
+    """
+    archive = []
+    changed_variables = set()
+    changed_categories = set()
+    source_metadata = {_row_key(row, PROFILE_SHEET): row
+                       for row in sheets[PROFILE_SHEET].to_dict("records")}
+    previous_metadata = {}
+    if PROFILE_SHEET in previous.sheetnames:
+        rows = list(previous[PROFILE_SHEET].values)
+        if rows:
+            previous_metadata = {
+                _row_key(record, PROFILE_SHEET): record
+                for record in (dict(zip(rows[0], row)) for row in rows[1:])}
+
+    def identity(row, name, metadata):
+        profile = metadata.get(_row_key(row, PROFILE_SHEET), {})
+        return _row_key(row, name, numeric=not _text(
+            profile.get("storage_type")).startswith("str"))
+
+    refreshed_at = datetime.now(timezone.utc).isoformat()
+    for name, label in ((PROFILE_SHEET, "variable_label"),
+                        (VALUES_SHEET, "value_label")):
+        if name not in previous.sheetnames:
+            continue
+        rows = list(previous[name].values)
+        if not rows:
+            continue
+        old_rows = [dict(zip(rows[0], row)) for row in rows[1:]
+                    if any(value is not None for value in row)]
+        fresh = sheets[name]
+        for column in (label, *REVIEW_COLUMNS):
+            if column in fresh:
+                fresh[column] = fresh[column].astype(object)
+        fresh_rows = fresh.to_dict("records")
+        new_by_key = {}
+        current_by_index = dict(zip(fresh.index, fresh_rows))
+        for index, row in current_by_index.items():
+            key = identity(row, name, source_metadata)
+            if key in new_by_key:
+                raise ValueError(f"duplicate review identity in {name}: {key}")
+            new_by_key[key] = index
+        seen = set()
+        for old in old_rows:
+            key = identity(old, name, previous_metadata)
+            if key in seen:
+                raise ValueError(f"duplicate existing review identity in {name}: {key}")
+            seen.add(key)
+            index = new_by_key.get(key)
+            reason = "row no longer present" if index is None else ""
+            if index is not None:
+                current = current_by_index[index]
+                fields = (("storage_type", "value_label_name", "rule_based_type",
+                           "total_obs", "nonmissing", "missing", "distinct_nonmissing",
+                           "mean", "min", "max") if name == PROFILE_SHEET
+                          else ("n_obs",))
+                altered = [field for field in fields
+                           if field in old and field in current
+                           and not _same(old.get(field), current.get(field))]
+                old_label, new_label = _text(old.get(label)), _text(current.get(label))
+                origin = _text(old.get("label_source"))
+                if name == VALUES_SHEET and not new_label and origin in ("", "raw"):
+                    # Before provenance was added, no-set numeric codes
+                    # were copied into value_label. Do not adopt those
+                    # legacy display fallbacks as a person's decision.
+                    source = source_metadata.get(key[:2], {})
+                    old_source = previous_metadata.get(key[:2], {})
+                    if (source and old_source
+                            and not _text(source.get("value_label_name"))
+                            and not _text(old_source.get("value_label_name"))
+                            and not _text(source.get("storage_type")).startswith("str")
+                            and not _text(old_source.get("storage_type")).startswith("str")
+                            and _row_key({**old, "raw_value": old_label}, VALUES_SHEET) == key):
+                        old_label = ""
+                # Source labels win conflicts. A proposal only occupies
+                # a source gap; when the source changes we retain its
+                # previous value in the archive for a person to inspect.
+                labels_differ = not _same(old.get(label), current.get(label))
+                if ((origin == "raw" and old_label and labels_differ)
+                        or (new_label and labels_differ)):
+                    altered.append(label)
+                if altered:
+                    reason = "source changed: " + ", ".join(altered)
+                for column in REVIEW_COLUMNS:
+                    if column in old:
+                        if column not in fresh:
+                            fresh[column] = ""
+                        fresh.at[index, column] = old[column]
+                # Custom review columns also belong to the person.
+                for column, value in old.items():
+                    if column and column not in current and column not in REVIEW_COLUMNS:
+                        if column not in fresh:
+                            fresh[column] = ""
+                        fresh.at[index, column] = value
+                if not new_label and old_label and origin != "raw":
+                    fresh.at[index, label] = old_label
+                    fresh.at[index, "label_source"] = (
+                        "reviewed" if origin in ("", "missing") else origin)
+                if reason:
+                    changed_variables.add(key[:2])
+            if reason:
+                archive.append({"archived_at_utc": refreshed_at,
+                                "sheet": name, "reason": reason, **old})
+                if name == VALUES_SHEET:
+                    changed_categories.add(key[:2])
+        if name == VALUES_SHEET:
+            changed_categories.update(key[:2] for key in new_by_key.keys() - seen
+                                      if key[:2] in previous_metadata)
+    changed_variables.update(changed_categories)
+    archived_profiles = {_row_key(row, PROFILE_SHEET) for row in archive
+                         if row["sheet"] == PROFILE_SHEET}
+    for key in sorted(changed_categories - archived_profiles):
+        if key in previous_metadata:
+            archive.append({"archived_at_utc": refreshed_at,
+                            "sheet": PROFILE_SHEET,
+                            "reason": "category values changed", **previous_metadata[key]})
+    profile = sheets[PROFILE_SHEET]
+    for index, row in profile.iterrows():
+        if _row_key(row, PROFILE_SHEET) in changed_variables:
+            profile.at[index, "harmonizer_review_status"] = "needs_review"
+    variable_labels = {_row_key(row, PROFILE_SHEET): row["variable_label"]
+                       for row in profile.to_dict("records")}
+    categories = sheets[VALUES_SHEET]
+    for index, row in categories.iterrows():
+        if not _text(row.get("variable_label")):
+            categories.at[index, "variable_label"] = variable_labels.get(
+                _row_key(row, PROFILE_SHEET), "")
+    return archive
+
+
+def write_workbook(path: Path, sheets: dict[str, pd.DataFrame]) -> None:
+    """Publish a complete refresh, retaining the old file on any failure."""
+    import openpyxl
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    def fingerprint():
+        return hashlib.sha256(path.read_bytes()).digest() if path.exists() else None
+
+    original_fingerprint = fingerprint()
+    previous = openpyxl.load_workbook(path) if path.exists() else None
+    archive = []
+    try:
+        if previous is not None:
+            archive = preserve_review(sheets, previous)
+            if archive and "review_archive" in previous.sheetnames:
+                rows = list(previous["review_archive"].values)
+                if rows:
+                    archive = [dict(zip(rows[0], row)) for row in rows[1:]] + archive
+    finally:
+        if previous is not None:
+            previous.close()
+    if archive:
+        sheets["review_archive"] = pd.DataFrame(archive)
+    descriptor, temp_name = tempfile.mkstemp(
+        prefix=path.stem + ".", suffix=".part.xlsx", dir=path.parent)
+    os.close(descriptor)
+    temp = Path(temp_name)
+    try:
+        options = {}
+        if path.exists():
+            # Starting from a copy retains the person's other sheets and
+            # their formatting; only generated tables are replaced.
+            shutil.copy2(path, temp)
+            options = {"mode": "a", "if_sheet_exists": "replace"}
+        with pd.ExcelWriter(temp, engine="openpyxl", **options) as writer:
+            for name, frame in sheets.items():
+                frame.to_excel(writer, index=False, sheet_name=name)
+        # Validate the complete ZIP before replacing a usable workbook.
+        check = openpyxl.load_workbook(temp, read_only=True)
+        check.close()
+        if fingerprint() != original_fingerprint:
+            raise RuntimeError("the workbook changed during refresh; the newer workbook "
+                               "was kept. Close it and retry the refresh.")
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+    if archive:
+        print(f"Review history retained in {path.name}: review_archive.")
 
 
 def read_csv_flexible(path: Path) -> pd.DataFrame:
@@ -341,15 +589,16 @@ def main() -> int:
 
     profile_sheet = build_profile_with_sections(profile, candidates)
     categorical_sheet = categorical.copy()
+    prepare_labels(profile_sheet, categorical_sheet)
     instructions_sheet = build_instructions_sheet()
     column_dictionary_sheet = build_column_dictionary_sheet()
 
-    out_xlsx.parent.mkdir(parents=True, exist_ok=True)
-    with pd.ExcelWriter(out_xlsx, engine="openpyxl") as writer:
-        instructions_sheet.to_excel(writer, index=False, sheet_name="instructions")
-        column_dictionary_sheet.to_excel(writer, index=False, sheet_name="column_dictionary")
-        profile_sheet.to_excel(writer, index=False, sheet_name="raw_variable_profile")
-        categorical_sheet.to_excel(writer, index=False, sheet_name="categorical_values")
+    write_workbook(out_xlsx, {
+        "instructions": instructions_sheet,
+        "column_dictionary": column_dictionary_sheet,
+        PROFILE_SHEET: profile_sheet,
+        VALUES_SHEET: categorical_sheet,
+    })
 
     print(out_xlsx)
     return 0

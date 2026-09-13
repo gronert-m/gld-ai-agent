@@ -2189,6 +2189,9 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
     verify = profile == "verify"
     sets = [g for g in result["merge_sets"] if len(g["members"]) > 1]
     if not sets and not result["appends"]:
+        for name in (DO_NAME, VERIFY_DO_NAME,
+                     "assembly_verification.json", "assembly_verification.md"):
+            (Path(out_dir) / name).unlink(missing_ok=True)
         return None
     data_dir = Path(stata_dir).resolve()
 
@@ -2593,6 +2596,13 @@ def write_reports(result: dict[str, Any], out_dir: Path) -> None:
         "\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _remove_current_reports(out_dir: Path) -> None:
+    for name in ("dataset_relationships.json", "dataset_relationships.md",
+                 DO_NAME, VERIFY_DO_NAME,
+                 "assembly_verification.json", "assembly_verification.md"):
+        (out_dir / name).unlink(missing_ok=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("survey_dir", type=Path)
@@ -2602,6 +2612,9 @@ def main(argv: list[str] | None = None) -> int:
                              "to measure (a list, or an object with a "
                              "hypotheses list)")
     args = parser.parse_args(argv)
+    # These are current results, not history. Invalidate them before a read
+    # can fail, so a later stage cannot mistake an older assembly for this run.
+    _remove_current_reports(args.out)
     hypotheses = None
     if args.hypotheses is not None:
         try:
@@ -2616,14 +2629,27 @@ def main(argv: list[str] | None = None) -> int:
             print("the hypotheses file must hold a JSON list of "
                   "hypothesis objects.")
             return 2
-    candidates = sorted(Path(args.survey_dir).rglob("Data/Stata"))
-    stata_dir = next((c for c in candidates
-                      if c.is_dir() and any(c.glob("*.dta"))), None)
+    from survey_paths import find_stata_dir
+
+    stata_dir = find_stata_dir(args.survey_dir)
     if stata_dir is None:
         print("no .dta files under Data/Stata; nothing to relate.")
+        try:
+            write_reports({"datasets": [], "merge_sets": [], "appends": [],
+                           "links": [], "searched_candidates": [], "issues": []}, args.out)
+        except Exception:
+            _remove_current_reports(args.out)
+            raise
         return 0
     result = analyze(stata_dir, hypotheses=hypotheses)
-    write_reports(result, args.out)
+    try:
+        write_reports(result, args.out)
+        do_path = write_assembly_do(result, args.out, stata_dir)
+        verify_path = (write_assembly_do(result, args.out, stata_dir, profile="verify")
+                       if do_path else None)
+    except Exception:
+        _remove_current_reports(args.out)
+        raise
     try:
         import runlog  # noqa: PLC0415
 
@@ -2641,11 +2667,6 @@ def main(argv: list[str] | None = None) -> int:
             issues=len(result["issues"]) or None)
     except Exception:  # noqa: BLE001 - a log must never stop the check
         pass
-    do_path = write_assembly_do(result, args.out, stata_dir)
-    verify_path = None
-    if do_path:
-        verify_path = write_assembly_do(result, args.out, stata_dir,
-                                        profile="verify")
     terminal_report(result)
     print(f"\nSee {args.out / 'dataset_relationships.md'}")
     if do_path:

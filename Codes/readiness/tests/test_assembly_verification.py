@@ -98,14 +98,14 @@ class TestTheBoardRow(unittest.TestCase):
         mark, finding = prep.verification_row(
             {"outcome": "failed", "steps": parsed["steps"],
              "failure": parsed["failure"]})
-        self.assertEqual("review", mark)
+        self.assertEqual("FAIL", mark)
         self.assertIn("1 verified, 1 failed", finding)
         self.assertIn("r(459)", finding)
 
     def test_a_timeout_says_the_honest_words(self) -> None:
         mark, finding = prep.verification_row(
             {"outcome": "timed_out", "steps": []})
-        self.assertEqual("review", mark)
+        self.assertEqual("FAIL", mark)
         self.assertIn("not verified: timed out", finding)
 
     def test_a_timeout_after_some_steps_counts_both(self) -> None:
@@ -195,6 +195,13 @@ class PassCase(unittest.TestCase):
 
 
 class TestTheHonestSkips(PassCase):
+    def test_a_skip_invalidates_previous_success_sidecars(self):
+        for name in (prep.VERIFICATION_JSON, prep.VERIFICATION_MD):
+            (self.metadata / name).write_text("old verified result")
+        self.run_pass()
+        for name in (prep.VERIFICATION_JSON, prep.VERIFICATION_MD):
+            self.assertFalse((self.metadata / name).exists(), name)
+
     def test_no_proposal_skips_and_says_so(self) -> None:
         screen = self.run_pass()
         self.assertIn("no proposed assembly to verify", screen)
@@ -300,7 +307,7 @@ class TestTheOutcomes(PassCase):
         self.assertEqual(459, failed[0]["r_code"])
         self.assertEqual("failed", failed[0]["outcome"])
         self.assertIn("uniquely identify", failed[0]["error"])
-        self.assertEqual("review", self.rows[-1][0])
+        self.assertEqual("FAIL", self.rows[-1][0])
 
     def test_a_timeout_is_marked_and_the_pass_returns(self) -> None:
         self.write_verify_do()
@@ -315,7 +322,7 @@ class TestTheOutcomes(PassCase):
         self.assertEqual(1, len(sidecar["steps"]),
                          "the steps before the kill still count")
         mark, _, finding = self.rows[-1][:3]
-        self.assertEqual("review", mark)
+        self.assertEqual("FAIL", mark)
         self.assertIn("1 verified", finding)
 
     def test_a_runner_fault_is_recorded_and_does_not_crash(self) -> None:
@@ -326,6 +333,45 @@ class TestTheOutcomes(PassCase):
         self.assertEqual("error", sidecar["outcome"])
         self.assertIn("boom", sidecar["error"])
         self.assertEqual("FAIL", self.rows[-1][0])
+
+    def test_a_returned_startup_error_counts_as_a_failed_attempt(self):
+        self.write_verify_do()
+        runner = mock.Mock(return_value={"error": "Stata did not start",
+                                         "exit": None, "log_tail": ""})
+        self.run_pass(runner=runner)
+        sidecar = self.read_sidecar()
+        self.assertEqual("error", sidecar["outcome"])
+        self.assertEqual("Stata did not start", sidecar["error"])
+        self.assertEqual("FAIL", self.rows[-1][0])
+
+    def test_nonzero_process_exit_preserves_measurements_but_fails_the_run(self):
+        self.write_verify_do()
+        partial_log = "VERIFY set=A step=1 matched=10 master=0 using=0\n"
+        for exit_code in (-9, 2):
+            with self.subTest(exit_code=exit_code):
+                runner = mock.Mock(return_value={"exit": exit_code,
+                                                 "timed_out": False,
+                                                 "log_tail": partial_log})
+                self.run_pass(runner=runner)
+                sidecar = self.read_sidecar()
+                self.assertEqual("error", sidecar["outcome"])
+                self.assertEqual(exit_code, sidecar["exit_code"])
+                self.assertEqual(10, sidecar["steps"][0]["matched"])
+                self.assertIn(f"code {exit_code}", sidecar["error"])
+                self.assertEqual("FAIL", self.rows[-1][0])
+
+    def test_measurements_without_process_completion_cannot_verify_the_run(self):
+        self.write_verify_do()
+        for completion in ({}, {"exit": None}):
+            with self.subTest(completion=completion):
+                runner = mock.Mock(return_value={**completion,
+                                                 "log_tail": CLEAN_LOG})
+                self.run_pass(runner=runner)
+                sidecar = self.read_sidecar()
+                self.assertEqual("error", sidecar["outcome"])
+                self.assertEqual(2, len(sidecar["steps"]))
+                self.assertIn("process completion", sidecar["error"])
+                self.assertEqual("FAIL", self.rows[-1][0])
 
     def test_the_full_log_file_wins_over_the_capped_tail(self) -> None:
         """log_path holds the whole streamed log; the tail is capped

@@ -81,7 +81,6 @@ if _rc != 0 {
     error 603
 }
 
-capture erase "${GLDVP_workbook_xlsx}"
 shell "${GLDVP_python_exe}" "${GLDVP_project_root}/scripts/build_harmonizer_workbook.py" ///
     --project-root "${GLDVP_project_root}" ///
     --output-stub "${GLDVP_output_stub}" ///

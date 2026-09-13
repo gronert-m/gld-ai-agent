@@ -151,7 +151,36 @@ class WatcherCase(unittest.TestCase):
 
         status = watcher.run_request(self.write_request(), runner=boom)
         self.assertIsNone(status["exit_code"])
-        self.assertIn("disk fell over", status["refused"])
+        self.assertIn("disk fell over", status["error"])
+        self.assertNotIn("refused", status)
+
+    def test_a_timeout_preserves_partial_output_and_is_not_a_refusal(self):
+        for stdout, stderr in ((b"profiles started\n", b"last warning\xff"),
+                               ("profiles started\n", "last warning")):
+            with self.subTest(output_type=type(stdout).__name__):
+                def timeout(*args, **kwargs):
+                    raise subprocess.TimeoutExpired(
+                        args[0], 7200, output=stdout, stderr=stderr)
+
+                status = watcher.run_request(self.write_request(), runner=timeout)
+                self.assertTrue(status["timed_out"])
+                self.assertIsNone(status["exit_code"])
+                self.assertEqual(watcher.RUN_TIMEOUT_SECONDS,
+                                 status["timeout_seconds"])
+                self.assertNotIn("refused", status)
+                console = (self.results / "r1" / "console.log").read_text()
+                self.assertIn("profiles started", console)
+                self.assertIn("--- stderr ---\nlast warning", console)
+
+    def test_a_timeout_with_no_output_still_keeps_status_only_private(self):
+        def timeout(*args, **kwargs):
+            raise subprocess.TimeoutExpired(args[0], 7200)
+
+        status = watcher.run_request(self.write_request(), runner=timeout,
+                                     push_logs=False)
+        self.assertTrue(status["timed_out"])
+        self.assertFalse((self.results / "r1" / "console.log").exists())
+        self.assertEqual("", (self.results / "r1" / "console.local.log").read_text())
 
     def test_artifacts_ride_back_with_the_console(self):
         deep = self.survey / "Work" / "harmonization-readiness" / "metadata"
@@ -219,6 +248,21 @@ class WatcherCase(unittest.TestCase):
         with mock.patch.object(watcher, "_git", return_value=1):
             self.assertEqual(1, watcher.main([]))
         self.assertIn("git pull failed", beat_file.read_text())
+
+    def test_a_failed_child_makes_the_tick_unsuccessful(self):
+        beat_file = self._patch_tick_files()
+        self.write_request("r1")
+        for status, word in (({"exit_code": 2}, "exit 2"),
+                             ({"exit_code": None, "timed_out": True,
+                               "error": "timeout"}, "timed out: timeout"),
+                             ({"exit_code": None, "error": "launch failed"},
+                              "failed: launch failed")):
+            with self.subTest(status=status), \
+                    mock.patch.object(watcher, "run_request", return_value=status), \
+                    mock.patch.object(watcher, "_write_brief"):
+                self.assertEqual(1, watcher.main(["--no-git"]))
+            self.assertIn(f"processed r1: {word}", beat_file.read_text())
+            self.assertNotIn("refused", beat_file.read_text())
 
     def test_a_crashing_tick_still_writes_the_heartbeat(self):
         beat_file = self._patch_tick_files()

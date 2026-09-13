@@ -679,6 +679,12 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
 # ---------------------------------------------------------------------------
 
 
+def _tool_limit_reply() -> str:
+    return (f"(paused after {MAX_TOOL_ROUNDS} tool rounds in one turn; "
+            "some requested work may be unfinished. Say 'continue' to "
+            "review the tool results and keep going.)")
+
+
 def turn_anthropic(client, model, messages, tools, dispatch,
                    system: str = SYSTEM) -> str:
     """One user turn against the Anthropic protocol. Mutates ``messages``."""
@@ -720,9 +726,7 @@ def turn_anthropic(client, model, messages, tools, dispatch,
             for block in tool_uses
         ]
         messages.append({"role": "user", "content": results})
-    return (f"(paused after {MAX_TOOL_ROUNDS} tool rounds in one turn; "
-            "every action above DID complete and is recorded. Say 'continue' "
-            "to keep going.)")
+    return _tool_limit_reply()
 
 
 def to_openai_tools(tools) -> list[dict]:
@@ -791,9 +795,7 @@ def turn_openai(client, model, messages, tools, dispatch) -> str:
                     "content": output,
                 }
             )
-    return (f"(paused after {MAX_TOOL_ROUNDS} tool rounds in one turn; "
-            "every action above DID complete and is recorded. Say 'continue' "
-            "to keep going.)")
+    return _tool_limit_reply()
 
 
 def to_responses_tools(tools) -> list[dict]:
@@ -905,9 +907,7 @@ def turn_responses(client, model, state, tools, dispatch) -> str:
                 "call_id": call.call_id,
                 "output": output,
             })
-    return (f"(paused after {MAX_TOOL_ROUNDS} tool rounds in one turn; "
-            "every action above DID complete and is recorded. Say 'continue' "
-            "to keep going.)")
+    return _tool_limit_reply()
 
 
 # ---------------------------------------------------------------------------
