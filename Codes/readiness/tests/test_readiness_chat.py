@@ -221,7 +221,52 @@ class TestOpenAILoop(unittest.TestCase):
                     {"role": "user", "content": "loop forever"}]
         reply = rc.turn_openai(client, "gpt-4o", messages, self.tools, self.dispatch)
         self.assertIn("tool rounds in one turn", reply)
-        self.assertIn("DID complete", reply)
+        self.assertIn("may be unfinished", reply)
+
+
+class TestToolLimitOutcomes(unittest.TestCase):
+    def test_skipped_and_refused_calls_never_become_completion_claims(self):
+        for provider in ("anthropic", "chat", "responses"):
+            for skip in (True, False):
+                with self.subTest(provider=provider, skipped=skip):
+                    dispatch = mock.Mock(return_value="refused; nothing changed")
+                    messages = [{"role": "user", "content": "do the action"}]
+                    if provider == "anthropic":
+                        response = SimpleNamespace(
+                            stop_reason="max_tokens" if skip else "tool_use",
+                            content=[SimpleNamespace(type="tool_use", id="c1",
+                                                     name="action", input={})])
+                        client = SimpleNamespace(messages=SimpleNamespace(
+                            create=mock.Mock(return_value=response)))
+                        run = lambda: rc.turn_anthropic(
+                            client, "fake", messages, [], dispatch)
+                    elif provider == "chat":
+                        call = TestOpenAILoop._tool_call(
+                            "c1", "action", "{" if skip else "{}")
+                        response = SimpleNamespace(choices=[SimpleNamespace(
+                            message=SimpleNamespace(content=None,
+                                                    tool_calls=[call]))])
+                        client = SimpleNamespace(chat=SimpleNamespace(
+                            completions=SimpleNamespace(
+                                create=mock.Mock(return_value=response))))
+                        run = lambda: rc.turn_openai(
+                            client, "fake", messages, [], dispatch)
+                    else:
+                        response = SimpleNamespace(
+                            id="r1", status="incomplete" if skip else "completed",
+                            output=[SimpleNamespace(type="function_call",
+                                call_id="c1", name="action", arguments="{}")])
+                        client = SimpleNamespace(responses=SimpleNamespace(
+                            create=mock.Mock(return_value=response)))
+                        state = {"instructions": "test", "input": messages}
+                        run = lambda: rc.turn_responses(
+                            client, "fake", state, [], dispatch)
+                    with mock.patch.object(rc, "MAX_TOOL_ROUNDS", 1):
+                        reply = run()
+                    self.assertEqual(dispatch.call_count, 0 if skip else 1)
+                    self.assertIn("may be unfinished", reply)
+                    self.assertIn("continue", reply)
+                    self.assertNotIn("complete", reply)
 
 
 class TestAnthropicLoop(unittest.TestCase):

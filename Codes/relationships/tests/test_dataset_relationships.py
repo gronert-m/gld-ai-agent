@@ -219,6 +219,45 @@ class TestTheDoFileProposal(SurveyCase):
         self.assertIsNone(rel.write_assembly_do(result, self.out, self.stata))
         self.assertFalse((self.out / rel.DO_NAME).exists())
 
+    def test_nothing_to_assemble_removes_previous_proposal_and_verification(self):
+        self.write("person.dta", person_frame())
+        self.out.mkdir()
+        names = (rel.DO_NAME, rel.VERIFY_DO_NAME,
+                 "assembly_verification.json", "assembly_verification.md")
+        for name in names:
+            (self.out / name).write_text("previous result")
+        self.assertIsNone(rel.write_assembly_do(self.analyze(), self.out, self.stata))
+        for name in names:
+            self.assertFalse((self.out / name).exists(), name)
+
+    def test_empty_cli_run_writes_current_empty_report_and_removes_old_assembly(self):
+        import json
+
+        self.out.mkdir()
+        for name in (rel.DO_NAME, rel.VERIFY_DO_NAME, "assembly_verification.json"):
+            (self.out / name).write_text("previous result")
+        self.assertEqual(0, rel.main([str(self.root), "--out", str(self.out)]))
+        report = json.loads((self.out / "dataset_relationships.json").read_text())
+        self.assertEqual([], report["datasets"])
+        self.assertFalse((self.out / rel.VERIFY_DO_NAME).exists())
+        self.assertFalse((self.out / "assembly_verification.json").exists())
+
+    def test_cli_emitter_failure_does_not_publish_a_partial_assembly(self):
+        from unittest import mock
+
+        self.write("person.dta", person_frame())
+
+        def failing_emitter(*args, **kwargs):
+            (self.out / rel.DO_NAME).write_text("partial proposal")
+            raise OSError("write failed")
+
+        with mock.patch.object(rel, "write_assembly_do", side_effect=failing_emitter):
+            with self.assertRaises(OSError):
+                rel.main([str(self.root), "--out", str(self.out)])
+        for name in (rel.DO_NAME, rel.VERIFY_DO_NAME, "dataset_relationships.json",
+                     "dataset_relationships.md"):
+            self.assertFalse((self.out / name).exists(), name)
+
     def test_the_dismissals_are_stated_at_the_top(self) -> None:
         self.write("person_h1.dta", person_frame(0))
         self.write("employ_h1.dta", employ_frame(0))

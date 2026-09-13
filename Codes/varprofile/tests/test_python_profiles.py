@@ -306,7 +306,7 @@ class TestTheTwinBuild(unittest.TestCase):
         header = [cell.value for cell in next(sheet.iter_rows())]
         self.assertEqual(pp.PROFILE_COLUMNS, header[:16])
         self.assertEqual("review_flag", header[15])
-        self.assertEqual("harmonizer_note", header[-1])
+        self.assertEqual(["harmonizer_note", "label_source"], header[-2:])
 
     def test_the_workbook_carries_no_engine_marker(self) -> None:
         """Engine attribution lives in the result dict and the logs

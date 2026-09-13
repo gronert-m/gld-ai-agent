@@ -142,6 +142,39 @@ class DigestCase(unittest.TestCase):
         self.assertIn("not a command requests may run", brief)
         self.assertIn("there is no console log", brief)
 
+    def test_a_timeout_reports_partial_work_and_preserved_console(self):
+        self.write_status(exit_code=None, timed_out=True,
+                          error="run exceeded 7200s timeout; stopped before completion")
+        (self.result / "console.log").write_text("profiles started\n")
+        brief = digest.build_brief(self.result)
+        self.assertIn("TIMED OUT", brief)
+        self.assertIn("The command started but did not complete", brief)
+        self.assertIn("Partial console output is preserved in console.log", brief)
+        self.assertNotIn("Why nothing ran", brief)
+        self.assertNotIn("refused", brief)
+
+    def test_legacy_timeout_status_does_not_claim_nothing_ran(self):
+        self.write_status(exit_code=None,
+                          refused="still running after 7200s; killed")
+        brief = digest.build_brief(self.result)
+        self.assertIn("TIMED OUT", brief)
+        self.assertIn("No partial console output was captured", brief)
+        self.assertNotIn("before running anything", brief)
+
+    def test_a_runner_error_is_a_failure_without_claiming_no_work(self):
+        self.write_status(exit_code=None, error="OSError: runner failed")
+        brief = digest.build_brief(self.result)
+        self.assertIn("FAILED on LAPTOP-1", brief)
+        self.assertIn("Reason: OSError: runner failed", brief)
+        self.assertNotIn("Why nothing ran", brief)
+        self.assertNotIn("exit code None", brief)
+
+    def test_no_exit_status_is_incomplete(self):
+        self.write_status(exit_code=None)
+        brief = digest.build_brief(self.result)
+        self.assertIn("incomplete on LAPTOP-1", brief)
+        self.assertNotIn("exit 0", brief)
+
     def test_a_half_written_report_is_named_not_trusted(self):
         self.write_status()
         (self.result / "console.log").write_text("", encoding="utf-8")

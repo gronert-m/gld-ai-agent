@@ -75,9 +75,9 @@ import gld_settings  # noqa: E402
 import runlog  # noqa: E402
 import ui  # noqa: E402
 from run_readiness import (  # noqa: E402
-    CONSENT_CONTRACT, OUT_DIRNAME, ask_to, board_row, detect_model_backend,
+    CONSENT_CONTRACT, OUT_DIRNAME, ask_to, detect_model_backend,
     ensure_dependencies, find_stata, find_work_folder, format_elapsed,
-    load_json, model_steps_plan, print_board, run_step, step_consent,
+    load_json, model_steps_plan, run_step, step_consent,
     _as_int,
 )
 
@@ -86,6 +86,19 @@ from run_readiness import (  # noqa: E402
 # needed to compare them: data-check says OK, doc-review says PROCEED.
 CLEAN_STATE = {"data": "OK", "doc": "PROCEED"}
 CHECK_NAME = {"data": "Data check", "doc": "Doc check"}
+
+# Prep runs independently of readiness, including when main is called twice
+# in one process. Only this run's outcomes may decide its exit status.
+_PREP_BOARD: list[tuple[str, str, str, str]] = []
+
+
+def board_row(mark: str, step: str, finding: str, elapsed: str = "") -> None:
+    _PREP_BOARD.append((mark, step, finding, elapsed))
+
+
+def print_board() -> None:
+    if _PREP_BOARD:
+        ui.step_table(_PREP_BOARD)
 
 
 def last_check_state(metadata_dir: Path, which: str) -> str | None:
@@ -124,11 +137,13 @@ def build_the_profiles(survey: Path, out_root: Path) -> None:
     the labels into the workbook does.
     """
     ui.step("variable and categories profile")
+    started = time.perf_counter()
     try:
         sys.path.insert(0, str(CODES / "varprofile"))
         import build_profiles  # noqa: PLC0415
     except Exception as exc:  # noqa: BLE001
         print(f"   not built: the module would not load ({exc})")
+        board_row("FAIL", "variable and categories profile", "module could not be imported")
         return
     stata_exe, why = find_stata()
     # The Python engine is primary, on Angelo's direction, with the
@@ -147,14 +162,22 @@ def build_the_profiles(survey: Path, out_root: Path) -> None:
                                           engine="stata")
     except Exception as exc:  # noqa: BLE001 - a profiler fault is not a crash
         print(f"   not built: {type(exc).__name__}: {exc}")
+        board_row("FAIL", "variable and categories profile", f"not built: {exc}",
+                  format_elapsed(time.perf_counter() - started))
         return
     if result["status"] == "built":
         print(f"   {len(result.get('datasets', []))} dataset(s) "
               f"profiled. Compiled in {result['workbook']}")
+        board_row("ok", "variable and categories profile",
+                  f"{len(result.get('datasets', []))} dataset(s) profiled",
+                  format_elapsed(time.perf_counter() - started))
         return
     print(f"   not built: {result['reason'] or result['status']}")
     print("   The completeness check still runs; it reads the datasets "
           "directly.")
+    board_row("skip" if result["status"] == "no_datasets" else "FAIL",
+              "variable and categories profile", result["reason"] or result["status"],
+              format_elapsed(time.perf_counter() - started))
 
 
 def group_label_proposals(outcome: dict) -> list[dict]:
@@ -266,11 +289,14 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
     A run with no keyboard writes nothing and logs nothing. A logged
     decline is a person's decision, and silence has no person behind it.
     """
+    if not kinds or not label_gaps:
+        return
     try:
         sys.path.insert(0, str(CODES / "varprofile"))
         import workbook_labels  # noqa: PLC0415
     except Exception as exc:  # noqa: BLE001
         print(f"   labels not written: the module would not load ({exc})")
+        board_row("FAIL", "labels into the variable profile", "module could not be imported")
         return
 
     reports = [Path(target) / "document_label_proposals.json"
@@ -309,6 +335,7 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
         outcome = workbook_labels.plan(book, proposals)
     except Exception as exc:  # noqa: BLE001 - a bad workbook is not a crash
         print(f"   {book.name} could not be read: {type(exc).__name__}: {exc}")
+        board_row("FAIL", "labels into the variable profile", f"could not read {book.name}")
         return
     for sheet in outcome["missing"]:
         print(f"   {book.name} has no {sheet} sheet, so it was left alone.")
@@ -419,6 +446,7 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
         written = workbook_labels.apply(book, proposals, keys=chosen_keys)
     except Exception as exc:  # noqa: BLE001
         print(f"   FAILED to write {book.name}: {type(exc).__name__}: {exc}")
+        board_row("FAIL", "labels into the variable profile", f"could not write {book.name}")
         return
     print(f"   {book.name}: {written['filled']} label(s) written, "
           f"{written['marked_raw']} row(s) marked as raw.")
@@ -467,7 +495,9 @@ def completeness_row(totals: dict, datasets: int) -> tuple[str, str]:
     if not datasets:
         return "skip", "no .dta to check"
     finding = (f"{datasets} dataset(s), {totals['unresolved']} unresolved")
-    return ("review" if totals["unresolved"] or totals["failed"] else "ok"), finding
+    if totals["failed"]:
+        return "FAIL", finding + f", {totals['failed']} failed"
+    return ("review" if totals["unresolved"] else "ok"), finding
 
 
 def proposals_row(sure: int, unsure: int, failed: int, datasets: int,
@@ -540,8 +570,9 @@ SENTINEL_LINE = re.compile(
 R_CODE_LINE = re.compile(r"^r\((\d+)\);?$")
 
 # What the three expected failure codes mean, in words. Any other code
-# is reported by its number alone. The exit code of the Stata process is
-# informational only; the log content is the verdict.
+# is reported by its number alone. Exit zero does not prove a clean do-file:
+# the log must also be checked. Nonzero exit means the run did not finish
+# successfully, even if earlier steps printed measurements.
 R_CODE_MEANING = {
     9: "an assert failed",
     106: "a variable type mismatch",
@@ -613,16 +644,16 @@ def verification_row(outcome: dict) -> tuple[str, str]:
         return "ok", f"{verified} step(s) verified"
     if kind == "failed":
         words = failure_words(outcome.get("failure") or {})
-        return "review", f"{verified} verified, 1 failed ({words})"
+        return "FAIL", f"{verified} verified, 1 failed ({words})"
     if kind == "timed_out":
         tail = ("not verified: timed out after "
                 + format_elapsed(outcome.get("timeout_seconds")
                                  or VERIFY_TIMEOUT_SECONDS))
         if verified:
-            return "review", f"{verified} verified, then {tail}"
-        return "review", tail
+            return "FAIL", f"{verified} verified, then {tail}"
+        return "FAIL", tail
     if kind == "no_sentinel":
-        return "review", "the do-file ran but printed no VERIFY line"
+        return "FAIL", "the do-file ran but printed no VERIFY line"
     if kind == "refused":
         return "FAIL", ("the guard refused the do-file: "
                         f"{outcome.get('flagged', 0)} flagged line(s)")
@@ -730,6 +761,11 @@ def verify_assembly_pass(survey: Path, metadata_dir: Path, *,
     """
     ui.step(VERIFY_STEP)
     started = time.perf_counter()
+    try:
+        _remove_current_outputs(metadata_dir, (VERIFICATION_JSON, VERIFICATION_MD))
+    except OSError as exc:
+        board_row("FAIL", VERIFY_STEP, f"could not invalidate the prior result: {exc}")
+        return
     verify_do = Path(metadata_dir) / VERIFY_DO_NAME
     if not verify_do.is_file():
         _skip_verification("no proposed assembly to verify: "
@@ -813,13 +849,23 @@ def verify_assembly_pass(survey: Path, metadata_dir: Path, *,
             outcome["exit_code"] = result.get("exit")
         if result.get("log_path"):
             outcome["log_path"] = str(result["log_path"])
-        if result.get("refused"):
+        if result.get("error"):
+            outcome["outcome"] = "error"
+            outcome["error"] = str(result["error"])
+        elif result.get("refused"):
             outcome["outcome"] = "refused"
             outcome["flagged"] = len(result.get("flagged_lines") or [])
         elif result.get("timed_out"):
             outcome["outcome"] = "timed_out"
         elif parsed["failure"] is not None:
             outcome["outcome"] = "failed"
+        elif result.get("exit") != 0:
+            outcome["outcome"] = "error"
+            if result.get("exit") is None:
+                outcome["error"] = "the runner did not report Stata process completion"
+            else:
+                outcome["error"] = (f"Stata exited with code {result['exit']}; "
+                                    "the assembly run did not finish successfully")
         elif parsed["steps"]:
             outcome["outcome"] = "verified"
         else:
@@ -829,6 +875,8 @@ def verify_assembly_pass(survey: Path, metadata_dir: Path, *,
         write_verification_sidecars(outcome, Path(metadata_dir))
     except OSError as exc:
         print(f"   the sidecars could not be written: {exc}")
+        _remove_current_outputs(metadata_dir, (VERIFICATION_JSON, VERIFICATION_MD))
+        board_row("FAIL", "assembly verification reports", f"could not write results: {exc}")
 
     # The measurements go into the data log. RunLog.record never raises.
     log = runlog.RunLog(Path(metadata_dir), "data", survey.name)
@@ -867,6 +915,44 @@ INTERPRET_STEP = "dataset interpretation"
 INTERPRETATION_JSON = "dataset_interpretation.json"
 INTERPRETATION_MD = "dataset_interpretation.md"
 HYPOTHESES_JSON = "interpretation_hypotheses.json"
+
+RELATIONSHIP_OUTPUTS = (
+    "dataset_relationships.json", "dataset_relationships.md",
+    "DatasetAssembly_PROPOSED.do", VERIFY_DO_NAME,
+    VERIFICATION_JSON, VERIFICATION_MD,
+)
+
+
+def _remove_current_outputs(metadata_dir: Path, names) -> None:
+    """Invalidate only replaceable results; keep caches and append-only logs."""
+    for name in names:
+        (Path(metadata_dir) / name).unlink(missing_ok=True)
+
+
+def _run_relationships(survey: Path, metadata_dir: Path, *,
+                       hypotheses: Path | None = None) -> tuple[int, dict]:
+    """Only a successful run's new report can feed another stage."""
+    cmd = [str(CODES / "relationships" / "dataset_relationships.py"),
+           str(survey), "--out", str(metadata_dir)]
+    if hypotheses is not None:
+        cmd += ["--hypotheses", str(hypotheses)]
+    title = MEASURE_STEP if hypotheses is not None else "dataset relationships"
+    try:
+        _remove_current_outputs(metadata_dir, RELATIONSHIP_OUTPUTS)
+        code = run_step(title, cmd)
+        if code == 0:
+            report = load_json(Path(metadata_dir) / "dataset_relationships.json")
+            if (isinstance(report, dict)
+                    and isinstance(report.get("datasets"), list)
+                    and isinstance(report.get("merge_sets"), list)):
+                return 0, report
+            print(f"   {title} produced no valid current report.")
+            code = 1
+    except Exception as exc:  # a failed step must not expose partial outputs
+        print(f"   {title} failed: {type(exc).__name__}: {exc}")
+        code = 1
+    _remove_current_outputs(metadata_dir, RELATIONSHIP_OUTPUTS)
+    return code, {}
 
 # The second relationships run, the one that measures the hypotheses.
 # One name for its banner and its board row.
@@ -964,10 +1050,14 @@ def relationships_screen(code: int, report: dict, step_name: str,
         return
     dismissed = sum(1 for d in rows_ if d["verdict"] == "DISMISS")
     superseded = sum(1 for d in rows_ if d["verdict"] == "SUPERSEDED")
+    unreadable = sum(1 for d in rows_ if d["verdict"] == "UNREADABLE")
     issues = len(report.get("issues", []))
     finding = (f"{len(rows_)} datasets, {dismissed} to dismiss, "
                f"{superseded} superseded, {issues} issue(s)")
-    board_row("review" if dismissed or superseded or issues else "ok",
+    if unreadable:
+        finding += f", {unreadable} unreadable"
+    board_row("FAIL" if unreadable else
+              "review" if dismissed or superseded or issues else "ok",
               step_name, finding, elapsed)
 
 
@@ -1012,9 +1102,9 @@ def _build_interpretation_adapter(interp, backend: str):
 
 def _find_stata_dir(survey: Path) -> Path | None:
     """The Data/Stata folder the relationships step analyzed."""
-    candidates = sorted(Path(survey).rglob("Data/Stata"))
-    return next((c for c in candidates
-                 if c.is_dir() and any(c.glob("*.dta"))), None)
+    from survey_paths import find_stata_dir
+
+    return find_stata_dir(survey)
 
 
 def _write_hypotheses_file(path: Path, hypotheses: list[dict]) -> None:
@@ -1049,8 +1139,8 @@ def _remove_stale_interpretation(metadata_dir: Path) -> None:
     The remove_stale_outputs doctrine: a declined run must not leave
     yesterday's proposals standing as if they were today's.
     """
-    for name in (INTERPRETATION_JSON, INTERPRETATION_MD, HYPOTHESES_JSON):
-        (Path(metadata_dir) / name).unlink(missing_ok=True)
+    _remove_current_outputs(metadata_dir,
+                            (INTERPRETATION_JSON, INTERPRETATION_MD, HYPOTHESES_JSON))
 
 
 def _record_investigations(metadata_dir: Path, hypotheses: list[dict],
@@ -1100,11 +1190,17 @@ def interpretation_pass(survey: Path, metadata_dir: Path,
     connected them. On a yes the model proposes key hypotheses,
     the pass writes them to a file, and the relationships check runs
     once more to MEASURE them; a proposal the measurement rejects
-    creates no edge. Every failure prints its sentence and the pipeline
-    continues, so the shapes verdict stands on any failure.
+    creates no edge. A model failure leaves the current shape results
+    available. A failed measuring run clears them and its assembly files,
+    so verification cannot consume an older result.
     """
     ui.step(INTERPRET_STEP)
     metadata_dir = Path(metadata_dir)
+    try:
+        _remove_stale_interpretation(metadata_dir)
+    except OSError as exc:
+        board_row("FAIL", INTERPRET_STEP, f"could not invalidate the prior result: {exc}")
+        return
     if live_flag is False:
         print("   skipped: --no-interpret was given. No model call was "
               "made.")
@@ -1191,12 +1287,14 @@ def interpretation_pass(survey: Path, metadata_dir: Path,
     except Exception as exc:  # noqa: BLE001 - the pipeline keeps going
         print(f"   FAILED: {type(exc).__name__}: {exc}. Nothing was "
               "applied, and the shapes verdict stands.")
+        _remove_stale_interpretation(metadata_dir)
         board_row("FAIL", INTERPRET_STEP, f"failed: {type(exc).__name__}")
         return
     if not isinstance(result, dict):
         print("   FAILED: run_interpretation returned "
               f"{type(result).__name__}, not a dict. The shapes verdict "
               "stands.")
+        _remove_stale_interpretation(metadata_dir)
         board_row("FAIL", INTERPRET_STEP, "bad result shape")
         return
 
@@ -1238,18 +1336,14 @@ def interpretation_pass(survey: Path, metadata_dir: Path,
               "Nothing was measured, and the shapes verdict stands.")
         board_row("FAIL", INTERPRET_STEP, "hypotheses file not written")
         return
-    code = run_step(
-        MEASURE_STEP,
-        [str(CODES / "relationships" / "dataset_relationships.py"),
-         str(survey), "--out", str(metadata_dir),
-         "--hypotheses", str(hyp_file)])
+    code, new_report = _run_relationships(survey, metadata_dir, hypotheses=hyp_file)
     print("   the measuring run reads the .dta files a second time; "
           "that cost buys the measurement.")
-    new_report = load_json(metadata_dir / "dataset_relationships.json") or {}
     relationships_screen(code, new_report, MEASURE_STEP)
     if code != 0:
-        print("   the measuring run failed, so nothing was recorded and "
-              "the shapes verdict stands.")
+        print("   the measuring run failed, so nothing was recorded. "
+              "No current assembly is available to verify.")
+        _remove_stale_interpretation(metadata_dir)
         log.record("interpretation", outcome="failed", measured=0,
                    **log_fields)
         board_row("FAIL", INTERPRET_STEP,
@@ -1316,6 +1410,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.set_defaults(labels_live=None, interpret_live=None)
     args = parser.parse_args(argv)
     run_started = time.perf_counter()
+    _PREP_BOARD.clear()
 
     survey = args.survey_dir.resolve()
     if not survey.is_dir():
@@ -1351,6 +1446,8 @@ def main(argv: list[str] | None = None) -> int:
                   "for the Anthropic API.", "dim")
 
     build_the_profiles(survey, out_root)
+    profile_failed = any(mark == "FAIL" and step == "variable and categories profile"
+                         for mark, step, _, _ in _PREP_BOARD)
 
     # -- variable and category completeness ---------------------------------
     ui.step("variable completeness")
@@ -1375,10 +1472,11 @@ def main(argv: list[str] | None = None) -> int:
     totals = {"variables": 0, "complete": 0, "unresolved": 0, "failed": 0}
     datasets: list[Path] = []
     if varcomplete is None:
-        board_row("skip", "variable completeness",
+        board_row("FAIL", "variable completeness",
                   "not run: the module could not be imported")
     else:
-        datasets = sorted(survey.rglob("Data/Stata/*.dta"))
+        stata_dir = _find_stata_dir(survey)
+        datasets = sorted(stata_dir.glob("*.dta")) if stata_dir else []
         if not datasets:
             print("   skipped: no .dta in Data/Stata yet.")
             board_row("skip", "variable completeness", "no .dta in Data/Stata yet")
@@ -1555,37 +1653,55 @@ def main(argv: list[str] | None = None) -> int:
 
     # -- dataset relationships: consider or dismiss, merge, append ----------
     started = time.perf_counter()
-    code = run_step(
-        "dataset relationships",
-        [str(CODES / "relationships" / "dataset_relationships.py"),
-         str(survey), "--out", str(metadata_dir)])
-    report = load_json(metadata_dir / "dataset_relationships.json") or {}
+    _remove_stale_interpretation(metadata_dir)
+    code, report = _run_relationships(survey, metadata_dir)
     relationships_screen(code, report, "dataset relationships",
                          format_elapsed(time.perf_counter() - started))
 
     # -- dataset interpretation: a billable second opinion on the keys ------
-    interpretation_pass(survey, metadata_dir, backend, report,
-                        live_flag=args.interpret_live)
+    if code == 0:
+        interpretation_pass(survey, metadata_dir, backend, report,
+                            live_flag=args.interpret_live)
 
-    # -- assembly verification: the proposed merges, proven by running ------
-    verify_assembly_pass(survey, metadata_dir,
-                         consented_by_flag=args.verify_assembly,
-                         run_started=run_started)
+        # Only an assembly emitted by the current successful relationship
+        # run can remain here. A failed measurement clears it as well.
+        verify_assembly_pass(survey, metadata_dir,
+                             consented_by_flag=args.verify_assembly,
+                             run_started=run_started)
+    else:
+        reason = "the current relationships check failed"
+        board_row("skip", INTERPRET_STEP, reason)
+        board_row("skip", VERIFY_STEP, reason)
 
-    write_labels_to_workbook(survey, label_gaps,
-                             getattr(args, "workbook", None), metadata_dir,
-                             kinds=frozenset(
-                                 ({"variables"} if fill_variables else set())
-                                 | ({"values"} if fill_categories else set())))
+    if profile_failed:
+        board_row("skip", "labels into the variable profile",
+                  "the profile refresh failed; the existing workbook was left unchanged")
+    else:
+        write_labels_to_workbook(survey, label_gaps,
+                                 getattr(args, "workbook", None), metadata_dir,
+                                 kinds=frozenset(
+                                     ({"variables"} if fill_variables else set())
+                                     | ({"values"} if fill_categories else set())))
 
     ui.step("summary")
     print_board()
-    ui.styled(f"\nDone. Reports are under {out_root}", wrap=False)
+    failed = {row[1] for row in _PREP_BOARD if row[0] == "FAIL"}
+    review = sum(row[0] == "review" for row in _PREP_BOARD)
+    skipped = sum(row[0] == "skip" for row in _PREP_BOARD)
+    status = 1 if failed else 0
+    if failed:
+        ending = (f"Preparation finished with {len(failed)} failed step(s): "
+                  + ", ".join(sorted(failed)) + ".")
+    else:
+        ending = "Preparation checks completed."
+    ui.styled(f"\n{ending} {review} step(s) need review; {skipped} skipped. "
+              f"Reports are under {out_root}", wrap=False)
     if args.no_chat:
-        return 0
+        return status
     print("\n=== harmonization-prep agent ===")
-    return subprocess.run(build_chat_command(
+    chat_code = subprocess.run(build_chat_command(
         metadata_dir, docreview_dir, survey, args.provider)).returncode
+    return status or chat_code
 
 
 if __name__ == "__main__":

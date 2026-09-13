@@ -618,8 +618,6 @@ def build_from_datasets(project_root: Path, stata_dir: Path, stub: str,
     if not candidate_csv.is_file():
         return finish("build_candidate_mapping.py wrote no candidate CSV")
 
-    if workbook.exists():
-        workbook.unlink()
     reason = _run_script(
         python_exe, scripts / "build_harmonizer_workbook.py",
         ["--project-root", str(project_root), "--output-stub", stub,

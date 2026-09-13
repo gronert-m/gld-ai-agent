@@ -41,6 +41,7 @@ import gld_settings
 import runlog
 import stata_exec
 import ui
+from survey_paths import find_stata_dir
 
 # The comparison engine is datacheck's, imported rather than rewritten, so the
 # chat and the pipeline can never disagree about what "the same data" means.
@@ -2755,9 +2756,9 @@ class SurveyTools:
         """
         if self.metadata_dir is None:
             return _NO_LOG_HOME
-        stata_dir = self.root / "Data" / "Stata"
-        datasets = (sorted(stata_dir.glob("*.dta"))
-                    if stata_dir.is_dir() else [])
+        stata_dir = find_stata_dir(self.root)
+        datasets = (sorted(path for path in stata_dir.glob("*.dta")
+                           if path.is_file()) if stata_dir is not None else [])
         if len(datasets) < 2:
             return (f"Data/Stata holds {len(datasets)} dataset(s), and a "
                     "relationship needs two. Nothing ran and nothing was "

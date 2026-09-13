@@ -410,6 +410,15 @@ class TestFailurePaths(InterpretCase):
             text = (self.metadata / name).read_text(encoding="utf-8")
             self.assertNotIn("YESTERDAY_HYP", text)
 
+    def test_missing_relationship_report_clears_old_sidecars_before_failing(self):
+        self.seed_stale_sidecars()
+        (self.metadata / "dataset_relationships.json").unlink()
+        adapter = FakeAdapter([])
+        with self.assertRaises(FileNotFoundError):
+            self.run_step(adapter)
+        for name in interp.OUTPUT_NAMES:
+            self.assertFalse((self.metadata / name).exists(), name)
+
     def test_model_call_failed_leaves_no_partial_sidecar(self) -> None:
         self.seed_stale_sidecars()
         adapter = FakeAdapter([RuntimeError("the gateway refused")])

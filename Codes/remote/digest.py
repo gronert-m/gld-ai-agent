@@ -127,6 +127,16 @@ def _duration(status: dict) -> str:
     return f"{seconds // 60}m {seconds % 60}s"
 
 
+def timeout_reason(status: dict) -> str:
+    """Recognize current timeout records and the old refused-shaped ones."""
+    if status.get("timed_out"):
+        return str(status.get("error") or "the run exceeded its time limit")
+    legacy = str(status.get("refused") or "")
+    if legacy.startswith("still running after ") and legacy.endswith("; killed"):
+        return legacy
+    return ""
+
+
 def _freshness(path: Path, started: float | None,
                finished: float | None) -> str:
     """'this run', 'earlier', or 'unknown' for one carried-back file."""
@@ -342,7 +352,9 @@ def build_brief(result_dir: Path) -> str:
     survey = _survey_name(status)
     machine = str(status.get("machine") or "an unknown machine")
     exit_code = status.get("exit_code")
-    refused = status.get("refused")
+    timed_out = timeout_reason(status)
+    refused = status.get("refused") if not timed_out else None
+    error_reason = status.get("error")
 
     console_path = result_dir / "console.log"
     console = ""
@@ -374,15 +386,22 @@ def build_brief(result_dir: Path) -> str:
 
     # The verdict line. mailbox_status quotes it, so it stands alone.
     subject = f"{command} on {survey}" if survey else command
-    if refused:
+    if timed_out:
+        lines.append(f"{subject}: TIMED OUT on {machine}. {timed_out}.")
+    elif error_reason:
+        lines.append(f"{subject}: FAILED on {machine}. {error_reason}")
+    elif refused:
         lines.append(f"{subject}: refused on {machine}. {refused}")
     elif exit_code == 0:
         word = facts.get("readiness", "")
         tail = f" ({word})" if word else ""
         lines.append(f"{subject}: exit 0 on {machine}.{tail}")
-    else:
+    elif exit_code is not None:
         lines.append(f"{subject}: FAILED with exit code {exit_code} "
                      f"on {machine}.")
+    else:
+        lines.append(f"{subject}: incomplete on {machine}; "
+                     "no exit code was recorded.")
     when = str(status.get("started_at") or "")[:16].replace("T", " ")
     took = _duration(status)
     if when:
@@ -408,14 +427,24 @@ def build_brief(result_dir: Path) -> str:
         lines += headline
         lines.append("")
 
-    if refused:
+    if timed_out:
+        lines.append("## Run stopped before completion")
+        lines.append("The command started but did not complete. Some steps "
+                     "may have run; review the available reports and log "
+                     "before retrying.")
+        lines.append("Partial console output is preserved in console.log."
+                     if console else "No partial console output was captured.")
+        lines.append("")
+    elif refused:
         lines.append("## Why nothing ran")
         lines.append("The watcher refused the request before running "
                      "anything, so there is no console log.")
         lines.append(f"Reason: {refused}")
         lines.append("")
-    elif exit_code not in (0, None):
+    elif error_reason or exit_code not in (0, None):
         lines.append("## Error")
+        if error_reason:
+            lines.append(f"Reason: {error_reason}")
         error = facts.get("first_error") or facts.get("last_line")
         if error:
             lines.append("First error line from the console:")

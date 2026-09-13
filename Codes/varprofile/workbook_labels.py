@@ -18,9 +18,10 @@ delivered.
 Every row gets a ``label_source`` column saying where its label came from:
 
     raw                 the label came with the dataset
+    reviewed            a person filled a previously missing label
     proposed (sure)     a model read it out of the survey's own documents
     proposed (unsure)   a model inferred it and said so
-    (blank)             still unlabelled, and nothing was found
+    missing or (blank)  still unlabelled, and nothing was found
 
 That column is what keeps the sheet honest once a proposal is written into
 the same cell a raw label would occupy. Without it the workbook would
@@ -41,6 +42,7 @@ VALUES_SHEET = "categorical_values"
 SOURCE_COLUMN = "label_source"
 
 RAW = "raw"
+REVIEWED = "reviewed"
 SURE = "proposed (sure)"
 UNSURE = "proposed (unsure)"
 
@@ -172,14 +174,16 @@ def _plan_sheet(sheet, label_column: str, key_of, lookup) -> list[dict]:
     changes: list[dict] = []
     for row in range(2, sheet.max_row + 1):
         marked = sheet.cell(row, source_at).value if source_at else None
-        if not _blank(marked):
+        if not _blank(marked) and marked != "missing":
             # An earlier run already decided about this row. Deciding again
             # would relabel a proposal as raw the moment it was written.
             continue
         key = key_of(sheet, headers, row)
         label = sheet.cell(row, label_at).value
         if not _blank(label):
-            changes.append({"row": row, "mark": RAW, "label": None,
+            changes.append({"row": row,
+                            "mark": REVIEWED if marked == "missing" else RAW,
+                            "label": None,
                             "key": key})
             continue
         found = lookup.get(key)
@@ -215,7 +219,8 @@ def plan(workbook_path: Path | str, proposals: dict) -> dict:
     book = openpyxl.load_workbook(path)
     try:
         result: dict[str, Any] = {"workbook": str(path), "sheets": {},
-                                  "filled": 0, "marked_raw": 0, "missing": []}
+                                  "filled": 0, "marked_raw": 0,
+                                  "marked_reviewed": 0, "missing": []}
         for sheet_name, label_column, key_of, lookup in (
                 (PROFILE_SHEET, "variable_label", _variable_key,
                  proposals["variables"]),
@@ -229,11 +234,13 @@ def plan(workbook_path: Path | str, proposals: dict) -> dict:
                 "filled": len(filled),
                 "sure": sum(1 for c in filled if c["mark"] == SURE),
                 "unsure": sum(1 for c in filled if c["mark"] == UNSURE),
-                "marked_raw": len(changes) - len(filled),
+                "marked_raw": sum(c["mark"] == RAW for c in changes),
+                "marked_reviewed": sum(c["mark"] == REVIEWED for c in changes),
                 "changes": changes,
             }
             result["filled"] += len(filled)
-            result["marked_raw"] += len(changes) - len(filled)
+            result["marked_raw"] += result["sheets"][sheet_name]["marked_raw"]
+            result["marked_reviewed"] += result["sheets"][sheet_name]["marked_reviewed"]
         return result
     finally:
         book.close()
@@ -276,12 +283,15 @@ def apply(workbook_path: Path | str, proposals: dict,
             detail["filled"] = len(filled)
             detail["sure"] = sum(1 for c in filled if c["mark"] == SURE)
             detail["unsure"] = sum(1 for c in filled if c["mark"] == UNSURE)
-            detail["marked_raw"] = len(kept) - len(filled)
+            detail["marked_raw"] = sum(c["mark"] == RAW for c in kept)
+            detail["marked_reviewed"] = sum(c["mark"] == REVIEWED for c in kept)
         outcome["filled"] = sum(d["filled"]
                                 for d in outcome["sheets"].values())
         outcome["marked_raw"] = sum(d["marked_raw"]
                                     for d in outcome["sheets"].values())
-    if not outcome["filled"] and not outcome["marked_raw"]:
+        outcome["marked_reviewed"] = sum(d["marked_reviewed"]
+                                         for d in outcome["sheets"].values())
+    if not (outcome["filled"] or outcome["marked_raw"] or outcome["marked_reviewed"]):
         outcome["written"] = False
         return outcome
 

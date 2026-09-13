@@ -134,6 +134,12 @@ waive it, open the agent, or leave it.
 
 ## The record of what happened
 
+**Review archive.** The `review_archive` sheet in a refreshed harmonizer
+workbook. It retains previous rows that disappeared or whose source
+metadata changed, including their review decisions and notes. A changed
+variable is marked `needs_review` in the current profile; the earlier
+decision remains readable in the archive.
+
 **Run log.** The survey's memory: one line per decision and per
 change, kept in two files that are never rewritten, only added to.
 

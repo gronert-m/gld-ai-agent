@@ -29,11 +29,20 @@ def ensure_fixtures() -> None:
         make_fixtures.main()
 
 
+# The filing destinations the clean fixture must always have. Git stores
+# files, not folders, so an empty destination folder never reaches a
+# fresh clone. A test that writes into one then fails on a new machine
+# and passes on a checkout where an earlier run left the folder behind.
+FILING_FOLDERS = ("Questionnaires", "Technical")
+
+
 def ensure_clean_fixtures() -> None:
     """Generate the clean write-path fixture if missing (idempotent)."""
     if not (CLEAN_DOC / "GEO_2024_LFS_annual_report.pdf").exists() or not CLEAN_RESPONSES.exists():
         import make_fixtures
         make_fixtures.build_clean_fixture()
+    for folder in FILING_FOLDERS:
+        (CLEAN_DOC / folder).mkdir(parents=True, exist_ok=True)
 
 
 def copy_clean_survey(base: Path) -> Path:

@@ -323,6 +323,39 @@ class VerbCase(unittest.TestCase):
         self.assertEqual("dead_end", entry["outcome"])
         self.assertEqual(REJECTION_LINE, entry["measurement"])
 
+    def test_container_chat_uses_the_same_nested_data_as_prep(self):
+        import run_harmonization_prep as prep
+
+        container = self.survey.parent / "SCN_2024_LFS"
+        container.mkdir()
+        nested = container / self.survey.name
+        self.survey.rename(nested)
+        metadata = container / "Work" / "harmonization-readiness" / "metadata"
+        metadata.mkdir(parents=True)
+        self.meta = metadata
+        self.tools = st.SurveyTools(container, metadata)
+        measured = []
+
+        def analyze(stata_dir, hypotheses):
+            measured.append(stata_dir)
+            return confirming_report()
+
+        reply = self.run_verb(self.ready_outcome(), analyze=analyze)
+        selected = prep._find_stata_dir(container.resolve())
+        self.assertEqual(nested.resolve() / "Data" / "Stata", selected)
+        self.assertEqual(selected, self.module.seen[0]["stata_dir"])
+        self.assertEqual([selected], measured)
+        self.assertEqual(container.resolve(), self.module.seen[0]["doc_root"])
+        self.assertIn("confirmed 1 and rejected 0", reply)
+
+    def test_nested_data_decline_still_makes_no_model_call(self):
+        container = self.survey.parent
+        self.tools = st.SurveyTools(container, self.meta)
+        reply = self.run_verb(self.ready_outcome(), confirm=lambda _: "no")
+        self.assertIn("did not confirm", reply)
+        self.assertEqual(0, self.adapter.calls)
+        self.assertEqual([], self.module.seen)
+
     def test_the_run_log_carries_one_interpretation_entry(self):
         self.run_verb(self.ready_outcome(cache_hits=1),
                       analyze=lambda _stata, _hyps: confirming_report())

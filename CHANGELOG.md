@@ -17,6 +17,40 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-13 — Preserve preparation reviews and report what actually ran (`8be4fe0`)
+
+**What changed.** Refreshing the harmonizer workbook preserves review
+decisions, notes, selected targets, and proposed labels. A complete new
+workbook replaces the previous file only after it has been written and
+checked; changed or removed reviewed rows remain in a review archive.
+If someone saves new review work during the refresh, the refresh stops
+and keeps that newer workbook.
+Numeric codes without source labels stay available for label proposals,
+while genuine source labels remain protected. Preparation and its chat
+use the same raw dataset-folder lookup, including the usual nested survey
+container layout.
+
+Relationship checks invalidate their previous generated reports and
+assembly scripts before a new run. A failed check cannot pass yesterday's
+assembly to interpretation or verification. Failed preparation steps now
+produce an incomplete-run message and a nonzero exit code. Chat no longer
+claims every action completed at its turn limit. Remote timeouts retain
+partial console output and are reported as interrupted runs, separately
+from requests refused before starting.
+
+**Why.** A rerun could erase a harmonizer's review work, old assembly files
+could appear current after a failure, and missing category meanings could
+look filled because their numeric codes occupied the label cells. Success
+messages also hid failed or unfinished work, and chat could fail to find
+the same files preparation had just analyzed.
+
+**What you will see.** Existing review work survives a refresh. Source
+changes that affect reviewed rows remain visible in `review_archive` and
+need review again. Missing numeric category labels can receive proposals.
+A failed or skipped current stage cannot present an old assembly as new,
+and the closing message, chat pause, and remote brief describe the outcome
+that actually occurred.
+
 ## 2026-09-12 — The model interprets the datasets; the code verifies (`aa723c0`)
 
 **What changed.** Harmonization prep gains a dataset interpretation
