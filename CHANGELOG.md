@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-13 — Preserve preparation reviews and report what actually ran
+## 2026-09-13 — Preserve preparation reviews and report what actually ran (`8be4fe0`)
 
 **What changed.** Refreshing the harmonizer workbook preserves review
 decisions, notes, selected targets, and proposed labels. A complete new
