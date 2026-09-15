@@ -1,0 +1,10 @@
+{
+  "id": "20260915-211406-verify-folder-alias",
+  "command": "verify-folder-alias",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS",
+  "args": [],
+  "note": "Temporary synthetic Python/Stata and mailbox retrieval check for short output paths; no survey observations or model calls. Delete request and results after retrieval.",
+  "billable_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-15T21:14:06.227618+00:00"
+}
