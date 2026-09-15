@@ -45,13 +45,14 @@ class MailboxStatusCase(unittest.TestCase):
         }), encoding="utf-8")
 
     def write_result(self, run_id: str, exit_code=0, refused=None,
-                     brief_line=None, age_seconds: float = 60):
+                     brief_line=None, age_seconds: float = 60, **extra):
         folder = self.results / run_id
         folder.mkdir()
         status = {"id": run_id, "exit_code": exit_code,
                   "finished_at": _iso(self.now - age_seconds)}
         if refused:
             status["refused"] = refused
+        status.update(extra)
         (folder / "status.json").write_text(json.dumps(status),
                                             encoding="utf-8")
         if brief_line:
@@ -93,6 +94,24 @@ class MailboxStatusCase(unittest.TestCase):
         self.write_result("20260910-101010-x", exit_code=None,
                           refused="no folder at X")
         self.assertIn("20260910-101010-x: refused", self.text())
+
+    def test_current_and_legacy_timeouts_override_old_misleading_briefs(self):
+        for run_id, extra in (("current", {"timed_out": True,
+                                           "error": "time limit exceeded"}),
+                              ("legacy", {"refused":
+                                          "still running after 7200s; killed"})):
+            self.write_result(run_id, exit_code=None,
+                              brief_line="refused before running anything",
+                              **extra)
+        text = self.text()
+        self.assertIn("current: timed out", text)
+        self.assertIn("legacy: timed out", text)
+        self.assertIn("The run is incomplete", text)
+        self.assertNotIn("refused before running anything", text)
+
+    def test_runner_errors_are_failures(self):
+        self.write_result("failed", exit_code=None, error="OSError: failed")
+        self.assertIn("failed: failed", self.text())
 
     def test_no_heartbeat_names_the_laptop(self):
         # The heartbeat is local to the machine that runs the

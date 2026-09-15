@@ -39,11 +39,12 @@ COPIED = ("do", "scripts")
 
 def raw_stata_dir(survey_root: Path | str) -> Path | None:
     """The ``_M`` folder's Data/Stata, which is what the profiler reads."""
-    candidates = sorted(Path(survey_root).rglob("Data/Stata"))
-    for path in candidates:
-        if path.is_dir() and any(path.glob("*.dta")):
-            return path
-    return None
+    readiness = str(CODES / "readiness")
+    if readiness not in sys.path:
+        sys.path.insert(0, readiness)
+    from survey_paths import find_stata_dir
+
+    return find_stata_dir(Path(survey_root))
 
 
 def raw_files(stata_dir: Path | str) -> list[str]:

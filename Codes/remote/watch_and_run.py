@@ -176,6 +176,17 @@ def pending_requests() -> list[dict]:
     return out
 
 
+def _console_output(stdout, stderr) -> str:
+    # TimeoutExpired can carry bytes even when the runner uses text=True.
+    def as_text(value) -> str:
+        if isinstance(value, bytes):
+            return value.decode("utf-8", errors="replace")
+        return value or ""
+
+    out, err = as_text(stdout), as_text(stderr)
+    return out + ("\n--- stderr ---\n" + err if err else "")
+
+
 def run_request(request: dict, runner=subprocess.run,
                 push_logs: bool = True) -> dict:
     """Run one request. Writes runs/results/<id>/ and returns the status."""
@@ -238,16 +249,17 @@ def run_request(request: dict, runner=subprocess.run,
                               timeout=RUN_TIMEOUT_SECONDS,
                               stdin=subprocess.DEVNULL, env=env)
             status["exit_code"] = completed.returncode
-            console = (completed.stdout or "") + \
-                ("\n--- stderr ---\n" + completed.stderr
-                 if completed.stderr else "")
-        except subprocess.TimeoutExpired:
+            console = _console_output(completed.stdout, completed.stderr)
+        except subprocess.TimeoutExpired as exc:
             status["exit_code"] = None
-            status["refused"] = f"still running after {RUN_TIMEOUT_SECONDS}s; killed"
-            console = ""
+            status["timed_out"] = True
+            status["timeout_seconds"] = RUN_TIMEOUT_SECONDS
+            status["error"] = (f"run exceeded {RUN_TIMEOUT_SECONDS}s timeout; "
+                               "stopped before completion")
+            console = _console_output(exc.output, exc.stderr)
         except Exception as exc:  # noqa: BLE001 - the status must be written
             status["exit_code"] = None
-            status["refused"] = f"{type(exc).__name__}: {exc}"
+            status["error"] = f"{type(exc).__name__}: {exc}"
             console = ""
         if push_logs:
             (out_dir / "console.log").write_text(console, encoding="utf-8")
@@ -381,6 +393,7 @@ def main(argv: list[str] | None = None) -> int:
             _write_heartbeat("git pull failed; did not run.")
             return 1
         ran = []
+        failed = False
         for request in pending_requests():
             print(f"running {request['id']} ...")
             status = run_request(request,
@@ -389,9 +402,19 @@ def main(argv: list[str] | None = None) -> int:
                 # A brief quotes console lines and report numbers, so
                 # --status-only (keep the logs local) skips it too.
                 _write_brief(RESULTS / request["id"])
-            word = (f"exit {status['exit_code']}"
-                    if status.get("exit_code") is not None
-                    else f"refused: {status.get('refused')}")
+            if status.get("timed_out"):
+                word = f"timed out: {status.get('error')}"
+            elif status.get("refused"):
+                word = f"refused: {status['refused']}"
+            elif status.get("error"):
+                word = f"failed: {status['error']}"
+            elif status.get("exit_code") is not None:
+                word = f"exit {status['exit_code']}"
+            else:
+                word = "incomplete: no exit code"
+            failed = failed or status.get("exit_code") != 0 or bool(
+                status.get("timed_out") or status.get("refused")
+                or status.get("error"))
             print(f"  {word}")
             ran.append((request["id"], word))
             try:
@@ -418,7 +441,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         lock.close()
         LOCK.unlink(missing_ok=True)
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

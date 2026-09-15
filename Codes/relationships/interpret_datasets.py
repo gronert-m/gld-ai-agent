@@ -763,6 +763,7 @@ def run_interpretation(stata_dir: Path, metadata_dir: Path,
     stata_dir = Path(stata_dir)
     metadata_dir = Path(metadata_dir)
     doc_root = Path(doc_root)
+    remove_stale_outputs(metadata_dir)
     report = load_relationships(metadata_dir)
     summaries = load_completeness(metadata_dir)
     survey_id = str((summaries[0].get("survey") if summaries else None)
@@ -864,7 +865,11 @@ def run_interpretation(stata_dir: Path, metadata_dir: Path,
 
 
 def _finish(result: dict[str, Any], metadata_dir: Path) -> None:
-    write_sidecars(result, metadata_dir)
+    try:
+        write_sidecars(result, metadata_dir)
+    except OSError:
+        remove_stale_outputs(metadata_dir)
+        raise
     _record_runlog(result, metadata_dir)
 
 

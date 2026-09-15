@@ -156,9 +156,16 @@ class TestReferenceLaunch(unittest.TestCase):
             survey = root / "GEO_2023_LFS"
             survey.mkdir()
             runner = mock.Mock(return_value=mock.Mock(returncode=0))
+
+            def relationship_result(title, command):
+                output = Path(command[command.index("--out") + 1])
+                (output / "dataset_relationships.json").write_text(
+                    json.dumps({"datasets": [], "merge_sets": [], "appends": []}))
+                return 0
+
             with mock.patch.object(prep, "ensure_dependencies"), \
                     mock.patch.object(prep, "build_the_profiles"), \
-                    mock.patch.object(prep, "run_step", return_value=0), \
+                    mock.patch.object(prep, "run_step", side_effect=relationship_result), \
                     mock.patch.object(prep, "interpretation_pass"), \
                     mock.patch.object(prep, "verify_assembly_pass"), \
                     mock.patch.object(prep, "detect_model_backend", return_value=None), \

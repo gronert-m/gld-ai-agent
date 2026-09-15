@@ -254,6 +254,19 @@ class TestTheTriggerInThePass(PassCase):
         self.assertIn("--no-interpret was given", screen)
         self.assertEqual(0, module.run_interpretation.call_count)
 
+    def test_all_early_skips_invalidate_old_interpretation_results(self):
+        cases = [({}, None, None), (two_singletons_report(), False, None),
+                 (two_singletons_report(), None, mock.Mock(side_effect=EOFError))]
+        for report, flag, asker in cases:
+            with self.subTest(flag=flag, report=bool(report)):
+                for name in (prep.INTERPRETATION_JSON, prep.INTERPRETATION_MD,
+                             prep.HYPOTHESES_JSON):
+                    (self.metadata / name).write_text("old success")
+                self.run_pass(report, self.fake_module(), live_flag=flag, ask=asker)
+                for name in (prep.INTERPRETATION_JSON, prep.INTERPRETATION_MD,
+                             prep.HYPOTHESES_JSON):
+                    self.assertFalse((self.metadata / name).exists(), name)
+
 
 class TestTheConsent(PassCase):
     def test_a_decline_logs_the_exact_question_and_makes_zero_calls(self) -> None:
@@ -506,11 +519,14 @@ class TestTheConfirmedPath(PassCase):
         module = self.fake_module(self.result)
 
         def failing_run(title: str, cmd: list, quiet: bool = False) -> int:
+            (self.metadata / prep.VERIFY_DO_NAME).write_text("partial assembly")
             return 7
 
         screen = self.run_pass(two_singletons_report(), module,
                                live_flag=True, run_step=failing_run)
-        self.assertIn("the shapes verdict stands", screen)
+        self.assertIn("No current assembly is available", screen)
+        self.assertFalse((self.metadata / prep.VERIFY_DO_NAME).exists())
+        self.assertFalse((self.metadata / prep.HYPOTHESES_JSON).exists())
         self.assertEqual(
             0, self.fake_tools.record_interpretation_results.call_count)
         row = {r[1]: r for r in self.rows}[prep.INTERPRET_STEP]

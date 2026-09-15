@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -261,6 +263,142 @@ class TestSimpleGapBlocks(unittest.TestCase):
         self.assertIn("v8", line)
         self.assertNotIn("v9", line)
         self.assertIn("and 4 more in the report", line)
+
+
+class TestCurrentRunResults(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.survey = Path(self.tmp.name) / "SVY"
+        (self.survey / "Data" / "Stata").mkdir(parents=True)
+        self.metadata = self.survey / "Work" / prep.OUT_DIRNAME / "metadata"
+        self.metadata.mkdir(parents=True)
+
+    def seed_old_results(self):
+        for name in (*prep.RELATIONSHIP_OUTPUTS, prep.INTERPRETATION_JSON,
+                     prep.INTERPRETATION_MD, prep.HYPOTHESES_JSON):
+            (self.metadata / name).write_text("old result")
+        (self.metadata / "data_log.jsonl").write_text("history\n")
+        (self.metadata / "interpretation_answers.json").write_text("cache")
+
+    def run_main(self, stepper, *, profile_mark="ok", chat=False,
+                 interpretation=None):
+        output = io.StringIO()
+        interpreter = interpretation or mock.Mock()
+        verifier = mock.Mock()
+        self.workbook_writer = mock.Mock()
+        with mock.patch.object(prep, "ensure_dependencies"), \
+                mock.patch.object(prep, "last_check_state", side_effect=lambda m, w: prep.CLEAN_STATE[w]), \
+                mock.patch.object(prep, "detect_model_backend", return_value="anthropic"), \
+                mock.patch.object(prep, "build_the_profiles", side_effect=lambda *a: prep.board_row(profile_mark, "variable and categories profile", "fixture")), \
+                mock.patch.object(prep, "run_step", side_effect=stepper), \
+                mock.patch.object(prep, "interpretation_pass", interpreter), \
+                mock.patch.object(prep, "verify_assembly_pass", verifier), \
+                mock.patch.object(prep, "write_labels_to_workbook", self.workbook_writer), \
+                mock.patch.object(prep.subprocess, "run", return_value=mock.Mock(returncode=0)), \
+                contextlib.redirect_stdout(output):
+            args = [str(self.survey), "--no-labels", "--interpret-live", "--no-install"]
+            code = prep.main(args + ([] if chat else ["--no-chat"]))
+        return code, output.getvalue(), interpreter, verifier
+
+    def empty_success(self, *args):
+        (self.metadata / "dataset_relationships.json").write_text(
+            json.dumps({"datasets": [], "merge_sets": []}))
+        return 0
+
+    def test_failed_relationships_remove_stale_and_partial_outputs_and_block_dependents(self):
+        self.seed_old_results()
+
+        def fail(*args):
+            (self.metadata / prep.VERIFY_DO_NAME).write_text("partial new output")
+            return 7
+
+        code, screen, interpreter, verifier = self.run_main(fail)
+        self.assertEqual(1, code)
+        interpreter.assert_not_called()
+        verifier.assert_not_called()
+        for name in (*prep.RELATIONSHIP_OUTPUTS, prep.INTERPRETATION_JSON,
+                     prep.INTERPRETATION_MD, prep.HYPOTHESES_JSON):
+            self.assertFalse((self.metadata / name).exists(), name)
+        self.assertEqual("history\n", (self.metadata / "data_log.jsonl").read_text())
+        self.assertEqual("cache", (self.metadata / "interpretation_answers.json").read_text())
+        self.assertIn("failed step", screen)
+        self.assertNotIn("Done.", screen)
+
+    def test_exit_zero_without_a_fresh_report_is_a_failure(self):
+        self.seed_old_results()
+        code, _, interpreter, verifier = self.run_main(lambda *a: 0)
+        self.assertEqual(1, code)
+        interpreter.assert_not_called()
+        verifier.assert_not_called()
+
+    def test_profile_failure_survives_successful_later_steps_and_chat(self):
+        for chat in (False, True):
+            with self.subTest(chat=chat):
+                code, screen, _, _ = self.run_main(self.empty_success,
+                                                  profile_mark="FAIL", chat=chat)
+                self.assertEqual(1, code)
+                self.assertIn("variable and categories profile", screen)
+                self.assertIn("1 failed step", screen)
+
+    def test_failed_profile_refresh_does_not_offer_writes_into_retained_workbook(self):
+        workbook = self.metadata.parent / "prior_workbook.xlsx"
+        workbook.write_bytes(b"previous successful workbook")
+        code, screen, _, _ = self.run_main(self.empty_success, profile_mark="FAIL")
+        self.assertEqual(1, code)
+        self.workbook_writer.assert_not_called()
+        self.assertEqual(b"previous successful workbook", workbook.read_bytes())
+        self.assertIn("existing workbook was left unchanged", screen)
+
+    def test_review_and_declines_are_success_and_previous_run_failure_does_not_leak(self):
+        self.run_main(self.empty_success, profile_mark="FAIL")
+
+        def review(*args, **kwargs):
+            prep.board_row("review", prep.INTERPRET_STEP, "a hypothesis was rejected")
+            prep.board_row("skip", "optional step", "not confirmed")
+
+        code, screen, _, _ = self.run_main(self.empty_success, interpretation=review)
+        self.assertEqual(0, code)
+        self.assertNotIn("failed step", screen)
+        self.assertIn("need review", screen)
+
+    def test_partial_completeness_failure_is_not_just_a_review(self):
+        mark, text = prep.completeness_row({"unresolved": 2, "failed": 1}, 3)
+        self.assertEqual("FAIL", mark)
+        self.assertIn("1 failed", text)
+        self.assertEqual("review", prep.completeness_row(
+            {"unresolved": 2, "failed": 0}, 3)[0])
+
+    def test_partial_completeness_execution_failure_changes_the_pipeline_exit(self):
+        import completeness
+
+        (self.survey / "Data" / "Stata" / "unreadable.dta").write_text("fixture")
+        (self.survey / "Data" / "Stata" / "good.dta").write_text("fixture")
+
+        def check(survey, dataset):
+            if dataset.name == "unreadable.dta":
+                raise ValueError("unreadable fixture")
+            return {"counts": {"variables": 1, "complete": 1, "unresolved": 0,
+                               "closed_by_exact_source": 0, "partially_recovered": 0}}
+
+        with mock.patch.object(completeness, "check", side_effect=check), \
+                mock.patch.object(completeness, "write_reports"), \
+                mock.patch.object(completeness, "write_apply_labels_do", return_value=None):
+            code, screen, _, _ = self.run_main(self.empty_success)
+        self.assertEqual(1, code)
+        self.assertIn("1 failed", screen)
+        self.assertIn("variable completeness", screen)
+
+    def test_profile_builder_failure_is_in_the_board(self):
+        module = mock.Mock()
+        module.build.return_value = {"status": "failed", "reason": "one file unreadable"}
+        prep._PREP_BOARD.clear()
+        with mock.patch.dict(sys.modules, {"build_profiles": module}), \
+                mock.patch.object(prep, "find_stata", return_value=(None, "")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            prep.build_the_profiles(self.survey, self.metadata.parent)
+        self.assertEqual("FAIL", prep._PREP_BOARD[-1][0])
+        self.assertIn("unreadable", prep._PREP_BOARD[-1][2])
 
 
 

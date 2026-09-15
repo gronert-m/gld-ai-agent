@@ -25,6 +25,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from digest import timeout_reason
+
 REPO = Path(__file__).resolve().parents[2]
 
 # How many arrived results the report lists, newest first.
@@ -148,7 +150,12 @@ def _result_lines(repo: Path, now: float) -> list[str]:
             finished = _parse_when(status.get("finished_at"))
             age = (f", {_age_words(now - finished)} ago"
                    if finished else "")
-            if status.get("refused"):
+            timed_out = timeout_reason(status)
+            if timed_out:
+                word = "timed out"
+            elif status.get("error"):
+                word = "failed"
+            elif status.get("refused"):
                 word = "refused"
             elif status.get("exit_code") is not None:
                 word = f"exit {status['exit_code']}"
@@ -158,7 +165,11 @@ def _result_lines(repo: Path, now: float) -> list[str]:
         else:
             lines.append(f"- {folder.name}: no readable status.json "
                          "(incomplete or in progress)")
-        lines.append(f"  {_brief_verdict(folder)}")
+        if isinstance(status, dict) and timeout_reason(status):
+            # Saved briefs from older versions can wrongly say nothing ran.
+            lines.append(f"  {timeout_reason(status)}. The run is incomplete.")
+        else:
+            lines.append(f"  {_brief_verdict(folder)}")
     hidden = len(folders) - RESULTS_SHOWN
     if hidden > 0:
         lines.append(f"- and {hidden} older result(s) not listed.")
