@@ -1,0 +1,12 @@
+{
+  "id": "20260915-211244-alias-deploy-check",
+  "command": "setup-quiet-tasks",
+  "survey": "C:\\Users\\wb510859\\GitHub\\gld-ai-agent",
+  "args": [
+    "--check"
+  ],
+  "note": "Temporary read-only deployment barrier before the folder alias probe; delete request and results after retrieval.",
+  "billable_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-15T21:12:44.252754+00:00"
+}
