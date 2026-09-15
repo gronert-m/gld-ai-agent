@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-15: Recognize the working folder used by quiet tasks
+## 2026-09-15: Recognize the working folder used by quiet tasks (`fa58978`)
 
 **What changed.** Quiet task checks accept an empty Task Scheduler
 "Start in" field when the fixed launcher supplies the repository as
