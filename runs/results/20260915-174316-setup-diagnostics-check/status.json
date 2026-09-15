@@ -3,8 +3,8 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-09-15T17:44:25.941409+00:00",
-  "updated_at": "2026-09-15T17:44:26.068789+00:00",
-  "state": "running",
+  "updated_at": "2026-09-15T17:44:32.436637+00:00",
+  "state": "failed",
   "watcher_pid": 36912,
   "push_logs": true,
   "command": [
@@ -14,8 +14,12 @@
     "--check"
   ],
   "pid": 37940,
-  "elapsed_seconds": 0.099,
-  "console_bytes": 0,
-  "last_output_at": null,
-  "output_scan_truncated": false
+  "elapsed_seconds": 6.415,
+  "console_bytes": 92,
+  "last_output_at": "2026-09-15T17:44:32+00:00",
+  "output_scan_truncated": false,
+  "last_output": "The task is not configured as required: the working directory differs from this repository",
+  "last_output_truncated": false,
+  "exit_code": 1,
+  "finished_at": "2026-09-15T17:44:32.436637+00:00"
 }
