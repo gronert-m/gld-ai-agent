@@ -1,0 +1,18 @@
+{
+  "id": "20260915-182403-harmonization-prep",
+  "command": "harmonization-prep",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS",
+  "args": [
+    "--force",
+    "--labels-live",
+    "--interpret-live",
+    "--verify-assembly"
+  ],
+  "note": "Angelo requested a new harmonization-prep run from the Mac through the quiet Windows mailbox. Repeat IND_1999_EUS with the same previously consented label, interpretation, and assembly-verification settings. Prior profiling/completeness failures are known to remain; console output and status must report the real outcome.",
+  "billable_ok": [
+    "labels",
+    "interpretation"
+  ],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-15T18:24:03.770638+00:00"
+}
