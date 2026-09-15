@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "id": "ddc75704c67944b4b0580b98b807b9d0",
+  "request": {
+    "version": 1,
+    "id": "ddc75704c67944b4b0580b98b807b9d0",
+    "operation": "snapshot",
+    "machine": "PCACL-9BKHST3",
+    "run_id": "20260915-140500-harmonization-prep",
+    "sample_seconds": 20,
+    "created_at": "2026-09-15T17:24:36.550512+00:00",
+    "expires_at": "2026-09-15T17:39:36.550512+00:00"
+  },
+  "request_sha": "9b5d89de863341f4208d5be0a31c8e3a4db44119",
+  "finished_at": "2026-09-15T17:26:04.206947+00:00",
+  "snapshot": {
+    "collected_at": "2026-09-15T17:25:20+00:00",
+    "repo": "C:\\Users\\wb510859\\GitHub\\gld-ai-agent",
+    "run_id": "20260915-140500-harmonization-prep",
+    "exit_code": 0,
+    "issues": [],
+    "notes": [
+      "Metadata timestamps mark saved boundaries, not progress within a scan; old outputs may have been invalidated.",
+      "Process attribution requires repository-qualified pipeline script paths or their process tree; relative-path-only launches may be unavailable.",
+      "CPU is cumulative per process. Deltas use PID plus creation time; a missing second observation may mean exit or changed visibility.",
+      "No CPU change, quiet logs, or unchanged timestamps alone do not establish a hang."
+    ],
+    "git": {
+      "exit_code": 0,
+      "text": "## harmonization-prep...origin/harmonization-prep\n",
+      "truncated": false,
+      "timed_out": false,
+      "last_output": "## harmonization-prep...origin/harmonization-prep"
+    },
+    "files_sampled_at": "2026-09-15T17:25:20+00:00",
+    "files": [
+      {
+        "path": "runs/watcher.log",
+        "available": true,
+        "bytes": 60242,
+        "modified_at": "2026-09-15T17:25:09.564693+00:00",
+        "text": "2026-09-15T13:24:17-04:00 git push:    4bd8804..eaa5d1a  harmonization-prep -> harmonization-prep\n2026-09-15T13:24:17-04:00   exit 0\n2026-09-15T13:24:19-04:00 git add: warning: in the working copy of 'runs/results/20260915-172343-setup-diagnostics/brief.md', CRLF will be replaced by LF the next time Git touches it\n2026-09-15T13:24:20-04:00 git commit: [harmonization-prep 3e17ffb] Run results: 20260915-172343-setup-diagnostics\n2026-09-15T13:24:20-04:00 git commit:  4 files changed, 51 insertions(+), 6 deletions(-)\n2026-09-15T13:24:20-04:00 git commit:  create mode 100644 runs/results/20260915-172343-setup-diagnostics/brief.md\n2026-09-15T13:24:20-04:00 git commit: warning: in the working copy of 'runs/results/20260915-172343-setup-diagnostics/brief.md', CRLF will be replaced by LF the next time Git touches it\n2026-09-15T13:24:25-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-15T13:24:25-04:00 git push:    eaa5d1a..3e17ffb  harmonization-prep -> harmonization-prep\n2026-09-15T13:24:25-04:00 === tick end: processed 20260915-172343-setup-diagnostics: exit 0 ===\n2026-09-15T13:25:02-04:00 === tick start ===\n2026-09-15T13:25:09-04:00 git pull: Updating 3e17ffb..c44bffa\n2026-09-15T13:25:09-04:00 git pull: Fast-forward\n2026-09-15T13:25:09-04:00 git pull:  .../requests/ddc75704c67944b4b0580b98b807b9d0.json | 10 +++++++++\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-171338-setup-diagnostics.json         | 12 -----------\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-172343-setup-diagnostics.json         | 12 -----------\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-171338-setup-diagnostics/brief.md     |  6 ------\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-171338-setup-diagnostics/console.log  |  1 -\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-171338-setup-diagnostics/status.json  | 25 ----------------------\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-171338-setup-diagnostics/watcher.log  | 22 -------------------\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-172343-setup-diagnostics/brief.md     |  6 ------\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-172343-setup-diagnostics/console.log  |  1 -\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-172343-setup-diagnostics/status.json  | 25 ----------------------\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-172343-setup-diagnostics/watcher.log  | 24 ---------------------\n2026-09-15T13:25:09-04:00 git pull:  11 files changed, 10 insertions(+), 134 deletions(-)\n2026-09-15T13:25:09-04:00 git pull:  create mode 100644 runs/diagnostics/requests/ddc75704c67944b4b0580b98b807b9d0.json\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/requests/20260915-171338-setup-diagnostics.json\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/requests/20260915-172343-setup-diagnostics.json\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/results/20260915-171338-setup-diagnostics/brief.md\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/results/20260915-171338-setup-diagnostics/console.log\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/results/20260915-171338-setup-diagnostics/status.json\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/results/20260915-171338-setup-diagnostics/watcher.log\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/results/20260915-172343-setup-diagnostics/brief.md\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/results/20260915-172343-setup-diagnostics/console.log\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/results/20260915-172343-setup-diagnostics/status.json\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/results/20260915-172343-setup-diagnostics/watcher.log\n2026-09-15T13:25:09-04:00 git pull: From https://github.com/gronert-m/gld-ai-agent\n2026-09-15T13:25:09-04:00 git pull:    3e17ffb..c44bffa  harmonization-prep -> origin/harmonization-prep\n2026-09-15T13:25:09-04:00 nothing to run.\n2026-09-15T",
+        "truncated": true
+      },
+      {
+        "path": "runs/.last_tick.txt",
+        "available": true,
+        "bytes": 55,
+        "modified_at": "2026-09-15T17:25:09.455553+00:00",
+        "text": "last tick: 2026-09-15T13:25:09-04:00\nnothing to run.",
+        "truncated": false
+      },
+      {
+        "path": "runs/results/20260915-140500-harmonization-prep/status.json",
+        "available": true,
+        "bytes": 704,
+        "modified_at": "2026-09-15T16:23:23.633250+00:00",
+        "status": {
+          "id": "20260915-140500-harmonization-prep",
+          "started_at": "2026-09-15T14:35:16.814371+00:00",
+          "finished_at": "2026-09-15T16:23:23.630207+00:00",
+          "exit_code": 1
+        },
+        "text": "{\"id\": \"20260915-140500-harmonization-prep\", \"started_at\": \"2026-09-15T14:35:16.814371+00:00\", \"finished_at\": \"2026-09-15T16:23:23.630207+00:00\", \"exit_code\": 1}"
+      },
+      {
+        "path": "runs/results/20260915-140500-harmonization-prep/console.log",
+        "available": true,
+        "bytes": 111591,
+        "modified_at": "2026-09-15T16:23:23.285850+00:00",
+        "text": "   recorded 12 measured proposal(s) from the interpretation in merge_investigations.json: 5 confirmed (open until a run proves them), 7 rejected (closed as dead ends).\n\n=== assembly verification ===\n   skipped: the run has used 108m04s of the watcher's 7200s window, and the 20m00s verification budget does not fit the rest.\n\n=== summary ===\n\n  state   step                              what it found                                                                                                                                                                                                                                                                                                                                                                           time\n  ------  --------------------------------  --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------  ------\n  FAIL    variable and categories profile   the workbook on disk was not rewritten; see C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\varprofile\\run_all.log and the step logs under C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\varprofile\\logs  47m39s\n  FAIL    variable completeness             15 dataset(s), 3 unresolved, 14 failed                                                                                                                                                                                                                                                                                                                                                   7m29s\n  ok      label proposals                   1 sure, 0 unsure                                                                                                                                                                                                                                                                                                                                                                         53.6s\n  review  dataset relationships             15 datasets, 1 to dismiss, 1 superseded, 58 issue(s)                                                                                                                                                                                                                                                                                                                                    24m16s\n  review  dataset relationships (measured)  15 datasets, 1 to dismiss, 1 superseded, 73 issue(s)\n  ok      dataset interpretation            12 proposed, 5 confirmed, 2 rejected                                                                                                                                                                                                                                                                                                                                                    27m43s\n  skip    assembly verification             the run has used 108m04s of the watcher's 7200s window, and the 20m00s verification budget does not fit the rest\n  skip    labels into the variable profile  the profile refresh failed; the existing workbook was left unchanged\n\nPreparation finished with 2 failed step(s): variable and categories profile, variable completeness. 2 step(s) need review; 2 skipped. Reports are under C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness",
+        "truncated": true
+      },
+      {
+        "path": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\interpretation_hypotheses.json",
+        "available": true,
+        "bytes": 5913,
+        "modified_at": "2026-09-15T15:56:42.532246+00:00",
+        "scope": "survey metadata timestamps only"
+      },
+      {
+        "path": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\dataset_relationships.json",
+        "available": true,
+        "bytes": 114975,
+        "modified_at": "2026-09-15T16:23:19.277040+00:00",
+        "scope": "survey metadata timestamps only"
+      },
+      {
+        "path": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\assembly_verification.json",
+        "available": false,
+        "reason": "not present",
+        "scope": "survey metadata timestamps only"
+      }
+    ],
+    "processes": {
+      "availability": "available",
+      "requested_sample_seconds": 20,
+      "samples": [
+        {
+          "available": true,
+          "sampled_at": "2026-09-15T17:25:31.3074187Z",
+          "processes": [],
+          "process_count": 0,
+          "truncated": false,
+          "scheduled_task": {
+            "last_run_time": "2026-09-15T17:25:01.0000000Z",
+            "last_task_result": 0,
+            "name": "GLD watcher",
+            "next_run_time": "2026-09-15T17:26:00.0000000Z",
+            "state": "Ready"
+          },
+          "task_error": null
+        },
+        {
+          "available": true,
+          "sampled_at": "2026-09-15T17:26:02.9299948Z",
+          "processes": [],
+          "process_count": 0,
+          "truncated": false,
+          "scheduled_task": {
+            "last_run_time": "2026-09-15T17:26:01.0000000Z",
+            "last_task_result": 267009,
+            "name": "GLD watcher",
+            "next_run_time": "2026-09-15T17:27:00.0000000Z",
+            "state": "Ready"
+          },
+          "task_error": null
+        }
+      ],
+      "changes": []
+    },
+    "scheduled_task": {
+      "last_run_time": "2026-09-15T17:26:01.0000000Z",
+      "last_task_result": 267009,
+      "name": "GLD watcher",
+      "next_run_time": "2026-09-15T17:27:00.0000000Z",
+      "state": "Ready"
+    },
+    "scheduled_task_sampled_at": "2026-09-15T17:26:02.9299948Z",
+    "elapsed_seconds": 44.141,
+    "console": "Read-only mailbox diagnostic at 2026-09-15T17:25:20+00:00\n\nRun: 20260915-140500-harmonization-prep\n\nCPU deltas describe observed activity; no increase alone does not establish a hang.\n\nGit status:\n## harmonization-prep...origin/harmonization-prep\n\n\nProcess sample: {\"available\": true, \"sampled_at\": \"2026-09-15T17:25:31.3074187Z\", \"processes\": [], \"process_count\": 0, \"truncated\": false, \"scheduled_task\": {\"last_run_time\": \"2026-09-15T17:25:01.0000000Z\", \"last_task_result\": 0, \"name\": \"GLD watcher\", \"next_run_time\": \"2026-09-15T17:26:00.0000000Z\", \"state\": \"Ready\"}, \"task_error\": null}\n\nProcess sample: {\"available\": true, \"sampled_at\": \"2026-09-15T17:26:02.9299948Z\", \"processes\": [], \"process_count\": 0, \"truncated\": false, \"scheduled_task\": {\"last_run_time\": \"2026-09-15T17:26:01.0000000Z\", \"last_task_result\": 267009, \"name\": \"GLD watcher\", \"next_run_time\": \"2026-09-15T17:27:00.0000000Z\", \"state\": \"Ready\"}, \"task_error\": null}\n\nruns/watcher.log: 2026-09-15T13:24:17-04:00 git push:    4bd8804..eaa5d1a  harmonization-prep -> harmonization-prep\n2026-09-15T13:24:17-04:00   exit 0\n2026-09-15T13:24:19-04:00 git add: warning: in the working copy of 'runs/results/20260915-172343-setup-diagnostics/brief.md', CRLF will be replaced by LF the next time Git touches it\n2026-09-15T13:24:20-04:00 git commit: [harmonization-prep 3e17ffb] Run results: 20260915-172343-setup-diagnostics\n2026-09-15T13:24:20-04:00 git commit:  4 files changed, 51 insertions(+), 6 deletions(-)\n2026-09-15T13:24:20-04:00 git commit:  create mode 100644 runs/results/20260915-172343-setup-diagnostics/brief.md\n2026-09-15T13:24:20-04:00 git commit: warning: in the working copy of 'runs/results/20260915-172343-setup-diagnostics/brief.md', CRLF will be replaced by LF the next time Git touches it\n2026-09-15T13:24:25-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-15T13:24:25-04:00 git push:    eaa5d1a..3e17ffb  harmonization-prep -> harmonization-prep\n2026-09-15T13:24:25-04:00 === tick end: processed 20260915-172343-setup-diagnostics: exit 0 ===\n2026-09-15T13:25:02-04:00 === tick start ===\n2026-09-15T13:25:09-04:00 git pull: Updating 3e17ffb..c44bffa\n2026-09-15T13:25:09-04:00 git pull: Fast-forward\n2026-09-15T13:25:09-04:00 git pull:  .../requests/ddc75704c67944b4b0580b98b807b9d0.json | 10 +++++++++\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-171338-setup-diagnostics.json         | 12 -----------\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-172343-setup-diagnostics.json         | 12 -----------\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-171338-setup-diagnostics/brief.md     |  6 ------\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-171338-setup-diagnostics/console.log  |  1 -\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-171338-setup-diagnostics/status.json  | 25 ----------------------\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-171338-setup-diagnostics/watcher.log  | 22 -------------------\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-172343-setup-diagnostics/brief.md     |  6 ------\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-172343-setup-diagnostics/console.log  |  1 -\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-172343-setup-diagnostics/status.json  | 25 ----------------------\n2026-09-15T13:25:09-04:00 git pull:  .../20260915-172343-setup-diagnostics/watcher.log  | 24 ---------------------\n2026-09-15T13:25:09-04:00 git pull:  11 files changed, 10 insertions(+), 134 deletions(-)\n2026-09-15T13:25:09-04:00 git pull:  create mode 100644 runs/diagnostics/requests/ddc75704c67944b4b0580b98b807b9d0.json\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/requests/20260915-171338-setup-diagnostics.json\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/requests/20260915-172343-setup-diagnostics.json\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/results/20260915-171338-setup-diagnostics/brief.md\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/results/20260915-171338-setup-diagnostics/console.log\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/results/20260915-171338-setup-diagnostics/status.json\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/results/20260915-171338-setup-diagnostics/watcher.log\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/results/20260915-172343-setup-diagnostics/brief.md\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/results/20260915-172343-setup-diagnostics/console.log\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/results/20260915-172343-setup-diagnostics/status.json\n2026-09-15T13:25:09-04:00 git pull:  delete mode 100644 runs/results/20260915-172343-setup-diagnostics/watcher.log\n2026-09-15T13:25:09-04:00 git pull: From https://github.com/gronert-m/gld-ai-agent\n2026-09-15T13:25:09-04:00 git pull:    3e17ffb..c44bffa  harmonization-prep -> origin/harmonization-prep\n2026-09-15T13:25:09-04:00 nothing to run.\n2026-09-15T\n\nruns/.last_tick.txt: last tick: 2026-09-15T13:25:09-04:00\nnothing to run.\n\nruns/results/20260915-140500-harmonization-prep/status.json: {\"id\": \"20260915-140500-harmonization-prep\", \"started_at\": \"2026-09-15T14:35:16.814371+00:00\", \"finished_at\": \"2026-09-15T16:23:23.630207+00:00\", \"exit_code\": 1}\n\nruns/results/20260915-140500-harmonization-prep/console.log:    recorded 12 measured proposal(s) from the interpretation in merge_investigations.json: 5 confirmed (open until a run proves them), 7 rejected (closed as dead ends).\n\n=== assembly verification ===\n   skipped: the run has used 108m04s of the watcher's 7200s window, and the 20m00s verification budget does not fit the rest.\n\n=== summary ===\n\n  state   step                              what it found                                                                                                                                                                                                                                                                                                                                                                           time\n  ------  --------------------------------  --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------  ------\n  FAIL    variable and categories profile   the workbook on disk was not rewritten; see C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\varprofile\\run_all.log and the step logs under C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\varprofile\\logs  47m39s\n  FAIL    variable completeness             15 dataset(s), 3 unresolved, 14 failed                                                                                                                                                                                                                                                                                                                                                   7m29s\n  ok      label proposals                   1 sure, 0 unsure                                                                                                                                                                                                                                                                                                                                                                         53.6s\n  review  dataset relationships             15 datasets, 1 to dismiss, 1 superseded, 58 issue(s)                                                                                                                                                                                                                                                                                                                                    24m16s\n  review  dataset relationships (measured)  15 datasets, 1 to dismiss, 1 superseded, 73 issue(s)\n  ok      dataset interpretation            12 proposed, 5 confirmed, 2 rejected                                                                                                                                                                                                                                                                                                                                                    27m43s\n  skip    assembly verification             the run has used 108m04s of the watcher's 7200s window, and the 20m00s verification budget does not fit the rest\n  skip    labels into the variable profile  the profile refresh failed; the existing workbook was left unchanged\n\nPreparation finished with 2 failed step(s): variable and categories profile, variable completeness. 2 step(s) need review; 2 skipped. Reports are under C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\n\nC:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\interpretation_hypotheses.json: 2026-09-15T15:56:42.532246+00:00\n\nC:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\dataset_relationships.json: 2026-09-15T16:23:19.277040+00:00\n\nC:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\assembly_verification.json: not present\n\nMetadata timestamps mark saved boundaries, not progress within a scan; old outputs may have been invalidated.\n\nProcess attribution requires repository-qualified pipeline script paths or their process tree; relative-path-only launches may be unavailable.\n\nCPU is cumulative per process. Deltas use PID plus creation time; a missing second observation may mean exit or changed visibility.\n\nNo CPU change, quiet logs, or unchanged timestamps alone do not establish a hang."
+  }
+}
