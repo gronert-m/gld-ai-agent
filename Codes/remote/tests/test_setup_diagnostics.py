@@ -146,6 +146,32 @@ def test_diagnostic_setup_rejects_background_action_for_wrong_worker(repo):
     assert not scheduler.created
 
 
+@pytest.mark.parametrize("missing", [False, True])
+def test_background_action_uses_launcher_directory_when_scheduler_clears_it(repo, missing):
+    action = setup.quiet_action(repo, sys.executable, "diagnostics")
+    xml = setup.task_xml(action, SID, setup.DEFAULT_POWER)
+    path = "t:Actions/t:Exec/t:WorkingDirectory"
+    xml = omitted(xml, path) if missing else changed(xml, path, "")
+    scheduler = Scheduler(task=xml)
+    assert setup.main([str(repo), "--check"], runner=scheduler, os_name="nt") == 0
+    assert not scheduler.created
+
+
+def test_background_action_still_rejects_conflicting_nonempty_directory(repo):
+    action = setup.quiet_action(repo, sys.executable, "diagnostics")
+    xml = changed(setup.task_xml(action, SID, setup.DEFAULT_POWER),
+                  "t:Actions/t:Exec/t:WorkingDirectory", r"C:\Other")
+    scheduler = Scheduler(task=xml)
+    assert setup.main([str(repo), "--check"], runner=scheduler, os_name="nt") == 1
+    assert not scheduler.created
+
+
+def test_direct_python_action_still_requires_the_repository_directory(repo):
+    scheduler = Scheduler(task=omitted(definition(repo), "t:Actions/t:Exec/t:WorkingDirectory"))
+    assert setup.main([str(repo), "--check"], runner=scheduler, os_name="nt") == 1
+    assert not scheduler.created
+
+
 def test_windows_readback_can_omit_documented_defaults_after_registration(repo, capsys):
     scheduler = Scheduler()
     scheduler.after_create = lambda xml: omitted(xml, *(path for path, _ in DEFAULTED_FIELDS))

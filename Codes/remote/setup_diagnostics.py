@@ -87,9 +87,11 @@ def ownership_errors(root: ET.Element, action: dict, user_sid: str) -> list[str]
     return errors
 
 
-def verification_errors(root: ET.Element, action: dict, user_sid: str) -> list[str]:
+def verification_errors(root: ET.Element, action: dict, user_sid: str, *,
+                        allow_missing_working_directory: bool = False) -> list[str]:
     errors = ownership_errors(root, action, user_sid)
-    if _path(_text(root, "t:Actions/t:Exec/t:WorkingDirectory")) != _path(action["working_directory"]):
+    directory = _text(root, "t:Actions/t:Exec/t:WorkingDirectory")
+    if not (allow_missing_working_directory and not directory) and _path(directory) != _path(action["working_directory"]):
         errors.append("the working directory differs from this repository")
     triggers = root.find("t:Triggers", NS)
     if triggers is None or len(triggers) != 1 or triggers[0].tag != f"{{{XML_NAMESPACE}}}TimeTrigger":
@@ -206,17 +208,20 @@ def main(argv: list[str] | None = None, runner=subprocess.run, os_name: str = os
     try:
         sid = _current_sid(runner)
         action = expected_action(repo, sys.executable)
+        background_action = False
         before, query_error = _query(runner, TASK_NAME)
         if before is not None:
             # A later setup check must keep a verified background action.
             background = quiet_action(repo, sys.executable, "diagnostics")
             if not ownership_errors(before, background, sid):
                 action = background
+                background_action = True
             ownership = ownership_errors(before, action, sid)
             if ownership:
                 print(f'Existing task "{TASK_NAME}" is not this installation; nothing changed: ' + "; ".join(ownership))
                 return 1
-            problems = verification_errors(before, action, sid)
+            problems = verification_errors(before, action, sid,
+                                           allow_missing_working_directory=background_action)
             if not problems:
                 print(f'Verified "{TASK_NAME}": this repository, current user, every 1 minute, IgnoreNew, PT3M limit.')
                 return 0
@@ -243,7 +248,7 @@ def main(argv: list[str] | None = None, runner=subprocess.run, os_name: str = os
                       (decode_output(done.stderr) or decode_output(done.stdout)).strip())
                 return 1
         after, problem = _query(runner, TASK_NAME)
-        problems = verification_errors(after, action, sid) if after is not None else [problem or "task could not be read back"]
+        problems = verification_errors(after, action, sid, allow_missing_working_directory=background_action) if after is not None else [problem or "task could not be read back"]
         if after is not None and power_settings(after) != power:
             problems.append("battery or wake settings did not retain the chosen values")
         if problems:
