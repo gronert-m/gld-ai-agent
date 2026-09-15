@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-15: Give Windows prep outputs a temporary short folder path
+## 2026-09-15: Give Windows prep outputs a temporary short folder path (`aeb6543`)
 
 **What changed.** Prep uses an unused Windows drive letter as a temporary
 name for its report folder. Profile configuration keeps the original paths,
