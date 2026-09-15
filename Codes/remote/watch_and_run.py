@@ -10,12 +10,14 @@
 Meant to be called every few minutes by the operating system's own
 scheduler (Windows Task Scheduler, or cron). Each tick:
 
-  1. git pull. New requests arrive as files under runs/requests/.
+  1. Recover saved results, then git pull. New requests arrive as
+     files under runs/requests/.
   2. For each request with no result yet: run the named command on the
      named survey, with NO keyboard attached. Every consent question in
-     the pipeline treats no answer as no, so a requested run can look
-     and report but can never change survey files or spend money.
-  3. Write what happened under runs/results/<id>/: the full console
+     the pipeline treats no answer as no. Requests can explicitly
+     record consent for the allowed billable steps.
+  3. Save console output continuously and publish progress snapshots.
+     After each request, write what happened under runs/results/<id>/: the full console
      output, a small status file, copies of the run logs and key
      reports, the watcher's own lines for that request (watcher.log),
      and a one-page brief.md summary (see digest.py).
@@ -67,12 +69,18 @@ import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
+from console_capture import run_capture
+from result_delivery import commit_saved_results, push_pending_commits
+from run_progress import is_active, now_iso, process_alive, update_status, write_status
+
 REPO = Path(__file__).resolve().parents[2]
 REQUESTS = REPO / "runs" / "requests"
 RESULTS = REPO / "runs" / "results"
 LOCK = REPO / "runs" / ".watcher.lock"
 HEARTBEAT = REPO / "runs" / ".last_tick.txt"
 RUN_TIMEOUT_SECONDS = 2 * 60 * 60
+PROGRESS_PUSH_SECONDS = 60
+GIT_TIMEOUT_SECONDS = 30
 
 # The watcher's own log files. WATCHER_LOG (runs/watcher.log) and
 # SHIPPED_MARKER (runs/.watcher.shipped) stay on this machine.
@@ -228,6 +236,8 @@ class _Tick:
         self.request: list[str] | None = None
         self.heartbeat = "tick in progress."
         self.log_failed = False
+        self.publish_progress = False
+        self.progress_git = False
 
 
 _tick: _Tick | None = None
@@ -770,7 +780,7 @@ def _push() -> int:
     return code
 
 
-def _ship_log_only() -> None:
+def _ship_log_only() -> bool:
     """Commit and push the machine log alone, for a tick that ran nothing.
 
     A branch that is already ahead of its upstream holds a commit that
@@ -786,19 +796,22 @@ def _ship_log_only() -> None:
         if not lines:
             if offset != _read_marker():
                 _write_marker(offset)
-            return
+            return True
         ahead = _commits_ahead()
         if ahead is None:
-            return
+            return False
         if ahead > 0 and _push() != 0:
-            return
+            return False
         if not _log_commit_due():
             # The lines wait in the local log for the next commit.
-            return
+            return True
         staged = _stage_machine_log()
         if staged is None:
-            return
-        _git("add", str(staged.path))
+            return True
+        if _git("add", "--", str(staged.path)) != 0:
+            _settle_machine_log(staged, False)
+            staged = None
+            return False
         committed = _git("commit", "-m",
                          f"Watcher log: {_machine_name()}",
                          "--", str(staged.path)) == 0
@@ -806,11 +819,13 @@ def _ship_log_only() -> None:
         staged = None
         if committed:
             _note_log_commit()
-            _push()
+            return _push() == 0
+        return False
     except Exception as exc:  # noqa: BLE001 - the tick must go on
         _settle_machine_log(staged, committed)
         _warn(f"could not ship the watcher log: "
               f"{type(exc).__name__}: {exc}")
+        return False
 
 
 def pending_requests() -> list[dict]:
@@ -848,7 +863,69 @@ def _console_output(stdout, stderr) -> str:
     return out + ("\n--- stderr ---\n" + err if err else "")
 
 
-def run_request(request: dict, runner=subprocess.run,
+def _publish_progress(folder: Path, push_logs: bool) -> None:
+    """Push an observed snapshot without changing code under a live child."""
+    if _tick is None or not _tick.publish_progress:
+        return
+    paths = [folder / "status.json"]
+    if push_logs:
+        paths += [folder / "console.log", folder / "watcher.log"]
+    paths = [str(path) for path in paths if path.is_file()]
+    _tick.progress_git = True
+    try:
+        # Retry a rejected snapshot before making another commit. Pulling or
+        # rebasing here could replace modules that the child has yet to import.
+        ahead = _commits_ahead()
+        if ahead is None:
+            return
+        if ahead and _git("push") != 0:
+            return
+        if _git("add", "--", *paths) != 0:
+            return
+        if _git("commit", "--only", "-m",
+                f"Run progress: {folder.name}", "--", *paths) != 0:
+            return
+        if _git("push") != 0:
+            _say("progress is saved locally; upload will be retried.", err=True)
+    except Exception as exc:
+        _say(f"progress upload failed: {type(exc).__name__}: {exc}; "
+             "the command continues and its console stays local.", err=True)
+    finally:
+        _tick.progress_git = False
+
+
+def _progress_callback(folder: Path, status: dict, push_logs: bool):
+    last_publish = float("-inf")
+    last_stage = None
+
+    def record(sample: dict) -> None:
+        nonlocal last_publish, last_stage
+        update_status(status, sample, public_output=push_logs)
+        write_status(folder, status)
+        if not push_logs:
+            (folder / "progress.local.json").write_text(
+                json.dumps(sample, indent=2) + "\n", encoding="utf-8")
+        # A quiet child is still observed. Refresh the lock while it runs;
+        # another scheduled tick must not mistake a long run for an old lock.
+        if LOCK.exists():
+            os.utime(LOCK)
+        stage = status.get("current_stage")
+        if stage and stage != last_stage:
+            _say(f"{status['id']}: stage {stage}")
+            last_stage = stage
+        elapsed = int(sample.get("elapsed_seconds", 0))
+        _write_heartbeat(f"running {status['id']}: {stage or 'waiting for output'}; "
+                         f"{elapsed}s elapsed")
+        now = time.monotonic()
+        if now - last_publish >= PROGRESS_PUSH_SECONDS:
+            last_publish = now
+            _write_result_log(folder, local_only=not push_logs)
+            _publish_progress(folder, push_logs)
+
+    return record
+
+
+def run_request(request: dict, runner=None,
                 push_logs: bool = True) -> dict:
     """Run one request. Writes runs/results/<id>/ and returns the status.
 
@@ -866,7 +943,12 @@ def run_request(request: dict, runner=subprocess.run,
         "machine": platform.node(),
         "platform": platform.platform(),
         "started_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": now_iso(),
+        "state": "running",
+        "watcher_pid": os.getpid(),
+        "push_logs": push_logs,
     }
+    write_status(out_dir, status)
     try:
         _run_request_steps(request, out_dir, status, runner, push_logs)
     except Exception as exc:  # noqa: BLE001 - the status must be written
@@ -874,9 +956,11 @@ def run_request(request: dict, runner=subprocess.run,
         status["error"] = (f"the watcher could not process this request: "
                            f"{type(exc).__name__}: {exc}")
         _say(traceback.format_exc().rstrip(), err=True)
-    status["finished_at"] = datetime.now(timezone.utc).isoformat()
-    (out_dir / "status.json").write_text(
-        json.dumps(status, indent=2, default=str) + "\n", encoding="utf-8")
+    status["finished_at"] = now_iso()
+    status["updated_at"] = status["finished_at"]
+    status["state"] = ("completed" if status.get("exit_code") == 0
+                       and not status.get("error") else "failed")
+    write_status(out_dir, status)
     return status
 
 
@@ -931,6 +1015,10 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
             reports.parent.mkdir(parents=True, exist_ok=True)
             command += ["--out", str(reports)]
         status["command"] = command
+        console_path = out_dir / ("console.log" if push_logs else "console.local.log")
+        streamed = runner is None
+        observer = _progress_callback(out_dir, status, push_logs) if streamed else None
+        capture_started = time.monotonic()
         try:
             # The child learns its whole time budget from the
             # environment, so a long step near the end of the window
@@ -938,10 +1026,15 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
             # instead of being killed mid-run.
             env = {**os.environ,
                    "GLD_RUN_TIMEOUT_SECONDS": str(RUN_TIMEOUT_SECONDS)}
-            completed = runner(command, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace",
-                              timeout=RUN_TIMEOUT_SECONDS,
-                              stdin=subprocess.DEVNULL, env=env)
+            if streamed:
+                completed = run_capture(
+                    command, console_path, timeout=RUN_TIMEOUT_SECONDS, env=env,
+                    on_progress=observer)
+            else:
+                completed = runner(command, capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace",
+                                   timeout=RUN_TIMEOUT_SECONDS,
+                                   stdin=subprocess.DEVNULL, env=env)
             status["exit_code"] = completed.returncode
             console = _console_output(completed.stdout, completed.stderr)
         except subprocess.TimeoutExpired as exc:
@@ -955,13 +1048,30 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
             status["exit_code"] = None
             status["error"] = f"{type(exc).__name__}: {exc}"
             console = ""
+            if streamed and status.get("pid") is not None:
+                status["requires_process_check"] = process_alive(status["pid"]) is not False
+                if status["requires_process_check"]:
+                    status["error"] += "; child termination could not be confirmed"
         if push_logs:
-            (out_dir / "console.log").write_text(console, encoding="utf-8")
+            if not streamed:
+                console_path.write_text(console, encoding="utf-8")
             if name not in NO_ARTIFACT_COPY:
-                _copy_artifacts(survey, out_dir)
+                status["state"] = "collecting_reports"
+                status["current_stage"] = "collecting reports"
+                status["updated_at"] = now_iso()
+                write_status(out_dir, status)
+                if observer:
+                    def collecting():
+                        observer({"stage": "collecting reports",
+                                  "elapsed_seconds": time.monotonic() - capture_started})
+                    collecting()
+                    _copy_artifacts(survey, out_dir, on_progress=collecting)
+                else:
+                    _copy_artifacts(survey, out_dir)
         else:
             local = out_dir / "console.local.log"
-            local.write_text(console, encoding="utf-8")
+            if not streamed:
+                local.write_text(console, encoding="utf-8")
             status["note"] = ("--status-only: the console log stays on "
                              "this machine at " + str(local))
             if reports is not None:
@@ -969,10 +1079,16 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
                                    + str(reports))
 
 
-def _copy_artifacts(survey: Path, out_dir: Path) -> None:
+def _copy_artifacts(survey: Path, out_dir: Path, on_progress=None) -> None:
     """Copy the run's own reports beside the console output."""
     artifacts = out_dir / "artifacts"
-    for path in sorted(survey.rglob("*")):
+    last_progress = time.monotonic()
+    # Yield files as they are found; sorting first hides all progress until
+    # the entire (possibly cloud-backed) survey has been traversed.
+    for path in survey.rglob("*"):
+        if on_progress and time.monotonic() - last_progress >= 1:
+            on_progress()
+            last_progress = time.monotonic()
         if path.name in ARTIFACT_NAMES and path.is_file():
             rel = path.relative_to(survey)
             target = artifacts / Path(*rel.parts[-3:])
@@ -1013,9 +1129,17 @@ def _git_capture(*args: str) -> subprocess.CompletedProcess:
     """
     env = {**os.environ, "GIT_ASK_YESNO": "false",
            "GIT_TERMINAL_PROMPT": "0"}
-    return subprocess.run(["git", "-c", "gc.auto=0", *args],
-                          cwd=REPO, env=env, capture_output=True,
-                          text=True, encoding="utf-8", errors="replace")
+    command = ["git", "-c", "gc.auto=0", *args]
+    timeout = 5 if _tick is not None and _tick.progress_git else GIT_TIMEOUT_SECONDS
+    try:
+        return subprocess.run(command, cwd=REPO, env=env, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace",
+                              timeout=timeout, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(command, 124, "",
+                                           f"git exceeded {timeout}s; delivery is pending\n")
+    except OSError as exc:
+        return subprocess.CompletedProcess(command, 127, "", str(exc) + "\n")
 
 
 def _git_output(*args: str) -> tuple[int, str]:
@@ -1092,6 +1216,54 @@ def _acquire_lock():
     return None
 
 
+def _commit_results() -> bool:
+    outcome = commit_saved_results(
+        REPO, RESULTS, git_capture=_git_capture, git=_git,
+        stage_machine_log=_stage_machine_log_safely,
+        settle_machine_log=_settle_machine_log)
+    if not outcome.ok:
+        _say(f"results are saved locally; delivery pending: {outcome.error}", err=True)
+    return outcome.ok
+
+
+def _push_results() -> bool:
+    outcome = push_pending_commits(git_capture=_git_capture, push=_push)
+    if not outcome.ok:
+        _say(f"results are saved locally; delivery pending: {outcome.error}", err=True)
+    return outcome.ok
+
+
+def _recover_incomplete_results() -> bool:
+    """Keep interrupted output without repeating a potentially billable run."""
+    ready = True
+    for path in sorted(RESULTS.glob("*/status.json")):
+        try:
+            status = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if (not isinstance(status, dict) or
+                not (is_active(status) or status.get("requires_process_check")) or
+                status.get("machine") != platform.node()):
+            continue
+        identities = [status.get("watcher_pid"), status.get("pid")]
+        states = [process_alive(pid) for pid in identities if pid is not None]
+        if not states or any(alive is not False for alive in states):
+            _say(f"{path.parent.name}: the earlier process is alive or could not "
+                 "be checked; no new work will start.", err=True)
+            ready = False
+            continue
+        status.update(state="interrupted", exit_code=None, finished_at=now_iso(),
+                      updated_at=now_iso(), error="The watcher stopped before "
+                      "recording a final result. Saved output may be incomplete; "
+                      "this request was not automatically restarted.",
+                      requires_process_check=False)
+        write_status(path.parent, status)
+        if status.get("push_logs", True):
+            _write_brief(path.parent)
+        _say(f"{path.parent.name}: retained interrupted output; no automatic rerun.")
+    return ready
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--status-only", action="store_true",
@@ -1112,14 +1284,29 @@ def main(argv: list[str] | None = None) -> int:
         _say("another tick is still running; leaving.")
         return 0
     _open_tick()
+    _tick.publish_progress = not args.no_git
     crashed = False
     try:
         _write_heartbeat("tick in progress.")
+        if not _recover_incomplete_results():
+            _write_heartbeat("an earlier run still has a live or unknown process; "
+                             "no new work started")
+            return 1
+        if not args.no_git:
+            # An interrupted reconciliation may otherwise prevent the saved
+            # result commit that must precede our next pull.
+            _abort_stale_rebase()
+        if not args.no_git and not _commit_results():
+            _write_heartbeat("saved results could not be committed; delivery pending")
+            return 1
         if not args.no_git and not _pull():
             _say("git pull failed; not running anything on a stale tree.",
                  err=True)
             _write_heartbeat("git pull failed; did not run.")
             return 1
+        delivery_ok = True
+        if not args.no_git:
+            delivery_ok = _push_results()
         ran = []
         failed = False
         for request in pending_requests():
@@ -1153,35 +1340,37 @@ def main(argv: list[str] | None = None) -> int:
                 _write_result_log(out_dir, local_only=False)
             _end_request()
             ran.append((request["id"], word))
+            if status.get("requires_process_check"):
+                failed = True
+                delivery_ok = False
+                # Only the snapshot path is safe with a possibly live child:
+                # normal push recovery may pull/rebase and replace its code.
+                _publish_progress(out_dir, not args.status_only)
+                _say("the command's process could not be confirmed stopped; "
+                     "no further requests will start.", err=True)
+                break
+            if not args.no_git:
+                # Save each completed request before pulling/rebasing. An
+                # earlier progress snapshot may already have tracked its log.
+                committed = _commit_results()
+                delivered = _push_results() if committed else False
+                delivery_ok = committed and delivered
             try:
                 os.utime(LOCK)  # a long tick must not look abandoned
             except OSError:
                 pass
         summary = "; ".join(f"{rid}: {word}" for rid, word in ran)
-        if ran and not args.no_git:
-            # The machine log rides in the same commit as the results.
-            staged = _stage_machine_log_safely()
-            committed = False
-            log_added = False
-            try:
-                _git("add", str(RESULTS))
-                if staged is not None:
-                    log_added = _git("add", str(staged.path)) == 0
-                committed = _git(
-                    "commit", "-m", f"Run results: {summary}"[:200]) == 0
-            finally:
-                # A machine log that git did not add is not in the
-                # commit, so its lines wait for the next ship.
-                _settle_machine_log(staged, committed and log_added)
-            if committed:
-                _push()
         if ran:
-            _write_heartbeat(f"processed {summary}")
+            _write_heartbeat(f"processed {summary}" + (
+                "; results saved locally; GitHub delivery pending" if not delivery_ok else ""))
         else:
             _say("nothing to run.")
             _write_heartbeat("nothing to run.")
             if not args.no_git:
-                _ship_log_only()
+                log_delivered = _ship_log_only()
+                delivery_ok = delivery_ok and log_delivered
+                if not delivery_ok:
+                    _write_heartbeat("nothing to run; GitHub delivery pending")
     except Exception as exc:
         crashed = True
         # The heartbeat must not miss the one outcome it exists for.
@@ -1201,7 +1390,7 @@ def main(argv: list[str] | None = None) -> int:
             _ship_log_only()
         lock.close()
         LOCK.unlink(missing_ok=True)
-    return 1 if failed else 0
+    return 1 if failed or not delivery_ok else 0
 
 
 if __name__ == "__main__":

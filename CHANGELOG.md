@@ -17,6 +17,25 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-15 — Keep remote output while it runs and retry delivery
+
+**What changed.** The laptop saves console output as the command prints
+it and records its last stage and output time. Progress snapshots can
+reach the Mac before the command finishes. Finished results that could
+not be committed or pushed are retried without running the analysis
+again. Delivery failures no longer look like a successful watcher tick.
+
+**Why.** A long preparation run could look silent for hours because its
+output lived only in memory. A failed commit could also leave finished
+output on the laptop indefinitely while later watcher logs still arrived.
+
+**What you will see.** Mailbox status separates runs in progress from
+finished results, names the last observed stage, and shows how old that
+observation is. Interrupted runs keep partial output and require review
+before another run can overlap a surviving process. Quiet output is not
+called a hang. The laptop keeps retrying delivery of saved results; it
+does not repeat billable work to resend them.
+
 ## 2026-09-15: The laptop's watcher log reaches the Mac (`728d5fc`)
 
 **What changed.** The watcher on the laptop now keeps a watcher log.

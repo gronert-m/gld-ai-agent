@@ -210,6 +210,12 @@ request produces: the full console output, a small status file (exit
 code, machine, times), copies of the run's own reports, and the
 watcher log for that request (`watcher.log`).
 
+**Progress snapshot.** A saved observation of a run that has not
+finished: its last reported stage, when the watcher checked it, when
+console output last changed, and the output saved so far. The Mac
+sees it after a pull. An old snapshot does not establish whether the
+other laptop is still working or has stopped.
+
 **Brief.** The one-page summary (`brief.md`) the watcher writes into
 each run result before it is pushed: the verdict, the state words
 from the console, the headline numbers, and each carried-back file

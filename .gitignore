@@ -11,3 +11,5 @@ runs/.watcher.last_log_commit
 runs/results/**/console.local.log
 runs/results/**/watcher.local.log
 runs/results/**/local_reports/
+runs/results/**/.status.json.tmp
+runs/results/**/progress.local.json
