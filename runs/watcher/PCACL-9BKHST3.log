@@ -1295,3 +1295,68 @@
 2026-09-15T16:23:17-04:00 git push exited 1
 2026-09-15T16:24:12-04:00 20260915-182403-harmonization-prep: stage collecting reports
 2026-09-15T16:24:13-04:00   timed out: run exceeded 7200s timeout; stopped before completion
+2026-09-15T16:24:16-04:00 git add: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/Stata/India_occup_correspondences/apply_labels_FROM_DOCS_PROPOSED.do', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:16-04:00 git add: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/Stata/India_occup_correspondences/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:16-04:00 git add: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/Stata/India_occup_correspondences/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:16-04:00 git add: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/Stata/India_occup_correspondences/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:16-04:00 git add: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/Stata/India_occup_correspondences/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:16-04:00 git add: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/DatasetAssembly_PROPOSED.do', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:16-04:00 git add: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/DatasetAssembly_VERIFY.do', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:16-04:00 git add: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/data_check.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:16-04:00 git add: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/data_log.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:16-04:00 git add: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/dataset_interpretation.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:16-04:00 git add: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/dataset_interpretation.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:16-04:00 git add: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/dataset_relationships.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:16-04:00 git add: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/dataset_relationships.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:16-04:00 git add: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/merge_investigations.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:16-04:00 git add: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/varprofile/run_all.log', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:16-04:00 git add: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/brief.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:17-04:00 git commit: [harmonization-prep 343a0cf] Run results: 20260915-182403-harmonization-prep
+2026-09-15T16:24:17-04:00 git commit:  20 files changed, 8319 insertions(+), 5 deletions(-)
+2026-09-15T16:24:17-04:00 git commit:  create mode 100644 runs/results/20260915-182403-harmonization-prep/artifacts/Stata/India_occup_correspondences/apply_labels_FROM_DOCS_PROPOSED.do
+2026-09-15T16:24:17-04:00 git commit:  create mode 100644 runs/results/20260915-182403-harmonization-prep/artifacts/Stata/India_occup_correspondences/document_label_proposals.json
+2026-09-15T16:24:17-04:00 git commit:  create mode 100644 runs/results/20260915-182403-harmonization-prep/artifacts/Stata/India_occup_correspondences/document_label_proposals.md
+2026-09-15T16:24:17-04:00 git commit:  create mode 100644 runs/results/20260915-182403-harmonization-prep/artifacts/Stata/India_occup_correspondences/variable_completeness.json
+2026-09-15T16:24:17-04:00 git commit:  create mode 100644 runs/results/20260915-182403-harmonization-prep/artifacts/Stata/India_occup_correspondences/variable_completeness.md
+2026-09-15T16:24:17-04:00 git commit:  create mode 100644 runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/DatasetAssembly_PROPOSED.do
+2026-09-15T16:24:17-04:00 git commit:  create mode 100644 runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/DatasetAssembly_VERIFY.do
+2026-09-15T16:24:17-04:00 git commit:  create mode 100644 runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/data_check.md
+2026-09-15T16:24:17-04:00 git commit:  create mode 100644 runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/data_log.md
+2026-09-15T16:24:17-04:00 git commit:  create mode 100644 runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/dataset_interpretation.json
+2026-09-15T16:24:17-04:00 git commit:  create mode 100644 runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/dataset_interpretation.md
+2026-09-15T16:24:17-04:00 git commit:  create mode 100644 runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/dataset_relationships.json
+2026-09-15T16:24:17-04:00 git commit:  create mode 100644 runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/dataset_relationships.md
+2026-09-15T16:24:17-04:00 git commit:  create mode 100644 runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/merge_investigations.json
+2026-09-15T16:24:17-04:00 git commit:  create mode 100644 runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/merge_investigations.md
+2026-09-15T16:24:17-04:00 git commit:  create mode 100644 runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/varprofile/run_all.log
+2026-09-15T16:24:17-04:00 git commit:  create mode 100644 runs/results/20260915-182403-harmonization-prep/brief.md
+2026-09-15T16:24:17-04:00 git commit: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/Stata/India_occup_correspondences/apply_labels_FROM_DOCS_PROPOSED.do', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:17-04:00 git commit: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/Stata/India_occup_correspondences/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:17-04:00 git commit: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/Stata/India_occup_correspondences/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:17-04:00 git commit: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/Stata/India_occup_correspondences/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:17-04:00 git commit: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/Stata/India_occup_correspondences/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:17-04:00 git commit: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/DatasetAssembly_PROPOSED.do', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:17-04:00 git commit: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/DatasetAssembly_VERIFY.do', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:17-04:00 git commit: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/data_check.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:17-04:00 git commit: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/data_log.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:17-04:00 git commit: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/dataset_interpretation.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:17-04:00 git commit: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/dataset_interpretation.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:17-04:00 git commit: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/dataset_relationships.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:17-04:00 git commit: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/dataset_relationships.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:17-04:00 git commit: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/metadata/merge_investigations.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:17-04:00 git commit: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/artifacts/harmonization-readiness/varprofile/run_all.log', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:17-04:00 git commit: warning: in the working copy of 'runs/results/20260915-182403-harmonization-prep/brief.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-15T16:24:21-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-09-15T16:24:21-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
+2026-09-15T16:24:21-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
+2026-09-15T16:24:21-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
+2026-09-15T16:24:21-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
+2026-09-15T16:24:21-04:00 git push: hint: use 'git pull' before pushing again.
+2026-09-15T16:24:21-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+2026-09-15T16:24:21-04:00 git push exited 1
+2026-09-15T16:24:26-04:00 git pull: Rebasing (1/2)
+2026-09-15T16:24:26-04:00 git pull: Rebasing (2/2)
+2026-09-15T16:24:26-04:00 git pull: Successfully rebased and updated refs/heads/harmonization-prep.
+2026-09-15T16:24:31-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-09-15T16:24:31-04:00 git push:    0440fb6..da8f5b4  harmonization-prep -> harmonization-prep
+2026-09-15T16:24:31-04:00 === tick end: processed 20260915-182403-harmonization-prep: timed out: run exceeded 7200s timeout; stopped before completion ===
