@@ -3,8 +3,8 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-09-15T17:52:26.195493+00:00",
-  "updated_at": "2026-09-15T17:52:26.324630+00:00",
-  "state": "running",
+  "updated_at": "2026-09-15T17:52:32.509508+00:00",
+  "state": "completed",
   "watcher_pid": 13084,
   "push_logs": true,
   "command": [
@@ -14,8 +14,12 @@
     "--check"
   ],
   "pid": 41128,
-  "elapsed_seconds": 0.102,
-  "console_bytes": 0,
-  "last_output_at": null,
-  "output_scan_truncated": false
+  "elapsed_seconds": 6.245,
+  "console_bytes": 99,
+  "last_output_at": "2026-09-15T17:52:32+00:00",
+  "output_scan_truncated": false,
+  "last_output": "Verified \"GLD diagnostics\": this repository, current user, every 1 minute, IgnoreNew, PT3M limit.",
+  "last_output_truncated": false,
+  "exit_code": 0,
+  "finished_at": "2026-09-15T17:52:32.509508+00:00"
 }
