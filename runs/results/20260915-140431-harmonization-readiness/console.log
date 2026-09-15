@@ -1,0 +1,86 @@
+harmonization readiness � IND_1999_EUS � 2026-09-15 10:15
+reports: C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\IND\IND_1999_EUS\IND_1999_EUS_V01_M_V06_A_GLD\Work\harmonization-readiness
+
+=== data-check ===
+Data check for IND_1999_EUS: REVIEW
+29 file(s) in Data/Stata (15 of them .dta), 1 in Data/Original
+16 names: 2 single files, nothing to compare, 14 not checked, 1 to convert, 14 formats not read
+
+  dataset                                                        formats            equivalence  issue
+  -------------------------------------------------------------  -----------------  -----------  -----
+  Block31-sch10-Indebtedness-rural-labour-households-Records     .dta, .missrecode  not read       [1]
+  Block3-sch10--Household-Characteristics-records                .dta, .missrecode  not read       [2]
+  Block4-sch10-and-10dot1-Records-combined                       .dta, .missrecode  not read       [3]
+  Block4-sch10-persons-demographic-migration-records             .dta, .missrecode  not read       [4]
+  Block51-sch10-and-10dot1-Records-combined                      .dta, .missrecode  not read       [5]
+  Block51-sch10-Persons-usual-principal-activity-Records         .dta, .missrecode  not read       [6]
+  Block52-sch10-and-10dot1-Records-combined                      .dta, .missrecode  not read       [7]
+  Block52-sch10-Persons-subsidiary-activity-Records              .dta, .missrecode  not read       [8]
+  Block53-sch10-and-10dot1-Records-combined                      .dta, .missrecode  not read       [9]
+  Block53-sch10-Persons-daily-activity-time-disposition-Records  .dta, .missrecode  not read      [10]
+  Block6-sch10-persons-unemployed-7daysweek-Records              .dta, .missrecode  not read      [11]
+  Block71-sch10-Persons-availability-for-work-Records            .dta, .missrecode  not read      [12]
+  Block72-sch10-Persons-change-of-work-Records                   .dta, .missrecode  not read      [13]
+  Block8-sch10-Females-domestic-duties-Records                   .dta, .missrecode  not read      [14]
+  IND_1999_NSS55-SCH10_NCO_68_to_2004_conversion                 .csv               single file   [15]
+  India_occup_correspondences                                    .dta               single file
+Issues (15)
+  [1] Block31-sch10-Indebtedness-rural-labour-households-Records.missRecode is a format the check cannot open (.missrecode).
+  [2] Block3-sch10--Household-Characteristics-records.missRecode is a format the check cannot open (.missrecode).
+  [3] Block4-sch10-and-10dot1-Records-combined.missRecode is a format the check cannot open (.missrecode).
+  [4] Block4-sch10-persons-demographic-migration-records.missRecode is a format the check cannot open (.missrecode).
+  [5] Block51-sch10-and-10dot1-Records-combined.missRecode is a format the check cannot open (.missrecode).
+  [6] Block51-sch10-Persons-usual-principal-activity-Records.missRecode is a format the check cannot open (.missrecode).
+  [7] Block52-sch10-and-10dot1-Records-combined.missRecode is a format the check cannot open (.missrecode).
+  [8] Block52-sch10-Persons-subsidiary-activity-Records.missRecode is a format the check cannot open (.missrecode).
+  [9] Block53-sch10-and-10dot1-Records-combined.missRecode is a format the check cannot open (.missrecode).
+  [10] Block53-sch10-Persons-daily-activity-time-disposition-Records.missRecode is a format the check cannot open (.missrecode).
+  [11] Block6-sch10-persons-unemployed-7daysweek-Records.missRecode is a format the check cannot open (.missrecode).
+  [12] Block71-sch10-Persons-availability-for-work-Records.missRecode is a format the check cannot open (.missrecode).
+  [13] Block72-sch10-Persons-change-of-work-Records.missRecode is a format the check cannot open (.missrecode).
+  [14] Block8-sch10-Females-domestic-duties-Records.missRecode is a format the check cannot open (.missrecode).
+  [15] No .dta in Data/Stata. Conversion needed for IND_1999_NSS55-SCH10_NCO_68_to_2004_conversion.csv.
+See C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\IND\IND_1999_EUS\IND_1999_EUS_V01_M_V06_A_GLD\Work\harmonization-readiness\metadata\data_check.md
+
+=== conversion ===
+conversion status: Nothing to convert
+  (1) IND_1999_NSS55-SCH10_NCO_68_to_2004_conversion.csv is held back for a person. It could not be read, so this source cannot be compared against the 15 unmatched .dta file(s) in Data/Stata (Block3-sch10--Household-Characteristics-records.dta, Block31-sch10-Indebtedness-rural-labour-households-Records.dta, Block4-sch10-and-10dot1-Records-combined.dta, Block4-sch10-persons-demographic-migration-records.dta, Block51-sch10-and-10dot1-Records-combined.dta, Block51-sch10-Persons-usual-principal-activity-Records.dta, Block52-sch10-and-10dot1-Records-combined.dta, Block52-sch10-Persons-subsidiary-activity-Records.dta, Block53-sch10-and-10dot1-Records-combined.dta, Block53-sch10-Persons-daily-activity-time-disposition-Records.dta, Block6-sch10-persons-unemployed-7daysweek-Records.dta, Block71-sch10-Persons-availability-for-work-Records.dta, Block72-sch10-Persons-change-of-work-Records.dta, Block8-sch10-Females-domestic-duties-Records.dta, India_occup_correspondences.dta). Converting it now could write a second copy of data that is already there. Confirm by hand.
+   1 source file(s) are held back for a person; see stata_input_preparation.md.
+   no earlier conversion is recorded; the .dta files were made outside this pipeline.
+Nothing to convert: the data is ready.
+
+=== doc-review ===
+These steps send data to wb_gateway and the calls are BILLABLE.
+
+  1. Classify the documents in Doc. 1 document(s) are at the top of it now. One or more calls each.
+  2. 30 document(s) are already filed in the folders below Doc. They are read to judge the survey and are not sent to the model.
+
+Classifying proposes names and writes a review table. Filing them asks you again, on its own screen, and files nothing until you type yes there.
+
+Yes, y or yeah all mean yes. Anything else means no, including Enter.
+  Type yes to run them:    skipped: not confirmed. No model call was made.
+   skipped: not confirmed
+
+=== summary ===
+
+  state   step        what it found                                                                                    time
+  ------  ----------  -----------------------------------------------------------------------------------------------  -----
+  review  data-check  16 names, 2 single files, nothing to compare, 14 not checked, 1 to convert, 14 formats not read  2m08s
+  skip    conversion  nothing left to convert
+  skip    doc-review  not confirmed
+readiness: data_needs_human
+  
+    not checked: 14
+    conversions outstanding: 1
+    formats not read: 14
+  
+  Documents have their own row on the board above. Labels are not judged here:
+  they are the next phase, and it starts from this answer.
+Not ready for harmonization-prep. Please review the doc check for the pending issues:
+  - the documents were not classified this run: not confirmed
+Please review the data check too, for the pending issues:
+  - 14 dataset name(s) were not checked
+  - 1 file(s) still need converting
+  - 14 format(s) no reader could open
+
+Done. Reports are under C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\IND\IND_1999_EUS\IND_1999_EUS_V01_M_V06_A_GLD\Work\harmonization-readiness
