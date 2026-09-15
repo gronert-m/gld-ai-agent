@@ -57,6 +57,23 @@ chat opens. `--no-chat` runs the checks and stops.
 
 ## `harmonization-prep`
 
+On Windows, prep temporarily gives its report folder an unused drive letter,
+such as `Z:\`. Python and Stata use that short path while the files remain
+in the survey's original `Work/harmonization-readiness` folder. No survey
+folder or dataset is renamed or moved. The console shows both locations;
+saved profile configuration keeps the original paths. The mailbox uses a
+fresh alias to collect reports after prep exits.
+
+Existing drive letters, including disconnected saved network drives, are
+reserved. A mapping that cannot be verified makes prep fail clearly. The
+alias is released on normal return or a handled exception, including after
+the optional chat closes. A forced process kill bypasses Python cleanup and
+can leave a mapping until the Windows logon session ends. The console's
+`Temporary output alias` line identifies it; never remove an unrelated
+drive. `--no-short-paths` disables this feature for troubleshooting. Other
+platforms keep their normal paths. This shortens generated report paths;
+it does not change raw dataset paths or fix unrelated profile errors.
+
 Run it independently, by hand, once `harmonization-readiness` has come out
 clear. It never runs readiness for you and it never chains from it; instead
 it **reads readiness's own logs** (`data_log.jsonl` and `doc_log.jsonl`, in

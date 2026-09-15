@@ -10,6 +10,10 @@ to the smallest. Every tool and every entry in
 year. Example: `THA_2003_LFS-Q1`. It contains data files, document
 files, and program files.
 
+**Folder alias.** A shorter name for the same folder. On Windows, prep
+temporarily assigns an unused drive letter to its report folder so Python
+and Stata can reach deeply nested reports. Files stay in the original folder.
+
 **Dataset.** One data file inside the survey, in Stata format
 (`.dta`). A survey often has several: a person file, a household file,
 one file per quarter.
