@@ -1,0 +1,12 @@
+{
+  "id": "20260915-140430-set-watch-interval",
+  "command": "set-watch-interval",
+  "survey": "C:\\Users\\wb510859\\GitHub\\gld-ai-agent",
+  "args": [
+    "--minutes=1"
+  ],
+  "note": "Angelo asked for a one-minute tick (2026-09-15)",
+  "billable_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-15T14:04:30.312393+00:00"
+}
