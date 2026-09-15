@@ -1,6 +1,0 @@
-Before: task "GLD watcher".
-  The task repeats every 1 minute(s).
-  The task does not start while the laptop runs on battery.
-  A running tick stops if the laptop switches to battery.
-  The task does not wake a sleeping laptop.
-  Overlap rule: IgnoreNew (IgnoreNew means a tick that is due while another runs does not start).
