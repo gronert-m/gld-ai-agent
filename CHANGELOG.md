@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-15: Run the Windows mailbox without opening command windows
+## 2026-09-15: Run the Windows mailbox without opening command windows (`d699ca7`)
 
 **What changed.** A maintenance command changes the watcher and diagnostic
 task actions to use a background launcher. It verifies the new actions
