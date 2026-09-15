@@ -52,11 +52,11 @@ it pushes only the machine log. Each log answers a different question.
   clean pull and nothing to run) is not copied into it.
 
 Pull the branch that the laptop pushes to. Today that branch is
-`harmonization-readiness`. Then read the logs:
+`harmonization-prep`. Then read the logs:
 
 ```
 cd ~/Downloads/gld-labelfill
-git pull --ff-only origin harmonization-readiness
+git pull --ff-only origin harmonization-prep
 cat runs/results/<id>/console.log
 cat runs/results/<id>/watcher.log
 python3 Codes/remote/mailbox_status.py --watcher 50
