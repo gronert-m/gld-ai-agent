@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import re
 
 import pytest
 
@@ -57,7 +58,8 @@ def fake_windows(monkeypatch, payloads):
         payload = next(payloads)
         if isinstance(payload, BaseException):
             raise payload
-        kwargs["stdout"].write(json.dumps(payload).encode("utf-8"))
+        Path(kwargs["env"]["GLD_DIAGNOSTIC_OUTPUT"]).write_text(
+            json.dumps(payload, ensure_ascii=False), encoding="utf-8-sig")
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(diagnostic.subprocess, "run", run)
@@ -111,6 +113,10 @@ def test_fixed_powershell_argv_does_not_interpolate_repo_or_run_id(tmp_path, mon
         assert argv == ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", diagnostic.WINDOWS_SCRIPT]
         assert str(repo) not in argv[-1] and RUN not in argv[-1]
         assert kwargs["env"]["GLD_DIAGNOSTIC_REPO"] == str(repo.resolve())
+        output = Path(kwargs["env"]["GLD_DIAGNOSTIC_OUTPUT"])
+        assert output.name == "snapshot.json" and not output.exists()
+        assert not output.parent.exists()
+        assert not output.is_relative_to(repo)
         assert kwargs["env"]["GIT_OPTIONAL_LOCKS"] == "0"
         assert kwargs["timeout"] == 10 and kwargs["stdin"] == subprocess.DEVNULL
         assert not kwargs.get("shell")
@@ -288,3 +294,139 @@ def test_real_git_status_keeps_staged_content_and_worktree_unchanged(repo, monke
     assert "A  staged.txt" in result["git"]["text"]
     assert index.read_bytes() == before
     assert path.read_text() == "keep this staged\n"
+
+
+def test_windows_snapshot_reads_utf8_file_not_the_console_code_page(repo, monkeypatch):
+    payload = ps_sample([{**process(), "name": "pythön日本語.exe"}])
+    calls, _ = fake_windows(monkeypatch, [payload, payload])
+    fake_run = diagnostic.subprocess.run
+
+    def noisy_console(command, **kwargs):
+        result = fake_run(command, **kwargs)
+        if command[0] != "git":
+            kwargs["stdout"].write(b"A console message that is not JSON: \x82\xa0\n")
+        return result
+
+    monkeypatch.setattr(diagnostic.subprocess, "run", noisy_console)
+    result = diagnostic.collect_snapshot(repo, RUN, 0)
+    assert result["exit_code"] == 0
+    assert result["processes"]["samples"][0]["processes"][0]["name"] == "pythön日本語.exe"
+    assert all(not Path(kwargs["env"]["GLD_DIAGNOSTIC_OUTPUT"]).parent.exists()
+               for args, kwargs in calls if args[0] != "git")
+
+
+@pytest.mark.parametrize("mode", ["missing", "invalid_json", "invalid_encoding", "symlink", "failed_exit", "timeout"])
+def test_temporary_snapshot_failures_are_explicit_and_cleaned(repo, tmp_path, monkeypatch, mode):
+    outputs = []
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps(ps_sample([process()])), encoding="utf-8")
+
+    def run(command, **kwargs):
+        output = Path(kwargs["env"]["GLD_DIAGNOSTIC_OUTPUT"])
+        outputs.append(output)
+        if mode == "invalid_json":
+            output.write_text("partial {", encoding="utf-8")
+        elif mode == "invalid_encoding":
+            output.write_bytes(b"\xff\xfeinvalid")
+        elif mode == "symlink":
+            output.symlink_to(outside)
+        elif mode in {"failed_exit", "timeout"}:
+            output.write_text(json.dumps(ps_sample([process()])), encoding="utf-8")
+        if mode == "timeout":
+            raise subprocess.TimeoutExpired(command, 10)
+        return subprocess.CompletedProcess(command, 1 if mode == "failed_exit" else 0)
+
+    monkeypatch.setattr(diagnostic.subprocess, "run", run)
+    result = diagnostic._windows_sample(repo)
+    assert not result["available"] and result["error"]
+    assert all(not path.parent.exists() for path in outputs)
+    assert outside.exists()
+
+
+def test_powershell_source_uses_documented_constrained_language_types():
+    # This guard complements the executable flow tests below. Keep it aligned
+    # with Microsoft's about_Language_Modes permitted-type list, not exceptions
+    # that happen to work in an unrestricted local shell.
+    types = {name.lower() for name in re.findall(r"\[([A-Za-z][A-Za-z0-9_.]*)\]", diagnostic.WINDOWS_SCRIPT)}
+    assert types <= {"string", "char", "datetime", "int", "double", "long"}
+    assert not re.search(r"(?i)(new-object|executionpolicy|languagemode\s*=|invoke-expression|add-type)", diagnostic.WINDOWS_SCRIPT)
+
+
+POWERSHELL = shutil.which("pwsh") or shutil.which("powershell.exe") or shutil.which("powershell")
+
+
+@pytest.mark.skipif(POWERSHELL is None, reason="PowerShell is not installed; no runtime is installed by the tests")
+@pytest.mark.parametrize("scenario", ["tree", "empty", "many", "task_error"])
+def test_actual_powershell_script_runs_in_constrained_language_with_fixture_processes(tmp_path, scenario):
+    """Run the production script's real flow with fake read-only OS cmdlets.
+
+    The disposable test session only tightens language mode. All fixture
+    functions and the production script execute after that restriction.
+    No policy is relaxed and no real process/task inventory is queried.
+    """
+    repo = r"C:\GLD\repo"
+
+    def row(pid, parent, command, name="python.exe"):
+        return {"ProcessId": pid, "ParentProcessId": parent, "Name": name,
+                "CommandLine": command, "CreationDate": "2026-09-15T14:35:16Z",
+                "KernelModeTime": "12000000", "UserModeTime": "34000000", "WorkingSetSize": "500000"}
+
+    own = f'python "{repo}\\Codes\\readiness\\run_harmonization_prep.py" --no-chat'
+    rows = [row(101, 100, own, "pythön日本語.exe"),
+            row(100, 1, r"python Codes\remote\watch_and_run.py"),
+            row(102, 101, r"StataMP-64.exe -b do verify.do", "StataMP-64.exe"),
+            row(103, 101, f'python "{repo}\\Codes\\relationships\\dataset_relationships.py"'),
+            row(200, 1, r"python C:\GLD\repo-extra\Codes\readiness\run_harmonization_prep.py"),
+            row(201, 1, r"python C:\other\Codes\remote\watch_and_run.py"),
+            row(202, 1, f'python "prefix{repo}\\Codes\\readiness\\run_harmonization_prep.py"'),
+            row(203, 1, f'python "{repo}\\Codes\\readiness\\run_harmonization_prep.py.extra"')]
+    if scenario == "empty":
+        rows = rows[4:]
+    elif scenario == "many":
+        rows += [row(pid, 101, "fixture child", "child.exe") for pid in range(300, 340)]
+    fixture = tmp_path / "processes.json"
+    fixture.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8-sig")
+    output = tmp_path / "snapshot.json"
+    harness = r'''
+$ErrorActionPreference = 'Stop'
+if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') {
+ $ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'
+}
+if ($ExecutionContext.SessionState.LanguageMode -ne 'ConstrainedLanguage') { throw 'Test must remain constrained' }
+function Get-CimInstance {
+ param($ClassName, $Property)
+ if ($ClassName -ne 'Win32_Process') { throw 'Unexpected CIM query' }
+ Get-Content -LiteralPath $env:GLD_DIAGNOSTIC_FIXTURE -Raw -Encoding utf8 | ConvertFrom-Json
+}
+function Get-ScheduledTask {
+ param($TaskPath, $TaskName, $ErrorAction)
+ if ($TaskPath -ne '\' -or $TaskName -ne 'GLD watcher') { throw 'Unexpected task query' }
+ if ($env:GLD_DIAGNOSTIC_TEST_SCENARIO -eq 'task_error') { throw 'fixture task access denied' }
+ @{ State = 'Running' }
+}
+function Get-ScheduledTaskInfo {
+ param($InputObject, $ErrorAction)
+ @{ LastRunTime = [datetime]'2026-09-15T14:35:00Z'; NextRunTime = [datetime]'2026-09-15T14:36:00Z'; LastTaskResult = 267009 }
+}
+'''
+    env = {**os.environ, "GLD_DIAGNOSTIC_REPO": repo, "GLD_DIAGNOSTIC_OUTPUT": str(output),
+           "GLD_DIAGNOSTIC_FIXTURE": str(fixture), "GLD_DIAGNOSTIC_TEST_SCENARIO": scenario}
+    result = subprocess.run([POWERSHELL, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                             harness + "\n" + diagnostic.WINDOWS_SCRIPT], env=env, capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stdout.decode(errors="replace") + result.stderr.decode(errors="replace")
+    data = json.loads(output.read_text(encoding="utf-8-sig"))
+    assert not any("CommandLine" in row for row in data["processes"])
+    if scenario == "empty":
+        assert data["processes"] == [] and data["process_count"] == 0
+    else:
+        assert {row["pid"] for row in data["processes"]} >= {100, 101, 102, 103}
+        assert not {200, 201, 202, 203} & {row["pid"] for row in data["processes"]}
+        prep = next(row for row in data["processes"] if row["pid"] == 101)
+        assert prep["name"] == "pythön日本語.exe" and prep["cpu_seconds"] == 4.6
+        assert prep["working_set_bytes"] == 500000 and prep["created_at"].startswith("2026-09-15")
+    if scenario == "many":
+        assert len(data["processes"]) == 32 and data["process_count"] == 44 and data["truncated"]
+    if scenario == "task_error":
+        assert data["scheduled_task"] is None and "fixture task access denied" in data["task_error"]
+    else:
+        assert data["scheduled_task"]["state"] == "Running"

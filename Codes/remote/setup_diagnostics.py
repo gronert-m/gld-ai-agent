@@ -30,6 +30,15 @@ XML_NAMESPACE = "http://schemas.microsoft.com/windows/2004/02/mit/task"
 NS = {"t": XML_NAMESPACE}
 POWER_SETTINGS = ("DisallowStartIfOnBatteries", "StopIfGoingOnBatteries", "WakeToRun")
 DEFAULT_POWER = {"DisallowStartIfOnBatteries": "true", "StopIfGoingOnBatteries": "true", "WakeToRun": "false"}
+# Task Scheduler can omit these default-valued elements from its XML export.
+# Defaults follow Microsoft's repetitionType, triggerBaseType, settingsType,
+# and task security-context documentation; explicit values must still match.
+OMITTED_DEFAULTS = {
+    "t:Triggers/t:TimeTrigger/t:Repetition/t:StopAtDurationEnd": "false",
+    "t:Triggers/t:TimeTrigger/t:Enabled": "true",
+    "t:Settings/t:Enabled": "true",
+    "t:Principals/t:Principal/t:RunLevel": "LeastPrivilege",
+}
 
 
 def _run(runner, command: list[str]):
@@ -94,8 +103,12 @@ def verification_errors(root: ET.Element, action: dict, user_sid: str) -> list[s
         "t:Principals/t:Principal/t:RunLevel": "LeastPrivilege",
     }
     for path, expected in required.items():
-        if _text(root, path) != expected:
-            errors.append(f"{path.rsplit('/', 1)[-1].removeprefix('t:')} is not {expected}")
+        missing = root.find(path, NS) is None
+        value = OMITTED_DEFAULTS.get(path, "") if missing else _text(root, path)
+        if value != expected:
+            observed = "missing" if missing else repr(value)
+            location = path.replace("t:", "")
+            errors.append(f"{location} is {observed}; expected {expected!r}")
     if _text(root, "t:Triggers/t:TimeTrigger/t:Repetition/t:Duration") or _text(root, "t:Triggers/t:TimeTrigger/t:EndBoundary"):
         errors.append("the repeating trigger has a finite end")
     start = _text(root, "t:Triggers/t:TimeTrigger/t:StartBoundary")
