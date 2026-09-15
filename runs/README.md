@@ -11,9 +11,9 @@ This folder is the mailbox between machines.
   (`console.log`), a small `status.json` (exit code, machine, times),
   and copies of the run's own reports under `artifacts/`.
 
-A requested run can LOOK but cannot SAY YES: it runs with no keyboard,
-so every consent question answers itself "no", by design. Actions
-still need a person at the running machine.
+A requested run has no keyboard. Interactive questions receive no
+answer. Billable label or interpretation steps run only when the
+request explicitly records that consent with `--allow-billable`.
 
 The results carry survey METADATA (file names, variable names, counts,
 verdicts) into this private repository. They never carry the data
@@ -29,8 +29,52 @@ The intended way to use this mailbox: tell the chat agent on the Mac
 "run harmonization-readiness on <survey>". The agent writes the
 request, pushes it, watches GitHub in the background, and reads the
 result back when the laptop answers. The person types nothing on the
-laptop. Actions and billable steps still need a person there; a
-remote run only looks and reports.
+laptop. The request records any explicit consent for billable steps.
+
+## Watching a run before it finishes
+
+The watcher writes the command's output to `results/<id>/console.log`
+as it is printed. Standard output and errors share that file in their
+observed order. Python commands print unbuffered UTF-8 text, so their
+output is no longer held in memory until the whole command exits.
+
+`status.json` exists while the command runs. It records the process ID,
+last reported stage, elapsed time, console size, and when output was
+last observed. The watcher attempts a GitHub progress snapshot at most
+once a minute. The Mac must pull to see each snapshot. Run
+`python3 Codes/remote/mailbox_status.py` to see running requests apart
+from finished results. An old snapshot or a quiet console is not proof
+that a command is stuck: it may be waiting for Stata, a model response,
+or a file. The status shows the age of the observation.
+
+On Windows, this reads the growing console without stopping the run:
+
+```powershell
+Get-Content 'runs\results\<id>\console.log' -Tail 40 -Wait
+```
+
+After the child exits, the watcher reports `collecting reports` while
+it gathers artifacts, then writes the final status. Each completed
+request is sent before the next request starts. A failed commit or
+push produces a nonzero watcher exit and a delivery-pending message.
+Later ticks retry saved results even when there are no new requests;
+they do not rerun the analysis to resend its output.
+
+Progress uploads never pull or rebase while a child is using the code.
+If another machine pushes meanwhile, progress remains local until
+the finished run can reconcile and deliver its results. Git calls
+have time limits so an unavailable connection cannot wait forever.
+
+An interrupted watcher leaves partial console output and its last
+valid status. A later tick checks the recorded processes before
+starting anything else. If they are gone, it records an interrupted
+result and retains the output; it does not automatically restart a
+possibly billable run. If a process is alive or cannot be checked,
+new work waits for inspection. Under `--status-only`, console and
+stage/output details stay local; only status progress is published.
+
+These changes apply to newly started watchers. An already-running
+watcher continues using the code it loaded at startup.
 
 ## Checking a running pipeline without copying PowerShell commands
 
@@ -119,7 +163,7 @@ requesting a diagnostic explicitly sends those bounded tails.
 
 ## Reading the laptop's logs from the Mac
 
-In a normal tick the laptop pushes three logs. Under `--status-only`
+In a completed tick the laptop pushes three logs. Under `--status-only`
 it pushes only the machine log. Each log answers a different question.
 
 - `results/<id>/console.log` is the pipeline output. It shows what

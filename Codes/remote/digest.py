@@ -55,6 +55,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from run_progress import is_active
+
 # The report files whose numbers the brief may quote.
 HEADLINE_JSON_NAMES = ("doc_check_screen.json", "proposed_actions.json",
                        "variable_completeness.json",
@@ -66,7 +68,7 @@ HEADLINE_JSON_NAMES = ("doc_check_screen.json", "proposed_actions.json",
 # The digest's own outputs and the watcher's bookkeeping files. They
 # are not "files that rode back" and stay out of the file lists.
 OWN_FILES = ("status.json", "console.log", "console.local.log",
-             "brief.md", "watcher.log", "watcher.local.log")
+             "brief.md", "watcher.log", "watcher.local.log", "progress.local.json")
 
 # The watcher's record of one run, and how many of its last lines a
 # brief quotes when the run went wrong.
@@ -360,6 +362,12 @@ def build_brief(result_dir: Path) -> str:
         return (f"# Brief: {result_dir.name}\n\n"
                 "This result has no readable status.json. The run is "
                 "incomplete or still in progress.\n")
+    if is_active(status):
+        return (f"# Brief: {result_dir.name}\n\n"
+                f"The run was {status['state'].replace('_', ' ')} at its last "
+                f"update ({status.get('updated_at', 'time unavailable')}). "
+                "A final result has not been recorded. Silence alone does not "
+                "prove it is stuck.\n")
 
     started = _parse_when(status.get("started_at"))
     finished = _parse_when(status.get("finished_at"))
@@ -401,7 +409,9 @@ def build_brief(result_dir: Path) -> str:
 
     # The verdict line. mailbox_status quotes it, so it stands alone.
     subject = f"{command} on {survey}" if survey else command
-    if timed_out:
+    if status.get("state") == "interrupted":
+        lines.append(f"{subject}: INTERRUPTED on {machine}. {error_reason or 'No final result was recorded.'}")
+    elif timed_out:
         lines.append(f"{subject}: TIMED OUT on {machine}. {timed_out}.")
     elif error_reason:
         lines.append(f"{subject}: FAILED on {machine}. {error_reason}")

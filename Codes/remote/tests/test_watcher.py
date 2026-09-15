@@ -249,6 +249,9 @@ class WatcherCase(unittest.TestCase):
 
     def _patch_tick_files(self):
         tmp = Path(self._tmp.name)
+        patcher = mock.patch.object(watcher, "REPO", tmp)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         for attr, name in (("LOCK", ".watcher.lock"),
                            ("HEARTBEAT", ".last_tick.txt")):
             patcher = mock.patch.object(watcher, attr,
