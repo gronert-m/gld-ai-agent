@@ -485,7 +485,7 @@ def proposals_row(sure: int, unsure: int, failed: int, datasets: int,
 
 
 def build_chat_command(metadata_dir: Path, docreview_dir: Path, survey: Path,
-                       provider: str) -> list[str]:
+                       provider: str, reference_root: Path | None = None) -> list[str]:
     if (provider == "company" and not gld_settings.get("WB_TEAM_NAME")
             and __import__("os").environ.get("ANTHROPIC_API_KEY")):
         print("(WB_TEAM_NAME is not set; the agent uses the anthropic provider)")
@@ -495,6 +495,8 @@ def build_chat_command(metadata_dir: Path, docreview_dir: Path, survey: Path,
                "--provider", provider]
     if docreview_dir.is_dir():
         command += ["--docs", str(docreview_dir)]
+    if reference_root is not None:
+        command += ["--reference-root", str(reference_root)]
     return command
 
 
@@ -1275,6 +1277,9 @@ def main(argv: list[str] | None = None) -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("survey_dir", type=Path,
                         help="the survey container folder, e.g. GEO_2024_LFS")
+    parser.add_argument("--reference-root", type=Path, default=None,
+                        help="folder containing other survey years for the chat to read; "
+                             "defaults to the current survey's country folder")
     parser.add_argument("--force", action="store_true",
                         help="run even when data-check or doc-review's last "
                              "recorded run was not clean")
@@ -1315,6 +1320,10 @@ def main(argv: list[str] | None = None) -> int:
                         default="company", help="which model answers the agent")
     parser.set_defaults(labels_live=None, interpret_live=None)
     args = parser.parse_args(argv)
+    if args.reference_root is not None:
+        args.reference_root = args.reference_root.resolve()
+        if not args.reference_root.is_dir():
+            parser.error(f"--reference-root: not a folder: {args.reference_root}")
     run_started = time.perf_counter()
 
     survey = args.survey_dir.resolve()
@@ -1585,7 +1594,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     print("\n=== harmonization-prep agent ===")
     return subprocess.run(build_chat_command(
-        metadata_dir, docreview_dir, survey, args.provider)).returncode
+        metadata_dir, docreview_dir, survey, args.provider,
+        reference_root=args.reference_root)).returncode
 
 
 if __name__ == "__main__":

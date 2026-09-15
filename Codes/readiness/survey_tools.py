@@ -17,9 +17,9 @@ place to record it is a change the next reader cannot explain.
 
 Two rules shape every function:
 
-  * CONFINED. Every path the model asks for is resolved and must land inside
-    the survey folder. A path outside it is refused, symlinks included,
-    because the resolved location is what gets checked.
+  * CONFINED. Current-survey tools stay inside the survey folder. Separate
+    reference tools can read discovered years of the same country/survey;
+    they never pass reference paths to a tool that writes or runs code.
   * CAPPED. Every return value has a size ceiling, so one tool call cannot
     flood the conversation with a whole dataset.
 """
@@ -416,7 +416,8 @@ class SurveyTools:
 
     def __init__(self, survey_root: Path, metadata_dir: Path | None = None,
                  docs_dir: Path | None = None,
-                 doc_dir: Path | None = None) -> None:
+                 doc_dir: Path | None = None,
+                 reference_root: Path | None = None) -> None:
         self.root = Path(survey_root).resolve()
         self._logs: dict[str, object] = {}
         if not self.root.is_dir():
@@ -427,6 +428,8 @@ class SurveyTools:
         # names it. _doc_dir() guesses otherwise, and a container with a
         # stray Doc of its own would make the guess act on the wrong one.
         self.doc_dir = Path(doc_dir).resolve() if doc_dir else None
+        self.reference_root = Path(reference_root).resolve() if reference_root else None
+        self._reference_context = None
         self._sha_cache: dict[tuple, str] = {}
 
     # -- confinement ------------------------------------------------------
@@ -446,6 +449,112 @@ class SurveyTools:
                 f"open files under {self.root}."
             )
         return resolved
+
+    # Reference reads use their own resolver. _inside and all current-survey
+    # mutation, execution, and output paths keep their existing scope.
+    def _references(self):
+        from reference_surveys import SurveyReferences
+
+        if self._reference_context is None:
+            self._reference_context = SurveyReferences(self.root, self.reference_root)
+        return self._reference_context
+
+    @staticmethod
+    def _reference_source(entry: dict, target: Path) -> dict:
+        return {"reference": entry["reference"], "country": entry["country"],
+                "year": entry["year"], "survey": entry["survey"],
+                "survey_path": entry["path"],
+                "file": target.relative_to(Path(entry["path"])).as_posix()}
+
+    def find_related_surveys(self, years=None, limit: int = 10) -> str:
+        """Discover reference years without changing the active survey."""
+        return json.dumps(self._references().discover(years=years, limit=limit),
+                          ensure_ascii=False)
+
+    def list_reference_files(self, reference: str, subfolder: str = ".", offset: int = 0) -> str:
+        from reference_surveys import MAX_DIRECTORY_ENTRIES
+
+        context = self._references()
+        if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset <= 10_000:
+            raise ValueError("offset must be an integer from 0 to 10000")
+        entry, folder = context.resolve(reference, subfolder)
+        if not folder.is_dir():
+            raise NotADirectoryError(f"not a reference folder: {subfolder}")
+        rows = []
+        truncated = False
+        size = 0
+        warnings = []
+        seen = 0
+        next_offset = None
+
+        def visible_children(directory):
+            nonlocal truncated
+            found = []
+            with os.scandir(directory) as entries:
+                for count, item in enumerate(entries, 1):
+                    if count > MAX_DIRECTORY_ENTRIES:
+                        truncated = True
+                        if len(warnings) < 10:
+                            warnings.append(f"Too many entries to list {directory.name}; request a narrower subfolder.")
+                        return []
+                    if not item.name.startswith(".") and not item.is_symlink():
+                        found.append(Path(item.path))
+            return sorted(found)
+
+        def children():
+            for child in visible_children(folder):
+                yield child
+                if child.is_dir():
+                    yield from visible_children(child)
+
+        for child in children():
+            if child.name.startswith(".") or child.is_symlink():
+                continue
+            if seen < offset:
+                seen += 1
+                continue
+            relative = child.relative_to(Path(entry["path"])).as_posix()
+            _, target = context.resolve(reference, relative)
+            item = {"path": relative, "kind": "folder" if target.is_dir() else "file"}
+            if target.is_file():
+                item["bytes"] = target.stat().st_size
+            size += len(json.dumps(item, ensure_ascii=False))
+            if len(rows) >= MAX_LIST_ENTRIES or size > MAX_TEXT_CHARS // 2:
+                truncated = True
+                next_offset = seen if seen <= 10_000 else None
+                break
+            rows.append(item)
+            seen += 1
+        return json.dumps({"source": self._reference_source(entry, folder),
+                           "read_only": True, "entries": rows,
+                           "truncated": truncated, "warnings": warnings,
+                           "offset": offset, "next_offset": next_offset,
+                           "note": "Paths are relative to the reference survey. Continue the same subfolder at next_offset when present."},
+                          ensure_ascii=False)
+
+    def read_reference_file(self, reference: str, path: str, *, pages: str = "",
+                            start_line: int = 1, max_lines: int = 200,
+                            query: str = "", sheet: str = "") -> str:
+        from reference_readers import read_reference
+
+        entry, target = self._references().resolve(reference, path)
+        content = read_reference(target, pages=pages, start_line=start_line,
+                                 max_lines=max_lines, query=query, sheet=sheet)
+        return json.dumps({"source": self._reference_source(entry, target),
+                           "read_only": True, "content": content},
+                          ensure_ascii=False)
+
+    def profile_reference_dataset(self, reference: str, path: str, *,
+                                  query: str = "", start_variable: int = 1,
+                                  max_variables: int = 60) -> str:
+        from reference_readers import profile_reference
+
+        entry, target = self._references().resolve(reference, path)
+        content = profile_reference(target, query=query, start_variable=start_variable,
+                                    max_variables=max_variables)
+        return json.dumps({"source": self._reference_source(entry, target),
+                           "read_only": True, "content": content},
+                          ensure_ascii=False)
 
     # -- tools ------------------------------------------------------------
     def list_files(self, subfolder: str = ".") -> str:
@@ -3203,6 +3312,77 @@ def _capped(text: str) -> str:
 def tool_schemas() -> list[dict]:
     """The survey tools in the chat's provider-neutral schema shape."""
     return [
+        {
+            "name": "find_related_surveys",
+            "description": "Find other years of the active survey's country and survey family. "
+                           "Call this first when asked to consult neighboring years. Returns reference IDs "
+                           "and raw/harmonized folders, nearest years first. Read-only; keeps the current year selected.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "years": {"type": "array", "items": {"type": "integer"},
+                              "description": "Optional specific years; omit to discover nearby years."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10},
+                },
+                "required": [],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "list_reference_files",
+            "description": "List files and folders in a reference returned by find_related_surveys. "
+                           "Read-only, two levels at a time. Returned paths are relative to that reference. "
+                           "Use next_offset to continue a long listing in the same subfolder.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "reference": {"type": "string", "description": "Exact reference ID from discovery."},
+                    "subfolder": {"type": "string", "default": "."},
+                    "offset": {"type": "integer", "minimum": 0, "maximum": 10000, "default": 0},
+                },
+                "required": ["reference"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "read_reference_file",
+            "description": "Read a prior/neighboring year's document, report, workbook, or Stata script "
+                           "as reference evidence. Scripts are text and never executed. Returns source "
+                           "year/file and page, line, paragraph, or cell locations. Respect pagination and truncation.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "reference": {"type": "string", "description": "Exact reference ID from discovery."},
+                    "path": {"type": "string", "description": "File path relative to that reference."},
+                    "pages": {"type": "string", "description": "PDF pages, e.g. 3-7 or 2,5; at most ten."},
+                    "start_line": {"type": "integer", "minimum": 1, "default": 1,
+                                   "description": "First source line, paragraph, or workbook row to inspect."},
+                    "max_lines": {"type": "integer", "minimum": 1, "maximum": 200, "default": 200},
+                    "query": {"type": "string", "description": "Optional literal text search, ignoring case."},
+                    "sheet": {"type": "string", "description": "Workbook sheet name; omit for the first sheet."},
+                },
+                "required": ["reference", "path"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "profile_reference_dataset",
+            "description": "Read reference .dta/.sav metadata: variable names and labels, storage types, "
+                           "category labels, and dataset size. Reads no observation rows. Returns source year/file; "
+                           "use query or pagination for wide datasets.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "reference": {"type": "string", "description": "Exact reference ID from discovery."},
+                    "path": {"type": "string", "description": "Dataset path relative to that reference."},
+                    "query": {"type": "string", "description": "Filter variable names or labels, ignoring case."},
+                    "start_variable": {"type": "integer", "minimum": 1, "default": 1},
+                    "max_variables": {"type": "integer", "minimum": 1, "maximum": 200, "default": 60},
+                },
+                "required": ["reference", "path"],
+                "additionalProperties": False,
+            },
+        },
         {
             "name": "list_files",
             "description": "List the files in one subfolder of the survey "

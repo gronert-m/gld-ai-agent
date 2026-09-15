@@ -17,6 +17,25 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-15 — Consult other years while keeping the current survey selected
+
+**What changed.** The agent can find other years of the same country and
+survey, list their files, read documents and harmonization code, and
+inspect dataset metadata. It normally looks under the country folder;
+`--reference-root` selects another archive. Readiness, prep, and their
+document-review chats carry that choice through to the agent.
+
+**Why.** A chat opened for one survey year could not read neighboring
+years. A person had to find and copy relevant material before the agent
+could explain how earlier harmonizations handled the same variable.
+
+**What you will see.** Ask the agent to consult previous years in ordinary
+language. It names the source year and file and returns page, line,
+paragraph, or cell references with its evidence. Other years are read-only;
+the current survey and its output folders remain selected. Results identify
+multiple versions and incomplete searches, and older coding is compared
+with the current materials before reuse is proposed.
+
 ## 2026-09-12 — The model interprets the datasets; the code verifies (`aa723c0`)
 
 **What changed.** Harmonization prep gains a dataset interpretation

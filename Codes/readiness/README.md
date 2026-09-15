@@ -103,6 +103,55 @@ runs it anyway, and says so.
 folder as readiness: one data log, one doc log, one metadata folder per
 survey, whichever command you happen to run.
 
+## Consulting other survey years
+
+In the chat, ask for a comparison in ordinary language:
+
+> Look at the previous two LFS years. Read how they coded education and
+> compare that with this year's questionnaire and variables.
+
+The agent finds other years with the same country code and survey name.
+For a current folder such as `GEO_2023_LFS`, it looks under that folder's
+parent country folder. Starting from a nested raw or harmonized version
+uses the same country folder. Nearby years appear first; different survey
+names and the current year are excluded. When several versions exist, the
+results identify them so the agent can select the relevant files.
+
+Reference access is read-only. The active survey, output folders, and
+write tools keep their original scope. The agent cites the reference year
+and file, with page numbers, script line numbers, document paragraphs, or
+workbook cells. It compares previous coding with the current materials
+before proposing reuse. Looking at references does not automatically
+change current labels or run an older do-file.
+
+The chat has four tools for this work:
+
+| Tool | What it returns |
+|---|---|
+| `find_related_surveys` | Matching years, reference IDs, and raw/harmonized folders |
+| `list_reference_files` | Files under a discovered reference, two levels at a time |
+| `read_reference_file` | Bounded text from PDFs, Word files, workbooks, reports, and `.do`/`.ado` scripts; supports search and pagination |
+| `profile_reference_dataset` | `.dta`/`.sav` variable names and labels, category labels, storage types, and dataset dimensions; no observation rows |
+
+Paged listings and excerpts return continuation positions. Other limits,
+including omitted worksheet columns or category labels, are identified
+explicitly. A scanned PDF without extractable text is reported as such.
+Searches are bounded; an incomplete search is not evidence that a term is
+absent.
+
+For an archive in another location, provide its directory at launch:
+
+```bash
+./harmonization-prep /path/to/GEO/GEO_2023_LFS --reference-root "/path/to/GEO archive"
+```
+
+`--reference-root` is also accepted by `harmonization-readiness`, the
+standalone readiness chat, and document-review chat launches. It changes
+only where the chat looks for related years. The root must exist, and the
+active folder must use the `CCC_YYYY_SURVEY` name, optionally with GLD
+version suffixes. Discovery stays within the chosen root, skips symlinks,
+and reports scan limits. With `--no-chat`, no reference browsing occurs.
+
 ## Shared across both commands
 
 Each billable step asks its own question, so a yes never covers work several

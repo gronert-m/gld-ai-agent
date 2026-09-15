@@ -235,6 +235,7 @@ a side effect ask you first, so the plain command above does the whole run.
 | `--no-convert` | never offer the conversion |
 | `--no-docs` | never call a model, and never move a document |
 | `--no-chat` | run the checks and stop |
+| `--reference-root "PATH"` | let the chat read matching survey years under this archive; otherwise it uses the current survey's country folder |
 
 Two steps cost something, so both are gated:
 
