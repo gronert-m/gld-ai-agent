@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-15 — Assess a reference do-file before adapting it to another year
+## 2026-09-15 — Assess a reference do-file before adapting it to another year (`4a6c42f`)
 
 **What changed.** The agent can trace a reference harmonization program's
 constructed variables to their raw inputs and compare those inputs with
