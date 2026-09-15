@@ -1,0 +1,12 @@
+{
+  "id": "20260915-171338-setup-diagnostics",
+  "command": "setup-diagnostics",
+  "survey": "C:\\Users\\wb510859\\GitHub\\gld-ai-agent",
+  "args": [
+    "--check"
+  ],
+  "note": "Temporary verification of the installed diagnostic task after Windows compatibility fixes; delete request and results after retrieval.",
+  "billable_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-15T17:13:38.693418+00:00"
+}
