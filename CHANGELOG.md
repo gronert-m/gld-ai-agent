@@ -17,6 +17,20 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-15: Recognize the working folder used by quiet tasks (`fa58978`)
+
+**What changed.** Quiet task checks accept an empty Task Scheduler
+"Start in" field when the fixed launcher supplies the repository as
+the worker's working folder. A changed, conflicting folder still fails
+verification. Read-back errors identify which fields differ.
+
+**Why.** Windows cleared the diagnostic task's "Start in" field when
+its launch action changed. Both background workers ran successfully,
+but the old comparison treated the cleared field as a setup failure.
+
+**What you will see.** The verified quiet task passes setup checks.
+Read-only checks also show its launch action and relevant settings.
+
 ## 2026-09-15: Run the Windows mailbox without opening command windows (`d699ca7`)
 
 **What changed.** A maintenance command changes the watcher and diagnostic

@@ -175,7 +175,10 @@ As with diagnostic setup, let the watcher pull the new code and finish a
 tick before sending this newly added command. The updater checks both
 tasks belong to this repository and the current user. It changes only
 their launch actions with `schtasks /Change /TR`, then reads them back
-to verify the action and preserved settings. It does not stop the
+to verify the action and preserved settings. Windows can clear the
+task's "Start in" field during this action update. A cleared repository
+field is accepted for the verified quiet action because the launcher
+sets the worker's working folder to that repository. It does not stop the
 running tick. Subsequent ticks use the background launcher. Add
 `--arg=--check` to verify without making a change.
 

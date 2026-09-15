@@ -1,5 +1,6 @@
 """Exercise task migration using XML and a fake Windows scheduler; no task runs."""
 from pathlib import Path, PureWindowsPath
+import json
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -222,6 +223,132 @@ def test_second_failure_reports_partial_application_without_rollback(installatio
     output = capsys.readouterr().out
     assert "Partial application is possible" in output and "verified quiet: GLD watcher." in output
     assert "Verified quiet actions" not in output
+    if failure == "settings":
+        assert "Task/Settings/StopIfGoingOnBatteries: 'false' -> 'true'" in output
+    elif failure == "working_directory":
+        assert "Task/Actions/Exec/WorkingDirectory:" in output and "Other" in output
+
+
+@pytest.mark.parametrize("empty_element", [False, True])
+def test_change_may_clear_repo_working_directory_for_verified_quiet_action(installation, capsys, empty_element):
+    repo, python = installation
+    scheduler = Scheduler(repo, python)
+    def clear(name, xml):
+        if name != "GLD diagnostics":
+            return xml
+        root = ET.fromstring(xml)
+        execution = root.find("t:Actions/t:Exec", setup.NS)
+        directory = execution.find("t:WorkingDirectory", setup.NS)
+        if empty_element:
+            directory.text = ""
+        else:
+            execution.remove(directory)
+        return ET.tostring(root)
+    scheduler.after_change = clear
+    assert setup.main([str(repo)], runner=scheduler, os_name="nt") == 0
+    assert setup._text(ET.fromstring(scheduler.tasks["GLD diagnostics"]), "t:Actions/t:Exec/t:WorkingDirectory") == ""
+    output = capsys.readouterr().out
+    assert "wrapper sets each worker's working directory" in output
+    assert "working directories retained" not in output
+
+
+def test_clearing_foreign_legacy_working_directory_is_still_rejected(installation, capsys):
+    repo, python = installation
+    scheduler = Scheduler(repo, python)
+    def clear(name, xml):
+        if name == "GLD watcher":
+            root = ET.fromstring(xml)
+            execution = root.find("t:Actions/t:Exec", setup.NS)
+            execution.remove(execution.find("t:WorkingDirectory", setup.NS))
+            return ET.tostring(root)
+        return xml
+    scheduler.after_change = clear
+    assert setup.main([str(repo)], runner=scheduler, os_name="nt") == 1
+    assert scheduler.changed == ["GLD watcher"]
+    assert "Task/Actions/Exec/WorkingDirectory:" in capsys.readouterr().out
+
+
+def test_cleared_working_directory_is_not_ignored_for_unrecognized_action(installation):
+    repo, python = installation
+    before = ET.fromstring(task_xml(repo, python, "diagnostics"))
+    after = ET.fromstring(task_xml(repo, python, "diagnostics"))
+    execution = after.find("t:Actions/t:Exec", setup.NS)
+    execution.remove(execution.find("t:WorkingDirectory", setup.NS))
+    assert any("WorkingDirectory" in change for change in setup.preservation_changes(
+        before, after, action=setup.expected_action(repo, python, "diagnostics")))
+
+
+@pytest.mark.parametrize("initially_omitted", [False, True])
+def test_empty_and_omitted_working_directories_are_equivalent_for_quiet_action(installation, initially_omitted):
+    repo, python = installation
+    scheduler = Scheduler(repo, python)
+    root = ET.fromstring(scheduler.tasks["GLD diagnostics"])
+    execution = root.find("t:Actions/t:Exec", setup.NS)
+    directory = execution.find("t:WorkingDirectory", setup.NS)
+    directory.text = ""
+    if initially_omitted:
+        execution.remove(directory)
+    scheduler.tasks["GLD diagnostics"] = ET.tostring(root)
+    def swap(name, xml):
+        if name == "GLD diagnostics":
+            root = ET.fromstring(xml)
+            execution = root.find("t:Actions/t:Exec", setup.NS)
+            if initially_omitted:
+                ET.SubElement(execution, f"{{{setup.XML_NAMESPACE}}}WorkingDirectory")
+            else:
+                execution.remove(execution.find("t:WorkingDirectory", setup.NS))
+            return ET.tostring(root)
+        return xml
+    scheduler.after_change = swap
+    assert setup.main([str(repo)], runner=scheduler, os_name="nt") == 0
+
+
+def test_check_prints_current_identifiers_settings_action_and_omitted_workdir(installation, capsys):
+    repo, python = installation
+    scheduler = Scheduler(repo, python, quiet=True)
+    root = ET.fromstring(scheduler.tasks["GLD diagnostics"])
+    execution = root.find("t:Actions/t:Exec", setup.NS)
+    execution.remove(execution.find("t:WorkingDirectory", setup.NS))
+    scheduler.tasks["GLD diagnostics"] = ET.tostring(root)
+    assert setup.main([str(repo), "--check"], runner=scheduler, os_name="nt") == 0
+    assert not scheduler.changed
+    output = capsys.readouterr().out
+    line = next(line for line in output.splitlines() if line.startswith("GLD diagnostics current task: "))
+    summary = json.loads(line.split(" current task: ", 1)[1])
+    assert summary["principal_id"] == summary["action_context"] == "CurrentUser"
+    assert summary["account"] == SID and summary["logon_type"] == "InteractiveToken"
+    assert summary["working_directory"] == "<omitted>"
+    assert summary["settings"]["ExecutionTimeLimit"] == "PT3M"
+    assert summary["settings"]["StopIfGoingOnBatteries"] == "false"
+    assert summary["triggers"][0]["interval"] == "PT1M"
+    assert summary["command"].endswith("pythonw.exe")
+    assert "--worker diagnostics" in summary["arguments"]
+
+
+def test_check_never_dumps_unrecognized_task_arguments(installation, capsys):
+    repo, python = installation
+    scheduler = Scheduler(repo, python, quiet=True)
+    scheduler.tasks["GLD diagnostics"] = modify(scheduler.tasks["GLD diagnostics"],
+                                               "t:Actions/t:Exec/t:Arguments", "foreign.py --secret do-not-publish")
+    assert setup.main([str(repo), "--check"], runner=scheduler, os_name="nt") == 1
+    assert not scheduler.changed
+    output = capsys.readouterr().out
+    assert "do-not-publish" not in output and "--secret" not in output
+    assert "current task:" not in output
+
+
+def test_preservation_errors_are_bounded_and_do_not_dump_custom_xml(installation):
+    repo, python = installation
+    before = ET.fromstring(task_xml(repo, python, "diagnostics"))
+    after = ET.fromstring(task_xml(repo, python, "diagnostics"))
+    ET.SubElement(after, f"{{{setup.XML_NAMESPACE}}}Data").text = "private-custom-content" * 1000
+    for index in range(20):
+        ET.SubElement(after.find("t:Settings", setup.NS), f"{{{setup.XML_NAMESPACE}}}Extra{index}").text = "x" * 1000
+    changes = setup.preservation_changes(before, after)
+    assert len(changes) == 13 and "additional changed fields omitted" in changes[-1]
+    assert "private-custom-content" not in "; ".join(changes)
+    assert "[clipped]" in "; ".join(changes)
+    assert len("; ".join(changes)) < 3000
 
 
 def test_readback_normalizes_only_documented_omitted_defaults(installation):

@@ -11,6 +11,7 @@ import argparse
 import copy
 import csv
 import io
+import json
 import ntpath
 import os
 from pathlib import Path
@@ -191,6 +192,105 @@ def preserved_xml(root: ET.Element) -> tuple:
     return canonical(root)
 
 
+def preservation_changes(before: ET.Element, after: ET.Element, *, action: dict | None = None) -> list[str]:
+    """Name bounded effective XML differences without exposing a full task dump."""
+    if action is not None and _quiet(after, action):
+        path = "t:Actions/t:Exec/t:WorkingDirectory"
+        old_directory, new_directory = _text(before, path), _text(after, path)
+        if not new_directory and (not old_directory or _path(old_directory) == _path(action["working_directory"])):
+            # /Change /TR can clear this field. The fixed quiet wrapper passes
+            # cwd=installation to its worker, retaining this repository as cwd.
+            before, after = copy.deepcopy(before), copy.deepcopy(after)
+            for root in (before, after):
+                execution = root.find("t:Actions/t:Exec", NS)
+                if execution is not None:
+                    for child in execution.findall("t:WorkingDirectory", NS):
+                        execution.remove(child)
+
+    def fields(tree):
+        values = {}
+
+        def visit(node, path):
+            _, attributes, value, children = node
+            values[path] = value
+            for name, value in attributes:
+                values[f"{path}/@{name}"] = value
+            totals, seen = {}, {}
+            for child in children:
+                totals[child[0]] = totals.get(child[0], 0) + 1
+            for child in children:
+                tag = child[0]
+                seen[tag] = seen.get(tag, 0) + 1
+                name = tag.removeprefix(f"{{{XML_NAMESPACE}}}")
+                suffix = f"[{seen[tag]}]" if totals[tag] > 1 else ""
+                visit(child, f"{path}/{name}{suffix}")
+
+        visit(tree, "Task")
+        return values
+
+    old, new = fields(preserved_xml(before)), fields(preserved_xml(after))
+    changed = [path for path in sorted(old.keys() | new.keys()) if old.get(path) != new.get(path)]
+
+    def shown(value):
+        if value is None:
+            return "<absent>"
+        # Data or custom XML values may contain arbitrary content. For those
+        # fields only name the change; show values for identifiers/settings.
+        return repr(value[:120] + ("... [clipped]" if len(value) > 120 else ""))
+
+    readable = ("Task/Principals/", "Task/Actions/@Context", "Task/Actions/Exec/WorkingDirectory",
+                "Task/Settings/", "Task/Triggers/")
+    messages = []
+    for path in changed[:12]:
+        label = path[:240] + ("... [clipped]" if len(path) > 240 else "")
+        if path.startswith(readable):
+            messages.append(f"{label}: {shown(old.get(path))} -> {shown(new.get(path))}")
+        else:
+            messages.append(f"{label}: changed")
+    if len(changed) > 12:
+        messages.append(f"{len(changed) - 12} additional changed fields omitted")
+    return messages
+
+
+def task_summary(root: ET.Element) -> str:
+    """Describe current read-back, without claiming historical preservation."""
+    def shown(value):
+        return value[:200] + ("... [clipped]" if len(value) > 200 else "")
+
+    def effective(path, default=""):
+        node = root.find(path, NS)
+        return shown(_text(root, path)) if node is not None else f"<omitted; default {default}>" if default else "<omitted>"
+
+    principal = root.find("t:Principals/t:Principal", NS)
+    actions = root.find("t:Actions", NS)
+    summary = {
+        "principal_id": shown(principal.get("id", "<omitted>")) if principal is not None else "<absent>",
+        "action_context": shown(actions.get("Context", "<omitted>")) if actions is not None else "<absent>",
+        "account": effective("t:Principals/t:Principal/t:UserId"),
+        "logon_type": effective("t:Principals/t:Principal/t:LogonType"),
+        "run_level": effective("t:Principals/t:Principal/t:RunLevel", "LeastPrivilege"),
+        "command": effective("t:Actions/t:Exec/t:Command"),
+        "arguments": effective("t:Actions/t:Exec/t:Arguments"),
+        "working_directory": effective("t:Actions/t:Exec/t:WorkingDirectory"),
+        "settings": {name: effective(f"t:Settings/t:{name}", SETTINGS_DEFAULTS.get(name, ""))
+                     for name in ("Enabled", "MultipleInstancesPolicy", "ExecutionTimeLimit",
+                                  "DisallowStartIfOnBatteries", "StopIfGoingOnBatteries", "WakeToRun")},
+    }
+    triggers = root.find("t:Triggers", NS)
+    trigger_list = list(triggers) if triggers is not None else []
+    summary["trigger_count"] = len(trigger_list)
+    summary["triggers"] = [{
+        "type": shown(trigger.tag.removeprefix(f"{{{XML_NAMESPACE}}}")),
+        **{name: shown(_text(trigger, path)) or "<omitted>" for name, path in (
+            ("interval", "t:Repetition/t:Interval"), ("start", "t:StartBoundary"),
+            ("end", "t:EndBoundary"), ("duration", "t:Repetition/t:Duration"))},
+        "enabled": shown(_text(trigger, "t:Enabled")) if trigger.find("t:Enabled", NS) is not None else "<omitted; default true>",
+    } for trigger in trigger_list[:3]]
+    if len(trigger_list) > 3:
+        summary["triggers_omitted"] = len(trigger_list) - 3
+    return json.dumps(summary, ensure_ascii=True, separators=(",", ":"))
+
+
 def main(argv: list[str] | None = None, runner=subprocess.run, os_name: str = os.name) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repo")
@@ -228,6 +328,8 @@ def main(argv: list[str] | None = None, runner=subprocess.run, os_name: str = os
         if errors:
             raise ValueError("; ".join(errors))
         if args.check:
+            for name, _, _ in TASKS:
+                print(f"{name} current task: " + task_summary(before[name]))
             print("Verified quiet actions for GLD watcher and GLD diagnostics. Nothing changed.")
             return 0
         for name, worker, script in TASKS:
@@ -251,12 +353,14 @@ def main(argv: list[str] | None = None, runner=subprocess.run, os_name: str = os
             problems = ownership_errors(after, repo, sys.executable, worker, script, action, identities)
             if not _quiet(after, action):
                 problems.append("the requested quiet action was not read back")
-            if preserved_xml(after) != preserved_xml(before[name]):
-                problems.append("XML outside the action command and arguments changed")
+            changes = preservation_changes(before[name], after, action=action)
+            if changes:
+                problems.append("XML outside the action command and arguments changed: " + "; ".join(changes))
             if problems:
                 raise ValueError(f"{name}: action change accepted but verification failed: " + "; ".join(problems))
             verified.append(name)
-        print("Verified quiet actions for GLD watcher and GLD diagnostics; accounts, schedules, settings, and working directories retained.")
+        print("Verified quiet actions for GLD watcher and GLD diagnostics; accounts, schedules, and settings retained.")
+        print("The quiet wrapper sets each worker's working directory to this repository; Task Scheduler may omit its WorkingDirectory field.")
         print("Existing task instances were not stopped. Subsequent launches use the quiet worker.")
         return 0
     except (OSError, ValueError, ET.ParseError, subprocess.TimeoutExpired) as exc:
