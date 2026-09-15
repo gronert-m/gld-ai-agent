@@ -1,0 +1,12 @@
+{
+  "id": "20260915-164841-diagnostic-watcher-check",
+  "command": "set-watch-interval",
+  "survey": "C:\\Users\\wb510859\\GitHub\\gld-ai-agent",
+  "args": [
+    "--check"
+  ],
+  "note": "Temporary read-only watcher check requested from the Mac; remove current request and result files after retrieval.",
+  "billable_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-15T16:48:41.436172+00:00"
+}
