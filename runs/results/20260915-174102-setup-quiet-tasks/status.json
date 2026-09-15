@@ -3,8 +3,8 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-09-15T17:41:09.030733+00:00",
-  "updated_at": "2026-09-15T17:41:09.150141+00:00",
-  "state": "running",
+  "updated_at": "2026-09-15T17:41:16.268361+00:00",
+  "state": "failed",
   "watcher_pid": 47468,
   "push_logs": true,
   "command": [
@@ -13,8 +13,12 @@
     "C:\\Users\\wb510859\\GitHub\\gld-ai-agent"
   ],
   "pid": 44916,
-  "elapsed_seconds": 0.099,
-  "console_bytes": 0,
-  "last_output_at": null,
-  "output_scan_truncated": false
+  "elapsed_seconds": 7.197,
+  "console_bytes": 323,
+  "last_output_at": "2026-09-15T17:41:16+00:00",
+  "output_scan_truncated": false,
+  "last_output": "Partial application is possible. Changes attempted: GLD watcher, GLD diagnostics; verified quiet: GLD watcher. No rollback or task stop was attempted.",
+  "last_output_truncated": false,
+  "exit_code": 1,
+  "finished_at": "2026-09-15T17:41:16.268361+00:00"
 }
