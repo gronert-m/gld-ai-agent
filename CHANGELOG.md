@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-15: Allow bounded startup time for Windows process checks
+## 2026-09-15: Allow bounded startup time for Windows process checks (`ebc555e`)
 
 **What changed.** Each PowerShell process sample has a 30-second limit;
 the Git status check keeps its 10-second limit. Sampling also reports
