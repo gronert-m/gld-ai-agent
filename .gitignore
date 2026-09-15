@@ -8,6 +8,8 @@ runs/watcher.log
 runs/.watcher.shipped
 runs/.watcher.shipped.tmp
 runs/.watcher.last_log_commit
+runs/.diagnostics.lock
+runs/.diagnostics/
 runs/results/**/console.local.log
 runs/results/**/watcher.local.log
 runs/results/**/local_reports/

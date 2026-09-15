@@ -32,6 +32,84 @@ result back when the laptop answers. The person types nothing on the
 laptop. Actions and billable steps still need a person there; a
 remote run only looks and reports.
 
+## Checking a running pipeline without copying PowerShell commands
+
+The separate **GLD diagnostics** task can answer while the normal watcher
+waits for prep. It reads requests through GitHub's API, runs one bounded
+snapshot per tick, and returns the answer through the same API. It never
+pulls, rebases, or changes the checkout used by the pipeline. It has its
+own lock, so the normal watcher's lock does not block it.
+
+After this code reaches the branch the laptop pulls, let a watcher tick
+pull it and finish before asking for setup. The allowlist is loaded when
+the watcher starts, so a setup request arriving with the first code pull
+could be refused by the older process. An existing `set-watch-interval`
+request with `--arg=--check` can provide that first round trip; wait for
+its returned result, then send setup for a later tick.
+
+Install the task once through the existing mailbox. From a Mac checkout
+on the branch the laptop pulls:
+
+```sh
+python3 Codes/remote/request_run.py 'C:\Users\wb510859\GitHub\gld-ai-agent' --command setup-diagnostics
+```
+
+The old watcher processes that setup request after any active pipeline
+finishes. An already-running watcher cannot install a listener it has
+not loaded yet. Setup verifies the new task's executable, repository,
+current user, one-minute schedule, and three-minute execution limit by
+reading the registered definition back. It preserves battery and wake
+settings. Windows must permit that user's task registration; setup
+returns an error if registration or verification fails. To verify an
+existing installation without changing it, add `--arg=--check`.
+
+Once installed, the agent on the Mac can request and retrieve a check:
+
+```sh
+python3 Codes/remote/request_diagnostic.py --branch harmonization-prep --machine PCACL-9BKHST3 --run-id 20260915-140500-harmonization-prep
+```
+
+The machine name must match the Windows laptop. The explicit branch
+matters when the Mac is working on a feature branch. Both tools use
+existing local GitHub credentials, without requesting a password or
+putting credentials in mailbox files. The channel requires write access
+to a private repository and checks that its branch exists.
+
+A snapshot returns two process samples, 20 seconds apart, with process
+creation times, cumulative CPU, and memory; the GLD watcher task state;
+Git status; and short log tails. With a run ID, it also reads that run's
+status and console tail and checks timestamps of a few known metadata
+reports. It does not read survey observations, run Stata or model calls,
+stop processes, or accept arbitrary shell commands. Process attribution
+can be incomplete for launches that contain only relative paths. Quiet
+CPU or logs alone do not establish a hang. A nonzero diagnostic exit
+means that one of these checks failed, not that the pipeline failed.
+
+The reader waits up to two minutes by default. The laptop must be awake,
+connected, and running the task under its logged-in user. A reply usually
+takes up to one minute plus sampling time; it is not instantaneous.
+If the wait ends first, the tool prints the diagnostic ID. Continue with
+`--read <id> --machine <machine> --branch harmonization-prep`. It never
+reports a missing reply as successful completion.
+
+Diagnostic requests and replies use `diagnostics/requests/<id>.json` and
+`diagnostics/results/<id>.json`. After printing an answer, the reader
+deletes the request first and then the reply. If cleanup fails it says
+so and returns nonzero; retry with `--cleanup <id> --machine <machine>
+--branch harmonization-prep`. Requests expire after 15 minutes. Later
+healthy listener ticks delete expired requests, replies, and disposable
+local cache files; offline machines can delay this cleanup. A withdrawn
+or expired request cannot start a new snapshot. A failed upload can
+reuse the locally cached snapshot instead of sampling again.
+
+**Deletion removes current files, not Git history.** People with access
+to this repository can read diagnostic requests and answers, including
+deleted versions. This is a shared mailbox, not a private or secret
+channel. Normal pipeline requests and results retain their existing
+retention behavior. Diagnostics can include short tails of the local
+watcher and pipeline logs even when the main watcher uses `--status-only`;
+requesting a diagnostic explicitly sends those bounded tails.
+
 ## Reading the laptop's logs from the Mac
 
 In a normal tick the laptop pushes three logs. Under `--status-only`

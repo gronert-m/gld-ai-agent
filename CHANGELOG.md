@@ -17,6 +17,28 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-15: Check the laptop while prep is still running
+
+**What changed.** A separate Windows task, "GLD diagnostics", answers
+short diagnostic requests from the Mac. It samples pipeline processes
+twice, reports the watcher task and Git status, and returns short log
+tails and saved-report timestamps. The existing mailbox can install the
+task after this code reaches the laptop. Setup reads the definition back
+before reporting success.
+
+**Why.** The normal watcher waits for a pipeline to finish before taking
+another request. That made people copy PowerShell commands between
+machines when a long run appeared stuck. The diagnostic task works
+independently and does not change the pipeline's checkout.
+
+**What you will see.** The Mac can ask for a snapshot and read its answer
+without a person typing on Windows. The request and answer are removed
+after retrieval. Requests expire after 15 minutes, with cleanup on later
+healthy listener ticks. Git history still retains deleted versions and
+repository collaborators can see them. Checks are read-only; they do
+not restart prep or run paid analysis. Missing replies and failed
+cleanup are reported explicitly.
+
 ## 2026-09-15: The laptop's watcher log reaches the Mac (`728d5fc`)
 
 **What changed.** The watcher on the laptop now keeps a watcher log.
