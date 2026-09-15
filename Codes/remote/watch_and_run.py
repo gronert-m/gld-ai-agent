@@ -131,12 +131,14 @@ def _launchers() -> dict[str, list[str]]:
         "set-watch-interval":
             [sys.executable,
              str(codes / "remote" / "set_watch_interval.py")],
+        "setup-diagnostics":
+            [sys.executable, str(codes / "remote" / "setup_diagnostics.py")],
     }
 
 
 # Maintenance commands act on this machine's own setup, not on a
 # survey: no --no-chat, and no survey reports to carry back.
-MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts", "set-watch-interval"})
+MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts", "set-watch-interval", "setup-diagnostics"})
 
 # These commands have no chat, so --no-chat would be an unknown
 # argument and an instant error.
@@ -179,6 +181,7 @@ ALLOWED_REQUEST_FLAGS = {
     "survey-board": frozenset(),
     "setup-shortcuts": frozenset(),
     "set-watch-interval": frozenset({"--minutes", "--check"}),
+    "setup-diagnostics": frozenset({"--check"}),
 }
 
 # A flag that spends money runs ONLY when the request itself records

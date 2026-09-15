@@ -31,7 +31,7 @@ REQUESTS = REPO / "runs" / "requests"
 # list; everything else is refused there too.
 COMMANDS = ("harmonization-readiness", "harmonization-prep",
             "dataset-relationships", "survey-board",
-            "setup-shortcuts", "set-watch-interval")
+            "setup-shortcuts", "set-watch-interval", "setup-diagnostics")
 
 
 def main(argv: list[str] | None = None) -> int:
