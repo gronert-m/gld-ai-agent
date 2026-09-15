@@ -3,8 +3,8 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-09-15T21:13:11.799046+00:00",
-  "updated_at": "2026-09-15T21:13:11.955124+00:00",
-  "state": "running",
+  "updated_at": "2026-09-15T21:13:18.089721+00:00",
+  "state": "completed",
   "watcher_pid": 49316,
   "push_logs": true,
   "command": [
@@ -14,8 +14,12 @@
     "--check"
   ],
   "pid": 10884,
-  "elapsed_seconds": 0.129,
-  "console_bytes": 0,
-  "last_output_at": null,
-  "output_scan_truncated": false
+  "elapsed_seconds": 6.212,
+  "console_bytes": 1813,
+  "last_output_at": "2026-09-15T21:13:18+00:00",
+  "output_scan_truncated": false,
+  "last_output": "Verified quiet actions for GLD watcher and GLD diagnostics. Nothing changed.",
+  "last_output_truncated": false,
+  "exit_code": 0,
+  "finished_at": "2026-09-15T21:13:18.089721+00:00"
 }
