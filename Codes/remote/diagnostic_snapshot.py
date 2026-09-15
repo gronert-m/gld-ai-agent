@@ -15,6 +15,8 @@ import time
 IS_WINDOWS = os.name == "nt"
 MAX_RESULT_CHARS = 50_000
 MAX_COMMAND_CHARS = 24_000
+GIT_TIMEOUT_SECONDS = 10
+WINDOWS_SAMPLE_TIMEOUT_SECONDS = 30
 MAX_TAIL_BYTES = 4096
 MAX_TAIL_LINES = 60
 MAX_PROCESSES = 32
@@ -37,7 +39,9 @@ $roles = @{
  'Codes\readiness\run_readiness.py' = 'harmonization-readiness'
  'Codes\relationships\dataset_relationships.py' = 'dataset-relationships'
 }
+Write-Output 'Reading process inventory'
 $all = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CommandLine,CreationDate,KernelModeTime,UserModeTime,WorkingSetSize)
+Write-Output 'Matching processes'
 $selected = @{}
 foreach ($p in $all) {
  $line = [string]$p.CommandLine
@@ -86,6 +90,7 @@ $rows = @($matching | Select-Object -First 32 | ForEach-Object {
  }
 })
 $task = $null; $taskError = $null
+Write-Output 'Reading watcher task'
 try {
  $scheduled = Get-ScheduledTask -TaskPath '\' -TaskName 'GLD watcher' -ErrorAction Stop
  $info = Get-ScheduledTaskInfo -InputObject $scheduled -ErrorAction Stop
@@ -97,6 +102,7 @@ try {
  $taskError = [string]$_.Exception.Message
  if ($taskError.Length -gt 400) { $taskError = $taskError.Substring(0, 400) }
 }
+Write-Output 'Writing snapshot'
 @{ sampled_at = [datetime]::UtcNow.ToString('o'); processes = $rows
  process_count = $matching.Count; truncated = $matching.Count -gt 32
  scheduled_task = $task; task_error = $taskError } | ConvertTo-Json -Depth 5 -Compress |
@@ -121,7 +127,7 @@ def _text(value, cap=MAX_COMMAND_CHARS) -> str:
     return _redact(str(value or "")[:cap])[:cap]
 
 
-def _command(command, *, repo: Path, extra_env=None) -> dict:
+def _command(command, *, repo: Path, extra_env=None, timeout_seconds=GIT_TIMEOUT_SECONDS) -> dict:
     env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", **(extra_env or {})}
     try:
         # Redirect to an automatically removed scratch file outside the repo:
@@ -131,16 +137,22 @@ def _command(command, *, repo: Path, extra_env=None) -> dict:
             timed_out = False
             try:
                 done = subprocess.run(command, cwd=repo, env=env, stdin=subprocess.DEVNULL,
-                                      stdout=output, stderr=subprocess.STDOUT, timeout=10)
+                                      stdout=output, stderr=subprocess.STDOUT, timeout=timeout_seconds)
                 code = done.returncode
             except subprocess.TimeoutExpired:
                 code, timed_out = None, True
             output.seek(0)
             raw = output.read(MAX_COMMAND_CHARS + 1)
+            output.seek(0, os.SEEK_END)
+            output.seek(max(0, output.tell() - 1024))
+            last_output = _text(output.read(1024), 1024)[-500:].strip()
         result = {"exit_code": code, "text": _text(raw[:MAX_COMMAND_CHARS]),
-                  "truncated": len(raw) > MAX_COMMAND_CHARS, "timed_out": timed_out}
+                  "truncated": len(raw) > MAX_COMMAND_CHARS, "timed_out": timed_out,
+                  "last_output": last_output}
         if timed_out:
-            result["error"] = "Read-only diagnostic command exceeded 10 seconds."
+            result["error"] = f"Read-only diagnostic command exceeded {timeout_seconds} seconds."
+            if last_output:
+                result["error"] += " Last output: " + last_output
         return result
     except OSError as exc:
         return {"exit_code": None, "text": "", "error": _text(f"{type(exc).__name__}: {exc}", 500)}
@@ -252,8 +264,9 @@ def _windows_sample(repo: Path) -> dict:
         # collector supplies this fresh literal path; requests cannot choose it.
         with tempfile.TemporaryDirectory(prefix="gld-diagnostic-") as scratch:
             output = Path(scratch) / "snapshot.json"
-            result = _command(command, repo=repo, extra_env={
-                "GLD_DIAGNOSTIC_REPO": str(repo), "GLD_DIAGNOSTIC_OUTPUT": str(output)})
+            result = _command(command, repo=repo, timeout_seconds=WINDOWS_SAMPLE_TIMEOUT_SECONDS,
+                              extra_env={"GLD_DIAGNOSTIC_REPO": str(repo),
+                                         "GLD_DIAGNOSTIC_OUTPUT": str(output)})
             if result["exit_code"] != 0 or result.get("truncated"):
                 return {"available": False, "sampled_at": _now(), "error": result.get("error") or _text(result["text"], 500)
                         or "PowerShell snapshot failed or exceeded its output limit", "timed_out": result.get("timed_out", False)}
