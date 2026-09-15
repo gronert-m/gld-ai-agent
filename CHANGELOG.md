@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-15: The laptop's watcher log reaches the Mac
+## 2026-09-15: The laptop's watcher log reaches the Mac (`728d5fc`)
 
 **What changed.** The watcher on the laptop now keeps a watcher log.
 Every line that the watcher prints, and every line that git prints
