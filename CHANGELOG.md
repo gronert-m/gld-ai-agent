@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-15 — Keep remote output while it runs and retry delivery
+## 2026-09-15 — Keep remote output while it runs and retry delivery (`dcad5b0`)
 
 **What changed.** The laptop saves console output as the command prints
 it and records its last stage and output time. Progress snapshots can
