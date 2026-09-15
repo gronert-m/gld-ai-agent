@@ -3,3 +3,6 @@ Canonical length: 284 characters
 Temporary alias output: Z:\output\path_segment_pppppppppppppppppppp\path_segment_pppppppppppppppppppp\path_segment_pppppppppppppppppppp\stata-token.txt
 Alias length: 127 characters
 Python write/read: verified
+Stata /e do write/read: verified
+Watcher artifact retrieval after alias removal: verified
+Verified Python and Stata access. Scratch files and the temporary alias were cleaned up.
