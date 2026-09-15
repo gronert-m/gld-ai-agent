@@ -51,14 +51,70 @@ class FakeGit:
     def __init__(self, **answers):
         self.calls: list[tuple[str, ...]] = []
         self.answers = {**self.DEFAULTS, **answers}
+        self.overrides = set(answers)
+        self.state = {"files": {}, "ahead": 0}
+
+    def _relative(self, value):
+        path = Path(value)
+        return path.relative_to(watcher.REPO).as_posix() if path.is_absolute() else path.as_posix()
+
+    def _paths(self, args):
+        return [self._relative(value) for value in args[args.index("--") + 1:]] if "--" in args else []
+
+    def _status(self, args):
+        prefixes = self._paths(args)
+        files = self.state["files"]
+        present = set(files)
+        for prefix in prefixes:
+            path = watcher.REPO / prefix
+            if path.is_dir():
+                present.update(item.relative_to(watcher.REPO).as_posix()
+                               for item in path.rglob("*") if item.is_file())
+            elif path.is_file():
+                present.add(prefix)
+        records = []
+        for name in sorted(present):
+            if not any(name == prefix or name.startswith(prefix + "/") for prefix in prefixes):
+                continue
+            if Path(name).name in {"console.local.log", "watcher.local.log", "progress.local.json", ".status.json.tmp"} or "local_reports" in Path(name).parts:
+                continue
+            path = watcher.REPO / name
+            content = path.read_bytes() if path.is_file() else None
+            if content != files.get(name):
+                state = " D" if content is None else (" M" if name in files else "??")
+                records.append(f"{state} {name}\0")
+        return "".join(records)
 
     def __call__(self, *args):
         self.calls.append(args)
         sub = next(a for a in args if not a.startswith("-"))
+        if sub not in self.overrides:
+            if sub == "status":
+                return subprocess.CompletedProcess(["git", *args], 0, self._status(args), "")
+            if sub == "rev-list":
+                return subprocess.CompletedProcess(["git", *args], 0, f"{self.state['ahead']}\n", "")
+            if sub == "ls-tree":
+                names = [name for name in self._paths(args) if name in self.state["files"]]
+                return subprocess.CompletedProcess(["git", *args], 0, "\n".join(names), "")
+            if sub == "show":
+                name = args[-1].removeprefix("HEAD:./")
+                content = self.state["files"].get(name)
+                return subprocess.CompletedProcess(["git", *args], 0 if content is not None else 1,
+                                                   content.decode("utf-8") if content else "", "")
         answer = self.answers.get(sub, (0, "", ""))
         if callable(answer):
             answer = answer(args)
         code, out, err = answer
+        if code == 0 and sub == "commit":
+            for name in self._paths(args):
+                path = watcher.REPO / name
+                if path.is_file():
+                    self.state["files"][name] = path.read_bytes()
+                else:
+                    self.state["files"].pop(name, None)
+            self.state["ahead"] += 1
+        elif code == 0 and sub == "push":
+            self.state["ahead"] = 0
         return subprocess.CompletedProcess(["git", *args], code, out, err)
 
     def subs(self) -> list[str]:
@@ -66,7 +122,8 @@ class FakeGit:
                 for args in self.calls]
 
     def commits(self) -> list[tuple[str, ...]]:
-        return [args for args in self.calls if args[0] == "commit"]
+        return [args[args.index("commit"):] for args in self.calls
+                if next(a for a in args if not a.startswith("-")) == "commit"]
 
 
 class LogCase(unittest.TestCase):
@@ -76,6 +133,7 @@ class LogCase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         tmp = Path(self._tmp.name)
+        self.git_state = {"files": {}, "ahead": 0}
         self.runs = tmp / "runs"
         self.requests = self.runs / "requests"
         self.results = self.runs / "results"
@@ -87,6 +145,7 @@ class LogCase(unittest.TestCase):
         self.machine_dir = self.runs / "watcher"
         self.machine_log = self.machine_dir / f"{MACHINE}.log"
         for attr, value in (
+                ("REPO", tmp),
                 ("REQUESTS", self.requests), ("RESULTS", self.results),
                 ("LOCK", self.runs / ".watcher.lock"),
                 ("HEARTBEAT", self.runs / ".last_tick.txt"),
@@ -134,6 +193,7 @@ class LogCase(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             stack.enter_context(self.fake_runner(stdout, returncode))
             if git is not None:
+                git.state = self.git_state
                 stack.enter_context(
                     mock.patch.object(watcher, "_git_capture", git))
             stack.enter_context(contextlib.redirect_stdout(out))
@@ -376,8 +436,8 @@ class ShippingCase(LogCase):
         # The stale-rebase check runs before the pull, and the ahead
         # check runs after a failed pull. A branch that is not ahead
         # does not rebase, so the tick exits as before.
-        self.assertEqual(["rev-parse", "pull", "rev-list"],
-                         broken.subs(), "a failed pull exits as before")
+        self.assertLess(broken.subs().index("rev-parse"), broken.subs().index("pull"))
+        self.assertLess(broken.subs().index("pull"), broken.subs().index("rev-list"))
         for sub in ("add", "commit", "push"):
             self.assertNotIn(sub, broken.subs())
         self.assertFalse(self.machine_log.exists())
@@ -387,7 +447,7 @@ class ShippingCase(LogCase):
         self.assertEqual(
             [("commit", "-m", f"Watcher log: {MACHINE}", "--",
               str(self.machine_log))], git.commits())
-        self.assertIn(("add", str(self.machine_log)), git.calls)
+        self.assertIn(("add", "--", str(self.machine_log)), git.calls)
         self.assertEqual("push", git.subs()[-1])
         shipped = texts(self.machine_log)
         self.assertIn("git pull failed; not running anything on a stale "
@@ -409,10 +469,13 @@ class ShippingCase(LogCase):
         self.assertEqual(0, self.tick([], git=git)[0])
         commits = git.commits()
         self.assertEqual(1, len(commits))
-        self.assertTrue(commits[0][2].startswith("Run results: r1"))
-        add_machine = git.calls.index(("add", str(self.machine_log)))
-        self.assertLess(add_machine, git.calls.index(commits[0]))
-        self.assertIn(("add", str(self.results)), git.calls)
+        self.assertEqual("Run results: r1", commits[0][commits[0].index("-m") + 1])
+        self.assertIn("--only", commits[0])
+        add_machine = next(index for index, args in enumerate(git.calls)
+                           if "add" in args and f"runs/watcher/{MACHINE}.log" in args)
+        commit_index = next(index for index, args in enumerate(git.calls) if "commit" in args)
+        self.assertLess(add_machine, commit_index)
+        self.assertIn("runs/results/r1/status.json", git.calls[add_machine])
         shipped = texts(self.machine_log)
         self.assertIn("running r1 ...", shipped)
         self.assertIn("  exit 0", shipped)
@@ -427,7 +490,7 @@ class ShippingCase(LogCase):
         stuck = FakeGit(**{"rev-list": (0, "1\n", ""),
                            "push": (1, "", "rejected\n")})
         for _ in range(3):
-            self.assertEqual(0, self.tick([], git=stuck)[0])
+            self.assertEqual(1, self.tick([], git=stuck)[0])
         self.assertEqual([], stuck.commits())
         self.assertIn("push", stuck.subs())
         self.assertFalse(self.machine_log.exists(),
@@ -436,7 +499,7 @@ class ShippingCase(LogCase):
     def test_no_upstream_makes_no_commit(self):
         self.tick([], git=FakeGit(pull=(1, "", "fatal: offline\n")))
         git = FakeGit(**{"rev-list": (128, "", "fatal: no upstream\n")})
-        self.assertEqual(0, self.tick([], git=git)[0])
+        self.assertEqual(1, self.tick([], git=git)[0])
         self.assertEqual([], git.commits())
         self.assertNotIn("push", git.subs())
 
@@ -579,10 +642,10 @@ class BestEffortCase(LogCase):
         code, _, _ = self.tick(["--no-git"], returncode=2)
         self.assertEqual(1, code, "a failed child still fails the tick")
 
-    def test_a_broken_local_log_with_git_keeps_the_exit_code(self):
+    def test_a_broken_local_log_with_git_reports_delivery_failure(self):
         self.local_log.mkdir()
         git = FakeGit()
-        self.assertEqual(0, self.tick([], git=git)[0])
+        self.assertEqual(1, self.tick([], git=git)[0])
         self.assertEqual([], git.commits())
 
     def test_a_result_log_failure_keeps_the_exit_code(self):
@@ -593,7 +656,7 @@ class BestEffortCase(LogCase):
         self.assertIn("could not write watcher.log for r1", err)
         self.assertTrue((self.results / "r1" / "status.json").exists())
 
-    def test_a_shipping_failure_keeps_the_exit_code(self):
+    def test_results_can_ship_but_a_later_log_only_failure_is_nonzero(self):
         self.write_request("r1")
         git = FakeGit()
         with mock.patch.object(watcher, "_unshipped",
@@ -605,7 +668,7 @@ class BestEffortCase(LogCase):
             self.assertIn("scan broke", err)
             quiet_git = FakeGit()
             code, _, err = self.tick([], git=quiet_git)
-            self.assertEqual(0, code)
+            self.assertEqual(1, code)
             self.assertIn("could not ship the watcher log", err)
 
 
@@ -817,7 +880,7 @@ class RealGitShippingCase(unittest.TestCase):
         hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8",
                         newline="\n")
         hook.chmod(0o755)
-        self.assertEqual(0, self.tick())
+        self.assertEqual(1, self.tick())
         self.assertEqual("1", git(self.laptop, "rev-list", "--count",
                                   "@{u}..HEAD").strip(),
                          "the results commit did not push")
@@ -832,6 +895,27 @@ class RealGitShippingCase(unittest.TestCase):
         self.assertIn("runs/results/r2/status.json", files)
         self.assertEqual("0", git(self.laptop, "rev-list", "--count",
                                   "@{u}..HEAD").strip())
+
+    def test_failed_result_commit_recovers_on_next_tick_without_rerunning_prep(self):
+        self.mac_request("r1", command="harmonization-prep",
+                         args=["--labels-live"], billable_ok=["labels"])
+        hook = self.laptop / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        child = mock.Mock(return_value=mock.Mock(returncode=0,
+                                                stdout="finished prep output\n", stderr=""))
+        self.assertEqual(1, self.tick(child=child))
+        result = self.laptop / "runs/results/r1"
+        self.assertEqual("finished prep output\n", (result / "console.log").read_text())
+        self.assertEqual([], watcher.pending_requests())
+        self.assertNotIn("runs/results/r1/status.json",
+                         git(self.bare, "ls-tree", "-r", "--name-only", "main").split())
+
+        hook.unlink()
+        self.assertEqual(0, self.tick(child=child))
+        self.assertEqual(1, child.call_count, "recovery must deliver saved work without another billable run")
+        self.assertEqual("finished prep output\n", self.remote_file("runs/results/r1/console.log"))
+        self.assertEqual("", git(self.laptop, "diff", "--cached", "--name-only").strip())
 
     def test_a_rebase_that_conflicts_is_aborted_and_the_tick_fails(self):
         (self.laptop / "shared.txt").write_text("laptop\n", encoding="utf-8")
@@ -859,7 +943,7 @@ class RealGitShippingCase(unittest.TestCase):
         before = self.count(self.bare, "main")
         self.assertEqual(0, self.tick())
         self.assertEqual(before + 1, self.count(self.bare, "main"))
-        self.assertEqual("Run results: r1: exit 0",
+        self.assertEqual("Run results: r1",
                          git(self.bare, "log", "-1", "--format=%s",
                              "main").strip())
         files = git(self.bare, "show", "--name-only", "--format=",
@@ -911,7 +995,7 @@ class RealGitShippingCase(unittest.TestCase):
 
         # (iii) Three ticks against a remote that rejects every push.
         for _ in range(3):
-            self.assertEqual(0, self.tick())
+            self.assertEqual(1, self.tick())
         self.assertLessEqual(self.count(self.laptop) - laptop_before, 1)
         self.assertEqual(bare_before, self.count(self.bare, "main"))
         self.assertEqual("", git(self.laptop, "status", "--porcelain",
@@ -1006,7 +1090,7 @@ class RealGitShippingCase(unittest.TestCase):
         laptop_before = self.count(self.laptop)
         with mock.patch.object(watcher.os, "replace", replace):
             for _ in range(3):
-                self.assertEqual(0, self.tick())
+                self.assertEqual(1, self.tick())
         self.assertEqual(bare_before, self.count(self.bare, "main"))
         self.assertEqual(laptop_before, self.count(self.laptop),
                          "no commit while the marker is stuck")
@@ -1023,7 +1107,7 @@ class RealGitShippingCase(unittest.TestCase):
         self.mac_request("r2-good")
         before = self.count(self.bare, "main")
         self.assertEqual(1, self.tick())
-        self.assertEqual(before + 1, self.count(self.bare, "main"))
+        self.assertEqual(before + 2, self.count(self.bare, "main"))
         bad = json.loads(self.remote_file("runs/results/r1-bad/status.json"))
         self.assertIn("could not process this request: TypeError",
                       bad["error"])
@@ -1035,7 +1119,7 @@ class RealGitShippingCase(unittest.TestCase):
 
         # The bad request does not crash later ticks.
         self.assertEqual(0, self.tick())
-        self.assertEqual(before + 1, self.count(self.bare, "main"))
+        self.assertEqual(before + 2, self.count(self.bare, "main"))
 
     def test_a_crashed_tick_ships_its_traceback_in_the_same_tick(self):
         self.mac_request("r1")

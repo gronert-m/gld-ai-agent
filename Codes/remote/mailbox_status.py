@@ -37,6 +37,7 @@ from datetime import datetime
 from pathlib import Path
 
 from digest import timeout_reason
+from run_progress import is_active
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -162,7 +163,8 @@ def _result_lines(repo: Path, now: float) -> list[str]:
     lines: list[str] = []
     if not results_dir.is_dir():
         return lines
-    folders = sorted((p for p in results_dir.iterdir() if p.is_dir()),
+    folders = sorted((p for p in results_dir.iterdir() if p.is_dir()
+                      and not is_active(_load_json(p / "status.json"))),
                      key=lambda p: p.name, reverse=True)
     for folder in folders[:RESULTS_SHOWN]:
         status = _load_json(folder / "status.json")
@@ -171,7 +173,9 @@ def _result_lines(repo: Path, now: float) -> list[str]:
             age = (f", {_age_words(now - finished)} ago"
                    if finished else "")
             timed_out = timeout_reason(status)
-            if timed_out:
+            if status.get("state") == "interrupted":
+                word = "interrupted"
+            elif timed_out:
                 word = "timed out"
             elif status.get("error"):
                 word = "failed"
@@ -185,7 +189,9 @@ def _result_lines(repo: Path, now: float) -> list[str]:
         else:
             lines.append(f"- {folder.name}: no readable status.json "
                          "(incomplete or in progress)")
-        if isinstance(status, dict) and timeout_reason(status):
+        if isinstance(status, dict) and status.get("state") == "interrupted":
+            lines.append("  " + str(status.get("error") or "The run did not finalize."))
+        elif isinstance(status, dict) and timeout_reason(status):
             # Saved briefs from older versions can wrongly say nothing ran.
             lines.append(f"  {timeout_reason(status)}. The run is incomplete.")
         else:
@@ -193,6 +199,34 @@ def _result_lines(repo: Path, now: float) -> list[str]:
     hidden = len(folders) - RESULTS_SHOWN
     if hidden > 0:
         lines.append(f"- and {hidden} older result(s) not listed.")
+    return lines
+
+
+def _active_lines(repo: Path, now: float) -> list[str]:
+    lines = []
+    for path in sorted((repo / "runs" / "results").glob("*/status.json")):
+        status = _load_json(path)
+        if not is_active(status):
+            continue
+        updated = _parse_when(status.get("updated_at"))
+        age = f"{_age_words(now - updated)} ago" if updated else "time unavailable"
+        phase = ("collecting reports" if status.get("state") == "collecting_reports"
+                 else "running")
+        lines.append(f"- {path.parent.name}: {phase} at last update ({age}).")
+        if status.get("current_stage"):
+            lines.append(f"  Last reported stage: {status['current_stage']}")
+        output = _parse_when(status.get("last_output_at"))
+        if output is not None:
+            lines.append(f"  Last console change: {_age_words(now - output)} ago.")
+        else:
+            lines.append("  No console output was recorded yet.")
+        if status.get("last_output"):
+            lines.append(f"  Last output: {status['last_output']}")
+        if any(status.get(key) for key in ("stage_truncated", "last_output_truncated",
+                                           "output_scan_truncated")):
+            lines.append("  The preview is shortened; read console.log for the full output.")
+        lines.append("  Silence alone does not prove the command is stuck; "
+                     "this is a saved observation, not a live connection.")
     return lines
 
 
@@ -300,6 +334,10 @@ def status_text(repo: Path | None = None,
     pending = _pending_lines(repo, now)
     lines.append("## Pending requests (as of the last pull)")
     lines += pending or ["(none)"]
+    lines.append("")
+
+    lines.append("## Runs in progress (as of the last update)")
+    lines += _active_lines(repo, now) or ["(none)"]
     lines.append("")
 
     results = _result_lines(repo, now)
