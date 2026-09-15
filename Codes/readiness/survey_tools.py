@@ -557,6 +557,52 @@ class SurveyTools:
                            "read_only": True, "content": content},
                           ensure_ascii=False)
 
+    def compare_variable_profiles(self, current_path: str, reference: str,
+                                  reference_path: str, *, current_dataset: str = "",
+                                  reference_dataset: str = "", query: str = "",
+                                  status: str = "differences", offset: int = 0,
+                                  limit: int = 30) -> str:
+        """Compare complete inventories before returning a page of evidence."""
+        from profile_comparison import compare_profiles
+        from profile_sources import ProfileSelectionError, load_profile
+
+        context = self._references()
+        current_file = self._inside(current_path)
+        entry, reference_file = context.resolve(reference, reference_path)
+        sources = {
+            "current": {**context.active, "file": current_file.relative_to(self.root).as_posix()},
+            "reference": self._reference_source(entry, reference_file),
+        }
+        sources["current"]["survey_path"] = sources["current"].pop("path")
+        profiles = {}
+        for side, path, dataset in (("current", current_file, current_dataset),
+                                    ("reference", reference_file, reference_dataset)):
+            try:
+                profiles[side] = load_profile(path, dataset=dataset)
+            except ProfileSelectionError as exc:
+                return json.dumps({"status": "dataset_selection_required", "read_only": True,
+                                   "side": side, "message": str(exc),
+                                   "available_datasets": exc.available_datasets,
+                                   "available_dataset_count": exc.available_dataset_count,
+                                   "available_datasets_truncated": exc.available_datasets_truncated},
+                                  ensure_ascii=False)
+            except Exception as exc:
+                # Invalid profile contents may include very long names. Keep
+                # failures bounded too, and never return a partial inventory.
+                return json.dumps({"status": "error", "read_only": True, "side": side,
+                                   "message": f"{type(exc).__name__}: {exc}"[:1500]},
+                                  ensure_ascii=False)
+            sources[side].update(profiles[side]["source"])
+        content = compare_profiles(profiles["current"], profiles["reference"],
+                                   query=query, status=status, offset=offset, limit=limit)
+        result = json.dumps({"sources": sources, "read_only": True, "content": content},
+                            ensure_ascii=False)
+        if len(result) > MAX_TEXT_CHARS:
+            return json.dumps({"status": "response_limit", "read_only": True,
+                               "message": "Comparison and source paths exceed the response limit. "
+                                          "Retry with a smaller limit or shorter survey paths."})
+        return result
+
     # -- tools ------------------------------------------------------------
     def list_files(self, subfolder: str = ".") -> str:
         """Names and sizes under one subfolder, two levels deep at most.
@@ -3381,6 +3427,31 @@ def tool_schemas() -> list[dict]:
                     "max_variables": {"type": "integer", "minimum": 1, "maximum": 200, "default": 60},
                 },
                 "required": ["reference", "path"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "compare_variable_profiles",
+            "description": "Compare the current survey with one discovered reference year: variables "
+                           "only in either source, changed variable/category labels, types, and available "
+                           "profile statistics. Read-only. Accepts .dta/.sav metadata, harmonizer workbooks "
+                           "(.xlsx/.xlsm), or variable-profile CSVs. Choose equivalent dataset modules and "
+                           "raw/harmonized versions; multi-dataset profiles require exact dataset selectors. "
+                           "Counts cover complete inventories; evidence is paged. No inferred renames.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "current_path": {"type": "string", "description": "Current dataset or profile path inside the active survey."},
+                    "reference": {"type": "string", "description": "Exact reference ID from find_related_surveys."},
+                    "reference_path": {"type": "string", "description": "Dataset or profile path relative to that reference."},
+                    "current_dataset": {"type": "string", "description": "Exact source_dataset in the current workbook/CSV; omit for a single dataset."},
+                    "reference_dataset": {"type": "string", "description": "Exact source_dataset in the reference workbook/CSV; omit for a single dataset."},
+                    "query": {"type": "string", "description": "Filter variable names and labels or category labels, ignoring case."},
+                    "status": {"type": "string", "enum": ["differences", "all", "current_only", "reference_only", "changed", "unchanged"], "default": "differences"},
+                    "offset": {"type": "integer", "minimum": 0, "default": 0},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 30},
+                },
+                "required": ["current_path", "reference", "reference_path"],
                 "additionalProperties": False,
             },
         },

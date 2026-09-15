@@ -17,6 +17,23 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-15 — Compare variables and labels across survey years
+
+**What changed.** The agent can compare two selected dataset profiles and
+report variables found only in either year, changed variable and category
+labels, and differences in available profile statistics. It reads dataset
+metadata or saved harmonizer workbooks and variable-profile CSVs.
+
+**Why.** Reading each year's profile separately made it easy to miss a
+variable or label change, especially when profiles were too long to show
+in one answer or contained several datasets.
+
+**What you will see.** Ask which variables and labels differ between two
+years. The agent selects equivalent datasets and reports complete counts
+with pages of evidence from both files. Proposed workbook labels remain
+identified as proposals. Missing category information or statistics are
+reported as unavailable, and neither survey's files are changed.
+
 ## 2026-09-15 — Consult other years while keeping the current survey selected (`c61841c`)
 
 **What changed.** The agent can find other years of the same country and

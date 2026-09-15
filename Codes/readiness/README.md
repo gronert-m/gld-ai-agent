@@ -124,7 +124,7 @@ workbook cells. It compares previous coding with the current materials
 before proposing reuse. Looking at references does not automatically
 change current labels or run an older do-file.
 
-The chat has four tools for this work:
+The chat has five tools for this work:
 
 | Tool | What it returns |
 |---|---|
@@ -132,6 +132,33 @@ The chat has four tools for this work:
 | `list_reference_files` | Files under a discovered reference, two levels at a time |
 | `read_reference_file` | Bounded text from PDFs, Word files, workbooks, reports, and `.do`/`.ado` scripts; supports search and pagination |
 | `profile_reference_dataset` | `.dta`/`.sav` variable names and labels, category labels, storage types, and dataset dimensions; no observation rows |
+| `compare_variable_profiles` | Variables only in either selected dataset, changed variable labels/types, category-code and label differences, and available profile statistics; complete counts with paged evidence |
+
+To compare profiles, ask:
+
+> Compare this year's person dataset with the previous LFS year's person
+> dataset. Show which variables exist only in either year and how variable
+> labels and category labels differ. Then compare the saved variable
+> profiles for changes in missingness and summary statistics.
+
+The comparison accepts `.dta`/`.sav` files, harmonizer workbooks
+(`.xlsx`/`.xlsm`), and combined variable-profile CSVs. A workbook uses its
+`raw_variable_profile` and `categorical_values` sheets. If it holds several
+datasets, the agent must choose the exact `source_dataset` on each side;
+it should compare equivalent modules and raw or harmonized versions.
+Variable names match exactly. A variable found only in one selected file
+is not proof that the whole survey added, removed, or renamed it.
+
+Dataset files are read in metadata-only mode: they supply labels and
+defined category codes, not observed values or missingness statistics.
+Workbooks are saved snapshots and may predate the datasets. Their category
+rows describe exported observed codes, and their `label_source` values
+distinguish raw labels from proposals and missing labels. Profile CSVs
+provide variable fields and statistics but no category comparison. The
+tool reports unavailable comparisons explicitly, including comparisons
+between observed category rows and defined label maps. Counts cover the
+complete selected inventories before search, status filters, or pagination;
+continue at `next_offset` to inspect the remaining evidence.
 
 Paged listings and excerpts return continuation positions. Other limits,
 including omitted worksheet columns or category labels, are identified

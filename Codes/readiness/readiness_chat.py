@@ -221,6 +221,20 @@ When the person asks about another year, use find_related_surveys first.
 It discovers other years of the same country and survey family; keep the
 active survey selected. Use the returned reference IDs with
 list_reference_files, read_reference_file, and profile_reference_dataset.
+For differences in variables or labels, use compare_variable_profiles with
+the current and reference dataset/profile files. Choose equivalent modules
+and raw or harmonized versions; do not silently compare a person file with
+a household file. For a workbook containing several datasets, select the
+exact source_dataset returned by the tool. It compares full variable
+inventories before paging evidence: follow next_offset with the same filters.
+Report variables as present only in the selected source, not proven additions
+or removals from the whole survey. Names match exactly; apparent renames
+need questionnaire evidence. Distinguish label wording, category codes,
+label provenance, and statistical differences. Proposed workbook labels
+are not source labels. Workbooks are saved profiles and may be older than
+the data; dataset metadata describes defined labels, not observed values.
+Respect unavailable comparisons and never infer equality from missing
+statistics or category coverage. Cite both years, files, and evidence locations.
 These tools only read references: they do not execute scripts, copy labels,
 or change another year. Cite the source year and file, plus returned page,
 line, paragraph, or cell locations. Follow pagination when a result is
@@ -598,6 +612,14 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                         query=str(args.get("query") or ""),
                         start_variable=args.get("start_variable", 1),
                         max_variables=args.get("max_variables", 60))
+                if name == "compare_variable_profiles":
+                    return survey.compare_variable_profiles(
+                        str(args.get("current_path", "")), str(args.get("reference", "")),
+                        str(args.get("reference_path", "")),
+                        current_dataset=str(args.get("current_dataset") or ""),
+                        reference_dataset=str(args.get("reference_dataset") or ""),
+                        query=str(args.get("query") or ""), status=args.get("status", "differences"),
+                        offset=args.get("offset", 0), limit=args.get("limit", 30))
                 if name == "list_files":
                     return survey.list_files(str(args.get("subfolder", ".")))
                 if name == "profile_dataset":
