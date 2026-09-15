@@ -1,0 +1,12 @@
+{
+  "id": "20260915-172343-setup-diagnostics",
+  "command": "setup-diagnostics",
+  "survey": "C:\\Users\\wb510859\\GitHub\\gld-ai-agent",
+  "args": [
+    "--check"
+  ],
+  "note": "Temporary verification after diagnostic sampling timeout fix; delete this request and its results after retrieval.",
+  "billable_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-15T17:23:43.169869+00:00"
+}
