@@ -1,2 +1,0 @@
-Quiet task setup could not be verified: ValueError: GLD diagnostics: action change accepted but verification failed: XML outside the action command and arguments changed
-Partial application is possible. Changes attempted: GLD watcher, GLD diagnostics; verified quiet: GLD watcher. No rollback or task stop was attempted.
