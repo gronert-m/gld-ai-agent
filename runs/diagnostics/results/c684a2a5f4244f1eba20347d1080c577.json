@@ -1,0 +1,187 @@
+{
+  "version": 1,
+  "id": "c684a2a5f4244f1eba20347d1080c577",
+  "request": {
+    "version": 1,
+    "id": "c684a2a5f4244f1eba20347d1080c577",
+    "operation": "snapshot",
+    "machine": "PCACL-9BKHST3",
+    "run_id": null,
+    "sample_seconds": 20,
+    "created_at": "2026-09-15T17:43:18.348260+00:00",
+    "expires_at": "2026-09-15T17:58:18.348260+00:00"
+  },
+  "request_sha": "5fafa2d6871d69deeebe1927b2519ab1d448e303",
+  "finished_at": "2026-09-15T17:45:08.103681+00:00",
+  "snapshot": {
+    "collected_at": "2026-09-15T17:44:19+00:00",
+    "repo": "C:\\Users\\wb510859\\GitHub\\gld-ai-agent",
+    "run_id": null,
+    "exit_code": 0,
+    "issues": [],
+    "notes": [
+      "Process attribution requires repository-qualified pipeline script paths or their process tree; relative-path-only launches may be unavailable.",
+      "CPU is cumulative per process. Deltas use PID plus creation time; a missing second observation may mean exit or changed visibility.",
+      "No CPU change, quiet logs, or unchanged timestamps alone do not establish a hang."
+    ],
+    "git": {
+      "exit_code": 0,
+      "text": "## harmonization-prep...origin/harmonization-prep [ahead 1]\n",
+      "truncated": false,
+      "timed_out": false,
+      "last_output": "## harmonization-prep...origin/harmonization-prep [ahead 1]"
+    },
+    "files_sampled_at": "2026-09-15T17:44:20+00:00",
+    "files": [
+      {
+        "path": "runs/watcher.log",
+        "available": true,
+        "bytes": 75368,
+        "modified_at": "2026-09-15T17:44:19.206130+00:00",
+        "text": "2026-09-15T13:41:18-04:00 git commit: warning: in the working copy of 'runs/results/20260915-174102-setup-quiet-tasks/console.log', CRLF will be replaced by LF the next time Git touches it\n2026-09-15T13:41:23-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-15T13:41:23-04:00 git push:    e9a9b75..998f143  harmonization-prep -> harmonization-prep\n2026-09-15T13:41:23-04:00 === tick end: processed 20260915-174102-setup-quiet-tasks: exit 1 ===\n2026-09-15T13:42:02-04:00 === tick start ===\n2026-09-15T13:42:08-04:00 git pull: Already up to date.\n2026-09-15T13:42:09-04:00 nothing to run.\n2026-09-15T13:42:09-04:00 === tick end: nothing to run. ===\n2026-09-15T13:43:02-04:00 === tick start ===\n2026-09-15T13:43:07-04:00 git pull: Already up to date.\n2026-09-15T13:43:08-04:00 nothing to run.\n2026-09-15T13:43:08-04:00 === tick end: nothing to run. ===\n2026-09-15T13:44:02-04:00 === tick start ===\n2026-09-15T13:44:08-04:00 git pull: Updating 998f143..e62872b\n2026-09-15T13:44:08-04:00 git pull: Fast-forward\n2026-09-15T13:44:08-04:00 git pull:  .../requests/c684a2a5f4244f1eba20347d1080c577.json           | 10 ++++++++++\n2026-09-15T13:44:08-04:00 git pull:  runs/requests/20260915-174315-setup-quiet-tasks-check.json   | 12 ++++++++++++\n2026-09-15T13:44:08-04:00 git pull:  runs/requests/20260915-174316-setup-diagnostics-check.json   | 12 ++++++++++++\n2026-09-15T13:44:08-04:00 git pull:  3 files changed, 34 insertions(+)\n2026-09-15T13:44:08-04:00 git pull:  create mode 100644 runs/diagnostics/requests/c684a2a5f4244f1eba20347d1080c577.json\n2026-09-15T13:44:08-04:00 git pull:  create mode 100644 runs/requests/20260915-174315-setup-quiet-tasks-check.json\n2026-09-15T13:44:08-04:00 git pull:  create mode 100644 runs/requests/20260915-174316-setup-diagnostics-check.json\n2026-09-15T13:44:08-04:00 git pull: From https://github.com/gronert-m/gld-ai-agent\n2026-09-15T13:44:08-04:00 git pull:    998f143..e62872b  harmonization-prep -> origin/harmonization-prep\n2026-09-15T13:44:08-04:00 running 20260915-174315-setup-quiet-tasks-check ...\n2026-09-15T13:44:09-04:00 git rev-list: 0\n2026-09-15T13:44:10-04:00 git commit: [harmonization-prep 38c6020] Run progress: 20260915-174315-setup-quiet-tasks-check\n2026-09-15T13:44:10-04:00 git commit:  3 files changed, 35 insertions(+)\n2026-09-15T13:44:10-04:00 git commit:  create mode 100644 runs/results/20260915-174315-setup-quiet-tasks-check/console.log\n2026-09-15T13:44:10-04:00 git commit:  create mode 100644 runs/results/20260915-174315-setup-quiet-tasks-check/status.json\n2026-09-15T13:44:10-04:00 git commit:  create mode 100644 runs/results/20260915-174315-setup-quiet-tasks-check/watcher.log\n2026-09-15T13:44:10-04:00 git commit: warning: in the working copy of 'runs/results/20260915-174315-setup-quiet-tasks-check/console.log', CRLF will be replaced by LF the next time Git touches it\n2026-09-15T13:44:10-04:00 git commit: warning: in the working copy of 'runs/results/20260915-174315-setup-quiet-tasks-check/console.log', CRLF will be replaced by LF the next time Git touches it\n2026-09-15T13:44:16-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-15T13:44:16-04:00 git push exited 124\n2026-09-15T13:44:16-04:00 progress is saved locally; upload will be retried.\n2026-09-15T13:44:16-04:00   exit 0\n2026-09-15T13:44:18-04:00 git add: warning: in the working copy of 'runs/results/20260915-174315-setup-quiet-tasks-check/brief.md', CRLF will be replaced by LF the next time Git touches it\n2026-09-15T13:44:19-04:00 git commit: [harmonization-prep 6456ea7] Run results: 20260915-174315-setup-quiet-tasks-check\n2026-09-15T13:44:19-04:00 git commit:  4 files changed, 53 insertions(+), 6 deletions(-)\n2026-09-15T13:44:19-04:00 git commit:  create mode 100644 runs/results/20260915-174315-setup-quiet-tasks-check/brief.md\n2026-09-15T13:44:19-04:00 git commit: warning: in the working copy of 'runs/results/20260915-174315-setup-quiet-tasks-check/brief.md', CRLF will be replaced by LF the next time Git touches it",
+        "truncated": true
+      },
+      {
+        "path": "runs/.last_tick.txt",
+        "available": true,
+        "bytes": 119,
+        "modified_at": "2026-09-15T17:44:16.126039+00:00",
+        "text": "last tick: 2026-09-15T13:44:16-04:00\nrunning 20260915-174315-setup-quiet-tasks-check: waiting for output; 6s elapsed",
+        "truncated": false
+      }
+    ],
+    "processes": {
+      "availability": "available",
+      "requested_sample_seconds": 20,
+      "samples": [
+        {
+          "available": true,
+          "sampled_at": "2026-09-15T17:44:35.3925557Z",
+          "processes": [
+            {
+              "working_set_bytes": 12328960,
+              "name": "git.exe",
+              "parent_pid": 23012,
+              "cpu_seconds": 0.1875,
+              "pid": 19000,
+              "created_at": "2026-09-15T17:44:20.3192340Z",
+              "role": "pipeline descendant"
+            },
+            {
+              "working_set_bytes": 13434880,
+              "name": "git.exe",
+              "parent_pid": 50168,
+              "cpu_seconds": 0.1875,
+              "pid": 23012,
+              "created_at": "2026-09-15T17:44:20.1083310Z",
+              "role": "pipeline descendant"
+            },
+            {
+              "working_set_bytes": 17383424,
+              "name": "git-remote-https.exe",
+              "parent_pid": 19000,
+              "cpu_seconds": 0.375,
+              "pid": 29376,
+              "created_at": "2026-09-15T17:44:20.5684180Z",
+              "role": "pipeline descendant"
+            },
+            {
+              "working_set_bytes": 33701888,
+              "name": "python.exe",
+              "parent_pid": 12256,
+              "cpu_seconds": 1.78125,
+              "pid": 36912,
+              "created_at": "2026-09-15T17:44:01.8970020Z",
+              "role": "watcher"
+            },
+            {
+              "working_set_bytes": 15425536,
+              "name": "conhost.exe",
+              "parent_pid": 36912,
+              "cpu_seconds": 0.171875,
+              "pid": 38936,
+              "created_at": "2026-09-15T17:44:01.9739450Z",
+              "role": "pipeline descendant"
+            },
+            {
+              "working_set_bytes": 11911168,
+              "name": "git.exe",
+              "parent_pid": 36912,
+              "cpu_seconds": 0.078125,
+              "pid": 50168,
+              "created_at": "2026-09-15T17:44:19.8911900Z",
+              "role": "pipeline descendant"
+            }
+          ],
+          "process_count": 6,
+          "truncated": false,
+          "scheduled_task": {
+            "last_run_time": "2026-09-15T17:44:01.0000000Z",
+            "last_task_result": 267009,
+            "name": "GLD watcher",
+            "next_run_time": "2026-09-15T17:45:00.0000000Z",
+            "state": "Running"
+          },
+          "task_error": null
+        },
+        {
+          "available": true,
+          "sampled_at": "2026-09-15T17:45:06.6889270Z",
+          "processes": [],
+          "process_count": 0,
+          "truncated": false,
+          "scheduled_task": {
+            "last_run_time": "2026-09-15T17:45:01.0000000Z",
+            "last_task_result": 267009,
+            "name": "GLD watcher",
+            "next_run_time": "2026-09-15T17:46:00.0000000Z",
+            "state": "Ready"
+          },
+          "task_error": null
+        }
+      ],
+      "changes": [
+        {
+          "pid": 19000,
+          "created_at": "2026-09-15T17:44:20.3192340Z",
+          "change": "not_seen_in_second_sample"
+        },
+        {
+          "pid": 23012,
+          "created_at": "2026-09-15T17:44:20.1083310Z",
+          "change": "not_seen_in_second_sample"
+        },
+        {
+          "pid": 29376,
+          "created_at": "2026-09-15T17:44:20.5684180Z",
+          "change": "not_seen_in_second_sample"
+        },
+        {
+          "pid": 36912,
+          "created_at": "2026-09-15T17:44:01.8970020Z",
+          "change": "not_seen_in_second_sample"
+        },
+        {
+          "pid": 38936,
+          "created_at": "2026-09-15T17:44:01.9739450Z",
+          "change": "not_seen_in_second_sample"
+        },
+        {
+          "pid": 50168,
+          "created_at": "2026-09-15T17:44:19.8911900Z",
+          "change": "not_seen_in_second_sample"
+        }
+      ]
+    },
+    "scheduled_task": {
+      "last_run_time": "2026-09-15T17:45:01.0000000Z",
+      "last_task_result": 267009,
+      "name": "GLD watcher",
+      "next_run_time": "2026-09-15T17:46:00.0000000Z",
+      "state": "Ready"
+    },
+    "scheduled_task_sampled_at": "2026-09-15T17:45:06.6889270Z",
+    "elapsed_seconds": 48.426,
+    "console": "Read-only mailbox diagnostic at 2026-09-15T17:44:19+00:00\n\nRun: watcher overview\n\nCPU deltas describe observed activity; no increase alone does not establish a hang.\n\nGit status:\n## harmonization-prep...origin/harmonization-prep [ahead 1]\n\n\nPID 19000 (created 2026-09-15T17:44:20.3192340Z): not seen in the second sample (exit or changed visibility).\n\nPID 23012 (created 2026-09-15T17:44:20.1083310Z): not seen in the second sample (exit or changed visibility).\n\nPID 29376 (created 2026-09-15T17:44:20.5684180Z): not seen in the second sample (exit or changed visibility).\n\nPID 36912 (created 2026-09-15T17:44:01.8970020Z): not seen in the second sample (exit or changed visibility).\n\nPID 38936 (created 2026-09-15T17:44:01.9739450Z): not seen in the second sample (exit or changed visibility).\n\nPID 50168 (created 2026-09-15T17:44:19.8911900Z): not seen in the second sample (exit or changed visibility).\n\nProcess sample: {\"available\": true, \"sampled_at\": \"2026-09-15T17:44:35.3925557Z\", \"processes\": [{\"working_set_bytes\": 12328960, \"name\": \"git.exe\", \"parent_pid\": 23012, \"cpu_seconds\": 0.1875, \"pid\": 19000, \"created_at\": \"2026-09-15T17:44:20.3192340Z\", \"role\": \"pipeline descendant\"}, {\"working_set_bytes\": 13434880, \"name\": \"git.exe\", \"parent_pid\": 50168, \"cpu_seconds\": 0.1875, \"pid\": 23012, \"created_at\": \"2026-09-15T17:44:20.1083310Z\", \"role\": \"pipeline descendant\"}, {\"working_set_bytes\": 17383424, \"name\": \"git-remote-https.exe\", \"parent_pid\": 19000, \"cpu_seconds\": 0.375, \"pid\": 29376, \"created_at\": \"2026-09-15T17:44:20.5684180Z\", \"role\": \"pipeline descendant\"}, {\"working_set_bytes\": 33701888, \"name\": \"python.exe\", \"parent_pid\": 12256, \"cpu_seconds\": 1.78125, \"pid\": 36912, \"created_at\": \"2026-09-15T17:44:01.8970020Z\", \"role\": \"watcher\"}, {\"working_set_bytes\": 15425536, \"name\": \"conhost.exe\", \"parent_pid\": 36912, \"cpu_seconds\": 0.171875, \"pid\": 38936, \"created_at\": \"2026-09-15T17:44:01.9739450Z\", \"role\": \"pipeline descendant\"}, {\"working_set_bytes\": 11911168, \"name\": \"git.exe\", \"parent_pid\": 36912, \"cpu_seconds\": 0.078125, \"pid\": 50168, \"created_at\": \"2026-09-15T17:44:19.8911900Z\", \"role\": \"pipeline descendant\"}], \"process_count\": 6, \"truncated\": false, \"scheduled_task\": {\"last_run_time\": \"2026-09-15T17:44:01.0000000Z\", \"last_task_result\": 267009, \"name\": \"GLD watcher\", \"next_run_time\": \"2026-09-15T17:45:00.0000000Z\", \"state\": \"Running\"}, \"task_error\": null}\n\nProcess sample: {\"available\": true, \"sampled_at\": \"2026-09-15T17:45:06.6889270Z\", \"processes\": [], \"process_count\": 0, \"truncated\": false, \"scheduled_task\": {\"last_run_time\": \"2026-09-15T17:45:01.0000000Z\", \"last_task_result\": 267009, \"name\": \"GLD watcher\", \"next_run_time\": \"2026-09-15T17:46:00.0000000Z\", \"state\": \"Ready\"}, \"task_error\": null}\n\nruns/watcher.log: 2026-09-15T13:41:18-04:00 git commit: warning: in the working copy of 'runs/results/20260915-174102-setup-quiet-tasks/console.log', CRLF will be replaced by LF the next time Git touches it\n2026-09-15T13:41:23-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-15T13:41:23-04:00 git push:    e9a9b75..998f143  harmonization-prep -> harmonization-prep\n2026-09-15T13:41:23-04:00 === tick end: processed 20260915-174102-setup-quiet-tasks: exit 1 ===\n2026-09-15T13:42:02-04:00 === tick start ===\n2026-09-15T13:42:08-04:00 git pull: Already up to date.\n2026-09-15T13:42:09-04:00 nothing to run.\n2026-09-15T13:42:09-04:00 === tick end: nothing to run. ===\n2026-09-15T13:43:02-04:00 === tick start ===\n2026-09-15T13:43:07-04:00 git pull: Already up to date.\n2026-09-15T13:43:08-04:00 nothing to run.\n2026-09-15T13:43:08-04:00 === tick end: nothing to run. ===\n2026-09-15T13:44:02-04:00 === tick start ===\n2026-09-15T13:44:08-04:00 git pull: Updating 998f143..e62872b\n2026-09-15T13:44:08-04:00 git pull: Fast-forward\n2026-09-15T13:44:08-04:00 git pull:  .../requests/c684a2a5f4244f1eba20347d1080c577.json           | 10 ++++++++++\n2026-09-15T13:44:08-04:00 git pull:  runs/requests/20260915-174315-setup-quiet-tasks-check.json   | 12 ++++++++++++\n2026-09-15T13:44:08-04:00 git pull:  runs/requests/20260915-174316-setup-diagnostics-check.json   | 12 ++++++++++++\n2026-09-15T13:44:08-04:00 git pull:  3 files changed, 34 insertions(+)\n2026-09-15T13:44:08-04:00 git pull:  create mode 100644 runs/diagnostics/requests/c684a2a5f4244f1eba20347d1080c577.json\n2026-09-15T13:44:08-04:00 git pull:  create mode 100644 runs/requests/20260915-174315-setup-quiet-tasks-check.json\n2026-09-15T13:44:08-04:00 git pull:  create mode 100644 runs/requests/20260915-174316-setup-diagnostics-check.json\n2026-09-15T13:44:08-04:00 git pull: From https://github.com/gronert-m/gld-ai-agent\n2026-09-15T13:44:08-04:00 git pull:    998f143..e62872b  harmonization-prep -> origin/harmonization-prep\n2026-09-15T13:44:08-04:00 running 20260915-174315-setup-quiet-tasks-check ...\n2026-09-15T13:44:09-04:00 git rev-list: 0\n2026-09-15T13:44:10-04:00 git commit: [harmonization-prep 38c6020] Run progress: 20260915-174315-setup-quiet-tasks-check\n2026-09-15T13:44:10-04:00 git commit:  3 files changed, 35 insertions(+)\n2026-09-15T13:44:10-04:00 git commit:  create mode 100644 runs/results/20260915-174315-setup-quiet-tasks-check/console.log\n2026-09-15T13:44:10-04:00 git commit:  create mode 100644 runs/results/20260915-174315-setup-quiet-tasks-check/status.json\n2026-09-15T13:44:10-04:00 git commit:  create mode 100644 runs/results/20260915-174315-setup-quiet-tasks-check/watcher.log\n2026-09-15T13:44:10-04:00 git commit: warning: in the working copy of 'runs/results/20260915-174315-setup-quiet-tasks-check/console.log', CRLF will be replaced by LF the next time Git touches it\n2026-09-15T13:44:10-04:00 git commit: warning: in the working copy of 'runs/results/20260915-174315-setup-quiet-tasks-check/console.log', CRLF will be replaced by LF the next time Git touches it\n2026-09-15T13:44:16-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-15T13:44:16-04:00 git push exited 124\n2026-09-15T13:44:16-04:00 progress is saved locally; upload will be retried.\n2026-09-15T13:44:16-04:00   exit 0\n2026-09-15T13:44:18-04:00 git add: warning: in the working copy of 'runs/results/20260915-174315-setup-quiet-tasks-check/brief.md', CRLF will be replaced by LF the next time Git touches it\n2026-09-15T13:44:19-04:00 git commit: [harmonization-prep 6456ea7] Run results: 20260915-174315-setup-quiet-tasks-check\n2026-09-15T13:44:19-04:00 git commit:  4 files changed, 53 insertions(+), 6 deletions(-)\n2026-09-15T13:44:19-04:00 git commit:  create mode 100644 runs/results/20260915-174315-setup-quiet-tasks-check/brief.md\n2026-09-15T13:44:19-04:00 git commit: warning: in the working copy of 'runs/results/20260915-174315-setup-quiet-tasks-check/brief.md', CRLF will be replaced by LF the next time Git touches it\n\nruns/.last_tick.txt: last tick: 2026-09-15T13:44:16-04:00\nrunning 20260915-174315-setup-quiet-tasks-check: waiting for output; 6s elapsed\n\nProcess attribution requires repository-qualified pipeline script paths or their process tree; relative-path-only launches may be unavailable.\n\nCPU is cumulative per process. Deltas use PID plus creation time; a missing second observation may mean exit or changed visibility.\n\nNo CPU change, quiet logs, or unchanged timestamps alone do not establish a hang."
+  }
+}
