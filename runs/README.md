@@ -85,6 +85,13 @@ can be incomplete for launches that contain only relative paths. Quiet
 CPU or logs alone do not establish a hang. A nonzero diagnostic exit
 means that one of these checks failed, not that the pipeline failed.
 
+A console tail contains only output already written to disk. Older
+watchers hold pipeline output in memory until the pipeline exits; the
+separate continuous-capture change in
+[PR #16](https://github.com/gronert-m/gld-ai-agent/pull/16) is needed to
+inspect that output before completion. Process samples and the other
+diagnostics work independently of that change.
+
 The reader waits up to two minutes by default. The laptop must be awake,
 connected, and running the task under its logged-in user. A reply usually
 takes up to one minute plus sampling time; it is not instantaneous.
