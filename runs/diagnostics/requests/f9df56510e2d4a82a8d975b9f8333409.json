@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "id": "f9df56510e2d4a82a8d975b9f8333409",
+  "operation": "snapshot",
+  "machine": "PCACL-9BKHST3",
+  "run_id": "20260915-140500-harmonization-prep",
+  "sample_seconds": 20,
+  "created_at": "2026-09-15T17:13:39.896707+00:00",
+  "expires_at": "2026-09-15T17:28:39.896707+00:00"
+}
