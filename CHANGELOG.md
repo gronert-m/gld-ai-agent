@@ -17,6 +17,27 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-15 — Assess a reference do-file before adapting it to another year
+
+**What changed.** The agent can trace a reference harmonization program's
+constructed variables to their raw inputs and compare those inputs with
+the target year. It identifies reuse and rename candidates, changes needing
+recode or logic review, possible derived-variable substitutes, and gaps.
+A separate tool previews explicit input-name substitutions as before/after
+lines without editing or running either year's program.
+
+**Why.** A variable inventory comparison alone did not explain which parts
+of an existing harmonization depended on a changed question, an intermediate
+variable, or information now supplied in a different form.
+
+**What you will see.** Ask how much of a previous year's do-file can be
+reused. The agent builds a matrix with source lines, raw inputs, suggested
+actions, and the questionnaire or diagnostic evidence still needed. It
+flags code it cannot fully trace, keeps proposed mappings unconfirmed until
+their meaning is checked, and identifies conflicts with variables already
+present in target raw data. File availability alone is never reported as
+proof that the whole program is reusable.
+
 ## 2026-09-15 — Compare variables and labels across survey years (`4f2192c`)
 
 **What changed.** The agent can compare two selected dataset profiles and

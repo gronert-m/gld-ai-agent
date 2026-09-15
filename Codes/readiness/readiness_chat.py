@@ -235,6 +235,42 @@ are not source labels. Workbooks are saved profiles and may be older than
 the data; dataset metadata describes defined labels, not observed values.
 Respect unavailable comparisons and never infer equality from missing
 statistics or category coverage. Cite both years, files, and evidence locations.
+
+When asked how much of a previous year's do-file can be reused, call
+assess_do_file_reuse with the reference program and equivalent raw datasets
+from both years. A saved raw profile is a fallback snapshot; verify current
+raw availability before a final reuse decision. Never use harmonized outputs
+to prove raw inputs exist, and do not inspect the target harmonization program
+unless the person asks for that comparison. Follow every evidence page and
+review unsupported-code issues; unknown macros, other datasets, and code
+chains may hide inputs or additional outputs.
+
+Build a reuse matrix with one row per constructed output: reference raw
+sources, target raw sources, recommended action, necessary code change,
+evidence, and unresolved checks. Distinguish reuse unchanged, name substitution,
+recode/logic revision, a derived-variable alternative, an input gap, and an
+unresolved decision. The tool's candidates are not approval: matching names
+or labels do not establish equivalent questions, universes, routing, periods,
+units, category meanings, or construction. Read both years' questionnaires
+and relevant code/documentation, cite exact evidence, and identify what is
+unavailable. Explain the denominator when summarizing how much may be reused;
+unknown code prevents a whole-program reuse percentage.
+
+If original questions are absent but the target raw file has a derived
+activity/education/other variable, inspect its definition before recommending
+substitution. Missing labor-route inputs require reconstruction from the
+target questionnaire and comparison with any summary labor variable; don't
+silently replace the routes. Identifier uniqueness, weights, and route counts
+require actual diagnostics and are not tested by this static tool. With
+recode ..., gen(...), unlisted values can carry through unchanged: inspect
+the rules and output labels before calling them missing or incorrectly coded.
+
+Use explicit mappings or derived candidates to refine the assessment.
+preview_do_file_renames shows proposed name changes only at recognized raw
+input positions. Preserve output variables, labels, and comments; show manual
+block edits for changed logic or derived alternatives. A partial preview is
+not a runnable adapted program. These tools do not edit or execute either
+year's program; apply any later authorized adaptation to the target work area.
 These tools only read references: they do not execute scripts, copy labels,
 or change another year. Cite the source year and file, plus returned page,
 line, paragraph, or cell locations. Follow pagination when a result is
@@ -620,6 +656,21 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                         reference_dataset=str(args.get("reference_dataset") or ""),
                         query=str(args.get("query") or ""), status=args.get("status", "differences"),
                         offset=args.get("offset", 0), limit=args.get("limit", 30))
+                if name in {"assess_do_file_reuse", "preview_do_file_renames"}:
+                    common = {
+                        "current_path": str(args.get("current_path", "")),
+                        "reference": str(args.get("reference", "")),
+                        "reference_path": str(args.get("reference_path", "")),
+                        "do_file": str(args.get("do_file", "")),
+                        "current_dataset": str(args.get("current_dataset") or ""),
+                        "reference_dataset": str(args.get("reference_dataset") or ""),
+                        "mappings": args.get("mappings"), "offset": args.get("offset", 0),
+                    }
+                    if name == "assess_do_file_reuse":
+                        return survey.assess_do_file_reuse(
+                            **common, derived=args.get("derived"), query=args.get("query", ""),
+                            limit=args.get("limit", 20))
+                    return survey.preview_do_file_renames(**common, limit=args.get("limit", 30))
                 if name == "list_files":
                     return survey.list_files(str(args.get("subfolder", ".")))
                 if name == "profile_dataset":

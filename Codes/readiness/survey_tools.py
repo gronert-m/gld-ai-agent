@@ -603,6 +603,125 @@ class SurveyTools:
                                           "Retry with a smaller limit or shorter survey paths."})
         return result
 
+    def _reuse_inputs(self, current_path: str, reference: str, reference_path: str,
+                      do_file: str, current_dataset: str, reference_dataset: str) -> dict:
+        """Read both selected profiles and the reference program under separate roots."""
+        from profile_sources import ProfileSelectionError, load_profile
+        from stata_dependencies import analyze_do_file
+
+        context = self._references()
+        current_file = self._inside(current_path)
+        entry, reference_file = context.resolve(reference, reference_path)
+        _, program = context.resolve(reference, do_file)
+        if program.suffix.lower() != ".do" or not program.is_file():
+            return {"error": {"status": "error", "message": "Select an existing reference-year .do file.", "read_only": True}}
+
+        def harmonized_location(value: str) -> bool:
+            parts = value.replace("\\", "/").split("/")
+            return any(part.casefold() == "harmonized" or
+                       re.search(r"_V\d+_A_GLD(?:_|\.|$)", part, re.IGNORECASE) for part in parts)
+
+        for path in (current_file, reference_file):
+            if path.suffix.lower() in {".dta", ".sav"} and harmonized_location(str(path)):
+                return {"error": {"status": "error", "read_only": True,
+                                  "message": "Harmonized outputs cannot establish raw-variable availability. "
+                                             "Select raw data, or a saved raw-variable profile and verify its freshness."}}
+        sources = {
+            "current": {**context.active, "file": current_file.relative_to(self.root).as_posix()},
+            "reference": self._reference_source(entry, reference_file),
+            "reference_program": self._reference_source(entry, program),
+        }
+        sources["current"]["survey_path"] = sources["current"].pop("path")
+        profiles = {}
+        for side, path, dataset in (("current", current_file, current_dataset),
+                                    ("reference", reference_file, reference_dataset)):
+            try:
+                profiles[side] = load_profile(path, dataset=dataset)
+                if harmonized_location(profiles[side]["source"]["dataset"]):
+                    raise ValueError("Selected source_dataset identifies a harmonized output. Choose the raw dataset's profile.")
+            except ProfileSelectionError as exc:
+                return {"error": {"status": "dataset_selection_required", "read_only": True,
+                                  "side": side, "message": str(exc),
+                                  "available_datasets": exc.available_datasets,
+                                  "available_dataset_count": exc.available_dataset_count,
+                                  "available_datasets_truncated": exc.available_datasets_truncated}}
+            except Exception as exc:
+                return {"error": {"status": "error", "read_only": True, "side": side,
+                                  "message": f"{type(exc).__name__}: {exc}"[:1500]}}
+            sources[side].update(profiles[side]["source"])
+        try:
+            with program.open("rb") as handle:
+                raw_code = handle.read(1024 * 1024 + 1)
+            if len(raw_code) > 1024 * 1024:
+                raise ValueError("The do-file exceeds the 1 MiB analysis limit; select a smaller complete program.")
+            code = raw_code.decode("utf-8-sig")
+            analysis = analyze_do_file(code, profiles["reference"]["variables"])
+            reads = [item for item in analysis.get("dataset_reads", []) if item.get("command") in {"use", "u"}]
+            if reads and reads[0].get("path"):
+                selected = profiles["reference"]["source"]["dataset"].replace("\\", "/").split("/")[-1]
+                declared = reads[0]["path"].replace("\\", "/").split("/")[-1]
+                # A literal mismatch is stronger evidence than coincidentally
+                # matching variable names in an unrelated selected module.
+                if not any(mark in declared for mark in ("$", "`", "'")):
+                    declared = declared if Path(declared).suffix else declared + ".dta"
+                    if declared.casefold() != selected.casefold():
+                        reason = "The initial use command names a different dataset from the selected reference profile; verify the dataset context."
+                        analysis["analysis_complete"] = False
+                        analysis.setdefault("issues", []).append({
+                            "line_start": reads[0]["line_start"], "line_end": reads[0]["line_end"],
+                            "text": reads[0]["text"], "reason": reason})
+                        for output in analysis.get("outputs", []):
+                            output["analysis_complete"] = False
+                            output.setdefault("warnings", []).append(reason)
+        except Exception as exc:
+            return {"error": {"status": "error", "read_only": True, "side": "reference_program",
+                              "message": f"{type(exc).__name__}: {exc}"[:1500]}}
+        sources["reference_program"]["sha256"] = hashlib.sha256(raw_code).hexdigest()
+        return {"sources": sources, "current": profiles["current"],
+                "reference": profiles["reference"], "code": code, "analysis": analysis}
+
+    @staticmethod
+    def _reuse_response(inputs: dict, content: dict) -> str:
+        result = json.dumps({"sources": inputs["sources"], "read_only": True, "content": content},
+                            ensure_ascii=False)
+        if len(result) > MAX_TEXT_CHARS:
+            return json.dumps({"status": "response_limit", "read_only": True,
+                               "message": "Evidence and source paths exceed the response limit. "
+                                          "Retry with a smaller limit or shorter survey paths."})
+        return result
+
+    def assess_do_file_reuse(self, current_path: str, reference: str,
+                             reference_path: str, do_file: str, *,
+                             current_dataset: str = "", reference_dataset: str = "",
+                             mappings: dict | None = None, derived: dict | None = None,
+                             query: str = "", offset: int = 0, limit: int = 20) -> str:
+        """Trace reference constructions and assess their target-year input evidence."""
+        from do_file_reuse import assess_reuse
+
+        inputs = self._reuse_inputs(current_path, reference, reference_path, do_file,
+                                   current_dataset, reference_dataset)
+        if "error" in inputs:
+            return json.dumps(inputs["error"], ensure_ascii=False)
+        content = assess_reuse(inputs["analysis"], inputs["current"], inputs["reference"],
+                               mappings=mappings, derived=derived, query=query,
+                               offset=offset, limit=limit)
+        return self._reuse_response(inputs, content)
+
+    def preview_do_file_renames(self, current_path: str, reference: str,
+                                reference_path: str, do_file: str, mappings: dict, *,
+                                current_dataset: str = "", reference_dataset: str = "",
+                                offset: int = 0, limit: int = 30) -> str:
+        """Show cited proposed name substitutions without editing or executing a file."""
+        from reuse_preview import preview_renames
+
+        inputs = self._reuse_inputs(current_path, reference, reference_path, do_file,
+                                   current_dataset, reference_dataset)
+        if "error" in inputs:
+            return json.dumps(inputs["error"], ensure_ascii=False)
+        content = preview_renames(inputs["code"], inputs["analysis"], inputs["current"],
+                                  inputs["reference"], mappings, offset=offset, limit=limit)
+        return self._reuse_response(inputs, content)
+
     # -- tools ------------------------------------------------------------
     def list_files(self, subfolder: str = ".") -> str:
         """Names and sizes under one subfolder, two levels deep at most.
@@ -3358,7 +3477,51 @@ def _capped(text: str) -> str:
 
 def tool_schemas() -> list[dict]:
     """The survey tools in the chat's provider-neutral schema shape."""
+    reuse_properties = {
+        "current_path": {"type": "string", "description": "Current-year raw dataset or saved raw-variable profile inside the active survey. Prefer .dta/.sav metadata for current availability."},
+        "reference": {"type": "string", "description": "Exact reference ID from find_related_surveys."},
+        "reference_path": {"type": "string", "description": "Reference-year raw dataset or raw-variable profile, relative to that reference."},
+        "do_file": {"type": "string", "description": "Reference harmonization .do file, relative to the same reference. Read as text, never executed."},
+        "current_dataset": {"type": "string", "description": "Exact source_dataset when a saved current profile contains several datasets."},
+        "reference_dataset": {"type": "string", "description": "Exact source_dataset when a saved reference profile contains several datasets."},
+        "mappings": {"type": "object", "additionalProperties": {"type": "string"}, "maxProperties": 100,
+                     "description": "Explicit reference-raw-name to target-raw-name proposals, e.g. {\"q12\": \"educ_level\"}. Presence is checked; conceptual equivalence still needs evidence."},
+        "offset": {"type": "integer", "minimum": 0, "default": 0},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
+    }
     return [
+        {
+            "name": "assess_do_file_reuse",
+            "description": "Assess how a reference-year harmonization do-file could be reused for the current year. "
+                           "Trace constructed variables to raw inputs, conditions and intermediate variables; identify "
+                           "available/missing inputs, rename candidates, changed labels/codes/types, and possible derived "
+                           "substitutes. Returns a paged reuse matrix and unsupported-code issues. Read-only static "
+                           "evidence, not a certified reuse percentage. Read both questionnaires before judging equivalence.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    **reuse_properties,
+                    "derived": {"type": "object", "additionalProperties": {"type": "string"}, "maxProperties": 100,
+                                "description": "Explicit harmonized-output to existing target raw derived-variable candidates, e.g. {\"lstatus\": \"activity_status\"}. Definitions and routing must be checked."},
+                    "query": {"type": "string", "description": "Filter output names, input names, and labels; counts still cover the complete recognized inventory."},
+                },
+                "required": ["current_path", "reference", "reference_path", "do_file"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "preview_do_file_renames",
+            "description": "Preview explicit raw-variable name substitutions in recognized input positions of a "
+                           "reference do-file. Shows before/after lines without changing files or executing code. "
+                           "Preserves output names, quoted text and comments; refuses known mutation/name collisions. "
+                           "Unsupported syntax makes the proposal incomplete. Review questionnaire and code evidence first.",
+            "input_schema": {
+                "type": "object",
+                "properties": {**reuse_properties, "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 30}},
+                "required": ["current_path", "reference", "reference_path", "do_file", "mappings"],
+                "additionalProperties": False,
+            },
+        },
         {
             "name": "find_related_surveys",
             "description": "Find other years of the active survey's country and survey family. "
