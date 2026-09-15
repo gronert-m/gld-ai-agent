@@ -17,9 +17,9 @@ place to record it is a change the next reader cannot explain.
 
 Two rules shape every function:
 
-  * CONFINED. Every path the model asks for is resolved and must land inside
-    the survey folder. A path outside it is refused, symlinks included,
-    because the resolved location is what gets checked.
+  * CONFINED. Current-survey tools stay inside the survey folder. Separate
+    reference tools can read discovered years of the same country/survey;
+    they never pass reference paths to a tool that writes or runs code.
   * CAPPED. Every return value has a size ceiling, so one tool call cannot
     flood the conversation with a whole dataset.
 """
@@ -417,7 +417,8 @@ class SurveyTools:
 
     def __init__(self, survey_root: Path, metadata_dir: Path | None = None,
                  docs_dir: Path | None = None,
-                 doc_dir: Path | None = None) -> None:
+                 doc_dir: Path | None = None,
+                 reference_root: Path | None = None) -> None:
         self.root = Path(survey_root).resolve()
         self._logs: dict[str, object] = {}
         if not self.root.is_dir():
@@ -428,6 +429,8 @@ class SurveyTools:
         # names it. _doc_dir() guesses otherwise, and a container with a
         # stray Doc of its own would make the guess act on the wrong one.
         self.doc_dir = Path(doc_dir).resolve() if doc_dir else None
+        self.reference_root = Path(reference_root).resolve() if reference_root else None
+        self._reference_context = None
         self._sha_cache: dict[tuple, str] = {}
 
     # -- confinement ------------------------------------------------------
@@ -447,6 +450,277 @@ class SurveyTools:
                 f"open files under {self.root}."
             )
         return resolved
+
+    # Reference reads use their own resolver. _inside and all current-survey
+    # mutation, execution, and output paths keep their existing scope.
+    def _references(self):
+        from reference_surveys import SurveyReferences
+
+        if self._reference_context is None:
+            self._reference_context = SurveyReferences(self.root, self.reference_root)
+        return self._reference_context
+
+    @staticmethod
+    def _reference_source(entry: dict, target: Path) -> dict:
+        return {"reference": entry["reference"], "country": entry["country"],
+                "year": entry["year"], "survey": entry["survey"],
+                "survey_path": entry["path"],
+                "file": target.relative_to(Path(entry["path"])).as_posix()}
+
+    def find_related_surveys(self, years=None, limit: int = 10) -> str:
+        """Discover reference years without changing the active survey."""
+        return json.dumps(self._references().discover(years=years, limit=limit),
+                          ensure_ascii=False)
+
+    def list_reference_files(self, reference: str, subfolder: str = ".", offset: int = 0) -> str:
+        from reference_surveys import MAX_DIRECTORY_ENTRIES
+
+        context = self._references()
+        if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset <= 10_000:
+            raise ValueError("offset must be an integer from 0 to 10000")
+        entry, folder = context.resolve(reference, subfolder)
+        if not folder.is_dir():
+            raise NotADirectoryError(f"not a reference folder: {subfolder}")
+        rows = []
+        truncated = False
+        size = 0
+        warnings = []
+        seen = 0
+        next_offset = None
+
+        def visible_children(directory):
+            nonlocal truncated
+            found = []
+            with os.scandir(directory) as entries:
+                for count, item in enumerate(entries, 1):
+                    if count > MAX_DIRECTORY_ENTRIES:
+                        truncated = True
+                        if len(warnings) < 10:
+                            warnings.append(f"Too many entries to list {directory.name}; request a narrower subfolder.")
+                        return []
+                    if not item.name.startswith(".") and not item.is_symlink():
+                        found.append(Path(item.path))
+            return sorted(found)
+
+        def children():
+            for child in visible_children(folder):
+                yield child
+                if child.is_dir():
+                    yield from visible_children(child)
+
+        for child in children():
+            if child.name.startswith(".") or child.is_symlink():
+                continue
+            if seen < offset:
+                seen += 1
+                continue
+            relative = child.relative_to(Path(entry["path"])).as_posix()
+            _, target = context.resolve(reference, relative)
+            item = {"path": relative, "kind": "folder" if target.is_dir() else "file"}
+            if target.is_file():
+                item["bytes"] = target.stat().st_size
+            size += len(json.dumps(item, ensure_ascii=False))
+            if len(rows) >= MAX_LIST_ENTRIES or size > MAX_TEXT_CHARS // 2:
+                truncated = True
+                next_offset = seen if seen <= 10_000 else None
+                break
+            rows.append(item)
+            seen += 1
+        return json.dumps({"source": self._reference_source(entry, folder),
+                           "read_only": True, "entries": rows,
+                           "truncated": truncated, "warnings": warnings,
+                           "offset": offset, "next_offset": next_offset,
+                           "note": "Paths are relative to the reference survey. Continue the same subfolder at next_offset when present."},
+                          ensure_ascii=False)
+
+    def read_reference_file(self, reference: str, path: str, *, pages: str = "",
+                            start_line: int = 1, max_lines: int = 200,
+                            query: str = "", sheet: str = "") -> str:
+        from reference_readers import read_reference
+
+        entry, target = self._references().resolve(reference, path)
+        content = read_reference(target, pages=pages, start_line=start_line,
+                                 max_lines=max_lines, query=query, sheet=sheet)
+        return json.dumps({"source": self._reference_source(entry, target),
+                           "read_only": True, "content": content},
+                          ensure_ascii=False)
+
+    def profile_reference_dataset(self, reference: str, path: str, *,
+                                  query: str = "", start_variable: int = 1,
+                                  max_variables: int = 60) -> str:
+        from reference_readers import profile_reference
+
+        entry, target = self._references().resolve(reference, path)
+        content = profile_reference(target, query=query, start_variable=start_variable,
+                                    max_variables=max_variables)
+        return json.dumps({"source": self._reference_source(entry, target),
+                           "read_only": True, "content": content},
+                          ensure_ascii=False)
+
+    def compare_variable_profiles(self, current_path: str, reference: str,
+                                  reference_path: str, *, current_dataset: str = "",
+                                  reference_dataset: str = "", query: str = "",
+                                  status: str = "differences", offset: int = 0,
+                                  limit: int = 30) -> str:
+        """Compare complete inventories before returning a page of evidence."""
+        from profile_comparison import compare_profiles
+        from profile_sources import ProfileSelectionError, load_profile
+
+        context = self._references()
+        current_file = self._inside(current_path)
+        entry, reference_file = context.resolve(reference, reference_path)
+        sources = {
+            "current": {**context.active, "file": current_file.relative_to(self.root).as_posix()},
+            "reference": self._reference_source(entry, reference_file),
+        }
+        sources["current"]["survey_path"] = sources["current"].pop("path")
+        profiles = {}
+        for side, path, dataset in (("current", current_file, current_dataset),
+                                    ("reference", reference_file, reference_dataset)):
+            try:
+                profiles[side] = load_profile(path, dataset=dataset)
+            except ProfileSelectionError as exc:
+                return json.dumps({"status": "dataset_selection_required", "read_only": True,
+                                   "side": side, "message": str(exc),
+                                   "available_datasets": exc.available_datasets,
+                                   "available_dataset_count": exc.available_dataset_count,
+                                   "available_datasets_truncated": exc.available_datasets_truncated},
+                                  ensure_ascii=False)
+            except Exception as exc:
+                # Invalid profile contents may include very long names. Keep
+                # failures bounded too, and never return a partial inventory.
+                return json.dumps({"status": "error", "read_only": True, "side": side,
+                                   "message": f"{type(exc).__name__}: {exc}"[:1500]},
+                                  ensure_ascii=False)
+            sources[side].update(profiles[side]["source"])
+        content = compare_profiles(profiles["current"], profiles["reference"],
+                                   query=query, status=status, offset=offset, limit=limit)
+        result = json.dumps({"sources": sources, "read_only": True, "content": content},
+                            ensure_ascii=False)
+        if len(result) > MAX_TEXT_CHARS:
+            return json.dumps({"status": "response_limit", "read_only": True,
+                               "message": "Comparison and source paths exceed the response limit. "
+                                          "Retry with a smaller limit or shorter survey paths."})
+        return result
+
+    def _reuse_inputs(self, current_path: str, reference: str, reference_path: str,
+                      do_file: str, current_dataset: str, reference_dataset: str) -> dict:
+        """Read both selected profiles and the reference program under separate roots."""
+        from profile_sources import ProfileSelectionError, load_profile
+        from stata_dependencies import analyze_do_file
+
+        context = self._references()
+        current_file = self._inside(current_path)
+        entry, reference_file = context.resolve(reference, reference_path)
+        _, program = context.resolve(reference, do_file)
+        if program.suffix.lower() != ".do" or not program.is_file():
+            return {"error": {"status": "error", "message": "Select an existing reference-year .do file.", "read_only": True}}
+
+        def harmonized_location(value: str) -> bool:
+            parts = value.replace("\\", "/").split("/")
+            return any(part.casefold() == "harmonized" or
+                       re.search(r"_V\d+_A_GLD(?:_|\.|$)", part, re.IGNORECASE) for part in parts)
+
+        for path in (current_file, reference_file):
+            if path.suffix.lower() in {".dta", ".sav"} and harmonized_location(str(path)):
+                return {"error": {"status": "error", "read_only": True,
+                                  "message": "Harmonized outputs cannot establish raw-variable availability. "
+                                             "Select raw data, or a saved raw-variable profile and verify its freshness."}}
+        sources = {
+            "current": {**context.active, "file": current_file.relative_to(self.root).as_posix()},
+            "reference": self._reference_source(entry, reference_file),
+            "reference_program": self._reference_source(entry, program),
+        }
+        sources["current"]["survey_path"] = sources["current"].pop("path")
+        profiles = {}
+        for side, path, dataset in (("current", current_file, current_dataset),
+                                    ("reference", reference_file, reference_dataset)):
+            try:
+                profiles[side] = load_profile(path, dataset=dataset)
+                if harmonized_location(profiles[side]["source"]["dataset"]):
+                    raise ValueError("Selected source_dataset identifies a harmonized output. Choose the raw dataset's profile.")
+            except ProfileSelectionError as exc:
+                return {"error": {"status": "dataset_selection_required", "read_only": True,
+                                  "side": side, "message": str(exc),
+                                  "available_datasets": exc.available_datasets,
+                                  "available_dataset_count": exc.available_dataset_count,
+                                  "available_datasets_truncated": exc.available_datasets_truncated}}
+            except Exception as exc:
+                return {"error": {"status": "error", "read_only": True, "side": side,
+                                  "message": f"{type(exc).__name__}: {exc}"[:1500]}}
+            sources[side].update(profiles[side]["source"])
+        try:
+            with program.open("rb") as handle:
+                raw_code = handle.read(1024 * 1024 + 1)
+            if len(raw_code) > 1024 * 1024:
+                raise ValueError("The do-file exceeds the 1 MiB analysis limit; select a smaller complete program.")
+            code = raw_code.decode("utf-8-sig")
+            analysis = analyze_do_file(code, profiles["reference"]["variables"])
+            reads = [item for item in analysis.get("dataset_reads", []) if item.get("command") in {"use", "u"}]
+            if reads and reads[0].get("path"):
+                selected = profiles["reference"]["source"]["dataset"].replace("\\", "/").split("/")[-1]
+                declared = reads[0]["path"].replace("\\", "/").split("/")[-1]
+                # A literal mismatch is stronger evidence than coincidentally
+                # matching variable names in an unrelated selected module.
+                if not any(mark in declared for mark in ("$", "`", "'")):
+                    declared = declared if Path(declared).suffix else declared + ".dta"
+                    if declared.casefold() != selected.casefold():
+                        reason = "The initial use command names a different dataset from the selected reference profile; verify the dataset context."
+                        analysis["analysis_complete"] = False
+                        analysis.setdefault("issues", []).append({
+                            "line_start": reads[0]["line_start"], "line_end": reads[0]["line_end"],
+                            "text": reads[0]["text"], "reason": reason})
+                        for output in analysis.get("outputs", []):
+                            output["analysis_complete"] = False
+                            output.setdefault("warnings", []).append(reason)
+        except Exception as exc:
+            return {"error": {"status": "error", "read_only": True, "side": "reference_program",
+                              "message": f"{type(exc).__name__}: {exc}"[:1500]}}
+        sources["reference_program"]["sha256"] = hashlib.sha256(raw_code).hexdigest()
+        return {"sources": sources, "current": profiles["current"],
+                "reference": profiles["reference"], "code": code, "analysis": analysis}
+
+    @staticmethod
+    def _reuse_response(inputs: dict, content: dict) -> str:
+        result = json.dumps({"sources": inputs["sources"], "read_only": True, "content": content},
+                            ensure_ascii=False)
+        if len(result) > MAX_TEXT_CHARS:
+            return json.dumps({"status": "response_limit", "read_only": True,
+                               "message": "Evidence and source paths exceed the response limit. "
+                                          "Retry with a smaller limit or shorter survey paths."})
+        return result
+
+    def assess_do_file_reuse(self, current_path: str, reference: str,
+                             reference_path: str, do_file: str, *,
+                             current_dataset: str = "", reference_dataset: str = "",
+                             mappings: dict | None = None, derived: dict | None = None,
+                             query: str = "", offset: int = 0, limit: int = 20) -> str:
+        """Trace reference constructions and assess their target-year input evidence."""
+        from do_file_reuse import assess_reuse
+
+        inputs = self._reuse_inputs(current_path, reference, reference_path, do_file,
+                                   current_dataset, reference_dataset)
+        if "error" in inputs:
+            return json.dumps(inputs["error"], ensure_ascii=False)
+        content = assess_reuse(inputs["analysis"], inputs["current"], inputs["reference"],
+                               mappings=mappings, derived=derived, query=query,
+                               offset=offset, limit=limit)
+        return self._reuse_response(inputs, content)
+
+    def preview_do_file_renames(self, current_path: str, reference: str,
+                                reference_path: str, do_file: str, mappings: dict, *,
+                                current_dataset: str = "", reference_dataset: str = "",
+                                offset: int = 0, limit: int = 30) -> str:
+        """Show cited proposed name substitutions without editing or executing a file."""
+        from reuse_preview import preview_renames
+
+        inputs = self._reuse_inputs(current_path, reference, reference_path, do_file,
+                                   current_dataset, reference_dataset)
+        if "error" in inputs:
+            return json.dumps(inputs["error"], ensure_ascii=False)
+        content = preview_renames(inputs["code"], inputs["analysis"], inputs["current"],
+                                  inputs["reference"], mappings, offset=offset, limit=limit)
+        return self._reuse_response(inputs, content)
 
     # -- tools ------------------------------------------------------------
     def list_files(self, subfolder: str = ".") -> str:
@@ -3203,7 +3477,147 @@ def _capped(text: str) -> str:
 
 def tool_schemas() -> list[dict]:
     """The survey tools in the chat's provider-neutral schema shape."""
+    reuse_properties = {
+        "current_path": {"type": "string", "description": "Current-year raw dataset or saved raw-variable profile inside the active survey. Prefer .dta/.sav metadata for current availability."},
+        "reference": {"type": "string", "description": "Exact reference ID from find_related_surveys."},
+        "reference_path": {"type": "string", "description": "Reference-year raw dataset or raw-variable profile, relative to that reference."},
+        "do_file": {"type": "string", "description": "Reference harmonization .do file, relative to the same reference. Read as text, never executed."},
+        "current_dataset": {"type": "string", "description": "Exact source_dataset when a saved current profile contains several datasets."},
+        "reference_dataset": {"type": "string", "description": "Exact source_dataset when a saved reference profile contains several datasets."},
+        "mappings": {"type": "object", "additionalProperties": {"type": "string"}, "maxProperties": 100,
+                     "description": "Explicit reference-raw-name to target-raw-name proposals, e.g. {\"q12\": \"educ_level\"}. Presence is checked; conceptual equivalence still needs evidence."},
+        "offset": {"type": "integer", "minimum": 0, "default": 0},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
+    }
     return [
+        {
+            "name": "assess_do_file_reuse",
+            "description": "Assess how a reference-year harmonization do-file could be reused for the current year. "
+                           "Trace constructed variables to raw inputs, conditions and intermediate variables; identify "
+                           "available/missing inputs, rename candidates, changed labels/codes/types, and possible derived "
+                           "substitutes. Returns a paged reuse matrix and unsupported-code issues. Read-only static "
+                           "evidence, not a certified reuse percentage. Read both questionnaires before judging equivalence.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    **reuse_properties,
+                    "derived": {"type": "object", "additionalProperties": {"type": "string"}, "maxProperties": 100,
+                                "description": "Explicit harmonized-output to existing target raw derived-variable candidates, e.g. {\"lstatus\": \"activity_status\"}. Definitions and routing must be checked."},
+                    "query": {"type": "string", "description": "Filter output names, input names, and labels; counts still cover the complete recognized inventory."},
+                },
+                "required": ["current_path", "reference", "reference_path", "do_file"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "preview_do_file_renames",
+            "description": "Preview explicit raw-variable name substitutions in recognized input positions of a "
+                           "reference do-file. Shows before/after lines without changing files or executing code. "
+                           "Preserves output names, quoted text and comments; refuses known mutation/name collisions. "
+                           "Unsupported syntax makes the proposal incomplete. Review questionnaire and code evidence first.",
+            "input_schema": {
+                "type": "object",
+                "properties": {**reuse_properties, "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 30}},
+                "required": ["current_path", "reference", "reference_path", "do_file", "mappings"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "find_related_surveys",
+            "description": "Find other years of the active survey's country and survey family. "
+                           "Call this first when asked to consult neighboring years. Returns reference IDs "
+                           "and raw/harmonized folders, nearest years first. Read-only; keeps the current year selected.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "years": {"type": "array", "items": {"type": "integer"},
+                              "description": "Optional specific years; omit to discover nearby years."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10},
+                },
+                "required": [],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "list_reference_files",
+            "description": "List files and folders in a reference returned by find_related_surveys. "
+                           "Read-only, two levels at a time. Returned paths are relative to that reference. "
+                           "Use next_offset to continue a long listing in the same subfolder.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "reference": {"type": "string", "description": "Exact reference ID from discovery."},
+                    "subfolder": {"type": "string", "default": "."},
+                    "offset": {"type": "integer", "minimum": 0, "maximum": 10000, "default": 0},
+                },
+                "required": ["reference"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "read_reference_file",
+            "description": "Read a prior/neighboring year's document, report, workbook, or Stata script "
+                           "as reference evidence. Scripts are text and never executed. Returns source "
+                           "year/file and page, line, paragraph, or cell locations. Respect pagination and truncation.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "reference": {"type": "string", "description": "Exact reference ID from discovery."},
+                    "path": {"type": "string", "description": "File path relative to that reference."},
+                    "pages": {"type": "string", "description": "PDF pages, e.g. 3-7 or 2,5; at most ten."},
+                    "start_line": {"type": "integer", "minimum": 1, "default": 1,
+                                   "description": "First source line, paragraph, or workbook row to inspect."},
+                    "max_lines": {"type": "integer", "minimum": 1, "maximum": 200, "default": 200},
+                    "query": {"type": "string", "description": "Optional literal text search, ignoring case."},
+                    "sheet": {"type": "string", "description": "Workbook sheet name; omit for the first sheet."},
+                },
+                "required": ["reference", "path"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "profile_reference_dataset",
+            "description": "Read reference .dta/.sav metadata: variable names and labels, storage types, "
+                           "category labels, and dataset size. Reads no observation rows. Returns source year/file; "
+                           "use query or pagination for wide datasets.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "reference": {"type": "string", "description": "Exact reference ID from discovery."},
+                    "path": {"type": "string", "description": "Dataset path relative to that reference."},
+                    "query": {"type": "string", "description": "Filter variable names or labels, ignoring case."},
+                    "start_variable": {"type": "integer", "minimum": 1, "default": 1},
+                    "max_variables": {"type": "integer", "minimum": 1, "maximum": 200, "default": 60},
+                },
+                "required": ["reference", "path"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "compare_variable_profiles",
+            "description": "Compare the current survey with one discovered reference year: variables "
+                           "only in either source, changed variable/category labels, types, and available "
+                           "profile statistics. Read-only. Accepts .dta/.sav metadata, harmonizer workbooks "
+                           "(.xlsx/.xlsm), or variable-profile CSVs. Choose equivalent dataset modules and "
+                           "raw/harmonized versions; multi-dataset profiles require exact dataset selectors. "
+                           "Counts cover complete inventories; evidence is paged. No inferred renames.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "current_path": {"type": "string", "description": "Current dataset or profile path inside the active survey."},
+                    "reference": {"type": "string", "description": "Exact reference ID from find_related_surveys."},
+                    "reference_path": {"type": "string", "description": "Dataset or profile path relative to that reference."},
+                    "current_dataset": {"type": "string", "description": "Exact source_dataset in the current workbook/CSV; omit for a single dataset."},
+                    "reference_dataset": {"type": "string", "description": "Exact source_dataset in the reference workbook/CSV; omit for a single dataset."},
+                    "query": {"type": "string", "description": "Filter variable names and labels or category labels, ignoring case."},
+                    "status": {"type": "string", "enum": ["differences", "all", "current_only", "reference_only", "changed", "unchanged"], "default": "differences"},
+                    "offset": {"type": "integer", "minimum": 0, "default": 0},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 30},
+                },
+                "required": ["current_path", "reference", "reference_path"],
+                "additionalProperties": False,
+            },
+        },
         {
             "name": "list_files",
             "description": "List the files in one subfolder of the survey "

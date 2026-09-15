@@ -134,6 +134,11 @@ waive it, open the agent, or leave it.
 
 ## The record of what happened
 
+**Reference year.** Another year of the same country's survey that the
+agent consults for evidence. Its documents, code, and dataset metadata can
+be read without changing that year's files. The agent names the reference
+year and source file when comparing it with the current survey.
+
 **Review archive.** The `review_archive` sheet in a refreshed harmonizer
 workbook. It retains previous rows that disappeared or whose source
 metadata changed, including their review decisions and notes. A changed

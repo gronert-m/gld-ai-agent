@@ -220,6 +220,7 @@ def run_full(
     metadata_dir: Path | str | None = None,
     max_model_calls: int | None = None,
     gld_dir: Path | str | None = None,
+    reference_root: Path | str | None = None,
 ) -> dict[str, Any]:
     """Run the read path then the filing write path.
 
@@ -376,7 +377,8 @@ def run_full(
                                result, contracts, doc_dir,
                                doc_check.load_waivers(waivers_path, doc_dir))
                             if not doc_check.step_stale(s, doc_dir)])
-            subprocess.run(_agent_command(out_dir, doc_dir, metadata_dir))
+            subprocess.run(_agent_command(
+                out_dir, doc_dir, metadata_dir, reference_root=reference_root))
             # The agent can waive, rename, move and convert, so the rows
             # in hand describe a survey that may no longer exist. Read it
             # again (cached) before any action is judged against it.
@@ -617,7 +619,8 @@ def run_full(
                            build_plan(result, contracts, doc_dir,
                                       doc_check.load_waivers(
                                           waivers_path, doc_dir)))
-            subprocess.run(_agent_command(out_dir, doc_dir, metadata_dir))
+            subprocess.run(_agent_command(
+                out_dir, doc_dir, metadata_dir, reference_root=reference_root))
             result, problem = refresh(result)
             if problem:
                 doc_check.say_warn("the survey could not be re-read after "
@@ -1186,7 +1189,8 @@ def _ui_or_none() -> Any:
 
 
 def _agent_command(out_dir: Path | str, doc_dir: Path | str,
-                   metadata_dir: Path | str | None = None) -> list[str]:
+                   metadata_dir: Path | str | None = None,
+                   reference_root: Path | str | None = None) -> list[str]:
     """The doc-check agent's command line, from inside doc-review.
 
     The chat reads whatever report folders it is given; here that is this
@@ -1207,6 +1211,8 @@ def _agent_command(out_dir: Path | str, doc_dir: Path | str,
                 else Path(out_dir).parent / "metadata")
     if metadata.is_dir():
         command += ["--data", str(metadata)]
+    if reference_root is not None:
+        command += ["--reference-root", str(reference_root)]
     return command
 
 
@@ -1643,6 +1649,9 @@ def main(argv: list[str] | None = None) -> int:
                              "waivers live there, beside data_log.jsonl, which is where "
                              "the harmonization-prep gate reads them. Left unset, the "
                              "log stays in --out and the waivers beside it.")
+    parser.add_argument("--reference-root", type=Path, default=None,
+                        help="Optional folder containing related survey years for "
+                             "the chat's read-only reference tools.")
     parser.add_argument("--run-id", default="RUN_LOCAL", help="Injected run id (deterministic).")
     parser.add_argument("--timestamp", default="1970-01-01T00:00:00Z",
                         help="Injected ISO timestamp (deterministic).")
@@ -1662,6 +1671,11 @@ def main(argv: list[str] | None = None) -> int:
                              "answers only: a cache miss refuses the run (exit 2) instead "
                              "of calling.")
     args = parser.parse_args(argv)
+
+    if args.reference_root is not None:
+        if not args.reference_root.is_dir():
+            parser.error(f"--reference-root: not a folder: {args.reference_root}")
+        args.reference_root = args.reference_root.resolve()
 
     contracts = load_contracts(args.contracts_dir)
     try:
@@ -1699,6 +1713,7 @@ def main(argv: list[str] | None = None) -> int:
             out_dir=args.out, metadata_dir=args.metadata_dir,
             max_model_calls=args.max_model_calls,
             gld_dir=args.gld_dir,
+            reference_root=args.reference_root,
         )
     except run_read_path.CostGuardExceeded as exc:
         # Before any model call and before any file moved.

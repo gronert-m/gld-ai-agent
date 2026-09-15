@@ -103,6 +103,137 @@ runs it anyway, and says so.
 folder as readiness: one data log, one doc log, one metadata folder per
 survey, whichever command you happen to run.
 
+## Consulting other survey years
+
+In the chat, ask for a comparison in ordinary language:
+
+> Look at the previous two LFS years. Read how they coded education and
+> compare that with this year's questionnaire and variables.
+
+The agent finds other years with the same country code and survey name.
+For a current folder such as `GEO_2023_LFS`, it looks under that folder's
+parent country folder. Starting from a nested raw or harmonized version
+uses the same country folder. Nearby years appear first; different survey
+names and the current year are excluded. When several versions exist, the
+results identify them so the agent can select the relevant files.
+
+Reference access is read-only. The active survey, output folders, and
+write tools keep their original scope. The agent cites the reference year
+and file, with page numbers, script line numbers, document paragraphs, or
+workbook cells. It compares previous coding with the current materials
+before proposing reuse. Looking at references does not automatically
+change current labels or run an older do-file.
+
+The chat has seven tools for this work:
+
+| Tool | What it returns |
+|---|---|
+| `find_related_surveys` | Matching years, reference IDs, and raw/harmonized folders |
+| `list_reference_files` | Files under a discovered reference, two levels at a time |
+| `read_reference_file` | Bounded text from PDFs, Word files, workbooks, reports, and `.do`/`.ado` scripts; supports search and pagination |
+| `profile_reference_dataset` | `.dta`/`.sav` variable names and labels, category labels, storage types, and dataset dimensions; no observation rows |
+| `compare_variable_profiles` | Variables only in either selected dataset, changed variable labels/types, category-code and label differences, and available profile statistics; complete counts with paged evidence |
+| `assess_do_file_reuse` | A reference program's constructed variables, their raw dependencies, target-year input evidence, adaptation candidates, and unresolved code or documentation checks |
+| `preview_do_file_renames` | Proposed before/after lines for explicit raw-name mappings at recognized input positions; never edits or executes a program |
+
+To compare profiles, ask:
+
+> Compare this year's person dataset with the previous LFS year's person
+> dataset. Show which variables exist only in either year and how variable
+> labels and category labels differ. Then compare the saved variable
+> profiles for changes in missingness and summary statistics.
+
+The comparison accepts `.dta`/`.sav` files, harmonizer workbooks
+(`.xlsx`/`.xlsm`), and combined variable-profile CSVs. A workbook uses its
+`raw_variable_profile` and `categorical_values` sheets. If it holds several
+datasets, the agent must choose the exact `source_dataset` on each side;
+it should compare equivalent modules and raw or harmonized versions.
+Variable names match exactly. A variable found only in one selected file
+is not proof that the whole survey added, removed, or renamed it.
+
+Dataset files are read in metadata-only mode: they supply labels and
+defined category codes, not observed values or missingness statistics.
+Workbooks are saved snapshots and may predate the datasets. Their category
+rows describe exported observed codes, and their `label_source` values
+distinguish raw labels from proposals and missing labels. Profile CSVs
+provide variable fields and statistics but no category comparison. The
+tool reports unavailable comparisons explicitly, including comparisons
+between observed category rows and defined label maps. Counts cover the
+complete selected inventories before search, status filters, or pagination;
+continue at `next_offset` to inspect the remaining evidence.
+
+### Assessing how much of a do-file can be reused
+
+Ask for a reuse assessment with the reference harmonization program and
+both years' raw datasets:
+
+> Assess how much of the 2022 harmonization do-file I can reuse for 2023.
+> For each constructed variable, show whether the inputs and logic appear
+> reusable, raw names need substitution, codes or questions changed, or a
+> derived variable in the new raw data could replace the old construction.
+> Read both questionnaires, cite the evidence, and show proposed code edits.
+
+The agent first traces recognized Stata constructions through intermediate
+variables and conditions. It compares those raw dependencies with the target
+inventory, then checks questionnaire wording, universes, routing, periods,
+units, category meanings, and derived-variable definitions. Its reuse matrix
+names the output, reference inputs, target inputs, recommended action, code
+change, source evidence, and unresolved checks. Metadata matches alone do
+not establish that the same logic applies.
+
+| Tool finding | What the agent needs to resolve |
+|---|---|
+| `reuse_candidate` | Inputs have compatible metadata; confirm the questions and construction before reusing the block |
+| `rename_candidate` | Check the proposed source-to-target name mapping and distinguish it from similarly labelled variables |
+| `recode_review` | Inspect changed codes, labels, types, provenance, constants, or output-name conflicts |
+| `derived_candidate` | Verify that an existing variable in target raw data represents the full intended construction |
+| `input_gap` | Check other raw modules and possible derived alternatives; absence from one file is not absence of the concept |
+| `unresolved` | Supply missing evidence or review unsupported code, ambiguous alternatives, or placeholder constructions |
+
+Raw `.dta`/`.sav` metadata is preferred for availability checks. Saved raw
+workbook/CSV profiles remain snapshots to verify against the actual data;
+known harmonized output paths are rejected as evidence of raw availability.
+An explicit `mappings` object can propose raw-name substitutions, such as
+`{"q12": "educ_level"}`. An explicit `derived` object can propose an
+alternative construction, such as `{"lstatus": "activity_status"}`. Neither
+choice is applied or taken as proof of conceptual equivalence.
+
+After reviewing a name mapping, `preview_do_file_renames` shows the affected
+input references with original line numbers and before/after code. It
+preserves constructed output names, quoted labels, and comments. Known raw
+mutations and name collisions require manual block edits; previews of
+partially understood programs remain explicitly incomplete. A preview is
+not a runnable adapted do-file.
+
+The analyzer reads UTF-8 do-files, handles common Stata constructions, and reports unsupported
+syntax, macros, dataset switches, and code chains with line references.
+Counts describe recognized outputs, with unknown operations reported
+separately; they are not a certified percentage of the whole program that
+can be reused. Identifiers, weights, labor routes, and distribution checks
+still need actual diagnostics. In particular, missing labor-route questions
+require target-year reconstruction before substituting a summary activity
+variable. `recode ..., gen(...)` can carry unlisted values through unchanged;
+the assessment asks the agent to check their resulting meanings and labels.
+
+Paged listings and excerpts return continuation positions. Other limits,
+including omitted worksheet columns or category labels, are identified
+explicitly. A scanned PDF without extractable text is reported as such.
+Searches are bounded; an incomplete search is not evidence that a term is
+absent.
+
+For an archive in another location, provide its directory at launch:
+
+```bash
+./harmonization-prep /path/to/GEO/GEO_2023_LFS --reference-root "/path/to/GEO archive"
+```
+
+`--reference-root` is also accepted by `harmonization-readiness`, the
+standalone readiness chat, and document-review chat launches. It changes
+only where the chat looks for related years. The root must exist, and the
+active folder must use the `CCC_YYYY_SURVEY` name, optionally with GLD
+version suffixes. Discovery stays within the chosen root, skips symlinks,
+and reports scan limits. With `--no-chat`, no reference browsing occurs.
+
 ## Shared across both commands
 
 Each billable step asks its own question, so a yes never covers work several

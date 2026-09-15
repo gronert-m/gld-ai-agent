@@ -17,6 +17,63 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-15 — Assess a reference do-file before adapting it to another year (`4a6c42f`)
+
+**What changed.** The agent can trace a reference harmonization program's
+constructed variables to their raw inputs and compare those inputs with
+the target year. It identifies reuse and rename candidates, changes needing
+recode or logic review, possible derived-variable substitutes, and gaps.
+A separate tool previews explicit input-name substitutions as before/after
+lines without editing or running either year's program.
+
+**Why.** A variable inventory comparison alone did not explain which parts
+of an existing harmonization depended on a changed question, an intermediate
+variable, or information now supplied in a different form.
+
+**What you will see.** Ask how much of a previous year's do-file can be
+reused. The agent builds a matrix with source lines, raw inputs, suggested
+actions, and the questionnaire or diagnostic evidence still needed. It
+flags code it cannot fully trace, keeps proposed mappings unconfirmed until
+their meaning is checked, and identifies conflicts with variables already
+present in target raw data. File availability alone is never reported as
+proof that the whole program is reusable.
+
+## 2026-09-15 — Compare variables and labels across survey years (`4f2192c`)
+
+**What changed.** The agent can compare two selected dataset profiles and
+report variables found only in either year, changed variable and category
+labels, and differences in available profile statistics. It reads dataset
+metadata or saved harmonizer workbooks and variable-profile CSVs.
+
+**Why.** Reading each year's profile separately made it easy to miss a
+variable or label change, especially when profiles were too long to show
+in one answer or contained several datasets.
+
+**What you will see.** Ask which variables and labels differ between two
+years. The agent selects equivalent datasets and reports complete counts
+with pages of evidence from both files. Proposed workbook labels remain
+identified as proposals. Missing category information or statistics are
+reported as unavailable, and neither survey's files are changed.
+
+## 2026-09-15 — Consult other years while keeping the current survey selected (`c61841c`)
+
+**What changed.** The agent can find other years of the same country and
+survey, list their files, read documents and harmonization code, and
+inspect dataset metadata. It normally looks under the country folder;
+`--reference-root` selects another archive. Readiness, prep, and their
+document-review chats carry that choice through to the agent.
+
+**Why.** A chat opened for one survey year could not read neighboring
+years. A person had to find and copy relevant material before the agent
+could explain how earlier harmonizations handled the same variable.
+
+**What you will see.** Ask the agent to consult previous years in ordinary
+language. It names the source year and file and returns page, line,
+paragraph, or cell references with its evidence. Other years are read-only;
+the current survey and its output folders remain selected. Results identify
+multiple versions and incomplete searches, and older coding is compared
+with the current materials before reuse is proposed.
+
 ## 2026-09-15: The laptop's watcher log reaches the Mac (`728d5fc`)
 
 **What changed.** The watcher on the laptop now keeps a watcher log.

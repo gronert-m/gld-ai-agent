@@ -1095,7 +1095,7 @@ def closing_lines(doc_items: list[str], data_items: list[str],
 
 
 def doc_review_command(doc_dir: Path, out_dir: Path, metadata_dir: Path,
-                       model_config: Path) -> list[str]:
+                       model_config: Path, reference_root: Path | None = None) -> list[str]:
     """The doc-review command line, with a fresh run id.
 
     run_full names its audit file doc_actions_<run id>.log and replaces
@@ -1106,11 +1106,14 @@ def doc_review_command(doc_dir: Path, out_dir: Path, metadata_dir: Path,
     """
     import runlog  # noqa: PLC0415
 
-    return [str(CODES / "docreview" / "run_full.py"),
+    command = [str(CODES / "docreview" / "run_full.py"),
             "--doc-dir", str(doc_dir), "--out", str(out_dir),
             "--metadata-dir", str(metadata_dir),
             "--model-config", str(model_config),
             "--run-id", runlog.new_run_id()]
+    if reference_root is not None:
+        command += ["--reference-root", str(reference_root)]
+    return command
 
 
 # Detail rows shown under the board before the reader is sent to the report.
@@ -1155,6 +1158,9 @@ def main() -> None:
     parser.add_argument("survey_dir", type=Path, nargs="?", default=None,
                         help="the survey container folder, e.g. GEO_2024_LFS "
                              "(holding the *_M and *_A_GLD pair)")
+    parser.add_argument("--reference-root", type=Path, default=None,
+                        help="folder containing other survey years for the chat to read; "
+                             "defaults to the current survey's country folder")
     parser.add_argument("--configure", action="store_true",
                         help="run the one-time setup interview (team name, "
                              "Stata path, model) and exit")
@@ -1195,6 +1201,10 @@ def main() -> None:
         return
     if args.survey_dir is None:
         parser.error("give the survey folder, or run --configure for setup")
+    if args.reference_root is not None:
+        args.reference_root = args.reference_root.resolve()
+        if not args.reference_root.is_dir():
+            parser.error(f"--reference-root: not a folder: {args.reference_root}")
 
     survey = args.survey_dir.resolve()
     if not survey.is_dir():
@@ -1456,6 +1466,8 @@ def main() -> None:
         command = [sys.executable, str(HERE / "readiness_chat.py"),
                    "--data", str(metadata_dir), "--survey", str(survey),
                    "--provider", provider]
+        if args.reference_root is not None:
+            command += ["--reference-root", str(args.reference_root)]
         if with_docs and ran_docs:
             command += ["--docs", str(docreview_dir),
                         "--doc-dir", str(doc_dir)]
@@ -1622,7 +1634,7 @@ def main() -> None:
         # gate reads both logs from there; without this flag the doc log
         # landed in docreview/ and the gate read doc-review as never run.
         doc_cmd = doc_review_command(doc_dir, docreview_dir, metadata_dir,
-                                     live_config)
+                                     live_config, reference_root=args.reference_root)
         docs_started = time.time()
         record_doc_review(run_step("doc-review", doc_cmd))
 
