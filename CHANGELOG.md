@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-15: Check the laptop while prep is still running
+## 2026-09-15: Check the laptop while prep is still running (`44e9e36`)
 
 **What changed.** A separate Windows task, "GLD diagnostics", answers
 short diagnostic requests from the Mac. It samples pipeline processes
