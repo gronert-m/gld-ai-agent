@@ -3,8 +3,8 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-09-15T18:24:09.591789+00:00",
-  "updated_at": "2026-09-15T18:49:21.413751+00:00",
-  "state": "running",
+  "updated_at": "2026-09-15T20:24:13.355040+00:00",
+  "state": "failed",
   "watcher_pid": 27120,
   "push_logs": true,
   "billable_ok": [
@@ -23,12 +23,17 @@
     "--no-chat"
   ],
   "pid": 35328,
-  "elapsed_seconds": 1511.618,
+  "elapsed_seconds": 7202.26399779995,
   "console_bytes": 580,
   "last_output_at": "2026-09-15T18:40:25+00:00",
   "output_scan_truncated": false,
-  "current_stage": "variable and categories profile",
+  "current_stage": "collecting reports",
   "stage_truncated": false,
   "last_output": "   the Python engine did not build (build_harmonizer_workbook.py exited with 1; check that pandas and openpyxl are available); trying Stata.",
-  "last_output_truncated": false
+  "last_output_truncated": false,
+  "exit_code": null,
+  "timed_out": true,
+  "timeout_seconds": 7200,
+  "error": "run exceeded 7200s timeout; stopped before completion",
+  "finished_at": "2026-09-15T20:24:13.355040+00:00"
 }
