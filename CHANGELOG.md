@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-15: Verify diagnostics on a managed Windows laptop
+## 2026-09-15: Verify diagnostics on a managed Windows laptop (`3693e67`)
 
 **What changed.** Diagnostic task verification accepts omitted settings
 when Windows defines the required value as their default. Explicitly
