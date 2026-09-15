@@ -74,6 +74,72 @@ the current survey and its output folders remain selected. Results identify
 multiple versions and incomplete searches, and older coding is compared
 with the current materials before reuse is proposed.
 
+## 2026-09-15: The laptop's watcher log reaches the Mac (`728d5fc`)
+
+**What changed.** The watcher on the laptop now keeps a watcher log.
+Every line that the watcher prints, and every line that git prints
+for it, goes into `runs/watcher.log` on the laptop with a time stamp.
+That file stays on the laptop. Each run result also gets a
+`watcher.log` with the start of the tick, the pull, and the watcher
+lines for that request.
+
+The laptop copies the lines of every tick that did something into its
+machine log, `runs/watcher/<machine>.log`, and pushes that file. A
+quiet tick (a clean pull and nothing to run) is not copied. The
+watcher removes passwords and GitHub tokens from every line before it
+writes the line. A broken push makes at most one extra commit, and it
+never makes a commit on every tick.
+
+On the Mac, `mailbox_status.py` shows the last 15 lines of each
+machine log, and `--watcher N` shows the last N lines. The brief of a
+run that failed, timed out, or was refused quotes the last 40 lines of
+its `watcher.log`.
+
+A request that the watcher cannot read, for example a field of the
+wrong type, now gets a result with an error. If a tick crashes, the
+watcher log with the traceback still goes to the Mac in the same tick.
+
+Two faults are also fixed. First, `--status-only` promised to keep the
+console output on the laptop, but the laptop pushed
+`console.local.log`. It also pushed the reports of
+`dataset-relationships` and `survey-board`. Git now ignores these
+files at every folder depth, and the reports go into a `local_reports`
+folder that git ignores. Second, some document check tests copied the
+clean test survey directly. Git does not keep the empty
+`Doc/Questionnaires` folder, so a test failed on a fresh copy of the
+repository. The tests now copy the survey through one helper that
+makes the folder.
+
+Four more changes protect the watcher when it ticks every minute.
+First, a new maintenance command, `set-watch-interval`, changes how
+often the laptop's scheduled task runs. It is sent from the Mac, and
+it proves the change by reading the task back. Second, a tick that ran
+nothing but has lines to ship makes at most one commit in 15 minutes,
+so a git warning that repeats on every tick cannot make a commit every
+minute. Third, a request file that is not a JSON object now gets one
+refusal, and it no longer crashes every tick. Fourth, when a laptop
+push failed and the Mac pushed after it, the watcher rebases its own
+commits once, so the laptop's pull does not fail forever.
+
+**Why.** When a request never arrived on the Mac, the reason was only
+on the laptop. Someone had to go to the laptop to read the watcher's
+window or its heartbeat file. The goal is to read that output from
+the Mac.
+
+**What you will see.** After a pull on the Mac,
+`python3 Codes/remote/mailbox_status.py` has a section "Watcher log
+(laptop, as of its last push)". Until the laptop runs the new watcher
+and pushes, it says "No watcher log has arrived yet." A failed pull or
+push appears there after the laptop pushes again. The repository gets
+a commit "Watcher log: <machine>" when a tick that ran nothing has
+lines to report. A failed run's `brief.md` has a section "Watcher log
+for this run". Under `--status-only` the laptop pushes `status.json`
+and the machine log only.
+
+One limit stays. If a push from the laptop fails and the Mac then
+pushes a request, the laptop's pull fails on every later tick. Nothing
+new reaches the Mac until a person fixes the laptop's branch.
+
 ## 2026-09-13 — Preserve preparation reviews and report what actually ran (`8be4fe0`)
 
 **What changed.** Refreshing the harmonizer workbook preserves review

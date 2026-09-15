@@ -1,0 +1,16 @@
+Before: task "GLD watcher".
+  The task repeats every 5 minute(s).
+  The task does not start while the laptop runs on battery.
+  A running tick stops if the laptop switches to battery.
+  The task does not wake a sleeping laptop.
+  Overlap rule: IgnoreNew (IgnoreNew means a tick that is due while another runs does not start).
+SUCCESS: The parameters of scheduled task "GLD watcher" have been changed.
+
+Please enter the run as password for wb510859: WARNING: When the run-as password is empty, the scheduled task may not run because of the security policy.
+After: task "GLD watcher".
+  The task repeats every 1 minute(s).
+  The task does not start while the laptop runs on battery.
+  A running tick stops if the laptop switches to battery.
+  The task does not wake a sleeping laptop.
+  Overlap rule: IgnoreNew (IgnoreNew means a tick that is due while another runs does not start).
+The watcher now runs every 1 minute(s).

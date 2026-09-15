@@ -1,0 +1,18 @@
+{
+  "id": "20260915-140500-harmonization-prep",
+  "command": "harmonization-prep",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS",
+  "args": [
+    "--force",
+    "--labels-live",
+    "--interpret-live",
+    "--verify-assembly"
+  ],
+  "note": "live test: harmonization-prep on IND_1999_EUS after readiness; labels, interpretation, and assembly verification consented by Angelo in chat; no chat (2026-09-15)",
+  "billable_ok": [
+    "labels",
+    "interpretation"
+  ],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-15T14:05:00.351621+00:00"
+}

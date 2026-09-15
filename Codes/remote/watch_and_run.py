@@ -3,7 +3,9 @@
 
     python3 watch_and_run.py            one tick: pull, run, push
     python3 watch_and_run.py --status-only
-                                        push exit status, keep logs local
+                                        push status.json and the machine
+                                        log; keep the console, the
+                                        reports, and watcher.log local
 
 Meant to be called every few minutes by the operating system's own
 scheduler (Windows Task Scheduler, or cron). Each tick:
@@ -15,7 +17,8 @@ scheduler (Windows Task Scheduler, or cron). Each tick:
      and report but can never change survey files or spend money.
   3. Write what happened under runs/results/<id>/: the full console
      output, a small status file, copies of the run logs and key
-     reports, and a one-page brief.md summary (see digest.py).
+     reports, the watcher's own lines for that request (watcher.log),
+     and a one-page brief.md summary (see digest.py).
      Commit and push, so the requesting machine can pull and read
      the trace.
   4. Rewrite runs/.last_tick.txt: the time and what the tick did,
@@ -23,6 +26,16 @@ scheduler (Windows Task Scheduler, or cron). Each tick:
      robot's proof of life; a glance at it answers "is the watcher
      alive?". A tick that leaves because another tick still holds the
      lock does not touch the file; the running tick owns it.
+
+The watcher's own output also goes into logs. Every line it prints
+and every line git prints goes into runs/watcher.log, with a time
+stamp. That file stays on this machine. The lines of ticks that did
+something go into runs/watcher/<machine>.log, which is committed and
+pushed. Thus the requesting machine can read why a request never
+arrived. A quiet tick (a clean pull and nothing to run) is not copied.
+Under --status-only the tick still pushes the machine log. That log
+holds the request ids and the refusal texts, which can name a survey
+path.
 
 Only the commands on the allowlist run, with their own launchers; a
 request never carries a program of its own. --no-chat is always added
@@ -34,17 +47,23 @@ not expand in PowerShell and a spaced path breaks schtasks quoting):
 
   schtasks /Create /TN "GLD watcher" /SC MINUTE /MO 5
     /TR "cmd /c cd /d C:\\path\\to\\gld-ai-agent && python Codes\\remote\\watch_and_run.py"
+
+To change the interval later from the Mac, send the maintenance
+command set-watch-interval, for example with --arg=--minutes=1.
+It changes the task in place and reads it back to prove the change.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import time
 import platform
 import shutil
 import subprocess
 import sys
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -54,6 +73,33 @@ RESULTS = REPO / "runs" / "results"
 LOCK = REPO / "runs" / ".watcher.lock"
 HEARTBEAT = REPO / "runs" / ".last_tick.txt"
 RUN_TIMEOUT_SECONDS = 2 * 60 * 60
+
+# The watcher's own log files. WATCHER_LOG (runs/watcher.log) and
+# SHIPPED_MARKER (runs/.watcher.shipped) stay on this machine.
+# MACHINE_LOG_DIR (runs/watcher/) is committed and pushed. The value
+# None means "in the folder that holds HEARTBEAT", which is runs/ in a
+# real checkout. A test that moves the heartbeat to a scratch folder
+# thus moves these files too, and never writes into the real runs/.
+WATCHER_LOG: Path | None = None
+SHIPPED_MARKER: Path | None = None
+MACHINE_LOG_DIR: Path | None = None
+MAX_MACHINE_LOG_LINES = 2000
+
+# A log-only commit happens at most once in this many seconds. A git
+# warning that repeats on every tick is not quiet, so without this
+# limit a one-minute schedule makes a commit every minute. The file
+# LAST_LOG_COMMIT (runs/.watcher.last_log_commit) holds the time of
+# the last one and stays on this machine. None has the same meaning
+# as for WATCHER_LOG. Results commits have no limit.
+LOG_ONLY_MIN_SECONDS = 15 * 60
+# A record up to this many seconds in the future still counts as
+# recent. Only a record further ahead means that the clock moved back.
+CLOCK_SLACK_SECONDS = 60
+LAST_LOG_COMMIT: Path | None = None
+
+TICK_START = "=== tick start ==="
+TICK_END_PREFIX = "=== tick end: "
+TICK_END_SUFFIX = " ==="
 
 # What a request may run, and how this machine launches it. A request
 # names one of these keys and nothing else; the request file itself is
@@ -74,12 +120,15 @@ def _launchers() -> dict[str, list[str]]:
              str(codes / "readiness" / "survey_board.py")],
         "setup-shortcuts":
             [sys.executable, str(codes / "remote" / "setup_shortcuts.py")],
+        "set-watch-interval":
+            [sys.executable,
+             str(codes / "remote" / "set_watch_interval.py")],
     }
 
 
 # Maintenance commands act on this machine's own setup, not on a
 # survey: no --no-chat, and no survey reports to carry back.
-MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts"})
+MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts", "set-watch-interval"})
 
 # These commands have no chat, so --no-chat would be an unknown
 # argument and an instant error.
@@ -90,6 +139,11 @@ NO_CHAT_EXEMPT = frozenset({"dataset-relationships", "survey-board"}) \
 # reports ride back with the console.
 OUT_SUBDIR = {"dataset-relationships": "relationships",
               "survey-board": "board"}
+
+# Under --status-only the --out folder goes under this name inside the
+# result. The .gitignore line runs/results/**/local_reports/ keeps it
+# on this machine.
+LOCAL_REPORTS = "local_reports"
 
 # The artifact copy sweeps the WHOLE tree under the request's survey
 # path for files with artifact names. The board's survey path is a
@@ -116,6 +170,7 @@ ALLOWED_REQUEST_FLAGS = {
     "dataset-relationships": frozenset(),
     "survey-board": frozenset(),
     "setup-shortcuts": frozenset(),
+    "set-watch-interval": frozenset({"--minutes", "--check"}),
 }
 
 # A flag that spends money runs ONLY when the request itself records
@@ -159,6 +214,605 @@ ARTIFACT_NAMES = ("data_log.md", "doc_log.md", "data_check.md",
                   "dataset_interpretation.md")
 
 
+# ---------------------------------------------------------------------
+# The watcher's own record: the local log, the per-result log, and the
+# machine log that rides to the other machine.
+# ---------------------------------------------------------------------
+
+class _Tick:
+    """The lines of the tick in progress, for the per-result logs."""
+
+    def __init__(self) -> None:
+        self.header: list[str] = []      # tick start through the pull
+        self.in_header = True
+        self.request: list[str] | None = None
+        self.heartbeat = "tick in progress."
+        self.log_failed = False
+
+
+_tick: _Tick | None = None
+
+# The first form is "user:password@". Its password can hold "/", which
+# a pasted secret can do, and git prints such a URL in full when it
+# rejects it. The second form is "user@", with no "/" in it.
+_USERINFO = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)"
+                       r"(?:[^\s/@:'\"]+:[^\s'\"@]+|[^/\s@]+)@")
+_TOKENS = (re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
+           re.compile(r"github_pat_[A-Za-z0-9_]{20,}"))
+_GIT_LINE = re.compile(r"git [A-Za-z0-9-]+: ")
+
+# A git line that says git could not remove a file from the work tree.
+# The pull still exits 0, so no "exited" line marks the fault. On
+# Windows, a sync client or a virus scanner that holds a file causes
+# it. The pattern is narrow on purpose: a warning that git prints on
+# every fetch would otherwise make a log commit on every tick.
+_GIT_TREE_FAULT = re.compile(r"git [A-Za-z0-9-]+: (?:warning|error): "
+                             r"(?:unable to (?:unlink|rmdir)|"
+                             r"failed to remove)")
+
+# _committed_text returns this when git cannot tell what HEAD holds.
+_UNKNOWN = object()
+
+
+def _redact(text: str) -> str:
+    """Remove credentials from a line before it goes into a log.
+
+    A URL keeps its scheme and host but loses "user:password@". A
+    GitHub token becomes "***".
+    """
+    text = _USERINFO.sub(r"\1***@", text)
+    for pattern in _TOKENS:
+        text = pattern.sub("***", text)
+    return text
+
+
+def _local_log() -> Path:
+    return WATCHER_LOG or HEARTBEAT.parent / "watcher.log"
+
+
+def _shipped_marker() -> Path:
+    return SHIPPED_MARKER or HEARTBEAT.parent / ".watcher.shipped"
+
+
+def _machine_name() -> str:
+    """The node name, with only letters, digits, dot, _ and -."""
+    name = re.sub(r"[^A-Za-z0-9._-]", "", platform.node() or "")
+    return name or "unknown-machine"
+
+
+def _machine_log() -> Path:
+    folder = MACHINE_LOG_DIR or HEARTBEAT.parent / "watcher"
+    return folder / f"{_machine_name()}.log"
+
+
+def _last_log_commit_file() -> Path:
+    return LAST_LOG_COMMIT or HEARTBEAT.parent / ".watcher.last_log_commit"
+
+
+def _log_commit_due(now: float | None = None) -> bool:
+    """True when a log-only commit may happen now.
+
+    A missing or unreadable record allows the commit. A record more
+    than CLOCK_SLACK_SECONDS in the future also allows it. The clock
+    moved back then, and a clock change must not stop the log for good.
+    """
+    if LOG_ONLY_MIN_SECONDS <= 0:
+        return True
+    try:
+        last = float(_last_log_commit_file().read_text(
+            encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return True
+    now = time.time() if now is None else now
+    return not -CLOCK_SLACK_SECONDS <= now - last < LOG_ONLY_MIN_SECONDS
+
+
+def _note_log_commit() -> None:
+    try:
+        _last_log_commit_file().write_text(f"{time.time():.3f}\n",
+                                           encoding="utf-8")
+    except OSError as exc:
+        _warn(f"could not record the time of the log commit: {exc}")
+
+
+def _warn(sentence: str) -> None:
+    """Print one sentence about a log fault to stderr. Never raises."""
+    try:
+        print(sentence, file=sys.stderr)
+    except Exception:  # noqa: BLE001 - the tick must go on
+        pass
+
+
+def _echo(text: str, stream) -> None:
+    """Show text on a real stream. A stream fault never stops a tick."""
+    try:
+        try:
+            print(text, end="", file=stream)
+        except UnicodeEncodeError:
+            encoding = getattr(stream, "encoding", None) or "ascii"
+            print(text.encode(encoding, "replace").decode(encoding),
+                  end="", file=stream)
+    except Exception:  # noqa: BLE001 - the log still holds the text
+        pass
+
+
+def _log(text: str) -> None:
+    """Append text to the local log, one stamped line per text line.
+
+    The tick keeps the same lines for the per-result log. A write
+    failure prints one sentence per tick and the tick goes on.
+    """
+    stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+    lines = [f"{stamp} {_redact(part.rstrip(chr(13)))}"
+             for part in str(text).split("\n") if part.rstrip("\r")]
+    if not lines:
+        return
+    tick = _tick
+    if tick is not None:
+        if tick.request is not None:
+            tick.request.extend(lines)
+        elif tick.in_header:
+            tick.header.extend(lines)
+    try:
+        path = _local_log()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write("".join(line + "\n" for line in lines))
+    except Exception as exc:  # noqa: BLE001 - the tick must go on
+        if tick is None or not tick.log_failed:
+            _warn(f"could not write the watcher log: "
+                  f"{type(exc).__name__}: {exc}")
+        if tick is not None:
+            tick.log_failed = True
+
+
+def _say(text: str, err: bool = False) -> None:
+    """Print a watcher line as before, and append it to the local log."""
+    _echo(text + "\n", sys.stderr if err else sys.stdout)
+    _log(text)
+
+
+def _open_tick() -> None:
+    global _tick
+    _tick = _Tick()
+    _say(TICK_START)
+
+
+def _close_tick() -> None:
+    """Write the tick end line with the last heartbeat text."""
+    global _tick
+    try:
+        if _tick is not None:
+            _say(f"{TICK_END_PREFIX}{_tick.heartbeat}{TICK_END_SUFFIX}")
+    except Exception as exc:  # noqa: BLE001 - the lock must be released
+        _warn(f"could not close the watcher log: {exc}")
+    finally:
+        _tick = None
+
+
+def _begin_request() -> None:
+    if _tick is not None:
+        _tick.in_header = False
+        _tick.request = []
+
+
+def _end_request() -> None:
+    if _tick is not None:
+        _tick.request = None
+
+
+def _write_result_log(out_dir: Path, local_only: bool) -> None:
+    """Write the header and this request's watcher lines into the result.
+
+    The file holds no child output; console.log holds that. Under
+    --status-only the name is watcher.local.log, which git ignores.
+    """
+    tick = _tick
+    if tick is None or not out_dir.is_dir():
+        return
+    name = "watcher.local.log" if local_only else "watcher.log"
+    try:
+        lines = tick.header + (tick.request or [])
+        with (out_dir / name).open("w", encoding="utf-8",
+                                   newline="\n") as handle:
+            handle.write("".join(line + "\n" for line in lines))
+    except Exception as exc:  # noqa: BLE001 - the tick must go on
+        _warn(f"could not write {name} for {out_dir.name}: "
+              f"{type(exc).__name__}: {exc}")
+
+
+def _line_text(line: str) -> str:
+    """The text of a log line, after its time stamp."""
+    return line.split(" ", 1)[1] if " " in line else line
+
+
+def _quiet(text: str) -> bool:
+    """True for a line that a quiet tick holds.
+
+    A quiet tick has its start and end lines, "nothing to run.", and
+    lines that git printed. A "git <subcommand> exited <code>" line is
+    never quiet. A git line about a file that git could not remove is
+    never quiet either. The end line of a tick that ran requests is
+    quiet only when it arrives after the rest of that tick already
+    shipped.
+    """
+    if text in (TICK_START, "nothing to run."):
+        return True
+    if text.startswith(TICK_END_PREFIX):
+        said = text[len(TICK_END_PREFIX):].removesuffix(TICK_END_SUFFIX)
+        return said == "nothing to run." or said.startswith("processed ")
+    if _GIT_TREE_FAULT.match(text):
+        return False
+    return bool(_GIT_LINE.match(text))
+
+
+def _read_marker() -> int:
+    """The byte offset of the local log that already shipped.
+
+    The marker file holds the offset. The file can be missing or
+    damaged, or the offset can point past the end of the local log or
+    into the middle of a line. Then the offset comes from the machine
+    log: the scan starts after the last line that the machine log
+    already holds. Thus a deleted marker or a shortened local log
+    ships no line twice.
+    """
+    try:
+        text = _shipped_marker().read_text(encoding="utf-8").strip()
+        marker: int | None = int(text) if text else None
+    except (FileNotFoundError, ValueError):
+        marker = None
+    if marker is not None and marker < 0:
+        marker = None
+    local = _local_log()
+    if not local.exists():
+        return marker or 0
+    if marker is not None and marker <= local.stat().st_size:
+        if marker == 0:
+            return 0
+        with local.open("rb") as handle:
+            handle.seek(marker - 1)
+            if handle.read(1) == b"\n":
+                return marker
+    return _resume_offset(local)
+
+
+def _resume_offset(local: Path) -> int:
+    """The offset in the local log after the lines that already shipped.
+
+    The first needle is the machine log's last tick group, from its
+    last tick start line to its end. The watcher copies a group whole,
+    so the group stands in the local log as one block. If the local log
+    does not hold that block, the needle is the machine log's last
+    line. With an empty machine log, or with no match, the scan starts
+    at the top of the local log (offset 0).
+
+    Every line carries a time stamp to the second, and ticks run
+    minutes apart, so a needle has one copy in a real run. Two ticks in
+    one second can write the same lines, for example in a test. Then
+    the first copy counts. A later copy could skip lines that never
+    shipped, and a lost line is worse than a line that ships twice.
+    """
+    base = _machine_log_base(_machine_log()) or ""
+    lines = [line.rstrip("\r") for line in base.split("\n")
+             if line.strip()]
+    if not lines:
+        return 0
+    starts = [index for index, line in enumerate(lines)
+              if _line_text(line) == TICK_START]
+    needles = ([lines[starts[-1]:]] if starts else []) + [lines[-1:]]
+    data = local.read_bytes()
+    for block in needles:
+        needle = "".join(line + "\n" for line in block).encode("utf-8")
+        at = data.find(needle)
+        while at > 0 and data[at - 1:at] != b"\n":
+            at = data.find(needle, at + 1)
+        if at >= 0:
+            return at + len(needle)
+    return 0
+
+
+def _unshipped() -> tuple[list[str], int]:
+    """Return the local-log lines to copy, and the next marker offset.
+
+    The scan starts at the marker. The lines form groups: each group
+    starts at a tick start line and stops at its tick end line. Lines
+    after an end line and before the next start form a group of their
+    own. A quiet group is skipped. A tick that stopped with no end line
+    is copied. The last group is the tick in progress. While it is
+    quiet, it is held back and the marker stops at its start, so a
+    later scan sees the tick whole.
+    """
+    marker = _read_marker()
+    path = _local_log()
+    if not path.exists():
+        return [], 0
+    if marker > path.stat().st_size:
+        marker = 0  # the local log shrank during the scan
+    with path.open("rb") as handle:
+        handle.seek(marker)
+        data = handle.read()
+    end = data.rfind(b"\n") + 1
+    groups: list[dict] = []
+    current: dict | None = None
+    offset = marker
+    for raw in data[:end].split(b"\n")[:-1]:
+        line = raw.decode("utf-8", errors="replace").rstrip("\r")
+        text = _line_text(line)
+        if text == TICK_START or current is None or current["ended"]:
+            current = {"offset": offset, "started": text == TICK_START,
+                       "ended": False, "lines": []}
+            groups.append(current)
+        current["lines"].append(line)
+        if text.startswith(TICK_END_PREFIX):
+            current["ended"] = True
+        offset += len(raw) + 1
+    keep: list[str] = []
+    next_marker = marker + end
+    for index, group in enumerate(groups):
+        quiet = all(_quiet(_line_text(line)) for line in group["lines"])
+        last = index == len(groups) - 1
+        if last and not group["ended"]:
+            if quiet:
+                next_marker = group["offset"]
+            else:
+                keep.extend(group["lines"])
+        elif (group["started"] and not group["ended"]) or not quiet:
+            keep.extend(group["lines"])
+    return [_redact(line) for line in keep], next_marker
+
+
+def _write_marker(offset: int, path: Path | None = None) -> None:
+    target = path or _shipped_marker()
+    scratch = target.with_name(target.name + ".tmp")
+    scratch.parent.mkdir(parents=True, exist_ok=True)
+    scratch.write_text(f"{offset}\n", encoding="utf-8")
+    os.replace(scratch, target)
+
+
+def _committed_text(path: Path):
+    """The text of a file as HEAD holds it.
+
+    Returns None when HEAD has no such file. Returns _UNKNOWN when git
+    cannot tell, for example with no commit yet or a file outside the
+    repository. The git output is not logged: it is the file itself.
+    """
+    try:
+        rel = path.resolve().relative_to(REPO.resolve()).as_posix()
+        listed = _git_capture("ls-tree", "--name-only", "HEAD", "--", rel)
+        if listed.returncode != 0:
+            return _UNKNOWN
+        if not (listed.stdout or "").strip():
+            return None
+        shown = _git_capture("show", f"HEAD:./{rel}")
+        if shown.returncode != 0:
+            return _UNKNOWN
+        return shown.stdout or ""
+    except Exception:  # noqa: BLE001 - the working file is the fallback
+        return _UNKNOWN
+
+
+def _machine_log_base(path: Path) -> str | None:
+    """The machine log text that new lines go after. None: no file.
+
+    The base is the committed text. A tick that died after it added
+    lines and before its commit leaves those lines in the working
+    file. The committed text does not hold them, so they never ship
+    twice. When git cannot tell, the working file is the base.
+    """
+    committed = _committed_text(path)
+    if committed is not _UNKNOWN:
+        return committed
+    if path.exists():
+        return path.read_text(encoding="utf-8", errors="replace")
+    return None
+
+
+def _append_machine_log(path: Path, lines: list[str],
+                        old_text: str | None = None) -> None:
+    """Add lines to the machine log. Keep only the newest lines.
+
+    The lines go after old_text. With no old_text, they go after the
+    text of the working file.
+    """
+    if old_text is None:
+        old_text = (path.read_text(encoding="utf-8", errors="replace")
+                    if path.exists() else "")
+    old = old_text.split("\n") if old_text else []
+    if old and old[-1] == "":
+        old.pop()
+    kept = (old + list(lines))[-MAX_MACHINE_LOG_LINES:]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write("".join(line + "\n" for line in kept))
+
+
+class _Staged:
+    """A machine log with new lines, waiting for its commit."""
+
+    def __init__(self, path: Path, before: bytes | None,
+                 offset: int) -> None:
+        self.path = path
+        self.before = before
+        self.offset = offset
+
+
+def _stage_machine_log() -> _Staged | None:
+    """Append the unshipped lines to the machine log for the commit.
+
+    Returns None when no line needs to ship. When only quiet lines
+    wait, the marker moves past them now, because nothing needs a
+    commit. Before the append, the marker is written again with its
+    own value. That write uses the same os.replace step as the write
+    after the commit. So a marker that cannot be replaced (a read-only
+    file, or a file that a scanner holds open) stops the ship here,
+    before any commit. Otherwise the same lines would ship again in
+    every tick.
+    """
+    lines, offset = _unshipped()
+    if not lines:
+        if offset != _read_marker():
+            _write_marker(offset)
+        return None
+    _write_marker(_read_marker())
+    path = _machine_log()
+    base = _machine_log_base(path)
+    before = None if base is None else base.encode("utf-8")
+    _append_machine_log(path, lines, base or "")
+    return _Staged(path, before, offset)
+
+
+def _stage_machine_log_safely() -> _Staged | None:
+    try:
+        return _stage_machine_log()
+    except Exception as exc:  # noqa: BLE001 - the tick must go on
+        _warn(f"could not prepare the watcher log for the commit: "
+              f"{type(exc).__name__}: {exc}")
+        return None
+
+
+def _settle_machine_log(staged: _Staged | None, committed: bool) -> None:
+    """Move the marker after a commit, or take the new lines back out.
+
+    After a failed commit the working file returns to its old content,
+    so the lines wait in the local log and never ship twice.
+    """
+    if staged is None:
+        return
+    try:
+        if committed:
+            _write_marker(staged.offset)
+        elif staged.before is None:
+            staged.path.unlink(missing_ok=True)
+        else:
+            staged.path.write_bytes(staged.before)
+    except Exception as exc:  # noqa: BLE001 - the tick must go on
+        _warn(f"could not settle the watcher log after the commit: "
+              f"{type(exc).__name__}: {exc}")
+
+
+def _commits_ahead() -> int | None:
+    """Commits on this branch that its upstream does not have yet.
+
+    None when git cannot tell, for example with no upstream set.
+    """
+    code, out = _git_output("rev-list", "--count", "@{u}..HEAD")
+    if code != 0:
+        return None
+    try:
+        return int(out.strip())
+    except ValueError:
+        return None
+
+
+def _abort_stale_rebase() -> bool:
+    """Abort a rebase that an earlier tick left in progress.
+
+    Returns True when a rebase was found. A crash or a kill during a
+    rebase leaves it open, and then every later pull fails. One git
+    call asks for both places where git keeps an open rebase.
+    """
+    try:
+        done = _git_capture("rev-parse", "--git-path", "rebase-merge",
+                            "--git-path", "rebase-apply")
+    except Exception:  # noqa: BLE001 - the tick must go on
+        return False
+    if done.returncode != 0:
+        return False
+    for text in (done.stdout or "").splitlines():
+        text = text.strip()
+        if not text:
+            continue
+        path = Path(text)
+        if not path.is_absolute():
+            path = REPO / path
+        if path.is_dir():
+            _say("a rebase is still in progress from an earlier tick; "
+                 "aborting it.", err=True)
+            _git("rebase", "--abort")
+            return True
+    return False
+
+
+def _pull() -> bool:
+    """Bring this branch up to date. True when the tree is current.
+
+    A push that failed leaves this branch ahead of its upstream. If the
+    other machine then pushes, a fast-forward pull fails on every later
+    tick, and nothing runs until a person repairs the branch. So when
+    the fast-forward fails and this branch is ahead, the watcher
+    rebases its own commits once. This machine commits only results and
+    its machine log, and the Mac commits requests, so the two sides
+    change different files. A rebase that stops is aborted, and the
+    tick fails as before.
+    """
+    _abort_stale_rebase()
+    if _git("pull", "--ff-only") == 0:
+        return True
+    ahead = _commits_ahead()
+    if not ahead:
+        return False
+    _say(f"this branch holds {ahead} commit(s) that did not push. "
+         "Rebasing them onto the new commits of the other side.")
+    if _git("pull", "--rebase") == 0:
+        return True
+    _say("the rebase stopped; aborting it.", err=True)
+    _abort_stale_rebase()
+    return False
+
+
+def _push() -> int:
+    """Push. If that fails, take the other side's commits, then push."""
+    code = _git("push")
+    if code != 0:
+        # Someone pushed meanwhile; take theirs, then ours.
+        _git("pull", "--rebase")
+        code = _git("push")
+    return code
+
+
+def _ship_log_only() -> None:
+    """Commit and push the machine log alone, for a tick that ran nothing.
+
+    A branch that is already ahead of its upstream holds a commit that
+    did not push. The tick then makes no new commit: it only tries the
+    push again. If that push works, the waiting lines ship in a new
+    commit. If it fails, the lines wait in the local log. Thus a broken
+    push never makes a commit per tick.
+    """
+    staged = None
+    committed = False
+    try:
+        lines, offset = _unshipped()
+        if not lines:
+            if offset != _read_marker():
+                _write_marker(offset)
+            return
+        ahead = _commits_ahead()
+        if ahead is None:
+            return
+        if ahead > 0 and _push() != 0:
+            return
+        if not _log_commit_due():
+            # The lines wait in the local log for the next commit.
+            return
+        staged = _stage_machine_log()
+        if staged is None:
+            return
+        _git("add", str(staged.path))
+        committed = _git("commit", "-m",
+                         f"Watcher log: {_machine_name()}",
+                         "--", str(staged.path)) == 0
+        _settle_machine_log(staged, committed)
+        staged = None
+        if committed:
+            _note_log_commit()
+            _push()
+    except Exception as exc:  # noqa: BLE001 - the tick must go on
+        _settle_machine_log(staged, committed)
+        _warn(f"could not ship the watcher log: "
+              f"{type(exc).__name__}: {exc}")
+
+
 def pending_requests() -> list[dict]:
     """Requests with no result yet, oldest first."""
     out: list[dict] = []
@@ -167,8 +821,15 @@ def pending_requests() -> list[dict]:
     for path in sorted(REQUESTS.glob("*.json")):
         try:
             request = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
+        except OSError:
+            continue  # a locked file can be read on a later tick
+        except ValueError:
+            request = {"id": path.stem,
+                       "malformed": "the request file is not valid JSON"}
+        if not isinstance(request, dict):
+            # Without a result, a file like this crashes every tick.
+            request = {"id": path.stem,
+                       "malformed": "the request file is not a JSON object"}
         run_id = str(request.get("id") or path.stem)
         request["id"] = run_id
         if not (RESULTS / run_id / "status.json").exists():
@@ -189,7 +850,14 @@ def _console_output(stdout, stderr) -> str:
 
 def run_request(request: dict, runner=subprocess.run,
                 push_logs: bool = True) -> dict:
-    """Run one request. Writes runs/results/<id>/ and returns the status."""
+    """Run one request. Writes runs/results/<id>/ and returns the status.
+
+    A request that the watcher cannot process (for example a field of
+    the wrong type) gets a status with an error. The traceback goes
+    into the watcher log. Without this, the request would have no
+    status.json, so it would crash every later tick and block the
+    requests after it.
+    """
     run_id = request["id"]
     out_dir = RESULTS / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -199,6 +867,26 @@ def run_request(request: dict, runner=subprocess.run,
         "platform": platform.platform(),
         "started_at": datetime.now(timezone.utc).isoformat(),
     }
+    try:
+        _run_request_steps(request, out_dir, status, runner, push_logs)
+    except Exception as exc:  # noqa: BLE001 - the status must be written
+        status["exit_code"] = None
+        status["error"] = (f"the watcher could not process this request: "
+                           f"{type(exc).__name__}: {exc}")
+        _say(traceback.format_exc().rstrip(), err=True)
+    status["finished_at"] = datetime.now(timezone.utc).isoformat()
+    (out_dir / "status.json").write_text(
+        json.dumps(status, indent=2, default=str) + "\n", encoding="utf-8")
+    return status
+
+
+def _run_request_steps(request: dict, out_dir: Path, status: dict,
+                       runner, push_logs: bool) -> None:
+    """Check the request, run it, and fill in status. See run_request."""
+    if request.get("malformed"):
+        status["exit_code"] = None
+        status["refused"] = str(request["malformed"])
+        return
     if request.get("billable_ok"):
         # The result echoes the consent it ran under, so the record
         # of who authorized the spend travels with the output.
@@ -234,8 +922,14 @@ def run_request(request: dict, runner=subprocess.run,
             # A chat with no keyboard is a hang, not a conversation.
             command.append("--no-chat")
         subdir = OUT_SUBDIR.get(name)
+        reports: Path | None = None
         if subdir and "--out" not in extra:
-            command += ["--out", str(out_dir / subdir)]
+            # Under --status-only the reports stay on this machine, in
+            # a folder that git ignores.
+            reports = (out_dir / subdir if push_logs
+                       else out_dir / LOCAL_REPORTS / subdir)
+            reports.parent.mkdir(parents=True, exist_ok=True)
+            command += ["--out", str(reports)]
         status["command"] = command
         try:
             # The child learns its whole time budget from the
@@ -270,10 +964,9 @@ def run_request(request: dict, runner=subprocess.run,
             local.write_text(console, encoding="utf-8")
             status["note"] = ("--status-only: the console log stays on "
                              "this machine at " + str(local))
-    status["finished_at"] = datetime.now(timezone.utc).isoformat()
-    (out_dir / "status.json").write_text(
-        json.dumps(status, indent=2, default=str) + "\n", encoding="utf-8")
-    return status
+            if reports is not None:
+                status["note"] += ("; the command's own reports stay at "
+                                   + str(reports))
 
 
 def _copy_artifacts(survey: Path, out_dir: Path) -> None:
@@ -302,12 +995,12 @@ def _write_brief(out_dir: Path) -> None:
         import digest
         digest.write_brief(out_dir)
     except Exception as exc:  # noqa: BLE001 - the tick must go on
-        print(f"could not write brief.md for {out_dir.name}: "
-              f"{type(exc).__name__}: {exc}", file=sys.stderr)
+        _say(f"could not write brief.md for {out_dir.name}: "
+             f"{type(exc).__name__}: {exc}", err=True)
 
 
-def _git(*args: str) -> int:
-    """Run git the unattended way.
+def _git_capture(*args: str) -> subprocess.CompletedProcess:
+    """Run git the unattended way, and capture what it prints.
 
     GIT_ASK_YESNO=false: on Windows, git asks "Deletion of directory
     failed. Should I try again?" when another program holds a lock on
@@ -321,7 +1014,36 @@ def _git(*args: str) -> int:
     env = {**os.environ, "GIT_ASK_YESNO": "false",
            "GIT_TERMINAL_PROMPT": "0"}
     return subprocess.run(["git", "-c", "gc.auto=0", *args],
-                          cwd=REPO, env=env).returncode
+                          cwd=REPO, env=env, capture_output=True,
+                          text=True, encoding="utf-8", errors="replace")
+
+
+def _git_output(*args: str) -> tuple[int, str]:
+    """Run git, show its output, log it, and return (code, stdout).
+
+    Each non-empty output line goes into the log as
+    "git <subcommand>: <line>". A nonzero exit also logs
+    "git <subcommand> exited <code>".
+    """
+    done = _git_capture(*args)
+    sub = next((arg for arg in args if not arg.startswith("-")), "git")
+    for text, stream in ((done.stdout, sys.stdout),
+                         (done.stderr, sys.stderr)):
+        if not text:
+            continue
+        _echo(text if text.endswith("\n") else text + "\n", stream)
+        lines = [f"git {sub}: {line}" for line in text.splitlines()
+                 if line.strip()]
+        if lines:
+            _log("\n".join(lines))
+    if done.returncode != 0:
+        _log(f"git {sub} exited {done.returncode}")
+    return done.returncode, done.stdout or ""
+
+
+def _git(*args: str) -> int:
+    """Run git the unattended way (see _git_capture). Returns the code."""
+    return _git_output(*args)[0]
 
 
 def _write_heartbeat(text: str) -> None:
@@ -331,6 +1053,8 @@ def _write_heartbeat(text: str) -> None:
     one in a single step, so a reader (or the sync client) never sees
     a half-written heartbeat.
     """
+    if _tick is not None:
+        _tick.heartbeat = text
     try:
         stamp = datetime.now(timezone.utc).astimezone().isoformat(
             timespec="seconds")
@@ -339,7 +1063,7 @@ def _write_heartbeat(text: str) -> None:
                            encoding="utf-8")
         os.replace(scratch, HEARTBEAT)
     except OSError as exc:
-        print(f"could not write the heartbeat: {exc}", file=sys.stderr)
+        _say(f"could not write the heartbeat: {exc}", err=True)
 
 
 def _acquire_lock():
@@ -362,8 +1086,8 @@ def _acquire_lock():
                 continue  # the lock vanished under us; try once more
             if age <= RUN_TIMEOUT_SECONDS + 600:
                 return None
-            print("removing an abandoned lock; a previous tick died "
-                  "holding it.")
+            _say("removing an abandoned lock; a previous tick died "
+                 "holding it.")
             LOCK.unlink(missing_ok=True)
     return None
 
@@ -371,8 +1095,10 @@ def _acquire_lock():
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--status-only", action="store_true",
-                        help="Push only status.json; the console log and "
-                             "artifacts stay on this machine.")
+                        help="Push status.json and the machine log "
+                             "runs/watcher/<machine>.log. The console "
+                             "log, the reports, the artifacts, and "
+                             "watcher.log stay on this machine.")
     parser.add_argument("--no-git", action="store_true",
                         help="Process requests already on disk; no pull, "
                              "no push (for tests and dry tries).")
@@ -383,25 +1109,24 @@ def main(argv: list[str] | None = None) -> int:
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     lock = _acquire_lock()
     if lock is None:
-        print("another tick is still running; leaving.")
+        _say("another tick is still running; leaving.")
         return 0
+    _open_tick()
+    crashed = False
     try:
         _write_heartbeat("tick in progress.")
-        if not args.no_git and _git("pull", "--ff-only") != 0:
-            print("git pull failed; not running anything on a stale tree.",
-                  file=sys.stderr)
+        if not args.no_git and not _pull():
+            _say("git pull failed; not running anything on a stale tree.",
+                 err=True)
             _write_heartbeat("git pull failed; did not run.")
             return 1
         ran = []
         failed = False
         for request in pending_requests():
-            print(f"running {request['id']} ...")
+            _begin_request()
+            _say(f"running {request['id']} ...")
             status = run_request(request,
                                  push_logs=not args.status_only)
-            if not args.status_only:
-                # A brief quotes console lines and report numbers, so
-                # --status-only (keep the logs local) skips it too.
-                _write_brief(RESULTS / request["id"])
             if status.get("timed_out"):
                 word = f"timed out: {status.get('error')}"
             elif status.get("refused"):
@@ -415,7 +1140,18 @@ def main(argv: list[str] | None = None) -> int:
             failed = failed or status.get("exit_code") != 0 or bool(
                 status.get("timed_out") or status.get("refused")
                 or status.get("error"))
-            print(f"  {word}")
+            _say(f"  {word}")
+            out_dir = RESULTS / request["id"]
+            # The watcher log is written before the brief, so the
+            # brief can quote it, and again after the brief, so it
+            # also holds a brief failure.
+            _write_result_log(out_dir, local_only=args.status_only)
+            if not args.status_only:
+                # A brief quotes console lines and report numbers, so
+                # --status-only (keep the logs local) skips it too.
+                _write_brief(out_dir)
+                _write_result_log(out_dir, local_only=False)
+            _end_request()
             ran.append((request["id"], word))
             try:
                 os.utime(LOCK)  # a long tick must not look abandoned
@@ -423,22 +1159,46 @@ def main(argv: list[str] | None = None) -> int:
                 pass
         summary = "; ".join(f"{rid}: {word}" for rid, word in ran)
         if ran and not args.no_git:
-            _git("add", str(RESULTS))
-            if _git("commit", "-m", f"Run results: {summary}"[:200]) == 0:
-                if _git("push") != 0:
-                    # Someone pushed meanwhile; take theirs, then ours.
-                    _git("pull", "--rebase")
-                    _git("push")
+            # The machine log rides in the same commit as the results.
+            staged = _stage_machine_log_safely()
+            committed = False
+            log_added = False
+            try:
+                _git("add", str(RESULTS))
+                if staged is not None:
+                    log_added = _git("add", str(staged.path)) == 0
+                committed = _git(
+                    "commit", "-m", f"Run results: {summary}"[:200]) == 0
+            finally:
+                # A machine log that git did not add is not in the
+                # commit, so its lines wait for the next ship.
+                _settle_machine_log(staged, committed and log_added)
+            if committed:
+                _push()
         if ran:
             _write_heartbeat(f"processed {summary}")
         else:
-            print("nothing to run.")
+            _say("nothing to run.")
             _write_heartbeat("nothing to run.")
+            if not args.no_git:
+                _ship_log_only()
     except Exception as exc:
+        crashed = True
         # The heartbeat must not miss the one outcome it exists for.
         _write_heartbeat(f"tick crashed: {type(exc).__name__}: {exc}")
+        # The interpreter prints the traceback when the error leaves
+        # main(). So the traceback goes into the log only, and the
+        # window does not show it twice.
+        _log(traceback.format_exc().rstrip())
         raise
     finally:
+        _close_tick()
+        if crashed and not args.no_git:
+            # A crash skips the normal ship. The log still goes to the
+            # other machine, so the reason for the crash reaches it.
+            # The ship comes after the tick end line, so the crashed
+            # tick ships whole in this tick.
+            _ship_log_only()
         lock.close()
         LOCK.unlink(missing_ok=True)
     return 1 if failed else 0

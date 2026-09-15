@@ -1,0 +1,10 @@
+{
+  "id": "20260915-140330-survey-board",
+  "command": "survey-board",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS",
+  "args": [],
+  "note": "canary: prove the laptop pulled the watcher-log code and that the IND_1999_EUS path exists, before the long runs",
+  "billable_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-15T14:03:30.178400+00:00"
+}

@@ -96,9 +96,7 @@ class CliCase(unittest.TestCase):
         ui.force_plain()
 
     def survey(self) -> Path:
-        dest = self.tmp / "GEO_2024_LFS_V01_M"
-        shutil.copytree(_support.CLEAN_SURVEY, dest)
-        return dest / "Doc"
+        return _support.copy_clean_survey(self.tmp) / "Doc"
 
     def run_cli(self, doc: Path, extra: list[str], answers,
                 responses: Path | None = None):

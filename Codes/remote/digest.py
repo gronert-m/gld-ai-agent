@@ -36,6 +36,16 @@ judged). Headline numbers come ONLY from files this run wrote.
 A refused request writes no console.log at all. The brief then reports
 the refusal from status.json and does not treat the missing log as a
 fault. The digest reads local files only and never runs git.
+
+The watcher also writes watcher.log into the result folder. It holds
+the watcher's own lines around this run: the tick start, the pull
+output, and the watcher lines for this request. The watcher writes it
+before git add, so it holds no output of git add, commit, or push. It
+never holds the pipeline output. console.log holds that. The brief
+takes no facts from it. When the run timed
+out, failed, was refused, exited nonzero, or recorded no exit code,
+the brief quotes its last 40 lines, because the reason can be there
+and not in console.log. A clean exit-0 run gets one pointer line.
 """
 from __future__ import annotations
 
@@ -56,7 +66,12 @@ HEADLINE_JSON_NAMES = ("doc_check_screen.json", "proposed_actions.json",
 # The digest's own outputs and the watcher's bookkeeping files. They
 # are not "files that rode back" and stay out of the file lists.
 OWN_FILES = ("status.json", "console.log", "console.local.log",
-             "brief.md")
+             "brief.md", "watcher.log", "watcher.local.log")
+
+# The watcher's record of one run, and how many of its last lines a
+# brief quotes when the run went wrong.
+WATCHER_LOG_NAME = "watcher.log"
+WATCHER_LINES_QUOTED = 40
 
 # A file dated up to this many seconds outside the run window still
 # counts as this run's: some filesystems keep dates in 2-second
@@ -454,6 +469,10 @@ def build_brief(result_dir: Path) -> str:
                          "console.log in full.")
         lines.append("")
 
+    clean = (not timed_out and not error_reason and not refused
+             and exit_code == 0)
+    lines += _watcher_log_section(result_dir, clean)
+
     any_files = any(files.values())
     if any_files:
         lines.append("## Files that rode back")
@@ -476,6 +495,53 @@ def build_brief(result_dir: Path) -> str:
         lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _watcher_log_section(result_dir: Path, clean: bool) -> list[str]:
+    """The brief's lines about watcher.log, with a blank line after.
+
+    A clean run gets one pointer line. Any other run gets a section
+    that quotes the last lines in a fenced block. The fence is longer
+    than the longest run of backticks in the quote, so a log line
+    cannot close it early.
+    """
+    path = result_dir / WATCHER_LOG_NAME
+    if not path.is_file():
+        missing = ("The result folder held no watcher.log when this "
+                   "brief was written.")
+        if clean:
+            return [missing, ""]
+        return ["## Watcher log for this run", missing, ""]
+    if clean:
+        return ["The watcher log for this run is in watcher.log.", ""]
+    lines = ["## Watcher log for this run"]
+    try:
+        entries = path.read_text(encoding="utf-8",
+                                 errors="replace").splitlines()
+    except OSError:
+        return lines + ["watcher.log exists but cannot be read.", ""]
+    if not entries:
+        return lines + ["watcher.log is empty.", ""]
+    quoted = entries[-WATCHER_LINES_QUOTED:]
+    if len(quoted) < len(entries):
+        lines.append(f"The last {len(quoted)} of {len(entries)} lines "
+                     "of watcher.log, the watcher's own record of this "
+                     "run:")
+    else:
+        lines.append(f"All {len(quoted)} line(s) of watcher.log, the "
+                     "watcher's own record of this run:")
+    longest = 0
+    for entry in quoted:
+        run = 0
+        for char in entry:
+            run = run + 1 if char == "`" else 0
+            longest = max(longest, run)
+    fence = "`" * max(3, longest + 1)
+    lines.append(fence)
+    lines += quoted
+    lines.append(fence)
+    lines.append("")
+    return lines
 
 
 def _file_list(paths: list[Path], result_dir: Path,
