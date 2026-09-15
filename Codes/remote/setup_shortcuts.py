@@ -38,10 +38,9 @@ def commands() -> dict[str, list[str]]:
     from watch_and_run import (  # noqa: PLC0415 - same folder
         MAINTENANCE_COMMANDS, _launchers)
 
-    # A maintenance command changes this machine's own setup, and the
-    # mailbox sends it. A person needs no shortcut to it.
+    # Setup and the fixed mailbox probe are not survey pipeline commands.
     return {name: launcher for name, launcher in _launchers().items()
-            if name not in MAINTENANCE_COMMANDS}
+            if name not in MAINTENANCE_COMMANDS and name != "verify-folder-alias"}
 
 
 def bat_text(exe: str, script: str) -> str:

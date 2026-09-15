@@ -76,6 +76,8 @@ from result_delivery import commit_saved_results, push_pending_commits
 from run_progress import is_active, now_iso, process_alive, update_status, write_status
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "Codes" / "readiness"))
+from short_paths import short_output_path
 REQUESTS = REPO / "runs" / "requests"
 RESULTS = REPO / "runs" / "results"
 LOCK = REPO / "runs" / ".watcher.lock"
@@ -137,6 +139,8 @@ def _launchers() -> dict[str, list[str]]:
             [sys.executable, str(codes / "remote" / "setup_diagnostics.py")],
         "setup-quiet-tasks":
             [sys.executable, str(codes / "remote" / "setup_quiet_tasks.py")],
+        "verify-folder-alias":
+            [sys.executable, str(codes / "remote" / "verify_folder_alias.py")],
     }
 
 
@@ -146,7 +150,7 @@ MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts", "set-watch-interval", "setu
 
 # These commands have no chat, so --no-chat would be an unknown
 # argument and an instant error.
-NO_CHAT_EXEMPT = frozenset({"dataset-relationships", "survey-board"}) \
+NO_CHAT_EXEMPT = frozenset({"dataset-relationships", "survey-board", "verify-folder-alias"}) \
     | MAINTENANCE_COMMANDS
 
 # These commands get an --out folder inside the result, so their own
@@ -164,7 +168,7 @@ LOCAL_REPORTS = "local_reports"
 # contributor root holding many surveys, so that sweep would push
 # every survey's reports and collapse same-named files onto one
 # target path. The board carries back only its own --out files.
-NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board"})
+NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board", "verify-folder-alias"})
 
 
 # The flags a request may carry, per command. A remote run can look
@@ -187,6 +191,7 @@ ALLOWED_REQUEST_FLAGS = {
     "set-watch-interval": frozenset({"--minutes", "--check"}),
     "setup-diagnostics": frozenset({"--check"}),
     "setup-quiet-tasks": frozenset({"--check"}),
+    "verify-folder-alias": frozenset(),
 }
 
 # A flag that spends money runs ONLY when the request itself records
@@ -1089,6 +1094,13 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
 
 def _copy_artifacts(survey: Path, out_dir: Path, on_progress=None) -> None:
     """Copy the run's own reports beside the console output."""
+    # Prep has already released its temporary drive. Use a fresh mapping
+    # so reports it wrote through short paths can still be read here.
+    with short_output_path(survey) as source:
+        _copy_artifacts_from(source, out_dir, on_progress)
+
+
+def _copy_artifacts_from(survey: Path, out_dir: Path, on_progress=None) -> None:
     artifacts = out_dir / "artifacts"
     last_progress = time.monotonic()
     # Yield files as they are found; sorting first hides all progress until

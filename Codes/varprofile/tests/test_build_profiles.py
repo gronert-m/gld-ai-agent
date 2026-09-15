@@ -13,11 +13,13 @@ success.
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -194,6 +196,150 @@ class TestTheBuild(BuildCase):
         self.build()
         after = {p.name: p.read_bytes() for p in self.stata_dir.iterdir()}
         self.assertEqual(before, after)
+
+
+class TestTemporaryOutputAlias(BuildCase):
+    def setUp(self) -> None:
+        super().setUp()
+        # A separate short path stands in for the Windows drive mapping. The
+        # mapper owns physical equivalence; these tests verify path ownership.
+        self.alias = self.tmp / "short-output"
+        self.project = self.alias / bp.STAGE_DIRNAME
+
+    def assert_durable_config(self):
+        text = (self.project / bp.CONFIG_NAME).read_text(encoding="utf-8")
+        durable_project = self.out_root / bp.STAGE_DIRNAME
+        self.assertIn(f'GLDVP_project_root "{durable_project.as_posix()}"', text)
+        workbook = bp.workbook_path(durable_project, bp.output_stub(self.survey))
+        self.assertIn(f'GLDVP_workbook_xlsx "{workbook.as_posix()}"', text)
+        self.assertIn(f'GLDVP_raw_stata_dir "{self.stata_dir.as_posix()}"', text)
+        self.assertNotIn(self.alias.as_posix(), text)
+
+    def assert_runtime_config(self, command):
+        runtime = Path(command[-1])
+        self.assertTrue(runtime.is_file())
+        self.assertTrue(runtime.name.startswith("config-runtime-"))
+        self.assertEqual(self.project, runtime.parent)
+        text = runtime.read_text(encoding="utf-8")
+        self.assertIn(f'GLDVP_project_root "{self.project.as_posix()}"', text)
+        workbook = bp.workbook_path(self.project, bp.output_stub(self.survey))
+        self.assertIn(f'GLDVP_workbook_xlsx "{workbook.as_posix()}"', text)
+        self.assertIn(f'GLDVP_raw_stata_dir "{self.stata_dir.as_posix()}"', text)
+        self.assert_durable_config()
+        return runtime
+
+    def assert_runtime_removed(self):
+        self.assertEqual([], list(self.project.glob("config-runtime-*.do")))
+        self.assert_durable_config()
+
+    def test_stata_uses_alias_during_run_and_keeps_durable_config(self):
+        runtime_paths = []
+        raw_before = {path.name: path.read_bytes() for path in self.stata_dir.iterdir()}
+
+        def run(command, **kwargs):
+            runtime = self.assert_runtime_config(command)
+            runtime_paths.append(runtime)
+            self.assertEqual(str(self.project), kwargs["cwd"])
+            self.assertEqual([STATA, "-b", "do", (self.project / "do" / "run_all.do").as_posix()],
+                             command[:-1])
+            self.assertTrue(kwargs["text"])
+            self.assertTrue(kwargs["capture_output"])
+            # macOS names its batch log for the config passed to run_all.do.
+            runtime.with_suffix(".log").write_text("this run")
+            return self.runner()(command, **kwargs)
+
+        result = bp.build(self.survey, self.alias, STATA, runner=run,
+                          durable_out_root=self.out_root)
+
+        self.assertEqual("built", result["status"])
+        self.assertEqual(str(bp.workbook_path(self.project, bp.output_stub(self.survey))),
+                         result["workbook"])
+        self.assertEqual(str(runtime_paths[0].with_suffix(".log")), result["log"])
+        self.assertTrue(Path(result["log"]).is_file())
+        self.assert_runtime_removed()
+        self.assertEqual(raw_before, {path.name: path.read_bytes() for path in self.stata_dir.iterdir()})
+
+    def test_failed_stata_still_keeps_durable_config_and_removes_runtime(self):
+        def run(command, **kwargs):
+            self.assert_runtime_config(command)
+            (self.project / "run_all.log").write_text("Windows batch failure")
+            return self.runner(writes=False, returncode=1)(command, **kwargs)
+
+        result = bp.build(self.survey, self.alias, STATA, runner=run,
+                          durable_out_root=str(self.out_root))
+
+        self.assertEqual("failed", result["status"])
+        self.assertEqual(1, result["returncode"])
+        self.assertEqual(str(self.project / "run_all.log"), result["log"])
+        self.assert_runtime_removed()
+
+    def test_runner_exception_and_timeout_remove_runtime_before_propagating(self):
+        for failure in (OSError("could not launch"), subprocess.TimeoutExpired("Stata", 1)):
+            with self.subTest(failure=type(failure).__name__):
+                def run(command, **kwargs):
+                    self.assert_runtime_config(command)
+                    raise failure
+
+                with self.assertRaises(type(failure)):
+                    bp.build(self.survey, self.alias, STATA, runner=run,
+                             durable_out_root=self.out_root)
+
+                self.assert_runtime_removed()
+
+    def test_runtime_write_error_also_removes_temporary_file(self):
+        original = bp.write_config
+
+        def write(*args, **kwargs):
+            if Path(kwargs["output_path"]).name != bp.CONFIG_NAME:
+                raise OSError("runtime config could not be written")
+            return original(*args, **kwargs)
+
+        runner = mock.Mock()
+        with mock.patch.object(bp, "write_config", side_effect=write), \
+                self.assertRaisesRegex(OSError, "runtime config"):
+            bp.build(self.survey, self.alias, STATA, runner=runner,
+                     durable_out_root=self.out_root)
+
+        runner.assert_not_called()
+        self.assert_runtime_removed()
+
+    def test_python_uses_alias_paths_but_never_writes_runtime_config(self):
+        def compute(project, raw, stub, workbook, files, log):
+            self.assertEqual(self.project, project)
+            self.assertEqual(self.stata_dir, raw)
+            self.assertEqual(bp.workbook_path(self.project, stub), workbook)
+            self.assertEqual(self.project / "logs" / f"{stub}_python_engine.log", log)
+            self.assert_durable_config()
+            self.assertEqual([], list(self.project.glob("config-runtime-*.do")))
+            workbook.parent.mkdir(parents=True)
+            workbook.write_bytes(b"Python workbook")
+            return None
+
+        engine = types.SimpleNamespace(build_from_datasets=compute)
+        with mock.patch.dict(sys.modules, {"python_profiles": engine}):
+            result = bp.build(self.survey, self.alias, "", engine="python",
+                              durable_out_root=self.out_root)
+
+        self.assertEqual("built", result["status"])
+        self.assert_runtime_removed()
+
+    def test_failed_python_keeps_saved_config_canonical(self):
+        engine = types.SimpleNamespace(build_from_datasets=mock.Mock(side_effect=RuntimeError("build failed")))
+        with mock.patch.dict(sys.modules, {"python_profiles": engine}):
+            result = bp.build(self.survey, self.alias, "", engine="python",
+                              durable_out_root=self.out_root)
+
+        self.assertEqual("failed", result["status"])
+        self.assertIn("build failed", result["reason"])
+        self.assert_runtime_removed()
+
+    def test_runtime_batch_log_search_ignores_a_previous_config_log(self):
+        self.project.mkdir(parents=True)
+        (self.project / "config.log").write_text("old canonical-config run")
+        runtime = self.project / "config-runtime-unique.do"
+        self.assertIsNone(bp._stata_batch_log(self.project, runtime))
+        runtime.with_suffix(".log").write_text("current alias run")
+        self.assertEqual(runtime.with_suffix(".log"), bp._stata_batch_log(self.project, runtime))
 
 
 class TestStagerSurvivesReadOnly(unittest.TestCase):

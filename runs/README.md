@@ -76,6 +76,20 @@ stage/output details stay local; only status progress is published.
 These changes apply to newly started watchers. An already-running
 watcher continues using the code it loaded at startup.
 
+## Checking Windows output aliases
+
+The fixed `verify-folder-alias` command checks the temporary drive feature
+without rerunning prep or calling a model. Give it a survey with an existing
+Work folder. It writes synthetic Python and Stata sentinel files in its own
+temporary directory, using an original path longer than 260 characters.
+It then checks mailbox report copying with a fresh alias and removes its
+scratch files and owned mappings. It does not read survey observations.
+
+Deploy the command first and let a watcher tick finish before requesting it;
+the command allowlist is loaded before the tick pulls new code. The result's
+console records the path lengths and each check. Temporary requests and
+results can be removed after retrieval, but their Git history remains.
+
 ## Checking a running pipeline without copying PowerShell commands
 
 The separate **GLD diagnostics** task can answer while the normal watcher

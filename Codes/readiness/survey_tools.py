@@ -422,8 +422,11 @@ class SurveyTools:
         self._logs: dict[str, object] = {}
         if not self.root.is_dir():
             raise NotADirectoryError(f"not a folder: {self.root}")
-        self.metadata_dir = Path(metadata_dir).resolve() if metadata_dir else None
-        self.docs_dir = Path(docs_dir).resolve() if docs_dir else None
+        # These are caller-supplied report roots, including prep's temporary
+        # Windows drive. Preserve that spelling for I/O; model-supplied
+        # survey paths still pass the canonical confinement check in _inside.
+        self.metadata_dir = Path(metadata_dir).absolute() if metadata_dir else None
+        self.docs_dir = Path(docs_dir).absolute() if docs_dir else None
         # The Doc folder the pipeline run actually used, when the caller
         # names it. _doc_dir() guesses otherwise, and a container with a
         # stray Doc of its own would make the guess act on the wrong one.

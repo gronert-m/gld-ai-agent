@@ -269,12 +269,15 @@ def _read_code(survey_root: Path,
         candidate = Path(code_or_path)
     if candidate is None:
         return str(code_or_path), None
-    candidate = candidate.expanduser().resolve()
+    candidate = candidate.expanduser().absolute()
+    canonical = candidate.resolve()
+    if not canonical.is_relative_to(survey_root):
+        return None, ("the do-file must sit under the survey folder, "
+                      f"but {canonical} does not")
+    # Validate the real target above, but read through an existing short
+    # drive alias. Resolving before I/O restores the Windows path limit.
     if not candidate.is_file():
         return None, f"the do-file does not exist: {candidate}"
-    if not candidate.is_relative_to(survey_root):
-        return None, ("the do-file must sit under the survey folder, "
-                      f"but {candidate} does not")
     return candidate.read_text(encoding="utf-8", errors="replace"), None
 
 

@@ -74,6 +74,7 @@ sys.path.insert(0, str(HERE))
 import gld_settings  # noqa: E402
 import runlog  # noqa: E402
 import ui  # noqa: E402
+from short_paths import ShortPathError, short_output_path  # noqa: E402
 from run_readiness import (  # noqa: E402
     CONSENT_CONTRACT, OUT_DIRNAME, ask_to, detect_model_backend,
     ensure_dependencies, find_stata, find_work_folder, format_elapsed,
@@ -129,7 +130,8 @@ def readiness_gate(data_state: str | None, doc_state: str | None) -> str:
     return "; ".join(problems)
 
 
-def build_the_profiles(survey: Path, out_root: Path) -> None:
+def build_the_profiles(survey: Path, out_root: Path,
+                       durable_out_root: Path | None = None) -> None:
     """Build the variable profile and the categories profile.
 
     A failure here is reported and does NOT stop the run. The completeness
@@ -151,15 +153,17 @@ def build_the_profiles(survey: Path, out_root: Path) -> None:
     # equal to Stata's output. Stata stays as the fallback engine and
     # as the verifier inside those tests.
     print("   Creating the variable and category profiles.")
+    path_options = ({"durable_out_root": durable_out_root}
+                    if durable_out_root != out_root and durable_out_root else {})
     try:
         result = build_profiles.build(survey, out_root, stata_exe or "",
-                                      engine="python")
+                                      engine="python", **path_options)
         if result["status"] != "built" and stata_exe:
             print(f"   the Python engine did not build "
                   f"({result['reason'] or result['status']}); trying "
                   "Stata.")
             result = build_profiles.build(survey, out_root, stata_exe,
-                                          engine="stata")
+                                          engine="stata", **path_options)
     except Exception as exc:  # noqa: BLE001 - a profiler fault is not a crash
         print(f"   not built: {type(exc).__name__}: {exc}")
         board_row("FAIL", "variable and categories profile", f"not built: {exc}",
@@ -266,7 +270,8 @@ LABEL_WRITE_EXPLAINER = [
 def write_labels_to_workbook(survey: Path, label_gaps: list, override,
                              metadata_dir: Path,
                              kinds: frozenset = frozenset(
-                                 {"variables", "values"})) -> None:
+                                 {"variables", "values"}), *,
+                             output_roots: tuple[Path, Path] | None = None) -> None:
     """Offer each proposed label for acceptance, grouped per dataset.
 
     The raw datasets are never touched. The workbook is the profiler's
@@ -318,6 +323,18 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
         return
 
     books = [Path(override)] if override else workbook_labels.find_workbooks(survey)
+    if output_roots:
+        durable, short = output_roots
+        # Keep the existing ambiguity check, including workbooks elsewhere
+        # in Work. The short scan also finds files Windows omitted while
+        # traversing the original long output path.
+        books = [Path(os.path.abspath(p)) for p in books]
+        books = [short / p.relative_to(durable)
+                 if p.is_relative_to(durable) else p for p in books]
+        if not override:
+            books += [p for p in short.rglob(workbook_labels.WORKBOOK_GLOB)
+                      if p.is_file() and not p.name.startswith("~$")]
+        books = sorted(set(books))
     ui.step("labels into the variable profile")
     if not books:
         print("   no harmonizer workbook under this survey's Work folder.")
@@ -1405,27 +1422,42 @@ def main(argv: list[str] | None = None) -> int:
                         help="run the steps and stop; do not open the agent")
     parser.add_argument("--no-install", action="store_true",
                         help="fail on a missing package instead of installing it")
+    parser.add_argument("--no-short-paths", action="store_true",
+                        help="disable the temporary Windows output-folder drive alias")
     parser.add_argument("--provider", choices=("company", "anthropic"),
                         default="company", help="which model answers the agent")
     parser.set_defaults(labels_live=None, interpret_live=None)
     args = parser.parse_args(argv)
-    run_started = time.perf_counter()
-    _PREP_BOARD.clear()
-
     survey = args.survey_dir.resolve()
     if not survey.is_dir():
         sys.exit(f"not a folder: {survey}")
 
     ensure_dependencies(auto_install=not args.no_install)
 
-    out_root = find_work_folder(survey) / OUT_DIRNAME
+    durable_out_root = find_work_folder(survey) / OUT_DIRNAME
+    try:
+        with short_output_path(durable_out_root,
+                               enabled=not args.no_short_paths) as out_root:
+            if out_root != durable_out_root:
+                print(f"Temporary output alias: {out_root} -> {durable_out_root}",
+                      flush=True)
+            return _run_prep(args, survey, out_root, durable_out_root)
+    except ShortPathError as exc:
+        print(f"Preparation failed: {exc}", file=sys.stderr)
+        return 1
+
+
+def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
+              durable_out_root: Path) -> int:
+    run_started = time.perf_counter()
+    _PREP_BOARD.clear()
     metadata_dir = out_root / "metadata"
     docreview_dir = out_root / "docreview"
     metadata_dir.mkdir(parents=True, exist_ok=True)
 
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     ui.styled(f"harmonization prep · {survey.name} · {stamp}", "bold cyan")
-    ui.styled(f"reports: {out_root}", "dim", wrap=False)
+    ui.styled(f"reports: {durable_out_root}", "dim", wrap=False)
 
     data_state = last_check_state(metadata_dir, "data")
     doc_state = last_check_state(metadata_dir, "doc")
@@ -1445,7 +1477,7 @@ def main(argv: list[str] | None = None) -> int:
         ui.styled("Set WB_TEAM_NAME for the bank gateway, or ANTHROPIC_API_KEY "
                   "for the Anthropic API.", "dim")
 
-    build_the_profiles(survey, out_root)
+    build_the_profiles(survey, out_root, durable_out_root)
     profile_failed = any(mark == "FAIL" and step == "variable and categories profile"
                          for mark, step, _, _ in _PREP_BOARD)
 
@@ -1681,7 +1713,9 @@ def main(argv: list[str] | None = None) -> int:
                                  getattr(args, "workbook", None), metadata_dir,
                                  kinds=frozenset(
                                      ({"variables"} if fill_variables else set())
-                                     | ({"values"} if fill_categories else set())))
+                                     | ({"values"} if fill_categories else set())),
+                                 output_roots=(durable_out_root, out_root)
+                                 if durable_out_root != out_root else None)
 
     ui.step("summary")
     print_board()
@@ -1695,7 +1729,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         ending = "Preparation checks completed."
     ui.styled(f"\n{ending} {review} step(s) need review; {skipped} skipped. "
-              f"Reports are under {out_root}", wrap=False)
+              f"Reports are under {durable_out_root}", wrap=False)
     if args.no_chat:
         return status
     print("\n=== harmonization-prep agent ===")

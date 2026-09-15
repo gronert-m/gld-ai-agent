@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Callable
 
@@ -124,12 +125,14 @@ def _stata_path(path: Path) -> str:
 
 
 def write_config(project_root: Path | str, stata_dir: Path | str, stub: str,
-                 workbook: Path | str, files: list[str]) -> Path:
+                 workbook: Path | str, files: list[str], *,
+                 output_path: Path | str | None = None) -> Path:
     """The five globals the profiler reads, all absolute.
 
     The shipped 00_config.do infers the project root from the working
     directory. This one states it, so the run does not depend on where it
-    was started from.
+    was started from. ``output_path`` can write through a temporary drive
+    alias while the configured paths retain their durable names.
     """
     project_root = Path(project_root)
     listed = " ".join(f'"{name}"' for name in files)
@@ -153,12 +156,12 @@ def write_config(project_root: Path | str, stata_dir: Path | str, stub: str,
         f"    `\" {listed} \"'",
         "",
     ])
-    path = project_root / CONFIG_NAME
+    path = Path(output_path) if output_path is not None else project_root / CONFIG_NAME
     path.write_text(text, encoding="utf-8")
     return path
 
 
-def _stata_batch_log(project_root: Path) -> Path | None:
+def _stata_batch_log(project_root: Path, config: Path | None = None) -> Path | None:
     """The log a Stata batch run of run_all.do actually wrote.
 
     Stata names the batch log after a do-argument, and the platforms
@@ -166,8 +169,10 @@ def _stata_batch_log(project_root: Path) -> Path | None:
     config.log, verified on a live staged run), Windows after the
     do-file (run_all.log, seen in a laptop run). Both names are
     checked; when both exist, the newer one is the one this run wrote.
+    An alias run supplies its temporary config name for the same rule.
     """
-    found = [p for p in (project_root / "config.log",
+    config_log = (config or project_root / CONFIG_NAME).with_suffix(".log")
+    found = [p for p in (config_log,
                          project_root / "run_all.log") if p.is_file()]
     if not found:
         return None
@@ -176,7 +181,8 @@ def _stata_batch_log(project_root: Path) -> Path | None:
 
 def build(survey_root: Path | str, out_root: Path | str, stata_exe: str,
           runner: Callable[..., Any] = subprocess.run,
-          engine: str = "stata") -> dict:
+          engine: str = "stata", *,
+          durable_out_root: Path | str | None = None) -> dict:
     """Build both profiles for one survey. Returns what happened.
 
     ``runner`` is injected so the tests drive the Stata path without
@@ -190,6 +196,10 @@ def build(survey_root: Path | str, out_root: Path | str, stata_exe: str,
     result says which engine built under the "engine" key, and only
     there: the workbook itself carries no engine marker, because the
     two engines' workbooks must match cell for cell.
+
+    ``durable_out_root`` is the canonical location when ``out_root`` is a
+    temporary Windows drive alias for that same folder. Saved config.do
+    retains the canonical paths; only the live Stata config uses the alias.
 
     Success is decided by the WORKBOOK BEING THERE, not by the exit code.
     Stata in batch mode reports 0 for a do-file that stopped early, so the
@@ -218,7 +228,11 @@ def build(survey_root: Path | str, out_root: Path | str, stata_exe: str,
     stub = output_stub(survey_root)
     project_root = stage_profiler(out_root)
     workbook = workbook_path(project_root, stub)
-    config = write_config(project_root, stata_dir, stub, workbook, files)
+    durable_project_root = (Path(durable_out_root) / STAGE_DIRNAME
+                            if durable_out_root is not None else project_root)
+    config = write_config(durable_project_root, stata_dir, stub,
+                          workbook_path(durable_project_root, stub), files,
+                          output_path=project_root / CONFIG_NAME)
     result["workbook"] = str(workbook)
     result["datasets"] = files
     result["engine"] = engine
@@ -238,15 +252,30 @@ def build(survey_root: Path | str, out_root: Path | str, stata_exe: str,
             result["reason"] = reason
             return result
     else:
-        completed = runner(
-            [stata_exe, "-b", "do",
-             _stata_path(project_root / "do" / "run_all.do"),
-             _stata_path(config)],
-            cwd=str(project_root), text=True, capture_output=True,
-        )
-        result["returncode"] = getattr(completed, "returncode", None)
-        log = _stata_batch_log(project_root)
-        result["log"] = str(log) if log else None
+        runtime_config = None
+        try:
+            if durable_project_root != project_root:
+                # Close the handle before Stata opens it on Windows. A unique
+                # name keeps the durable config intact throughout the run.
+                with tempfile.NamedTemporaryFile(
+                    prefix="config-runtime-", suffix=".do", dir=project_root,
+                    delete=False,
+                ) as temporary:
+                    runtime_config = Path(temporary.name)
+                config = write_config(project_root, stata_dir, stub, workbook,
+                                      files, output_path=runtime_config)
+            completed = runner(
+                [stata_exe, "-b", "do",
+                 _stata_path(project_root / "do" / "run_all.do"),
+                 _stata_path(config)],
+                cwd=str(project_root), text=True, capture_output=True,
+            )
+            result["returncode"] = getattr(completed, "returncode", None)
+            log = _stata_batch_log(project_root, config)
+            result["log"] = str(log) if log else None
+        finally:
+            if runtime_config is not None:
+                runtime_config.unlink(missing_ok=True)
 
     where = (f"{result['log']} and the step logs under "
              f"{project_root / 'logs'}" if result["log"]

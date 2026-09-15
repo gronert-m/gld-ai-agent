@@ -17,6 +17,25 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-15: Give Windows prep outputs a temporary short folder path (`aeb6543`)
+
+**What changed.** Prep uses an unused Windows drive letter as a temporary
+name for its report folder. Profile configuration keeps the original paths,
+and the mailbox gets its own short path when it collects the reports.
+Existing drives are reserved, and cleanup removes only the mapping created
+by this run. A small remote check exercises Python, Stata and report copying
+using synthetic files and then removes those files.
+
+**Why.** Deep report folders exceeded Windows path limits even though the
+raw dataset paths were readable. A Stata macro alone expands to the same
+long path, so it cannot prevent those errors.
+
+**What you will see.** Windows prep prints its temporary drive and the real
+report folder. Files stay in their original folders; saved scripts retain
+their original source paths. The drive is released when the command exits
+normally or handles an error. Other platforms use their existing paths.
+This does not fix separate workbook review errors or profiling timeouts.
+
 ## 2026-09-15: Recognize the working folder used by quiet tasks (`fa58978`)
 
 **What changed.** Quiet task checks accept an empty Task Scheduler
