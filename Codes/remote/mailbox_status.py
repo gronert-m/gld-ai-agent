@@ -2,11 +2,22 @@
 """Show the state of the runs/ mailbox, from local files only.
 
     python3 mailbox_status.py
+    python3 mailbox_status.py --watcher 50
 
-Three sections: the pending requests (with their age), the arrived
-results (with the one-line verdict from each brief.md), and the
-watcher's heartbeat. The script reads files and never runs git, so it
-is safe on any machine at any time.
+Four sections: the pending requests (with their age), the arrived
+results (with the one-line verdict from each brief.md), the watcher
+log that each laptop pushed, and the watcher's heartbeat. The script
+reads files and never runs git, so it is safe on any machine at any
+time.
+
+The watcher log section reads runs/watcher/<machine>.log. The laptop
+commits that file, so it arrives with a pull. It is the only record
+on the Mac of a tick that failed before it could push a result. For
+each machine the section shows the age of the last "=== tick start
+===" line and the last 15 lines. The --watcher flag changes the
+number of lines. The laptop does not copy a quiet tick (a clean pull
+and nothing to run), so the last tick in the file can be older than
+the laptop's real last tick.
 
 Two machines share the mailbox through git, and this script cannot
 see past the local checkout. So every request and result line is true
@@ -31,6 +42,15 @@ REPO = Path(__file__).resolve().parents[2]
 
 # How many arrived results the report lists, newest first.
 RESULTS_SHOWN = 10
+
+# How many of the last lines of each machine log the report shows.
+WATCHER_LINES_SHOWN = 15
+
+# The first line of every tick in a watcher log, after the time.
+TICK_START = "=== tick start ==="
+
+NO_WATCHER_LOG = ("No watcher log has arrived yet. It appears after the "
+                  "laptop runs the new watcher and pushes.")
 
 
 def _age_words(seconds: float) -> str:
@@ -191,8 +211,71 @@ def _heartbeat_lines(repo: Path, now: float) -> list[str]:
     return lines
 
 
+def _last_tick_words(entries: list[str], now: float) -> str:
+    """The age of the last tick start line in one machine log.
+
+    Each line starts with the laptop's local time, "<ISO time> <text>".
+    A time with a zone offset gives an exact age. A time with no
+    offset is read in this machine's zone, and the words say so.
+    """
+    for entry in reversed(entries):
+        head, _, text = entry.partition(" ")
+        if text.strip() != TICK_START:
+            continue
+        try:
+            when = datetime.fromisoformat(head)
+        except ValueError:
+            continue
+        zoned = when.tzinfo is not None
+        seconds = now - when.timestamp()
+        if seconds < -120:
+            words = (f"the last tick start is dated "
+                     f"{_age_words(-seconds)} after this machine's "
+                     "clock; the two clocks disagree")
+        else:
+            words = f"the last tick start was {_age_words(seconds)} ago"
+        if not zoned:
+            words += (" (the log records no time zone, so the age uses "
+                      "this machine's zone)")
+        return words + "."
+    return "the log holds no tick start line."
+
+
+def _watcher_log_lines(repo: Path, now: float, shown: int) -> list[str]:
+    """One block per runs/watcher/<machine>.log: its age and last lines."""
+    folder = repo / "runs" / "watcher"
+    logs = (sorted(p for p in folder.glob("*.log") if p.is_file())
+            if folder.is_dir() else [])
+    if not logs:
+        return [NO_WATCHER_LOG]
+    lines = ["The laptop commits this log, so it shows the state as of "
+             "the last pull. A quiet tick (a clean pull and nothing to "
+             "run) is not copied, so the last tick here can be older "
+             "than the laptop's real last tick."]
+    for path in logs:
+        lines.append("")
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            lines.append(f"Machine {path.stem}: the log file exists but "
+                         "cannot be read.")
+            continue
+        entries = text.splitlines()
+        if not entries:
+            lines.append(f"Machine {path.stem}: the log file is empty.")
+            continue
+        lines.append(f"Machine {path.stem}: "
+                     + _last_tick_words(entries, now))
+        tail = entries[-shown:] if shown > 0 else []
+        if tail:
+            lines.append(f"Last {len(tail)} of {len(entries)} line(s):")
+            lines += [f"  {entry}" for entry in tail]
+    return lines
+
+
 def status_text(repo: Path | None = None,
-                now: float | None = None) -> str:
+                now: float | None = None,
+                watcher_lines: int = WATCHER_LINES_SHOWN) -> str:
     """The whole mailbox report, as plain text."""
     repo = Path(repo) if repo else REPO
     now = time.time() if now is None else now
@@ -225,18 +308,43 @@ def status_text(repo: Path | None = None,
     lines += results or ["(none)"]
     lines.append("")
 
+    lines.append("## Watcher log (laptop, as of its last push)")
+    lines += _watcher_log_lines(repo, now, watcher_lines)
+    lines.append("")
+
     lines.append("## Watcher heartbeat (local file, never pushed)")
     lines += _heartbeat_lines(repo, now)
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _line_count(value: str) -> int:
+    """A --watcher value: a whole number, zero or more."""
+    try:
+        count = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"{value!r} is not a whole number") from None
+    if count < 0:
+        raise argparse.ArgumentTypeError(
+            f"{count} is below zero; give zero or more lines")
+    return count
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", default=None,
                         help="Repository root (default: this "
                              "checkout).")
+    parser.add_argument("--watcher", type=_line_count,
+                        default=WATCHER_LINES_SHOWN, metavar="N",
+                        help="Show the last N lines of each machine's "
+                             "watcher log (default: "
+                             f"{WATCHER_LINES_SHOWN}).")
     args = parser.parse_args(argv)
-    print(status_text(Path(args.repo) if args.repo else None), end="")
+    print(status_text(Path(args.repo) if args.repo else None,
+                      watcher_lines=args.watcher), end="")
     return 0
 
 

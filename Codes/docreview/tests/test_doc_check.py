@@ -34,6 +34,7 @@ sys.path.insert(0, str(HERE.parents[1] / "readiness"))
 import _support  # noqa: E402
 
 _support.ensure_fixtures()
+_support.ensure_clean_fixtures()
 
 from unittest import mock  # noqa: E402
 
@@ -515,9 +516,7 @@ class TestTheProvenanceReadMe(unittest.TestCase):
         ui.force_plain()
 
     def survey(self, where):
-        dest = self.tmp / "GEO_2024_LFS_V01_M"
-        shutil.copytree(_support.CLEAN_SURVEY, dest)
-        doc = dest / "Doc"
+        doc = _support.copy_clean_survey(self.tmp) / "Doc"
         existing = doc / "Technical" / self.readme
         text = existing.read_text()
         if where != "technical":
@@ -915,9 +914,7 @@ class TestTheLocalScreen(unittest.TestCase):
         ui.force_plain()
 
     def survey(self) -> Path:
-        dest = self.tmp / "GEO_2024_LFS_V01_M"
-        shutil.copytree(_support.CLEAN_SURVEY, dest)
-        return dest / "Doc"
+        return _support.copy_clean_survey(self.tmp) / "Doc"
 
     def local(self, doc: Path, reason: str = "the classifier failed"):
         buf = io.StringIO()
@@ -1221,9 +1218,7 @@ class TestARealConversionThroughTheWholeRun(unittest.TestCase):
             self.skipTest("this machine has no textutil to build a .doc with")
         import subprocess  # noqa: PLC0415
 
-        dest = self.tmp / "GEO_2024_LFS_V01_M"
-        shutil.copytree(_support.CLEAN_SURVEY, dest)
-        doc = dest / "Doc"
+        doc = _support.copy_clean_survey(self.tmp) / "Doc"
         seed = self.tmp / "seed.txt"
         seed.write_text("Recode of education levels 2024\n"
                         "ISCED mapping table\n", encoding="utf-8")
@@ -1301,9 +1296,7 @@ class TestTheFilingSeam(unittest.TestCase):
         ui.force_plain()
 
     def survey(self) -> Path:
-        dest = self.tmp / "GEO_2024_LFS_V01_M"
-        shutil.copytree(_support.CLEAN_SURVEY, dest)
-        return dest / "Doc"
+        return _support.copy_clean_survey(self.tmp) / "Doc"
 
     def run_cli(self, doc: Path, extra: list[str],
                 answers: tuple[str, ...] = ("no",)):

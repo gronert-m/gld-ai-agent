@@ -35,10 +35,13 @@ END = "# <<< gld-ai-agent shortcuts <<<"
 
 
 def commands() -> dict[str, list[str]]:
-    from watch_and_run import _launchers  # noqa: PLC0415 - same folder
+    from watch_and_run import (  # noqa: PLC0415 - same folder
+        MAINTENANCE_COMMANDS, _launchers)
 
+    # A maintenance command changes this machine's own setup, and the
+    # mailbox sends it. A person needs no shortcut to it.
     return {name: launcher for name, launcher in _launchers().items()
-            if name != "setup-shortcuts"}
+            if name not in MAINTENANCE_COMMANDS}
 
 
 def bat_text(exe: str, script: str) -> str:

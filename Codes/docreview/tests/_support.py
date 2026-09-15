@@ -29,23 +29,44 @@ def ensure_fixtures() -> None:
         make_fixtures.main()
 
 
+# The doc check expects these filing folders under Doc, and make_fixtures
+# builds both. Git stores files and not folders, so a fresh clone has no
+# empty Questionnaires folder. A test that files into it then fails on a
+# new machine and passes on a checkout where an earlier run left the folder.
+# Technical holds a tracked ReadMe, so git keeps it today. It stays in the
+# list so that the folder survives if the ReadMe leaves the fixture.
+FILING_FOLDERS = ("Questionnaires", "Technical")
+
+
 def ensure_clean_fixtures() -> None:
-    """Generate the clean write-path fixture if missing (idempotent)."""
+    """Generate the clean write-path fixture if missing (idempotent).
+
+    It also makes the filing folders. A test that reads the committed fixture
+    directly then sees the layout that make_fixtures builds.
+    """
     if not (CLEAN_DOC / "GEO_2024_LFS_annual_report.pdf").exists() or not CLEAN_RESPONSES.exists():
         import make_fixtures
         make_fixtures.build_clean_fixture()
+    for folder in FILING_FOLDERS:
+        (CLEAN_DOC / folder).mkdir(parents=True, exist_ok=True)
 
 
 def copy_clean_survey(base: Path) -> Path:
     """Copy the clean survey tree into ``base`` and return the copied survey root.
 
-    The copy is what the write-path tests operate on; the committed fixture is
-    never touched. The returned path is the survey root (its ``Doc`` folder is
-    ``<returned>/Doc``).
+    The copy is what the write-path tests operate on; the committed fixture
+    files are never touched. The returned path is the survey root (its ``Doc``
+    folder is ``<returned>/Doc``).
+
+    Copy the clean fixture only through this helper. A direct
+    ``shutil.copytree`` of ``CLEAN_SURVEY`` can give a copy with no
+    Questionnaires folder, because git does not keep that empty folder.
     """
     ensure_clean_fixtures()
     dest_survey = base / "GEO_2024_LFS_V01_M"
     shutil.copytree(CLEAN_SURVEY, dest_survey)
+    for folder in FILING_FOLDERS:
+        (dest_survey / "Doc" / folder).mkdir(parents=True, exist_ok=True)
     return dest_survey
 
 

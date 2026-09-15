@@ -207,7 +207,8 @@ person.
 
 **Run result.** The folder under `runs/results/<id>/` a finished
 request produces: the full console output, a small status file (exit
-code, machine, times), and copies of the run's own reports.
+code, machine, times), copies of the run's own reports, and the
+watcher log for that request (`watcher.log`).
 
 **Brief.** The one-page summary (`brief.md`) the watcher writes into
 each run result before it is pushed: the verdict, the state words
@@ -217,9 +218,9 @@ The headline numbers come only from files the run itself wrote.
 
 **Mailbox status.** A report built from local files only
 (`mailbox_status.py`): the pending requests with their age, the
-arrived results with each brief's verdict line, and the watcher's
-heartbeat. Everything is true as of the last pull; the other
-machine may hold newer entries.
+arrived results with each brief's verdict line, the last lines of
+each machine log, and the watcher's heartbeat. Everything is true as
+of the last pull; the other machine may hold newer entries.
 
 **Heartbeat.** One small file on the running machine
 (`runs/.last_tick.txt`) that the watcher rewrites at every tick it
@@ -227,6 +228,26 @@ owns: started, finished, crashed, or stopped by a failed pull. It
 stays local and is never pushed. It answers "is the robot alive?" at
 a glance. A tick that leaves because another tick is still running
 does not touch it; the running tick owns it.
+
+**Watcher log.** The watcher's own record of its work. It is a
+different record from the pipeline output. The running machine keeps
+every watcher line, and every line that git prints for the watcher,
+in `runs/watcher.log`, with a time stamp. That file stays local. Each
+run result also holds a `watcher.log`: the start of the tick, the
+pull, and the watcher lines for that request. It never holds the
+pipeline output, because `console.log` holds that. Under
+`--status-only` the result file is `watcher.local.log` and stays
+local. The watcher removes passwords and GitHub tokens from every
+line before it writes the line.
+
+**Machine log.** The file `runs/watcher/<machine>.log` that the
+watcher commits and pushes, so that its watcher log reaches the other
+machine. `<machine>` is the computer name with only letters, digits,
+dots, underscores, and hyphens. The file holds the lines of every
+tick that did something, for example a run, a failed pull, or a
+failed push. A quiet tick (a clean pull and nothing to run) is not
+copied. The file keeps the newest 2000 lines, and it arrives only
+with a push.
 
 ## Conversion
 

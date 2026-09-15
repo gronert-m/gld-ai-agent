@@ -218,6 +218,35 @@ class WatcherCase(unittest.TestCase):
         self.assertFalse((self.results / "r1" / "artifacts").exists(),
                          "machine setup carries no survey reports back")
 
+    def test_set_watch_interval_is_a_maintenance_command(self):
+        seen = {}
+
+        def fake_run(command, **kwargs):
+            seen["command"] = command
+            return mock.Mock(returncode=0, stderr="",
+                             stdout="The watcher now runs every 1 minute(s).")
+
+        status = watcher.run_request(
+            self.write_request(command="set-watch-interval",
+                               args=["--minutes=1"]), runner=fake_run)
+        self.assertEqual(0, status["exit_code"])
+        self.assertTrue(str(seen["command"][1]).endswith(
+            "set_watch_interval.py"))
+        self.assertEqual("--minutes=1", seen["command"][-1])
+        self.assertNotIn("--no-chat", seen["command"])
+        self.assertFalse((self.results / "r1" / "artifacts").exists(),
+                         "machine setup carries no survey reports back")
+
+    def test_set_watch_interval_refuses_any_other_flag(self):
+        called = []
+        status = watcher.run_request(
+            self.write_request(command="set-watch-interval",
+                               args=["--delete"]),
+            runner=lambda *a, **k: called.append(a))
+        self.assertIsNone(status["exit_code"])
+        self.assertIn("refused", status)
+        self.assertEqual([], called, "a refused request never runs")
+
     def _patch_tick_files(self):
         tmp = Path(self._tmp.name)
         for attr, name in (("LOCK", ".watcher.lock"),
