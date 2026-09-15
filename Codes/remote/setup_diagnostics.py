@@ -22,6 +22,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from set_watch_interval import decode_output
+from quiet_task import expected_action as quiet_action
 
 TASK_NAME = "GLD diagnostics"
 WATCHER_TASK_NAME = "GLD watcher"
@@ -207,6 +208,10 @@ def main(argv: list[str] | None = None, runner=subprocess.run, os_name: str = os
         action = expected_action(repo, sys.executable)
         before, query_error = _query(runner, TASK_NAME)
         if before is not None:
+            # A later setup check must keep a verified background action.
+            background = quiet_action(repo, sys.executable, "diagnostics")
+            if not ownership_errors(before, background, sid):
+                action = background
             ownership = ownership_errors(before, action, sid)
             if ownership:
                 print(f'Existing task "{TASK_NAME}" is not this installation; nothing changed: ' + "; ".join(ownership))

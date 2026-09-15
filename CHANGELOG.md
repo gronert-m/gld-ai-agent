@@ -17,6 +17,20 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-15: Run the Windows mailbox without opening command windows
+
+**What changed.** A maintenance command changes the watcher and diagnostic
+task actions to use a background launcher. It verifies the new actions
+and checks that the other task settings were preserved.
+
+**Why.** Directly launching Python or a command prompt from Task Scheduler
+opened a visible window every minute.
+
+**What you will see.** Later scheduled ticks run quietly, while the normal
+logs and mailbox results remain available. The launcher waits for each
+worker and returns its actual exit code. Existing diagnostic setup checks
+recognize the background action and retain it.
+
 ## 2026-09-15: Allow bounded startup time for Windows process checks (`ebc555e`)
 
 **What changed.** Each PowerShell process sample has a 30-second limit;

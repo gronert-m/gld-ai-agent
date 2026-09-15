@@ -17,6 +17,11 @@ import watch_and_run as watcher
 SID = "S-1-5-21-111-222-333-1001"
 
 
+@pytest.fixture(autouse=True)
+def windows_python(monkeypatch):
+    monkeypatch.setattr(setup.sys, "executable", r"C:\Python313\python.exe")
+
+
 def changed(xml, path, text):
     root = ET.fromstring(xml)
     root.find(path, setup.NS).text = text
@@ -123,6 +128,22 @@ def test_already_verified_task_is_idempotent_and_needs_no_create(repo, capsys):
     assert setup.main([str(repo)], runner=scheduler, os_name="nt") == 0
     assert not scheduler.created
     assert 'Verified "GLD diagnostics"' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("flags", [[], ["--check"]])
+def test_diagnostic_setup_preserves_verified_background_action(repo, flags):
+    action = setup.quiet_action(repo, sys.executable, "diagnostics")
+    scheduler = Scheduler(task=setup.task_xml(action, SID, setup.DEFAULT_POWER))
+    assert setup.main([str(repo), *flags], runner=scheduler, os_name="nt") == 0
+    assert not scheduler.created
+    assert setup.verification_errors(ET.fromstring(scheduler.task), action, SID) == []
+
+
+def test_diagnostic_setup_rejects_background_action_for_wrong_worker(repo):
+    action = setup.quiet_action(repo, sys.executable, "watcher")
+    scheduler = Scheduler(task=setup.task_xml(action, SID, setup.DEFAULT_POWER))
+    assert setup.main([str(repo)], runner=scheduler, os_name="nt") == 1
+    assert not scheduler.created
 
 
 def test_windows_readback_can_omit_documented_defaults_after_registration(repo, capsys):
@@ -281,10 +302,12 @@ def test_timeout_nonwindows_and_missing_listener_never_register_task(repo):
     assert not scheduler.calls
 
 
-def test_remote_command_and_flag_allowlists_agree_and_do_not_add_chat(repo, tmp_path, monkeypatch):
-    assert "setup-diagnostics" in request_run.COMMANDS
-    assert "setup-diagnostics" in watcher.MAINTENANCE_COMMANDS
-    assert watcher.ALLOWED_REQUEST_FLAGS["setup-diagnostics"] == {"--check"}
+@pytest.mark.parametrize("command,script", [("setup-diagnostics", "setup_diagnostics.py"),
+                                           ("setup-quiet-tasks", "setup_quiet_tasks.py")])
+def test_remote_command_and_flag_allowlists_agree_and_do_not_add_chat(repo, tmp_path, monkeypatch, command, script):
+    assert command in request_run.COMMANDS
+    assert command in watcher.MAINTENANCE_COMMANDS
+    assert watcher.ALLOWED_REQUEST_FLAGS[command] == {"--check"}
     assert set(request_run.COMMANDS) == set(watcher._launchers())
     monkeypatch.setattr(watcher, "RESULTS", tmp_path / "results")
     seen = []
@@ -294,12 +317,12 @@ def test_remote_command_and_flag_allowlists_agree_and_do_not_add_chat(repo, tmp_
         return SimpleNamespace(returncode=0, stdout="verified", stderr="")
 
     for index, flags in enumerate(([], ["--check"])):
-        result = watcher.run_request({"id": f"good{index}", "command": "setup-diagnostics",
+        result = watcher.run_request({"id": f"good{index}", "command": command,
                                       "survey": str(repo), "args": flags}, runner=child)
         assert result["exit_code"] == 0
     assert all("--no-chat" not in command for command in seen)
-    assert all(command[1].endswith("setup_diagnostics.py") for command in seen)
-    refused = watcher.run_request({"id": "bad", "command": "setup-diagnostics", "survey": str(repo),
+    assert all(argv[1].endswith(script) for argv in seen)
+    refused = watcher.run_request({"id": "bad", "command": command, "survey": str(repo),
                                    "args": ["--minutes=2"]}, runner=child)
     assert "refused" in refused and len(seen) == 2
     assert not any((tmp_path / "results").glob("*/artifacts"))

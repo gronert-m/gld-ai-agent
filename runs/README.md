@@ -161,6 +161,38 @@ retention behavior. Diagnostics can include short tails of the local
 watcher and pipeline logs even when the main watcher uses `--status-only`;
 requesting a diagnostic explicitly sends those bounded tails.
 
+## Running the scheduled tasks quietly
+
+The original task actions open a command window on each tick. After both
+tasks are installed, send this maintenance request to make them run in
+the background:
+
+```sh
+python3 Codes/remote/request_run.py 'C:\Users\wb510859\GitHub\gld-ai-agent' --command setup-quiet-tasks
+```
+
+As with diagnostic setup, let the watcher pull the new code and finish a
+tick before sending this newly added command. The updater checks both
+tasks belong to this repository and the current user. It changes only
+their launch actions with `schtasks /Change /TR`, then reads them back
+to verify the action and preserved settings. It does not stop the
+running tick. Subsequent ticks use the background launcher. Add
+`--arg=--check` to verify without making a change.
+
+Task Scheduler starts `pythonw.exe`, the Python executable that has no
+console window. A fixed launcher starts the existing worker with a
+hidden console, waits for it, and returns its exit code. Ordinary console
+children such as Git and PowerShell inherit that hidden console. This
+uses Windows' [console inheritance](https://learn.microsoft.com/en-us/windows/console/creation-of-a-console)
+and [startup window settings](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-startupinfow).
+The launcher requires the existing Python installation to contain both
+`python.exe` and `pythonw.exe`.
+
+Normal watcher and per-run console logs remain available. The launcher's
+own latest output is kept locally in `runs/.quiet-watcher.log` or
+`runs/.quiet-diagnostics.log`, replaced at each tick and ignored by Git.
+Running a command manually in a terminal still prints there normally.
+
 ## Reading the laptop's logs from the Mac
 
 In a completed tick the laptop pushes three logs. Under `--status-only`
