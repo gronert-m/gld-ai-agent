@@ -23,6 +23,24 @@ def changed(xml, path, text):
     return ET.tostring(root, encoding="utf-16", xml_declaration=True)
 
 
+def omitted(xml, *paths):
+    root = ET.fromstring(xml)
+    for path in paths:
+        parent, child = path.rsplit("/", 1)
+        node = root.find(parent, setup.NS)
+        node.remove(node.find(child, setup.NS))
+    return ET.tostring(root, encoding="utf-16", xml_declaration=True)
+
+
+# Real Windows read-back omitted all four while retaining their default behavior.
+DEFAULTED_FIELDS = (
+    ("t:Triggers/t:TimeTrigger/t:Repetition/t:StopAtDurationEnd", "true"),
+    ("t:Triggers/t:TimeTrigger/t:Enabled", "false"),
+    ("t:Settings/t:Enabled", "false"),
+    ("t:Principals/t:Principal/t:RunLevel", "HighestAvailable"),
+)
+
+
 class Scheduler:
     def __init__(self, task=None, watcher_task=None):
         self.task, self.watcher_task = task, watcher_task
@@ -105,6 +123,47 @@ def test_already_verified_task_is_idempotent_and_needs_no_create(repo, capsys):
     assert setup.main([str(repo)], runner=scheduler, os_name="nt") == 0
     assert not scheduler.created
     assert 'Verified "GLD diagnostics"' in capsys.readouterr().out
+
+
+def test_windows_readback_can_omit_documented_defaults_after_registration(repo, capsys):
+    scheduler = Scheduler()
+    scheduler.after_create = lambda xml: omitted(xml, *(path for path, _ in DEFAULTED_FIELDS))
+    assert setup.main([str(repo)], runner=scheduler, os_name="nt") == 0
+    assert len(scheduler.created) == 1
+    root = ET.fromstring(scheduler.task)
+    assert all(root.find(path, setup.NS) is None for path, _ in DEFAULTED_FIELDS)
+    assert 'Verified "GLD diagnostics"' in capsys.readouterr().out
+
+    # The next maintenance check must accept the same stored task without a rewrite.
+    scheduler.created.clear()
+    assert setup.main([str(repo), "--check"], runner=scheduler, os_name="nt") == 0
+    assert not scheduler.created
+    assert 'Verified "GLD diagnostics"' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("path,conflicting_value", DEFAULTED_FIELDS)
+@pytest.mark.parametrize("empty", [False, True])
+def test_explicit_conflicting_or_empty_values_do_not_receive_defaults(repo, capsys, path, conflicting_value, empty):
+    value = "" if empty else conflicting_value
+    scheduler = Scheduler()
+    scheduler.after_create = lambda xml: changed(xml, path, value)
+    assert setup.main([str(repo)], runner=scheduler, os_name="nt") == 1
+    output = capsys.readouterr().out
+    assert 'Verified "GLD diagnostics"' not in output
+    assert f"{path.replace('t:', '')} is {value!r}; expected" in output
+
+
+@pytest.mark.parametrize("path", [
+    "t:Triggers/t:TimeTrigger/t:Repetition/t:Interval",
+    "t:Settings/t:ExecutionTimeLimit",
+])
+def test_missing_nondefault_schedule_and_limit_still_fail_verification(repo, capsys, path):
+    scheduler = Scheduler(task=omitted(definition(repo), path))
+    assert setup.main([str(repo), "--check"], runner=scheduler, os_name="nt") == 1
+    assert not scheduler.created
+    output = capsys.readouterr().out
+    assert f"{path.replace('t:', '')} is missing; expected" in output
+    assert 'Verified "GLD diagnostics"' not in output
 
 
 def test_owned_task_updates_interval_and_preserves_its_own_power_settings(repo):

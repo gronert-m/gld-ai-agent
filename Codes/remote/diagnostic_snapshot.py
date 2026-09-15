@@ -25,10 +25,12 @@ RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *[f"{prefix}{n}" for prefix in ("C
 
 # Repository input is an environment value, never part of PowerShell source.
 # Raw command lines are used only for attribution and are never returned.
+# Keep this script within ConstrainedLanguage's permitted types and cmdlets:
+# https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_language_modes
 WINDOWS_SCRIPT = r'''
 $ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-$repo = [IO.Path]::GetFullPath($env:GLD_DIAGNOSTIC_REPO).TrimEnd('\','/').Replace('/','\')
+# Python has already resolved the repository and owns the temporary output.
+$repo = ([string]$env:GLD_DIAGNOSTIC_REPO).TrimEnd('\','/').Replace('/','\')
 $roles = @{
  'Codes\remote\watch_and_run.py' = 'watcher'
  'Codes\readiness\run_harmonization_prep.py' = 'harmonization-prep'
@@ -42,7 +44,7 @@ foreach ($p in $all) {
  $line = $line.Replace('/','\')
  foreach ($relative in $roles.Keys) {
   $scriptPath = $repo + '\' + $relative
-  $at = $line.IndexOf($scriptPath, [StringComparison]::OrdinalIgnoreCase)
+  $at = $line.ToLowerInvariant().IndexOf($scriptPath.ToLowerInvariant())
   if ($at -lt 0) { continue }
   $after = $at + $scriptPath.Length
   $leftOK = $at -eq 0 -or [char]::IsWhiteSpace($line[$at-1]) -or $line[$at-1] -eq [char]34 -or $line[$at-1] -eq [char]39
@@ -76,10 +78,10 @@ for ($depth = 0; $depth -lt 8; $depth++) {
 $matching = @($all | Where-Object { $selected.ContainsKey([string]$_.ProcessId) } | Sort-Object ProcessId)
 $rows = @($matching | Select-Object -First 32 | ForEach-Object {
  $created = if ($null -ne $_.CreationDate) { ([datetime]$_.CreationDate).ToUniversalTime().ToString('o') } else { $null }
- [pscustomobject]@{
+ @{
   pid = [int]$_.ProcessId; parent_pid = [int]$_.ParentProcessId
   name = [string]$_.Name; role = $selected[[string]$_.ProcessId]; created_at = $created
-  cpu_seconds = [Math]::Round(([double]$_.KernelModeTime + [double]$_.UserModeTime) / 10000000, 3)
+  cpu_seconds = ([double]$_.KernelModeTime + [double]$_.UserModeTime) / 10000000
   working_set_bytes = [long]$_.WorkingSetSize
  }
 })
@@ -87,14 +89,18 @@ $task = $null; $taskError = $null
 try {
  $scheduled = Get-ScheduledTask -TaskPath '\' -TaskName 'GLD watcher' -ErrorAction Stop
  $info = Get-ScheduledTaskInfo -InputObject $scheduled -ErrorAction Stop
- $task = [pscustomobject]@{ name = 'GLD watcher'; state = [string]$scheduled.State
-  last_run_time = $info.LastRunTime.ToUniversalTime().ToString('o')
-  next_run_time = $info.NextRunTime.ToUniversalTime().ToString('o')
+ $task = @{ name = 'GLD watcher'; state = [string]$scheduled.State
+  last_run_time = ([datetime]$info.LastRunTime).ToUniversalTime().ToString('o')
+  next_run_time = ([datetime]$info.NextRunTime).ToUniversalTime().ToString('o')
   last_task_result = $info.LastTaskResult }
-} catch { $taskError = ([string]$_.Exception.Message).Substring(0, [Math]::Min(400, ([string]$_.Exception.Message).Length)) }
-[pscustomobject]@{ sampled_at = [datetime]::UtcNow.ToString('o'); processes = $rows
+} catch {
+ $taskError = [string]$_.Exception.Message
+ if ($taskError.Length -gt 400) { $taskError = $taskError.Substring(0, 400) }
+}
+@{ sampled_at = [datetime]::UtcNow.ToString('o'); processes = $rows
  process_count = $matching.Count; truncated = $matching.Count -gt 32
- scheduled_task = $task; task_error = $taskError } | ConvertTo-Json -Depth 5 -Compress
+ scheduled_task = $task; task_error = $taskError } | ConvertTo-Json -Depth 5 -Compress |
+ Out-File -LiteralPath $env:GLD_DIAGNOSTIC_OUTPUT -Encoding utf8 -Width 32768 -NoClobber
 '''.strip()
 
 
@@ -240,12 +246,25 @@ def _metadata_files(repo: Path, run_id: str) -> tuple[list, list]:
 
 def _windows_sample(repo: Path) -> dict:
     command = ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_SCRIPT]
-    result = _command(command, repo=repo, extra_env={"GLD_DIAGNOSTIC_REPO": str(repo)})
-    if result["exit_code"] != 0 or result.get("truncated"):
-        return {"available": False, "sampled_at": _now(), "error": result.get("error") or _text(result["text"], 500)
-                or "PowerShell snapshot failed or exceeded its output limit", "timed_out": result.get("timed_out", False)}
     try:
-        data = json.loads(result["text"].lstrip("\ufeff"))
+        # Out-File writes UTF-8 without changing Console.OutputEncoding, a
+        # .NET property that managed PowerShell sessions may forbid. The
+        # collector supplies this fresh literal path; requests cannot choose it.
+        with tempfile.TemporaryDirectory(prefix="gld-diagnostic-") as scratch:
+            output = Path(scratch) / "snapshot.json"
+            result = _command(command, repo=repo, extra_env={
+                "GLD_DIAGNOSTIC_REPO": str(repo), "GLD_DIAGNOSTIC_OUTPUT": str(output)})
+            if result["exit_code"] != 0 or result.get("truncated"):
+                return {"available": False, "sampled_at": _now(), "error": result.get("error") or _text(result["text"], 500)
+                        or "PowerShell snapshot failed or exceeded its output limit", "timed_out": result.get("timed_out", False)}
+            output = _safe_path(Path(scratch), "snapshot.json")
+            if not output.is_file():
+                raise ValueError("PowerShell did not write its diagnostic snapshot")
+            with output.open("rb") as handle:
+                raw = handle.read(MAX_COMMAND_CHARS + 1)
+            if len(raw) > MAX_COMMAND_CHARS:
+                raise ValueError("PowerShell snapshot exceeded its output limit")
+            data = json.loads(raw.decode("utf-8-sig"))
         if not isinstance(data, dict) or not isinstance(data.get("processes"), list):
             raise ValueError("Snapshot did not contain a process list")
         rows = []
@@ -270,7 +289,7 @@ def _windows_sample(repo: Path) -> dict:
                 "process_count": data.get("process_count", len(rows)) if isinstance(data.get("process_count", len(rows)), int) else len(rows),
                 "truncated": bool(data.get("truncated")) or len(data["processes"]) > MAX_PROCESSES,
                 "scheduled_task": task, "task_error": _text(data.get("task_error"), 400) or None}
-    except (ValueError, TypeError) as exc:
+    except (OSError, ValueError, TypeError) as exc:
         return {"available": False, "sampled_at": _now(), "error": "Unreadable PowerShell snapshot: " + _text(str(exc), 300)}
 
 

@@ -17,6 +17,24 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-15: Verify diagnostics on a managed Windows laptop
+
+**What changed.** Diagnostic task verification accepts omitted settings
+when Windows defines the required value as their default. Explicitly
+different values still fail verification. Process sampling uses commands
+and types supported by restricted PowerShell sessions.
+
+**Why.** Windows accepted the first real task registration but omitted
+four default values when the definition was read back. The checker
+mistook those omissions for incorrect settings. The listener then
+returned logs successfully, but its process checks used a text-encoding
+constructor that the laptop's PowerShell policy did not allow.
+
+**What you will see.** A correctly registered diagnostic task can pass
+the setup check. The check still rejects a different account, action,
+schedule, or explicitly conflicting setting. Process checks work within
+the existing PowerShell restrictions; the laptop's policy is unchanged.
+
 ## 2026-09-15: Check the laptop while prep is still running (`44e9e36`)
 
 **What changed.** A separate Windows task, "GLD diagnostics", answers
