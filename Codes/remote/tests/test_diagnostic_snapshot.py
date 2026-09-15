@@ -118,8 +118,9 @@ def test_fixed_powershell_argv_does_not_interpolate_repo_or_run_id(tmp_path, mon
         assert not output.parent.exists()
         assert not output.is_relative_to(repo)
         assert kwargs["env"]["GIT_OPTIONAL_LOCKS"] == "0"
-        assert kwargs["timeout"] == 10 and kwargs["stdin"] == subprocess.DEVNULL
+        assert kwargs["timeout"] == 30 and kwargs["stdin"] == subprocess.DEVNULL
         assert not kwargs.get("shell")
+    assert all(kwargs["timeout"] == 10 for argv, kwargs in calls if argv[0] == "git")
     assert result["processes"]["changes"][0]["cpu_delta_seconds"] == 2.5
     assert "PID 10" in result["console"] and "CPU +2.5 seconds between samples" in result["console"]
     assert result["scheduled_task"]["state"] == "Running"
@@ -171,6 +172,7 @@ def test_subprocess_failures_are_structured_and_preserve_partial_text(repo, monk
     assert result["git"]["exit_code"] is None
     if isinstance(failure, subprocess.TimeoutExpired):
         assert "partial git output" in result["console"]
+        assert "exceeded 10 seconds" in result["git"]["error"]
 
 
 @pytest.mark.parametrize("location", ["log", "result", "request"])
@@ -352,6 +354,25 @@ def test_powershell_source_uses_documented_constrained_language_types():
     assert not re.search(r"(?i)(new-object|executionpolicy|languagemode\s*=|invoke-expression|add-type)", diagnostic.WINDOWS_SCRIPT)
 
 
+def test_windows_timeout_reports_bounded_latest_stage_and_cleans_output(repo, monkeypatch):
+    outputs = []
+
+    def timeout(command, **kwargs):
+        assert kwargs["timeout"] == 30
+        outputs.append(Path(kwargs["env"]["GLD_DIAGNOSTIC_OUTPUT"]))
+        kwargs["stdout"].write(b"x" * (diagnostic.MAX_COMMAND_CHARS * 2))
+        kwargs["stdout"].write(b"\nReading process inventory\nMatching processes\nReading watcher task\n")
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(diagnostic.subprocess, "run", timeout)
+    result = diagnostic._windows_sample(repo)
+    assert not result["available"] and result["timed_out"]
+    assert "exceeded 30 seconds" in result["error"]
+    assert "Reading watcher task" in result["error"]
+    assert len(result["error"]) < 600
+    assert all(not output.parent.exists() for output in outputs)
+
+
 POWERSHELL = shutil.which("pwsh") or shutil.which("powershell.exe") or shutil.which("powershell")
 
 
@@ -414,6 +435,8 @@ function Get-ScheduledTaskInfo {
     result = subprocess.run([POWERSHELL, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
                              harness + "\n" + diagnostic.WINDOWS_SCRIPT], env=env, capture_output=True, timeout=15)
     assert result.returncode == 0, result.stdout.decode(errors="replace") + result.stderr.decode(errors="replace")
+    assert result.stdout.decode(errors="replace").splitlines() == [
+        "Reading process inventory", "Matching processes", "Reading watcher task", "Writing snapshot"]
     data = json.loads(output.read_text(encoding="utf-8-sig"))
     assert not any("CommandLine" in row for row in data["processes"])
     if scenario == "empty":

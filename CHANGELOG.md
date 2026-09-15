@@ -17,6 +17,18 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-15: Allow bounded startup time for Windows process checks (`ebc555e`)
+
+**What changed.** Each PowerShell process sample has a 30-second limit;
+the Git status check keeps its 10-second limit. Sampling also reports
+which stage it reached if it fails or times out.
+
+**Why.** Both samples on the work laptop reached the previous 10-second
+limit, although the listener successfully returned its other checks.
+
+**What you will see.** Slower Windows queries have time to finish. A
+timeout remains a failed check and includes its last reported stage.
+
 ## 2026-09-15: Verify diagnostics on a managed Windows laptop (`3693e67`)
 
 **What changed.** Diagnostic task verification accepts omitted settings
