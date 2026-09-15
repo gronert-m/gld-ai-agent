@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-15 — Compare variables and labels across survey years
+## 2026-09-15 — Compare variables and labels across survey years (`4f2192c`)
 
 **What changed.** The agent can compare two selected dataset profiles and
 report variables found only in either year, changed variable and category
