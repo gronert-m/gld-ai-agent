@@ -4,3 +4,4 @@ reports: C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\IND\IND_1999
 
 === variable and categories profile ===
    Creating the variable and category profiles.
+   the Python engine did not build (build_harmonizer_workbook.py exited with 1; check that pandas and openpyxl are available); trying Stata.

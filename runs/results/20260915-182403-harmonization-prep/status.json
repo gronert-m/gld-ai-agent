@@ -3,7 +3,7 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-09-15T18:24:09.591789+00:00",
-  "updated_at": "2026-09-15T18:40:16.784858+00:00",
+  "updated_at": "2026-09-15T18:41:17.511047+00:00",
   "state": "running",
   "watcher_pid": 27120,
   "push_logs": true,
@@ -23,12 +23,12 @@
     "--no-chat"
   ],
   "pid": 35328,
-  "elapsed_seconds": 967.053,
-  "console_bytes": 438,
-  "last_output_at": "2026-09-15T18:24:18+00:00",
+  "elapsed_seconds": 1027.771,
+  "console_bytes": 580,
+  "last_output_at": "2026-09-15T18:40:25+00:00",
   "output_scan_truncated": false,
   "current_stage": "variable and categories profile",
   "stage_truncated": false,
-  "last_output": "   Creating the variable and category profiles.",
+  "last_output": "   the Python engine did not build (build_harmonizer_workbook.py exited with 1; check that pandas and openpyxl are available); trying Stata.",
   "last_output_truncated": false
 }
