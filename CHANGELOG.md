@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-15 — Consult other years while keeping the current survey selected
+## 2026-09-15 — Consult other years while keeping the current survey selected (`c61841c`)
 
 **What changed.** The agent can find other years of the same country and
 survey, list their files, read documents and harmonization code, and
