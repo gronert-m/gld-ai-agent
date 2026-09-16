@@ -286,8 +286,12 @@ class PipelineConvertsNesstarTests(unittest.TestCase):
     @staticmethod
     def fake_stata_writer(parquet_path, stata_path, labels, **counts):
         del parquet_path, labels, counts
-        stata_path.write_bytes(b"converted stata")
-        return []
+        import pandas as pd
+
+        pd.DataFrame({"person_id": ["001", "002"], "weight": ["1.5", "2.5"]}).to_stata(
+            stata_path, write_index=False, version=118)
+        return [{"source_ordinal": ordinal, "source_name": name, "target_name": name}
+                for ordinal, name in enumerate(("person_id", "weight"), 1)]
 
     def run_main(self, fail=False):
         def broken(*a, **k):
@@ -325,8 +329,9 @@ class PipelineConvertsNesstarTests(unittest.TestCase):
         self.run_main()
         # The dataset is in Data/Stata; Stata itself was never launched
         # (refuse_subprocess proves it); the receipt is in metadata.
-        self.assertEqual(b"converted stata",
-                         (self.stata / "level_01.dta").read_bytes())
+        self.assertEqual(["person_id", "weight"],
+                         self.nesstar._reopen_stata_output(self.stata / "level_01.dta", 2, 2))
+        self.assertTrue((self.stata / "level_01.dta.names.json").is_file())
         self.assertTrue((self.metadata / "nesstar_conversion.json").is_file())
         summary = json.loads(
             (self.metadata / "stata_input_preparation.json").read_text())
@@ -394,5 +399,5 @@ class OverwriteRefusalIsHeldNotFailedTests(PipelineConvertsNesstarTests):
                  and "overwrite=true" in str(e.get("why"))][0]
         self.assertEqual("skipped", entry["outcome"])
         # The first conversion's output is untouched.
-        self.assertEqual(b"converted stata",
-                         (self.stata / "level_01.dta").read_bytes())
+        self.assertEqual(["person_id", "weight"],
+                         self.nesstar._reopen_stata_output(self.stata / "level_01.dta", 2, 2))

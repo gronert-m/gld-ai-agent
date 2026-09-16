@@ -25,11 +25,12 @@ truth before editing.
 
 ## The files
 
-| File | Lines | What it does |
-|---|---|---|
-| `data_check.py` | 2,364 | The main program. Sorts every dataset name into a bucket, compares versions, writes the review table |
-| `dataset_profile.py` | 903 | Reduces one dataset to a small profile, and compares two profiles. Reads no files itself, so every comparison rule is testable by hand |
-| `ensure_stata_inputs.py` | 869 | Requires something in `Data/Stata`, and drives conversion when it is missing |
+| File | What it does |
+|---|---|
+| `data_check.py` | Sorts dataset names into groups, compares versions and writes the review table |
+| `dataset_profile.py` | Reads datasets into small summaries and compares their verified corresponding columns |
+| `ensure_stata_inputs.py` | Requires something in `Data/Stata` and drives conversion when it is missing |
+| `name_lineage.py` | Records and verifies original-to-Stata column names for the exact source and output files |
 
 ## How it decides
 
@@ -47,8 +48,18 @@ as the same name. Each name then falls into a bucket:
 - **C** — the name is not `.dta` and has no `.dta` twin. Convert it.
 - **D** — several non-`.dta` files share a name with no `.dta` at all.
 
-Converting produces three things: the new `.dta` files, the conversion script
-saved in `_M/Programs` so the work can be repeated or checked, and a log.
+Converting produces the new `.dta` files, the conversion script saved in
+`_M/Programs` so the work can be repeated or checked, and a log. Supported
+whole-table imports also write `<filename>.dta.names.json`: a complete ordered
+record of original headers and the actual names reopened from the saved DTA.
+This record includes unchanged names, the importer/version/options, the selected
+sheet or dataset, and SHA-256 fingerprints of both files. It is not a prediction
+of Stata's renaming rules. `pyreadstat` is required to reopen the saved inventory.
+
+The generated conversion keeps the existing Stata version setting. Older text
+importers that do not report their selected encoding can establish a record for
+ASCII input; non-ASCII input remains unverified when its actual decoding cannot
+be established. This does not force a different encoding or importer version.
 
 ## When two versions count as the same
 
@@ -56,13 +67,22 @@ All of these must hold:
 
 - the same number of rows
 - the same number of columns
-- the same set of variable names, in any order
+- verified corresponding columns, or globally unique exact variable names
 - for text columns, the same spread of entry lengths, summarized at the 25th,
   50th and 75th percentiles
 - for number columns, the same mean, median, minimum and maximum
 - the same count of missing values, for any column type
 
 ## Three outcomes, not two
+
+Agreement here means that the measured summaries agree. It is not proof that
+every cell is identical. Name verification and value comparison are separate
+checks; a verified name record alone never establishes that values agree.
+
+Excel comparison uses the first worksheet, matching the converter's selection.
+A cover sheet is not silently skipped in favor of a later data sheet. Imports
+whose layout cannot be established remain unchecked until an explicit selection
+can be supplied. Existing DTA files are not reconverted just to invent a record.
 
 A comparison can say the versions **agree**, **disagree**, or **could not be
 checked**. The third one matters. A file the tool cannot open, such as a
@@ -79,10 +99,13 @@ rather than failures:
 - **Storage type.** It compares what a column holds, not how it is stored, so
   the same number saved as a small whole number on one side and a wide decimal
   on the other is equal.
-- **Renamed columns.** When Stata shortens a name that is too long or contains
-  an illegal character, it renames it (`household_income_2019` becomes `_v1`).
-  The check reproduces that rename and matches the two names, instead of
-  reporting one as missing.
+- **Renamed columns.** A verified conversion record establishes which original
+  column became each actual Stata variable. It takes precedence even when an
+  imported name coincides with a different original name. Without that record,
+  case changes, whitespace changes and names such as `_v1` are suggestions only;
+  an unresolved correspondence is reported as not checked. Changed source or
+  target files invalidate the record. Duplicate headers are rejected before a
+  table reader can silently rename them.
 - **An identifier deliberately turned from a number into text.** The column is
   still checked, by comparing the entry lengths both sides share, so a real
   change still fails while the intended one passes.
@@ -203,4 +226,5 @@ cd Codes/datacheck
 python3 -m pytest tests/ -q
 ```
 
-85 tests, all passing as committed.
+Tests include real temporary CSV, Excel and Stata files alongside hand-built
+profiles, including ambiguous names, stale records and changed source files.

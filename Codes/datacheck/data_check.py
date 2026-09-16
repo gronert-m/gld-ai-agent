@@ -2079,6 +2079,14 @@ def _comparison_sentence(comparison: dict[str, Any],
     if comparison.get("reason_is_about") == "baseline":
         return ""
     if verdict == "not_checked":
+        identity_reasons = {
+            "unverified_column_identity": "variable names differ, and their conversion mapping is unverified",
+            "ambiguous_column_identity": "variable names have ambiguous matches; an observed conversion mapping is required",
+            "lineage_profile_mismatch": "the saved profiles do not match the verified conversion record; rebuild the profiles",
+        }
+        identity_reason = reason.split("|", 1)[0].strip()
+        if identity_reason in identity_reasons:
+            return f"{shown} could not be checked: {identity_reasons[identity_reason]}."
         # The reason carries the file name too; it is not parsed back out,
         # because a name may hold a parenthesis. Only the code is read.
         if reason.startswith("unsupported_format:"):

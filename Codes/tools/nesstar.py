@@ -19,6 +19,7 @@ from __future__ import annotations
 import importlib
 import os
 import re
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from importlib import metadata
@@ -40,6 +41,9 @@ from conversion_records import (
 )
 from gld_folders import MASTER_NAME, SURVEY_NAME
 from safety import is_inside_workspace, resolve_inside_workspace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "datacheck"))
+from name_lineage import fingerprint_file, write_name_lineage  # noqa: E402
 
 NESSTAR_MAGIC = b"NESSTART"
 STATA_FORMAT_VERSION = 118
@@ -98,6 +102,8 @@ def convert_nesstar_to_dta(
     ddi = _resolve_ddi(workspace, source, ddi_path)
     output = _resolve_output_directory(workspace, source, output_directory)
     converter, parser_version = _load_nesstar_converter()
+    source_fingerprint = fingerprint_file(source)
+    ddi_fingerprint = fingerprint_file(ddi)
 
     try:
         output.mkdir(parents=True, exist_ok=True)
@@ -138,19 +144,38 @@ def convert_nesstar_to_dta(
             ) from exc
         _materialize_stata_outputs(report, staging, ddi)
         converted = _validated_outputs(report, staging)
+        import pandas as pd
+
+        for item in converted:
+            item["staged_lineage"] = write_name_lineage(
+                item["staged_path"], source,
+                columns=item["name_columns"],
+                importer={"name": "nesstar-converter", "version": parser_version,
+                          "pandas_version": pd.__version__,
+                          "options": {"intermediate_format": "parquet",
+                                      "year": _infer_year(source),
+                                      "stata_format_version": STATA_FORMAT_VERSION,
+                                      "write_index": False, "value_types": "text",
+                                      "variable_labels": "DDI", "value_labels": False,
+                                      "name_sanitizer": "nesstar_ascii_unique_v1"}},
+                source_selection={**item["source_selection"], "full_table": True,
+                                  "order_preserved": True, "ddi": ddi_fingerprint},
+                source_fingerprint=source_fingerprint,
+            )
         destinations = _preflight_destinations(
             converted, output, overwrite, workspace
         )
+        if fingerprint_file(source) != source_fingerprint:
+            raise RuntimeError("Nesstar source changed during conversion; nothing was published")
+        if fingerprint_file(ddi) != ddi_fingerprint:
+            raise RuntimeError("DDI metadata changed during conversion; nothing was published")
 
         published: list[dict[str, Any]] = []
         for item, destination, replaced in destinations:
             try:
-                backup = (
-                    back_up_existing(destination, workspace) if replaced else None
-                )
-                os.replace(item["staged_path"], destination)
-                size = destination.stat().st_size
-                digest = sha256_of(destination)
+                size = item["staged_path"].stat().st_size
+                digest = sha256_of(item["staged_path"])
+                backup, lineage_backup = _publish_dataset(item, destination, workspace)
             except OSError as exc:
                 # A file lock or a full disk can stop a publish halfway. Say
                 # which datasets already landed, so the person knows the state.
@@ -169,6 +194,11 @@ def convert_nesstar_to_dta(
                     "column_names": item["column_names"],
                     "column_names_truncated": item["column_names_truncated"],
                     "renamed_columns": item["renamed_columns"],
+                    "name_lineage": _relative(Path(str(destination) + ".names.json"), workspace),
+                    "name_lineage_columns": item["columns"],
+                    "replaced_name_lineage_kept_at": (
+                        _relative(lineage_backup, workspace) if lineage_backup else None
+                    ),
                     "size_bytes": size,
                     "sha256": digest,
                     "validation_passed": True,
@@ -660,7 +690,7 @@ def _write_unicode_stata(
     *,
     expected_rows: int,
     expected_columns: int,
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     try:
         import pandas as pd
     except ImportError as exc:
@@ -677,15 +707,23 @@ def _write_unicode_stata(
             f"Intermediate row or column count disagrees for {parquet_path.name}"
         )
 
-    original_names = [str(name) for name in frame.columns]
+    original_names = list(frame.columns)
+    if any(not isinstance(name, str) for name in original_names):
+        raise RuntimeError("Nesstar source column names must be text")
+    if len(set(original_names)) != len(original_names):
+        # DDI labels are keyed by name, so assigning them to duplicate source
+        # columns would invent a correspondence the container cannot prove.
+        raise RuntimeError(
+            f"Duplicate original column names in {parquet_path.name}; "
+            "cannot attach DDI labels or record an unambiguous import mapping"
+        )
     stata_names = _stata_variable_names(original_names)
     name_map = dict(zip(original_names, stata_names))
-    renamed = [
-        {"original": original, "stata": stata}
-        for original, stata in zip(original_names, stata_names)
-        if original != stata
+    columns = [
+        {"source_ordinal": ordinal, "source_name": original, "target_name": stata}
+        for ordinal, (original, stata) in enumerate(zip(original_names, stata_names), 1)
     ]
-    frame = frame.rename(columns=name_map)
+    frame.columns = stata_names
     # Every value is written as text on purpose. A survey code such as 0100
     # loses its leading zero the moment it becomes a number, and that is the
     # error the classification checks exist to catch.
@@ -714,7 +752,7 @@ def _write_unicode_stata(
         )
     except Exception as exc:
         raise RuntimeError(f"Unable to write Stata output: {stata_path.name}") from exc
-    return renamed
+    return columns
 
 
 def _reserved_names() -> frozenset[str]:
@@ -819,6 +857,17 @@ def _validated_outputs(report: Any, staging: Path) -> list[dict[str, Any]]:
             expected_rows,
             expected_columns,
         )
+        source_columns = block.get("stata_name_map")
+        if (not isinstance(source_columns, list) or len(source_columns) != expected_columns
+                or any(not isinstance(column, dict)
+                       or column.get("source_ordinal") != ordinal
+                       or not isinstance(column.get("source_name"), str)
+                       for ordinal, column in enumerate(source_columns, 1))):
+            raise RuntimeError(f"Missing complete original column inventory for dataset {dataset}")
+        # pandas may adjust names on a future release. The reopened file, not
+        # the sanitizer's prediction, defines the import's actual target names.
+        columns = [dict(column, target_name=actual)
+                   for column, actual in zip(source_columns, column_names)]
         outputs.append(
             {
                 "dataset": str(dataset),
@@ -827,7 +876,10 @@ def _validated_outputs(report: Any, staging: Path) -> list[dict[str, Any]]:
                 "columns": expected_columns,
                 "column_names": column_names[:MAX_LISTED_COLUMNS],
                 "column_names_truncated": len(column_names) > MAX_LISTED_COLUMNS,
-                "renamed_columns": block.get("stata_name_map", [])[:MAX_LISTED_COLUMNS],
+                "renamed_columns": [{"original": c["source_name"], "stata": c["target_name"]}
+                                    for c in columns if c["source_name"] != c["target_name"]],
+                "name_columns": columns,
+                "source_selection": {"dataset_id": str(dataset), "file_id": str(block.get("fid", ""))},
             }
         )
         seen_paths.add(folded)
@@ -901,19 +953,55 @@ def _preflight_destinations(
             )
         taken.add(key)
         exists = destination.exists()
-        if exists and (not destination.is_file() or destination.is_symlink()):
-            raise RuntimeError(f"Unsafe existing output path: {destination.name}")
-        if exists and not overwrite:
-            conflicts.append(destination.name)
+        for path in (destination, Path(str(destination) + ".names.json")):
+            if path.is_symlink() or (path.exists() and not path.is_file()):
+                raise RuntimeError(f"Unsafe existing output path: {path.name}")
+            if path.exists() and not overwrite:
+                conflicts.append(path.name)
         destinations.append((item, destination, exists))
     if conflicts:
         names = ", ".join(conflicts[:10])
         raise FileExistsError(
             f"Stata output already exists ({names}); set overwrite=true to replace it"
         )
-    if any(replaced for _, _, replaced in destinations):
+    if any(replaced or Path(str(destination) + ".names.json").exists()
+           for _, destination, replaced in destinations):
         _preflight_backup_folder(workspace, output)
     return destinations
+
+
+def _publish_dataset(item: dict[str, Any], destination: Path,
+                     workspace: Path) -> tuple[Path | None, Path | None]:
+    """Publish the validated data and its map, restoring both on an I/O failure.
+
+    A process interruption can still occur between the two replacements. The
+    manifest's target fingerprint makes that incomplete pair fail verification.
+    """
+    targets = (destination, Path(str(destination) + ".names.json"))
+    staged = (item["staged_path"], item["staged_lineage"])
+    backups: dict[Path, Path] = {}
+    installed: list[Path] = []
+    try:
+        for target in targets:
+            if target.exists():
+                backups[target] = back_up_existing(target, workspace)
+        for source, target in zip(staged, targets):
+            os.replace(source, target)
+            installed.append(target)
+    except OSError:
+        try:
+            for target in reversed(installed):
+                target.unlink(missing_ok=True)
+            for target, backup in backups.items():
+                os.replace(backup, target)
+        except OSError as restore_error:
+            kept = ", ".join(_relative(path, workspace) for path in backups.values())
+            raise RuntimeError(
+                f"Conversion publication and restoration failed for {destination.name}; "
+                f"check the output folder and retained backups: {kept}"
+            ) from restore_error
+        raise
+    return backups.get(targets[0]), backups.get(targets[1])
 
 
 def _preflight_backup_folder(workspace: Path, output: Path) -> None:
@@ -967,5 +1055,3 @@ def _infer_year(path: Path) -> str:
         if match:
             return match.group("year")
     return "unknown"
-
-

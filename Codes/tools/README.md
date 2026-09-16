@@ -90,10 +90,11 @@ the wrapper reads a report shape the parser is not contractually obliged to
 keep, so an unpinned upgrade could change it silently.
 
 ```
-pip install "nesstar-converter>=1.0.7,<2"
+pip install "nesstar-converter>=1.0.7,<2" pyreadstat
 ```
 
-That brings pandas and pyarrow with it.
+The parser brings pandas and pyarrow with it; `pyreadstat` verifies the names
+and row count in each saved Stata file before its name record is published.
 
 Put the container and its companion DDI XML in the raw master folder:
 
@@ -129,7 +130,7 @@ What it guarantees:
 A conversion that leaves no trace is a survey holding `.dta` files nobody can
 explain. The Stata side of the pipeline writes a do-file into `Programs/` and
 a run summary into the metadata folder, so this writes the same kind of
-record, five files:
+record, plus one complete column-name record per dataset:
 
 ```
 <master>/Programs/<master>_nesstar_to_stata.py   run the conversion again
@@ -137,9 +138,14 @@ record, five files:
 <metadata>/nesstar_conversion.md                 the report, for a person
 <metadata>/conversion_history.json               one appended run entry
 <metadata>/manual_conversions.json               one entry per output file
+<master>/Data/Stata/<dataset>.dta.names.json      original and actual column names
 ```
 
-The last two are files the rest of the pipeline already reads.
+The conversion history and manual-conversions files are records the rest of the
+pipeline already reads. Each `.names.json` includes unchanged names, every
+renamed column, input/output fingerprints, dataset selection and importer
+settings. Actual target names are reopened from the saved file. Duplicate
+original names are refused before any label or column correspondence can be lost.
 `conversion_history.json` is the receipt `run_readiness` uses to stop asking
 a question that is already answered, and the entry carries
 `converter: nesstar` so a reader can tell which tool wrote it.

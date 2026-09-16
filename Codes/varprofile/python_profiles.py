@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 from contextlib import contextmanager
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
@@ -140,6 +141,36 @@ PROFILE_COLUMNS = [
     "rule_based_type", "classification_reason", "review_flag",
 ]
 
+NAME_COLUMNS = ("original_source_file", "original_variable_name",
+                "original_column_ordinal", "name_mapping_status")
+
+
+def _original_names(path: Path) -> tuple[dict, str, str]:
+    """Resolve source names only within this raw folder's Data/Original directory."""
+    if not Path(str(path) + ".names.json").is_file():
+        return {}, "", ""
+    helper_path = Path(__file__).resolve().parents[1] / "datacheck" / "name_lineage.py"
+    spec = importlib.util.spec_from_file_location("gld_profile_name_lineage", helper_path)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    try:
+        header = helper.read_lineage_header(path)
+        source_name = header["source"]["name"]
+        if (not isinstance(source_name, str) or not source_name or
+                Path(source_name).name != source_name or "/" in source_name or "\\" in source_name):
+            return {}, "invalid", ""
+        original_root = path.parent.parent / "Original"
+        source = original_root / source_name
+        if not source.resolve().is_relative_to(original_root.resolve()):
+            return {}, "invalid", ""
+        result = helper.read_verified_lineage(path, source_path=source)
+        if result["status"] != "verified":
+            return {}, result["status"], ""
+        return {row["target_name"]: row for row in result["columns"]}, "verified", source_name
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}, "invalid", ""
+
+
 # The columns the 01 driver flattens before export (lines 83-98).
 PROFILE_STRING_COLUMNS = (
     "source_dataset", "variable", "storage_type", "variable_label",
@@ -193,8 +224,13 @@ def _numeric_values(series):
 
 
 def profile_dataset(path: Path, dataset_name: str) -> list[dict]:
-    """One profile row per variable, mirroring profile_variables _all."""
+    """One profile row per variable, using the exact names in the dataset."""
     frame, meta = read_dta(path)
+    return _profile_frame(frame, meta, path, dataset_name)
+
+
+def _profile_frame(frame, meta, path: Path, dataset_name: str) -> list[dict]:
+    original_names, mapping_status, original_source = _original_names(path)
     total_obs = float(len(frame))
     rows: list[dict] = []
 
@@ -299,6 +335,12 @@ def profile_dataset(path: Path, dataset_name: str) -> list[dict]:
             "classification_reason": reason,
             "review_flag": review_flag,
         })
+        if mapping_status:
+            original = original_names.get(name, {})
+            rows[-1].update(original_source_file=original_source,
+                            original_variable_name=original.get("source_name", ""),
+                            original_column_ordinal=str(original.get("source_ordinal", "")),
+                            name_mapping_status=mapping_status)
     return rows
 
 
@@ -308,12 +350,13 @@ def write_profile_csv(rows: list[dict], out_csv: Path) -> None:
     out_csv.parent.mkdir(parents=True, exist_ok=True)
     with open(out_csv, "w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle, lineterminator="\n")
-        writer.writerow(PROFILE_COLUMNS)
+        columns = PROFILE_COLUMNS + (list(NAME_COLUMNS) if any("name_mapping_status" in row for row in rows) else [])
+        writer.writerow(columns)
         for row in rows:
             record = []
-            for col in PROFILE_COLUMNS:
-                value = row[col]
-                if col in PROFILE_STRING_COLUMNS:
+            for col in columns:
+                value = row.get(col, "")
+                if col in PROFILE_STRING_COLUMNS or col in NAME_COLUMNS:
                     record.append(value)
                 else:
                     record.append(g16(value))
@@ -492,25 +535,30 @@ def build_from_datasets(project_root: Path, stata_dir: Path, stub: str,
             stage.mkdir(parents=True, exist_ok=False)
             before_workbook = _fingerprint(workbook)
             inputs = []
+            sidecar_hashes = {}
+            print(f"   Checking {len(files)} input dataset(s).", flush=True)
             for name in files:
                 if Path(name).name != name or not (stata_dir / name).is_file():
                     raise ValueError(f"raw Stata file not found or invalid name: {name}")
                 inputs.append({"name": name, "sha256": file_sha256(stata_dir / name)})
+                sidecar_hashes[name] = _fingerprint(Path(str(stata_dir / name) + ".names.json"))
             if len({entry["name"] for entry in inputs}) != len(inputs):
                 raise ValueError("duplicate raw dataset names")
 
             profile_rows = []
             categorical_rows = []
-            for name in files:
+            for index, name in enumerate(files, 1):
                 log_lines.append(f"Profiling {name}")
-                rows = profile_dataset(stata_dir / name, name)
+                print(f"   Profiling {index}/{len(files)}: {name}", flush=True)
+                frame, meta = read_dta(stata_dir / name)
+                rows = _profile_frame(frame, meta, stata_dir / name, name)
                 profile_rows.extend(rows)
                 wanted = [r["variable"] for r in rows if r["rule_based_type"] in CATEGORICAL_TYPES]
                 if wanted:
-                    frame, meta = read_dta(stata_dir / name)
                     for variable in wanted:
                         categorical_rows.extend(categorical_rows_for_variable(
                             frame[variable], meta, variable, name))
+                del frame
             if not profile_rows:
                 raise ValueError("no raw variables were profiled")
 
@@ -521,6 +569,7 @@ def build_from_datasets(project_root: Path, stata_dir: Path, stub: str,
             write_profile_csv(profile_rows, profile_csv)
             write_categorical_csv(categorical_rows, categorical_csv)
             scripts = project_root / "scripts"
+            print("   Building workbook and preserving review work.", flush=True)
             reason = _run_script(sys.executable, scripts / "build_candidate_mapping.py",
                 ["--project-root", str(project_root), "--output-stub", stub,
                  "--profile-csv", str(profile_csv), "--out-csv", str(candidate_csv),
@@ -554,9 +603,17 @@ def build_from_datasets(project_root: Path, stata_dir: Path, stub: str,
                     raise ValueError("built workbook is missing profile sheets")
             finally:
                 check.close()
+            print("   Verifying inputs and workbook before publication.", flush=True)
             for entry in inputs:
                 if file_sha256(stata_dir / entry["name"]) != entry["sha256"]:
                     raise ValueError(f"raw dataset changed during profiling: {entry['name']}")
+                path = stata_dir / entry["name"]
+                if _fingerprint(Path(str(path) + ".names.json")) != sidecar_hashes[entry["name"]]:
+                    raise ValueError(f"name mapping changed during profiling: {entry['name']}")
+                if any(row["source_dataset"] == entry["name"] and
+                       row.get("name_mapping_status") == "verified" for row in profile_rows):
+                    if _original_names(path)[1] != "verified":
+                        raise ValueError(f"original source changed during profiling: {entry['name']}")
             if _fingerprint(workbook) != before_workbook:
                 raise ValueError("the workbook changed during refresh; the newer workbook was kept")
 
@@ -566,7 +623,8 @@ def build_from_datasets(project_root: Path, stata_dir: Path, stub: str,
             artifacts[workbook.relative_to(project_root).as_posix()] = workbook_sha
             receipt = {"schema_version": 2, "state": "complete", "build_id": build_id,
                        "workbook": workbook.name, "workbook_sha256": workbook_sha,
-                       "inputs": inputs, "artifacts": artifacts}
+                       "inputs": inputs, "artifacts": artifacts,
+                       "name_mapping_sha256": sidecar_hashes}
             receipt_path = output / f"{stub}_build.json"
             receipt_temp = stage / "receipt.json"
             receipt_temp.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")

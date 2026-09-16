@@ -137,8 +137,12 @@ class NesstarFixture(unittest.TestCase):
             raise AssertionError("Unexpected intermediate content")
         if counts != {"expected_rows": 2, "expected_columns": 2}:
             raise AssertionError("Unexpected conversion metadata")
-        stata_path.write_bytes(b"converted stata")
-        return []
+        import pandas as pd
+
+        pd.DataFrame({"person_id": ["001", "002"], "weight": ["1.5", "2.5"]}).to_stata(
+            stata_path, write_index=False, version=118)
+        return [{"source_ordinal": ordinal, "source_name": name, "target_name": name}
+                for ordinal, name in enumerate(("person_id", "weight"), 1)]
 
     def patched(self, converter=None):
         """Patch the parser and the two pandas-dependent helpers."""
@@ -239,7 +243,8 @@ class NesstarConversionTests(NesstarFixture):
             )
 
         self.assertTrue(result["ok"], result)
-        self.assertEqual((self.output / "level_01.dta").read_bytes(), b"converted stata")
+        self.assertEqual(nesstar._reopen_stata_output(self.output / "level_01.dta", 2, 2),
+                         ["person_id", "weight"])
         self.assertTrue(result["outputs"][0]["replaced_existing_file"])
         # nothing is destroyed: the old file is kept, and the report says where
         kept = self.workspace / result["outputs"][0]["replaced_file_kept_at"]
@@ -514,9 +519,81 @@ class NesstarPublishSafetyTests(NesstarFixture):
 
         self.assertTrue(result["ok"], result)
         # our own write won: the published file is the one we wrote
-        self.assertEqual((self.output / "level_01.dta").read_bytes(),
-                         b"converted stata")
+        self.assertEqual(nesstar._reopen_stata_output(self.output / "level_01.dta", 2, 2),
+                         ["person_id", "weight"])
         self.assertFalse((self.output / "planted.dta").exists())
+
+    def test_source_or_ddi_changed_during_conversion_publishes_nothing(self):
+        for changed in (self.source, self.ddi):
+            with self.subTest(changed=changed.name):
+                before = changed.read_bytes()
+                original = self.fake_converter()
+
+                def converter(*args, **kwargs):
+                    result = original(*args, **kwargs)
+                    changed.write_bytes(before + b" ")
+                    return result
+
+                loader, writer, reopen = self.patched(converter)
+                with loader, writer, reopen:
+                    result = self.call({"input_path": self.rel(self.source)})
+                changed.write_bytes(before)
+                self.assertFalse(result["ok"], result)
+                self.assertIn("changed", result["error"])
+                self.assertFalse((self.output / "level_01.dta").exists())
+                self.assertFalse((self.output / "level_01.dta.names.json").exists())
+
+    def test_existing_or_symlinked_sidecar_is_refused_before_publication(self):
+        self.output.mkdir(parents=True)
+        sidecar = self.output / "level_01.dta.names.json"
+        sidecar.write_text("old mapping")
+        loader, writer, reopen = self.patched()
+        with loader, writer, reopen:
+            result = self.call({"input_path": self.rel(self.source)})
+        self.assertFalse(result["ok"], result)
+        self.assertEqual("old mapping", sidecar.read_text())
+        self.assertFalse((self.output / "level_01.dta").exists())
+        sidecar.unlink()
+        try:
+            sidecar.symlink_to(self.outside / "not-created.json")
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks not available here")
+        loader, writer, reopen = self.patched()
+        with loader, writer, reopen:
+            result = self.call({"input_path": self.rel(self.source), "overwrite": True})
+        self.assertFalse(result["ok"], result)
+        self.assertIn("Unsafe existing output", result["error"])
+        self.assertFalse((self.output / "level_01.dta").exists())
+        self.assertFalse((self.outside / "not-created.json").exists())
+
+    def test_sidecar_publish_failure_restores_both_previous_files(self):
+        import os
+
+        target = self._existing_output()
+        sidecar = self.output / "level_01.dta.names.json"
+        sidecar.write_text("previous mapping")
+        before = target.read_bytes()
+        replace = os.replace
+
+        def fail_map(source, destination):
+            if Path(destination).resolve() == sidecar.resolve() and ".nesstar-conversion-" in str(source):
+                raise PermissionError("sidecar locked")
+            return replace(source, destination)
+
+        loader, writer, reopen = self.patched()
+        with loader, writer, reopen, mock.patch.object(nesstar.os, "replace", fail_map):
+            result = self.call({"input_path": self.rel(self.source), "overwrite": True})
+        self.assertFalse(result["ok"], result)
+        self.assertEqual(before, target.read_bytes())
+        self.assertEqual("previous mapping", sidecar.read_text())
+
+    def test_sidecar_write_failure_does_not_publish_data(self):
+        loader, writer, reopen = self.patched()
+        with loader, writer, reopen, mock.patch.object(
+                nesstar, "write_name_lineage", side_effect=OSError("cannot save mapping")):
+            result = self.call({"input_path": self.rel(self.source)})
+        self.assertFalse(result["ok"], result)
+        self.assertFalse((self.output / "level_01.dta").exists())
 
     def test_an_unwritable_output_folder_does_not_leak_the_host_path(self) -> None:
         import os as _os
@@ -586,6 +663,97 @@ class RealStataRoundTripTests(NesstarFixture):
         if any(importlib.util.find_spec(name) is None
                for name in ("pandas", "pyarrow")):
             self.skipTest("pandas and pyarrow are needed for the round trip")
+
+    def convert_frame(self, frame):
+        def converter(nesstar_path, ddi_path, output_dir, **options):
+            output = Path(output_dir) / "level_01.parquet"
+            frame.to_parquet(output)
+            return {"errors": [], "blocks": {"level_01": {
+                "fid": "F1", "rows": len(frame), "columns": len(frame.columns),
+                "validation": {"passed": True},
+                "files": {"parquet": {"path": str(output)}}}}}
+
+        with mock.patch.object(nesstar, "_load_nesstar_converter",
+                               return_value=(converter, "1.0.7-test")):
+            registry = ToolRegistry(gate=yes_gate)
+            nesstar_pack(registry, self.workspace, metadata_dir=self.workspace / "metadata")
+            return self.call({"input_path": self.rel(self.source)}, registry)
+
+    def test_full_lineage_keeps_unchanged_and_more_than_fifty_renames(self):
+        import pandas as pd
+        from name_lineage import read_verified_lineage
+
+        original = ["stable", "if", "a b", "a-b", "año", "1 field"] + [
+            f"question {i}" for i in range(60)]
+        result = self.convert_frame(pd.DataFrame({name: ["01", "02"] for name in original}))
+        self.assertTrue(result["ok"], result)
+        output = result["outputs"][0]
+        target = self.workspace / output["path"]
+        manifest = self.workspace / output["name_lineage"]
+        self.assertTrue(manifest.is_file())
+        record = read_verified_lineage(target, source_path=self.source)
+        self.assertEqual("verified", record["status"], record)
+        self.assertEqual(original, [c["source_name"] for c in record["columns"]])
+        self.assertEqual(list(range(1, len(original) + 1)),
+                         [c["source_ordinal"] for c in record["columns"]])
+        actual = list(pd.read_stata(target).columns)
+        self.assertEqual(actual, [c["target_name"] for c in record["columns"]])
+        self.assertEqual("stable", record["columns"][0]["target_name"])
+        self.assertEqual(len(original) - 1, len(output["renamed_columns"]))
+        self.assertTrue(output["column_names_truncated"])
+        document = json.loads(manifest.read_text())
+        self.assertEqual("nesstar-converter", document["importer"]["name"])
+        self.assertEqual("1.0.7-test", document["importer"]["version"])
+        self.assertEqual(pd.__version__, document["importer"]["pandas_version"])
+        self.assertEqual(nesstar.fingerprint_file(self.ddi), document["source_selection"]["ddi"])
+        self.assertEqual("level_01", document["source_selection"]["dataset_id"])
+        report_path = self.workspace / result["records"]["written"]["report_json"]
+        saved = json.loads(report_path.read_text())
+        self.assertEqual(output["name_lineage"], saved["outputs"][0]["name_lineage"])
+        self.assertEqual(output["renamed_columns"], saved["outputs"][0]["renamed_columns"])
+
+    def test_manifest_uses_reopened_names_after_writer_adjustment(self):
+        import pandas as pd
+        from name_lineage import read_verified_lineage
+
+        # Stand in for a future pandas release rejecting a previously valid
+        # sanitizer output. The manifest must follow what was actually written.
+        with mock.patch.object(nesstar, "_stata_variable_names", return_value=["if"]), \
+                self.assertWarns(pd.errors.InvalidColumnName):
+            result = self.convert_frame(pd.DataFrame({"original": ["01", "02"]}))
+        self.assertTrue(result["ok"], result)
+        target = self.workspace / result["outputs"][0]["path"]
+        actual = list(pd.read_stata(target).columns)[0]
+        self.assertNotEqual("if", actual)
+        record = read_verified_lineage(target, source_path=self.source)
+        self.assertEqual("verified", record["status"], record)
+        self.assertEqual([{"source_ordinal": 1, "source_name": "original", "target_name": actual}],
+                         record["columns"])
+
+    def test_duplicate_original_names_fail_before_writing(self):
+        import pandas as pd
+
+        with mock.patch.object(pd, "read_parquet", return_value=pd.DataFrame(
+                [["01", "02"]], columns=["same", "same"])):
+            with self.assertRaisesRegex(RuntimeError, "Duplicate original column names"):
+                nesstar._write_unicode_stata(self.original / "part.parquet",
+                                            self.original / "out.dta", {"same": "Ambiguous"},
+                                            expected_rows=1, expected_columns=2)
+        self.assertFalse((self.original / "out.dta").exists())
+
+    def test_changed_source_or_target_invalidates_saved_lineage(self):
+        import pandas as pd
+        from name_lineage import read_verified_lineage
+
+        result = self.convert_frame(pd.DataFrame({"stable": ["01", "02"]}))
+        self.assertTrue(result["ok"], result)
+        target = self.workspace / result["outputs"][0]["path"]
+        original_source = self.source.read_bytes()
+        self.source.write_bytes(original_source + b"changed")
+        self.assertEqual("stale", read_verified_lineage(target, source_path=self.source)["status"])
+        self.source.write_bytes(original_source)
+        target.write_bytes(target.read_bytes() + b"changed")
+        self.assertEqual("stale", read_verified_lineage(target, source_path=self.source)["status"])
 
     def test_a_real_parquet_becomes_a_readable_dta_with_labels(self) -> None:
         converter = self.fake_converter(real_parquet=True)
