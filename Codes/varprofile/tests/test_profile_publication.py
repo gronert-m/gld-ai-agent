@@ -31,8 +31,8 @@ class ProfilePublicationTests(unittest.TestCase):
         pd.DataFrame({'code': ['01', '1', '01', '1']}).to_stata(
             self.raw, write_index=False, version=118)
 
-    def build(self):
-        return bp.build(self.survey, self.out, '', engine='python')
+    def build(self, **options):
+        return bp.build(self.survey, self.out, '', engine='python', **options)
 
     def receipt(self):
         path = self.out / 'varprofile' / 'output' / f'{bp.output_stub(self.survey)}_build.json'
@@ -192,6 +192,118 @@ class ProfilePublicationTests(unittest.TestCase):
         self.assertEqual('built', result['status'], result['reason'])
         rows = self.rows(result['workbook'], 'categorical_values')
         self.assertEqual({'x' * 3000, 'y' * 3000}, {row['raw_value'] for row in rows})
+
+    def test_fresh_workbook_reprofiles_raw_and_discards_legacy_reviews(self):
+        first = self.build()
+        self.assertEqual('built', first['status'], first['reason'])
+        self.assertIs(False, first['fresh_workbook'])
+        self.assertEqual('preserve_reviews', first['workbook_mode'])
+        book = Path(first['workbook'])
+        prior = openpyxl.load_workbook(book)
+        try:
+            profile = prior['raw_variable_profile']
+            headers = {cell.value: cell.column for cell in profile[1]}
+            for column, value in {
+                'harmonizer_review_status': 'approved',
+                'harmonizer_note': 'Old human note',
+                'selected_gld_target': 'lstatus',
+                'variable_label': 'Old proposed label',
+                'label_source': 'reviewed',
+            }.items():
+                profile.cell(2, headers[column], value)
+            categories = prior['categorical_values']
+            headers = {cell.value: cell.column for cell in categories[1]}
+            categories.cell(2, headers['raw_value'], 1)
+            prior.create_sheet('old_notes')['A1'] = 'Old workbook content'
+            prior.save(book)
+        finally:
+            prior.close()
+        legacy_bytes = book.read_bytes()
+        raw_hash = pp.file_sha256(self.raw)
+        rejected = self.build()
+        self.assertEqual('failed', rejected['status'])
+        self.assertIn('string category is not stored as text', rejected['reason'])
+        self.assertEqual(legacy_bytes, book.read_bytes())
+
+        with mock.patch.object(pp, 'read_dta', wraps=pp.read_dta) as reader:
+            result = self.build(fresh_workbook=True)
+
+        self.assertEqual('built', result['status'], result['reason'])
+        reader.assert_called_once_with(self.raw)
+        self.assertEqual(raw_hash, pp.file_sha256(self.raw))
+        self.assertIs(True, result['fresh_workbook'])
+        row = self.rows(book, 'raw_variable_profile')[0]
+        self.assertEqual('not_reviewed', row['harmonizer_review_status'])
+        self.assertIsNone(row['harmonizer_note'])
+        self.assertIsNone(row['selected_gld_target'])
+        self.assertIsNone(row['variable_label'])
+        self.assertEqual({'01', '1'}, {
+            row['raw_value'] for row in self.rows(book, 'categorical_values')})
+        rebuilt = openpyxl.load_workbook(book)
+        try:
+            self.assertNotIn('old_notes', rebuilt.sheetnames)
+            self.assertNotIn('review_archive', rebuilt.sheetnames)
+        finally:
+            rebuilt.close()
+        _, receipt = self.receipt()
+        self.assertIs(True, receipt['fresh_workbook'])
+        self.assertEqual('fresh', receipt['workbook_mode'])
+        self.assertIn('Workbook mode: fresh', Path(result['log']).read_text())
+
+    def test_fresh_builder_failure_keeps_old_workbook_and_receipt(self):
+        first = self.build()
+        book = Path(first['workbook'])
+        before = book.read_bytes()
+        receipt_path, _ = self.receipt()
+        prior_receipt = receipt_path.read_bytes()
+        original = pp._run_script
+
+        def noop(exe, script, args, logs):
+            if script.name == 'build_harmonizer_workbook.py':
+                staged_book = Path(args[args.index('--out-xlsx') + 1])
+                self.assertFalse(staged_book.exists())
+                self.assertEqual(before, book.read_bytes())
+                return ''
+            return original(exe, script, args, logs)
+
+        with mock.patch.object(pp, '_run_script', noop):
+            result = self.build(fresh_workbook=True)
+
+        self.assertEqual('failed', result['status'])
+        self.assertIn('wrote no workbook', result['reason'])
+        self.assertEqual(before, book.read_bytes())
+        self.assertEqual(prior_receipt, receipt_path.read_bytes())
+        self.assertNotIn('Done.', Path(result['log']).read_text())
+
+    def test_fresh_build_preserves_concurrent_review_edit(self):
+        first = self.build()
+        book = Path(first['workbook'])
+        receipt_path, _ = self.receipt()
+        prior_receipt = receipt_path.read_bytes()
+        original = pp._run_script
+        edited_bytes = None
+
+        def edit_after_builder(exe, script, args, logs):
+            nonlocal edited_bytes
+            reason = original(exe, script, args, logs)
+            if script.name == 'build_harmonizer_workbook.py':
+                review = openpyxl.load_workbook(book)
+                try:
+                    review.create_sheet('new_review')['A1'] = 'A concurrent edit'
+                    review.save(book)
+                finally:
+                    review.close()
+                edited_bytes = book.read_bytes()
+            return reason
+
+        with mock.patch.object(pp, '_run_script', edit_after_builder):
+            result = self.build(fresh_workbook=True)
+
+        self.assertIsNotNone(edited_bytes)
+        self.assertEqual('failed', result['status'])
+        self.assertIn('workbook changed during refresh', result['reason'])
+        self.assertEqual(edited_bytes, book.read_bytes())
+        self.assertEqual(prior_receipt, receipt_path.read_bytes())
 
 
 if __name__ == '__main__':

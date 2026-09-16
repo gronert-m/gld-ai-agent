@@ -14,6 +14,8 @@ This folder is the mailbox between machines.
 A requested run has no keyboard. Interactive questions receive no
 answer. Billable label or interpretation steps run only when the
 request explicitly records that consent with `--allow-billable`.
+Workbook changes require a separate `--allow-file-change` entry matching each
+requested change; paid-step consent alone does not authorize them.
 
 The results carry survey METADATA (file names, variable names, counts,
 verdicts) into this private repository. They never carry the data
@@ -30,6 +32,40 @@ The intended way to use this mailbox: tell the chat agent on the Mac
 request, pushes it, watches GitHub in the background, and reads the
 result back when the laptop answers. The person types nothing on the
 laptop. The request records any explicit consent for billable steps.
+
+## Requesting a fresh prep run with label application
+
+This example is entered on the asking machine; the survey path is on the laptop:
+
+```sh
+python3 Codes/remote/request_run.py 'C:\path\to\GEO_2024_LFS' \
+  --command harmonization-prep \
+  --arg=--fresh-workbook --allow-file-change fresh-workbook \
+  --arg=--labels-live --allow-billable labels \
+  --arg=--apply-proposed-labels --allow-file-change apply-proposed-labels \
+  --arg=--interpret-live --allow-billable interpretation \
+  --arg=--verify-assembly --arg=--no-chat
+```
+
+The request stores `file_changes_ok: ["fresh-workbook", "apply-proposed-labels"]`
+separately from `billable_ok: ["labels", "interpretation"]`. Each flag needs its
+own matching entry, and workbook-change consent is accepted only for
+`harmonization-prep`. The watcher copies this consent into the returned status.
+`--force` only overrides the readiness gate; it supplies none of these consents.
+
+Fresh mode rereads the existing raw datasets and rebuilds the profiles and
+workbook without carrying forward old labels, notes, approvals or custom sheets.
+The old workbook remains until the replacement validates. Raw data are never
+overwritten. Label application fills only empty cells, before relationship and
+assembly stages. Exact recoveries retain `recovered (exact)` provenance; model
+proposals retain `proposed (sure)` or `proposed (unsure)`, without being promoted
+to human approval. `--apply-proposed-labels` requires `--labels-live`.
+
+Explicitly requested work that cannot run because its model backend or Stata
+runner is unavailable is a failed step. Requested verification that cannot fit
+the remaining watcher budget also fails. Read the final board as well as the
+exit code: an assembly can verify its executed joins while holding other joins
+for review. Windows verification uses Stata `/e` to exit unattended.
 
 ## Watching a run before it finishes
 

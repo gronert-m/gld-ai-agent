@@ -78,6 +78,12 @@ class LintTests(unittest.TestCase):
     def flags(self, code: str) -> list[dict]:
         return stata_exec.lint(code)
 
+    def test_windows_batch_exits_without_a_confirmation_dialog(self):
+        self.assertEqual(["StataMP-64.exe", "/e", "do", "guarded.do"],
+                         stata_exec._batch_command("StataMP-64.exe", "guarded.do", platform="nt"))
+        self.assertEqual(["stata-mp", "-b", "do", "guarded.do"],
+                         stata_exec._batch_command("stata-mp", "guarded.do", platform="posix"))
+
     def test_shell_vectors_refused(self):
         for code in ("shell ls", "!ls", "  ! ls", "winexec /bin/sh",
                      "xshell ls", "capture shell ls", "qui: shell ls",

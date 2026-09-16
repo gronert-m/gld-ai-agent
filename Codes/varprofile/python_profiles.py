@@ -506,11 +506,14 @@ def _publication_lock(output: Path):
 
 def build_from_datasets(project_root: Path, stata_dir: Path, stub: str,
                         workbook: Path, files: list[str], log_path: Path,
-                        *, build_id: str | None = None) -> str:
+                        *, build_id: str | None = None,
+                        fresh_workbook: bool = False) -> str:
     """Stage a complete build, preserving the previous workbook on failure.
 
     A receipt binds the final workbook and intermediates to this invocation and
     these input bytes. Failed intermediates remain in their own build directory.
+    Fresh mode discards prior review content only when the newly built workbook
+    is validated and ready to replace the existing file.
     """
     project_root, stata_dir, workbook = map(Path, (project_root, stata_dir, workbook))
     build_id = build_id or uuid.uuid4().hex
@@ -518,7 +521,9 @@ def build_from_datasets(project_root: Path, stata_dir: Path, stub: str,
         return "invalid profile build identifier"
     output = project_root / "output"
     stage = output / "builds" / build_id
-    log_lines = [f"Python profile build {build_id} for {stub}"]
+    mode = "fresh" if fresh_workbook else "preserve_reviews"
+    log_lines = [f"Python profile build {build_id} for {stub}",
+                 f"Workbook mode: {mode}"]
 
     def finish(reason: str) -> str:
         log_lines.append(f"FAILED: {reason}" if reason else f"Done. Workbook: {workbook}")
@@ -569,7 +574,9 @@ def build_from_datasets(project_root: Path, stata_dir: Path, stub: str,
             write_profile_csv(profile_rows, profile_csv)
             write_categorical_csv(categorical_rows, categorical_csv)
             scripts = project_root / "scripts"
-            print("   Building workbook and preserving review work.", flush=True)
+            print("   Building a fresh workbook from raw profiles; prior reviews are not carried forward."
+                  if fresh_workbook else "   Building workbook and preserving review work.",
+                  flush=True)
             reason = _run_script(sys.executable, scripts / "build_candidate_mapping.py",
                 ["--project-root", str(project_root), "--output-stub", stub,
                  "--profile-csv", str(profile_csv), "--out-csv", str(candidate_csv),
@@ -581,7 +588,7 @@ def build_from_datasets(project_root: Path, stata_dir: Path, stub: str,
 
             # A distinct filename keeps historical staged books out of discovery.
             staged_book = stage / "review.xlsx"
-            if workbook.exists():
+            if workbook.exists() and not fresh_workbook:
                 shutil.copy2(workbook, staged_book)
             reason = _run_script(sys.executable, scripts / "build_harmonizer_workbook.py",
                 ["--project-root", str(project_root), "--output-stub", stub,
@@ -624,7 +631,8 @@ def build_from_datasets(project_root: Path, stata_dir: Path, stub: str,
             receipt = {"schema_version": 2, "state": "complete", "build_id": build_id,
                        "workbook": workbook.name, "workbook_sha256": workbook_sha,
                        "inputs": inputs, "artifacts": artifacts,
-                       "name_mapping_sha256": sidecar_hashes}
+                       "name_mapping_sha256": sidecar_hashes,
+                       "fresh_workbook": fresh_workbook, "workbook_mode": mode}
             receipt_path = output / f"{stub}_build.json"
             receipt_temp = stage / "receipt.json"
             receipt_temp.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")

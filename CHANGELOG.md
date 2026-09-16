@@ -17,6 +17,45 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-16: Rebuild workbooks explicitly and apply current label recoveries
+
+**What changed.** Prep can rebuild a fresh workbook from the existing raw data
+when `--fresh-workbook` explicitly discards its old labels and review work. The
+old file stays intact until the replacement validates. A separate
+`--apply-proposed-labels` choice writes eligible exact recoveries and model
+proposals into empty workbook cells before relationship checks. Mailbox requests
+record workbook-change consent separately from paid-call consent. Requested work
+that cannot run because its backend, Stata runner or verification time budget is
+unavailable reports failure.
+
+**Why.** An old workbook can contain numeric cells where distinct string codes
+used to be. Guessing which old approval belongs to `01` or `1` is unsafe; an
+explicit fresh rebuild is a different choice from preserving those reviews.
+Labels already recovered from exact sources also need to reach the workbook,
+even though those resolved gaps are excluded from paid model calls.
+
+**What you will see.** Fresh mode is named in the console and build record.
+Applied labels retain `recovered (exact)`, `proposed (sure)` or
+`proposed (unsure)` marks; none becomes human-approved automatically. Raw datasets
+are unchanged, and a failed or concurrent refresh keeps the prior workbook.
+
+## 2026-09-16: Keep assembly key changes consistent and report omitted joins
+
+**What changed.** Assembly scripts resolve key names across each whole merge set
+and check whether uniqueness still holds after earlier joins. Unsafe renames,
+joins without sufficient uniqueness evidence, and dependent appends are held
+for review. Reports list these omissions, and verification of the remaining
+steps is marked partial. Windows guarded Stata uses `/e` to exit unattended.
+
+**Why.** Separate links could rename the same key inconsistently. A key unique
+in an original file may no longer be unique in the assembled data after a join.
+Passing the remaining Stata commands must not hide a dataset left out, and a
+completion dialog must not leave an unattended run waiting indefinitely.
+
+**What you will see.** The reports distinguish executed joins from assembly
+items still needing review. A failed Stata command remains a failure even when
+other joins were successfully verified.
+
 ## 2026-09-16: Record original names during conversion (`c032310`)
 
 **What changed.** Supported native and Nesstar conversions save every original

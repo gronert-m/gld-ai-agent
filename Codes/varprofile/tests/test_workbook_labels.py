@@ -187,6 +187,177 @@ class TestThePlanWritesNothing(WorkbookCase):
         self.assertIn(wl.VALUES_SHEET, outcome["missing"])
 
 
+class TestExactRecoveries(WorkbookCase):
+    def exact_report(self, entries, *, dataset="Data/Stata/hh.dta", name="exact.json"):
+        path = self.tmp / name
+        path.write_text(json.dumps({"dataset": dataset, "variables": entries}), encoding="utf-8")
+        return path
+
+    def exact_entry(self, **changes):
+        return {"variable": "sex", "resolution_kind": "exact",
+                "proposed_variable_label": "Sex from source",
+                "proposed_value_labels": {"1": "Male", "2": "Other text", "9": "Not stated"},
+                "variable_label_source": "Programs/prep.do",
+                "value_labels_source": "Data/Original/hh.sav", **changes}
+
+    def test_exact_recovery_fills_gaps_marks_provenance_and_is_idempotent(self):
+        path = self.exact_report([self.exact_entry()])
+        loaded = wl.load_exact_proposals([path])
+        self.assertEqual(["Programs/prep.do"], loaded["exact_sources"]["variables"][("hh.dta", "sex")])
+        outcome = wl.apply(self.book, loaded)
+        self.assertEqual(3, outcome["filled"])
+        self.assertEqual(3, outcome["recovered_exact"])
+        self.assertEqual(1, outcome["sheets"][wl.PROFILE_SHEET]["recovered_exact"])
+        self.assertEqual(0, outcome["sheets"][wl.PROFILE_SHEET]["sure"])
+        head, rows = self.profile()
+        self.assertEqual(wl.RECOVERED, rows[1][head.index(wl.SOURCE_COLUMN)])
+        head, rows = self.values()
+        self.assertEqual("Male", rows[0][head.index("value_label")])
+        self.assertEqual(wl.RECOVERED, rows[0][head.index(wl.SOURCE_COLUMN)])
+        self.assertEqual("Female", rows[1][head.index("value_label")])
+        self.assertEqual(wl.RAW, rows[1][head.index(wl.SOURCE_COLUMN)])
+        second = wl.apply(self.book, loaded)
+        self.assertFalse(second["written"])
+        self.assertEqual(0, second["recovered_exact"])
+
+    def test_only_exact_rows_with_field_specific_evidence_are_loaded(self):
+        variants = [
+            self.exact_entry(variable="model", resolution_kind="inferred"),
+            self.exact_entry(variable="missing", variable_label_source=None, value_labels_source=None),
+            self.exact_entry(variable="unknown", variable_label_source="unknown source",
+                             value_labels_source="unknown source", resolved_from="other.do"),
+            self.exact_entry(variable="var_only", value_labels_source=None),
+            self.exact_entry(variable="values_only", variable_label_source=None),
+        ]
+        loaded = wl.load_exact_proposals([self.exact_report(variants)])
+        self.assertEqual({("hh.dta", "var_only")}, set(loaded["variables"]))
+        self.assertEqual({("hh.dta", "values_only", code) for code in ("1", "2", "9")},
+                         set(loaded["values"]))
+
+    def test_legacy_resolved_from_is_supported_but_unknown_is_not(self):
+        entry = self.exact_entry(variable_label_source=None, value_labels_source=None,
+                                 resolved_from="Programs/legacy.do")
+        loaded = wl.load_exact_proposals([self.exact_report([entry])])
+        self.assertEqual(wl.RECOVERED, loaded["variables"][("hh.dta", "sex")][1])
+        entry["resolved_from"] = "unknown source"
+        rejected = wl.load_exact_proposals([self.exact_report([entry])])
+        self.assertEqual({}, rejected["variables"])
+        self.assertEqual({}, rejected["values"])
+
+    def test_exact_precedes_model_even_when_numeric_code_spelling_differs(self):
+        exact = self.exact_report([self.exact_entry(proposed_value_labels={"1": "Exact male"})])
+        model = self.tmp / "model.json"
+        model.write_text(json.dumps({"dataset": "Data/Stata/hh.dta", "proposals_sure": [{
+            "variable": "sex", "proposed_variable_label": "Model sex",
+            "proposed_value_labels": {"1": "Model male", "1.0": "Model alias", "9": "Model unknown"},
+        }]}))
+        loaded = wl.load_proposals([model], exact_paths=[exact])
+        self.assertEqual(("Sex from source", wl.RECOVERED), loaded["variables"][("hh.dta", "sex")])
+        outcome = wl.apply(self.book, loaded)
+        self.assertEqual(2, outcome["recovered_exact"])
+        head, rows = self.values()
+        self.assertEqual("Exact male", rows[0][head.index("value_label")])
+        self.assertEqual("Model unknown", rows[2][head.index("value_label")])
+
+    def test_collisions_across_exact_and_model_reports_withhold_both(self):
+        exact = self.exact_report([self.exact_entry()], dataset="Q1/hh.dta")
+        model = self.tmp / "model.json"
+        model.write_text(json.dumps({"dataset": "Q2/hh.dta", "proposals_sure": [{
+            "variable": "sex", "proposed_variable_label": "From Q2"}]}))
+        loaded = wl.load_proposals([model], exact_paths=[exact])
+        self.assertEqual(["hh.dta"], loaded["collided_datasets"])
+        self.assertEqual({}, loaded["variables"])
+        self.assertEqual({}, loaded["values"])
+        self.assertEqual({"variables": {}, "values": {}}, loaded["exact_sources"])
+
+    def test_collisions_between_exact_reports_withhold_both(self):
+        paths = [self.exact_report([self.exact_entry()], dataset=f"{q}/hh.dta", name=f"{q}.json")
+                 for q in ("Q1", "Q2")]
+        loaded = wl.load_exact_proposals(paths)
+        self.assertEqual(["hh.dta"], loaded["collided_datasets"])
+        self.assertEqual({}, loaded["variables"])
+
+    def test_windows_report_paths_and_literal_string_codes_are_preserved(self):
+        codes = ["01", "1", " 1", "NA", "N/A"]
+        self.book = build_workbook(self.tmp / "strings.xlsx",
+            [["hh.dta", "code", "Code", "str3"]],
+            [["hh.dta", "code", "Code", code, None, 2] for code in codes])
+        exact = self.exact_report([self.exact_entry(variable="code",
+            proposed_value_labels={code: f"Label {i}" for i, code in enumerate(codes)})],
+            dataset="Data\\Stata\\hh.dta")
+        loaded = wl.load_exact_proposals([exact])
+        self.assertEqual(set(codes), {key[2] for key in loaded["values"]})
+        outcome = wl.apply(self.book, loaded)
+        self.assertEqual(len(codes), outcome["recovered_exact"])
+        head, rows = self.values()
+        self.assertEqual([f"Label {i}" for i in range(len(codes))],
+                         [row[head.index("value_label")] for row in rows])
+
+    def test_string_recoveries_require_their_own_evidence_not_resolution_kind(self):
+        entries = [{"variable": "code", "resolution_kind": None,
+                    "string_value_labels": {"01": "Leading zero", "1": "Plain one", "NA": "Not applicable"},
+                    "string_labels_source": "Doc/codebook.xml (DDI)",
+                    "proposed_variable_label": "Not independently evidenced"},
+                   {"variable": "missing_source", "string_value_labels": {"1": "Do not apply"},
+                    "resolved_from": "Programs/unrelated.do"},
+                   {"variable": "unknown_source", "string_value_labels": {"1": "Do not apply"},
+                    "string_labels_source": "unknown source"}]
+        loaded = wl.load_exact_proposals([self.exact_report(entries)])
+        expected = {("hh.dta", "code", code) for code in ("01", "1", "NA")}
+        self.assertEqual(expected, set(loaded["values"]))
+        self.assertEqual({}, loaded["variables"])
+        self.assertTrue(all(value[1] == wl.RECOVERED for value in loaded["values"].values()))
+        self.assertEqual({key: "string" for key in expected}, loaded["value_kinds"])
+        self.assertEqual(["Doc/codebook.xml (DDI)"],
+                         loaded["exact_sources"]["values"][("hh.dta", "code", "01")])
+
+    def test_evidenced_string_mappings_fill_only_exact_string_workbook_codes(self):
+        codes = ["01", "1", "NA"]
+        self.book = build_workbook(self.tmp / "string-source.xlsx",
+            [["hh.dta", "code", "Code", "str2"]],
+            [["hh.dta", "code", "Code", code, None, 2] for code in codes])
+        path = self.exact_report([{"variable": "code",
+            "string_value_labels": {"01": "Leading zero", "1": "Plain one", "NA": "Not applicable"},
+            "string_labels_source": "Programs/labels.sps (SPSS syntax)"}])
+        loaded = wl.load_exact_proposals([path])
+        outcome = wl.apply(self.book, loaded)
+        self.assertEqual(3, outcome["recovered_exact"])
+        head, rows = self.values()
+        self.assertEqual(codes, [row[head.index("raw_value")] for row in rows])
+        self.assertEqual(["Leading zero", "Plain one", "Not applicable"],
+                         [row[head.index("value_label")] for row in rows])
+        self.assertTrue(all(row[head.index(wl.SOURCE_COLUMN)] == wl.RECOVERED for row in rows))
+        numeric = build_workbook(self.tmp / "numeric-source.xlsx",
+            [["hh.dta", "code", "Code", "byte"]],
+            [["hh.dta", "code", "Code", 1, None, 2]])
+        before = numeric.read_bytes()
+        with self.assertRaisesRegex(ValueError, "label source type.*conflicts"):
+            wl.apply(numeric, loaded)
+        self.assertEqual(before, numeric.read_bytes())
+
+    def test_conflicting_exact_recoveries_are_rejected(self):
+        paths = [self.exact_report([self.exact_entry(proposed_variable_label=label)], name=f"{i}.json")
+                 for i, label in enumerate(("Sex", "Different concept"))]
+        before = self.book.read_bytes()
+        with self.assertRaisesRegex(ValueError, "conflicting exact label recoveries"):
+            wl.load_exact_proposals(paths)
+        self.assertEqual(before, self.book.read_bytes())
+
+    def test_conflicting_exact_numeric_aliases_are_rejected(self):
+        path = self.exact_report([self.exact_entry(proposed_value_labels={"1": "One", "1.0": "Different"})])
+        before = self.book.read_bytes()
+        with self.assertRaisesRegex(ValueError, "conflicting label proposals"):
+            wl.apply(self.book, wl.load_exact_proposals([path]))
+        self.assertEqual(before, self.book.read_bytes())
+
+    def test_selected_exact_keys_report_only_applied_recoveries(self):
+        path = self.exact_report([self.exact_entry()])
+        outcome = wl.apply(self.book, wl.load_exact_proposals([path]), keys=[("hh.dta", "sex")])
+        self.assertEqual(1, outcome["filled"])
+        self.assertEqual(1, outcome["recovered_exact"])
+        self.assertEqual(0, outcome["sheets"][wl.VALUES_SHEET]["recovered_exact"])
+
+
 class TestWriting(WorkbookCase):
     def apply(self, **kwargs):
         return wl.apply(self.book, self.proposals(**kwargs))

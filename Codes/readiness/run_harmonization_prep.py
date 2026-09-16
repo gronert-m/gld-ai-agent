@@ -131,7 +131,8 @@ def readiness_gate(data_state: str | None, doc_state: str | None) -> str:
 
 
 def build_the_profiles(survey: Path, out_root: Path,
-                       durable_out_root: Path | None = None) -> None:
+                       durable_out_root: Path | None = None, *,
+                       fresh_workbook: bool = False) -> None:
     """Build the variable profile and the categories profile.
 
     A failure here is reported and does NOT stop the run. The completeness
@@ -152,6 +153,8 @@ def build_the_profiles(survey: Path, out_root: Path,
     print("   Creating the variable and category profiles.")
     path_options = ({"durable_out_root": durable_out_root}
                     if durable_out_root != out_root and durable_out_root else {})
+    if fresh_workbook:
+        path_options["fresh_workbook"] = True
     try:
         result = build_profiles.build(survey, out_root, "",
                                       engine="python", **path_options)
@@ -194,8 +197,10 @@ def group_label_proposals(outcome: dict) -> list[dict]:
             if change.get("label") is None:
                 continue
             key = change["key"]
-            # The mark words come from workbook_labels.SURE and UNSURE.
-            word = "sure" if change["mark"] == "proposed (sure)" else "unsure"
+            word = {"proposed (sure)": "sure",
+                    "proposed (unsure)": "unsure",
+                    "recovered (exact)": "from exact source"}.get(
+                        change["mark"], str(change["mark"]))
             if len(key) == 3:
                 text = f'{key[1]} = {change.get("raw_value", key[2])}: "{change["label"]}" ({word})'
             else:
@@ -263,7 +268,8 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
                              metadata_dir: Path,
                              kinds: frozenset = frozenset(
                                  {"variables", "values"}), *,
-                             output_roots: tuple[Path, Path] | None = None) -> None:
+                             output_roots: tuple[Path, Path] | None = None,
+                             apply_proposals: bool = False) -> None:
     """Offer each proposed label for acceptance, grouped per dataset.
 
     The raw datasets are never touched. The workbook is the profiler's
@@ -283,10 +289,15 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
     skipped label group is not one. SPEND_QUESTION declines go to the
     data log for the same reason.
 
-    A run with no keyboard writes nothing and logs nothing. A logged
-    decline is a person's decision, and silence has no person behind it.
+    Without explicit --apply-proposed-labels consent, a run with no
+    keyboard writes nothing and logs nothing. With that consent, all
+    eligible sure and unsure proposals are applied with their original
+    proposed markers; this does not mark them as reviewed.
     """
     if not kinds or not label_gaps:
+        if apply_proposals:
+            board_row("ok", "labels into the variable profile",
+                      "0 labels written; no eligible label proposals")
         return
     try:
         sys.path.insert(0, str(CODES / "varprofile"))
@@ -298,7 +309,37 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
 
     reports = [Path(target) / "document_label_proposals.json"
                for _, target in label_gaps]
-    proposals = workbook_labels.load_proposals(reports)
+    exact_reports = [Path(target) / "variable_completeness.json"
+                     for _, target in label_gaps]
+    try:
+        if apply_proposals:
+            # The interactive reader can omit damaged reports while offering
+            # others. An unattended write must make that omission explicit.
+            for document_report, exact_report in zip(reports, exact_reports):
+                available = [p for p in (document_report, exact_report)
+                             if p.is_file()]
+                if not available:
+                    raise ValueError(f"no label reports in {exact_report.parent}")
+                for report in available:
+                    content = json.loads(report.read_text(encoding="utf-8"))
+                    if not isinstance(content, dict):
+                        raise ValueError(f"{report.name} is not a label report")
+                    if not isinstance(content.get("dataset"), str) or not content["dataset"].strip():
+                        raise ValueError(f"{report.name} has no dataset identity")
+                    fields = (("variables",) if report == exact_report
+                              else ("proposals_sure", "proposals_unsure"))
+                    if any(not isinstance(content.get(field), list) for field in fields):
+                        raise ValueError(f"{report.name} has malformed label entries")
+                    if content.get("status") in {
+                            "model_call_failed", "model_output_invalid"}:
+                        raise ValueError(f"{report.name}: {content['status']}")
+        proposals = (workbook_labels.load_proposals(reports, exact_paths=exact_reports)
+                     if apply_proposals else workbook_labels.load_proposals(reports))
+    except Exception as exc:  # noqa: BLE001
+        print(f"   labels not written: proposals could not be read ({exc})")
+        board_row("FAIL", "labels into the variable profile",
+                  "0 labels written; proposal reports could not be read")
+        return
     # The person consented per kind. Emptying the other kind here
     # filters the plan, the chooser, and the write in one move.
     if "variables" not in kinds:
@@ -311,7 +352,14 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
               "Writing either one's labels could land them in the other's "
               "cells, so BOTH are held back. Rename one file, or run with "
               "one dataset's report at a time.")
+    if apply_proposals and proposals.get("collided_datasets"):
+        board_row("FAIL", "labels into the variable profile",
+                  "0 labels written; ambiguous dataset names in proposals")
+        return
     if not proposals["variables"] and not proposals["values"]:
+        if apply_proposals:
+            board_row("ok", "labels into the variable profile",
+                      "0 labels written; no eligible label proposals")
         return
 
     books = [Path(override)] if override else workbook_labels.find_workbooks(survey)
@@ -331,12 +379,18 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
     if not books:
         print("   no harmonizer workbook under this survey's Work folder.")
         print("   Run the variable profiler first, or pass --workbook <path>.")
+        if apply_proposals:
+            board_row("FAIL", "labels into the variable profile",
+                      "0 labels written; no harmonizer workbook found")
         return
     if len(books) > 1:
         print(f"   {len(books)} harmonizer workbooks found, so none was "
               "chosen. Name the one you mean with --workbook:")
         for book in books:
             print(f"     {book}")
+        if apply_proposals:
+            board_row("FAIL", "labels into the variable profile",
+                      "0 labels written; multiple harmonizer workbooks found")
         return
 
     book = books[0]
@@ -348,9 +402,19 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
         return
     for sheet in outcome["missing"]:
         print(f"   {book.name} has no {sheet} sheet, so it was left alone.")
+    if apply_proposals:
+        needed_sheets = ({workbook_labels.PROFILE_SHEET} if proposals["variables"]
+                         else set()) | ({workbook_labels.VALUES_SHEET}
+                                        if proposals["values"] else set())
+        if needed_sheets.intersection(outcome["missing"]):
+            board_row("FAIL", "labels into the variable profile",
+                      "0 labels written; required workbook sheets are missing")
+            return
     if not outcome["filled"]:
-        print(f"   {book.name}: every label cell the proposals cover is "
-              "already filled. Nothing to write.")
+        print(f"   {book.name}: no eligible blank label cells match the "
+              "proposals. Nothing to write.")
+        board_row("ok", "labels into the variable profile",
+                  "0 labels written; no eligible blank cells matched")
         return
 
     try:
@@ -368,6 +432,43 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
 
     groups = group_label_proposals(outcome)
     total = outcome["filled"]
+
+    def apply_selected(chosen_keys: list[tuple]) -> None:
+        try:
+            written = workbook_labels.apply(book, proposals, keys=chosen_keys)
+        except Exception as exc:  # noqa: BLE001
+            print(f"   FAILED to write {book.name}: {type(exc).__name__}: {exc}")
+            board_row("FAIL", "labels into the variable profile",
+                      f"could not write {book.name}")
+            return
+        print(f"   {book.name}: {written['filled']} label(s) written, "
+              f"{written['marked_raw']} row(s) marked as raw.")
+        sure = sum(sheet.get("sure", 0) for sheet in written["sheets"].values())
+        unsure = sum(sheet.get("unsure", 0) for sheet in written["sheets"].values())
+        exact = sum(change.get("label") is not None
+                    and change.get("mark") == "recovered (exact)"
+                    for sheet in written["sheets"].values()
+                    for change in sheet.get("changes", []))
+        board_row("ok", "labels into the variable profile",
+                  f"{written['filled']} labels written ({sure} sure, "
+                  f"{unsure} unsure, {exact} exact); source markers retained")
+        skipped = total - len(chosen_keys)
+        if skipped:
+            print(f"   {skipped} proposed label(s) skipped. They stay in the "
+                  "reports, and a later run offers them again.")
+
+    if apply_proposals:
+        chosen_keys = [item["key"] for group in groups for item in group["items"]]
+        print(f"   --apply-proposed-labels explicitly authorizes writing "
+              f"all {len(chosen_keys)} eligible label(s); "
+              "proposed confidence and exact-source markers are retained.")
+        record_consent(f"write {len(chosen_keys)} of {total} proposed "
+                       f"label(s) into {book.name}", True,
+                       labels=len(chosen_keys),
+                       consent_source="--apply-proposed-labels")
+        apply_selected(chosen_keys)
+        return
+
     print(f"   {total} proposed label(s) for {book.name}, in {len(groups)} "
           "dataset group(s). Choose per group; one typed yes at the end "
           "covers the chosen set.")
@@ -451,18 +552,7 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
                    f"label(s) into {book.name}", True,
                    labels=len(chosen_keys))
     record_group_declines(True)
-    try:
-        written = workbook_labels.apply(book, proposals, keys=chosen_keys)
-    except Exception as exc:  # noqa: BLE001
-        print(f"   FAILED to write {book.name}: {type(exc).__name__}: {exc}")
-        board_row("FAIL", "labels into the variable profile", f"could not write {book.name}")
-        return
-    print(f"   {book.name}: {written['filled']} label(s) written, "
-          f"{written['marked_raw']} row(s) marked as raw.")
-    skipped = total - len(chosen_keys)
-    if skipped:
-        print(f"   {skipped} proposed label(s) skipped. They stay in the "
-              "reports, and a later run offers them again.")
+    apply_selected(chosen_keys)
 
 
 GAP_NAME_CAP = 8
@@ -649,6 +739,9 @@ def verification_row(outcome: dict) -> tuple[str, str]:
     """
     verified = len(outcome.get("steps") or [])
     kind = outcome.get("outcome")
+    if kind == "partial":
+        held = len(outcome.get("assembly_skipped") or [])
+        return "review", f"{verified} step(s) verified; {held} assembly item(s) held for review"
     if kind == "verified":
         return "ok", f"{verified} step(s) verified"
     if kind == "failed":
@@ -683,6 +776,13 @@ def verification_markdown(outcome: dict) -> str:
                          f"{step_result_words(step)} |")
         lines.append("")
     kind = outcome.get("outcome")
+    held = outcome.get("assembly_skipped") or []
+    if held:
+        lines += ["Assembly items held for review (not verified):", ""]
+        for item in held:
+            lines.append(f"- {item.get('set', '?')}: {item.get('dataset') or item.get('kind', '?')}: "
+                         f"{item.get('reason', 'review required')}")
+        lines.append("")
     if kind == "failed":
         lines += [f"The run failed. {failure_words(outcome.get('failure') or {})}", ""]
     elif kind == "timed_out":
@@ -754,9 +854,9 @@ def watcher_budget_refusal(run_started: float,
             "does not fit the rest")
 
 
-def _skip_verification(reason: str) -> None:
-    print(f"   skipped: {reason}.")
-    board_row("skip", VERIFY_STEP, reason)
+def _skip_verification(reason: str, *, required: bool = False) -> None:
+    print(f"   {'not verified' if required else 'skipped'}: {reason}.")
+    board_row("FAIL" if required else "skip", VERIFY_STEP, reason)
 
 
 def verify_assembly_pass(survey: Path, metadata_dir: Path, *,
@@ -782,16 +882,16 @@ def verify_assembly_pass(survey: Path, metadata_dir: Path, *,
         return
     stata_exe, _why = find_stata()
     if not stata_exe:
-        _skip_verification("Stata was not found on this machine")
+        _skip_verification("Stata was not found on this machine", required=consented_by_flag)
         return
     stata_exec, why_not = _load_stata_exec()
     if stata_exec is None:
         _skip_verification("the guarded Stata runner is not available "
-                           f"yet ({why_not})")
+                           f"yet ({why_not})", required=consented_by_flag)
         return
     budget_refusal = watcher_budget_refusal(run_started)
     if budget_refusal:
-        _skip_verification(budget_refusal)
+        _skip_verification(budget_refusal, required=consented_by_flag)
         return
     if consented_by_flag:
         print("   --verify-assembly was given; the flag is the consent.")
@@ -822,6 +922,9 @@ def verify_assembly_pass(survey: Path, metadata_dir: Path, *,
         "steps": [],
         "failure": None,
     }
+    relationships = load_json(Path(metadata_dir) / "dataset_relationships.json")
+    if isinstance(relationships, dict) and relationships.get("assembly_skipped"):
+        outcome["assembly_skipped"] = relationships["assembly_skipped"]
     try:
         # stata_exec.run_guarded runs the staged do-file under the
         # five-part guard (read-only Data, cwd in Work/stata_scratch,
@@ -879,6 +982,10 @@ def verify_assembly_pass(survey: Path, metadata_dir: Path, *,
             outcome["outcome"] = "verified"
         else:
             outcome["outcome"] = "no_sentinel"
+
+    if (outcome.get("assembly_skipped")
+            and outcome.get("outcome") in {"verified", "no_sentinel"}):
+        outcome["outcome"] = "partial"
 
     try:
         write_verification_sidecars(outcome, Path(metadata_dir))
@@ -1229,14 +1336,14 @@ def interpretation_pass(survey: Path, metadata_dir: Path,
         return
     components = consider_components(report)
     if backend is None:
-        print("   skipped: no model backend.")
-        board_row("skip", INTERPRET_STEP, "no model backend")
+        print("   not run: no model backend.")
+        board_row("FAIL" if live_flag is True else "skip", INTERPRET_STEP, "no model backend")
         return
     interp, why_not = _load_interpret_module()
     if interp is None:
         print("   skipped: the interpretation module is not available "
               f"yet ({why_not}).")
-        board_row("skip", INTERPRET_STEP, "module not available")
+        board_row("FAIL" if live_flag is True else "skip", INTERPRET_STEP, "module not available")
         return
     stata_dir = _find_stata_dir(survey)
     if stata_dir is None:
@@ -1385,6 +1492,14 @@ def main(argv: list[str] | None = None) -> int:
                         help="build only the Python variable and category profiles; "
                              "skip the readiness gate, model calls, assembly checks, "
                              "and chat")
+    parser.add_argument("--fresh-workbook", action="store_true",
+                        help="rebuild the workbook from raw datasets without carrying "
+                             "forward old labels, notes or approvals; replace the old "
+                             "workbook only after the new build validates")
+    parser.add_argument("--apply-proposed-labels", action="store_true",
+                        help="write recovered and generated label proposals into empty "
+                             "workbook cells without keyboard prompts; keep source and "
+                             "uncertainty marks. Requires --labels-live")
     parser.add_argument("--labels-live", dest="labels_live", action="store_true",
                         help="propose labels against the live model backend. "
                              "On by default, and it asks first because the "
@@ -1424,9 +1539,15 @@ def main(argv: list[str] | None = None) -> int:
                         default="company", help="which model answers the agent")
     parser.set_defaults(labels_live=None, interpret_live=None)
     args = parser.parse_args(argv)
-    if args.profiles_only and (args.labels_live or args.interpret_live or args.verify_assembly):
+    if args.profiles_only and (args.labels_live or args.interpret_live or args.verify_assembly
+                              or args.apply_proposed_labels):
         parser.error("--profiles-only cannot be combined with --labels-live, "
-                     "--interpret-live, or --verify-assembly")
+                     "--interpret-live, --verify-assembly, or --apply-proposed-labels")
+    if args.fresh_workbook and args.workbook:
+        parser.error("--fresh-workbook cannot be combined with --workbook; "
+                     "label completion must target the newly built workbook")
+    if args.apply_proposed_labels and args.labels_live is not True:
+        parser.error("--apply-proposed-labels requires --labels-live")
     survey = args.survey_dir.resolve()
     if not survey.is_dir():
         sys.exit(f"not a folder: {survey}")
@@ -1457,9 +1578,11 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     ui.styled(f"harmonization prep · {survey.name} · {stamp}", "bold cyan")
     ui.styled(f"reports: {durable_out_root}", "dim", wrap=False)
+    profile_options = ({"fresh_workbook": True}
+                       if getattr(args, "fresh_workbook", False) else {})
 
     if getattr(args, "profiles_only", False):
-        build_the_profiles(survey, out_root, durable_out_root)
+        build_the_profiles(survey, out_root, durable_out_root, **profile_options)
         ui.step("summary")
         print_board()
         failed = any(mark == "FAIL" for mark, _, _, _ in _PREP_BOARD)
@@ -1488,7 +1611,7 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
         ui.styled("Set WB_TEAM_NAME for the bank gateway, or ANTHROPIC_API_KEY "
                   "for the Anthropic API.", "dim")
 
-    build_the_profiles(survey, out_root, durable_out_root)
+    build_the_profiles(survey, out_root, durable_out_root, **profile_options)
     profile_failed = any(mark == "FAIL" and step == "variable and categories profile"
                          for mark, step, _, _ in _PREP_BOARD)
 
@@ -1511,6 +1634,7 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
         sys.path.remove(varprofile_dir)
 
     label_gaps: list[tuple[Path, Path]] = []
+    current_label_sources: list[tuple[Path, Path]] = []
     completeness_started = time.perf_counter()
     totals = {"variables": 0, "complete": 0, "unresolved": 0, "failed": 0}
     datasets: list[Path] = []
@@ -1535,6 +1659,10 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
                 summary = varcomplete.check(survey, dataset)
                 target = varcomplete.output_dir_for(
                     dataset, survey, completeness_root, several=len(datasets) > 1)
+                # Invalidate earlier proposals before any model setup can fail.
+                _remove_current_outputs(target, ("document_label_proposals.json",
+                                                 "document_label_proposals.md",
+                                                 "apply_labels_FROM_DOCS_PROPOSED.do"))
                 varcomplete.write_reports(summary, target)
                 do_file = varcomplete.write_apply_labels_do(summary, dataset, target)
             except Exception as exc:
@@ -1543,6 +1671,7 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
                 rows.append([(dataset.name, "bold"), "-", "-", "-", "-",
                              ("FAILED", "bold red"), f"[{len(notes)}]"])
                 continue
+            current_label_sources.append((dataset, target))
             counts = summary["counts"]
             totals["variables"] += counts["variables"]
             totals["complete"] += counts["complete"]
@@ -1576,8 +1705,6 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
                         dataset.name,
                         "text-coded variable(s); the fix is to encode",
                         encode))
-            elif varproposals is not None:
-                varproposals.remove_stale_outputs(target)
         if rows:
             gapped = sum(1 for r in rows if _as_int(r[5][0]) > 0)
             print(f"{len(datasets)} datasets: {totals['variables']} variables, "
@@ -1646,9 +1773,11 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
         board_row("skip", "label proposals", labels_reason or "every variable is resolved")
     elif varproposals is None:
         print("   label proposals skipped: the module could not be imported")
-        board_row("skip", "label proposals", "module could not be imported")
+        board_row("FAIL" if args.labels_live is True else "skip",
+                  "label proposals", "module could not be imported")
     elif not labels_approved:
-        board_row("skip", "label proposals", labels_skip_reason)
+        board_row("FAIL" if args.labels_live is True and backend is None else "skip",
+                  "label proposals", labels_skip_reason)
     else:
         ui.step("label proposals")
         proposals_started = time.perf_counter()
@@ -1666,6 +1795,9 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
             sure = unsure = failed = unreadable = empty = 0
             for dataset, target in label_gaps:
                 try:
+                    # A failed current model call must not leave an earlier
+                    # report available for unattended label application.
+                    varproposals.remove_stale_outputs(target)
                     outcome = varproposals.run(
                         survey, target / "variable_completeness.json", target, adapter)
                 except Exception as exc:
@@ -1694,6 +1826,22 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
             board_row(mark, "label proposals", finding,
                       format_elapsed(time.perf_counter() - proposals_started))
 
+    # Apply current labels before the independent relationship/assembly checks.
+    if profile_failed:
+        board_row("skip", "labels into the variable profile",
+                  "the profile refresh failed; the existing workbook was left unchanged")
+    else:
+        apply_proposals = getattr(args, "apply_proposed_labels", False)
+        write_options = {"apply_proposals": True} if apply_proposals else {}
+        write_labels_to_workbook(survey, current_label_sources if apply_proposals else label_gaps,
+                                 getattr(args, "workbook", None), metadata_dir,
+                                 kinds=frozenset({"variables", "values"}) if apply_proposals else frozenset(
+                                     ({"variables"} if fill_variables else set())
+                                     | ({"values"} if fill_categories else set())),
+                                 output_roots=(durable_out_root, out_root)
+                                 if durable_out_root != out_root else None,
+                                 **write_options)
+
     # -- dataset relationships: consider or dismiss, merge, append ----------
     started = time.perf_counter()
     _remove_stale_interpretation(metadata_dir)
@@ -1715,18 +1863,6 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
         reason = "the current relationships check failed"
         board_row("skip", INTERPRET_STEP, reason)
         board_row("skip", VERIFY_STEP, reason)
-
-    if profile_failed:
-        board_row("skip", "labels into the variable profile",
-                  "the profile refresh failed; the existing workbook was left unchanged")
-    else:
-        write_labels_to_workbook(survey, label_gaps,
-                                 getattr(args, "workbook", None), metadata_dir,
-                                 kinds=frozenset(
-                                     ({"variables"} if fill_variables else set())
-                                     | ({"values"} if fill_categories else set())),
-                                 output_roots=(durable_out_root, out_root)
-                                 if durable_out_root != out_root else None)
 
     ui.step("summary")
     print_board()

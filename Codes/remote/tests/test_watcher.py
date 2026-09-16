@@ -128,6 +128,33 @@ class WatcherCase(unittest.TestCase):
         self.assertEqual(0, status["exit_code"])
         self.assertIn("--no-docs", seen["command"])
 
+    def test_workbook_flags_require_separate_specific_consent(self):
+        for flag, kind in watcher.WORKBOOK_CHANGE_FLAGS.items():
+            for consent in (None, [], kind, {kind: True}, ["unrelated"], [True]):
+                with self.subTest(flag=flag, consent=consent):
+                    status = watcher.run_request(self.write_request(
+                        command="harmonization-prep", args=[flag],
+                        billable_ok=["labels", "interpretation"], file_changes_ok=consent),
+                        runner=lambda *a, **k: self.fail("must not run"))
+                    self.assertIn("file_changes_ok", status["refused"])
+            seen = []
+            def run(command, **kwargs):
+                seen.extend(command)
+                return mock.Mock(returncode=0, stdout="", stderr="")
+            status = watcher.run_request(self.write_request(
+                command="harmonization-prep", args=[flag], file_changes_ok=[kind],
+                requested_by="angelo"), runner=run)
+            self.assertEqual(0, status["exit_code"])
+            self.assertIn(flag, seen)
+            self.assertEqual([kind], status["file_changes_ok"])
+            self.assertEqual("angelo", status["requested_by"])
+
+    def test_workbook_consent_does_not_admit_flags_for_other_commands(self):
+        request = self.write_request(command="harmonization-readiness",
+            args=["--fresh-workbook"], file_changes_ok=["fresh-workbook"])
+        status = watcher.run_request(request, runner=lambda *a, **k: self.fail("must not run"))
+        self.assertIn("refused", status)
+
     def test_a_non_flag_arg_is_refused(self):
         status = watcher.run_request(
             self.write_request(args=["; del *"]),
