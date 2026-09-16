@@ -896,6 +896,119 @@ def _console_output(stdout, stderr) -> str:
     return out + ("\n--- stderr ---\n" + err if err else "")
 
 
+def _diagnostics_only_diff(before: str, after: str) -> bool:
+    """Allow regular diagnostic files only, including an empty net diff.
+
+    Disable rename detection so both sides of a move remain visible. Raw
+    modes also exclude symlinks and submodules; Git control files are not
+    diagnostic messages, even when placed inside the mailbox directory.
+    """
+    result = _git_capture("diff", "--raw", "--no-abbrev", "--no-renames",
+                          "-z", before, after, "--")
+    if result.returncode != 0:
+        return False
+    fields = result.stdout.split("\0")
+    if fields.pop() != "" or len(fields) % 2:
+        return False
+    for header, path in zip(fields[::2], fields[1::2]):
+        parts = header.split()
+        if (len(parts) != 5 or not parts[0].startswith(":")):
+            return False
+        if parts[0][1:] not in {"000000", "100644"} or parts[1] not in {"000000", "100644"}:
+            return False
+        if (not path.startswith("runs/diagnostics/") or "\\" in path
+                or any(part.startswith(".") or not part for part in path.split("/"))):
+            return False
+    return True
+
+
+def _push_progress_over_diagnostics() -> bool:
+    """Reconcile a diagnostic-only remote update without touching live files.
+
+    merge-tree and commit-tree create objects only: no checkout, index,
+    MERGE_HEAD, hooks or merge-abort recovery. The remote receives the merge,
+    while this branch stays on its own progress commits until the child ends.
+    Each later snapshot can merge the same way because the prior snapshot is
+    a parent of the published merge. Older Git versions simply defer delivery.
+    """
+    code, branch = _git_output("symbolic-ref", "--quiet", "HEAD")
+    branch = branch.strip()
+    if code != 0 or not branch.startswith("refs/heads/"):
+        return False
+    result = _git_capture("for-each-ref",
+                          "--format=%(refname)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(objectname)%00%(upstream)",
+                          branch)
+    records = [line.split("\0") for line in result.stdout.splitlines()]
+    records = [row for row in records if len(row) == 5 and row[0] == branch]
+    if result.returncode != 0 or len(records) != 1:
+        return False
+    _, remote, remote_branch, head, upstream_ref = records[0]
+    oid = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+    if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", remote)
+            or not remote_branch.startswith("refs/heads/")
+            or not upstream_ref.startswith("refs/remotes/")
+            or not oid.fullmatch(head)):
+        return False
+    # Fetch objects and refs only. In particular, never recurse into a
+    # submodule's working tree while the command is still running.
+    if _git("fetch", "--no-tags", "--recurse-submodules=no", "--", remote) != 0:
+        return False
+    code, upstream = _git_output("rev-parse", "--verify", upstream_ref + "^{commit}")
+    upstream = upstream.strip()
+    if code != 0 or not oid.fullmatch(upstream):
+        return False
+    code, bases = _git_output("merge-base", "--all", head, upstream)
+    bases = bases.splitlines()
+    if code != 0 or len(bases) != 1 or not oid.fullmatch(bases[0]):
+        return False
+    base = bases[0]
+    if not _diagnostics_only_diff(base, upstream):
+        _say("progress upload deferred: incoming changes extend beyond the "
+             "diagnostic mailbox; the live checkout is unchanged.")
+        return False
+    if base == head:
+        # A timed-out push may already have delivered this snapshot.
+        _say("saved progress is already present upstream; live files unchanged.")
+        return True
+    if base == upstream:
+        # There is no foreign history to merge; retry the pinned snapshot.
+        return _git("push", "--", remote, f"{head}:{remote_branch}") == 0
+    # Local diagnostic edits could conflict or invoke a configured merge
+    # driver. Those are left for normal reconciliation after the child exits.
+    if _git_capture("diff", "--quiet", base, head, "--", "runs/diagnostics/").returncode != 0:
+        _say("progress upload deferred: local diagnostic changes need "
+             "reconciliation after the command ends.")
+        return False
+    merged = _git_capture("-c", "merge.renames=false", "merge-tree",
+                          "--write-tree", "--no-messages", head, upstream)
+    tree = merged.stdout.strip()
+    if merged.returncode != 0 or not oid.fullmatch(tree):
+        _say("progress upload deferred: this Git could not build the "
+             "diagnostic-only merge; the live checkout is unchanged.")
+        return False
+    # Validate the actual merge output, not just the incoming changes.
+    if not _diagnostics_only_diff(head, tree):
+        _say("progress upload deferred: the merged tree would change files "
+             "outside the diagnostic mailbox.")
+        return False
+    committed = _git_capture("-c", "commit.gpgSign=false", "commit-tree", tree,
+                             "-p", head, "-p", upstream, "-m",
+                             "Reconcile diagnostics with live run progress")
+    commit = committed.stdout.strip()
+    if committed.returncode != 0 or not oid.fullmatch(commit):
+        return False
+    # Pin both reviewed parents. A concurrent remote update makes this
+    # ordinary, non-forced push fail; the next observation retries afresh.
+    code, current_head = _git_output("rev-parse", "--verify", "HEAD")
+    if code != 0 or current_head.strip() != head:
+        return False
+    if _git("push", "--", remote, f"{commit}:{remote_branch}") != 0:
+        _say("progress merge is saved as a Git object; upload will be retried.", err=True)
+        return False
+    _say("progress uploaded with concurrent diagnostics; live files and index unchanged.")
+    return True
+
+
 def _publish_progress(folder: Path, push_logs: bool) -> None:
     """Push an observed snapshot without changing code under a live child."""
     if _tick is None or not _tick.publish_progress:
@@ -906,12 +1019,13 @@ def _publish_progress(folder: Path, push_logs: bool) -> None:
     paths = [str(path) for path in paths if path.is_file()]
     _tick.progress_git = True
     try:
-        # Retry a rejected snapshot before making another commit. Pulling or
-        # rebasing here could replace modules that the child has yet to import.
+        # Retry a rejected snapshot before making another commit. A normal
+        # pull/rebase could replace modules that the child has yet to import.
         ahead = _commits_ahead()
         if ahead is None:
             return
         if ahead and _git("push") != 0:
+            _push_progress_over_diagnostics()
             return
         if _git("add", "--", *paths) != 0:
             return
@@ -919,7 +1033,8 @@ def _publish_progress(folder: Path, push_logs: bool) -> None:
                 f"Run progress: {folder.name}", "--", *paths) != 0:
             return
         if _git("push") != 0:
-            _say("progress is saved locally; upload will be retried.", err=True)
+            if not _push_progress_over_diagnostics():
+                _say("progress is saved locally; upload will be retried.", err=True)
     except Exception as exc:
         _say(f"progress upload failed: {type(exc).__name__}: {exc}; "
              "the command continues and its console stays local.", err=True)
