@@ -211,9 +211,12 @@ def _identity_args_error(request: dict, extra: list[str]) -> str | None:
 # never join ALLOWED_REQUEST_FLAGS; the recorded consent is the only
 # door.
 BILLABLE_FLAGS = {"--labels-live": "labels",
-                  "--interpret-live": "interpretation"}
+                  "--interpret-live": "interpretation",
+                  "--applicability-live": "applicability",
+                  "--assemble-live": "assembly"}
 WORKBOOK_CHANGE_FLAGS = {"--fresh-workbook": "fresh-workbook",
-                         "--apply-proposed-labels": "apply-proposed-labels"}
+                         "--apply-proposed-labels": "apply-proposed-labels",
+                         "--write-assembly": "write-assembly"}
 
 
 def _recorded_consents(request: dict, field: str) -> set[str]:
@@ -252,7 +255,12 @@ ARTIFACT_NAMES = ("data_log.md", "doc_log.md", "data_check.md",
                   "merge_investigations.json",
                   "merge_investigations.md",
                   "dataset_interpretation.json",
-                  "dataset_interpretation.md")
+                  "dataset_interpretation.md",
+                  "variable_applicability.json",
+                  "variable_applicability.md",
+                  "assembly_agent.json",
+                  "assembly_agent.md",
+                  "agent_hypotheses.json")
 
 
 # ---------------------------------------------------------------------

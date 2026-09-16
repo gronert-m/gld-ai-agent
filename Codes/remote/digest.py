@@ -15,7 +15,11 @@ The brief reads its facts in this order:
   2. The run's own report files in JSON form: doc_check_screen.json
      (the doc state word), proposed_actions.json (pending actions),
      variable_completeness.json (unresolved counts, both the flat
-     and the per-dataset layout), dataset_relationships.json (issues).
+     and the per-dataset layout), dataset_relationships.json
+     (issues), assembly_verification.json, merge_investigations.json,
+     dataset_interpretation.json, variable_applicability.json
+     (accepted against unmatched concepts), and assembly_agent.json
+     (the agent status and the hypothesis count).
   3. console.log, only for the stable lines the reports do not carry:
      "Data check for <survey>: <STATE>", "Doc check for <survey>:
      <STATE>", "readiness: <verdict>", and the first error line after
@@ -63,7 +67,9 @@ HEADLINE_JSON_NAMES = ("doc_check_screen.json", "proposed_actions.json",
                        "dataset_relationships.json",
                        "assembly_verification.json",
                        "merge_investigations.json",
-                       "dataset_interpretation.json")
+                       "dataset_interpretation.json",
+                       "variable_applicability.json",
+                       "assembly_agent.json")
 
 # The digest's own outputs and the watcher's bookkeeping files. They
 # are not "files that rode back" and stay out of the file lists.
@@ -263,6 +269,14 @@ def _headline_lines(fresh_reports: list[tuple[Path, dict]]) -> list[str]:
             phrase = _interpretation_phrase(data)
             if phrase:
                 lines.append("- " + phrase)
+        elif path.name == "variable_applicability.json":
+            phrase = _applicability_phrase(data)
+            if phrase:
+                lines.append("- " + phrase)
+        elif path.name == "assembly_agent.json":
+            phrase = _agent_phrase(data)
+            if phrase:
+                lines.append("- " + phrase)
     return lines
 
 
@@ -352,6 +366,59 @@ def _interpretation_phrase(data: dict) -> str:
             rejected += 1
     return (f"Interpretation: {len(proposals)} proposal(s), {confirmed} "
             f"confirmed by measurement, {rejected} rejected.")
+
+
+def _applicability_count(data: dict, key: str, list_name: str):
+    """One applicability count, from either layout.
+
+    A counts dict entry wins. When the file carries no counts dict,
+    the length of the named top-level list stands in. None means the
+    file holds neither, and the caller decides what that means.
+    """
+    counts = data.get("counts")
+    if isinstance(counts, dict) and isinstance(counts.get(key), int):
+        return counts[key]
+    section = data.get(list_name)
+    if isinstance(section, list):
+        return len(section)
+    return None
+
+
+def _applicability_phrase(data: dict) -> str:
+    """The applicability outcome: accepted concepts against unmatched.
+
+    The counts come from variable_applicability.json, because the
+    pass writes its outcomes into that file. Zero counts still
+    render, because a pass that accepted nothing is news. A record
+    with no readable count returns "" and the brief says nothing.
+    """
+    accepted = _applicability_count(data, "accepted", "acceptances")
+    unmatched = _applicability_count(data, "unmatched", "unmatched")
+    if accepted is None and unmatched is None:
+        return ""
+    return (f"Applicability: {accepted or 0} concept(s) accepted, "
+            f"{unmatched or 0} unmatched.")
+
+
+def _agent_phrase(data: dict) -> str:
+    """The assembly agent outcome: the status and the hypothesis count.
+
+    The status and the submission live in assembly_agent.json, the
+    file the agent run writes. The count reads the submission's
+    hypotheses first, then a top-level hypotheses list. A record
+    with no status returns "" and the brief says nothing.
+    """
+    status = str(data.get("status") or "").strip()
+    if not status:
+        return ""
+    submission = data.get("submission")
+    hypotheses = submission.get("hypotheses") \
+        if isinstance(submission, dict) else None
+    if not isinstance(hypotheses, list):
+        hypotheses = data.get("hypotheses")
+    count = len(hypotheses) if isinstance(hypotheses, list) else 0
+    return (f"Assembly agent: {status.replace('_', ' ')}, "
+            f"{count} hypothesis(es).")
 
 
 def build_brief(result_dir: Path) -> str:

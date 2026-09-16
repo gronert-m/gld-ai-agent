@@ -687,6 +687,755 @@ class TestCurrentRunResults(unittest.TestCase):
         self.assertEqual("ok", prep._PREP_BOARD[-1][0])
 
 
+# ---------------------------------------------------------------------------
+# the agentic prep additions: the applicability pass, the assembly agent,
+# the four flags, the window gates, and the write-assembly amendment
+# ---------------------------------------------------------------------------
+
+import importlib.util  # noqa: E402
+import os  # noqa: E402
+import subprocess  # noqa: E402
+import time  # noqa: E402
+import types  # noqa: E402
+
+TESTS_DIR = Path(__file__).resolve().parent
+if str(TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR))
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+BASE_COMMIT = "309d473"
+
+DO_TAIL = ("* When you agree with all of the above:\n"
+           '* save "assembled_survey.dta", replace\n')
+
+
+def _dummy_survey(root: Path, datasets: int) -> tuple[Path, Path]:
+    """A survey skeleton with N unreadable .dta and a metadata folder."""
+    survey = root / "AGT_2026_LFS"
+    stata = survey / "AGT_2026_LFS_V01_M" / "Data" / "Stata"
+    stata.mkdir(parents=True)
+    for i in range(datasets):
+        (stata / f"part{i}.dta").write_bytes(b"dta fixture; never read")
+    metadata = survey / "Work" / "harmonization-readiness" / "metadata"
+    metadata.mkdir(parents=True)
+    return survey, metadata
+
+
+def _log_entries(metadata: Path) -> list[dict]:
+    path = metadata / "data_log.jsonl"
+    if not path.is_file():
+        return []
+    return [json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()]
+
+
+def _consents(metadata: Path) -> list[dict]:
+    return [e for e in _log_entries(metadata) if e.get("kind") == "consent"]
+
+
+def _board_rows(step: str) -> list[tuple]:
+    return [row for row in prep._PREP_BOARD if row[1] == step]
+
+
+class TestNewFlags(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.survey = Path(self.tmp.name) / "GEO_2024_LFS"
+        (self.survey / "Data" / "Stata").mkdir(parents=True)
+
+    def test_profiles_only_refuses_each_new_live_flag(self):
+        for flag in ("--applicability-live", "--assemble-live",
+                     "--write-assembly"):
+            with self.subTest(flag=flag), \
+                    mock.patch.object(prep, "ensure_dependencies") as setup, \
+                    contextlib.redirect_stderr(io.StringIO()) as errors:
+                with self.assertRaises(SystemExit) as caught:
+                    prep.main([str(self.survey), "--profiles-only", flag])
+                self.assertEqual(2, caught.exception.code)
+                self.assertIn("--profiles-only cannot be combined",
+                              errors.getvalue())
+                setup.assert_not_called()
+
+    def test_the_off_flags_are_compatible_with_profiles_only(self):
+        module = mock.Mock()
+        module.build.return_value = {"status": "built",
+                                     "datasets": ["raw.dta"],
+                                     "workbook": "new.xlsx"}
+        with mock.patch.dict(sys.modules, {"build_profiles": module}), \
+                mock.patch.object(prep, "ensure_dependencies"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = prep.main([str(self.survey), "--profiles-only",
+                              "--no-applicability", "--no-assemble",
+                              "--no-install", "--no-short-paths"])
+        self.assertEqual(0, code)
+
+    def test_the_new_flags_are_tri_state_with_none_defaults(self):
+        captured = []
+
+        def grab(args, *rest):
+            captured.append(args)
+            return 0
+
+        cases = (
+            ([], None, None, False),
+            (["--applicability-live", "--assemble-live", "--write-assembly"],
+             True, True, True),
+            (["--no-applicability", "--no-assemble"], False, False, False),
+        )
+        for extra, applicability, assemble, write in cases:
+            with self.subTest(extra=extra), \
+                    mock.patch.object(prep, "_run_prep", side_effect=grab), \
+                    mock.patch.object(prep, "ensure_dependencies"), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                prep.main([str(self.survey), "--no-install",
+                           "--no-short-paths", *extra])
+            args = captured[-1]
+            self.assertIs(applicability, args.applicability_live)
+            self.assertIs(assemble, args.assemble_live)
+            self.assertIs(write, args.write_assembly)
+
+
+class TestStageGates(unittest.TestCase):
+    """Both directions: the gate refuses below its sum and admits above."""
+
+    def test_agent_gate_refuses_below_its_sum_with_both_numbers(self):
+        now = time.perf_counter()
+        refusal = prep.agent_budget_refusal(
+            now, environ={"GLD_RUN_TIMEOUT_SECONDS": "3600"})
+        self.assertEqual("59 minutes remain, the stage needs 61", refusal)
+
+    def test_agent_gate_admits_above_its_sum(self):
+        now = time.perf_counter()
+        self.assertEqual("", prep.agent_budget_refusal(
+            now, environ={"GLD_RUN_TIMEOUT_SECONDS": "3700"}))
+
+    def test_no_budget_variable_never_refuses(self):
+        now = time.perf_counter()
+        self.assertEqual("", prep.agent_budget_refusal(now, environ={}))
+        self.assertEqual("", prep.agent_budget_refusal(
+            now, environ={"GLD_RUN_TIMEOUT_SECONDS": "not a number"}))
+
+    def test_stage1_gate_needs_two_minutes_per_pending_call(self):
+        now = time.perf_counter()
+        refusal = prep.stage_budget_refusal(
+            now, 3 * prep.APPLICABILITY_SECONDS_PER_CALL,
+            environ={"GLD_RUN_TIMEOUT_SECONDS": "300"})
+        self.assertEqual("4 minutes remain, the stage needs 6", refusal)
+        self.assertEqual("", prep.stage_budget_refusal(
+            now, 3 * prep.APPLICABILITY_SECONDS_PER_CALL,
+            environ={"GLD_RUN_TIMEOUT_SECONDS": "800"}))
+
+
+class TestApplicabilityPass(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.survey, self.metadata = _dummy_survey(Path(self.tmp.name), 2)
+        prep._PREP_BOARD.clear()
+
+    def seed_stale(self):
+        for name in prep.APPLICABILITY_OUTPUTS:
+            (self.metadata / name).write_text("stale", encoding="utf-8")
+
+    def fake_module(self, result):
+        return types.SimpleNamespace(
+            build_adapter=mock.Mock(return_value=object()),
+            run_applicability=mock.Mock(return_value=result))
+
+    def ready_result(self):
+        return {
+            "status": "applicability_ready",
+            "counts": {"concepts": 5, "closed": 2, "provisional": 1,
+                       "open": 2, "datasets": 2},
+            "calls_made": 2, "cache_hits": 1,
+            "calls": [{"input_tokens": 100, "output_tokens": 20}],
+            "concepts": [
+                {"concept": "VAR-age", "status": "closed",
+                 "acceptance": {"dataset": "part0.dta", "variable": "age",
+                                "certainty": "sure", "companions": [],
+                                "also_plausible": []}},
+                {"concept": "VAR-wage", "status": "provisional",
+                 "acceptance": {"dataset": "part1.dta", "variable": "wage",
+                                "certainty": "unsure", "companions": [],
+                                "also_plausible": []}},
+                {"concept": "VAR-urban", "status": "open",
+                 "acceptance": None},
+            ],
+            "failures": [], "conflicts": [], "skipped_datasets": [],
+        }
+
+    def run_pass(self, *, live_flag, backend="anthropic", fake=None,
+                 ask=None, environ=None, run_started=None):
+        stack = contextlib.ExitStack()
+        with stack:
+            if fake is not None:
+                stack.enter_context(mock.patch.dict(
+                    sys.modules, {"variable_applicability": fake}))
+            if ask is None:
+                stack.enter_context(mock.patch.object(
+                    prep.ui, "ask",
+                    side_effect=AssertionError("no question expected")))
+            else:
+                stack.enter_context(mock.patch.object(
+                    prep, "_keyboard_available", return_value=True))
+                stack.enter_context(mock.patch.object(
+                    prep.ui, "ask", side_effect=ask))
+            stack.enter_context(mock.patch.dict(
+                os.environ, environ or {}, clear=False))
+            if environ is not None and "GLD_RUN_TIMEOUT_SECONDS" not in environ:
+                os.environ.pop("GLD_RUN_TIMEOUT_SECONDS", None)
+            output = stack.enter_context(
+                contextlib.redirect_stdout(io.StringIO()))
+            prep.applicability_pass(
+                self.survey, self.metadata, backend,
+                live_flag=live_flag, label_gaps=[],
+                run_started=(run_started if run_started is not None
+                             else time.perf_counter()))
+        return output.getvalue()
+
+    def test_no_applicability_skips_and_removes_stale_outputs(self):
+        self.seed_stale()
+        self.run_pass(live_flag=False)
+        for name in prep.APPLICABILITY_OUTPUTS:
+            self.assertFalse((self.metadata / name).exists(), name)
+        rows = _board_rows(prep.APPLICABILITY_STEP)
+        self.assertEqual([("skip", "--no-applicability was given")],
+                         [(r[0], r[2]) for r in rows])
+
+    def test_no_backend_is_a_skip_without_the_flag_and_a_fail_with_it(self):
+        self.run_pass(live_flag=None, backend=None)
+        self.assertEqual("skip", _board_rows(prep.APPLICABILITY_STEP)[-1][0])
+        self.run_pass(live_flag=True, backend=None)
+        self.assertEqual("FAIL", _board_rows(prep.APPLICABILITY_STEP)[-1][0])
+
+    def test_gate_refusal_prints_both_numbers_and_makes_no_call(self):
+        fake = self.fake_module(self.ready_result())
+        out = self.run_pass(live_flag=True, fake=fake,
+                            environ={"GLD_RUN_TIMEOUT_SECONDS": "100"},
+                            run_started=time.perf_counter())
+        self.assertIn("minutes remain, the stage needs 4", out)
+        row = _board_rows(prep.APPLICABILITY_STEP)[-1]
+        self.assertEqual("skip", row[0])
+        self.assertIn("the stage needs 4", row[2])
+        fake.run_applicability.assert_not_called()
+
+    def test_the_flag_is_the_consent_and_lands_in_the_runlog(self):
+        fake = self.fake_module(self.ready_result())
+        out = self.run_pass(live_flag=True, fake=fake)
+        fake.run_applicability.assert_called_once()
+        called = fake.run_applicability.call_args.args
+        self.assertEqual(self.metadata, called[1])
+        consents = _consents(self.metadata)
+        self.assertEqual(1, len(consents))
+        self.assertEqual("yes", consents[0]["answer"])
+        self.assertEqual("--applicability-live",
+                         consents[0].get("consent_source"))
+        self.assertIn("billable", consents[0]["question"])
+        self.assertIn("2 model call(s) made, 1 answered from cache", out)
+        self.assertIn("tokens: 100 in, 20 out", out)
+        row = _board_rows(prep.APPLICABILITY_STEP)[-1]
+        self.assertEqual("review", row[0])
+        self.assertIn("2 closed, 1 provisional, 2 open of 5 concept(s)",
+                      row[2])
+
+    def test_a_typed_yes_is_logged_and_runs(self):
+        fake = self.fake_module(self.ready_result())
+        self.run_pass(live_flag=None, fake=fake, ask=["yes"])
+        fake.run_applicability.assert_called_once()
+        consents = _consents(self.metadata)
+        self.assertEqual(["yes"], [c["answer"] for c in consents])
+        self.assertNotIn("consent_source", consents[0])
+
+    def test_a_typed_no_is_a_logged_decline_and_removes_stale(self):
+        self.seed_stale()
+        fake = self.fake_module(self.ready_result())
+        self.run_pass(live_flag=None, fake=fake, ask=["no"])
+        fake.run_applicability.assert_not_called()
+        consents = _consents(self.metadata)
+        self.assertEqual(["no"], [c["answer"] for c in consents])
+        for name in prep.APPLICABILITY_OUTPUTS:
+            self.assertFalse((self.metadata / name).exists(), name)
+        self.assertEqual("skip", _board_rows(prep.APPLICABILITY_STEP)[-1][0])
+
+    def test_eof_is_an_unlogged_skip(self):
+        fake = self.fake_module(self.ready_result())
+        self.run_pass(live_flag=None, fake=fake, ask=EOFError())
+        fake.run_applicability.assert_not_called()
+        self.assertEqual([], _consents(self.metadata))
+        row = _board_rows(prep.APPLICABILITY_STEP)[-1]
+        self.assertEqual(("skip", "no keyboard and no flag"),
+                         (row[0], row[2]))
+
+    def test_an_unattended_run_asks_no_question_at_all(self):
+        """The keyboard probe answers False under a captured stdin, so
+        the offer skips before ui.ask is called. The ask mock raises on
+        any call."""
+        fake = self.fake_module(self.ready_result())
+        self.run_pass(live_flag=None, fake=fake)
+        fake.run_applicability.assert_not_called()
+        self.assertEqual([], _consents(self.metadata))
+        self.assertEqual("no keyboard and no flag",
+                         _board_rows(prep.APPLICABILITY_STEP)[-1][2])
+
+    def test_all_calls_failed_is_a_board_fail_without_a_workbook_write(self):
+        result = self.ready_result()
+        result["status"] = "all_calls_failed"
+        result["failures"] = [{"dataset": "part0.dta"},
+                              {"dataset": "part1.dta"}]
+        fake = self.fake_module(result)
+        with mock.patch.object(prep, "_write_applicability_workbook") as writer:
+            self.run_pass(live_flag=True, fake=fake)
+        writer.assert_not_called()
+        row = _board_rows(prep.APPLICABILITY_STEP)[-1]
+        self.assertEqual("FAIL", row[0])
+        self.assertIn("failed on all 2 dataset(s)", row[2])
+
+    def test_a_ready_result_reaches_the_workbook_writer(self):
+        fake = self.fake_module(self.ready_result())
+        with mock.patch.object(prep, "_write_applicability_workbook",
+                               return_value="3 workbook row(s) filled") as writer:
+            self.run_pass(live_flag=True, fake=fake)
+        writer.assert_called_once()
+        self.assertIn("3 workbook row(s) filled",
+                      _board_rows(prep.APPLICABILITY_STEP)[-1][2])
+
+    def test_acceptance_entries_carry_concept_dataset_and_variable(self):
+        entries = prep._applicability_acceptances(self.ready_result())
+        self.assertEqual(
+            [("VAR-age", "part0.dta", "age"),
+             ("VAR-wage", "part1.dta", "wage")],
+            [(e["concept"], e["dataset"], e["variable"]) for e in entries])
+
+
+class TestAssemblyAgentPass(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.survey, self.metadata = _dummy_survey(Path(self.tmp.name), 2)
+        prep._PREP_BOARD.clear()
+
+    def seed_stale(self):
+        stale = (*prep.AGENT_OUTPUTS, prep.INTERPRETATION_JSON,
+                 prep.INTERPRETATION_MD, prep.HYPOTHESES_JSON)
+        for name in stale:
+            (self.metadata / name).write_text("stale", encoding="utf-8")
+        return stale
+
+    def fake_module(self, result):
+        return types.SimpleNamespace(
+            AGENT_REQUEST_CAP=30, TEST_MERGE_CAP=40, ASSEMBLE_CAP=3,
+            AGENT_BUDGET_SECONDS=25 * 60,
+            run_agent=mock.Mock(return_value=result))
+
+    def submitted_result(self):
+        return {
+            "status": "submitted", "reason": "", "salvaged": False,
+            "requests": 7,
+            "usage": {"input_tokens": 1000, "output_tokens": 50},
+            "hypotheses": [{
+                "kind": "merge", "left": "part0.dta", "right": "part1.dta",
+                "left_key": ["hhid"], "right_key": ["hhid"],
+                "expected": "m:1", "certainty": "sure",
+                "evidence": "tested"}],
+        }
+
+    def measured_report(self):
+        return {
+            "datasets": [{"name": "part0.dta", "verdict": "CONSIDER"},
+                         {"name": "part1.dta", "verdict": "CONSIDER"}],
+            "merge_sets": [{"set": "A", "members": ["part0.dta",
+                                                    "part1.dta"]}],
+            "issues": [],
+            "hypotheses": {"confirmed": 1, "rejected": 0,
+                           "lines": ["the merge confirmed"]},
+        }
+
+    def run_pass(self, *, live_flag, backend="anthropic", fake=None,
+                 ask=None, environ=None, relationships=None,
+                 run_started=None):
+        stack = contextlib.ExitStack()
+        with stack:
+            if fake is not None:
+                stack.enter_context(mock.patch.dict(
+                    sys.modules, {"assembly_agent": fake}))
+            if ask is None:
+                stack.enter_context(mock.patch.object(
+                    prep.ui, "ask",
+                    side_effect=AssertionError("no question expected")))
+            else:
+                stack.enter_context(mock.patch.object(
+                    prep, "_keyboard_available", return_value=True))
+                stack.enter_context(mock.patch.object(
+                    prep.ui, "ask", side_effect=ask))
+            stack.enter_context(mock.patch.dict(
+                os.environ, environ or {}, clear=False))
+            if not environ or "GLD_RUN_TIMEOUT_SECONDS" not in environ:
+                os.environ.pop("GLD_RUN_TIMEOUT_SECONDS", None)
+            self.relationships = stack.enter_context(mock.patch.object(
+                prep, "_run_relationships",
+                side_effect=relationships
+                or (lambda *a, **k: (0, self.measured_report()))))
+            self.recorder = stack.enter_context(mock.patch.object(
+                prep, "_record_investigations"))
+            output = stack.enter_context(
+                contextlib.redirect_stdout(io.StringIO()))
+            emitted = prep.assembly_agent_pass(
+                self.survey, self.metadata, backend,
+                live_flag=live_flag,
+                run_started=(run_started if run_started is not None
+                             else time.perf_counter()))
+        return emitted, output.getvalue()
+
+    def test_no_assemble_removes_every_stale_file_and_takes_the_fallback(self):
+        stale = self.seed_stale()
+        emitted, _ = self.run_pass(live_flag=False)
+        self.assertFalse(emitted)
+        for name in stale:
+            self.assertFalse((self.metadata / name).exists(), name)
+        row = _board_rows(prep.AGENT_STEP)[-1]
+        self.assertEqual(("skip", "--no-assemble was given"),
+                         (row[0], row[2]))
+
+    def test_fewer_than_two_datasets_skips(self):
+        survey, metadata = _dummy_survey(Path(self.tmp.name) / "one", 1)
+        with contextlib.redirect_stdout(io.StringIO()):
+            emitted = prep.assembly_agent_pass(
+                survey, metadata, "anthropic", live_flag=None,
+                run_started=time.perf_counter())
+        self.assertFalse(emitted)
+        self.assertEqual("fewer than 2 datasets",
+                         _board_rows(prep.AGENT_STEP)[-1][2])
+
+    def test_gate_refuses_below_its_sum_with_the_printed_numbers(self):
+        fake = self.fake_module(self.submitted_result())
+        emitted, out = self.run_pass(
+            live_flag=True, fake=fake,
+            environ={"GLD_RUN_TIMEOUT_SECONDS": "3600"},
+            run_started=time.perf_counter())
+        self.assertFalse(emitted)
+        self.assertIn("59 minutes remain, the stage needs 61", out)
+        row = _board_rows(prep.AGENT_STEP)[-1]
+        self.assertEqual("skip", row[0])
+        self.assertEqual("59 minutes remain, the stage needs 61", row[2])
+        fake.run_agent.assert_not_called()
+
+    def test_gate_admits_above_its_sum(self):
+        fake = self.fake_module(self.submitted_result())
+        emitted, out = self.run_pass(
+            live_flag=None, fake=fake, ask=EOFError(),
+            environ={"GLD_RUN_TIMEOUT_SECONDS": "3700"},
+            run_started=time.perf_counter())
+        self.assertFalse(emitted)
+        self.assertNotIn("the stage needs 61", out)
+        self.assertEqual("no keyboard and no flag",
+                         _board_rows(prep.AGENT_STEP)[-1][2])
+
+    def test_a_decline_is_logged_and_takes_the_fallback(self):
+        self.seed_stale()
+        fake = self.fake_module(self.submitted_result())
+        emitted, _ = self.run_pass(live_flag=None, fake=fake, ask=["no"])
+        self.assertFalse(emitted)
+        fake.run_agent.assert_not_called()
+        consents = _consents(self.metadata)
+        self.assertEqual(["no"], [c["answer"] for c in consents])
+        self.assertIn("assembly agent", consents[0]["question"])
+        for name in prep.AGENT_OUTPUTS:
+            self.assertFalse((self.metadata / name).exists(), name)
+        self.assertEqual("not confirmed",
+                         _board_rows(prep.AGENT_STEP)[-1][2])
+
+    def test_a_submission_emits_and_records_with_the_agent_source(self):
+        fake = self.fake_module(self.submitted_result())
+        emitted, out = self.run_pass(live_flag=True, fake=fake)
+        self.assertTrue(emitted)
+        self.assertIn("7 model request(s) made", out)
+        self.assertIn("tokens: 1,000 in, 50 out", out)
+        fake.run_agent.assert_called_once()
+        self.assertEqual("anthropic",
+                         fake.run_agent.call_args.kwargs["provider"])
+        hyp_file = self.metadata / prep.AGENT_HYPOTHESES_JSON
+        self.assertTrue(hyp_file.is_file())
+        payload = json.loads(hyp_file.read_text(encoding="utf-8"))
+        self.assertEqual(["agent"],
+                         [h["source"] for h in payload["hypotheses"]])
+        self.assertEqual(hyp_file,
+                         self.relationships.call_args.kwargs["hypotheses"])
+        self.assertEqual("agent",
+                         self.recorder.call_args.kwargs["source"])
+        consents = _consents(self.metadata)
+        self.assertEqual("--assemble-live",
+                         consents[0].get("consent_source"))
+        agent_entries = [e for e in _log_entries(self.metadata)
+                         if e.get("kind") == "assembly_agent"]
+        self.assertEqual(1, len(agent_entries))
+        self.assertEqual(7, agent_entries[0].get("requests"))
+        measured = _board_rows(prep.AGENT_MEASURE_STEP)
+        self.assertEqual(1, len(measured))
+        row = _board_rows(prep.AGENT_STEP)[-1]
+        self.assertEqual("ok", row[0])
+        self.assertIn("1 hypothesis(es) proposed, 1 confirmed, 0 rejected",
+                      row[2])
+
+    def test_agent_failed_takes_the_fallback_with_a_fail_row(self):
+        result = self.submitted_result()
+        result.update(status="agent_failed", hypotheses=[],
+                      reason="the provider failed after 2 retries")
+        fake = self.fake_module(result)
+        emitted, out = self.run_pass(live_flag=True, fake=fake)
+        self.assertFalse(emitted)
+        self.relationships.assert_not_called()
+        row = _board_rows(prep.AGENT_STEP)[-1]
+        self.assertEqual("FAIL", row[0])
+        self.assertIn("the provider failed", row[2])
+        self.assertIn("The static path runs instead", out)
+
+    def test_agent_empty_takes_the_fallback_without_a_fail(self):
+        result = self.submitted_result()
+        result.update(status="agent_empty", hypotheses=[],
+                      reason="the agent submitted an empty hypothesis list")
+        fake = self.fake_module(result)
+        emitted, _ = self.run_pass(live_flag=True, fake=fake)
+        self.assertFalse(emitted)
+        self.relationships.assert_not_called()
+        self.assertEqual("ok", _board_rows(prep.AGENT_STEP)[-1][0])
+
+    def test_a_failed_emission_clears_the_hypotheses_and_stays_on_the_agent_path(self):
+        fake = self.fake_module(self.submitted_result())
+        emitted, out = self.run_pass(
+            live_flag=True, fake=fake,
+            relationships=lambda *a, **k: (5, {}))
+        self.assertTrue(emitted)
+        self.assertFalse(
+            (self.metadata / prep.AGENT_HYPOTHESES_JSON).exists())
+        row = _board_rows(prep.AGENT_STEP)[-1]
+        self.assertEqual("FAIL", row[0])
+        self.assertIn("exited with code 5", row[2])
+        self.recorder.assert_not_called()
+
+
+class TestPrepSeamWiring(unittest.TestCase):
+    """The seam in _run_prep: the agent path, the fallback, the flags."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.survey = Path(self.tmp.name) / "SVY"
+        (self.survey / "Data" / "Stata").mkdir(parents=True)
+
+    def run_seam(self, *, agent_emitted, extra=()):
+        events = []
+
+        def note(name, result=None):
+            def side_effect(*args, **kwargs):
+                events.append((name, kwargs))
+                return result
+            return side_effect
+
+        with mock.patch.object(prep, "ensure_dependencies"), \
+                mock.patch.object(prep, "last_check_state",
+                                  side_effect=lambda m, w: prep.CLEAN_STATE[w]), \
+                mock.patch.object(prep, "detect_model_backend",
+                                  return_value="anthropic"), \
+                mock.patch.object(prep, "build_the_profiles"), \
+                mock.patch.object(prep, "applicability_pass",
+                                  side_effect=note("applicability")), \
+                mock.patch.object(prep, "assembly_agent_pass",
+                                  side_effect=note("agent", agent_emitted)), \
+                mock.patch.object(prep, "_run_relationships",
+                                  side_effect=note(
+                                      "static",
+                                      (0, {"datasets": [],
+                                           "merge_sets": []}))), \
+                mock.patch.object(prep, "interpretation_pass",
+                                  side_effect=note("interpret")), \
+                mock.patch.object(prep, "verify_assembly_pass",
+                                  side_effect=note("verify")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = prep.main([str(self.survey), "--no-chat", "--no-labels",
+                              "--no-install", "--no-short-paths", *extra])
+        return code, events
+
+    def test_the_agent_path_replaces_the_static_run_and_interpretation(self):
+        code, events = self.run_seam(agent_emitted=True)
+        self.assertEqual(0, code)
+        self.assertEqual(["applicability", "agent", "verify"],
+                         [name for name, _ in events])
+        interpret_rows = _board_rows(prep.INTERPRET_STEP)
+        self.assertEqual("the assembly agent ran instead",
+                         interpret_rows[-1][2])
+
+    def test_the_fallback_is_the_static_run_interpretation_and_verify(self):
+        code, events = self.run_seam(agent_emitted=False)
+        self.assertEqual(0, code)
+        self.assertEqual(
+            ["applicability", "agent", "static", "interpret", "verify"],
+            [name for name, _ in events])
+
+    def test_applicability_receives_label_gaps_and_the_run_clock(self):
+        _, events = self.run_seam(agent_emitted=False)
+        kwargs = dict(events)["applicability"]
+        self.assertIn("label_gaps", kwargs)
+        self.assertIn("run_started", kwargs)
+        self.assertIsNone(kwargs["live_flag"])
+
+    def test_write_assembly_reaches_the_verification_pass(self):
+        for extra, expected in (((), False), (("--write-assembly",), True)):
+            with self.subTest(extra=extra):
+                _, events = self.run_seam(agent_emitted=True, extra=extra)
+                kwargs = dict(events)["verify"]
+                self.assertIs(expected, kwargs["write_assembly"])
+
+
+class TestWriteAssemblyAmendment(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.survey, self.metadata = _dummy_survey(Path(self.tmp.name), 2)
+        prep._PREP_BOARD.clear()
+        self.do_text = ("* fixture do-file\nversion 16.0\nclear all\n"
+                        "merge m:1 hhid using \"part1.dta\"\n\n" + DO_TAIL)
+        for name in (prep.PROPOSED_DO_NAME, prep.VERIFY_DO_NAME):
+            (self.metadata / name).write_text(self.do_text,
+                                              encoding="utf-8")
+
+    def run_verify(self, *, write_assembly):
+        with mock.patch.object(prep, "find_stata", return_value=(None, "")), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            prep.verify_assembly_pass(
+                self.survey, self.metadata, consented_by_flag=False,
+                run_started=time.perf_counter(),
+                write_assembly=write_assembly)
+        return output.getvalue()
+
+    def test_without_the_flag_the_save_stays_commented_byte_for_byte(self):
+        self.run_verify(write_assembly=False)
+        for name in (prep.PROPOSED_DO_NAME, prep.VERIFY_DO_NAME):
+            self.assertEqual(self.do_text,
+                             (self.metadata / name).read_text(
+                                 encoding="utf-8"), name)
+        self.assertEqual([], _board_rows(prep.WRITE_ASSEMBLY_STEP))
+        self.assertFalse((self.metadata.parent / "assembly").exists())
+
+    def test_with_the_flag_both_do_files_carry_the_real_save(self):
+        out = self.run_verify(write_assembly=True)
+        target = prep.assembly_save_path(self.metadata)
+        real_line = f'save "{target.as_posix()}", replace'
+        for name in (prep.PROPOSED_DO_NAME, prep.VERIFY_DO_NAME):
+            text = (self.metadata / name).read_text(encoding="utf-8")
+            self.assertIn(real_line, text, name)
+            self.assertNotIn('* save "assembled_survey.dta", replace',
+                             text, name)
+        self.assertTrue(target.parent.is_dir())
+        self.assertIn("assembly", target.parent.name)
+        self.assertIn("the save now targets", out)
+        row = _board_rows(prep.WRITE_ASSEMBLY_STEP)[-1]
+        self.assertEqual("ok", row[0])
+        self.assertIn("2 do-file(s) carry the real save", row[2])
+        consents = _consents(self.metadata)
+        self.assertEqual(["--write-assembly"],
+                         [c.get("consent_source") for c in consents])
+
+    def test_the_amendment_is_idempotent(self):
+        self.run_verify(write_assembly=True)
+        first = {name: (self.metadata / name).read_text(encoding="utf-8")
+                 for name in (prep.PROPOSED_DO_NAME, prep.VERIFY_DO_NAME)}
+        out = self.run_verify(write_assembly=True)
+        for name, text in first.items():
+            self.assertEqual(text, (self.metadata / name).read_text(
+                encoding="utf-8"), name)
+        self.assertIn("already carries the real save", out)
+
+    def test_no_do_files_is_a_skip(self):
+        for name in (prep.PROPOSED_DO_NAME, prep.VERIFY_DO_NAME):
+            (self.metadata / name).unlink()
+        with contextlib.redirect_stdout(io.StringIO()):
+            prep.write_assembly_step(self.survey, self.metadata)
+        row = _board_rows(prep.WRITE_ASSEMBLY_STEP)[-1]
+        self.assertEqual(("skip", "no proposed assembly do-file"),
+                         (row[0], row[2]))
+
+
+class TestFlagsOffByteIdentity(unittest.TestCase):
+    """A flags-off run on the mini fixture leaves the relationships
+    report byte-identical: against a direct static run, and against the
+    pristine 309d473 pipeline when git history is available."""
+
+    def build_fixture(self, root: Path):
+        from prep_fixtures import make_mini_survey  # noqa: PLC0415
+
+        built = make_mini_survey(root)
+        survey = built["survey"]
+        metadata = survey / "Work" / "harmonization-readiness" / "metadata"
+        metadata.mkdir(parents=True, exist_ok=True)
+        runlog.RunLog(metadata, "data", survey.name, run_id="r1").record(
+            "run", check="Data check", state="OK")
+        runlog.RunLog(metadata, "doc", survey.name, run_id="r1").record(
+            "run", check="Doc check", state="PROCEED")
+        return survey, metadata
+
+    def run_main(self, module, survey):
+        with mock.patch.object(module, "detect_model_backend",
+                               return_value=None), \
+                mock.patch.object(module, "find_stata",
+                                  return_value=(None, "")), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            code = module.main([str(survey), "--no-chat", "--no-labels",
+                                "--no-install", "--no-short-paths"])
+        return code, output.getvalue()
+
+    def test_flags_off_matches_the_direct_static_run_byte_for_byte(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            survey, metadata = self.build_fixture(Path(tmp))
+            for name in (prep.APPLICABILITY_JSON, prep.AGENT_JSON,
+                         prep.AGENT_JOURNAL_JSON,
+                         prep.AGENT_HYPOTHESES_JSON):
+                (metadata / name).write_text("stale", encoding="utf-8")
+            code, _ = self.run_main(prep, survey)
+            self.assertEqual(0, code)
+            report = metadata / "dataset_relationships.json"
+            self.assertTrue(report.is_file())
+            from_main = report.read_bytes()
+            proposed = (metadata / prep.PROPOSED_DO_NAME).read_bytes()
+            self.assertIn(b'* save "assembled_survey.dta", replace',
+                          proposed)
+            for name in (prep.APPLICABILITY_JSON, prep.AGENT_JSON,
+                         prep.AGENT_JOURNAL_JSON,
+                         prep.AGENT_HYPOTHESES_JSON):
+                self.assertFalse((metadata / name).exists(), name)
+            with contextlib.redirect_stdout(io.StringIO()):
+                code, _ = prep._run_relationships(survey, metadata)
+            self.assertEqual(0, code)
+            self.assertEqual(from_main, report.read_bytes())
+
+    def test_flags_off_matches_the_pristine_pipeline_byte_for_byte(self):
+        probe = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "show",
+             f"{BASE_COMMIT}:Codes/readiness/run_harmonization_prep.py"],
+            capture_output=True, text=True)
+        if probe.returncode != 0:
+            self.skipTest("git history is not available here")
+        with tempfile.TemporaryDirectory() as tmp:
+            old_path = Path(tmp) / "run_harmonization_prep_309d473.py"
+            old_path.write_text(probe.stdout, encoding="utf-8")
+            spec = importlib.util.spec_from_file_location(
+                "prep_309d473", old_path)
+            old = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(old)
+            old.CODES = prep.CODES
+            survey, metadata = self.build_fixture(Path(tmp))
+            code, _ = self.run_main(old, survey)
+            self.assertEqual(0, code)
+            report = metadata / "dataset_relationships.json"
+            before = report.read_bytes()
+            before_do = (metadata / prep.PROPOSED_DO_NAME).read_bytes()
+            code, _ = self.run_main(prep, survey)
+            self.assertEqual(0, code)
+            self.assertEqual(before, report.read_bytes())
+            self.assertEqual(before_do,
+                             (metadata / prep.PROPOSED_DO_NAME).read_bytes())
+
 
 if __name__ == "__main__":
     unittest.main()
