@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "id": "8dc2fc2ba6b94b99bf72f76ea95e8ea1",
+  "request": {
+    "version": 1,
+    "id": "8dc2fc2ba6b94b99bf72f76ea95e8ea1",
+    "operation": "snapshot",
+    "machine": "PCACL-9BKHST3",
+    "run_id": "20260916-144020-profile-identity-check",
+    "sample_seconds": 0,
+    "created_at": "2026-09-16T14:41:30.338359+00:00",
+    "expires_at": "2026-09-16T14:56:30.338359+00:00"
+  },
+  "request_sha": "a9560bce50c3ed448e3e32a22fdea999d4487700",
+  "finished_at": "2026-09-16T14:42:49.757135+00:00",
+  "snapshot": {
+    "collected_at": "2026-09-16T14:42:19+00:00",
+    "repo": "C:\\Users\\wb510859\\GitHub\\gld-ai-agent",
+    "run_id": "20260916-144020-profile-identity-check",
+    "exit_code": 0,
+    "issues": [],
+    "notes": [
+      "Metadata timestamps mark saved boundaries, not progress within a scan; old outputs may have been invalidated.",
+      "Process attribution requires repository-qualified pipeline script paths or their process tree; relative-path-only launches may be unavailable.",
+      "CPU is cumulative per process. Deltas use PID plus creation time; a missing second observation may mean exit or changed visibility.",
+      "No CPU change, quiet logs, or unchanged timestamps alone do not establish a hang."
+    ],
+    "git": {
+      "exit_code": 0,
+      "text": "## harmonization-prep...origin/harmonization-prep [ahead 1]\n",
+      "truncated": false,
+      "timed_out": false,
+      "last_output": "## harmonization-prep...origin/harmonization-prep [ahead 1]"
+    },
+    "files_sampled_at": "2026-09-16T14:42:20+00:00",
+    "files": [
+      {
+        "path": "runs/watcher.log",
+        "available": true,
+        "bytes": 441030,
+        "modified_at": "2026-09-16T14:42:17.323514+00:00",
+        "text": "2026-09-16T10:40:08-04:00 git pull:  * [new branch]      fix/profile-value-identity -> origin/fix/profile-value-identity\n2026-09-16T10:40:09-04:00 nothing to run.\n2026-09-16T10:40:09-04:00 === tick end: nothing to run. ===\n2026-09-16T10:41:02-04:00 === tick start ===\n2026-09-16T10:41:14-04:00 git pull: Updating 6cc20dc..e00abb0\n2026-09-16T10:41:14-04:00 git pull: Fast-forward\n2026-09-16T10:41:14-04:00 git pull:  runs/requests/20260916-144020-profile-identity-check.json | 13 +++++++++++++\n2026-09-16T10:41:14-04:00 git pull:  1 file changed, 13 insertions(+)\n2026-09-16T10:41:14-04:00 git pull:  create mode 100644 runs/requests/20260916-144020-profile-identity-check.json\n2026-09-16T10:41:14-04:00 git pull: From https://github.com/gronert-m/gld-ai-agent\n2026-09-16T10:41:14-04:00 git pull:    6cc20dc..e00abb0  harmonization-prep -> origin/harmonization-prep\n2026-09-16T10:41:15-04:00 running 20260916-144020-profile-identity-check ...\n2026-09-16T10:41:18-04:00 git rev-list: 0\n2026-09-16T10:41:20-04:00 git commit: [harmonization-prep 2fa1c6d] Run progress: 20260916-144020-profile-identity-check\n2026-09-16T10:41:20-04:00 git commit:  3 files changed, 31 insertions(+)\n2026-09-16T10:41:20-04:00 git commit:  create mode 100644 runs/results/20260916-144020-profile-identity-check/console.log\n2026-09-16T10:41:20-04:00 git commit:  create mode 100644 runs/results/20260916-144020-profile-identity-check/status.json\n2026-09-16T10:41:20-04:00 git commit:  create mode 100644 runs/results/20260916-144020-profile-identity-check/watcher.log\n2026-09-16T10:41:27-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T10:41:27-04:00 git push exited 124\n2026-09-16T10:41:27-04:00 progress is saved locally; upload will be retried.\n2026-09-16T10:42:05-04:00   exit 0\n2026-09-16T10:42:07-04:00 git add: warning: in the working copy of 'runs/results/20260916-144020-profile-identity-check/console.log', CRLF will be replaced by LF the next time Git touches it\n2026-09-16T10:42:07-04:00 git add: warning: in the working copy of 'runs/results/20260916-144020-profile-identity-check/brief.md', CRLF will be replaced by LF the next time Git touches it\n2026-09-16T10:42:07-04:00 git commit: [harmonization-prep 092d479] Run results: 20260916-144020-profile-identity-check\n2026-09-16T10:42:07-04:00 git commit:  5 files changed, 697 insertions(+), 6 deletions(-)\n2026-09-16T10:42:07-04:00 git commit:  create mode 100644 runs/results/20260916-144020-profile-identity-check/brief.md\n2026-09-16T10:42:07-04:00 git commit: warning: in the working copy of 'runs/results/20260916-144020-profile-identity-check/brief.md', CRLF will be replaced by LF the next time Git touches it\n2026-09-16T10:42:07-04:00 git commit: warning: in the working copy of 'runs/results/20260916-144020-profile-identity-check/console.log', CRLF will be replaced by LF the next time Git touches it\n2026-09-16T10:42:11-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T10:42:11-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (fetch first)\n2026-09-16T10:42:11-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T10:42:11-04:00 git push: hint: Updates were rejected because the remote contains work that you do not\n2026-09-16T10:42:11-04:00 git push: hint: have locally. This is usually caused by another repository pushing to\n2026-09-16T10:42:11-04:00 git push: hint: the same ref. If you want to integrate the remote changes, use\n2026-09-16T10:42:11-04:00 git push: hint: 'git pull' before pushing again.\n2026-09-16T10:42:11-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T10:42:11-04:00 git push exited 1\n2026-09-16T10:42:17-04:00 git pull: From https://github.com/gronert-m/gld-ai-agent\n2026-09-16T10:42:17-04:00 git pull:    2fa1c6d..bbe6331  harmonization-prep -> origin/harmonization-prep\n2026-09-16T10:42:17-04:00 git pull: Rebasing (1/1)\n2026-09-16T10:42:17",
+        "truncated": true
+      },
+      {
+        "path": "runs/.last_tick.txt",
+        "available": true,
+        "bytes": 119,
+        "modified_at": "2026-09-16T14:42:05.414906+00:00",
+        "text": "last tick: 2026-09-16T10:42:05-04:00\nrunning 20260916-144020-profile-identity-check: waiting for output; 47s elapsed",
+        "truncated": false
+      },
+      {
+        "path": "runs/results/20260916-144020-profile-identity-check/status.json",
+        "available": true,
+        "bytes": 905,
+        "modified_at": "2026-09-16T14:42:17.023452+00:00",
+        "status": {
+          "id": "20260916-144020-profile-identity-check",
+          "state": "completed",
+          "started_at": "2026-09-16T14:41:17.283350+00:00",
+          "finished_at": "2026-09-16T14:42:05.435265+00:00",
+          "updated_at": "2026-09-16T14:42:05.435265+00:00",
+          "exit_code": 0,
+          "elapsed_seconds": 47.548,
+          "pid": 26372,
+          "watcher_pid": 2168,
+          "console_bytes": 22391
+        },
+        "text": "{\"id\": \"20260916-144020-profile-identity-check\", \"state\": \"completed\", \"started_at\": \"2026-09-16T14:41:17.283350+00:00\", \"finished_at\": \"2026-09-16T14:42:05.435265+00:00\", \"updated_at\": \"2026-09-16T14:42:05.435265+00:00\", \"exit_code\": 0, \"elapsed_seconds\": 47.548, \"pid\": 26372, \"watcher_pid\": 2168, \"console_bytes\": 22391}"
+      },
+      {
+        "path": "runs/results/20260916-144020-profile-identity-check/console.log",
+        "available": true,
+        "bytes": 21739,
+        "modified_at": "2026-09-16T14:42:17.023452+00:00",
+        "text": "      },\n      {\n        \"raw\": {\n          \"text\": \"21\",\n          \"chars\": 2,\n          \"utf8_bytes\": 2,\n          \"sha256\": \"6f4b6612125fb3a0daecd2799dfd6c9c299424fd920f9b308110a2c1fbd8f443\",\n          \"truncated\": false\n        },\n        \"n_obs\": 1,\n        \"typed_key\": {\n          \"text\": \"string:21\",\n          \"chars\": 9,\n          \"utf8_bytes\": 9,\n          \"sha256\": \"92d56f881fc571014774eac70d4ec7332f9bad4934c977ecbc20a66e08b9837e\",\n          \"truncated\": false\n        }\n      },\n      {\n        \"raw\": {\n          \"text\": \"3\",\n          \"chars\": 1,\n          \"utf8_bytes\": 1,\n          \"sha256\": \"4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce\",\n          \"truncated\": false\n        },\n        \"n_obs\": 33,\n        \"typed_key\": {\n          \"text\": \"string:3\",\n          \"chars\": 8,\n          \"utf8_bytes\": 8,\n          \"sha256\": \"4c98505c49cbc9594bb7a5d162b592e114beec40eb76a4ba49b2e6b967935a8b\",\n          \"truncated\": false\n        }\n      },\n      {\n        \"raw\": {\n          \"text\": \"4\",\n          \"chars\": 1,\n          \"utf8_bytes\": 1,\n          \"sha256\": \"4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a\",\n          \"truncated\": false\n        },\n        \"n_obs\": 2,\n        \"typed_key\": {\n          \"text\": \"string:4\",\n          \"chars\": 8,\n          \"utf8_bytes\": 8,\n          \"sha256\": \"83dfd7b2f8bddab43e3abb9307cccf2f0e4084f40da16c225594bcfe74b2c92e\",\n          \"truncated\": false\n        }\n      }\n    ],\n    \"complete\": true\n  },\n  \"elapsed_seconds\": 46.207,\n  \"complete\": true,\n  \"details_truncated\": true,\n  \"omitted_detail_entries\": 6\n}",
+        "truncated": true
+      },
+      {
+        "path": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\interpretation_hypotheses.json",
+        "available": true,
+        "bytes": 5913,
+        "modified_at": "2026-09-15T15:56:42.532246+00:00",
+        "scope": "survey metadata timestamps only"
+      },
+      {
+        "path": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\dataset_relationships.json",
+        "available": true,
+        "bytes": 114975,
+        "modified_at": "2026-09-15T16:23:19.277040+00:00",
+        "scope": "survey metadata timestamps only"
+      },
+      {
+        "path": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\assembly_verification.json",
+        "available": false,
+        "reason": "not present",
+        "scope": "survey metadata timestamps only"
+      }
+    ],
+    "processes": {
+      "availability": "available",
+      "requested_sample_seconds": 0,
+      "samples": [
+        {
+          "available": true,
+          "sampled_at": "2026-09-16T14:42:36.3056199Z",
+          "processes": [],
+          "process_count": 0,
+          "truncated": false,
+          "scheduled_task": {
+            "last_run_time": "2026-09-16T14:42:01.0000000Z",
+            "last_task_result": 0,
+            "name": "GLD watcher",
+            "next_run_time": "2026-09-16T14:43:00.0000000Z",
+            "state": "Ready"
+          },
+          "task_error": null
+        },
+        {
+          "available": true,
+          "sampled_at": "2026-09-16T14:42:48.2764433Z",
+          "processes": [],
+          "process_count": 0,
+          "truncated": false,
+          "scheduled_task": {
+            "last_run_time": "2026-09-16T14:42:01.0000000Z",
+            "last_task_result": 0,
+            "name": "GLD watcher",
+            "next_run_time": "2026-09-16T14:43:00.0000000Z",
+            "state": "Ready"
+          },
+          "task_error": null
+        }
+      ],
+      "changes": []
+    },
+    "scheduled_task": {
+      "last_run_time": "2026-09-16T14:42:01.0000000Z",
+      "last_task_result": 0,
+      "name": "GLD watcher",
+      "next_run_time": "2026-09-16T14:43:00.0000000Z",
+      "state": "Ready"
+    },
+    "scheduled_task_sampled_at": "2026-09-16T14:42:48.2764433Z",
+    "elapsed_seconds": 29.828,
+    "console": "Read-only mailbox diagnostic at 2026-09-16T14:42:19+00:00\n\nRun: 20260916-144020-profile-identity-check\n\nCPU deltas describe observed activity; no increase alone does not establish a hang.\n\nGit status:\n## harmonization-prep...origin/harmonization-prep [ahead 1]\n\n\nProcess sample: {\"available\": true, \"sampled_at\": \"2026-09-16T14:42:36.3056199Z\", \"processes\": [], \"process_count\": 0, \"truncated\": false, \"scheduled_task\": {\"last_run_time\": \"2026-09-16T14:42:01.0000000Z\", \"last_task_result\": 0, \"name\": \"GLD watcher\", \"next_run_time\": \"2026-09-16T14:43:00.0000000Z\", \"state\": \"Ready\"}, \"task_error\": null}\n\nProcess sample: {\"available\": true, \"sampled_at\": \"2026-09-16T14:42:48.2764433Z\", \"processes\": [], \"process_count\": 0, \"truncated\": false, \"scheduled_task\": {\"last_run_time\": \"2026-09-16T14:42:01.0000000Z\", \"last_task_result\": 0, \"name\": \"GLD watcher\", \"next_run_time\": \"2026-09-16T14:43:00.0000000Z\", \"state\": \"Ready\"}, \"task_error\": null}\n\nruns/watcher.log: 2026-09-16T10:40:08-04:00 git pull:  * [new branch]      fix/profile-value-identity -> origin/fix/profile-value-identity\n2026-09-16T10:40:09-04:00 nothing to run.\n2026-09-16T10:40:09-04:00 === tick end: nothing to run. ===\n2026-09-16T10:41:02-04:00 === tick start ===\n2026-09-16T10:41:14-04:00 git pull: Updating 6cc20dc..e00abb0\n2026-09-16T10:41:14-04:00 git pull: Fast-forward\n2026-09-16T10:41:14-04:00 git pull:  runs/requests/20260916-144020-profile-identity-check.json | 13 +++++++++++++\n2026-09-16T10:41:14-04:00 git pull:  1 file changed, 13 insertions(+)\n2026-09-16T10:41:14-04:00 git pull:  create mode 100644 runs/requests/20260916-144020-profile-identity-check.json\n2026-09-16T10:41:14-04:00 git pull: From https://github.com/gronert-m/gld-ai-agent\n2026-09-16T10:41:14-04:00 git pull:    6cc20dc..e00abb0  harmonization-prep -> origin/harmonization-prep\n2026-09-16T10:41:15-04:00 running 20260916-144020-profile-identity-check ...\n2026-09-16T10:41:18-04:00 git rev-list: 0\n2026-09-16T10:41:20-04:00 git commit: [harmonization-prep 2fa1c6d] Run progress: 20260916-144020-profile-identity-check\n2026-09-16T10:41:20-04:00 git commit:  3 files changed, 31 insertions(+)\n2026-09-16T10:41:20-04:00 git commit:  create mode 100644 runs/results/20260916-144020-profile-identity-check/console.log\n2026-09-16T10:41:20-04:00 git commit:  create mode 100644 runs/results/20260916-144020-profile-identity-check/status.json\n2026-09-16T10:41:20-04:00 git commit:  create mode 100644 runs/results/20260916-144020-profile-identity-check/watcher.log\n2026-09-16T10:41:27-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T10:41:27-04:00 git push exited 124\n2026-09-16T10:41:27-04:00 progress is saved locally; upload will be retried.\n2026-09-16T10:42:05-04:00   exit 0\n2026-09-16T10:42:07-04:00 git add: warning: in the working copy of 'runs/results/20260916-144020-profile-identity-check/console.log', CRLF will be replaced by LF the next time Git touches it\n2026-09-16T10:42:07-04:00 git add: warning: in the working copy of 'runs/results/20260916-144020-profile-identity-check/brief.md', CRLF will be replaced by LF the next time Git touches it\n2026-09-16T10:42:07-04:00 git commit: [harmonization-prep 092d479] Run results: 20260916-144020-profile-identity-check\n2026-09-16T10:42:07-04:00 git commit:  5 files changed, 697 insertions(+), 6 deletions(-)\n2026-09-16T10:42:07-04:00 git commit:  create mode 100644 runs/results/20260916-144020-profile-identity-check/brief.md\n2026-09-16T10:42:07-04:00 git commit: warning: in the working copy of 'runs/results/20260916-144020-profile-identity-check/brief.md', CRLF will be replaced by LF the next time Git touches it\n2026-09-16T10:42:07-04:00 git commit: warning: in the working copy of 'runs/results/20260916-144020-profile-identity-check/console.log', CRLF will be replaced by LF the next time Git touches it\n2026-09-16T10:42:11-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T10:42:11-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (fetch first)\n2026-09-16T10:42:11-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T10:42:11-04:00 git push: hint: Updates were rejected because the remote contains work that you do not\n2026-09-16T10:42:11-04:00 git push: hint: have locally. This is usually caused by another repository pushing to\n2026-09-16T10:42:11-04:00 git push: hint: the same ref. If you want to integrate the remote changes, use\n2026-09-16T10:42:11-04:00 git push: hint: 'git pull' before pushing again.\n2026-09-16T10:42:11-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T10:42:11-04:00 git push exited 1\n2026-09-16T10:42:17-04:00 git pull: From https://github.com/gronert-m/gld-ai-agent\n2026-09-16T10:42:17-04:00 git pull:    2fa1c6d..bbe6331  harmonization-prep -> origin/harmonization-prep\n2026-09-16T10:42:17-04:00 git pull: Rebasing (1/1)\n2026-09-16T10:42:17\n\nruns/.last_tick.txt: last tick: 2026-09-16T10:42:05-04:00\nrunning 20260916-144020-profile-identity-check: waiting for output; 47s elapsed\n\nruns/results/20260916-144020-profile-identity-check/status.json: {\"id\": \"20260916-144020-profile-identity-check\", \"state\": \"completed\", \"started_at\": \"2026-09-16T14:41:17.283350+00:00\", \"finished_at\": \"2026-09-16T14:42:05.435265+00:00\", \"updated_at\": \"2026-09-16T14:42:05.435265+00:00\", \"exit_code\": 0, \"elapsed_seconds\": 47.548, \"pid\": 26372, \"watcher_pid\": 2168, \"console_bytes\": 22391}\n\nruns/results/20260916-144020-profile-identity-check/console.log:       },\n      {\n        \"raw\": {\n          \"text\": \"21\",\n          \"chars\": 2,\n          \"utf8_bytes\": 2,\n          \"sha256\": \"6f4b6612125fb3a0daecd2799dfd6c9c299424fd920f9b308110a2c1fbd8f443\",\n          \"truncated\": false\n        },\n        \"n_obs\": 1,\n        \"typed_key\": {\n          \"text\": \"string:21\",\n          \"chars\": 9,\n          \"utf8_bytes\": 9,\n          \"sha256\": \"92d56f881fc571014774eac70d4ec7332f9bad4934c977ecbc20a66e08b9837e\",\n          \"truncated\": false\n        }\n      },\n      {\n        \"raw\": {\n          \"text\": \"3\",\n          \"chars\": 1,\n          \"utf8_bytes\": 1,\n          \"sha256\": \"4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce\",\n          \"truncated\": false\n        },\n        \"n_obs\": 33,\n        \"typed_key\": {\n          \"text\": \"string:3\",\n          \"chars\": 8,\n          \"utf8_bytes\": 8,\n          \"sha256\": \"4c98505c49cbc9594bb7a5d162b592e114beec40eb76a4ba49b2e6b967935a8b\",\n          \"truncated\": false\n        }\n      },\n      {\n        \"raw\": {\n          \"text\": \"4\",\n          \"chars\": 1,\n          \"utf8_bytes\": 1,\n          \"sha256\": \"4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a\",\n          \"truncated\": false\n        },\n        \"n_obs\": 2,\n        \"typed_key\": {\n          \"text\": \"string:4\",\n          \"chars\": 8,\n          \"utf8_bytes\": 8,\n          \"sha256\": \"83dfd7b2f8bddab43e3abb9307cccf2f0e4084f40da16c225594bcfe74b2c92e\",\n          \"truncated\": false\n        }\n      }\n    ],\n    \"complete\": true\n  },\n  \"elapsed_seconds\": 46.207,\n  \"complete\": true,\n  \"details_truncated\": true,\n  \"omitted_detail_entries\": 6\n}\n\nC:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\interpretation_hypotheses.json: 2026-09-15T15:56:42.532246+00:00\n\nC:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\dataset_relationships.json: 2026-09-15T16:23:19.277040+00:00\n\nC:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\assembly_verification.json: not present\n\nMetadata timestamps mark saved boundaries, not progress within a scan; old outputs may have been invalidated.\n\nProcess attribution requires repository-qualified pipeline script paths or their process tree; relative-path-only launches may be unavailable.\n\nCPU is cumulative per process. Deltas use PID plus creation time; a missing second observation may mean exit or changed visibility.\n\nNo CPU change, quiet logs, or unchanged timestamps alone do not establish a hang."
+  }
+}
