@@ -3,8 +3,8 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-09-16T14:41:17.283350+00:00",
-  "updated_at": "2026-09-16T14:41:18.271177+00:00",
-  "state": "running",
+  "updated_at": "2026-09-16T14:42:05.435265+00:00",
+  "state": "completed",
   "watcher_pid": 2168,
   "push_logs": true,
   "command": [
@@ -15,8 +15,12 @@
     "--variable=B53_q3"
   ],
   "pid": 26372,
-  "elapsed_seconds": 0.429,
-  "console_bytes": 0,
-  "last_output_at": null,
-  "output_scan_truncated": false
+  "elapsed_seconds": 47.548,
+  "console_bytes": 22391,
+  "last_output_at": "2026-09-16T14:42:05+00:00",
+  "output_scan_truncated": false,
+  "last_output": "}",
+  "last_output_truncated": false,
+  "exit_code": 0,
+  "finished_at": "2026-09-16T14:42:05.435265+00:00"
 }
