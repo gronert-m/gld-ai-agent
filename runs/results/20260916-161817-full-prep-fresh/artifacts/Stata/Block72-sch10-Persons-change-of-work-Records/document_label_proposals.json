@@ -1,0 +1,62 @@
+{
+  "survey": "IND_1999_EUS",
+  "dataset": "IND_1999_EUS_V01_M\\Data\\Stata\\Block72-sch10-Persons-change-of-work-Records.dta",
+  "proposed_at_utc": "2026-09-16T16:52:45.716095+00:00",
+  "unresolved_variables": 2,
+  "documents_used": [
+    {
+      "file": "IND_1999_EUS_V01_M\\Doc\\Questionnaires\\NSS-55 Round-schedule-10.pdf",
+      "chars": 25000,
+      "note": ""
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V02_A_GLD\\Doc\\Questionnaires\\NSS-55 Round-schedule-10.pdf",
+      "chars": 25000,
+      "note": ""
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V03_A_GLD\\Doc\\Questionnaires\\NSS-55 Round-schedule-10.pdf",
+      "chars": 25000,
+      "note": ""
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V04_A_GLD\\Doc\\Questionnaires\\NSS-55 Round-schedule-10.pdf",
+      "chars": 5000,
+      "note": ""
+    }
+  ],
+  "documents_skipped": [
+    {
+      "file": "IND_1999_EUS_V01_M_V05_A_GLD\\Doc\\Questionnaires\\NSS-55 Round-schedule-10.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V06_A_GLD\\Doc\\Questionnaires\\NSS-55 Round-schedule-10.pdf",
+      "note": "budget reached"
+    }
+  ],
+  "proposals_sure": [],
+  "proposals_unsure": [],
+  "dropped": [],
+  "cache_hits": 0,
+  "attribution": {
+    "model_id": "gpt-5.6-sol",
+    "prompt_version": "p2",
+    "max_output_tokens": 16000,
+    "thinking": "gateway-managed",
+    "effort": "not sent (gateway-managed)",
+    "structured_outputs": false,
+    "prompt_caching": false,
+    "sampling_parameters": "none sent",
+    "repair_attempts": 1,
+    "transient_total_calls": 3,
+    "usage": {
+      "input_tokens": 345537,
+      "output_tokens": 1696,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    "provider": "wb_gateway"
+  },
+  "status": "nothing_found"
+}
