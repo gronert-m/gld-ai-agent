@@ -17,6 +17,115 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-16: The assembly agent proves every merge before it ships
+
+**What changed.** Harmonization prep gains an assembly agent, behind
+`--assemble-live` or a typed yes. The agent reads the survey's documents
+and the datasets' metadata through a fixed set of tools. Every tool
+answers with counts, names, labels, and format descriptors, never a
+data value. The agent proves each proposed key by running the merge
+locally with the pipeline's own bars, and every tool call lands in a
+journal as it happens. The final submission may only claim links the
+journal proves; an untested link is refused by name. The proven
+hypotheses then feed the existing measurement and emission, so the
+reports, both assembly do-files, and the verification pass keep their
+exact shape. A separate `--write-assembly` option replaces the
+commented save in both do-files with a real save into
+`Work/harmonization-readiness/assembly/`; without it, the do-files
+keep the commented save, byte for byte.
+
+**Why.** The static check reads value shapes, and shapes cannot see
+meaning. The one-call interpretation step reads meaning but cannot test
+its own ideas. An agent that reads the evidence, tests each key on the
+real files, and submits only what it proved closes that gap without
+touching the output contract.
+
+**What you will see.** The consent panel names the ceilings: at most 30
+model requests, 40 local merge tests, 3 full-chain assemblies, 25
+minutes, aggregates only. The run prints the request count and the
+token totals. New reports arrive: `assembly_agent.json` and `.md`, the
+journal, and `agent_hypotheses.json`. A remote run needs
+`--allow-billable assembly` in the request, and the write-assembly
+change needs `--allow-file-change write-assembly`. When the time window
+cannot hold the agent, the gate prints the minutes it checked, and the
+run falls back to today's static path unchanged.
+
+## 2026-09-16: The applicability pass maps the GLD concepts onto the variables
+
+**What changed.** Harmonization prep gains a variable applicability
+pass, behind `--applicability-live` or a typed yes. One model call per
+dataset reads the labelled variable profile and the GLD schema (names,
+labels, codes, format descriptors; never a data value) and says which
+raw variable supplies each concept. The call accepts the first
+satisfying variable and moves on; later plausible names are listed
+without examination. A code check then refuses any acceptance that
+contradicts the variable's own profile, and a soft mismatch downgrades
+sure to unsure. Every unclaimed variable is marked "not used", which is
+a review verdict, never a delete instruction. A concept the schema
+marks as derived from other concepts is skipped and listed, so a
+reviewer can spot a precoded column. Answers are cached, and a schema,
+label, or model change invalidates exactly the affected entries.
+
+**Why.** Deciding which raw variable supplies each GLD concept was hand
+work over hundreds of variables. A model can read the labels and the
+schema, but one wrong sure answer would close a concept for every later
+dataset, so a code check stands behind every acceptance.
+
+**What you will see.** After the label step, the pipeline offers the
+pass with its cost ceiling (one call per dataset). A yes writes
+`variable_applicability.json` and `.md`: the scan order, each
+acceptance with the line "accepted as first match; also plausible, not
+examined", the unmatched concepts, the conflicts, and the not-used
+counts. Workbook rows are filled only where no human decision stands.
+The run prints the call count and the token totals. A remote run needs
+`--allow-billable applicability`, and the digest counts accepted
+concepts against unmatched ones.
+
+## 2026-09-16: A proven better key wins, and a row counter is refused
+
+**What changed.** Three rules in the relationship measurement. First, a
+proposed key that qualifies on a pair that already carries a link is no
+longer thrown away: a key with higher measured overlap replaces the old
+link, and the report names the losing key; a key with lower or equal
+overlap is recorded as confirmed but superseded. Both cases mark the
+board row "review", and the investigation is filed open, never as a
+dead end. Second, a tripwire: on two files that look like append twins,
+a single all-digit key that is exactly unique on both sides is refused,
+because it can be a running row number; a person decides. Third,
+removing an append entry because of a confirmed merge is flagged for
+review, never silent. Every link also records who found it: the shape
+check, the suffix pass, the interpretation call, or the agent.
+
+**Why.** A review proved two failures by running them. A confirmed
+better key was discarded as a dead end while the worse key shipped
+fully green. And a row counter qualified as a perfect one-to-one key
+and deleted a correct append proposal.
+
+**What you will see.** The relationships report carries one honest
+sentence per contested pair, naming the winning and the losing key,
+and the board row says "review" instead of green. A refused row-counter
+key leaves a line saying a person must decide. The do-file comments say
+"the agent proposed" for an agent link.
+
+## 2026-09-16: One shared model loop, and a survey the tests can build
+
+**What changed.** The chat's model loop is now one reusable runner, and
+the chat and the new headless passes share it. The chat itself behaves
+exactly as before, and its existing tests pass unchanged. A gated tool
+is never mounted in a headless run; a check at mount time and a pinned
+test enforce that. New test fixtures build tiny complete surveys with
+real `.dta` files, so the new stages can be proven end to end with zero
+billable calls. The chat's report list gains the new applicability and
+assembly files.
+
+**Why.** The applicability pass and the assembly agent need the same
+provider loop the chat uses, without a keyboard. A second copy of that
+loop would drift from the first. And proving agent behavior on real
+surveys would spend money on every test run.
+
+**What you will see.** Nothing changes at the keyboard. The chat can
+read the new reports once the later stages write them.
+
 ## 2026-09-16: Keep live progress moving after diagnostic requests (`cfab941`)
 
 **What changed.** The watcher can send saved progress after the independent

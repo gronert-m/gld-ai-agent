@@ -317,3 +317,34 @@ expectation.
 `shapes` (the value-shape check), `suffix_stems` (the free pass over
 per-file suffixed names), or `interpretation` (proposed by the model,
 confirmed by measurement). The do-file comments carry the same words.
+
+## The applicability pass and the assembly agent
+
+**Applicability pass.** One model call per dataset that says which raw
+variable supplies each GLD concept. The call reads names, labels,
+codes, and format descriptors, never a data value. It accepts the
+first satisfying variable and moves on; a code check refuses an
+acceptance that contradicts the variable's profile. Every unclaimed
+variable is marked "not used", which is a review verdict, never a
+delete instruction. Recorded in `variable_applicability.json` and
+`.md`.
+
+**Assembly agent.** A model session with a fixed set of tools that
+proposes how the datasets connect. Every tool answers with counts,
+names, labels, and format descriptors, never a data value. The agent
+proves each proposed key by running the merge locally with the
+pipeline's own bars, then submits its hypotheses. The existing
+measurement judges them and the emission writes the reports and
+do-files, exactly as for any other proposal. Recorded in
+`assembly_agent.json` and `.md`.
+
+**Agent edge.** A link the assembly agent proposed and the measurement
+confirmed. Its provenance word is `agent`, beside the existing words
+`shapes`, `suffix_stems`, and `interpretation`, in the reports and in
+the do-file comments.
+
+**Journal.** The record of every tool call in one agent session
+(`assembly_agent_journal.json`), one entry per call, written the
+moment the call returns, so a crash keeps the evidence. The agent's
+submission may only claim links the journal proves, and a capped-out
+session salvages its qualifying journal entries as unsure hypotheses.
