@@ -191,7 +191,8 @@ def _sha256(path: Path) -> str:
 
 
 def _validate_python_receipt(project_root: Path, workbook: Path, stub: str,
-                             files: list[str], build_id: str) -> Path:
+                             files: list[str], build_id: str, *,
+                             fresh_workbook: bool = False) -> Path:
     """Accept only this call's complete, confined set of published artifacts."""
     receipt_path = project_root / "output" / f"{stub}_build.json"
     canonical_output = (project_root / "output").resolve()
@@ -208,6 +209,8 @@ def _validate_python_receipt(project_root: Path, workbook: Path, stub: str,
         raise ValueError("the Python build receipt has an unsupported schema")
     if receipt.get("state") != "complete" or receipt.get("build_id") != build_id:
         raise ValueError("the Python build receipt does not complete this build")
+    if receipt.get("fresh_workbook", False) is not fresh_workbook:
+        raise ValueError("the Python build receipt has a different workbook refresh mode")
     if receipt.get("workbook") != workbook.name:
         raise ValueError("the Python build receipt names a different workbook")
 
@@ -251,7 +254,8 @@ def _validate_python_receipt(project_root: Path, workbook: Path, stub: str,
 def build(survey_root: Path | str, out_root: Path | str, stata_exe: str = "",
           runner: Callable[..., Any] = subprocess.run,
           engine: str = "python", *,
-          durable_out_root: Path | str | None = None) -> dict:
+          durable_out_root: Path | str | None = None,
+          fresh_workbook: bool = False) -> dict:
     """Build both profiles for one survey. Returns what happened.
 
     ``runner`` is injected so the tests drive the Stata path without
@@ -268,15 +272,22 @@ def build(survey_root: Path | str, out_root: Path | str, stata_exe: str = "",
     Python success requires a receipt for this call and matching hashes of
     every output. Existing files or modification times cannot prove success.
     The explicit legacy Stata path retains its workbook freshness check.
+    ``fresh_workbook`` starts a new Python review workbook from the raw
+    profiles. The previous workbook remains in place until publication passes
+    every validation, including the check for edits made during the build.
     """
     survey_root = Path(survey_root)
     result: dict[str, Any] = {"status": "failed", "workbook": None,
                               "returncode": None, "reason": "", "log": None,
-                              "engine": None}
+                              "engine": None, "fresh_workbook": fresh_workbook,
+                              "workbook_mode": "fresh" if fresh_workbook else "preserve_reviews"}
     if engine == "auto":
         engine = "python"
     if engine not in ("stata", "python"):
         result.update(reason=f"unknown engine {engine!r}")
+        return result
+    if fresh_workbook and engine == "stata":
+        result.update(reason="fresh_workbook requires the Python profile engine")
         return result
     if engine == "stata" and not stata_exe:
         result.update(status="no_stata", reason="Stata was not found")
@@ -311,7 +322,7 @@ def build(survey_root: Path | str, out_root: Path | str, stata_exe: str = "",
         try:
             reason = python_profiles.build_from_datasets(
                 project_root, stata_dir, stub, workbook, files, log,
-                build_id=build_id)
+                build_id=build_id, fresh_workbook=fresh_workbook)
         except Exception as exc:  # noqa: BLE001 - reported, not raised
             reason = f"{type(exc).__name__}: {exc}"
         result["log"] = str(log) if log.is_file() else None
@@ -320,7 +331,8 @@ def build(survey_root: Path | str, out_root: Path | str, stata_exe: str = "",
             return result
         try:
             receipt = _validate_python_receipt(project_root, workbook, stub,
-                                                files, build_id)
+                                                files, build_id,
+                                                fresh_workbook=fresh_workbook)
         except (OSError, ValueError) as exc:
             result["reason"] = f"Python profile build could not be verified: {exc}"
             return result

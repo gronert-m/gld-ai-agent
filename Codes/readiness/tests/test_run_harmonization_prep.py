@@ -270,7 +270,7 @@ class TestProfilesOnly(unittest.TestCase):
                     action.assert_not_called()
 
     def test_conflicting_requested_work_is_rejected_before_any_setup(self):
-        for flag in ("--labels-live", "--interpret-live", "--verify-assembly"):
+        for flag in ("--labels-live", "--interpret-live", "--verify-assembly", "--apply-proposed-labels"):
             with self.subTest(flag=flag), \
                     mock.patch.object(prep, "ensure_dependencies") as setup, \
                     mock.patch.object(prep, "build_the_profiles") as build, \
@@ -281,6 +281,199 @@ class TestProfilesOnly(unittest.TestCase):
                 self.assertIn("--profiles-only cannot be combined", errors.getvalue())
                 setup.assert_not_called()
                 build.assert_not_called()
+
+    def test_fresh_workbook_reaches_python_builder(self):
+        module = mock.Mock()
+        module.build.return_value = {"status": "built", "datasets": ["raw.dta"], "workbook": "new.xlsx"}
+        with mock.patch.dict(sys.modules, {"build_profiles": module}), \
+                mock.patch.object(prep, "ensure_dependencies"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = prep.main([str(self.survey), "--profiles-only", "--fresh-workbook",
+                              "--no-install", "--no-short-paths"])
+        self.assertEqual(0, code)
+        self.assertTrue(module.build.call_args.kwargs["fresh_workbook"])
+        self.assertEqual("python", module.build.call_args.kwargs["engine"])
+
+    def test_incompatible_workbook_options_fail_before_starting(self):
+        for flags in (["--fresh-workbook", "--workbook", "old.xlsx"],
+                      ["--apply-proposed-labels"],
+                      ["--apply-proposed-labels", "--no-labels"]):
+            with self.subTest(flags=flags), mock.patch.object(prep, "ensure_dependencies") as setup, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as caught:
+                    prep.main([str(self.survey), *flags])
+                self.assertEqual(2, caught.exception.code)
+                setup.assert_not_called()
+
+
+class TestFullLabelCompletion(unittest.TestCase):
+    """Exercise the full CLI with real workbook writes and no model or Stata."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.survey = Path(self.tmp.name).resolve() / "GEO_2024_LFS"
+        self.stata = self.survey / "Data" / "Stata"
+        self.stata.mkdir(parents=True)
+        for name in ("exact.dta", "gapped.dta"):
+            (self.stata / name).write_bytes(b"synthetic fixture; never read")
+        self.out = self.survey / "Work" / prep.OUT_DIRNAME
+        self.metadata = self.out / "metadata"
+        self.book = self.out / "varprofile" / "output" / "geo_harmonizer_workbook.xlsx"
+        self.targets = {name: self.metadata / "variable_completeness" / name
+                        for name in ("exact", "gapped")}
+        self.events = []
+
+    def summary(self, survey, dataset):
+        exact = dataset.stem == "exact"
+        return {
+            "dataset": dataset.relative_to(survey).as_posix(),
+            "counts": {"variables": 1, "complete": int(exact),
+                       "unresolved": int(not exact), "closed_by_exact_source": int(exact),
+                       "partially_recovered": 0},
+            "variables": [{
+                "variable": "age", "status": "complete" if exact else "no_variable_label",
+                "needs_variable_label": not exact,
+                "resolution_kind": "exact" if exact else None,
+                "proposed_variable_label": "Age from import script" if exact else None,
+                "variable_label_source": "Data/import.do:10" if exact else None,
+            }],
+        }
+
+    def run_full(self, *, proposal_fails=False, adapter_fails=False):
+        import openpyxl
+
+        with mock.patch.object(sys, "path", [str(prep.CODES / "varprofile"), *sys.path]):
+            import propose_from_documents
+
+        def build(survey, output, stata, **kwargs):
+            self.events.append("profile")
+            self.assertTrue(kwargs["fresh_workbook"])
+            self.assertEqual("python", kwargs["engine"])
+            self.book.parent.mkdir(parents=True)
+            book = openpyxl.Workbook()
+            sheet = book.active
+            sheet.title = "raw_variable_profile"
+            sheet.append(["source_dataset", "variable", "variable_label", "storage_type"])
+            sheet.append(["exact.dta", "age", None, "int"])
+            sheet.append(["gapped.dta", "age", None, "int"])
+            values = book.create_sheet("categorical_values")
+            values.append(["source_dataset", "variable", "raw_value", "value_label"])
+            book.save(self.book)
+            book.close()
+            return {"status": "built", "datasets": ["exact.dta", "gapped.dta"],
+                    "workbook": str(self.book)}
+
+        def write_summary(summary, target):
+            target.mkdir(parents=True, exist_ok=True)
+            (target / "variable_completeness.json").write_text(
+                json.dumps(summary), encoding="utf-8")
+
+        completeness = mock.Mock()
+        completeness.check.side_effect = self.summary
+        completeness.output_dir_for.side_effect = (
+            lambda dataset, survey, output, several: output / dataset.stem)
+        completeness.write_reports.side_effect = write_summary
+        completeness.write_apply_labels_do.return_value = None
+        builder = mock.Mock()
+        builder.build.side_effect = build
+
+        def new_adapter(backend):
+            self.assertFalse((self.targets["gapped"] / "document_label_proposals.json").exists())
+            if adapter_fails:
+                raise RuntimeError("current adapter could not start")
+            return object()
+
+        def propose(survey, summary_path, target, adapter):
+            self.events.append("model")
+            self.assertEqual(self.targets["gapped"], target)
+            # The previous answer must already be gone when a new call starts.
+            self.assertFalse((target / "document_label_proposals.json").exists())
+            if proposal_fails:
+                raise RuntimeError("current proposal request failed")
+            report = {"dataset": "Data/Stata/gapped.dta", "status": "proposals_ready",
+                      "proposals_sure": [], "proposals_unsure": [{
+                          "variable": "age", "proposed_variable_label": "Age from document"}]}
+            (target / "document_label_proposals.json").write_text(
+                json.dumps(report), encoding="utf-8")
+            return report
+
+        def current_labels():
+            book = openpyxl.load_workbook(self.book, read_only=True)
+            try:
+                rows = book["raw_variable_profile"].iter_rows(values_only=True)
+                headers = next(rows)
+                return {row[0]: dict(zip(headers, row)) for row in rows}
+            finally:
+                book.close()
+
+        def relationships(survey, metadata):
+            self.events.append("relationships")
+            labels = current_labels()
+            self.assertEqual("Age from import script", labels["exact.dta"]["variable_label"])
+            self.assertEqual("recovered (exact)", labels["exact.dta"]["label_source"])
+            self.assertEqual(None if proposal_fails or adapter_fails else "Age from document",
+                             labels["gapped.dta"]["variable_label"])
+            self.assertEqual(None if proposal_fails or adapter_fails else "proposed (unsure)",
+                             labels["gapped.dta"]["label_source"])
+            return 0, {"datasets": [], "merge_sets": []}
+
+        old_report = self.targets["gapped"] / "document_label_proposals.json"
+        old_report.parent.mkdir(parents=True)
+        old_report.write_text(json.dumps({
+            "dataset": "Data/Stata/gapped.dta", "proposals_sure": [{
+                "variable": "age", "proposed_variable_label": "STALE LABEL"}],
+            "proposals_unsure": [],
+        }), encoding="utf-8")
+        with mock.patch.dict(sys.modules, {"build_profiles": builder, "completeness": completeness}), \
+                mock.patch.object(prep, "ensure_dependencies"), \
+                mock.patch.object(prep, "last_check_state", side_effect=lambda m, w: prep.CLEAN_STATE[w]), \
+                mock.patch.object(prep, "detect_model_backend", return_value="anthropic"), \
+                mock.patch.object(propose_from_documents, "build_adapter", side_effect=new_adapter), \
+                mock.patch.object(propose_from_documents, "run", side_effect=propose) as model, \
+                mock.patch.object(prep, "write_labels_to_workbook", wraps=prep.write_labels_to_workbook) as writer, \
+                mock.patch.object(prep, "_run_relationships", side_effect=relationships), \
+                mock.patch.object(prep, "interpretation_pass") as interpretation, \
+                mock.patch.object(prep, "verify_assembly_pass") as verify, \
+                mock.patch.object(prep, "find_stata", side_effect=AssertionError("no Stata launch")), \
+                mock.patch.object(prep.subprocess, "run", side_effect=AssertionError("no subprocess")), \
+                mock.patch.object(prep.ui, "ask", side_effect=AssertionError("no keyboard")), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            code = prep.main([str(self.survey), "--fresh-workbook", "--labels-live",
+                              "--apply-proposed-labels", "--interpret-live", "--verify-assembly",
+                              "--no-install", "--no-chat", "--no-short-paths"])
+
+        self.assertEqual(["profile", "relationships"] if adapter_fails else
+                         ["profile", "model", "relationships"], self.events)
+        self.assertEqual(0 if adapter_fails else 1, model.call_count)
+        writer.assert_called_once()
+        self.assertTrue(writer.call_args.kwargs["apply_proposals"])
+        self.assertEqual(frozenset({"variables", "values"}), writer.call_args.kwargs["kinds"])
+        self.assertEqual([(self.stata / f"{name}.dta", self.targets[name])
+                          for name in ("exact", "gapped")], writer.call_args.args[1])
+        self.assertTrue(interpretation.call_args.kwargs["live_flag"])
+        self.assertTrue(verify.call_args.kwargs["consented_by_flag"])
+        self.assertEqual(b"synthetic fixture; never read", (self.stata / "exact.dta").read_bytes())
+        return code, output.getvalue(), old_report
+
+    def test_full_mode_applies_exact_and_model_labels_before_relationships(self):
+        code, screen, _ = self.run_full()
+        self.assertEqual(0, code)
+        self.assertIn("2 labels written (0 sure, 1 unsure, 1 exact)", screen)
+
+    def test_failed_current_model_call_cannot_apply_its_previous_report(self):
+        code, screen, old_report = self.run_full(proposal_fails=True)
+        self.assertEqual(1, code)
+        self.assertFalse(old_report.exists())
+        self.assertIn("current proposal request failed", screen)
+        self.assertNotIn("STALE LABEL", screen)
+
+    def test_failed_adapter_startup_cannot_apply_previous_model_report(self):
+        code, screen, old_report = self.run_full(adapter_fails=True)
+        self.assertEqual(1, code)
+        self.assertFalse(old_report.exists())
+        self.assertIn("current adapter could not start", screen)
+        self.assertNotIn("STALE LABEL", screen)
 
 
 class TestSimpleGapBlocks(unittest.TestCase):

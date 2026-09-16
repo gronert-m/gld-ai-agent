@@ -29,7 +29,7 @@ import build_profiles as bp
 STATA = "/somewhere/stata-mp"
 
 
-def write_python_receipt(project, raw, stub, workbook, files, build_id):
+def write_python_receipt(project, raw, stub, workbook, files, build_id, *, fresh_workbook=False):
     """A fake producer's complete artifact set for orchestration-only tests."""
     artifacts = {f"output/{workbook.name}": hashlib.sha256(workbook.read_bytes()).hexdigest()}
     for folder, name in (
@@ -45,6 +45,7 @@ def write_python_receipt(project, raw, stub, workbook, files, build_id):
         artifacts[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
     receipt = {
         "schema_version": 2, "state": "complete", "build_id": build_id,
+        "fresh_workbook": fresh_workbook,
         "workbook": workbook.name,
         "workbook_sha256": artifacts[f"output/{workbook.name}"],
         "inputs": [{"name": name, "sha256": hashlib.sha256((raw / name).read_bytes()).hexdigest()}
@@ -332,7 +333,7 @@ class TestTemporaryOutputAlias(BuildCase):
         self.assert_runtime_removed()
 
     def test_python_uses_alias_paths_but_never_writes_runtime_config(self):
-        def compute(project, raw, stub, workbook, files, log, *, build_id):
+        def compute(project, raw, stub, workbook, files, log, *, build_id, fresh_workbook=False):
             self.assertEqual(self.project, project)
             self.assertEqual(self.stata_dir, raw)
             self.assertEqual(bp.workbook_path(self.project, stub), workbook)
@@ -341,7 +342,8 @@ class TestTemporaryOutputAlias(BuildCase):
             self.assertEqual([], list(self.project.glob("config-runtime-*.do")))
             workbook.parent.mkdir(parents=True)
             workbook.write_bytes(b"Python workbook")
-            write_python_receipt(project, raw, stub, workbook, files, build_id)
+            write_python_receipt(project, raw, stub, workbook, files, build_id,
+                             fresh_workbook=fresh_workbook)
             return None
 
         engine = types.SimpleNamespace(build_from_datasets=compute)
@@ -372,10 +374,11 @@ class TestTemporaryOutputAlias(BuildCase):
 
 
 class TestPythonBuildReceipt(BuildCase):
-    def producer(self, project, raw, stub, workbook, files, log, *, build_id):
+    def producer(self, project, raw, stub, workbook, files, log, *, build_id, fresh_workbook=False):
         workbook.parent.mkdir(parents=True, exist_ok=True)
         workbook.write_bytes(b"current workbook")
-        write_python_receipt(project, raw, stub, workbook, files, build_id)
+        write_python_receipt(project, raw, stub, workbook, files, build_id,
+                             fresh_workbook=fresh_workbook)
         return ""
 
     def python_build(self, producer=None, **options):
@@ -403,6 +406,27 @@ class TestPythonBuildReceipt(BuildCase):
             result = bp.build(self.survey, self.out_root)
         self.assertEqual("built", result["status"], result["reason"])
         self.assertEqual("python", result["engine"])
+
+    def test_fresh_workbook_mode_is_forwarded_and_reported(self):
+        producer = mock.Mock(wraps=self.producer)
+        result = self.python_build(producer, fresh_workbook=True)
+        self.assertEqual("built", result["status"], result["reason"])
+        self.assertIs(True, producer.call_args.kwargs["fresh_workbook"])
+        self.assertIs(True, result["fresh_workbook"])
+        self.assertEqual("fresh", result["workbook_mode"])
+
+    def test_receipt_must_confirm_requested_fresh_mode(self):
+        def ignoring_fresh(*args, **kwargs):
+            kwargs["fresh_workbook"] = False
+            return self.producer(*args, **kwargs)
+        result = self.python_build(ignoring_fresh, fresh_workbook=True)
+        self.assertEqual("failed", result["status"])
+        self.assertIn("different workbook refresh mode", result["reason"])
+
+    def test_fresh_workbook_is_not_silently_ignored_by_legacy_stata(self):
+        result = self.python_build(engine="stata", fresh_workbook=True)
+        self.assertEqual("failed", result["status"])
+        self.assertIn("requires the Python", result["reason"])
 
     def test_valid_current_receipt_does_not_depend_on_workbook_mtime(self):
         old = self.python_build()
@@ -473,7 +497,7 @@ class TestPythonBuildReceipt(BuildCase):
         }
         for name, alter in variants.items():
             with self.subTest(name=name):
-                def produce(project, raw, stub, workbook, files, log, *, build_id):
+                def produce(project, raw, stub, workbook, files, log, *, build_id, fresh_workbook=False):
                     self.producer(project, raw, stub, workbook, files, log, build_id=build_id)
                     path = project / "output" / f"{stub}_build.json"
                     receipt = json.loads(path.read_text())
@@ -488,7 +512,7 @@ class TestPythonBuildReceipt(BuildCase):
     def test_every_declared_artifact_hash_is_checked(self):
         for index in range(5):
             with self.subTest(artifact=index):
-                def produce(project, raw, stub, workbook, files, log, *, build_id):
+                def produce(project, raw, stub, workbook, files, log, *, build_id, fresh_workbook=False):
                     self.producer(project, raw, stub, workbook, files, log, build_id=build_id)
                     receipt = json.loads((project / "output" / f"{stub}_build.json").read_text())
                     path = project / list(receipt["artifacts"])[index]
@@ -500,7 +524,7 @@ class TestPythonBuildReceipt(BuildCase):
                 self.assertIn("artifact is missing or changed", result["reason"])
 
     def test_artifact_symlink_outside_output_is_refused(self):
-        def produce(project, raw, stub, workbook, files, log, *, build_id):
+        def produce(project, raw, stub, workbook, files, log, *, build_id, fresh_workbook=False):
             self.producer(project, raw, stub, workbook, files, log, build_id=build_id)
             receipt = json.loads((project / "output" / f"{stub}_build.json").read_text())
             path = project / list(receipt["artifacts"])[1]
@@ -518,7 +542,7 @@ class TestPythonBuildReceipt(BuildCase):
         self.assertIn("outside the output folder", result["reason"])
 
     def test_receipt_symlink_outside_output_is_refused(self):
-        def produce(project, raw, stub, workbook, files, log, *, build_id):
+        def produce(project, raw, stub, workbook, files, log, *, build_id, fresh_workbook=False):
             self.producer(project, raw, stub, workbook, files, log, build_id=build_id)
             receipt = project / "output" / f"{stub}_build.json"
             external = self.tmp / "external-receipt.json"

@@ -179,7 +179,8 @@ class PassCase(unittest.TestCase):
 
     def run_pass(self, report: dict, module: mock.Mock, *,
                  live_flag: bool | None = None, ask=None,
-                 run_step=None, real_tools: bool = False) -> str:
+                 run_step=None, real_tools: bool = False,
+                 backend: str | None = "anthropic") -> str:
         self.fake_tools = mock.Mock()
         self.stepper = run_step if run_step is not None else mock.Mock(
             side_effect=AssertionError("the measuring run must not start"))
@@ -196,7 +197,7 @@ class PassCase(unittest.TestCase):
                 mock.patch.object(prep.ui, "ask", self.asker), \
                 contextlib.redirect_stdout(out):
             prep.interpretation_pass(self.survey, self.metadata,
-                                     "anthropic", report,
+                                     backend, report,
                                      live_flag=live_flag)
         return out.getvalue()
 
@@ -214,6 +215,32 @@ class PassCase(unittest.TestCase):
 
 
 class TestTheTriggerInThePass(PassCase):
+    def test_explicit_interpretation_without_backend_fails_instead_of_skipping(self):
+        module = self.fake_module()
+        for live_flag, expected in ((True, "FAIL"), (None, "skip")):
+            with self.subTest(live_flag=live_flag):
+                self.run_pass(two_singletons_report(), module,
+                              live_flag=live_flag, backend=None)
+                self.assertEqual((expected, prep.INTERPRET_STEP, "no model backend"),
+                                 self.rows[-1][:3])
+                module.build_adapter.assert_not_called()
+                module.run_interpretation.assert_not_called()
+                self.asker.assert_not_called()
+                self.stepper.assert_not_called()
+
+    def test_explicit_interpretation_without_module_fails_instead_of_skipping(self):
+        module = self.fake_module()
+        for live_flag, expected in ((True, "FAIL"), (None, "skip")):
+            with self.subTest(live_flag=live_flag), mock.patch.object(
+                    prep, "_load_interpret_module", return_value=(None, "missing dependency")):
+                self.run_pass(two_singletons_report(), module, live_flag=live_flag)
+                self.assertEqual((expected, prep.INTERPRET_STEP, "module not available"),
+                                 self.rows[-1][:3])
+                module.build_adapter.assert_not_called()
+                module.run_interpretation.assert_not_called()
+                self.asker.assert_not_called()
+                self.stepper.assert_not_called()
+
     def test_two_components_fire_the_offer_once(self) -> None:
         module = self.fake_module()
         screen = self.run_pass(singleton_beside_set_report(), module,

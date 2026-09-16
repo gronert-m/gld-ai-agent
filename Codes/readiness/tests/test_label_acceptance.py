@@ -258,9 +258,7 @@ class TestWritingAll(AcceptanceCase):
 
 
 class TestNoKeyboard(AcceptanceCase):
-    """Remote behavior is unchanged on purpose: a keyboardless run never
-    writes the workbook, and it never logs either. A logged decline is a
-    person's decision, and EOF has no person behind it."""
+    """Without the explicit apply flag, EOF is not a person's consent."""
 
     def test_eof_on_the_first_question_writes_nothing_logs_nothing(self) -> None:
         out = self.run_flow([])
@@ -276,6 +274,155 @@ class TestNoKeyboard(AcceptanceCase):
         self.assertEqual(self.before, self.book.read_bytes())
         self.assertIn("no keyboard", out)
         self.assertEqual([], self.consent_entries())
+
+
+class TestExplicitApply(AcceptanceCase):
+    def apply_explicit(self, *, override="fixture", label_gaps=None):
+        if override == "fixture":
+            override = self.book
+        output = io.StringIO()
+        with mock.patch.object(ui, "ask", side_effect=AssertionError(
+                "explicit consent must not ask for a keyboard")), \
+                mock.patch.object(prep, "board_row") as board, \
+                contextlib.redirect_stdout(output):
+            prep.write_labels_to_workbook(
+                self.survey, self.label_gaps if label_gaps is None else label_gaps,
+                override, self.metadata, apply_proposals=True)
+        return output.getvalue(), board.call_args_list
+
+    def test_writes_both_confidences_without_keyboard_and_records_flag(self):
+        raw = self.survey / "hh.dta"
+        raw.write_bytes(b"raw data must not be opened or changed")
+        output, rows = self.apply_explicit()
+        profile, values = self.read_cells()
+        self.assertEqual(("Age of the person", wl.SURE), profile[("hh.dta", "age")])
+        self.assertEqual(("Job of the person", wl.UNSURE), profile[("ind.dta", "job")])
+        self.assertEqual(("Male", wl.SURE), values[("hh.dta", "sex", "1")])
+        self.assertEqual(("Female", wl.UNSURE), values[("hh.dta", "sex", "2")])
+        self.assertEqual(("Region name", wl.RAW), profile[("hh.dta", "region")])
+        self.assertEqual(b"raw data must not be opened or changed", raw.read_bytes())
+        self.assertIn("5 label(s) written", output)
+        self.assertEqual("ok", rows[-1].args[0])
+        self.assertIn("5 labels written (3 sure, 2 unsure", rows[-1].args[2])
+        consent, = self.consent_entries()
+        self.assertEqual("yes", consent["answer"])
+        self.assertEqual("--apply-proposed-labels", consent["consent_source"])
+        self.assertEqual(5, consent["labels"])
+
+    def test_existing_and_previously_proposed_cells_are_not_relabelled(self):
+        self.apply_explicit()
+        before_second = self.book.read_bytes()
+        output, rows = self.apply_explicit()
+        self.assertEqual(before_second, self.book.read_bytes())
+        self.assertEqual("ok", rows[-1].args[0])
+        self.assertIn("0 labels written", rows[-1].args[2])
+        self.assertIn("Nothing to write", output)
+        self.assertEqual(1, len(self.consent_entries()))
+
+    def test_no_targets_is_an_explicit_zero_count(self):
+        _, rows = self.apply_explicit(label_gaps=[])
+        self.assertEqual("ok", rows[-1].args[0])
+        self.assertIn("0 labels written", rows[-1].args[2])
+        self.assertEqual(self.before, self.book.read_bytes())
+
+    def test_missing_and_ambiguous_workbooks_are_failures(self):
+        for found in ([], [self.book, self.book.with_name("other.xlsx")]):
+            with self.subTest(found=found), \
+                    mock.patch.object(wl, "find_workbooks", return_value=found):
+                _, rows = self.apply_explicit(override=None)
+            self.assertEqual("FAIL", rows[-1].args[0])
+            self.assertEqual(self.before, self.book.read_bytes())
+
+    def test_missing_required_sheet_does_not_apply_a_partial_write(self):
+        book = openpyxl.load_workbook(self.book)
+        del book[wl.VALUES_SHEET]
+        book.save(self.book)
+        book.close()
+        before = self.book.read_bytes()
+        _, rows = self.apply_explicit()
+        self.assertEqual("FAIL", rows[-1].args[0])
+        self.assertIn("sheets", rows[-1].args[2])
+        self.assertEqual(before, self.book.read_bytes())
+
+    def test_missing_or_damaged_proposal_reports_are_failures(self):
+        report = self.label_gaps[0][1] / "document_label_proposals.json"
+        original = report.read_bytes()
+        for text in (None, "broken json", "[]", "{}",
+                     json.dumps({"dataset": "hh.dta", "proposals_sure": "bad"})):
+            with self.subTest(text=text):
+                if text is None:
+                    report.unlink()
+                else:
+                    report.write_text(text, encoding="utf-8")
+                _, rows = self.apply_explicit()
+                self.assertEqual("FAIL", rows[-1].args[0])
+                self.assertEqual(self.before, self.book.read_bytes())
+                report.write_bytes(original)
+
+    def test_failed_model_report_is_not_applied_even_with_partial_proposals(self):
+        report = self.label_gaps[0][1] / "document_label_proposals.json"
+        content = json.loads(report.read_text())
+        for status in ("model_call_failed", "model_output_invalid"):
+            with self.subTest(status=status):
+                content["status"] = status
+                report.write_text(json.dumps(content), encoding="utf-8")
+                _, rows = self.apply_explicit()
+                self.assertEqual("FAIL", rows[-1].args[0])
+                self.assertEqual(self.before, self.book.read_bytes())
+
+    def test_dataset_name_collision_is_a_failure_before_any_write(self):
+        collision = self.metadata / "labels" / "other_hh"
+        write_report(collision, "hh.dta", sure=[{
+            "variable": "age", "proposed_variable_label": "Different age"}])
+        path = collision / "document_label_proposals.json"
+        content = json.loads(path.read_text())
+        content["dataset"] = "another_folder/hh.dta"
+        path.write_text(json.dumps(content), encoding="utf-8")
+        _, rows = self.apply_explicit(
+            label_gaps=[*self.label_gaps, (Path("hh.dta"), collision)])
+        self.assertEqual("FAIL", rows[-1].args[0])
+        self.assertIn("ambiguous", rows[-1].args[2])
+        self.assertEqual(self.before, self.book.read_bytes())
+
+    def test_permission_failure_is_reported_and_original_workbook_survives(self):
+        with mock.patch.object(wl, "apply", side_effect=PermissionError("Excel is open")):
+            output, rows = self.apply_explicit()
+        self.assertIn("Excel is open", output)
+        self.assertEqual("FAIL", rows[-1].args[0])
+        self.assertEqual(self.before, self.book.read_bytes())
+
+    def test_string_codes_keep_leading_zero_identity(self):
+        build_workbook(self.book,
+                       [["hh.dta", "code", None, "str2"]],
+                       [["hh.dta", "code", None, "01", None, 1],
+                        ["hh.dta", "code", None, "1", None, 1]])
+        target = self.label_gaps[0][1]
+        write_report(target, "hh.dta", sure=[{
+            "variable": "code", "proposed_value_labels": {"01": "Leading zero"}}],
+            unsure=[{"variable": "code", "proposed_value_labels": {"1": "Single digit"}}])
+        _, rows = self.apply_explicit(label_gaps=[self.label_gaps[0]])
+        _, values = self.read_cells()
+        self.assertEqual(("Leading zero", wl.SURE), values[("hh.dta", "code", "01")])
+        self.assertEqual(("Single digit", wl.UNSURE), values[("hh.dta", "code", "1")])
+        self.assertEqual("ok", rows[-1].args[0])
+
+    def test_exact_recovery_without_model_report_is_applied_with_own_marker(self):
+        target = self.label_gaps[0][1]
+        (target / "document_label_proposals.json").unlink()
+        (target / "variable_completeness.json").write_text(json.dumps({
+            "dataset": "Data/Stata/hh.dta", "variables": [{
+                "variable": "age", "resolution_kind": "exact",
+                "proposed_variable_label": "Age from exact source",
+                "proposed_value_labels": {},
+                "variable_label_source": "Data/Codebook/import.do:18",
+            }],
+        }), encoding="utf-8")
+        _, rows = self.apply_explicit(label_gaps=[self.label_gaps[0]])
+        profile, _ = self.read_cells()
+        self.assertEqual(("Age from exact source", "recovered (exact)"),
+                         profile[("hh.dta", "age")])
+        self.assertEqual("ok", rows[-1].args[0])
+        self.assertIn("1 exact", rows[-1].args[2])
 
 
 class TestReadGroupChoice(unittest.TestCase):
@@ -342,6 +489,12 @@ class TestGrouping(AcceptanceCase):
         self.assertEqual('sex = 1: "Male" (sure)', texts[3])
         self.assertEqual('sex = 2: "Female" (unsure)', texts[4])
         self.assertEqual('job: "Job of the person" (unsure)', texts[5])
+
+    def test_exact_source_is_not_displayed_as_unsure(self) -> None:
+        groups = prep.group_label_proposals({"sheets": {"profile": {"changes": [{
+            "key": ("hh.dta", "age"), "label": "Age", "mark": "recovered (exact)",
+        }]}}})
+        self.assertEqual('age: "Age" (from exact source)', groups[0]["items"][0]["text"])
 
 
 class TestApplyWithKeys(AcceptanceCase):

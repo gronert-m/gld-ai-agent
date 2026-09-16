@@ -84,7 +84,7 @@ class InterpretFlagCase(unittest.TestCase):
             runner=lambda *a, **k: self.fail("must not run"))
         self.assertIsNone(status["exit_code"])
         self.assertIn("look-and-report", status["refused"])
-        self.assertIn("needs a person at this keyboard",
+        self.assertIn("Billable steps require billable_ok",
                       status["refused"])
 
     def test_labels_consent_does_not_admit_the_interpretation_flag(self):

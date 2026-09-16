@@ -153,9 +153,11 @@ gets a `label_source` column saying where its label came from:
 | `label_source` | Means |
 |---|---|
 | `raw` | the label came with the dataset |
+| `reviewed` | a person filled a missing label |
+| `recovered (exact)` | a checked source explicitly supplies the label |
 | `proposed (sure)` | a model read it out of the survey's own documents |
 | `proposed (unsure)` | a model inferred it and said so |
-| (blank) | still unlabelled, and nothing was found |
+| `missing` or (blank) | still unlabelled, and nothing was found |
 
 Without that column the workbook would claim the dataset carries a label it does
 not carry. Both `sure` and `unsure` proposals are written, because the workbook
@@ -164,18 +166,35 @@ with its evidence is still worth having as long as it is labelled unsure.
 
 ### How the step behaves
 
-It runs after the label proposals and **asks before it writes anything**. The
-question states the counts per sheet, and nothing is written on anything but a
-typed yes.
+It runs after label proposals and before relationship and assembly checks. By
+default, the person chooses proposals and confirms the write. For an unattended
+prep run, `--labels-live --apply-proposed-labels` explicitly authorizes paid label
+proposals and applying eligible results to empty workbook cells. The spend flag
+alone does not authorize the write.
 
-The question is only asked when there is something to write. No proposals, no
-workbook, or every covered cell already filled: the run says so in one line and
-moves on. A question whose only useful answer is no is not worth a keystroke.
+Explicit application also loads exact recoveries from the current
+`variable_completeness.json` reports, including variables already fully resolved
+and therefore excluded from paid model calls. Only `resolution_kind: exact`
+entries with source evidence are eligible for ordinary exact proposals.
+String mappings in `string_value_labels` also qualify when their own
+`string_labels_source` supplies evidence, independently of that resolution
+field. They describe the literal string codes in the workbook without encoding
+or changing raw data. Exact recoveries take precedence over model
+proposals and retain `recovered (exact)` rather than a raw or human-review mark.
+Model proposals retain their confidence marks. Literal category codes remain
+unchanged until matched against the workbook's declared string or numeric type.
+Dataset-basename collisions across either report type withhold both datasets;
+conflicting exact recoveries are rejected.
+
+The interactive question is only asked when there is something to write. Explicit
+application reports how many exact, sure and unsure labels were written. No
+eligible proposals or no matching empty cells is a reported zero-write result;
+an unreadable report, missing required sheet or ambiguous workbook is a failure.
 
 The workbook is found by searching the survey's `Work` folder, because the
-profiler writes into its own project folder and a workbook only reaches the
-survey when somebody copies it there. Zero found is a plain skip, not a fault:
-the profiler is a separate manual workflow. More than one found is ambiguous, so
+profiler writes into its own project folder under `Work`. The interactive path
+skips a missing workbook; explicit application reports failure when eligible
+labels exist but no workbook is available. More than one found is ambiguous, so
 none is chosen and `--workbook` names the one you mean.
 
 ### Two properties worth knowing
@@ -187,7 +206,8 @@ the fact that a model wrote it.
 
 **A person's own words win.** `apply` recomputes the plan against the file as it
 is at that moment, so a label somebody typed into the workbook between the
-question and the answer is treated as raw and kept.
+question and the answer is kept. When its prior mark was `missing`, the filled
+cell is marked `reviewed`.
 
 ## Building the profiles
 
@@ -196,6 +216,15 @@ select Python, including on machines with Stata installed. Prep does not retry
 failed profiles in Stata. Explicit assembly verification remains separate.
 `harmonization-prep SURVEY --profiles-only` refreshes just the profiles and
 workbook, without models, relationship analysis, assembly verification or chat.
+
+Add `--fresh-workbook` to explicitly discard the previous workbook's labels,
+notes, approvals and custom sheets and rebuild from the raw datasets. The Python
+APIs expose the same choice as `fresh_workbook=True`; the default remains review
+preservation. Fresh mode still leaves the old final workbook in place until the
+new build and its receipt validate, and refuses publication if someone edits the
+old workbook during the run. The console, return metadata and receipt identify
+the selected mode. It does not reuse failed-stage CSVs or write to raw datasets.
+The legacy Stata profile engine does not support fresh mode.
 
 Raw datasets are read only. Their exact variable names, labels, display formats
 and storage types remain available. Category values are stored as text with an
@@ -223,8 +252,10 @@ check protects review edits made during refresh.
 Every new table is validated before publication, including first builds. Review
 notes, approvals and custom sheets survive unchanged identities; changed source
 information retains history and marks affected variables for review. Ambiguous
-legacy string codes that Excel previously stored as numbers are rejected rather
-than guessed. Text beyond Excel's 32,767-character cell limit is also rejected,
+legacy string codes that Excel previously stored as numbers are rejected during
+review-preserving refreshes rather than guessed. An explicitly requested fresh
+workbook bypasses those old review identities. Text beyond Excel's
+32,767-character cell limit is also rejected,
 with the complete generated CSV retained and the previous workbook intact.
 
 A failed profile step returns failure, reports its actual error and log, and

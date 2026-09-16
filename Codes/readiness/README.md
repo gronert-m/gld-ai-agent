@@ -91,17 +91,18 @@ There is no point profiling variables in a dataset that is still going to be
 converted, or labelling a survey whose documents nobody has filed. `--force`
 runs it anyway, and says so.
 
-1. **the profiles** are built by Stata from the raw datasets: the variable
+1. **the profiles** are built in Python from the raw datasets: the variable
    profile and the categories profile, into a harmonizer workbook under the
-   survey's own `Work` folder. Stata reads the datasets and writes nothing
-   back to them.
+   survey's own `Work` folder. Raw datasets are read only; there is no automatic
+   retry through Stata. Refreshes preserve existing review work by default.
 2. **completeness** prints a table of which variables and which categories
    have no label, one row per dataset.
 3. **label proposals** ask whether to spend, now that the table has said how
    many datasets have a gap, and then offer to write the proposals into the
-   workbook. Its own flag is `--labels-live` / `--no-labels`, not `--docs-live`
-   / `--no-docs`: this command sends no document to a model at all.
-4. **dataset relationships** closes the run, free and local. Stage one
+   workbook. `--labels-live` authorizes the model calls; writing labels is a
+   separate choice. Exact source recoveries and model proposals are applied
+   before the relationship stages when `--apply-proposed-labels` is given.
+4. **dataset relationships** runs free and local. Stage one
    proposes which datasets belong in the GLD at all: one GLD-shaped variable
    keeps a file, and shape (a weight's decimals, age's integers, a sex-like
    two-code split) speaks every language, so a Thai survey whose variables
@@ -114,11 +115,64 @@ runs it anyway, and says so.
    one file, a key text on one side and numeric on the other, ids that
    match nothing. It ends with `DatasetAssembly_PROPOSED.do`, a proposal
    whose save is commented out, like the label do-files.
-5. **the agent**, over everything this run wrote, unless `--no-chat`.
+5. **dataset interpretation** offers a model reading of the documents and
+   relationships. `--interpret-live` authorizes that paid step in advance.
+6. **assembly verification** offers to run the generated VERIFY script in
+   guarded Stata. `--verify-assembly` authorizes it; raw datasets stay read only.
+7. **the agent**, over everything this run wrote, unless `--no-chat`.
 
 `harmonization-prep` writes into the SAME `<*_A_GLD>/Work/harmonization-readiness/`
 folder as readiness: one data log, one doc log, one metadata folder per
 survey, whichever command you happen to run.
+
+### Explicit rebuild and label application
+
+To discard the previous workbook's labels, notes, approvals and custom sheets,
+rebuild both profiles from the existing raw datasets, then run the remaining prep
+steps without keyboard prompts:
+
+```sh
+harmonization-prep /path/to/GEO_2024_LFS --fresh-workbook --labels-live \
+  --apply-proposed-labels --interpret-live --verify-assembly --no-chat
+```
+
+`--fresh-workbook` replaces the old workbook only after the new build validates.
+A failed build or a concurrent workbook edit keeps the old file. This option
+does not convert, rename or overwrite raw data, and cannot be combined with
+`--workbook`. For just the rebuild, use `--profiles-only --fresh-workbook`;
+profile-only mode excludes paid steps, label application, verification and chat.
+
+`--apply-proposed-labels` requires `--labels-live`. It fills eligible blank cells
+from the current completeness checks and model reports, without changing labels
+already present. Exact recoveries require source evidence and carry
+`recovered (exact)`; model results retain `proposed (sure)` or
+`proposed (unsure)`. None of these marks means a person approved the label.
+An exact recovery takes precedence over a model proposal for the same code.
+Ambiguous dataset names or conflicting exact recoveries prevent the write.
+Without this explicit write flag, the interactive selection and confirmation
+remain in place; authorizing model calls alone does not authorize workbook edits.
+
+An explicitly requested model step with work to do reports `FAIL` if its backend
+is unavailable. Requested assembly verification reports `FAIL` when Stata or
+its guarded runner is unavailable, or the remaining mailbox time budget cannot
+accommodate verification. Failed steps produce a nonzero prep exit; the summary
+separately reports work needing review and skipped steps.
+
+### Assembly checks and limits
+
+The assembly generator resolves key names across the whole merge set, including
+case differences and composite keys, before preparing temporary copies. A rename
+that would overwrite another column is held for review. Merge cardinality is
+based on uniqueness still established in the assembled data, not just an earlier
+pair of source files. If a join could be many-to-many, or prior joins invalidated
+the evidence of uniqueness, the dataset is omitted with a reason. Appends that
+depend on an incomplete merge set are held too.
+
+These omissions appear in the relationship and verification reports. Successful
+execution of the remaining joins is reported as partial verification needing
+review, not verification of the omitted work. On Windows, guarded Stata uses
+`/e` so an unattended run exits without waiting for a completion dialog; other
+platforms retain `-b`.
 
 ## Shared across both commands
 

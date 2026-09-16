@@ -712,6 +712,9 @@ def _pair_link(rec: dict[str, Any], other: dict[str, Any]
                                      meta_b.get("missing_keys", 0)]}
             if exact:
                 best["on"] = name if name == other_name else other_name
+                if name != other_name:
+                    best["rename"] = {"in": rec["name"], "from": name,
+                                      "to": other_name}
             elif other_name.lower() == name.lower().rstrip("0123456789_"):
                 best["on"] = other_name
                 best["rename"] = {"in": rec["name"], "from": name,
@@ -805,12 +808,13 @@ def _composite_link(rec: dict[str, Any], other: dict[str, Any]
             else:
                 continue  # neither side exact: not worth a composite claim
             destring: dict[str, list[str]] = {}
-            for record, frame_cols in ((rec, (k1, k2)),
-                                       (other, (k1, k2))):
-                for column in frame_cols:
+            other_cols = (theirs_first_by_lower[k1.lower()],
+                          theirs_second_by_lower[k2.lower()])
+            for record, frame_cols in ((rec, (k1, k2)), (other, other_cols)):
+                for column, canonical in zip(frame_cols, (k1, k2)):
                     dtype = record["dtypes"].get(column, "").lower()
                     if dtype.startswith(("object", "str")):
-                        destring.setdefault(record["name"], []).append(column)
+                        destring.setdefault(record["name"], []).append(canonical)
             best = {"a": rec["name"], "b": other["name"],
                     "on": [k1, k2], "composite": True,
                     "found_by": "shapes",
@@ -819,6 +823,10 @@ def _composite_link(rec: dict[str, Any], other: dict[str, Any]
                     "sizes": [len(vals_a), len(vals_b)],
                     "missing_keys": [0, 0],
                     "destring": destring}
+            renames = [{"from": own, "to": canonical}
+                       for own, canonical in zip(other_cols, (k1, k2)) if own != canonical]
+            if renames:
+                best["renames"] = {other["name"]: renames}
     if best is not None:
         return best, None
     candidates = sorted(set(shared_first) | set(shared_second))
@@ -1001,12 +1009,12 @@ def _measured_tuple_link(rec: dict[str, Any], other: dict[str, Any],
     else:
         keeper, follower = other, rec
         keeper_cols, follower_cols = cols_b, cols_a
-    follower_lower = {c.lower() for c in follower["columns"]}
+    follower_names = set(follower["columns"])
     renames: list[dict[str, str]] = []
     for from_name, to_name in zip(follower_cols, keeper_cols):
-        if from_name.lower() == to_name.lower():
+        if from_name == to_name:
             continue
-        if to_name.lower() in follower_lower:
+        if to_name in follower_names:
             return None, (f"renaming {from_name} to {to_name} would "
                           f"collide with a column {follower['name']} "
                           "already holds")
@@ -2165,6 +2173,128 @@ def _verify_merge_block(label: str, step: int) -> list[str]:
     ]
 
 
+def _assembly_key_plan(group: dict, records: dict[str, dict]) -> dict:
+    """Resolve edge-local key aliases once for the entire merge component.
+
+    A file may participate in several differently named links. Applying each
+    edge's rename independently destroys names another edge still needs. Nodes
+    here are observed (file, column) identities, never case-folded identities.
+    """
+    parents: dict[tuple[str, str], tuple[str, str]] = {}
+    edges, notes, numeric = [], [], set()
+
+    def root(node):
+        parents.setdefault(node, node)
+        if parents[node] != node:
+            parents[node] = root(parents[node])
+        return parents[node]
+
+    def actual(member, requested):
+        columns = records.get(member, {}).get("columns", [])
+        if requested in columns:
+            return requested
+        matches = [c for c in columns if c.lower() == requested.lower()]
+        if len(matches) == 1:
+            return matches[0]
+        raise ValueError(f"{member}: key {requested} is missing or ambiguous")
+
+    for link in group["links"]:
+        try:
+            keys = link["on"] if isinstance(link["on"], list) else [link["on"]]
+            own = {}
+            for member in (link["a"], link["b"]):
+                pairs = list((link.get("renames") or {}).get(member, []))
+                rename = link.get("rename") or {}
+                if rename.get("in") == member:
+                    pairs.append(rename)
+                back = {p["to"]: p["from"] for p in pairs}
+                own[member] = [actual(member, back.get(k, k)) for k in keys]
+            requested_numeric = set()
+            if isinstance(link.get("destring"), dict):
+                for member, columns in link["destring"].items():
+                    for col in columns:
+                        index = keys.index(col) if col in keys else own[member].index(col)
+                        requested_numeric.add((member, own[member][index]))
+            elif not isinstance(link["on"], list):
+                alignment = key_alignment(link, records)
+                if alignment["blocked"]:
+                    raise ValueError(f"key normalization is unsafe ({alignment['blocked']})")
+                requested_numeric.update((member, own[member][0]) for member in alignment["destring"])
+            for a, b in zip(own[link["a"]], own[link["b"]]):
+                parents[root((link["a"], a))] = root((link["b"], b))
+            numeric.update(requested_numeric)
+            edges.append((link, own))
+        except (KeyError, ValueError) as exc:
+            notes.append(f"{link['a']} + {link['b']}: assembly link omitted: {exc}.")
+
+    components: dict[tuple, list[tuple]] = {}
+    for node in list(parents):
+        components.setdefault(root(node), []).append(node)
+    numeric_roots = {root(n) for n in numeric}
+    mapping, blocked, canonical_owners = {}, set(), {}
+    for identity, nodes in components.items():
+        if identity in numeric_roots:
+            for member, column in nodes:
+                meta = (records[member].get("key_meta") or {}).get(column, {})
+                if meta.get("collision") or (meta.get("float_typed") and (meta.get("max_int") or 0) > FLOAT_EXACT_MAX):
+                    blocked.add(identity)
+                    notes.append(f"Assembly key normalization is unsafe for {member}:{column}; "
+                                 "a collision or precision loss prevents applying another edge's numeric alignment.")
+        members = [member for member, _ in nodes]
+        if len(set(members)) != len(members):
+            blocked.add(identity)
+            notes.append("Assembly key collision: measured links identify different columns "
+                         "in the same file as one key; those links are omitted: "
+                         + ", ".join(f"{m}:{c}" for m, c in sorted(nodes)) + ".")
+            continue
+        keeper = min(nodes, key=lambda n: (_emit_order(records[n[0]]), n[1]))
+        canonical = keeper[1]
+        if canonical in canonical_owners and canonical_owners[canonical] != identity:
+            blocked.update((identity, canonical_owners[canonical]))
+            notes.append(f"Assembly key collision: different measured key identities would share {canonical} "
+                         "in the assembled frame; those links are omitted.")
+        canonical_owners[canonical] = identity
+        for member, column in nodes:
+            if canonical != column and canonical in records[member]["columns"]:
+                blocked.add(identity)
+                notes.append(f"Assembly key collision: {member} already holds {canonical}; "
+                             f"renaming {column} would overwrite it, so those links are omitted.")
+            mapping[(member, column)] = canonical
+    destinations = {}
+    for node, name in mapping.items():
+        destination = (node[0], name)
+        if destination in destinations and destinations[destination] != root(node):
+            blocked.update((destinations[destination], root(node)))
+            notes.append(f"Assembly key collision: two different keys would become {node[0]}:{name}; those links are omitted.")
+        destinations[destination] = root(node)
+
+    normalized, used = [], set()
+    for link, own in edges:
+        nodes = [(m, c) for m, cols in own.items() for c in cols]
+        if any(root(node) in blocked for node in nodes):
+            continue
+        used.update(nodes)
+        keys = [mapping[(link["a"], col)] for col in own[link["a"]]]
+        normalized.append({**link, "on": keys, "_own": own})
+    ops = {m: {"rename": [], "destring": set()} for m in group["members"]}
+    unique = {m: set() for m in group["members"]}
+    for member, col in sorted(used):
+        final = mapping[(member, col)]
+        if col != final:
+            ops[member]["rename"].append({"from": col, "to": final})
+        meta = (records[member].get("key_meta") or {}).get(col, {})
+        text = meta.get("text", str(records[member].get("dtypes", {}).get(col, "")).startswith(("object", "str")))
+        if root((member, col)) in numeric_roots and text:
+            ops[member]["destring"].add(final)
+        if meta.get("exact_unique"):
+            unique[member].add(frozenset([final]))
+    for link in normalized:
+        for side in ("a", "b"):
+            if link.get("one_side") in ("both", side):
+                unique[link[side]].add(frozenset(link["on"]))
+    return {"links": normalized, "ops": ops, "unique": unique, "notes": notes}
+
+
 def write_assembly_do(result: dict[str, Any], out_dir: Path,
                       stata_dir: Path,
                       profile: str = "proposed") -> Path | None:
@@ -2237,41 +2367,23 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
         members = list(group["members"])
         lines.append(f"* ---- merge set {group['set']} "
                      f"({len(members)} datasets) ----")
-        # A member that spells the key differently, or types it
-        # differently, gets a fixed copy in a tempfile FIRST, so the
-        # merge chain below stays one straight run. destring appears
-        # only when key_alignment proves it reproduces the match the
-        # normalization found; a collision or a float-rotted key emits
-        # an issue instead of a line.
         by_rec = {r["name"]: r for r in result.get("_records") or []}
-        # Amendment 7: rename is a LIST of per-member {from, to} pairs.
-        # A single-key rename contributes one pair; a suffix-stem or
-        # hypothesis link contributes its whole per-member rename map,
-        # so the using side renames to the in-memory side's names
-        # inside its tempfile block.
-        ops: dict[str, dict[str, Any]] = {
-            m: {"rename": [], "destring": set()} for m in members}
-        for link in group["links"]:
-            rename = link.get("rename")
-            if rename and rename["in"] in ops:
-                pair = {"from": rename["from"], "to": rename["to"]}
-                if pair not in ops[rename["in"]]["rename"]:
-                    ops[rename["in"]]["rename"].append(pair)
-            for member, pairs in (link.get("renames") or {}).items():
-                if member not in ops:
-                    continue
-                for pair in pairs:
-                    if pair not in ops[member]["rename"]:
-                        ops[member]["rename"].append(pair)
-            if isinstance(link.get("destring"), dict):
-                for member, columns in (link.get("destring") or {}).items():
-                    if member in ops:
-                        ops[member]["destring"] |= set(columns)
-            elif by_rec:
-                alignment = key_alignment(link, by_rec)
-                for member in alignment["destring"]:
-                    if member in ops:
-                        ops[member]["destring"].add(link["on"])
+        plan = _assembly_key_plan(group, by_rec)
+        ops = plan["ops"]
+
+        def skipped(reason: str, member: str | None = None, kind: str = "dataset") -> None:
+            entry = {"set": group["set"], "kind": kind, "reason": reason}
+            if member is not None:
+                entry["dataset"] = member
+            if entry not in result.setdefault("assembly_skipped", []):
+                result["assembly_skipped"].append(entry)
+            finding = f"Assembly set {group['set']}: {reason}"
+            if finding not in result["issues"]:
+                result["issues"].append(finding)
+            lines.append(f"* {finding}")
+
+        for reason in plan["notes"]:
+            skipped(reason, kind="key_alignment")
         source: dict[str, str] = {m: raw(m) for m in members}
         fixed = 0
         for member in members:
@@ -2288,25 +2400,12 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
                 lines.append(f"destring {key}, replace")
             lines += [f"tempfile {handle}", 'save "`' + handle + "'\""]
             source[member] = '"`' + handle + "'\""
-        # The chain walks the LINK GRAPH from the base, never the
-        # alphabet: the base is the member with the most rows (the
-        # finest grain, so merges run m:1, the conventional direction),
-        # and every emitted key belongs to a link whose other end is
-        # already in memory. Uniqueness is tracked as the frame grows: a
-        # 1:m step multiplies the master's rows, so afterwards only the
-        # using file's keys are still unique in memory.
-        by_rec = {r["name"]: r for r in result.get("_records") or []}
-        base = sorted(members,
-                      key=lambda m: (-(by_rec.get(m) or {}).get("rows", 0),
-                                     -len((by_rec.get(m) or {}).get(
-                                         "columns", [])), m))[0]
+        # Start at the finest observed grain. A key's uniqueness belongs
+        # to the assembled frame, not to an original pair elsewhere in it.
+        base = sorted(members, key=lambda m: _emit_order(by_rec.get(m, {"name": m})))[0]
         lines.append(f"use {source[base]}, clear")
         in_memory = {base}
-        unique_in_memory = {
-            column.lower()
-            for column, meta in ((by_rec.get(base) or {}).get(
-                "key_meta") or {}).items()
-            if meta.get("exact_unique")}
+        unique_in_memory = set(plan["unique"][base])
         remaining = [m for m in members if m != base]
         step = 0
         while remaining:
@@ -2317,49 +2416,36 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
                         link["b"])
 
             candidates = sorted(
-                (l for l in group["links"]
+                (l for l in plan["links"]
                  if (l["a"] in in_memory) != (l["b"] in in_memory)
-                 and (l["a"] in remaining or l["b"] in remaining)),
-                key=rank)
-            if not candidates:
+                 and (l["a"] in remaining or l["b"] in remaining)), key=rank)
+            selected = None
+            for candidate in candidates:
+                member = candidate["b"] if candidate["a"] in in_memory else candidate["a"]
+                key_set = frozenset(candidate["on"])
+                member_exact = any(k <= key_set for k in plan["unique"][member])
+                memory_unique = any(k <= key_set for k in unique_in_memory)
+                if member_exact or memory_unique:
+                    selected = candidate, member, key_set, member_exact, memory_unique
+                    break
+            if selected is None:
                 for member in remaining:
-                    lines.append(f"* {member}: no measured link reaches it "
-                                 "from the assembled frame; not merged.")
+                    has_edge = any(member in (l["a"], l["b"]) for l in candidates)
+                    reason = (f"{member}: current-frame uniqueness is not established "
+                              "on a measured joining key (m:m or lost after an outer merge); "
+                              "not merged; review the grain." if has_edge else
+                              f"{member}: no safe measured link reaches it from the assembled frame; not merged.")
+                    skipped(reason, member)
                 break
-            link = candidates[0]
-            member = link["b"] if link["a"] in in_memory else link["a"]
-            if isinstance(link["on"], list):
-                key = " ".join(link["on"])
-                member_side = "b" if member == link["b"] else "a"
-                member_exact = link.get("one_side") in ("both", member_side)
-                memory_unique = link.get("one_side") == "both" or (
-                    link.get("one_side") not in ("", "neither", member_side))
-            else:
-                key = ((link.get("rename") or {}).get("to") or link["on"])
-                member_exact = bool(((by_rec.get(member) or {}).get(
-                    "key_meta") or {}).get(
-                    key if not link.get("rename")
-                    or (link.get("rename") or {}).get("in") != member
-                    else (link.get("rename") or {}).get("from"),
-                    {}).get("exact_unique"))
-                memory_unique = key.lower() in unique_in_memory
+            link, member, key_set, member_exact, memory_unique = selected
+            key = " ".join(link["on"])
             if member_exact and memory_unique:
                 merge_type = "1:1"
             elif member_exact:
                 merge_type = "m:1"
-            elif memory_unique:
-                merge_type = "1:m"
-                lines.append("* the master must be unique on "
-                             f"{key} at this point; it is, by the "
-                             "measured keys above.")
             else:
-                lines.append(
-                    f"* {member} links on {key}, but neither the "
-                    "assembled frame nor the file is unique on it "
-                    "(m:m): no merge is proposed. See the issues.")
-                remaining.remove(member)
-                in_memory.add(member)
-                continue
+                merge_type = "1:m"
+                lines.append(f"* The assembled frame is unique on {key} by the retained key evidence.")
             step += 1
             found = link.get("found_by")
             if found == "interpretation":
@@ -2385,15 +2471,10 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
             elif not full_match:
                 lines.append(f"* tab _mrg{step} lists the orphans; drop "
                              f"_mrg{step} when reviewed.")
-            member_meta = (by_rec.get(member) or {}).get("key_meta") or {}
-            if merge_type == "1:m":
-                unique_in_memory = {
-                    column.lower() for column, meta in member_meta.items()
-                    if meta.get("exact_unique")}
-            elif merge_type == "1:1":
-                unique_in_memory |= {
-                    column.lower() for column, meta in member_meta.items()
-                    if meta.get("exact_unique")}
+            # An outer merge can introduce using-only rows with missing
+            # values in another key, invalidating that key's old uniqueness.
+            # Only a merge key unique on both sides remains proven unique.
+            unique_in_memory = {key_set} if member_exact and memory_unique else set()
             in_memory.add(member)
             remaining.remove(member)
         produced[group["set"]] = f"assembled_{group['set']}"
@@ -2403,6 +2484,18 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
 
     for append in result["appends"]:
         labels = append["sets"]
+        incomplete = {entry["set"] for entry in result.get("assembly_skipped", [])
+                      if entry["kind"] == "dataset"}
+        if incomplete.intersection(labels):
+            reason = ("Append " + " + ".join(labels)
+                      + " omitted because a contributing merge set is incomplete; review its omitted datasets first.")
+            entry = {"set": "+".join(labels), "kind": "append", "reason": reason}
+            if entry not in result.setdefault("assembly_skipped", []):
+                result["assembly_skipped"].append(entry)
+            if reason not in result["issues"]:
+                result["issues"].append(reason)
+            lines.append(f"* {reason}")
+            continue
         for name in labels:
             if name not in produced:
                 group = next(g for g in result["merge_sets"]
@@ -2585,6 +2678,11 @@ def write_reports(result: dict[str, Any], out_dir: Path) -> None:
                      + f" ({append['rows']:,} rows)")
     lines += ["", "## Issues", ""]
     lines += [f"* {issue}" for issue in result["issues"]] or ["* none"]
+    if result.get("assembly_skipped"):
+        lines += ["", "## Assembly omissions", "",
+                  "These joins were not executed by the generated assembly. "
+                  "Successful execution of its remaining steps does not resolve them."]
+        lines += [f"* set {entry['set']}: {entry['reason']}" for entry in result["assembly_skipped"]]
     block = result.get("hypotheses") or {}
     if block.get("proposed"):
         lines += ["", "## Hypotheses", "",
@@ -2643,10 +2741,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     result = analyze(stata_dir, hypotheses=hypotheses)
     try:
-        write_reports(result, args.out)
+        args.out.mkdir(parents=True, exist_ok=True)
         do_path = write_assembly_do(result, args.out, stata_dir)
         verify_path = (write_assembly_do(result, args.out, stata_dir, profile="verify")
                        if do_path else None)
+        write_reports(result, args.out)
     except Exception:
         _remove_current_reports(args.out)
         raise

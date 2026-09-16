@@ -407,6 +407,12 @@ def _refusal(flagged: list[dict], code_sha256: str | None) -> dict:
     }
 
 
+def _batch_command(stata_exe: str, do_name: str, *, platform: str | None = None) -> list[str]:
+    """Windows /e exits unattended; /b waits for a confirmation dialog."""
+    flag = "/e" if (platform or os.name) == "nt" else "-b"
+    return [stata_exe, flag, "do", do_name]
+
+
 def run_guarded(survey_root: str | Path, code_or_path: str | Path,
                 stata_exe: str,
                 timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
@@ -472,7 +478,7 @@ def run_guarded(survey_root: str | Path, code_or_path: str | Path,
             # Batch mode writes <stem>.log in the cwd during the run, so
             # a kill on timeout keeps the partial log as evidence.
             proc = subprocess.Popen(
-                [stata_exe, "-b", "do", do_path.name],
+                _batch_command(stata_exe, do_path.name),
                 cwd=scratch, env=env,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError as exc:

@@ -19,6 +19,7 @@ Every row gets a ``label_source`` column saying where its label came from:
 
     raw                 the label came with the dataset
     reviewed            a person filled a previously missing label
+    recovered (exact)   a checked source explicitly supplied the label
     proposed (sure)     a model read it out of the survey's own documents
     proposed (unsure)   a model inferred it and said so
     missing or (blank)  still unlabelled, and nothing was found
@@ -50,6 +51,7 @@ SOURCE_COLUMN = "label_source"
 
 RAW = "raw"
 REVIEWED = "reviewed"
+RECOVERED = "recovered (exact)"
 SURE = "proposed (sure)"
 UNSURE = "proposed (unsure)"
 
@@ -86,65 +88,135 @@ def _code(value: Any) -> str:
 
 
 def _dataset_name(value: Any) -> str:
-    """Just the file name. The proposals hold a survey-relative path and
-    the workbook holds a bare file name, so the join is on the name."""
-    return Path(str(value or "")).name
+    """Join on the basename, accepting reports written on either platform."""
+    return str(value or "").replace("\\", "/").rsplit("/", 1)[-1]
 
 
-def load_proposals(paths: Iterable[Path | str]) -> dict[str, dict]:
-    """Every proposal from one or more ``document_label_proposals.json``.
+def _read_reports(paths: Iterable[Path | str]) -> list[dict]:
+    reports = []
+    for path in paths:
+        try:
+            report = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(report, dict) and _dataset_name(report.get("dataset")):
+            reports.append(report)
+    return reports
 
-    Returns two lookups:
 
-        variables[(dataset, variable)]        -> (label, certainty)
-        values[(dataset, variable, code)]     -> (label, certainty)
+def _exact_source(entry: dict, field: str, *, legacy_summary: bool = True) -> str:
+    """Require source evidence for this field, allowing the legacy summary."""
+    source = entry.get(field)
+    if legacy_summary and (source is None or source == ""):
+        source = entry.get("resolved_from")
+    if (not isinstance(source, str) or not source.strip()
+            or source.strip().casefold() == "unknown source"):
+        return ""
+    return source
+
+
+def load_exact_proposals(paths: Iterable[Path | str]) -> dict[str, dict]:
+    """Read exact recoveries from caller-selected current completeness reports.
+
+    The caller supplies reports from the current check. This loader does not
+    discover historical reports or treat a model's certainty as exact evidence.
     """
+    return load_proposals((), exact_paths=paths)
+
+
+def load_proposals(paths: Iterable[Path | str], *,
+                   exact_paths: Iterable[Path | str] = ()) -> dict[str, dict]:
+    """Combine exact recoveries and document proposals, with exact precedence.
+
+    Returns variables[(dataset, variable)] and values[(dataset, variable, code)]
+    as (label, provenance mark). Codes remain literal until the workbook supplies
+    their type. Basename collisions across either kind of report withhold both
+    datasets; an exact recovery must carry source evidence for the filled field.
+    Source-backed string mappings are independent of resolution_kind because
+    they describe categories without resolving the separate need for encoding.
+    """
+    exact_reports = _read_reports(exact_paths)
+    model_reports = _read_reports(paths)
+    names_seen: dict[str, set[str]] = {}
+    for report in (*exact_reports, *model_reports):
+        full = str(report["dataset"]).replace("\\", "/")
+        names_seen.setdefault(_dataset_name(full), set()).add(full)
+    collided = {name for name, full_names in names_seen.items() if len(full_names) > 1}
     variables: dict[tuple[str, str], tuple[str, str]] = {}
     values: dict[tuple[str, str, str], tuple[str, str]] = {}
-    names_seen: dict[str, set[str]] = {}
-    collided: set[str] = set()
-    for path in paths:
-        path = Path(path)
-        if not path.is_file():
+    value_kinds = {}
+    sources = {"variables": {}, "values": {}}
+
+    def add_exact(bucket, key, label, source):
+        if not source or not isinstance(label, str) or not label.strip():
+            return
+        target = variables if bucket == "variables" else values
+        if key in target and target[key][0] != label:
+            raise ValueError(f"conflicting exact label recoveries for {key}")
+        target[key] = (label, RECOVERED)
+        sources[bucket].setdefault(key, [])
+        if source not in sources[bucket][key]:
+            sources[bucket][key].append(source)
+
+    for report in exact_reports:
+        dataset = _dataset_name(report["dataset"])
+        if dataset in collided:
             continue
-        try:
-            report = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            # A damaged report is skipped. One bad file must not stop the
-            # proposals from every other dataset reaching the workbook.
+        entries = report.get("variables")
+        if not isinstance(entries, list):
             continue
-        dataset = _dataset_name(report.get("dataset"))
-        full = str(report.get("dataset") or "")
-        seen = names_seen.setdefault(dataset, set())
-        seen.add(full)
-        if len(seen) > 1:
-            # Two datasets in different folders reduce to one bare name
-            # (hh.dta in Q1 and in Q2). Writing either one's labels
-            # could land them in the other's cells, so BOTH are refused
-            # and the person is told, instead of first-wins-wrong.
-            collided.add(dataset)
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get("variable")
+            if not isinstance(name, str) or not name:
+                continue
+            string_mapping = entry.get("string_value_labels")
+            string_source = _exact_source(entry, "string_labels_source", legacy_summary=False)
+            if isinstance(string_mapping, dict) and string_source:
+                for code, label in string_mapping.items():
+                    if not isinstance(label, str) or not label.strip():
+                        continue
+                    key = (dataset, name, _code(code))
+                    add_exact("values", key, label, string_source)
+                    value_kinds[key] = "string"
+            if entry.get("resolution_kind") != "exact":
+                continue
+            add_exact("variables", (dataset, name), entry.get("proposed_variable_label"),
+                      _exact_source(entry, "variable_label_source"))
+            mapping = entry.get("proposed_value_labels")
+            if isinstance(mapping, dict):
+                source = _exact_source(entry, "value_labels_source")
+                for code, label in mapping.items():
+                    add_exact("values", (dataset, name, _code(code)), label, source)
+
+    for report in model_reports:
+        dataset = _dataset_name(report["dataset"])
+        if dataset in collided:
             continue
         for bucket, certainty in (("proposals_sure", SURE),
                                   ("proposals_unsure", UNSURE)):
-            for entry in report.get(bucket, []) or []:
+            entries = report.get(bucket)
+            if not isinstance(entries, list):
+                continue
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
                 name = str(entry.get("variable") or "")
                 if not name:
                     continue
                 label = entry.get("proposed_variable_label")
                 if label:
                     variables.setdefault((dataset, name), (str(label), certainty))
-                for code, value_label in (entry.get("proposed_value_labels")
-                                          or {}).items():
-                    if value_label:
-                        values.setdefault((dataset, name, _code(code)),
-                                          (str(value_label), certainty))
-    if collided:
-        variables = {key: value for key, value in variables.items()
-                     if key[0] not in collided}
-        values = {key: value for key, value in values.items()
-                  if key[0] not in collided}
+                mapping = entry.get("proposed_value_labels")
+                if isinstance(mapping, dict):
+                    for code, value_label in mapping.items():
+                        if value_label:
+                            values.setdefault((dataset, name, _code(code)),
+                                              (str(value_label), certainty))
     return {"variables": variables, "values": values,
-            "collided_datasets": sorted(collided)}
+            "collided_datasets": sorted(collided), "exact_sources": sources,
+            "value_kinds": value_kinds}
 
 
 # --- the sheets -----------------------------------------------------------
@@ -248,8 +320,18 @@ def _category_lookup(book, proposals):
         kind = kinds.get((dataset, variable))
         if kind is None:
             continue
+        declared = proposals.get("value_kinds", {}).get((dataset, variable, code))
+        if declared is not None and declared != kind:
+            raise ValueError(f"label source type {declared!r} conflicts with workbook category type {kind!r}: "
+                             f"{(dataset, variable, code)}")
         key = (dataset, variable, _identity.value_key(code, kind))
         if key in lookup and lookup[key] != label:
+            previous = lookup[key]
+            if previous[1] == RECOVERED and label[1] != RECOVERED:
+                continue
+            if previous[1] != RECOVERED and label[1] == RECOVERED:
+                lookup[key] = label
+                continue
             raise ValueError(f"conflicting label proposals for category: {key}")
         lookup[key] = label
     return metadata, lookup
@@ -269,7 +351,8 @@ def plan(workbook_path: Path | str, proposals: dict) -> dict:
         metadata, category_lookup = _category_lookup(book, proposals)
         result: dict[str, Any] = {"workbook": str(path), "sheets": {},
                                   "filled": 0, "marked_raw": 0,
-                                  "marked_reviewed": 0, "missing": []}
+                                  "marked_reviewed": 0, "recovered_exact": 0,
+                                  "missing": []}
         for sheet_name, label_column, key_of, lookup in (
                 (PROFILE_SHEET, "variable_label", _variable_key,
                  proposals["variables"]),
@@ -285,11 +368,13 @@ def plan(workbook_path: Path | str, proposals: dict) -> dict:
                 "filled": len(filled),
                 "sure": sum(1 for c in filled if c["mark"] == SURE),
                 "unsure": sum(1 for c in filled if c["mark"] == UNSURE),
+                "recovered_exact": sum(c["mark"] == RECOVERED for c in filled),
                 "marked_raw": sum(c["mark"] == RAW for c in changes),
                 "marked_reviewed": sum(c["mark"] == REVIEWED for c in changes),
                 "changes": changes,
             }
             result["filled"] += len(filled)
+            result["recovered_exact"] += result["sheets"][sheet_name]["recovered_exact"]
             result["marked_raw"] += result["sheets"][sheet_name]["marked_raw"]
             result["marked_reviewed"] += result["sheets"][sheet_name]["marked_reviewed"]
         return result
@@ -334,10 +419,13 @@ def apply(workbook_path: Path | str, proposals: dict,
             detail["filled"] = len(filled)
             detail["sure"] = sum(1 for c in filled if c["mark"] == SURE)
             detail["unsure"] = sum(1 for c in filled if c["mark"] == UNSURE)
+            detail["recovered_exact"] = sum(c["mark"] == RECOVERED for c in filled)
             detail["marked_raw"] = sum(c["mark"] == RAW for c in kept)
             detail["marked_reviewed"] = sum(c["mark"] == REVIEWED for c in kept)
         outcome["filled"] = sum(d["filled"]
                                 for d in outcome["sheets"].values())
+        outcome["recovered_exact"] = sum(d["recovered_exact"]
+                                         for d in outcome["sheets"].values())
         outcome["marked_raw"] = sum(d["marked_raw"]
                                     for d in outcome["sheets"].values())
         outcome["marked_reviewed"] = sum(d["marked_reviewed"]

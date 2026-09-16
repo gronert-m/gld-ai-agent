@@ -208,14 +208,14 @@ class TestTheHonestSkips(PassCase):
         self.assertEqual("skip", self.rows[-1][0])
         self.assertIn(prep.VERIFY_DO_NAME, self.rows[-1][2])
 
-    def test_no_stata_skips_and_says_so(self) -> None:
+    def test_requested_verification_without_stata_fails(self) -> None:
         self.write_verify_do()
         with mock.patch.object(prep, "find_stata", lambda: (None, "why")):
             screen = self.run_pass()
         self.assertIn("Stata was not found", screen)
-        self.assertEqual("skip", self.rows[-1][0])
+        self.assertEqual("FAIL", self.rows[-1][0])
 
-    def test_a_missing_runner_module_skips_and_says_so(self) -> None:
+    def test_requested_verification_without_runner_fails(self) -> None:
         self.write_verify_do()
         out = io.StringIO()
         with mock.patch.dict(sys.modules, {"stata_exec": None}), \
@@ -224,15 +224,15 @@ class TestTheHonestSkips(PassCase):
                                       consented_by_flag=True,
                                       run_started=time.perf_counter())
         self.assertIn("not available yet", out.getvalue())
-        self.assertEqual("skip", self.rows[-1][0])
+        self.assertEqual("FAIL", self.rows[-1][0])
 
-    def test_a_spent_watcher_window_skips_and_says_so(self) -> None:
+    def test_requested_verification_without_budget_fails(self) -> None:
         import os
         self.write_verify_do()
         os.environ[prep.WATCHER_BUDGET_ENV] = "100"
         screen = self.run_pass()
         self.assertIn("does not fit", screen)
-        self.assertEqual("skip", self.rows[-1][0])
+        self.assertEqual("FAIL", self.rows[-1][0])
 
     def test_a_declined_question_runs_nothing(self) -> None:
         self.write_verify_do()
@@ -271,6 +271,26 @@ class TestTheOutcomes(PassCase):
     def read_sidecar(self) -> dict:
         return json.loads((self.metadata / prep.VERIFICATION_JSON)
                           .read_text(encoding="utf-8"))
+
+    def test_held_joins_are_reviewed_without_hiding_stata_failures(self):
+        self.write_verify_do()
+        held = [{"set": "persons", "kind": "dataset", "dataset": "activity.dta",
+                 "reason": "many-to-many cardinality needs a decision"}]
+        (self.metadata / "dataset_relationships.json").write_text(
+            json.dumps({"assembly_skipped": held}))
+        for log_text, code, expected, mark in (
+                (CLEAN_LOG, 0, "partial", "review"),
+                ("end of do-file", 0, "partial", "review"),
+                (FAILED_LOG, 1, "failed", "FAIL")):
+            with self.subTest(outcome=expected, log=log_text):
+                self.run_pass(runner=mock.Mock(return_value={
+                    "log_tail": log_text, "exit": code, "timed_out": False}))
+                sidecar = self.read_sidecar()
+                self.assertEqual(expected, sidecar["outcome"])
+                self.assertEqual(held, sidecar["assembly_skipped"])
+                self.assertEqual(mark, self.rows[-1][0])
+                self.assertIn("many-to-many cardinality", (
+                    self.metadata / prep.VERIFICATION_MD).read_text())
 
     def test_a_clean_run_writes_both_sidecars_and_the_log(self) -> None:
         import hashlib
