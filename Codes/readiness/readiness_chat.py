@@ -128,6 +128,16 @@ DATA_REPORTS = {
     # verbatim, and what the static measurement said about each.
     "dataset_interpretation.json",
     "dataset_interpretation.md",
+    # The applicability pass: which raw variable supplies each GLD
+    # concept, and which variables are not used.
+    "variable_applicability.json",
+    "variable_applicability.md",
+    # The assembly agent: its submission, its tool-call journal, and the
+    # hypotheses the emission run measures.
+    "assembly_agent.json",
+    "assembly_agent.md",
+    "assembly_agent_journal.json",
+    "agent_hypotheses.json",
 }
 DOC_REPORTS = {
     "review_table.md",
@@ -911,6 +921,115 @@ def turn_responses(client, model, state, tools, dispatch) -> str:
 
 
 # ---------------------------------------------------------------------------
+# the runner: one object per session, shared by the chat and headless callers
+# ---------------------------------------------------------------------------
+
+
+# The tools that stop and wait for a typed yes at the keyboard. A headless
+# caller has no keyboard, so a mount that carries one of these is a build
+# error, not a per-call refusal. The set covers the gated survey verbs and
+# the gated pack tool.
+GATED_TOOLS = frozenset({
+    "waive", "revoke_waiver", "rename_file", "move_file", "create_folder",
+    "convert_document", "split_pdf", "merge_pdfs", "apply_proposed_action",
+    "promote_doc", "apply_label_proposals", "run_doc_check", "run_stata",
+    "interpret_datasets", "convert_nesstar_to_dta",
+})
+
+
+def assert_no_gated_tools(tools) -> None:
+    """Refuse a headless mount that carries a gated tool.
+
+    Call it at mount time, before the first model request. Each entry may
+    be a schema dict with a "name" field or a plain name string. A gated
+    name raises ValueError, and the message names every offender.
+    """
+    names = {t["name"] if isinstance(t, dict) else str(t) for t in tools}
+    offenders = sorted(names & GATED_TOOLS)
+    if offenders:
+        raise ValueError(
+            "gated tool(s) in a headless mount: " + ", ".join(offenders))
+
+
+class ChatRunner:
+    """One provider session: the client, the transport, and the history.
+
+    run_turn(text) appends the user message to the history this runner
+    closes over, then runs one full tool-round turn. request_count() and
+    usage() report the model requests and tokens spent through this
+    runner, measured as the growth of SESSION_USAGE since construction.
+    The figures are per-stage in a single-threaded run, which is the only
+    way this module runs.
+    """
+
+    def __init__(self, provider: str, model: str, history: list, turn) -> None:
+        self.provider = provider
+        self.model = model
+        self._history = history
+        self._turn = turn
+        self._baseline = dict(SESSION_USAGE)
+
+    def run_turn(self, text: str) -> str:
+        self._history.append({"role": "user", "content": text})
+        return self._turn(text)
+
+    def request_count(self) -> int:
+        return SESSION_USAGE["requests"] - self._baseline["requests"]
+
+    def usage(self) -> dict:
+        return {key: SESSION_USAGE[key] - self._baseline[key]
+                for key in SESSION_USAGE}
+
+
+def build_runner(provider: str, system_text: str, tools, dispatch) -> ChatRunner:
+    """Build the client and the transport for one chat session.
+
+    company: the bank gateway through wb_auth, on the Responses API, or on
+    chat completions when MAIFACTORY_API=chat. anthropic: a personal key
+    through anthropic.Anthropic(). Errors propagate: a company access
+    failure raises wb_auth.CompanyAuthError, and a missing anthropic
+    package raises ImportError. The caller decides how to report them.
+
+    The returned runner closes over the per-protocol history container, so
+    a headless caller drives turns with run_turn(text) alone. The turn
+    functions above stay the single implementation of each protocol.
+    """
+    if provider == "company":
+        client = wb_auth.company_client()
+        model = wb_auth.company_model()
+        transport = gld_settings.get("MAIFACTORY_API", "responses").lower()
+        if transport == "chat":
+            messages: list[dict] = [{"role": "system", "content": system_text}]
+            run_turn = lambda text: turn_openai(
+                client, model, messages, tools, dispatch
+            )
+            history = messages
+        else:
+            state = {
+                "instructions": system_text,
+                "input": [],
+                "previous_id": None,
+                "mode": gld_settings.get("MAIFACTORY_STATE", "server").lower(),
+            }
+            history = state["input"]  # user turns are appended here
+            run_turn = lambda text: turn_responses(
+                client, model, state, tools, dispatch
+            )
+        return ChatRunner(provider, model, history, run_turn)
+    if provider == "anthropic":
+        import anthropic  # noqa: PLC0415
+
+        client = anthropic.Anthropic()
+        model = ANTHROPIC_MODEL
+        messages = []
+        run_turn = lambda text: turn_anthropic(
+            client, model, messages, tools, dispatch, system=system_text
+        )
+        return ChatRunner(provider, model, messages, run_turn)
+    raise ValueError(f"unknown provider: {provider}")
+
+
+# ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
 
@@ -945,42 +1064,17 @@ def main() -> None:
 
     if args.provider == "company":
         try:
-            client = wb_auth.company_client()
+            runner = build_runner("company", system_text, tools, dispatch)
         except wb_auth.CompanyAuthError as exc:
             sys.exit(f"company access failed: {exc}")
-        model = wb_auth.company_model()
-        transport = gld_settings.get("MAIFACTORY_API", "responses").lower()
-        if transport == "chat":
-            messages: list[dict] = [{"role": "system", "content": system_text}]
-            run_turn = lambda text: turn_openai(
-                client, model, messages, tools, dispatch
-            )
-        else:
-            state = {
-                "instructions": system_text,
-                "input": [],
-                "previous_id": None,
-                "mode": gld_settings.get("MAIFACTORY_STATE", "server").lower(),
-            }
-            messages = state["input"]  # user turns are appended here
-            run_turn = lambda text: turn_responses(
-                client, model, state, tools, dispatch
-            )
     else:
         try:
-            import anthropic
+            runner = build_runner("anthropic", system_text, tools, dispatch)
         except ImportError:
             sys.exit("the anthropic package is not installed "
                      "(pip install anthropic).")
 
-        client = anthropic.Anthropic()
-        model = ANTHROPIC_MODEL
-        messages = []
-        run_turn = lambda text: turn_anthropic(
-            client, model, messages, tools, dispatch, system=system_text
-        )
-
-    ui.banner(f"Readiness chat ({args.provider}, {model}). Ask a question, or 'exit'.")
+    ui.banner(f"Readiness chat ({args.provider}, {runner.model}). Ask a question, or 'exit'.")
     print("Answering sends report text from the given folders (up to "
           f"{MAX_REPORT_CHARS:,} characters per file) to the "
           f"{args.provider} provider.\n")
@@ -999,9 +1093,8 @@ def main() -> None:
             continue
         if not user:
             continue
-        messages.append({"role": "user", "content": user})
         try:
-            reply = run_turn(user)
+            reply = runner.run_turn(user)
         except Exception as exc:
             print(f"\n[error] {type(exc).__name__}: {exc}\n"
                   "If this is a 401, the bank token has expired - restart the "

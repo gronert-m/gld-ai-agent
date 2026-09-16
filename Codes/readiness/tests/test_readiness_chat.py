@@ -716,3 +716,229 @@ class TestReadContract(unittest.TestCase):
         self.assertIn("read_contract", rc.SYSTEM)
         self.assertIn("Doc/archive", rc.SYSTEM)
         self.assertIn("Doc/Questionnaires or Doc/Technical", rc.SYSTEM)
+
+
+class TestBuildRunner(unittest.TestCase):
+    """build_runner: client construction and transport selection.
+
+    The headless passes drive the same three protocol loops through one
+    runner object, so these cases prove the runner seeds each protocol's
+    history the way main() always did, executes a tool round without a
+    keyboard, and reports its own request and token spend.
+    """
+
+    SYSTEM_TEXT = "system text for the runner tests"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.tools, self.dispatch = rc.build_tools(make_metadata(tmp), None)
+
+    def _company(self, client, settings):
+        """Patch the bank client and the settings for one test."""
+        for patcher in (
+            mock.patch.object(wb_auth, "company_client", return_value=client),
+            mock.patch.object(wb_auth, "company_model",
+                              return_value="gpt-5.6-sol"),
+            mock.patch.object(rc.gld_settings, "get",
+                              side_effect=lambda name, default=None:
+                              settings.get(name, default)),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _responses_client(self, calls):
+        call_item = TestResponsesLoop._call_item
+        message_item = TestResponsesLoop._message_item
+
+        class FakeResponses:
+            def create(inner, model, instructions, input, tools, **kwargs):
+                calls.append({"model": model, "instructions": instructions,
+                              "input": [dict(i) if isinstance(i, dict) else i
+                                        for i in input], **kwargs})
+                usage = SimpleNamespace(input_tokens=50, output_tokens=5)
+                if len(calls) == 1:
+                    return SimpleNamespace(
+                        id="resp_1", status="completed",
+                        output=[call_item("fc_1", "list_problems", "{}")],
+                        output_text=None, usage=usage)
+                return SimpleNamespace(
+                    id="resp_2", status="completed",
+                    output=[message_item("income disagrees.")],
+                    output_text="income disagrees.", usage=usage)
+
+        return SimpleNamespace(responses=FakeResponses())
+
+    def test_company_responses_runner_drives_one_tool_round_headless(self):
+        calls = []
+        self._company(self._responses_client(calls), {})
+        before = dict(rc.SESSION_USAGE)
+        runner = rc.build_runner("company", self.SYSTEM_TEXT,
+                                 self.tools, self.dispatch)
+        reply = runner.run_turn("what are the problems?")
+        self.assertEqual(reply, "income disagrees.")
+        self.assertEqual(runner.provider, "company")
+        self.assertEqual(runner.model, "gpt-5.6-sol")
+        # The runner carried the system text and appended the user turn
+        # itself. The caller passed the text alone, with no keyboard.
+        self.assertEqual(calls[0]["instructions"], self.SYSTEM_TEXT)
+        self.assertEqual(calls[0]["input"][0],
+                         {"role": "user", "content": "what are the problems?"})
+        # The tool really ran: the second request carries its output.
+        second = calls[1]["input"]
+        self.assertEqual(second[0]["type"], "function_call_output")
+        self.assertIn("income", second[0]["output"])
+        # The accessors report this runner's own spend, two requests of
+        # 50 input and 5 output tokens each.
+        self.assertEqual(runner.request_count(), 2)
+        self.assertEqual(runner.usage()["input_tokens"], 100)
+        self.assertEqual(runner.usage()["output_tokens"], 10)
+        self.assertEqual(rc.SESSION_USAGE["requests"], before["requests"] + 2)
+
+    def test_the_state_mode_setting_reaches_the_responses_state(self):
+        calls = []
+        self._company(self._responses_client(calls),
+                      {"MAIFACTORY_STATE": "client"})
+        runner = rc.build_runner("company", self.SYSTEM_TEXT,
+                                 self.tools, self.dispatch)
+        runner.run_turn("problems?")
+        # Client state resends the history and never continues by id.
+        self.assertNotIn("previous_response_id", calls[1])
+
+    def test_company_chat_runner_round_trip(self):
+        calls = []
+        tool_call = TestOpenAILoop._tool_call
+
+        class FakeCompletions:
+            def create(inner, model, messages, tools):
+                calls.append([dict(m) for m in messages])
+                if len(calls) == 1:
+                    msg = SimpleNamespace(
+                        content=None,
+                        tool_calls=[tool_call("call_1", "list_problems", "{}")])
+                else:
+                    msg = SimpleNamespace(content="two problems.",
+                                          tool_calls=None)
+                return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+
+        client = SimpleNamespace(
+            chat=SimpleNamespace(completions=FakeCompletions()))
+        self._company(client, {"MAIFACTORY_API": "chat"})
+        runner = rc.build_runner("company", self.SYSTEM_TEXT,
+                                 self.tools, self.dispatch)
+        reply = runner.run_turn("problems?")
+        self.assertEqual(reply, "two problems.")
+        # The runner seeded the system message and appended the user turn,
+        # exactly the history main() used to build.
+        self.assertEqual(calls[0][0],
+                         {"role": "system", "content": self.SYSTEM_TEXT})
+        self.assertEqual(calls[0][1], {"role": "user", "content": "problems?"})
+        self.assertEqual(calls[1][3]["role"], "tool")
+        self.assertEqual(calls[1][3]["tool_call_id"], "call_1")
+
+    def test_anthropic_runner_round_trip(self):
+        calls = []
+
+        class FakeMessages:
+            def create(inner, **kwargs):
+                calls.append(kwargs)
+                if len(calls) == 1:
+                    content = [SimpleNamespace(type="tool_use", id="tu_1",
+                                               name="list_problems", input={})]
+                    return SimpleNamespace(content=content,
+                                           stop_reason="tool_use")
+                content = [SimpleNamespace(type="text", text="done.")]
+                return SimpleNamespace(content=content, stop_reason="end_turn")
+
+        fake_client = SimpleNamespace(messages=FakeMessages())
+        fake_module = SimpleNamespace(Anthropic=lambda: fake_client)
+        with mock.patch.dict(sys.modules, {"anthropic": fake_module}):
+            runner = rc.build_runner("anthropic", self.SYSTEM_TEXT,
+                                     self.tools, self.dispatch)
+            reply = runner.run_turn("problems?")
+        self.assertEqual(reply, "done.")
+        self.assertEqual(runner.model, rc.ANTHROPIC_MODEL)
+        # The system text rides the system kwarg, not the history.
+        self.assertEqual(calls[0]["system"], self.SYSTEM_TEXT)
+        self.assertEqual(calls[0]["messages"][0],
+                         {"role": "user", "content": "problems?"})
+        results = calls[1]["messages"][2]["content"]
+        self.assertEqual(results[0]["type"], "tool_result")
+        self.assertEqual(results[0]["tool_use_id"], "tu_1")
+
+    def test_company_auth_error_propagates_to_the_caller(self):
+        # main() reports the failure and exits; a headless caller catches
+        # it and takes the no-backend skip. The runner must not exit.
+        boom = wb_auth.CompanyAuthError("no team name")
+        with mock.patch.object(wb_auth, "company_client", side_effect=boom):
+            with self.assertRaises(wb_auth.CompanyAuthError):
+                rc.build_runner("company", "s", self.tools, self.dispatch)
+
+    def test_an_unknown_provider_is_refused(self):
+        with self.assertRaises(ValueError):
+            rc.build_runner("azure", "s", self.tools, self.dispatch)
+
+
+class TestGatedMountAssertion(unittest.TestCase):
+    """assert_no_gated_tools: the mount-time guard for headless callers."""
+
+    def test_the_report_mount_passes(self):
+        tools, _ = rc.build_tools(None, None)
+        rc.assert_no_gated_tools(tools)  # must not raise
+
+    def test_a_gated_tool_is_refused_by_name(self):
+        tools = [{"name": "list_problems"}, {"name": "waive"},
+                 {"name": "run_stata"}]
+        with self.assertRaises(ValueError) as caught:
+            rc.assert_no_gated_tools(tools)
+        self.assertIn("waive", str(caught.exception))
+        self.assertIn("run_stata", str(caught.exception))
+        self.assertNotIn("list_problems", str(caught.exception))
+
+    def test_plain_name_strings_work_too(self):
+        rc.assert_no_gated_tools(["list_files", "compare_datasets"])
+        with self.assertRaises(ValueError):
+            rc.assert_no_gated_tools(["interpret_datasets"])
+
+    def test_the_full_survey_mount_is_refused(self):
+        import survey_tools
+        with self.assertRaises(ValueError):
+            rc.assert_no_gated_tools(survey_tools.tool_schemas())
+
+    def test_every_gated_name_is_a_real_tool(self):
+        # A stale name in GATED_TOOLS guards nothing. Every entry must
+        # match a tool the chat can actually mount: a survey verb or the
+        # gated pack tool.
+        import survey_tools
+        real = ({t["name"] for t in survey_tools.tool_schemas()}
+                | {"convert_nesstar_to_dta"})
+        self.assertEqual(rc.GATED_TOOLS - real, set())
+
+
+class TestNewDataReports(unittest.TestCase):
+    """The stage 1 and stage 2 artifacts are readable chat reports."""
+
+    NEW_NAMES = (
+        "variable_applicability.json", "variable_applicability.md",
+        "assembly_agent.json", "assembly_agent.md",
+        "assembly_agent_journal.json", "agent_hypotheses.json",
+    )
+
+    def test_the_names_are_registered(self):
+        for name in self.NEW_NAMES:
+            self.assertIn(name, rc.DATA_REPORTS, name)
+
+    def test_a_present_artifact_reads_and_an_absent_one_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = make_metadata(Path(tmp))
+            (meta / "variable_applicability.json").write_text(
+                json.dumps({"acceptances": []}))
+            _, dispatch = rc.build_tools(meta, None)
+            text = dispatch("read_report",
+                            {"name": "variable_applicability.json"})
+            self.assertIn("acceptances", text)
+            self.assertTrue(text.startswith(
+                '<report name="variable_applicability.json">'))
+            absent = dispatch("read_report", {"name": "assembly_agent.json"})
+            self.assertIn("was not produced", absent)
