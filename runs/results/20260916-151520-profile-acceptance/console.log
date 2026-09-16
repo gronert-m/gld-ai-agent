@@ -19,3 +19,16 @@ reports: C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\IND\IND_1999
    Profiling 12/15: Block71-sch10-Persons-availability-for-work-Records.dta
    Profiling 13/15: Block72-sch10-Persons-change-of-work-Records.dta
    Profiling 14/15: Block8-sch10-Females-domestic-duties-Records.dta
+   Profiling 15/15: India_occup_correspondences.dta
+   Building workbook and preserving review work.
+   not built: build_harmonizer_workbook.py exited with 1: ValueError: string category is not stored as text: 1
+   Details: Y:\varprofile\logs\ind_1999_eus_raw_python_engine.log
+   No new profile workbook was published.
+
+=== summary ===
+
+  state  step                             what it found                                                                                     time
+  -----  -------------------------------  ------------------------------------------------------------------------------------------------  ------
+  FAIL   variable and categories profile  build_harmonizer_workbook.py exited with 1: ValueError: string category is not stored as text: 1  13m49s
+
+Profile generation failed. Reports are under C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\IND\IND_1999_EUS\IND_1999_EUS_V01_M_V06_A_GLD\Work\harmonization-readiness

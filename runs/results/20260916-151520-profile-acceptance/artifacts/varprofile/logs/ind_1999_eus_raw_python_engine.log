@@ -1,0 +1,48 @@
+Python profile build b6b2c60d75364e6c86f8083ad9392b99 for ind_1999_eus_raw
+Profiling Block3-sch10--Household-Characteristics-records.dta
+Profiling Block31-sch10-Indebtedness-rural-labour-households-Records.dta
+Profiling Block4-sch10-and-10dot1-Records-combined.dta
+Profiling Block4-sch10-persons-demographic-migration-records.dta
+Profiling Block51-sch10-Persons-usual-principal-activity-Records.dta
+Profiling Block51-sch10-and-10dot1-Records-combined.dta
+Profiling Block52-sch10-Persons-subsidiary-activity-Records.dta
+Profiling Block52-sch10-and-10dot1-Records-combined.dta
+Profiling Block53-sch10-Persons-daily-activity-time-disposition-Records.dta
+Profiling Block53-sch10-and-10dot1-Records-combined.dta
+Profiling Block6-sch10-persons-unemployed-7daysweek-Records.dta
+Profiling Block71-sch10-Persons-availability-for-work-Records.dta
+Profiling Block72-sch10-Persons-change-of-work-Records.dta
+Profiling Block8-sch10-Females-domestic-duties-Records.dta
+Profiling India_occup_correspondences.dta
+$ build_candidate_mapping.py
+Wrote 155 candidate rows
+Y:\varprofile\output\builds\b6b2c60d75364e6c86f8083ad9392b99\candidate_csv\ind_1999_eus_raw_gld_candidate_mapping.csv
+Y:\varprofile\output\builds\b6b2c60d75364e6c86f8083ad9392b99\candidate_xlsx\ind_1999_eus_raw_gld_candidate_mapping.xlsx
+$ build_harmonizer_workbook.py
+Traceback (most recent call last):
+  File "Y:\varprofile\scripts\build_harmonizer_workbook.py", line 704, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "Y:\varprofile\scripts\build_harmonizer_workbook.py", line 686, in main
+    write_workbook(out_xlsx, {
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^
+        "instructions": instructions_sheet,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<2 lines>...
+        VALUES_SHEET: categorical_sheet,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    })
+    ^^
+  File "Y:\varprofile\scripts\build_harmonizer_workbook.py", line 475, in write_workbook
+    archive = preserve_review(sheets, previous)
+  File "Y:\varprofile\scripts\build_harmonizer_workbook.py", line 373, in preserve_review
+    key = identity(old, name, previous_metadata)
+  File "Y:\varprofile\scripts\build_harmonizer_workbook.py", line 347, in identity
+    return _row_key(row, name, metadata=metadata)
+  File "Y:\varprofile\scripts\build_harmonizer_workbook.py", line 265, in _row_key
+    key += (_identity.value_key(row.get("raw_value"), kind),)
+            ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "Y:\varprofile\scripts\category_identity.py", line 36, in value_key
+    raise ValueError(f"string category is not stored as text: {value!r}")
+ValueError: string category is not stored as text: 1
+FAILED: build_harmonizer_workbook.py exited with 1: ValueError: string category is not stored as text: 1

@@ -3,8 +3,8 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-09-16T15:16:13.839224+00:00",
-  "updated_at": "2026-09-16T15:29:20.756587+00:00",
-  "state": "running",
+  "updated_at": "2026-09-16T15:30:06.067948+00:00",
+  "state": "failed",
   "watcher_pid": 47900,
   "push_logs": true,
   "command": [
@@ -15,12 +15,14 @@
     "--no-chat"
   ],
   "pid": 39392,
-  "elapsed_seconds": 786.872,
-  "console_bytes": 1517,
-  "last_output_at": "2026-09-16T15:29:01+00:00",
+  "elapsed_seconds": 831.6615222999826,
+  "console_bytes": 2487,
+  "last_output_at": "2026-09-16T15:30:04+00:00",
   "output_scan_truncated": false,
-  "current_stage": "variable and categories profile",
+  "current_stage": "collecting reports",
   "stage_truncated": false,
-  "last_output": "   Profiling 14/15: Block8-sch10-Females-domestic-duties-Records.dta",
-  "last_output_truncated": false
+  "last_output": "Profile generation failed. Reports are under C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness",
+  "last_output_truncated": false,
+  "exit_code": 1,
+  "finished_at": "2026-09-16T15:30:06.067948+00:00"
 }
