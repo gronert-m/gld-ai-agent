@@ -1556,3 +1556,159 @@ class TestGldPackInChat(unittest.TestCase):
             tools, dispatch = rc.build_tools(meta, None)
             self.assertNotIn("run_gld_audit", {t["name"] for t in tools})
             self.assertIn("unknown tool", dispatch("run_gld_audit", {}))
+
+
+def _measured_hypothesis(**over) -> dict:
+    """One hypothesis in the interface-contract shape, agent-sourced."""
+    hypothesis = {
+        "kind": "merge", "left": "person.dta", "right": "household.dta",
+        "left_key": ["hhid"], "right_key": ["hhid"],
+        "expected": "m:1", "certainty": "unsure",
+        "evidence": "the household id label names the join",
+        "source": "agent",
+    }
+    hypothesis.update(over)
+    return hypothesis
+
+
+def _report_with_block(links=None, **block_over) -> dict:
+    """A contract-shaped measured report with a hypotheses block."""
+    block = {"proposed": 1, "measured": 1, "confirmed": 0, "rejected": 0,
+             "contested": [], "replaced": [], "refused": [],
+             "review": False, "lines": []}
+    block.update(block_over)
+    return {"links": links or [], "hypotheses": block}
+
+
+class TestMeasuredResultSources(unittest.TestCase):
+    """The source stamp, accepted_sources, and the contested list."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        tmp = Path(self._tmp.name)
+        self.survey = tmp / "SCN_2024_LFS_V01_M"
+        self.meta = self.survey / "Work" / "prep" / "metadata"
+        self.meta.mkdir(parents=True)
+
+    def record(self) -> dict:
+        path = self.meta / survey_tools.MERGE_INVESTIGATIONS_FILENAME
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def test_the_agent_source_is_stamped_and_rendered(self):
+        reply = survey_tools.record_interpretation_results(
+            self.meta,
+            [_measured_hypothesis(outcome="confirmed",
+                                  measurement="overlap 1.00")],
+            source="agent")
+        self.assertIn("from the agent", reply)
+        entry = self.record()["investigations"][0]["hypotheses"][0]
+        self.assertEqual("agent", entry["source"])
+        self.assertEqual("not yet run", entry["outcome"])
+        md = (self.meta / survey_tools.MERGE_INVESTIGATIONS_MD).read_text(
+            encoding="utf-8")
+        self.assertIn("the assembly agent", md)
+        self.assertIn("does not count against the per-pair bound", md)
+
+    def test_the_default_source_is_still_the_interpretation(self):
+        reply = survey_tools.record_interpretation_results(self.meta, [
+            _measured_hypothesis(outcome="confirmed",
+                                 measurement="overlap 1.00")])
+        self.assertIn("from the interpretation", reply)
+        entry = self.record()["investigations"][0]["hypotheses"][0]
+        self.assertEqual("interpretation", entry["source"])
+
+    def test_an_agent_entry_never_drains_the_person_bound(self):
+        survey_tools.record_interpretation_results(
+            self.meta,
+            [_measured_hypothesis(outcome="rejected",
+                                  measurement="overlap 0.02; not used")],
+            source="agent")
+        tools = SurveyTools(self.survey, metadata_dir=self.meta)
+        reply = tools.record_hypothesis(
+            "person.dta + household.dta", "merge m:1 on hhid",
+            "the label of hhid says household id")
+        self.assertIn("recorded hypothesis 2", reply)
+        self.assertIn("person hypothesis 1 of 3", reply)
+
+    def test_an_agent_edge_needs_agent_in_accepted_sources(self):
+        report = _report_with_block(
+            links=[{"a": "person.dta", "b": "household.dta",
+                    "found_by": "agent"}])
+        hypothesis = _measured_hypothesis()
+        default = survey_tools._measured_results([hypothesis], report)
+        self.assertEqual("rejected", default[0]["outcome"])
+        both = survey_tools._measured_results(
+            [hypothesis], report,
+            accepted_sources=("interpretation", "agent"))
+        self.assertEqual("confirmed", both[0]["outcome"])
+
+    def test_an_interpretation_edge_still_confirms_by_default(self):
+        report = _report_with_block(
+            links=[{"a": "person.dta", "b": "household.dta",
+                    "found_by": "interpretation"}])
+        results = survey_tools._measured_results(
+            [_measured_hypothesis(source="interpretation")], report)
+        self.assertEqual("confirmed", results[0]["outcome"])
+
+    def contested_report(self) -> dict:
+        return _report_with_block(
+            confirmed=1, review=True,
+            contested=[{
+                "left": "person.dta", "right": "household.dta",
+                "left_key": ["hhid"], "right_key": ["hhid"],
+                "on": [["hhid", "hhid"]], "overlap": 0.62,
+                "cardinality": "m:1", "source": "agent",
+                "existing_on": [["fsu", "fsu"]],
+                "existing_overlap": 0.80,
+                "existing_found_by": "shapes",
+                "result": "confirmed_superseded"}])
+
+    def test_a_contested_key_is_confirmed_with_the_note(self):
+        results = survey_tools._measured_results(
+            [_measured_hypothesis()], self.contested_report(),
+            accepted_sources=("agent",))
+        self.assertEqual("confirmed", results[0]["outcome"])
+        self.assertEqual(
+            "confirmed by measurement; an edge on another key stands; "
+            "a person must choose", results[0]["measurement"])
+
+    def test_a_contested_proposal_is_filed_open_never_dead_end(self):
+        results = survey_tools._measured_results(
+            [_measured_hypothesis()], self.contested_report(),
+            accepted_sources=("agent",))
+        survey_tools.record_interpretation_results(self.meta, results,
+                                                   source="agent")
+        entry = self.record()["investigations"][0]["hypotheses"][0]
+        self.assertEqual("not yet run", entry["outcome"])
+        self.assertNotEqual("dead_end", entry["outcome"])
+        self.assertIn("a person must choose", entry["measurement"])
+
+    def test_a_contested_entry_on_another_key_claims_nothing(self):
+        other_key = _measured_hypothesis(left_key=["pid"],
+                                         right_key=["pid"])
+        results = survey_tools._measured_results(
+            [other_key], self.contested_report(),
+            accepted_sources=("agent",))
+        self.assertEqual("rejected", results[0]["outcome"])
+
+    def test_a_refused_key_is_never_recorded_dead_end(self):
+        report = _report_with_block(
+            review=True,
+            refused=[{
+                "left": "person.dta", "right": "household.dta",
+                "left_key": ["hhid"], "right_key": ["hhid"],
+                "source": "agent", "result": "refused",
+                "reason": "running_id_tripwire"}])
+        results = survey_tools._measured_results(
+            [_measured_hypothesis()], report,
+            accepted_sources=("agent",))
+        self.assertEqual("refused", results[0]["outcome"])
+        self.assertIn("a person must decide", results[0]["measurement"])
+        reply = survey_tools.record_interpretation_results(
+            self.meta, results, source="agent")
+        self.assertIn("running-id tripwire", reply)
+        self.assertIn("a person must decide", reply)
+        self.assertFalse(
+            (self.meta
+             / survey_tools.MERGE_INVESTIGATIONS_FILENAME).exists())

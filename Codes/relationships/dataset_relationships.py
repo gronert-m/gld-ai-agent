@@ -32,9 +32,10 @@ is a proposal with its save commented out, like the label do-files.
         [--hypotheses <json file>]
 
 The hypotheses file carries relationship proposals from the
-interpretation step. Every proposal is validated before any read and
-then measured with the same bars the native search uses. A proposal
-never changes a verdict; measurement decides every edge.
+interpretation step or from the assembly agent; each proposal names its
+source. Every proposal is validated before any read and then measured
+with the same bars the native search uses. A proposal never changes a
+verdict; measurement decides every edge.
 """
 from __future__ import annotations
 
@@ -1855,18 +1856,47 @@ def find_issues(records: list[dict[str, Any]],
                 f"{other_side}, and {link['overlap']:.0%} of the values "
                 f"match once aligned. Rename {shown} before the merge; "
                 "the proposed do-file does this in a tempfile copy.")
+
+    # The hypothesis measurement queues sentences here: a contested
+    # pair, a replaced edge, a refused running-id key, and a removed
+    # append entry. The board reads the issues, so each sentence turns
+    # the board row to review.
+    issues.extend(relationships.get("hypothesis_issues") or [])
     return issues
 
 
 # --- hypotheses from the interpretation step ------------------------------
 
+def _hyp_source(hyp: dict[str, Any]) -> str:
+    """The provenance an edge carries: "interpretation" or "agent".
+
+    The two words are the whole vocabulary. An unknown source falls
+    back to "interpretation", the historical default, so an old
+    hypotheses file keeps its meaning.
+    """
+    source = hyp.get("source")
+    return source if source in ("interpretation", "agent") \
+        else "interpretation"
+
+
+def _hyp_who(hyp: dict[str, Any]) -> str:
+    """Who proposed the hypothesis, for the report sentences."""
+    return ("the agent" if _hyp_source(hyp) == "agent"
+            else "the interpretation")
+
+
 def _hyp_words(hyp: dict[str, Any]) -> str:
     """The stable opening words for every report line on one hypothesis."""
     left_key = "+".join(hyp.get("left_key") or []) or "?"
     right_key = "+".join(hyp.get("right_key") or []) or "?"
-    return (f"the interpretation proposed {hyp.get('kind', '?')} of "
+    return (f"{_hyp_who(hyp)} proposed {hyp.get('kind', '?')} of "
             f"{hyp.get('left', '?')} and {hyp.get('right', '?')} on "
             f"{left_key} / {right_key}")
+
+
+def _key_shown(on: Any) -> str:
+    """One key, printable: the components joined with + for a composite."""
+    return "+".join(on) if isinstance(on, list) else str(on)
 
 
 def _link_side_names(link: dict[str, Any]) -> dict[str, tuple[str, ...]]:
@@ -2006,12 +2036,43 @@ def _join_hypothesis_edge(relationships: dict[str, Any],
             entry["sets"] = labels
             kept_appends.append(entry)
         else:
-            lines.append(
+            # The removal is never silent: the sentence goes into the
+            # hypothesis lines AND into the issues, so the board row
+            # turns to review and a person sees the removal.
+            sentence = (
                 "the confirmed key merges the parts of one append "
                 "proposal, so that append entry is removed: "
-                + " + ".join(entry["sets"]))
+                + " + ".join(entry["sets"])
+                + "; a person reviews the removal.")
+            lines.append(sentence)
+            relationships.setdefault("hypothesis_issues",
+                                     []).append(sentence)
     relationships["appends"] = kept_appends
     return lines
+
+
+def _running_id_tripwire(rec: dict[str, Any], other: dict[str, Any],
+                         col_a: str, col_b: str) -> bool:
+    """Whether a single-column key on an append-twin pair looks like a
+    running row number: all digits and exactly unique on both sides.
+
+    Such a key clears every native bar and still proves nothing: a row
+    counter overlaps across ANY two files of similar size. A judge
+    probe showed this exact shape delete a correct append. The caller
+    refuses the hypothesis and routes the pair to a person. The reads
+    fetch only the named key columns; a failed read decides nothing,
+    and the ordinary measurement reports it honestly.
+    """
+    try:
+        frame_a = read_frame(Path(rec["path"]), columns=[col_a])
+        frame_b = read_frame(Path(other["path"]), columns=[col_b])
+    except Exception:  # noqa: BLE001 - a failed read decides nothing here
+        return False
+    for frame, column in ((frame_a, col_a), (frame_b, col_b)):
+        profile = _key_profile(frame[column])
+        if not (profile["all_digits"] and profile["exact_unique"]):
+            return False
+    return True
 
 
 def _measure_hypotheses(records: list[dict[str, Any]],
@@ -2024,12 +2085,21 @@ def _measure_hypotheses(records: list[dict[str, Any]],
     with one honest line. Measurement reads only the named key columns
     and applies every native bar. The measured cardinality always wins
     over the expected word. Certainty never gates. Hypotheses never
-    touch the verdicts; an edge joins only a CONSIDER pair with no
-    existing edge, and a shapes edge wins a conflict.
+    touch the verdicts. The contested-pair rule decides a pair that
+    already carries an edge: a different key with HIGHER measured
+    overlap replaces the edge, and a lower or equal key is recorded in
+    the "contested" list with result "confirmed_superseded". A
+    measured-qualifying key is never counted rejected, so it can never
+    be filed as a dead end. The "review" flag turns on whenever a
+    replacement, a contested key, a tripwire refusal, or an append
+    removal needs a person.
     """
     by_name = {r["name"]: r for r in records}
     block: dict[str, Any] = {"proposed": len(hypotheses), "measured": 0,
-                             "confirmed": 0, "rejected": 0, "lines": []}
+                             "confirmed": 0, "rejected": 0,
+                             "contested": [], "replaced": [],
+                             "refused": [], "review": False,
+                             "lines": []}
     seen: set = set()
     for hyp in hypotheses:
         words = _hyp_words(hyp) if isinstance(hyp, dict) else \
@@ -2073,9 +2143,35 @@ def _measure_hypotheses(records: list[dict[str, Any]],
                 f"{words}; skipped before the read: {oversized['name']} "
                 "is larger than the hypothesis read cap; not measured.")
             continue
+        source = _hyp_source(hyp)
+        twin_gate = (
+            _containment(left["columns"], right["columns"])
+            >= TWIN_VARIABLE_OVERLAP
+            and _variable_overlap(left["columns"], right["columns"])
+            >= APPEND_JACCARD)
+        if (twin_gate and len(hyp["left_key"]) == 1
+                and _running_id_tripwire(left, right, hyp["left_key"][0],
+                                         hyp["right_key"][0])):
+            block["measured"] += 1
+            block["refused"].append({
+                "left": hyp["left"], "right": hyp["right"],
+                "left_key": list(hyp["left_key"]),
+                "right_key": list(hyp["right_key"]),
+                "source": source, "result": "refused",
+                "reason": "running_id_tripwire"})
+            block["review"] = True
+            block["lines"].append(
+                f"{words}; refused: the files look like append twins "
+                "and the key looks like a running row number; a person "
+                "must decide.")
+            relationships.setdefault("hypothesis_issues", []).append(
+                f"{hyp['left']} and {hyp['right']}: the files look "
+                f"like append twins and the key {hyp['left_key'][0]} "
+                "looks like a running row number; no merge is proposed "
+                "and the append proposal stands; a person must decide.")
+            continue
         link, why = _measured_tuple_link(left, right, hyp["left_key"],
-                                         hyp["right_key"],
-                                         "interpretation")
+                                         hyp["right_key"], source)
         if link is None and why.startswith("could not read"):
             block["lines"].append(f"{words}; {why}; not measured.")
             continue
@@ -2088,24 +2184,80 @@ def _measure_hypotheses(records: list[dict[str, Any]],
         expected = hyp.get("expected")
         if expected and expected != link["cardinality"]:
             block["lines"].append(
-                f"{words}; the interpretation expected {expected}; the "
+                f"{words}; {_hyp_who(hyp)} expected {expected}; the "
                 f"measured cardinality is {link['cardinality']}; the "
                 "measured word stands.")
         existing = next(
             (l for l in relationships["links"]
              if {l["a"], l["b"]} == {hyp["left"], hyp["right"]}), None)
         if existing is not None:
-            found = existing.get("found_by", "shapes")
-            winner = ("the shapes edge" if found == "shapes"
-                      else f"the {found} edge")
+            existing_key = _key_shown(existing["on"])
+            new_key = _key_shown(link["on"])
+            if link["overlap"] > existing["overlap"]:
+                # The winning half of the contested-pair rule: the
+                # higher measured overlap replaces the standing edge,
+                # and the loser is named out loud.
+                relationships["links"] = [
+                    l for l in relationships["links"] if l is not existing]
+                for group in relationships["merge_sets"]:
+                    if existing in group["links"]:
+                        group["links"] = [
+                            l for l in group["links"] if l is not existing]
+                block["replaced"].append({
+                    "left": hyp["left"], "right": hyp["right"],
+                    "on": link["on"], "overlap": link["overlap"],
+                    "source": source,
+                    "replaced_on": existing["on"],
+                    "replaced_overlap": existing["overlap"],
+                    "replaced_found_by": existing.get("found_by",
+                                                      "shapes")})
+                block["review"] = True
+                block["lines"].append(
+                    f"{words}; measured overlap {link['overlap']:.2f} "
+                    "is higher than the standing edge's "
+                    f"{existing['overlap']:.2f}, so the new key "
+                    "replaces that edge; the losing key is "
+                    f"{existing_key}; a person reviews the change.")
+                relationships.setdefault("hypothesis_issues", []).append(
+                    f"{hyp['left']} and {hyp['right']}: a measured "
+                    f"{source} key ({new_key}) replaced the standing "
+                    f"edge on {existing_key}; review the change before "
+                    "the assembly runs.")
+                join_lines = _join_hypothesis_edge(relationships, link)
+                block["lines"].extend(join_lines)
+                continue
+            # The losing half: the standing edge stays, and the
+            # qualifying key is recorded contested, never rejected,
+            # so it can never be filed as a dead end.
+            block["contested"].append({
+                "left": hyp["left"], "right": hyp["right"],
+                "left_key": list(hyp["left_key"]),
+                "right_key": list(hyp["right_key"]),
+                "on": link["on"], "overlap": link["overlap"],
+                "cardinality": link["cardinality"],
+                "source": source,
+                "existing_on": existing["on"],
+                "existing_overlap": existing["overlap"],
+                "existing_found_by": existing.get("found_by", "shapes"),
+                "result": "confirmed_superseded"})
+            block["review"] = True
             block["lines"].append(
-                f"{words}; confirmed by measurement, but the pair "
-                f"already carries an edge; {winner} stands.")
+                f"{words}; confirmed by measurement (overlap "
+                f"{link['overlap']:.2f}); an edge on another key "
+                f"({existing_key}, overlap {existing['overlap']:.2f}) "
+                "stands; a person must choose; recorded as contested.")
+            relationships.setdefault("hypothesis_issues", []).append(
+                f"{hyp['left']} and {hyp['right']}: a measured {source} "
+                f"key ({new_key}) qualifies, but the edge on "
+                f"{existing_key} stands; a person chooses the key.")
             continue
         block["lines"].append(
             f"{words}; measured overlap {link['overlap']:.2f}, "
             f"cardinality {link['cardinality']}; confirmed.")
-        block["lines"].extend(_join_hypothesis_edge(relationships, link))
+        join_lines = _join_hypothesis_edge(relationships, link)
+        block["lines"].extend(join_lines)
+        if join_lines:
+            block["review"] = True
     return block
 
 
@@ -2119,6 +2271,8 @@ def analyze(stata_dir: Path,
     relationships = build_relationships(records)
     hyp_block: dict[str, Any] = {"proposed": 0, "measured": 0,
                                  "confirmed": 0, "rejected": 0,
+                                 "contested": [], "replaced": [],
+                                 "refused": [], "review": False,
                                  "lines": []}
     if hypotheses:
         hyp_block = _measure_hypotheses(records, relationships, hypotheses)
@@ -2451,6 +2605,9 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
             if found == "interpretation":
                 lines.append("* key proposed by the interpretation "
                              "step, confirmed by measurement")
+            elif found == "agent":
+                lines.append("* key proposed by the assembly agent, "
+                             "confirmed by measurement")
             elif found == "suffix_stems":
                 lines.append("* key hidden by per-file suffixes, "
                              "confirmed by measurement")

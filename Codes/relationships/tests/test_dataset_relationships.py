@@ -1570,8 +1570,12 @@ class TestHypotheses(SurveyCase):
 
     def test_a_shapes_edge_wins_a_conflict(self) -> None:
         """A confirmed hypothesis on a DIFFERENT key of an already
-        linked pair joins nothing: the shapes edge stands and the
-        conflict is one report line."""
+        linked pair, with EQUAL measured overlap, joins nothing: the
+        shapes edge stands. Changed by the contested-pair rule (task
+        3): the losing key is now recorded contested with result
+        confirmed_superseded instead of being dropped with one line,
+        because a judge proved a measured-qualifying key must never
+        end as a dead end."""
         person = person_frame()
         person["altid"] = np.arange(700000, 700000 + N)
         employ = employ_frame()
@@ -1584,9 +1588,14 @@ class TestHypotheses(SurveyCase):
         result = rel.analyze(self.stata, hypotheses=[hyp])
         self.assertEqual(1, len(result["links"]))
         self.assertEqual("shapes", result["links"][0]["found_by"])
+        self.assertEqual("pid", result["links"][0]["on"])
         lines = " ".join(result["hypotheses"]["lines"])
-        self.assertIn("the shapes edge stands", lines)
+        self.assertIn("a person must choose", lines)
         self.assertEqual(1, result["hypotheses"]["confirmed"])
+        self.assertEqual(0, result["hypotheses"]["rejected"])
+        contested = result["hypotheses"]["contested"]
+        self.assertEqual(1, len(contested))
+        self.assertEqual("confirmed_superseded", contested[0]["result"])
 
     def test_the_verdicts_are_byte_identical_with_and_without(self) -> None:
         import json  # noqa: PLC0415
@@ -1659,3 +1668,263 @@ class TestHypotheses(SurveyCase):
                          "--hypotheses",
                          str(self.stata / "missing.json")])
         self.assertEqual(2, code)
+
+
+class TestAgentProvenance(SurveyCase):
+    """Task 3a: a hypothesis carries its source through to found_by,
+    the report line says who proposed it, and the do-file comment
+    names the assembly agent. The allowed sources are interpretation
+    and agent; anything else falls back to interpretation."""
+
+    def hyp(self, **over) -> dict:
+        base = {"kind": "merge", "left": "person.dta",
+                "right": "household.dta", "left_key": ["hhid_p"],
+                "right_key": ["hhid_h"], "expected": None,
+                "certainty": "unsure", "evidence": "a proven merge",
+                "source": "agent"}
+        base.update(over)
+        return base
+
+    def alias_pair(self) -> None:
+        self.write("person.dta", pd.DataFrame({
+            "hhid_p": [1000 + i // 4 for i in range(N)],
+            "age": RNG.integers(0, 95, N),
+            "sex": RNG.choice([1, 2], N),
+            "weight": RNG.uniform(50, 900, N).round(6),
+        }))
+        self.write("household.dta", pd.DataFrame({
+            "hhid_h": [1000 + i for i in range(N // 4)],
+            "hhweight": RNG.uniform(100, 2000, N // 4).round(6),
+        }))
+
+    def test_an_agent_m_to_1_key_confirms_and_stamps_agent(self) -> None:
+        """A valid m:1 key still confirms, and the edge carries the
+        agent provenance end to end: found_by, the report line, and
+        both do-file comments."""
+        self.alias_pair()
+        result = rel.analyze(self.stata, hypotheses=[self.hyp()])
+        block = result["hypotheses"]
+        self.assertEqual(1, block["confirmed"], block["lines"])
+        self.assertEqual(1, len(result["links"]))
+        link = result["links"][0]
+        self.assertEqual("agent", link["found_by"])
+        self.assertEqual("m:1", link["cardinality"])
+        self.assertTrue(block["lines"][0].startswith("the agent proposed"),
+                        block["lines"])
+        self.assertFalse(block["review"],
+                         "a clean confirmation needs no review")
+        self.out.mkdir()
+        proposed = rel.write_assembly_do(
+            result, self.out, self.stata).read_text()
+        verify = rel.write_assembly_do(
+            result, self.out, self.stata, profile="verify").read_text()
+        for text in (proposed, verify):
+            self.assertIn("* key proposed by the assembly agent, "
+                          "confirmed by measurement", text)
+        self.assertEqual([], stata_exec.lint(verify))
+
+    def test_an_unknown_source_falls_back_to_interpretation(self) -> None:
+        self.alias_pair()
+        result = rel.analyze(self.stata,
+                             hypotheses=[self.hyp(source="somebody")])
+        self.assertEqual("interpretation", result["links"][0]["found_by"])
+        self.assertTrue(result["hypotheses"]["lines"][0]
+                        .startswith("the interpretation proposed"))
+
+
+class TestContestedPairs(SurveyCase):
+    """Task 3b, the contested-pair rule: a different measured key on
+    an already linked pair replaces the edge only when its overlap is
+    higher; a lower key is recorded contested with result
+    confirmed_superseded; a measured-qualifying key is never counted
+    rejected, so it can never be filed as a dead end."""
+
+    def hyp(self, **over) -> dict:
+        base = {"kind": "merge", "left": "person.dta",
+                "right": "employ.dta", "left_key": ["cid_p"],
+                "right_key": ["cid_h"], "expected": None,
+                "certainty": "unsure", "evidence": "a proven merge",
+                "source": "agent"}
+        base.update(over)
+        return base
+
+    def contested_pair(self, pid_overlap_full: bool,
+                       cid_overlap_full: bool) -> None:
+        """person and employ link on pid through shapes. cid_p / cid_h
+        is a second qualifying key the shape search cannot see (the
+        per-file suffix bars the near-name match). The two flags set
+        which key overlaps fully and which only by half."""
+        person = person_frame(0)
+        employ = employ_frame(0 if pid_overlap_full else N // 2)
+        person["cid_p"] = np.arange(700000, 700000 + N)
+        start = 700000 if cid_overlap_full else 700000 + N // 2
+        employ["cid_h"] = np.arange(start, start + N)
+        self.write("person.dta", person)
+        self.write("employ.dta", employ)
+
+    def test_a_higher_overlap_key_replaces_the_edge_and_names_the_loser(
+            self) -> None:
+        self.contested_pair(pid_overlap_full=False, cid_overlap_full=True)
+        result = rel.analyze(self.stata, hypotheses=[self.hyp()])
+        block = result["hypotheses"]
+        self.assertEqual(1, block["confirmed"], block["lines"])
+        self.assertEqual(1, len(result["links"]))
+        link = result["links"][0]
+        self.assertEqual(["cid_p"], link["on"])
+        self.assertEqual("agent", link["found_by"])
+        self.assertEqual(1.0, link["overlap"])
+        lines = " ".join(block["lines"])
+        self.assertIn("the losing key is pid", lines)
+        self.assertEqual(1, len(block["replaced"]))
+        self.assertEqual("pid", block["replaced"][0]["replaced_on"])
+        self.assertTrue(block["review"])
+        self.assertTrue(any("replaced the standing edge on pid" in i
+                            for i in result["issues"]), result["issues"])
+        multi = [g for g in result["merge_sets"] if len(g["members"]) > 1]
+        self.assertEqual(1, len(multi))
+        self.assertEqual(1, len(multi[0]["links"]),
+                         "the losing edge leaves the merge set too")
+        self.assertEqual(["cid_p"], multi[0]["links"][0]["on"])
+        self.out.mkdir()
+        text = rel.write_assembly_do(
+            result, self.out, self.stata).read_text()
+        self.assertIn("merge 1:1 cid_p using", text)
+        self.assertNotIn("merge 1:1 pid using", text)
+
+    def test_a_lower_overlap_key_records_contested_never_dead_end(
+            self) -> None:
+        self.contested_pair(pid_overlap_full=True, cid_overlap_full=False)
+        result = rel.analyze(self.stata, hypotheses=[self.hyp()])
+        block = result["hypotheses"]
+        self.assertEqual(1, block["confirmed"])
+        self.assertEqual(0, block["rejected"],
+                         "a measured-qualifying key is never rejected")
+        self.assertEqual(1, len(result["links"]),
+                         "the standing edge stays")
+        self.assertEqual("pid", result["links"][0]["on"])
+        self.assertEqual("shapes", result["links"][0]["found_by"])
+        self.assertEqual(1, len(block["contested"]))
+        entry = block["contested"][0]
+        self.assertEqual("confirmed_superseded", entry["result"])
+        self.assertEqual("pid", entry["existing_on"])
+        self.assertEqual(["cid_p"], entry["on"])
+        self.assertEqual("agent", entry["source"])
+        self.assertTrue(block["review"])
+        lines = " ".join(block["lines"])
+        self.assertIn("a person must choose", lines)
+        self.assertNotIn("not used", lines)
+        self.assertTrue(any("a person chooses the key" in i
+                            for i in result["issues"]), result["issues"])
+
+
+class TestRunningIdTripwire(SurveyCase):
+    """Task 3c: on append twins, a single all-digits key exact-unique
+    on both sides proves nothing (a row counter overlaps across any
+    two files of similar size), so the hypothesis is refused and the
+    pair goes to a person. The refusal is neither confirmed nor
+    rejected, so it can never delete the append and can never be
+    filed as a dead end."""
+
+    def hyp(self, **over) -> dict:
+        base = {"kind": "merge", "left": "q1.dta", "right": "q2.dta",
+                "left_key": ["pid"], "right_key": ["pid"],
+                "expected": "1:1", "certainty": "sure",
+                "evidence": "the ids match", "source": "agent"}
+        base.update(over)
+        return base
+
+    def twin_pair(self) -> None:
+        one = person_frame(start_id=1)
+        two = one.copy()
+        two["age"] = one["age"] + 2
+        two["weight"] = RNG.uniform(50, 900, N).round(6)
+        self.write("q1.dta", one)
+        self.write("q2.dta", two)
+
+    def test_a_running_id_on_twin_files_is_refused(self) -> None:
+        self.twin_pair()
+        result = rel.analyze(self.stata, hypotheses=[self.hyp()])
+        block = result["hypotheses"]
+        self.assertEqual([], result["links"], block["lines"])
+        self.assertEqual(1, block["measured"])
+        self.assertEqual(0, block["confirmed"])
+        self.assertEqual(0, block["rejected"],
+                         "refused is not rejected: no dead end")
+        self.assertEqual(1, len(block["refused"]))
+        self.assertEqual("running_id_tripwire",
+                         block["refused"][0]["reason"])
+        self.assertTrue(block["review"])
+        lines = " ".join(block["lines"])
+        self.assertIn("append twins", lines)
+        self.assertIn("running row number", lines)
+        self.assertIn("a person must decide", lines)
+        self.assertEqual(1, len(result["appends"]),
+                         "the append proposal stands untouched")
+        self.assertTrue(any("running row number" in i
+                            for i in result["issues"]), result["issues"])
+
+    def test_a_unique_digit_key_on_a_non_twin_pair_still_confirms(
+            self) -> None:
+        """The other direction: the same key shape on files that are
+        NOT append twins must confirm as before. The tripwire blocks
+        nothing correct."""
+        person = person_frame()
+        person["cid_p"] = np.arange(700000, 700000 + N)
+        detail = pd.DataFrame({
+            "cid_h": np.arange(700000, 700000 + N),
+            "wt": RNG.uniform(50, 900, N).round(6),
+        })
+        self.write("person.dta", person)
+        self.write("detail.dta", detail)
+        hyp = self.hyp(left="person.dta", right="detail.dta",
+                       left_key=["cid_p"], right_key=["cid_h"],
+                       expected=None)
+        result = rel.analyze(self.stata, hypotheses=[hyp])
+        block = result["hypotheses"]
+        self.assertEqual(1, block["confirmed"], block["lines"])
+        self.assertEqual([], block["refused"])
+        self.assertFalse(block["review"])
+        self.assertEqual(1, len(result["links"]))
+        self.assertEqual(["cid_p"], result["links"][0]["on"])
+        self.assertEqual("1:1", result["links"][0]["cardinality"])
+
+
+class TestAppendRemovalReview(SurveyCase):
+    """Task 3c, the last clause: a confirmed key that merges the parts
+    of one append proposal removes the append entry, and the removal
+    carries the review flag and an issues line. It is never silent."""
+
+    def removable_append(self) -> None:
+        """Two quarters that form one append proposal, plus a text key
+        the shape search cannot see. The text key escapes the running-
+        id tripwire (it is not all digits), so the confirmed merge
+        collapses the append and the removal machinery runs."""
+        one = person_frame(0)
+        two = person_frame(N)
+        for f in range(1, 5):
+            one[f"f{f}"] = RNG.uniform(0, 1, N).round(6)
+            two[f"f{f}"] = RNG.uniform(0, 1, N).round(6)
+        one["cid_p"] = [f"C{700000 + i}" for i in range(N)]
+        two["cid_h"] = [f"C{700000 + i}" for i in range(N)]
+        self.write("q1.dta", one)
+        self.write("q2.dta", two)
+
+    def test_the_removal_carries_review_and_an_issues_line(self) -> None:
+        self.removable_append()
+        hyp = {"kind": "merge", "left": "q1.dta", "right": "q2.dta",
+               "left_key": ["cid_p"], "right_key": ["cid_h"],
+               "expected": None, "certainty": "unsure",
+               "evidence": "a proven merge", "source": "agent"}
+        result = rel.analyze(self.stata, hypotheses=[hyp])
+        block = result["hypotheses"]
+        self.assertEqual(1, block["confirmed"], block["lines"])
+        self.assertEqual(1, len(result["links"]))
+        self.assertEqual(["cid_p"], result["links"][0]["on"])
+        self.assertEqual([], result["appends"],
+                         "the confirmed key collapses the append")
+        lines = " ".join(block["lines"])
+        self.assertIn("append entry is removed", lines)
+        self.assertTrue(block["review"],
+                        "an append removal is a review item")
+        self.assertTrue(any("append entry is removed" in i
+                            for i in result["issues"]), result["issues"])

@@ -131,6 +131,10 @@ PLAYBOOK_POINTER = "Environment Prepping/merge_investigation_playbook.md"
 # An entry with no source, or source "person", is person-recorded and
 # counts against the playbook bound; an interpretation entry does not.
 INTERPRETATION_SOURCE = "interpretation"
+# The source tag on an entry the assembly agent's measured hypotheses
+# wrote. An agent entry stays outside the playbook bound the same way an
+# interpretation entry does.
+AGENT_SOURCE = "agent"
 # The consent question for the interpret_datasets verb's decline entry.
 # Routed into the DATA log, like SPEND_QUESTION, because the doc screen
 # counts doc-log consent declines as declined actions.
@@ -2939,6 +2943,10 @@ def _render_investigations_md(blob: dict, survey_id: str) -> str:
                 lines.append("- source: the interpretation step; the "
                              "static check measured it, and it does not "
                              "count against the per-pair bound")
+            elif entry.get("source") == AGENT_SOURCE:
+                lines.append("- source: the assembly agent; the static "
+                             "check measured it, and it does not count "
+                             "against the per-pair bound")
             if entry.get("override"):
                 lines.append("- recorded past the playbook bound, on an "
                              "explicit human override")
@@ -3023,8 +3031,9 @@ def _hypothesis_text(result: dict) -> str:
     return text
 
 
-def record_interpretation_results(metadata_dir, results) -> str:
-    """Write the interpretation's measured proposals into the record.
+def record_interpretation_results(metadata_dir, results,
+                                  source=INTERPRETATION_SOURCE) -> str:
+    """Write the model step's measured proposals into the record.
 
     The module-level face of the investigation machinery, so the
     pipeline can record without a chat session. Each item in
@@ -3033,25 +3042,35 @@ def record_interpretation_results(metadata_dir, results) -> str:
     measurement said about it: ``outcome`` is "confirmed" or
     "rejected", and ``measurement`` is the honest report line.
 
-    Every entry is tagged source="interpretation", so it never counts
-    against the person's per-pair bound. A rejected proposal closes as
-    dead_end with the measurement text. A confirmed one stays "not yet
-    run" with the measurement noted; only an F7 verify pass or a chat
-    run closes it verified. An item with no measured outcome is not
-    recorded, and the reply says how many were left out.
+    ``source`` names the step that proposed the hypotheses:
+    "interpretation" (the default) or "agent". Every entry is stamped
+    with it, so a model entry never counts against the person's
+    per-pair bound. A rejected proposal closes as dead_end with the
+    measurement text. A confirmed one stays "not yet run" with the
+    measurement noted; only an F7 verify pass or a chat run closes it
+    verified. A confirmed_superseded proposal arrives here already
+    marked "confirmed" by _measured_results, so it is filed open. An
+    item with outcome "refused" (the running-id tripwire) is not
+    recorded and the reply routes it to a person. An item with no
+    measured outcome is not recorded, and the reply says how many were
+    left out.
     """
     metadata_dir = Path(metadata_dir)
+    source = str(source or INTERPRETATION_SOURCE)
     items = [item for item in (results or []) if isinstance(item, dict)]
     if not items:
-        return ("the interpretation had no measured proposals to record; "
+        return (f"the {source} had no measured proposals to record; "
                 f"{MERGE_INVESTIGATIONS_FILENAME} is unchanged.")
     blob = _load_investigations_blob(
         metadata_dir / MERGE_INVESTIGATIONS_FILENAME)
-    recorded = confirmed = rejected = skipped = 0
+    recorded = confirmed = rejected = skipped = refused = 0
     for item in items:
         outcome = str(item.get("outcome") or "").strip().lower()
         pair_key = _normalize_pair(
             f"{item.get('left') or ''} + {item.get('right') or ''}")
+        if outcome == "refused" and pair_key:
+            refused += 1
+            continue
         if outcome not in ("confirmed", "rejected") or not pair_key:
             skipped += 1
             continue
@@ -3067,7 +3086,7 @@ def record_interpretation_results(metadata_dir, results) -> str:
         measurement = " ".join(str(item.get("measurement") or "").split())
         entry = {
             "number": len(home["hypotheses"]) + 1,
-            "source": INTERPRETATION_SOURCE,
+            "source": source,
             "hypothesis": _hypothesis_text(item)[:600],
             "evidence": (evidence or "the model cited no text")[:600],
             "certainty": str(item.get("certainty") or "unsure"),
@@ -3093,9 +3112,13 @@ def record_interpretation_results(metadata_dir, results) -> str:
         _save_investigations_blob(metadata_dir, blob,
                                   _survey_id_near(metadata_dir))
     reply = (f"recorded {recorded} measured proposal(s) from the "
-             f"interpretation in {MERGE_INVESTIGATIONS_FILENAME}: "
+             f"{source} in {MERGE_INVESTIGATIONS_FILENAME}: "
              f"{confirmed} confirmed (open until a run proves them), "
              f"{rejected} rejected (closed as dead ends).")
+    if refused:
+        reply += (f" {refused} proposal(s) were refused by the "
+                  "running-id tripwire and were not recorded; a person "
+                  "must decide.")
     if skipped:
         reply += (f" {skipped} item(s) carried no measured outcome and "
                   "were not recorded.")
@@ -3108,16 +3131,60 @@ def _short_name(value) -> str:
     return name[:-4] if name.endswith(".dta") else name
 
 
-def _measured_results(hypotheses, report) -> list[dict]:
+CONTESTED_MEASUREMENT = ("confirmed by measurement; an edge on another "
+                         "key stands; a person must choose")
+REFUSED_MEASUREMENT = ("refused: the files look like append twins and "
+                       "the key looks like a running row number; a "
+                       "person must decide")
+
+
+def _key_words(value) -> list[str]:
+    """One comparable key list: each column name, lower case."""
+    return [str(column).strip().lower() for column in (value or [])]
+
+
+def _hyp_matches_listed(hypothesis: dict, listed: dict) -> bool:
+    """True when a contested or refused entry names this hypothesis.
+
+    The pair must match by short dataset name, and the key columns must
+    match case-insensitively, in either orientation. An entry with no
+    key on either side matches on the pair alone.
+    """
+    pair = {_short_name(hypothesis.get("left")),
+            _short_name(hypothesis.get("right"))}
+    if pair != {_short_name(listed.get("left")),
+                _short_name(listed.get("right"))}:
+        return False
+    hyp_left = _key_words(hypothesis.get("left_key"))
+    hyp_right = _key_words(hypothesis.get("right_key"))
+    listed_left = _key_words(listed.get("left_key"))
+    listed_right = _key_words(listed.get("right_key"))
+    if not (hyp_left or hyp_right or listed_left or listed_right):
+        return True
+    if _short_name(hypothesis.get("left")) == _short_name(
+            listed.get("left")):
+        return hyp_left == listed_left and hyp_right == listed_right
+    return hyp_left == listed_right and hyp_right == listed_left
+
+
+def _measured_results(hypotheses, report,
+                      accepted_sources=(INTERPRETATION_SOURCE,)
+                      ) -> list[dict]:
     """Join each proposal with what the static measurement said.
 
     Reads only what the interface contract promises: every edge in the
     report carries found_by, and the report's hypotheses block carries
-    the honest lines. A proposal with an interpretation-found edge is
-    confirmed; every other proposal is rejected. The line that names
-    both files becomes the measurement text, with an honest fallback
-    when no line does.
+    the honest lines. A proposal whose edge carries a found_by in
+    ``accepted_sources`` is confirmed; a proposal the block's
+    "contested" list records as confirmed_superseded is confirmed with
+    the note that another key stands; a proposal the "refused" list
+    records is marked "refused" and never rejected; every other
+    proposal is rejected. The line that names both files becomes the
+    measurement text, with an honest fallback when no line does.
     """
+    if isinstance(accepted_sources, str):
+        accepted_sources = (accepted_sources,)
+    accepted = {str(source) for source in (accepted_sources or ())}
     report = report if isinstance(report, dict) else {}
     links = [link for link in (report.get("links") or [])
              if isinstance(link, dict)]
@@ -3126,16 +3193,21 @@ def _measured_results(hypotheses, report) -> list[dict]:
     block = report.get("hypotheses")
     block = block if isinstance(block, dict) else {}
     lines = [str(line) for line in (block.get("lines") or [])]
+    contested = [entry for entry in (block.get("contested") or [])
+                 if isinstance(entry, dict)
+                 and str(entry.get("result")) == "confirmed_superseded"]
+    refused = [entry for entry in (block.get("refused") or [])
+               if isinstance(entry, dict)]
 
     def confirmed_by_edge(left: str, right: str) -> bool:
         for link in links:
-            if str(link.get("found_by") or "") != INTERPRETATION_SOURCE:
+            if str(link.get("found_by") or "") not in accepted:
                 continue
             if {left, right} == {_short_name(link.get("a")),
                                  _short_name(link.get("b"))}:
                 return True
         for entry in appends:
-            if str(entry.get("found_by") or "") != INTERPRETATION_SOURCE:
+            if str(entry.get("found_by") or "") not in accepted:
                 continue
             names = {_short_name(name)
                      for name in (entry.get("members") or [])}
@@ -3151,17 +3223,28 @@ def _measured_results(hypotheses, report) -> list[dict]:
             continue
         left = _short_name(hypothesis.get("left"))
         right = _short_name(hypothesis.get("right"))
-        confirmed = confirmed_by_edge(left, right)
         named = next((line for line in lines
                       if left in line.lower() and right in line.lower()),
                      "")
         entry = dict(hypothesis)
-        entry["outcome"] = "confirmed" if confirmed else "rejected"
-        entry["measurement"] = named or (
-            "confirmed by the static measurement; see "
-            "dataset_relationships.md" if confirmed else
-            "rejected by the static measurement; see "
-            "dataset_relationships.md")
+        if any(_hyp_matches_listed(hypothesis, item) for item in refused):
+            entry["outcome"] = "refused"
+            entry["measurement"] = named or REFUSED_MEASUREMENT
+        elif any(_hyp_matches_listed(hypothesis, item)
+                 for item in contested):
+            # The contested-pair rule: a measured-qualifying key on a
+            # pair whose standing edge wins stays confirmed, so it is
+            # filed open and never as a dead end.
+            entry["outcome"] = "confirmed"
+            entry["measurement"] = CONTESTED_MEASUREMENT
+        else:
+            confirmed = confirmed_by_edge(left, right)
+            entry["outcome"] = "confirmed" if confirmed else "rejected"
+            entry["measurement"] = named or (
+                "confirmed by the static measurement; see "
+                "dataset_relationships.md" if confirmed else
+                "rejected by the static measurement; see "
+                "dataset_relationships.md")
         results.append(entry)
     return results
 
