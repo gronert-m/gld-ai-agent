@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-16: Keep profile runs alive during mailbox file locks (commit pending)
+## 2026-09-16: Keep profile runs alive during mailbox file locks (`5b7ce30`)
 
 **What changed.** Status publication retries brief Windows sharing errors, and
 an optional progress-write failure no longer terminates the running command.
