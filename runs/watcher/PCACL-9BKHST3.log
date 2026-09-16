@@ -1,247 +1,3 @@
-2026-09-15T15:20:43-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:20:43-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:20:43-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:20:43-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:20:43-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:20:43-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:20:43-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:20:43-04:00 git push exited 1
-2026-09-15T15:21:39-04:00 git rev-list: 1
-2026-09-15T15:21:43-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:21:43-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:21:43-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:21:43-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:21:43-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:21:43-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:21:43-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:21:43-04:00 git push exited 1
-2026-09-15T15:22:39-04:00 git rev-list: 1
-2026-09-15T15:22:44-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:22:44-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:22:44-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:22:44-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:22:44-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:22:44-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:22:44-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:22:44-04:00 git push exited 1
-2026-09-15T15:23:40-04:00 git rev-list: 1
-2026-09-15T15:23:44-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:23:44-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:23:44-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:23:44-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:23:44-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:23:44-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:23:44-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:23:44-04:00 git push exited 1
-2026-09-15T15:24:41-04:00 git rev-list: 1
-2026-09-15T15:24:44-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:24:44-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:24:44-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:24:44-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:24:44-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:24:44-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:24:44-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:24:44-04:00 git push exited 1
-2026-09-15T15:25:42-04:00 git rev-list: 1
-2026-09-15T15:25:45-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:25:45-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:25:45-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:25:45-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:25:45-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:25:45-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:25:45-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:25:45-04:00 git push exited 1
-2026-09-15T15:26:43-04:00 git rev-list: 1
-2026-09-15T15:26:47-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:26:47-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:26:47-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:26:47-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:26:47-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:26:47-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:26:47-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:26:47-04:00 git push exited 1
-2026-09-15T15:27:44-04:00 git rev-list: 1
-2026-09-15T15:27:48-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:27:48-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:27:48-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:27:48-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:27:48-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:27:48-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:27:48-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:27:48-04:00 git push exited 1
-2026-09-15T15:28:44-04:00 git rev-list: 1
-2026-09-15T15:28:48-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:28:48-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:28:48-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:28:48-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:28:48-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:28:48-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:28:48-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:28:48-04:00 git push exited 1
-2026-09-15T15:29:44-04:00 git rev-list: 1
-2026-09-15T15:29:48-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:29:48-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:29:48-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:29:48-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:29:48-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:29:48-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:29:48-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:29:48-04:00 git push exited 1
-2026-09-15T15:30:45-04:00 git rev-list: 1
-2026-09-15T15:30:48-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:30:48-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:30:48-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:30:48-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:30:48-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:30:48-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:30:48-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:30:48-04:00 git push exited 1
-2026-09-15T15:31:46-04:00 git rev-list: 1
-2026-09-15T15:31:50-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:31:50-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:31:50-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:31:50-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:31:50-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:31:50-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:31:50-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:31:50-04:00 git push exited 1
-2026-09-15T15:32:47-04:00 git rev-list: 1
-2026-09-15T15:32:52-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:32:52-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:32:52-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:32:52-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:32:52-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:32:52-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:32:52-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:32:52-04:00 git push exited 1
-2026-09-15T15:33:48-04:00 git rev-list: 1
-2026-09-15T15:33:52-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:33:52-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:33:52-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:33:52-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:33:52-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:33:52-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:33:52-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:33:52-04:00 git push exited 1
-2026-09-15T15:34:48-04:00 git rev-list: 1
-2026-09-15T15:34:52-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:34:52-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:34:52-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:34:52-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:34:52-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:34:52-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:34:52-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:34:52-04:00 git push exited 1
-2026-09-15T15:35:49-04:00 git rev-list: 1
-2026-09-15T15:35:53-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:35:53-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:35:53-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:35:53-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:35:53-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:35:53-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:35:53-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:35:53-04:00 git push exited 1
-2026-09-15T15:36:49-04:00 git rev-list: 1
-2026-09-15T15:36:54-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:36:54-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:36:54-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:36:54-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:36:54-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:36:54-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:36:54-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:36:54-04:00 git push exited 1
-2026-09-15T15:37:50-04:00 git rev-list: 1
-2026-09-15T15:37:54-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:37:54-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:37:54-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:37:54-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:37:54-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:37:54-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:37:54-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:37:54-04:00 git push exited 1
-2026-09-15T15:38:51-04:00 git rev-list: 1
-2026-09-15T15:38:55-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:38:55-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:38:55-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:38:55-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:38:55-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:38:55-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:38:55-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:38:55-04:00 git push exited 1
-2026-09-15T15:39:52-04:00 git rev-list: 1
-2026-09-15T15:39:56-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:39:56-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:39:56-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:39:56-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:39:56-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:39:56-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:39:56-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:39:56-04:00 git push exited 1
-2026-09-15T15:40:52-04:00 git rev-list: 1
-2026-09-15T15:40:56-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:40:56-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:40:56-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:40:56-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:40:56-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:40:56-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:40:56-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:40:56-04:00 git push exited 1
-2026-09-15T15:41:52-04:00 git rev-list: 1
-2026-09-15T15:41:56-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:41:56-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:41:56-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:41:56-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:41:56-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:41:56-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:41:56-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:41:56-04:00 git push exited 1
-2026-09-15T15:42:52-04:00 git rev-list: 1
-2026-09-15T15:42:56-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:42:56-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:42:56-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:42:56-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:42:56-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:42:56-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:42:56-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:42:56-04:00 git push exited 1
-2026-09-15T15:43:53-04:00 git rev-list: 1
-2026-09-15T15:43:56-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:43:56-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:43:56-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:43:56-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:43:56-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:43:56-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:43:56-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:43:56-04:00 git push exited 1
-2026-09-15T15:44:53-04:00 git rev-list: 1
-2026-09-15T15:44:58-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:44:58-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:44:58-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:44:58-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:44:58-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:44:58-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:44:58-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:44:58-04:00 git push exited 1
-2026-09-15T15:45:54-04:00 git rev-list: 1
-2026-09-15T15:45:58-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:45:58-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:45:58-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:45:58-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:45:58-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:45:58-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:45:58-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:45:58-04:00 git push exited 1
-2026-09-15T15:46:55-04:00 git rev-list: 1
-2026-09-15T15:46:59-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
-2026-09-15T15:46:59-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
-2026-09-15T15:46:59-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
-2026-09-15T15:46:59-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
-2026-09-15T15:46:59-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,
-2026-09-15T15:46:59-04:00 git push: hint: use 'git pull' before pushing again.
-2026-09-15T15:46:59-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
-2026-09-15T15:46:59-04:00 git push exited 1
-2026-09-15T15:47:56-04:00 git rev-list: 1
-2026-09-15T15:48:00-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
 2026-09-15T15:48:00-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)
 2026-09-15T15:48:00-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
 2026-09-15T15:48:00-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind
@@ -1998,3 +1754,247 @@
 2026-09-16T14:04:37-04:00 20260916-161817-full-prep-fresh: stage summary
 2026-09-16T14:04:39-04:00 20260916-161817-full-prep-fresh: stage collecting reports
 2026-09-16T14:04:40-04:00   exit 1
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/console.log', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block3-sch10--Household-Characteristics-records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block3-sch10--Household-Characteristics-records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block3-sch10--Household-Characteristics-records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block3-sch10--Household-Characteristics-records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block31-sch10-Indebtedness-rural-labour-households-Records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block31-sch10-Indebtedness-rural-labour-households-Records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block31-sch10-Indebtedness-rural-labour-households-Records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block31-sch10-Indebtedness-rural-labour-households-Records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-and-10dot1-Records-combined/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-and-10dot1-Records-combined/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-and-10dot1-Records-combined/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-and-10dot1-Records-combined/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-persons-demographic-migration-records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-persons-demographic-migration-records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-persons-demographic-migration-records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-persons-demographic-migration-records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-Persons-usual-principal-activity-Records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-Persons-usual-principal-activity-Records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-Persons-usual-principal-activity-Records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-Persons-usual-principal-activity-Records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-and-10dot1-Records-combined/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-and-10dot1-Records-combined/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-and-10dot1-Records-combined/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-and-10dot1-Records-combined/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-Persons-subsidiary-activity-Records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-Persons-subsidiary-activity-Records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-Persons-subsidiary-activity-Records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-Persons-subsidiary-activity-Records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-and-10dot1-Records-combined/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-and-10dot1-Records-combined/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-and-10dot1-Records-combined/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-and-10dot1-Records-combined/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-Persons-daily-activity-time-disposition-Records/apply_labels_FROM_DOCS_PROPOSED.do', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-Persons-daily-activity-time-disposition-Records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-Persons-daily-activity-time-disposition-Records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-Persons-daily-activity-time-disposition-Records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-Persons-daily-activity-time-disposition-Records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-and-10dot1-Records-combined/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-and-10dot1-Records-combined/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-and-10dot1-Records-combined/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-and-10dot1-Records-combined/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block6-sch10-persons-unemployed-7daysweek-Records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block6-sch10-persons-unemployed-7daysweek-Records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block6-sch10-persons-unemployed-7daysweek-Records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block6-sch10-persons-unemployed-7daysweek-Records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block71-sch10-Persons-availability-for-work-Records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block71-sch10-Persons-availability-for-work-Records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block71-sch10-Persons-availability-for-work-Records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block71-sch10-Persons-availability-for-work-Records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block72-sch10-Persons-change-of-work-Records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block72-sch10-Persons-change-of-work-Records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block72-sch10-Persons-change-of-work-Records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block72-sch10-Persons-change-of-work-Records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block8-sch10-Females-domestic-duties-Records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block8-sch10-Females-domestic-duties-Records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block8-sch10-Females-domestic-duties-Records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block8-sch10-Females-domestic-duties-Records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/India_occup_correspondences/apply_labels_FROM_DOCS_PROPOSED.do', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/India_occup_correspondences/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/India_occup_correspondences/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/India_occup_correspondences/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/India_occup_correspondences/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/DatasetAssembly_PROPOSED.do', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/DatasetAssembly_VERIFY.do', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/data_check.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/data_log.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/dataset_interpretation.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/dataset_interpretation.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/dataset_relationships.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/dataset_relationships.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/merge_investigations.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/varprofile/run_all.log', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/varprofile/logs/ind_1999_eus_raw_python_engine.log', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:45-04:00 git add: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/brief.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: [harmonization-prep 2d691b6] Run results: 20260916-161817-full-prep-fresh
+2026-09-16T14:04:47-04:00 git commit:  79 files changed, 31764 insertions(+), 743 deletions(-)
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block3-sch10--Household-Characteristics-records/document_label_proposals.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block3-sch10--Household-Characteristics-records/document_label_proposals.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block3-sch10--Household-Characteristics-records/variable_completeness.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block3-sch10--Household-Characteristics-records/variable_completeness.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block31-sch10-Indebtedness-rural-labour-households-Records/document_label_proposals.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block31-sch10-Indebtedness-rural-labour-households-Records/document_label_proposals.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block31-sch10-Indebtedness-rural-labour-households-Records/variable_completeness.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block31-sch10-Indebtedness-rural-labour-households-Records/variable_completeness.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-and-10dot1-Records-combined/document_label_proposals.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-and-10dot1-Records-combined/document_label_proposals.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-and-10dot1-Records-combined/variable_completeness.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-and-10dot1-Records-combined/variable_completeness.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-persons-demographic-migration-records/document_label_proposals.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-persons-demographic-migration-records/document_label_proposals.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-persons-demographic-migration-records/variable_completeness.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-persons-demographic-migration-records/variable_completeness.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-Persons-usual-principal-activity-Records/document_label_proposals.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-Persons-usual-principal-activity-Records/document_label_proposals.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-Persons-usual-principal-activity-Records/variable_completeness.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-Persons-usual-principal-activity-Records/variable_completeness.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-and-10dot1-Records-combined/document_label_proposals.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-and-10dot1-Records-combined/document_label_proposals.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-and-10dot1-Records-combined/variable_completeness.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-and-10dot1-Records-combined/variable_completeness.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-Persons-subsidiary-activity-Records/document_label_proposals.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-Persons-subsidiary-activity-Records/document_label_proposals.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-Persons-subsidiary-activity-Records/variable_completeness.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-Persons-subsidiary-activity-Records/variable_completeness.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-and-10dot1-Records-combined/document_label_proposals.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-and-10dot1-Records-combined/document_label_proposals.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-and-10dot1-Records-combined/variable_completeness.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-and-10dot1-Records-combined/variable_completeness.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-Persons-daily-activity-time-disposition-Records/apply_labels_FROM_DOCS_PROPOSED.do
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-Persons-daily-activity-time-disposition-Records/document_label_proposals.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-Persons-daily-activity-time-disposition-Records/document_label_proposals.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-Persons-daily-activity-time-disposition-Records/variable_completeness.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-Persons-daily-activity-time-disposition-Records/variable_completeness.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-and-10dot1-Records-combined/document_label_proposals.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-and-10dot1-Records-combined/document_label_proposals.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-and-10dot1-Records-combined/variable_completeness.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-and-10dot1-Records-combined/variable_completeness.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block6-sch10-persons-unemployed-7daysweek-Records/document_label_proposals.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block6-sch10-persons-unemployed-7daysweek-Records/document_label_proposals.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block6-sch10-persons-unemployed-7daysweek-Records/variable_completeness.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block6-sch10-persons-unemployed-7daysweek-Records/variable_completeness.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block71-sch10-Persons-availability-for-work-Records/document_label_proposals.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block71-sch10-Persons-availability-for-work-Records/document_label_proposals.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block71-sch10-Persons-availability-for-work-Records/variable_completeness.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block71-sch10-Persons-availability-for-work-Records/variable_completeness.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block72-sch10-Persons-change-of-work-Records/document_label_proposals.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block72-sch10-Persons-change-of-work-Records/document_label_proposals.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block72-sch10-Persons-change-of-work-Records/variable_completeness.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block72-sch10-Persons-change-of-work-Records/variable_completeness.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block8-sch10-Females-domestic-duties-Records/document_label_proposals.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block8-sch10-Females-domestic-duties-Records/document_label_proposals.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block8-sch10-Females-domestic-duties-Records/variable_completeness.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block8-sch10-Females-domestic-duties-Records/variable_completeness.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/India_occup_correspondences/apply_labels_FROM_DOCS_PROPOSED.do
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/India_occup_correspondences/document_label_proposals.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/India_occup_correspondences/document_label_proposals.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/India_occup_correspondences/variable_completeness.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/India_occup_correspondences/variable_completeness.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/DatasetAssembly_PROPOSED.do
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/DatasetAssembly_VERIFY.do
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/data_check.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/data_log.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/dataset_interpretation.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/dataset_interpretation.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/dataset_relationships.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/dataset_relationships.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/merge_investigations.json
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/merge_investigations.md
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/varprofile/run_all.log
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/artifacts/varprofile/logs/ind_1999_eus_raw_python_engine.log
+2026-09-16T14:04:47-04:00 git commit:  create mode 100644 runs/results/20260916-161817-full-prep-fresh/brief.md
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block3-sch10--Household-Characteristics-records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block3-sch10--Household-Characteristics-records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block3-sch10--Household-Characteristics-records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block3-sch10--Household-Characteristics-records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block31-sch10-Indebtedness-rural-labour-households-Records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block31-sch10-Indebtedness-rural-labour-households-Records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block31-sch10-Indebtedness-rural-labour-households-Records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block31-sch10-Indebtedness-rural-labour-households-Records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-and-10dot1-Records-combined/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-and-10dot1-Records-combined/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-and-10dot1-Records-combined/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-and-10dot1-Records-combined/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-persons-demographic-migration-records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-persons-demographic-migration-records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-persons-demographic-migration-records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block4-sch10-persons-demographic-migration-records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-Persons-usual-principal-activity-Records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-Persons-usual-principal-activity-Records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-Persons-usual-principal-activity-Records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-Persons-usual-principal-activity-Records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-and-10dot1-Records-combined/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-and-10dot1-Records-combined/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-and-10dot1-Records-combined/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block51-sch10-and-10dot1-Records-combined/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-Persons-subsidiary-activity-Records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-Persons-subsidiary-activity-Records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-Persons-subsidiary-activity-Records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-Persons-subsidiary-activity-Records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-and-10dot1-Records-combined/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-and-10dot1-Records-combined/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-and-10dot1-Records-combined/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block52-sch10-and-10dot1-Records-combined/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-Persons-daily-activity-time-disposition-Records/apply_labels_FROM_DOCS_PROPOSED.do', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-Persons-daily-activity-time-disposition-Records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-Persons-daily-activity-time-disposition-Records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-Persons-daily-activity-time-disposition-Records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-Persons-daily-activity-time-disposition-Records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-and-10dot1-Records-combined/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-and-10dot1-Records-combined/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-and-10dot1-Records-combined/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block53-sch10-and-10dot1-Records-combined/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block6-sch10-persons-unemployed-7daysweek-Records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block6-sch10-persons-unemployed-7daysweek-Records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block6-sch10-persons-unemployed-7daysweek-Records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block6-sch10-persons-unemployed-7daysweek-Records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block71-sch10-Persons-availability-for-work-Records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block71-sch10-Persons-availability-for-work-Records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block71-sch10-Persons-availability-for-work-Records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block71-sch10-Persons-availability-for-work-Records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block72-sch10-Persons-change-of-work-Records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block72-sch10-Persons-change-of-work-Records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block72-sch10-Persons-change-of-work-Records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block72-sch10-Persons-change-of-work-Records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block8-sch10-Females-domestic-duties-Records/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block8-sch10-Females-domestic-duties-Records/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block8-sch10-Females-domestic-duties-Records/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/Block8-sch10-Females-domestic-duties-Records/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/India_occup_correspondences/apply_labels_FROM_DOCS_PROPOSED.do', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/India_occup_correspondences/document_label_proposals.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/India_occup_correspondences/document_label_proposals.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/India_occup_correspondences/variable_completeness.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/Stata/India_occup_correspondences/variable_completeness.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/DatasetAssembly_PROPOSED.do', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/DatasetAssembly_VERIFY.do', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/data_check.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/data_log.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/dataset_interpretation.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/dataset_interpretation.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/dataset_relationships.json', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/dataset_relationships.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/metadata/merge_investigations.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/harmonization-readiness/varprofile/run_all.log', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/artifacts/varprofile/logs/ind_1999_eus_raw_python_engine.log', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/brief.md', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:47-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/console.log', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T14:04:52-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-09-16T14:04:52-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (fetch first)
+2026-09-16T14:04:52-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'
+2026-09-16T14:04:52-04:00 git push: hint: Updates were rejected because the remote contains work that you do not
+2026-09-16T14:04:52-04:00 git push: hint: have locally. This is usually caused by another repository pushing to
+2026-09-16T14:04:52-04:00 git push: hint: the same ref. If you want to integrate the remote changes, use
+2026-09-16T14:04:52-04:00 git push: hint: 'git pull' before pushing again.
+2026-09-16T14:04:52-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.
+2026-09-16T14:04:52-04:00 git push exited 1
+2026-09-16T14:05:00-04:00 git pull: From https://github.com/gronert-m/gld-ai-agent
+2026-09-16T14:05:00-04:00 git pull:    93c1dad..b5d149a  harmonization-prep -> origin/harmonization-prep
+2026-09-16T14:05:00-04:00 git pull: Rebasing (1/2)
+2026-09-16T14:05:00-04:00 git pull: Rebasing (2/2)
+2026-09-16T14:05:00-04:00 git pull: Successfully rebased and updated refs/heads/harmonization-prep.
+2026-09-16T14:05:06-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-09-16T14:05:06-04:00 git push:    b5d149a..1756e58  harmonization-prep -> harmonization-prep
+2026-09-16T14:05:06-04:00 === tick end: processed 20260916-161817-full-prep-fresh: exit 1 ===
