@@ -331,7 +331,8 @@ class TestGrouping(AcceptanceCase):
         groups = self.plan_groups()
         keys = [item["key"] for g in groups for item in g["items"]]
         self.assertEqual([("hh.dta", "age"), ("hh.dta", "sex"),
-                          ("hh.dta", "sex", "1"), ("hh.dta", "sex", "2"),
+                          ("hh.dta", "sex", "numeric:1e0"),
+                          ("hh.dta", "sex", "numeric:2e0"),
                           ("ind.dta", "job")], keys)
 
     def test_the_display_line_shows_label_and_certainty(self) -> None:

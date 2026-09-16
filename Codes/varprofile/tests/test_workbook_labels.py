@@ -143,12 +143,12 @@ class TestReadingTheProposals(WorkbookCase):
         self.assertEqual(wl.SURE, found["variables"][("hh.dta", "sex")][1])
         self.assertEqual(wl.UNSURE, found["variables"][("hh.dta", "region")][1])
 
-    def test_value_codes_normalise_to_the_same_string(self) -> None:
+    def test_proposal_codes_keep_their_spelling_until_the_source_type_is_known(self) -> None:
         found = self.proposals(sure=[{
             "variable": "sex", "proposed_variable_label": "Sex",
             "proposed_value_labels": {"1": "Male", "2.0": "Female"}}])
         self.assertIn(("hh.dta", "sex", "1"), found["values"])
-        self.assertIn(("hh.dta", "sex", "2"), found["values"])
+        self.assertIn(("hh.dta", "sex", "2.0"), found["values"])
 
     def test_a_damaged_report_is_skipped_not_fatal(self) -> None:
         bad = self.tmp / "bad.json"
@@ -313,6 +313,66 @@ class TestWriting(WorkbookCase):
         book.close()
         self.assertFalse((self.book.parent
                           / (self.book.name + ".part")).exists())
+
+    def test_string_codes_keep_leading_zeros_and_whitespace(self):
+        codes = ["01", "1", " 1", "1 ", "NA", "N/A"]
+        self.book = build_workbook(
+            self.tmp / "strings.xlsx",
+            [["hh.dta", "code", "Code", "str3"]],
+            [["hh.dta", "code", "Code", code, None, 2] for code in codes])
+        self.apply(sure=[{"variable": "code", "proposed_value_labels":
+                         {code: f"Label {index}" for index, code in enumerate(codes)}}])
+        head, rows = self.values()
+        self.assertEqual([f"Label {index}" for index in range(len(codes))],
+                         [row[head.index("value_label")] for row in rows])
+
+    def test_fractional_and_large_numeric_codes_remain_distinct(self):
+        codes = ["1", "1.5", "9007199254740992", "9007199254740993",
+                 "1234567890123456789012345678901", "1234567890123456789012345678902"]
+        self.book = build_workbook(
+            self.tmp / "numeric.xlsx",
+            [["hh.dta", "code", "Code", "double"]],
+            [["hh.dta", "code", "Code", code, None, 2] for code in codes])
+        self.apply(sure=[{"variable": "code", "proposed_value_labels":
+                         {code: f"Label {index}" for index, code in enumerate(codes)}}])
+        head, rows = self.values()
+        self.assertEqual([f"Label {index}" for index in range(len(codes))],
+                         [row[head.index("value_label")] for row in rows])
+
+    def test_integral_numeric_alias_still_matches(self):
+        self.apply(sure=[{"variable": "sex", "proposed_value_labels": {"1.0": "Male"}}])
+        head, rows = self.values()
+        self.assertEqual("Male", rows[0][head.index("value_label")])
+
+    def test_conflicting_numeric_aliases_are_rejected_without_writing(self):
+        before = self.book.read_bytes()
+        with self.assertRaisesRegex(ValueError, "conflicting label proposals"):
+            self.apply(sure=[{"variable": "sex", "proposed_value_labels":
+                             {"1": "Male", "1.0": "Other"}}])
+        self.assertEqual(before, self.book.read_bytes())
+
+    def test_unknown_type_does_not_guess_from_numeric_looking_codes(self):
+        self.book = build_workbook(
+            self.tmp / "unknown.xlsx", [["hh.dta", "code", None, None]],
+            [["hh.dta", "code", None, "01", None, 2]])
+        before = self.book.read_bytes()
+        with self.assertRaisesRegex(ValueError, "value type is unknown"):
+            self.apply(sure=[{"variable": "code", "proposed_value_labels": {"1": "Wrong"}}])
+        self.assertEqual(before, self.book.read_bytes())
+
+    def test_duplicate_category_rows_do_not_receive_one_proposal_twice(self):
+        self.book = build_workbook(
+            self.tmp / "duplicate.xlsx", [["hh.dta", "code", None, "byte"]],
+            [["hh.dta", "code", None, code, None, 2] for code in [1, "1.0"]])
+        with self.assertRaisesRegex(ValueError, "duplicate category identity"):
+            self.apply(sure=[{"variable": "code", "proposed_value_labels": {"1": "Wrong"}}])
+
+    def test_proposed_label_that_starts_with_equals_remains_text(self):
+        self.apply(sure=[{"variable": "sex", "proposed_variable_label": "=1+1"}])
+        book = openpyxl.load_workbook(self.book)
+        self.addCleanup(book.close)
+        self.assertEqual("=1+1", book[wl.PROFILE_SHEET].cell(3, 3).value)
+        self.assertEqual("s", book[wl.PROFILE_SHEET].cell(3, 3).data_type)
 
 
 if __name__ == "__main__":

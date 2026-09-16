@@ -17,6 +17,28 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-16: Preserve exact profile values and review work
+
+**What changed.** Profiles retain full dataset names, exact category strings and
+numeric codes with an explicit value type. Every workbook build validates its
+identities before preserving reviews. Prep uses Python for profiles and reports
+its actual failure instead of retrying the same workbook error through Stata.
+Each build keeps separate intermediate files and verifies a completion record
+before reporting success. A profile-only option supports focused reruns, and a
+bounded read-only mailbox check inspects one variable's category identities.
+
+**Why.** CSV inference could turn string codes `01` and `1` into the same number
+or literal `NA` into missing data. Truncating category values and dataset names
+could also create duplicate review identities. Repeating extraction in Stata
+did not fix the shared workbook builder, and old files could suggest success.
+
+**What you will see.** Existing review work remains intact after failed refreshes.
+Ambiguous old codes and text exceeding Excel's cell limit produce a clear error.
+CLI, chat and mailbox keep readable raw codes while using typed identities for
+selection. Stata runs only when a separate operation explicitly requests it.
+The India-specific cause will be established by the diagnostic; these regression
+fixes do not assume which collision occurred in that survey.
+
 ## 2026-09-15: Give Windows prep outputs a temporary short folder path (`aeb6543`)
 
 **What changed.** Prep uses an unused Windows drive letter as a temporary

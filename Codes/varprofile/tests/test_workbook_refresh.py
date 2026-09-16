@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import importlib.util
+import hashlib
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -59,14 +61,14 @@ class TestWorkbookRefresh(unittest.TestCase):
         self.assertEqual(2, result["filled"])
         book = openpyxl.load_workbook(self.book)
         self.addCleanup(book.close)
-        values = {(r["variable"], str(r["raw_value"])): r
+        values = {(r["variable"], float(r["raw_value"])): r
                   for r in records(book, wl.VALUES_SHEET)}
-        self.assertEqual("Yes", values[("answer", "1")]["value_label"])
-        self.assertEqual(wl.SURE, values[("answer", "1")]["label_source"])
-        self.assertEqual("1", str(values[("region", "1")]["value_label"]))
-        self.assertEqual("raw", values[("region", "1")]["label_source"])
-        self.assertIsNone(values[("answer", "2")]["value_label"])
-        self.assertEqual("missing", values[("answer", "2")]["label_source"])
+        self.assertEqual("Yes", values[("answer", 1)]["value_label"])
+        self.assertEqual(wl.SURE, values[("answer", 1)]["label_source"])
+        self.assertEqual("1", str(values[("region", 1)]["value_label"]))
+        self.assertEqual("raw", values[("region", 1)]["label_source"])
+        self.assertIsNone(values[("answer", 2)]["value_label"])
+        self.assertEqual("missing", values[("answer", 2)]["label_source"])
 
     def test_rerun_preserves_decisions_proposals_and_custom_sheet(self):
         wl.apply(self.book, self.proposals())
@@ -97,7 +99,7 @@ class TestWorkbookRefresh(unittest.TestCase):
         self.assertEqual("Answer", row["variable_label"])
         self.assertEqual(wl.SURE, row["label_source"])
         value = next(r for r in records(book, wl.VALUES_SHEET)
-                     if r["variable"] == "answer" and r["raw_value"] == 1)
+                     if r["variable"] == "answer" and float(r["raw_value"]) == 1)
         self.assertEqual("Yes", value["value_label"])
         self.assertEqual(wl.SURE, value["label_source"])
         self.assertEqual("=1+1", book["my_calculations"]["A1"].value)
@@ -144,9 +146,12 @@ class TestWorkbookRefresh(unittest.TestCase):
         self.assertEqual([], list(self.book.parent.glob("*.part.xlsx")))
 
     def fresh_sheets(self):
-        with pd.ExcelFile(self.book) as source:
-            sheets = {name: pd.read_excel(source, sheet_name=name)
+        source = openpyxl.load_workbook(self.book)
+        try:
+            sheets = {name: pd.DataFrame(records(source, name))
                       for name in (wl.PROFILE_SHEET, wl.VALUES_SHEET)}
+        finally:
+            source.close()
         return sheets
 
     def test_changed_and_removed_review_rows_are_archived(self):
@@ -199,7 +204,7 @@ class TestWorkbookRefresh(unittest.TestCase):
         book = openpyxl.load_workbook(self.book)
         self.addCleanup(book.close)
         row = next(r for r in records(book, wl.VALUES_SHEET)
-                   if r["variable"] == "region" and r["raw_value"] == 1)
+                   if r["variable"] == "region" and float(r["raw_value"]) == 1)
         self.assertEqual("1", str(row["value_label"]))
         self.assertEqual("raw", row["label_source"])
 
@@ -237,6 +242,26 @@ class TestWorkbookRefresh(unittest.TestCase):
         self.assertEqual("My checked label", row["variable_label"])
         self.assertEqual("reviewed", row["label_source"])
 
+    def test_legacy_human_category_label_without_provenance_is_preserved(self):
+        fresh = self.fresh_sheets()
+        book = openpyxl.load_workbook(self.book)
+        sheet = book[wl.VALUES_SHEET]
+        head = {cell.value: cell.column for cell in sheet[1]}
+        for row in range(2, sheet.max_row + 1):
+            if (sheet.cell(row, head["variable"]).value == "answer"
+                    and float(sheet.cell(row, head["raw_value"]).value) == 1):
+                sheet.cell(row, head["value_label"]).value = "Human label before provenance"
+                sheet.cell(row, head["label_source"]).value = None
+        book.save(self.book)
+        book.close()
+        builder.write_workbook(self.book, fresh)
+        book = openpyxl.load_workbook(self.book)
+        self.addCleanup(book.close)
+        row = next(row for row in records(book, wl.VALUES_SHEET)
+                   if row["variable"] == "answer" and float(row["raw_value"]) == 1)
+        self.assertEqual("Human label before provenance", row["value_label"])
+        self.assertEqual("reviewed", row["label_source"])
+
     def test_string_codes_and_nondefault_indices_keep_distinct_identities(self):
         path = self.book.with_name("string_harmonizer_workbook.xlsx")
         profile = pd.DataFrame([{
@@ -248,19 +273,20 @@ class TestWorkbookRefresh(unittest.TestCase):
             "source_dataset": "hh.dta", "variable": "code", "variable_label": "Code",
             "raw_value": code, "value_label": code, "label_source": "raw", "n_obs": 2,
             "harmonizer_note": "",
-        } for code in ("01", "1", "A")], index=[4, 7, 10])
+        } for code in ("01", "1")], index=[4, 7])
         fresh = {wl.PROFILE_SHEET: profile, wl.VALUES_SHEET: categories}
         builder.write_workbook(path, {k: v.copy() for k, v in fresh.items()})
         book = openpyxl.load_workbook(path)
         sheet = book[wl.VALUES_SHEET]
-        sheet.cell(2, sheet.max_column).value = "Review for 01 only"
+        head = {cell.value: cell.column for cell in sheet[1]}
+        sheet.cell(2, head["harmonizer_note"]).value = "Review for 01 only"
         book.save(path)
         book.close()
         builder.write_workbook(path, fresh)
         book = openpyxl.load_workbook(path)
         self.addCleanup(book.close)
         result = records(book, wl.VALUES_SHEET)
-        self.assertEqual(["01", "1", "A"], [r["raw_value"] for r in result])
+        self.assertEqual(["01", "1"], [r["raw_value"] for r in result])
         self.assertEqual("Review for 01 only", result[0]["harmonizer_note"])
         self.assertIsNone(result[1]["harmonizer_note"])
         self.assertEqual(1, len(records(book, wl.PROFILE_SHEET)))
@@ -288,6 +314,166 @@ class TestWorkbookRefresh(unittest.TestCase):
         self.assertTrue(any(r["reason"] == "category values changed"
                             and r["harmonizer_review_status"] == "approved"
                             for r in history))
+
+    def test_digit_only_string_codes_survive_dta_csv_workbook_and_refresh(self):
+        pyreadstat.write_dta(pd.DataFrame({"code": ["01", "1"] * 4}),
+                            str(self.raw / "hh.dta"))
+        self.build()
+        book = openpyxl.load_workbook(self.book)
+        sheet = book[wl.VALUES_SHEET]
+        head = {cell.value: cell.column for cell in sheet[1]}
+        note_column = sheet.max_column + 1
+        sheet.cell(1, note_column).value = "harmonizer_note"
+        for row in range(2, sheet.max_row + 1):
+            if sheet.cell(row, head["raw_value"]).value == "01":
+                sheet.cell(row, note_column).value = "Keep zero"
+        book.save(self.book)
+        book.close()
+        self.build()
+        book = openpyxl.load_workbook(self.book)
+        self.addCleanup(book.close)
+        found = {row["raw_value"]: row for row in records(book, wl.VALUES_SHEET)}
+        self.assertEqual({"01", "1"}, set(found))
+        self.assertEqual("Keep zero", found["01"]["harmonizer_note"])
+        self.assertIsNone(found["1"]["harmonizer_note"])
+        self.assertEqual({"string"}, {row["value_kind"] for row in found.values()})
+
+
+class TestIdentityValidation(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.path = self.root / "review.xlsx"
+
+    def sheets(self, codes=("01", "1"), storage="str200"):
+        profile = pd.DataFrame([{
+            "source_dataset": "NA.dta", "variable": "NA", "variable_label": "N/A",
+            "storage_type": storage, "value_label_name": "", "total_obs": len(codes),
+            "harmonizer_review_status": "not_reviewed", "harmonizer_note": "",
+        }])
+        categories = pd.DataFrame([{
+            "source_dataset": "NA.dta", "variable": "NA", "variable_label": "N/A",
+            "raw_value": code, "value_label": code, "n_obs": 1,
+        } for code in codes])
+        return {wl.PROFILE_SHEET: profile, wl.VALUES_SHEET: categories}
+
+    def test_csv_reader_preserves_pure_digit_strings_and_only_parses_statistics(self):
+        sheets = self.sheets()
+        for name, frame in sheets.items():
+            path = self.root / f"{name}.csv"
+            frame.to_csv(path, index=False)
+            sheets[name] = builder.read_csv_flexible(path)
+        self.assertEqual(["01", "1"], sheets[wl.VALUES_SHEET].raw_value.tolist())
+        self.assertEqual("N/A", sheets[wl.PROFILE_SHEET].variable_label.iloc[0])
+        self.assertEqual("NA", sheets[wl.PROFILE_SHEET].variable.iloc[0])
+        self.assertEqual([1, 1], sheets[wl.VALUES_SHEET].n_obs.tolist())
+        builder.prepare_labels(sheets[wl.PROFILE_SHEET], sheets[wl.VALUES_SHEET])
+        builder.write_workbook(self.path, sheets)
+        book = openpyxl.load_workbook(self.path)
+        self.addCleanup(book.close)
+        self.assertEqual(["01", "1"], [row["raw_value"] for row in records(book, wl.VALUES_SHEET)])
+
+    def test_source_text_round_trips_without_cleaning_or_formula_interpretation(self):
+        codes = ["NA", "N/A", " leading ", '"quoted"\tand\nline', "=1+1",
+                 "x" * 100 + "1", "x" * 100 + "2"]
+        sheets = self.sheets(codes)
+        for name, frame in sheets.items():
+            path = self.root / f"{name}.csv"
+            frame.to_csv(path, index=False)
+            sheets[name] = builder.read_csv_flexible(path)
+        builder.prepare_labels(sheets[wl.PROFILE_SHEET], sheets[wl.VALUES_SHEET])
+        builder.write_workbook(self.path, sheets)
+        book = openpyxl.load_workbook(self.path)
+        self.addCleanup(book.close)
+        self.assertEqual(codes, [row["raw_value"] for row in records(book, wl.VALUES_SHEET)])
+        sheet = book[wl.VALUES_SHEET]
+        headers = {cell.value: cell.column for cell in sheet[1]}
+        self.assertTrue(all(sheet.cell(row, headers["raw_value"]).data_type == "s"
+                            for row in range(2, sheet.max_row + 1)))
+        self.assertEqual("s", sheet.cell(6, headers["value_label"]).data_type)
+
+    def test_first_build_rejects_duplicate_profile_and_category_identities(self):
+        for name in (wl.PROFILE_SHEET, wl.VALUES_SHEET):
+            with self.subTest(sheet=name):
+                sheets = self.sheets()
+                sheets[name] = pd.concat([sheets[name], sheets[name].iloc[[0]]], ignore_index=True)
+                with self.assertRaisesRegex(ValueError, "duplicate review identity"):
+                    builder.write_workbook(self.path, sheets)
+                self.assertFalse(self.path.exists())
+
+    def test_existing_workbook_without_generated_sheets_still_validates(self):
+        book = openpyxl.Workbook()
+        book.save(self.path)
+        book.close()
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "duplicate review identity"):
+            builder.write_workbook(self.path, self.sheets(["01", "01"]))
+        self.assertEqual(before, self.path.read_bytes())
+
+    def test_unknown_or_conflicting_category_type_fails_without_guessing(self):
+        with self.assertRaisesRegex(ValueError, "value type is unknown"):
+            builder.write_workbook(self.path, self.sheets(storage=""))
+        sheets = self.sheets()
+        sheets[wl.VALUES_SHEET]["value_kind"] = "numeric"
+        with self.assertRaisesRegex(ValueError, "conflicts with storage_type"):
+            builder.write_workbook(self.path, sheets)
+
+    def test_numeric_keys_are_exact_and_integral_aliases_are_duplicates(self):
+        codes = ["1", "1.5", "9007199254740992", "9007199254740993",
+                 "1234567890123456789012345678901", "1234567890123456789012345678902"]
+        builder.write_workbook(self.path, self.sheets(codes, storage="double"))
+        book = openpyxl.load_workbook(self.path)
+        self.addCleanup(book.close)
+        self.assertEqual(codes, [row["raw_value"] for row in records(book, wl.VALUES_SHEET)])
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "duplicate review identity"):
+            builder.write_workbook(self.path, self.sheets(["1", "1.0"], storage="double"))
+        self.assertEqual(before, self.path.read_bytes())
+
+    def test_category_without_profile_is_rejected(self):
+        sheets = self.sheets()
+        sheets[wl.VALUES_SHEET].loc[0, "variable"] = "other"
+        with self.assertRaisesRegex(ValueError, "category has no variable profile"):
+            builder.write_workbook(self.path, sheets)
+
+    def test_legacy_numeric_cells_for_string_codes_are_not_guessed(self):
+        fresh = self.sheets()
+        builder.write_workbook(self.path, fresh)
+        book = openpyxl.load_workbook(self.path)
+        sheet = book[wl.VALUES_SHEET]
+        headers = {cell.value: cell.column for cell in sheet[1]}
+        sheet.cell(2, headers["raw_value"]).value = 1
+        book.save(self.path)
+        book.close()
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "not stored as text"):
+            builder.write_workbook(self.path, fresh)
+        self.assertEqual(before, self.path.read_bytes())
+
+    def test_excel_cell_limit_fails_without_truncating_or_replacing_workbook(self):
+        builder.write_workbook(self.path, self.sheets())
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "exceeds Excel's text cell limit"):
+            builder.write_workbook(self.path, self.sheets(["x" * 32768]))
+        self.assertEqual(before, self.path.read_bytes())
+
+    def test_cli_completion_receipt_identifies_the_published_workbook(self):
+        sheets = self.sheets()
+        profile = self.root / "profile.csv"
+        categories = self.root / "categories.csv"
+        candidates = self.root / "candidates.csv"
+        sheets[wl.PROFILE_SHEET].to_csv(profile, index=False)
+        sheets[wl.VALUES_SHEET].to_csv(categories, index=False)
+        pd.DataFrame(columns=["candidate_strength"]).to_csv(candidates, index=False)
+        with mock.patch.object(sys, "argv", ["builder", "--profile-csv", str(profile),
+                "--categorical-csv", str(categories), "--candidate-csv", str(candidates),
+                "--out-xlsx", str(self.path), "--build-id", "current-build"]):
+            self.assertEqual(0, builder.main())
+        receipt = json.loads(self.path.with_suffix(".built.json").read_text())
+        self.assertEqual("current-build", receipt["build_id"])
+        self.assertEqual(hashlib.sha256(self.path.read_bytes()).hexdigest(),
+                         receipt["workbook_sha256"])
 
 
 if __name__ == "__main__":

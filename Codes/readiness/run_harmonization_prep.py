@@ -147,23 +147,14 @@ def build_the_profiles(survey: Path, out_root: Path,
         print(f"   not built: the module would not load ({exc})")
         board_row("FAIL", "variable and categories profile", "module could not be imported")
         return
-    stata_exe, why = find_stata()
-    # The Python engine is primary, on Angelo's direction, with the
-    # equivalence tests in varprofile/tests holding it cell for cell
-    # equal to Stata's output. Stata stays as the fallback engine and
-    # as the verifier inside those tests.
+    # Profile generation uses Python on every machine. A failed build is
+    # reported once; Stata is reserved for explicit assembly verification.
     print("   Creating the variable and category profiles.")
     path_options = ({"durable_out_root": durable_out_root}
                     if durable_out_root != out_root and durable_out_root else {})
     try:
-        result = build_profiles.build(survey, out_root, stata_exe or "",
+        result = build_profiles.build(survey, out_root, "",
                                       engine="python", **path_options)
-        if result["status"] != "built" and stata_exe:
-            print(f"   the Python engine did not build "
-                  f"({result['reason'] or result['status']}); trying "
-                  "Stata.")
-            result = build_profiles.build(survey, out_root, stata_exe,
-                                          engine="stata", **path_options)
     except Exception as exc:  # noqa: BLE001 - a profiler fault is not a crash
         print(f"   not built: {type(exc).__name__}: {exc}")
         board_row("FAIL", "variable and categories profile", f"not built: {exc}",
@@ -177,8 +168,9 @@ def build_the_profiles(survey: Path, out_root: Path,
                   format_elapsed(time.perf_counter() - started))
         return
     print(f"   not built: {result['reason'] or result['status']}")
-    print("   The completeness check still runs; it reads the datasets "
-          "directly.")
+    if result.get("log"):
+        print(f"   Details: {result['log']}")
+    print("   No new profile workbook was published.")
     board_row("skip" if result["status"] == "no_datasets" else "FAIL",
               "variable and categories profile", result["reason"] or result["status"],
               format_elapsed(time.perf_counter() - started))
@@ -205,7 +197,7 @@ def group_label_proposals(outcome: dict) -> list[dict]:
             # The mark words come from workbook_labels.SURE and UNSURE.
             word = "sure" if change["mark"] == "proposed (sure)" else "unsure"
             if len(key) == 3:
-                text = f'{key[1]} = {key[2]}: "{change["label"]}" ({word})'
+                text = f'{key[1]} = {change.get("raw_value", key[2])}: "{change["label"]}" ({word})'
             else:
                 text = f'{key[1]}: "{change["label"]}" ({word})'
             by_dataset.setdefault(key[0], []).append({"key": key, "text": text})
@@ -1389,6 +1381,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--force", action="store_true",
                         help="run even when data-check or doc-review's last "
                              "recorded run was not clean")
+    parser.add_argument("--profiles-only", action="store_true",
+                        help="build only the Python variable and category profiles; "
+                             "skip the readiness gate, model calls, assembly checks, "
+                             "and chat")
     parser.add_argument("--labels-live", dest="labels_live", action="store_true",
                         help="propose labels against the live model backend. "
                              "On by default, and it asks first because the "
@@ -1428,6 +1424,9 @@ def main(argv: list[str] | None = None) -> int:
                         default="company", help="which model answers the agent")
     parser.set_defaults(labels_live=None, interpret_live=None)
     args = parser.parse_args(argv)
+    if args.profiles_only and (args.labels_live or args.interpret_live or args.verify_assembly):
+        parser.error("--profiles-only cannot be combined with --labels-live, "
+                     "--interpret-live, or --verify-assembly")
     survey = args.survey_dir.resolve()
     if not survey.is_dir():
         sys.exit(f"not a folder: {survey}")
@@ -1458,6 +1457,18 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     ui.styled(f"harmonization prep · {survey.name} · {stamp}", "bold cyan")
     ui.styled(f"reports: {durable_out_root}", "dim", wrap=False)
+
+    if getattr(args, "profiles_only", False):
+        build_the_profiles(survey, out_root, durable_out_root)
+        ui.step("summary")
+        print_board()
+        failed = any(mark == "FAIL" for mark, _, _, _ in _PREP_BOARD)
+        built = any(mark == "ok" for mark, _, _, _ in _PREP_BOARD)
+        ending = ("Profile generation failed." if failed else
+                  "Profile generation completed." if built else
+                  "Profile generation skipped; no workbook was built.")
+        ui.styled(f"\n{ending} Reports are under {durable_out_root}", wrap=False)
+        return 1 if failed else 0
 
     data_state = last_check_state(metadata_dir, "data")
     doc_state = last_check_state(metadata_dir, "doc")

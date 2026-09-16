@@ -191,37 +191,48 @@ question and the answer is treated as raw and kept.
 
 ## Building the profiles
 
-`build_profiles.py` drives the Stata profiler under
-`Codes/Summarized Data/gld_var_profile` and produces the harmonizer workbook
-that the completeness step and the label step both read. `harmonization-prep`
-calls it first, so the completeness table and the labels describe the survey
-as it is now.
+`build_profiles.py` builds profiles in Python. Both the default and `auto`
+select Python, including on machines with Stata installed. Prep does not retry
+failed profiles in Stata. Explicit assembly verification remains separate.
+`harmonization-prep SURVEY --profiles-only` refreshes just the profiles and
+workbook, without models, relationship analysis, assembly verification or chat.
 
-Nothing here touches the raw datasets. The profiler only reads them.
+Raw datasets are read only. Their exact variable names, labels, display formats
+and storage types remain available. Category values are stored as text with an
+explicit `value_kind` (`string` or `numeric`): string `01` stays different from
+string `1`, literal `NA` stays text, and numeric values use round-trip-safe text.
+Dataset names and category values are not shortened or cleaned. Statistical
+classification retains the historical rules, and an empty category sheet is a
+valid result. Text `strL` values are supported when the reader exposes text.
 
-**The profiler is copied per survey.** Its `GLDVP_project_root` is used for two
-different things: finding the `do/` and `scripts/` folders, AND writing
-`output/` and `logs/`. Pointing it at the repo would write one survey's
-workbook and logs into the checkout, where the next survey would overwrite
-them. So each survey gets its own copy under
-`<*_A_GLD>/Work/harmonization-readiness/varprofile/`, and everything the
-profiler produces stays with the survey it describes. The workbook then lands
-under `Work`, which is exactly where the label step looks for it.
+The helper scripts are copied per survey under
+`<*_A_GLD>/Work/harmonization-readiness/varprofile/`. The current workbook remains
+in `output/<stub>_harmonizer_workbook.xlsx`. Each invocation stages its CSVs and
+candidate files separately under `output/builds/<build_id>/`; failed stages
+remain available for diagnosis and never replace the previous workbook.
 
-Copied, not symlinked. Stata here runs on Windows as often as on macOS, and a
-symlink is the kind of thing that works on one and not the other. A rebuild
-refreshes the copied CODE so a fix in the repo reaches the next run, and
-leaves `output/` alone so it never destroys a workbook somebody has open.
+`output/<stub>_build.json` records a successful build: its invocation ID, schema
+version, exact input fingerprints, artifact paths and output fingerprints. The
+caller verifies this receipt and every artifact; an existing workbook or a
+changed timestamp alone cannot establish success. Receipt hashes describe the
+workbook at publication; subsequent human review edits are expected and are
+preserved on the next refresh. Source changes detected during the build prevent
+publication. An OS-owned lock serializes Python builds, and a final fingerprint
+check protects review edits made during refresh.
 
-The generated `config.do` sets all five globals the profiler reads, with
-absolute paths and forward slashes, so the run does not depend on the working
-directory and a Windows path cannot turn into an escape sequence.
+Every new table is validated before publication, including first builds. Review
+notes, approvals and custom sheets survive unchanged identities; changed source
+information retains history and marks affected variables for review. Ambiguous
+legacy string codes that Excel previously stored as numbers are rejected rather
+than guessed. Text beyond Excel's 32,767-character cell limit is also rejected,
+with the complete generated CSV retained and the previous workbook intact.
 
-**Success is decided by the workbook being there**, not by the exit code.
-Stata in batch mode reports 0 for a do-file that stopped early, so the only
-honest question is whether the thing we asked for exists.
+A failed profile step returns failure, reports its actual error and log, and
+blocks label writes to the old workbook. A full prep run can still perform
+independent checks that read raw datasets directly. Its overall status remains
+failed if the requested profile refresh failed.
 
-A failure does not stop the phase. The completeness check reads the datasets
-directly and needs no workbook; only writing the labels into the workbook
-does. Withholding the free, local answer about what is unlabelled because
-Stata is missing would help nobody.
+The historical Stata fixture remains a statistical reference. Tests compare
+classification, observation counts and summary statistics against it; they no
+longer require reproducing its truncated strings or inferred Excel code types.
+Lossless identities are tested through real DTA-to-CSV-to-workbook refreshes.

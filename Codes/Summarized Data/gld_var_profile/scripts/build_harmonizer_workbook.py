@@ -2,14 +2,23 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
 import hashlib
+import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
 import tempfile
 
 import pandas as pd
+
+
+# This script is also copied into a survey's Work folder and loaded directly
+# by tests, so resolve its shared identity helper beside the script itself.
+_identity_spec = importlib.util.spec_from_file_location(
+    "gld_category_identity", Path(__file__).with_name("category_identity.py"))
+_identity = importlib.util.module_from_spec(_identity_spec)
+_identity_spec.loader.exec_module(_identity)
 
 
 PROJECT_ROOT = Path.cwd()
@@ -193,7 +202,12 @@ COLUMN_DICTIONARY = [
     {
         "sheet": "categorical_values",
         "column": "raw_value",
-        "definition": "Observed raw code or string category.",
+        "definition": "Lossless observed raw code or string category, stored as text. value_kind identifies numeric versus string codes.",
+    },
+    {
+        "sheet": "categorical_values",
+        "column": "value_kind",
+        "definition": "Source category type: string or numeric. Digit-only strings retain leading zeros and remain distinct from numeric codes.",
     },
     {
         "sheet": "categorical_values",
@@ -222,20 +236,46 @@ def _same(left, right) -> bool:
     return left == right
 
 
-def _row_key(row: dict, sheet: str, *, numeric: bool = True) -> tuple:
+def _row_key(row: dict, sheet: str, *, metadata: dict | None = None) -> tuple:
     key = (_text(row.get("source_dataset")), _text(row.get("variable")))
     if sheet == VALUES_SHEET:
-        value = _text(row.get("raw_value"))
-        # Excel can return an integral code as 2 or 2.0. Decimal avoids
-        # truncating fractional categories or losing large integer keys.
-        if numeric:
-            try:
-                number = Decimal(value)
-                value = str(number.normalize()) if number.is_finite() else value
-            except InvalidOperation:
-                pass
-        key += (value,)
+        kind = _identity.value_kind(row, (metadata or {}).get(key, {}))
+        key += (_identity.value_key(row.get("raw_value"), kind),)
     return key
+
+
+def _label_repeats_code(row: dict, label: str, metadata: dict, key: tuple) -> bool:
+    try:
+        return _row_key({**row, "raw_value": label}, VALUES_SHEET, metadata=metadata) == key
+    except ValueError:
+        # A nonnumeric legacy label may be a person's work. It is not the old
+        # numeric display fallback and must remain eligible for preservation.
+        return False
+
+
+def validate_identities(sheets: dict[str, pd.DataFrame]) -> dict:
+    """Validate new rows even on a first build, before opening any old workbook."""
+    metadata = {}
+    for row in sheets[PROFILE_SHEET].to_dict("records"):
+        key = _row_key(row, PROFILE_SHEET)
+        if not all(key):
+            raise ValueError(f"missing profile identity: {key}")
+        if key in metadata:
+            raise ValueError(f"duplicate review identity in {PROFILE_SHEET}: {key}")
+        metadata[key] = row
+    seen = set()
+    kinds = []
+    for row in sheets[VALUES_SHEET].to_dict("records"):
+        variable_key = _row_key(row, PROFILE_SHEET)
+        if variable_key not in metadata:
+            raise ValueError(f"category has no variable profile: {variable_key}")
+        key = _row_key(row, VALUES_SHEET, metadata=metadata)
+        if key in seen:
+            raise ValueError(f"duplicate review identity in {VALUES_SHEET}: {key}")
+        seen.add(key)
+        kinds.append(_identity.value_kind(row, metadata[variable_key]))
+    sheets[VALUES_SHEET]["value_kind"] = kinds
+    return metadata
 
 
 def prepare_labels(profile: pd.DataFrame, categorical: pd.DataFrame) -> None:
@@ -251,7 +291,7 @@ def prepare_labels(profile: pd.DataFrame, categorical: pd.DataFrame) -> None:
     categorical["value_label"] = categorical["value_label"].astype(object)
     for index, row in categorical.iterrows():
         raw = metadata.get(_row_key(row, PROFILE_SHEET), {})
-        if (raw and not _text(raw.get("storage_type")).startswith("str")
+        if (raw and _identity.value_kind(row, raw) == "numeric"
                 and not _text(raw.get("value_label_name"))):
             categorical.at[index, "value_label"] = ""
     for frame, label in ((profile, "variable_label"),
@@ -282,9 +322,7 @@ def preserve_review(sheets: dict[str, pd.DataFrame], previous) -> list[dict]:
                 for record in (dict(zip(rows[0], row)) for row in rows[1:])}
 
     def identity(row, name, metadata):
-        profile = metadata.get(_row_key(row, PROFILE_SHEET), {})
-        return _row_key(row, name, numeric=not _text(
-            profile.get("storage_type")).startswith("str"))
+        return _row_key(row, name, metadata=metadata)
 
     refreshed_at = datetime.now(timezone.utc).isoformat()
     for name, label in ((PROFILE_SHEET, "variable_label"),
@@ -338,7 +376,7 @@ def preserve_review(sheets: dict[str, pd.DataFrame], previous) -> list[dict]:
                             and not _text(old_source.get("value_label_name"))
                             and not _text(source.get("storage_type")).startswith("str")
                             and not _text(old_source.get("storage_type")).startswith("str")
-                            and _row_key({**old, "raw_value": old_label}, VALUES_SHEET) == key):
+                            and _label_repeats_code(old, old_label, previous_metadata, key)):
                         old_label = ""
                 # Source labels win conflicts. A proposal only occupies
                 # a source gap; when the source changes we retain its
@@ -400,6 +438,7 @@ def write_workbook(path: Path, sheets: dict[str, pd.DataFrame]) -> None:
     """Publish a complete refresh, retaining the old file on any failure."""
     import openpyxl
 
+    validate_identities(sheets)
     path.parent.mkdir(parents=True, exist_ok=True)
     def fingerprint():
         return hashlib.sha256(path.read_bytes()).digest() if path.exists() else None
@@ -433,6 +472,23 @@ def write_workbook(path: Path, sheets: dict[str, pd.DataFrame]) -> None:
         with pd.ExcelWriter(temp, engine="openpyxl", **options) as writer:
             for name, frame in sheets.items():
                 frame.to_excel(writer, index=False, sheet_name=name)
+                # Excel formulas, numeric inference, and its 32,767-character
+                # cell limit must not silently reinterpret generated text.
+                sheet = writer.book[name]
+                for row_index, row in enumerate(frame.itertuples(index=False, name=None), 2):
+                    for column_index, value in enumerate(row, 1):
+                        column = frame.columns[column_index - 1]
+                        if column == "raw_value" and not pd.isna(value):
+                            value = str(value)
+                        if isinstance(value, str):
+                            if len(value) > 32767:
+                                raise ValueError(f"{name}.{column} exceeds Excel's text cell limit; "
+                                                 "complete values remain in the profile CSVs")
+                            cell = sheet.cell(row_index, column_index)
+                            cell.value = value
+                            cell.data_type = "s"
+                            if column == "raw_value":
+                                cell.number_format = "@"
         # Validate the complete ZIP before replacing a usable workbook.
         check = openpyxl.load_workbook(temp, read_only=True)
         check.close()
@@ -447,10 +503,17 @@ def write_workbook(path: Path, sheets: dict[str, pd.DataFrame]) -> None:
 
 
 def read_csv_flexible(path: Path) -> pd.DataFrame:
+    # Most columns are identities or source text. Inference would turn '01'
+    # into 1 and literal 'NA' into missing before metadata could distinguish it.
     try:
-        return pd.read_csv(path, encoding="utf-8")
+        frame = pd.read_csv(path, encoding="utf-8", dtype=str, keep_default_na=False)
     except UnicodeDecodeError:
-        return pd.read_csv(path, encoding="latin-1")
+        frame = pd.read_csv(path, encoding="latin-1", dtype=str, keep_default_na=False)
+    for column in ("total_obs", "nonmissing", "missing", "distinct_nonmissing",
+                   "mean", "min", "max", "n_obs", "candidate_score"):
+        if column in frame:
+            frame[column] = pd.to_numeric(frame[column].replace("", None), errors="raise")
+    return frame
 
 
 def build_profile_with_sections(
@@ -564,6 +627,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--categorical-csv", type=Path)
     parser.add_argument("--candidate-csv", type=Path)
     parser.add_argument("--out-xlsx", type=Path)
+    parser.add_argument("--build-id", help="Current profile build identity for a verified completion receipt")
     return parser.parse_args()
 
 
@@ -599,6 +663,12 @@ def main() -> int:
         PROFILE_SHEET: profile_sheet,
         VALUES_SHEET: categorical_sheet,
     })
+
+    if args.build_id:
+        out_xlsx.with_suffix(".built.json").write_text(json.dumps({
+            "build_id": args.build_id,
+            "workbook_sha256": hashlib.sha256(out_xlsx.read_bytes()).hexdigest(),
+        }), encoding="utf-8")
 
     print(out_xlsx)
     return 0

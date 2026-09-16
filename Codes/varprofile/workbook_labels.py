@@ -33,8 +33,15 @@ it alone, and does not re-mark a row an earlier run decided.
 from __future__ import annotations
 
 import json
+import importlib.util
 from pathlib import Path
 from typing import Any, Iterable
+
+_identity_spec = importlib.util.spec_from_file_location(
+    "gld_category_identity", Path(__file__).resolve().parents[1]
+    / "Summarized Data" / "gld_var_profile" / "scripts" / "category_identity.py")
+_identity = importlib.util.module_from_spec(_identity_spec)
+_identity_spec.loader.exec_module(_identity)
 
 WORKBOOK_GLOB = "*_harmonizer_workbook.xlsx"
 PROFILE_SHEET = "raw_variable_profile"
@@ -74,12 +81,8 @@ def find_workbooks(survey_root: Path | str) -> list[Path]:
 # --- reading the proposals ------------------------------------------------
 
 def _code(value: Any) -> str:
-    """A value code as a comparable string. The workbook stores 2, the
-    proposal stores "2", and 2.0 arrives from a float column."""
-    try:
-        return str(int(float(str(value).strip())))
-    except (TypeError, ValueError):
-        return str(value).strip()
+    """Keep the proposal's spelling until the source variable type is known."""
+    return str(value)
 
 
 def _dataset_name(value: Any) -> str:
@@ -191,6 +194,8 @@ def _plan_sheet(sheet, label_column: str, key_of, lookup) -> list[dict]:
             continue
         changes.append({"row": row, "mark": found[1], "label": found[0],
                         "key": key})
+        if "raw_value" in headers:
+            changes[-1]["raw_value"] = sheet.cell(row, headers["raw_value"]).value
     return changes
 
 
@@ -200,11 +205,54 @@ def _variable_key(sheet, headers, row) -> tuple[str, str]:
             str(sheet.cell(row, headers["variable"]).value or ""))
 
 
-def _value_key(sheet, headers, row) -> tuple[str, str, str]:
+def _value_key(sheet, headers, row, metadata) -> tuple[str, str, str]:
     dataset, variable = _variable_key(sheet, headers, row)
     code = (sheet.cell(row, headers["raw_value"]).value
             if "raw_value" in headers else None)
-    return (dataset, variable, _code(code))
+    declared = (sheet.cell(row, headers["value_kind"]).value
+                if "value_kind" in headers else None)
+    kind = _identity.value_kind({"value_kind": declared},
+                                metadata.get((dataset, variable), {}))
+    return (dataset, variable, _identity.value_key(code, kind))
+
+
+def _category_lookup(book, proposals):
+    """Resolve codes using this workbook's types, rejecting ambiguous aliases."""
+    metadata = {}
+    if PROFILE_SHEET in book.sheetnames:
+        sheet = book[PROFILE_SHEET]
+        headers = _headers(sheet)
+        for row in range(2, sheet.max_row + 1):
+            key = _variable_key(sheet, headers, row)
+            if key in metadata:
+                raise ValueError(f"duplicate variable identity in workbook: {key}")
+            metadata[key] = {name: sheet.cell(row, column).value
+                             for name, column in headers.items()}
+    lookup = {}
+    if VALUES_SHEET not in book.sheetnames:
+        return metadata, lookup
+    sheet = book[VALUES_SHEET]
+    headers = _headers(sheet)
+    kinds = {}
+    seen = set()
+    for row in range(2, sheet.max_row + 1):
+        key = _value_key(sheet, headers, row, metadata)
+        if key in seen:
+            raise ValueError(f"duplicate category identity in workbook: {key}")
+        seen.add(key)
+        kind = key[2].partition(":")[0]
+        if key[:2] in kinds and kinds[key[:2]] != kind:
+            raise ValueError(f"conflicting category types in workbook: {key[:2]}")
+        kinds[key[:2]] = kind
+    for (dataset, variable, code), label in proposals["values"].items():
+        kind = kinds.get((dataset, variable))
+        if kind is None:
+            continue
+        key = (dataset, variable, _identity.value_key(code, kind))
+        if key in lookup and lookup[key] != label:
+            raise ValueError(f"conflicting label proposals for category: {key}")
+        lookup[key] = label
+    return metadata, lookup
 
 
 def plan(workbook_path: Path | str, proposals: dict) -> dict:
@@ -218,13 +266,16 @@ def plan(workbook_path: Path | str, proposals: dict) -> dict:
     path = Path(workbook_path)
     book = openpyxl.load_workbook(path)
     try:
+        metadata, category_lookup = _category_lookup(book, proposals)
         result: dict[str, Any] = {"workbook": str(path), "sheets": {},
                                   "filled": 0, "marked_raw": 0,
                                   "marked_reviewed": 0, "missing": []}
         for sheet_name, label_column, key_of, lookup in (
                 (PROFILE_SHEET, "variable_label", _variable_key,
                  proposals["variables"]),
-                (VALUES_SHEET, "value_label", _value_key, proposals["values"])):
+                (VALUES_SHEET, "value_label",
+                 lambda sheet, headers, row: _value_key(sheet, headers, row, metadata),
+                 category_lookup)):
             if sheet_name not in book.sheetnames:
                 result["missing"].append(sheet_name)
                 continue
@@ -311,7 +362,9 @@ def apply(workbook_path: Path | str, proposals: dict,
             label_at = headers[label_column]
             for change in detail["changes"]:
                 if change["label"] is not None:
-                    sheet.cell(change["row"], label_at).value = change["label"]
+                    cell = sheet.cell(change["row"], label_at)
+                    cell.value = change["label"]
+                    cell.data_type = "s"
                 sheet.cell(change["row"], source_at).value = change["mark"]
         temp = path.with_name(path.name + ".part")
         book.save(temp)

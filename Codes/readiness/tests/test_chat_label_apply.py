@@ -101,6 +101,28 @@ class ChatLabelCase(unittest.TestCase):
         self.assertIn("the list runs 1 to 2",
                       self.tools.apply_label_proposals("7"))
 
+    def test_category_menu_shows_raw_code_but_selects_by_typed_identity(self):
+        path = next(self.survey.rglob("*_harmonizer_workbook.xlsx"))
+        book = openpyxl.load_workbook(path)
+        book[wl.VALUES_SHEET].append(["lfs.dta", "sex", "Sex", 1, None, 4])
+        book.save(path)
+        book.close()
+        proposal_path = self.meta / "document_label_proposals.json"
+        report = json.loads(proposal_path.read_text())
+        report["proposals_sure"].append({"variable": "sex", "proposed_value_labels": {"1.0": "Male"}})
+        proposal_path.write_text(json.dumps(report))
+        menu, _, _, problem = self.tools._label_proposal_menu()
+        self.assertIsNone(problem)
+        position, (key, shown) = next((index, item) for index, item in enumerate(menu, 1)
+                                    if len(item[0]) == 3)
+        self.assertEqual(("lfs.dta", "sex", "numeric:1e0"), key)
+        self.assertEqual('lfs.dta sex 1: "Male"', shown)
+        self.assertIn("1 label(s) written", self.tools.apply_label_proposals(
+            str(position), confirm=lambda prompt: "yes"))
+        book = openpyxl.load_workbook(path)
+        self.addCleanup(book.close)
+        self.assertEqual("Male", book[wl.VALUES_SHEET].cell(2, 5).value)
+
 
 if __name__ == "__main__":
     unittest.main()

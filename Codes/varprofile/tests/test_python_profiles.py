@@ -1,13 +1,8 @@
 #!/usr/bin/env python3
-"""The Python twin of the Stata profiler, without Stata.
+"""Python profile classification, source preservation, and default execution.
 
-These tests pin the twin's own rules against the committed fixture
-datasets: the text rendering Stata uses in its CSVs, the
-classification cascade, the categorical sheet's decode and cleaning
-rules, and the refusal when a survey has no categorical variable. The
-cell-for-cell comparison against real Stata output lives in
-test_engine_equivalence.py; this file must pass on a machine that has
-never seen Stata.
+The historical Stata statistics comparison lives in test_engine_equivalence.py.
+All tests run without launching Stata.
 """
 from __future__ import annotations
 
@@ -45,29 +40,6 @@ class TestTextRendering(unittest.TestCase):
         self.assertEqual("", pp.g16(None))
         self.assertEqual("", pp.g16(float("nan")))
 
-    def test_raw_value_text(self) -> None:
-        self.assertEqual("13", pp.g24_0(13.0))
-        self.assertEqual(".5", pp.g24_0(0.5))
-        self.assertEqual("1.5", pp.g24_0(1.5))
-
-    def test_truncation_counts_bytes_not_characters(self) -> None:
-        self.assertEqual("abc", pp.stata_truncate("abcdef", 3))
-        self.assertEqual("abcdef", pp.stata_truncate("abcdef", 80))
-
-    def test_truncation_backs_off_to_a_whole_character(self) -> None:
-        """Stata would keep the half character and produce invalid
-        UTF-8; the twin backs off, and KNOWN_DIVERGENCES says so."""
-        text = "ab" + "é" * 3  # e-acute is two bytes
-        self.assertEqual("abé", pp.stata_truncate(text, 5))
-
-    def test_flatten_replaces_each_control_character_with_a_space(
-            self) -> None:
-        self.assertEqual("a b c d", pp.flatten("a\nb\rc\td"))
-        self.assertEqual("a  b", pp.flatten("a\r\nb"))
-
-    def test_category_cleaning_turns_quotes_into_apostrophes(self) -> None:
-        self.assertEqual("said 'no'",
-                         pp._clean_category_text('said "no"'))
 
 
 class TestClassification(unittest.TestCase):
@@ -174,34 +146,34 @@ class TestCategoricalRows(unittest.TestCase):
         string, which is NOT the same as repeating the code."""
         by_value = {r["raw_value"]: r["value_label"]
                     for r in self.rows_for("sex")}
-        self.assertEqual({"1": "Male", "2": "Female", "3": ""}, by_value)
+        self.assertEqual({"1.0": "Male", "2.0": "Female", "3.0": ""}, by_value)
 
-    def test_no_label_set_repeats_the_raw_code(self) -> None:
+    def test_no_label_set_leaves_labels_missing(self) -> None:
         by_value = {r["raw_value"]: r["value_label"]
                     for r in self.rows_for("answer")}
-        self.assertEqual({"1": "1", "2": "2", "4": "4"}, by_value)
+        self.assertEqual({"1.0": "", "2.0": "", "4.0": ""}, by_value)
 
-    def test_fractional_codes_drop_the_leading_zero(self) -> None:
+    def test_fractional_codes_keep_round_trip_text(self) -> None:
         values = sorted(r["raw_value"] for r in self.rows_for("halfbin"))
-        self.assertEqual([".5", "1.5"], values)
+        self.assertEqual(["0.5", "1.5"], values)
 
-    def test_quotes_become_apostrophes_on_this_sheet_only(self) -> None:
+    def test_quotes_remain_exact(self) -> None:
         values = {r["raw_value"] for r in self.rows_for("yesno")}
-        self.assertEqual({"yes", "said 'no'"}, values)
+        self.assertEqual({"yes", 'said "no"'}, values)
 
-    def test_long_string_raw_value_truncates_at_80_bytes(self) -> None:
+    def test_long_string_raw_value_is_complete(self) -> None:
         rows = {r["value_label"]: r for r in self.rows_for("longcat")}
         long_label = next(v for v in rows if len(v) == 100)
-        self.assertEqual(long_label[:80], rows[long_label]["raw_value"])
+        self.assertEqual(long_label, rows[long_label]["raw_value"])
 
-    def test_a_long_value_label_truncates_at_244_bytes(self) -> None:
+    def test_a_long_value_label_is_complete(self) -> None:
         rows = {r["raw_value"]: r for r in self.rows_for("region")}
-        self.assertEqual(244, len(rows["13"]["value_label"]))
+        self.assertEqual(self.meta.variable_value_labels["region"][13], rows["13.0"]["value_label"])
 
     def test_the_final_sort_orders_codes_as_strings(self) -> None:
         rows = [{"source_dataset": "d", "variable": "v",
                  "variable_label": "", "raw_value": v,
-                 "value_label": v, "n_obs": 1.0}
+                 "value_label": v, "n_obs": 1.0, "value_kind": "string"}
                 for v in ("2", "10", "1", "11")]
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "cat.csv"
@@ -224,12 +196,12 @@ class TestTheTwinBuild(unittest.TestCase):
             shutil.copy2(dta, stata_dir / dta.name)
         return survey, tmp / "out"
 
-    def test_the_default_engine_is_still_stata(self) -> None:
-        """Existing callers pass no engine and must keep the old
-        behavior: no Stata means no build, never a silent fallback."""
+    def test_the_default_engine_is_python(self) -> None:
+        """All ordinary callers build without discovering or launching Stata."""
         survey, out = self.make_survey("A", "TWINFIX_2021_LFS")
         result = bp.build(survey, out, "")
-        self.assertEqual("no_stata", result["status"])
+        self.assertEqual("built", result["status"], result["reason"])
+        self.assertEqual("python", result["engine"])
 
     def test_an_unknown_engine_is_refused(self) -> None:
         survey, out = self.make_survey("A", "TWINFIX_2021_LFS")
@@ -244,9 +216,8 @@ class TestTheTwinBuild(unittest.TestCase):
         self.assertEqual("python", result["engine"])
         self.assertTrue(Path(result["workbook"]).is_file())
 
-    def test_auto_with_stata_picks_stata(self) -> None:
-        """No Stata runs here: the injected runner proves the choice
-        by writing nothing, which reads as a failed STATA build."""
+    def test_auto_with_stata_still_uses_python(self) -> None:
+        """Installed Stata does not change the profiling engine."""
         survey, out = self.make_survey("A", "TWINFIX_2021_LFS")
         calls = []
 
@@ -256,8 +227,9 @@ class TestTheTwinBuild(unittest.TestCase):
             return types.SimpleNamespace(returncode=0)
         result = bp.build(survey, out, "/somewhere/stata-mp",
                           runner=runner, engine="auto")
-        self.assertEqual("stata", result["engine"])
-        self.assertEqual(1, len(calls))
+        self.assertEqual("python", result["engine"])
+        self.assertEqual("built", result["status"], result["reason"])
+        self.assertEqual([], calls)
 
     def test_the_result_dict_keeps_its_shape(self) -> None:
         """run_harmonization_prep prints from these keys; the twin
@@ -270,16 +242,17 @@ class TestTheTwinBuild(unittest.TestCase):
         self.assertIsNone(result["returncode"])
         self.assertTrue(Path(result["log"]).is_file())
 
-    def test_a_survey_with_no_categoricals_gets_no_workbook(self) -> None:
-        """Stata stops with error 498 and writes nothing; the twin
-        refuses the same way and says why."""
+    def test_a_survey_with_no_categoricals_gets_an_empty_sheet(self) -> None:
+        """An empty categorical result is valid when all variables are other kinds."""
         survey, out = self.make_survey("C", "TWINC_2023_TEST")
         result = bp.build(survey, out, "", engine="python")
-        self.assertEqual("failed", result["status"])
-        self.assertIn("498", result["reason"])
-        self.assertFalse(Path(result["workbook"]).exists())
+        from openpyxl import load_workbook
+        self.assertEqual("built", result["status"], result["reason"])
+        book = load_workbook(result["workbook"])
+        self.addCleanup(book.close)
+        self.assertEqual(1, book["categorical_values"].max_row)
 
-    def test_the_no_string_categorical_survey_has_int_code_cells(
+    def test_numeric_code_cells_are_lossless_text_with_explicit_kind(
             self) -> None:
         """One string categorical anywhere turns the whole raw_value
         column into text; fixture B has none, so the codes must be
@@ -291,7 +264,7 @@ class TestTheTwinBuild(unittest.TestCase):
         sheet = load_workbook(result["workbook"])["categorical_values"]
         codes = [row[3].value for row in sheet.iter_rows(min_row=2)]
         self.assertTrue(codes)
-        self.assertTrue(all(isinstance(code, int) for code in codes),
+        self.assertTrue(all(isinstance(code, str) for code in codes),
                         codes)
 
     def test_no_candidates_keeps_the_degraded_column_order(self) -> None:

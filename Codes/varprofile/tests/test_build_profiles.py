@@ -5,13 +5,14 @@ Stata is never launched here. The runner is injected, so every path is
 exercised offline, including the ones a real Stata would take minutes to
 reach.
 
-The property that matters most: success is decided by the WORKBOOK BEING
-THERE, not by an exit code. Stata in batch mode reports 0 for a do-file
-that stopped early, so a run that wrote nothing must not be called a
-success.
+Python builds require a receipt from the current call with matching output
+hashes. Tests of the retained Stata compatibility path select it explicitly.
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import re
 import subprocess
 import sys
@@ -26,6 +27,33 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import build_profiles as bp
 
 STATA = "/somewhere/stata-mp"
+
+
+def write_python_receipt(project, raw, stub, workbook, files, build_id):
+    """A fake producer's complete artifact set for orchestration-only tests."""
+    artifacts = {f"output/{workbook.name}": hashlib.sha256(workbook.read_bytes()).hexdigest()}
+    for folder, name in (
+        ("csv", f"{stub}_variable_profile_combined.csv"),
+        ("categorical_csv", f"{stub}_categorical_breakdown_combined.csv"),
+        ("candidate_csv", f"{stub}_gld_candidate_mapping.csv"),
+        ("candidate_xlsx", f"{stub}_gld_candidate_mapping.xlsx"),
+    ):
+        relative = f"output/builds/{build_id}/{folder}/{name}"
+        path = project / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fixture artifact")
+        artifacts[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+    receipt = {
+        "schema_version": 2, "state": "complete", "build_id": build_id,
+        "workbook": workbook.name,
+        "workbook_sha256": artifacts[f"output/{workbook.name}"],
+        "inputs": [{"name": name, "sha256": hashlib.sha256((raw / name).read_bytes()).hexdigest()}
+                   for name in files],
+        "artifacts": artifacts,
+    }
+    path = project / "output" / f"{stub}_build.json"
+    path.write_text(json.dumps(receipt))
+    return path, receipt
 
 
 class BuildCase(unittest.TestCase):
@@ -59,7 +87,7 @@ class BuildCase(unittest.TestCase):
 
     def build(self, **kwargs):
         return bp.build(self.survey, self.out_root, STATA,
-                        runner=self.runner(**kwargs))
+                        runner=self.runner(**kwargs), engine="stata")
 
 
 class TestReadingTheSurvey(BuildCase):
@@ -166,7 +194,7 @@ class TestTheBuild(BuildCase):
 
     def test_no_stata_is_said_plainly_and_nothing_runs(self) -> None:
         result = bp.build(self.survey, self.out_root, "",
-                          runner=self.runner())
+                          runner=self.runner(), engine="stata")
         self.assertEqual("no_stata", result["status"])
         self.assertEqual([], self.calls)
 
@@ -249,7 +277,7 @@ class TestTemporaryOutputAlias(BuildCase):
             return self.runner()(command, **kwargs)
 
         result = bp.build(self.survey, self.alias, STATA, runner=run,
-                          durable_out_root=self.out_root)
+                          engine="stata", durable_out_root=self.out_root)
 
         self.assertEqual("built", result["status"])
         self.assertEqual(str(bp.workbook_path(self.project, bp.output_stub(self.survey))),
@@ -266,7 +294,7 @@ class TestTemporaryOutputAlias(BuildCase):
             return self.runner(writes=False, returncode=1)(command, **kwargs)
 
         result = bp.build(self.survey, self.alias, STATA, runner=run,
-                          durable_out_root=str(self.out_root))
+                          engine="stata", durable_out_root=str(self.out_root))
 
         self.assertEqual("failed", result["status"])
         self.assertEqual(1, result["returncode"])
@@ -282,7 +310,7 @@ class TestTemporaryOutputAlias(BuildCase):
 
                 with self.assertRaises(type(failure)):
                     bp.build(self.survey, self.alias, STATA, runner=run,
-                             durable_out_root=self.out_root)
+                             engine="stata", durable_out_root=self.out_root)
 
                 self.assert_runtime_removed()
 
@@ -298,13 +326,13 @@ class TestTemporaryOutputAlias(BuildCase):
         with mock.patch.object(bp, "write_config", side_effect=write), \
                 self.assertRaisesRegex(OSError, "runtime config"):
             bp.build(self.survey, self.alias, STATA, runner=runner,
-                     durable_out_root=self.out_root)
+                     engine="stata", durable_out_root=self.out_root)
 
         runner.assert_not_called()
         self.assert_runtime_removed()
 
     def test_python_uses_alias_paths_but_never_writes_runtime_config(self):
-        def compute(project, raw, stub, workbook, files, log):
+        def compute(project, raw, stub, workbook, files, log, *, build_id):
             self.assertEqual(self.project, project)
             self.assertEqual(self.stata_dir, raw)
             self.assertEqual(bp.workbook_path(self.project, stub), workbook)
@@ -313,6 +341,7 @@ class TestTemporaryOutputAlias(BuildCase):
             self.assertEqual([], list(self.project.glob("config-runtime-*.do")))
             workbook.parent.mkdir(parents=True)
             workbook.write_bytes(b"Python workbook")
+            write_python_receipt(project, raw, stub, workbook, files, build_id)
             return None
 
         engine = types.SimpleNamespace(build_from_datasets=compute)
@@ -340,6 +369,170 @@ class TestTemporaryOutputAlias(BuildCase):
         self.assertIsNone(bp._stata_batch_log(self.project, runtime))
         runtime.with_suffix(".log").write_text("current alias run")
         self.assertEqual(runtime.with_suffix(".log"), bp._stata_batch_log(self.project, runtime))
+
+
+class TestPythonBuildReceipt(BuildCase):
+    def producer(self, project, raw, stub, workbook, files, log, *, build_id):
+        workbook.parent.mkdir(parents=True, exist_ok=True)
+        workbook.write_bytes(b"current workbook")
+        write_python_receipt(project, raw, stub, workbook, files, build_id)
+        return ""
+
+    def python_build(self, producer=None, **options):
+        selected = producer or self.producer
+        module = types.SimpleNamespace(build_from_datasets=selected)
+        runner = mock.Mock(side_effect=AssertionError("Stata must not run"))
+        with mock.patch.dict(sys.modules, {"python_profiles": module}):
+            result = bp.build(self.survey, self.out_root, STATA,
+                              runner=runner, **options)
+        runner.assert_not_called()
+        return result
+
+    def test_default_and_auto_select_python_even_when_stata_is_available(self):
+        for options in ({}, {"engine": "auto"}):
+            with self.subTest(options=options):
+                result = self.python_build(**options)
+                self.assertEqual("built", result["status"], result["reason"])
+                self.assertEqual("python", result["engine"])
+                receipt = json.loads(Path(result["receipt"]).read_text())
+                self.assertEqual(result["build_id"], receipt["build_id"])
+
+    def test_default_python_build_does_not_require_a_stata_argument(self):
+        module = types.SimpleNamespace(build_from_datasets=self.producer)
+        with mock.patch.dict(sys.modules, {"python_profiles": module}):
+            result = bp.build(self.survey, self.out_root)
+        self.assertEqual("built", result["status"], result["reason"])
+        self.assertEqual("python", result["engine"])
+
+    def test_valid_current_receipt_does_not_depend_on_workbook_mtime(self):
+        old = self.python_build()
+        book = Path(old["workbook"])
+        before = book.stat()
+
+        def build_with_same_timestamp(*args, **kwargs):
+            self.producer(*args, **kwargs)
+            os.utime(book, ns=(before.st_atime_ns, before.st_mtime_ns))
+            return ""
+
+        current = self.python_build(build_with_same_timestamp)
+
+        self.assertEqual("built", current["status"], current["reason"])
+        self.assertNotEqual(old["build_id"], current["build_id"])
+
+    def test_previous_workbook_and_receipt_cannot_prove_this_call_succeeded(self):
+        previous = self.python_build()
+        book = Path(previous["workbook"])
+        old_bytes = book.read_bytes()
+        old_receipt = Path(previous["receipt"]).read_bytes()
+
+        result = self.python_build(lambda *args, **kwargs: "")
+
+        self.assertEqual("failed", result["status"])
+        self.assertIn("does not complete this build", result["reason"])
+        self.assertEqual(old_bytes, book.read_bytes())
+        self.assertEqual(old_receipt, Path(previous["receipt"]).read_bytes())
+
+    def test_workbook_without_receipt_is_not_success(self):
+        def write_only_workbook(project, raw, stub, workbook, files, log, **kwargs):
+            workbook.parent.mkdir(parents=True, exist_ok=True)
+            workbook.write_bytes(b"a workbook exists")
+            return ""
+
+        result = self.python_build(write_only_workbook)
+        self.assertEqual("failed", result["status"])
+        self.assertIn("no completion receipt", result["reason"])
+
+    def test_failure_reason_is_preserved_and_does_not_fall_back(self):
+        previous = self.python_build()
+        before = Path(previous["workbook"]).read_bytes()
+        reason = "duplicate review identity in categorical_values: ('data.dta', 'q1', '1')"
+
+        result = self.python_build(lambda *args, **kwargs: reason)
+
+        self.assertEqual("failed", result["status"])
+        self.assertEqual(reason, result["reason"])
+        self.assertEqual(before, Path(previous["workbook"]).read_bytes())
+
+    def test_producer_exception_is_a_failed_build(self):
+        result = self.python_build(mock.Mock(side_effect=OSError("workbook locked")))
+        self.assertEqual("failed", result["status"])
+        self.assertIn("OSError: workbook locked", result["reason"])
+
+    def test_malformed_or_mismatched_receipts_are_refused(self):
+        variants = {
+            "schema": lambda receipt: receipt.update(schema_version=1),
+            "state": lambda receipt: receipt.update(state="running"),
+            "id": lambda receipt: receipt.update(build_id="previous-build"),
+            "workbook": lambda receipt: receipt.update(workbook="other.xlsx"),
+            "workbook hash": lambda receipt: receipt.update(workbook_sha256="0" * 64),
+            "input omission": lambda receipt: receipt["inputs"].pop(),
+            "input duplicate": lambda receipt: receipt["inputs"].__setitem__(1, receipt["inputs"][0]),
+            "input hash": lambda receipt: receipt["inputs"][0].update(sha256="invalid"),
+            "extra artifact": lambda receipt: receipt["artifacts"].update({"../outside.csv": "0" * 64}),
+            "missing artifact": lambda receipt: receipt["artifacts"].pop(next(iter(receipt["artifacts"]))),
+        }
+        for name, alter in variants.items():
+            with self.subTest(name=name):
+                def produce(project, raw, stub, workbook, files, log, *, build_id):
+                    self.producer(project, raw, stub, workbook, files, log, build_id=build_id)
+                    path = project / "output" / f"{stub}_build.json"
+                    receipt = json.loads(path.read_text())
+                    alter(receipt)
+                    path.write_text(json.dumps(receipt))
+                    return ""
+
+                result = self.python_build(produce)
+                self.assertEqual("failed", result["status"])
+                self.assertIn("could not be verified", result["reason"])
+
+    def test_every_declared_artifact_hash_is_checked(self):
+        for index in range(5):
+            with self.subTest(artifact=index):
+                def produce(project, raw, stub, workbook, files, log, *, build_id):
+                    self.producer(project, raw, stub, workbook, files, log, build_id=build_id)
+                    receipt = json.loads((project / "output" / f"{stub}_build.json").read_text())
+                    path = project / list(receipt["artifacts"])[index]
+                    path.write_bytes(b"changed after publication")
+                    return ""
+
+                result = self.python_build(produce)
+                self.assertEqual("failed", result["status"])
+                self.assertIn("artifact is missing or changed", result["reason"])
+
+    def test_artifact_symlink_outside_output_is_refused(self):
+        def produce(project, raw, stub, workbook, files, log, *, build_id):
+            self.producer(project, raw, stub, workbook, files, log, build_id=build_id)
+            receipt = json.loads((project / "output" / f"{stub}_build.json").read_text())
+            path = project / list(receipt["artifacts"])[1]
+            outside = self.tmp / "external.csv"
+            outside.write_bytes(path.read_bytes())
+            path.unlink()
+            try:
+                path.symlink_to(outside)
+            except OSError:
+                self.skipTest("file symlinks unavailable")
+            return ""
+
+        result = self.python_build(produce)
+        self.assertEqual("failed", result["status"])
+        self.assertIn("outside the output folder", result["reason"])
+
+    def test_receipt_symlink_outside_output_is_refused(self):
+        def produce(project, raw, stub, workbook, files, log, *, build_id):
+            self.producer(project, raw, stub, workbook, files, log, build_id=build_id)
+            receipt = project / "output" / f"{stub}_build.json"
+            external = self.tmp / "external-receipt.json"
+            external.write_bytes(receipt.read_bytes())
+            receipt.unlink()
+            try:
+                receipt.symlink_to(external)
+            except OSError:
+                self.skipTest("file symlinks unavailable")
+            return ""
+
+        result = self.python_build(produce)
+        self.assertEqual("failed", result["status"])
+        self.assertIn("receipt resolves outside", result["reason"])
 
 
 class TestStagerSurvivesReadOnly(unittest.TestCase):

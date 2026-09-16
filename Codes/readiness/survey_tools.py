@@ -1453,7 +1453,8 @@ class SurveyTools:
                 if change.get("label") is None:
                     continue
                 key = tuple(change["key"])
-                shown = " ".join(str(part) for part in key)
+                shown_key = (*key[:2], change.get("raw_value", key[2])) if len(key) == 3 else key
+                shown = " ".join(str(part) for part in shown_key)
                 menu.append((key, f'{shown}: "{change["label"]}"'))
         menu.sort(key=lambda item: item[0])
         return menu, proposals, books[0], None
