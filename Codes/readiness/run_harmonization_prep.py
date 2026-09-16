@@ -49,13 +49,18 @@ except the label proposals and the dataset interpretation:
                       VERIFY sentinel lines and writes what each merge or
                       append measured into assembly_verification.json/.md
 
-Two optional billable passes ride beside the six steps, each behind
-its own typed yes or consent flag. The variable applicability pass
-(--applicability-live) maps the open GLD concepts onto each dataset's
-labelled variables, one model call per dataset. The exploring assembly
-agent (--assemble-live) proves merge keys with local pandas tests and
-feeds the ordinary relationships emission. When neither runs, the
-pipeline takes exactly the path above.
+Two optional billable stages ride beside the six steps, each behind
+its own typed yes or consent flag, and together they form one order.
+The variable applicability sweep (--applicability-live) maps the open
+GLD concepts onto each dataset's labelled variables, one model call
+per dataset, and writes a triage: the skim for the assembly session.
+The assembly session (--assemble-live) reads the triage and runs
+three phases: relevance (which files matter), assembly (merge keys
+proven by local pandas tests), and pinning (one column per concept in
+the assembled output). The final variable_applicability.json is
+written once, by the finalize step after the emission, so no pin can
+name a column outside the assembled file. When neither stage runs,
+the pipeline takes exactly the path above.
 
 It writes into the SAME metadata folder harmonization-readiness uses, so
 both commands share one data log and one doc log per survey.
@@ -1164,9 +1169,91 @@ def _remove_current_outputs(metadata_dir: Path, names) -> None:
         (Path(metadata_dir) / name).unlink(missing_ok=True)
 
 
+def _emit_relationships_in_process(title: str, survey: Path,
+                                   metadata_dir: Path,
+                                   hypotheses_path: Path | None,
+                                   excluded: dict[str, str]) -> int:
+    """The emission that honors the session's set-aside ruling.
+
+    Only analyze() takes the excluded mapping; the child process's
+    command line has no flag for it. So this run calls the module in
+    the prep process and mirrors the command line's own order: read
+    the hypotheses, analyze, write the two do-files and the reports,
+    record the run entry, print the terminal report. The caller's
+    error discipline is unchanged: an exception here reaches the
+    same handler a failed child process feeds.
+    """
+    ui.step(title)
+    sys.stdout.flush()
+    module, why_not = _load_step_module("dataset_relationships",
+                                        "relationships")
+    if module is None:
+        print("   the relationships module would not load "
+              f"({why_not}).")
+        return 1
+    hypotheses = None
+    if hypotheses_path is not None:
+        loaded = json.loads(
+            Path(hypotheses_path).read_text(encoding="utf-8"))
+        hypotheses = (loaded.get("hypotheses")
+                      if isinstance(loaded, dict) else loaded)
+        if not isinstance(hypotheses, list):
+            print("   the hypotheses file must hold a JSON list of "
+                  "hypothesis objects.")
+            return 2
+    stata_dir = _find_stata_dir(survey)
+    if stata_dir is None:
+        print("   no .dta files under Data/Stata; nothing to relate.")
+        module.write_reports({"datasets": [], "merge_sets": [],
+                              "appends": [], "links": [],
+                              "searched_candidates": [], "issues": []},
+                             metadata_dir)
+        return 0
+    result = module.analyze(stata_dir, hypotheses=hypotheses,
+                            excluded=excluded)
+    Path(metadata_dir).mkdir(parents=True, exist_ok=True)
+    do_path = module.write_assembly_do(result, metadata_dir, stata_dir)
+    verify_path = (module.write_assembly_do(result, metadata_dir,
+                                            stata_dir, profile="verify")
+                   if do_path else None)
+    module.write_reports(result, metadata_dir)
+    try:
+        counts = {d["verdict"]: 0 for d in result["datasets"]}
+        for d in result["datasets"]:
+            counts[d["verdict"]] += 1
+        runlog.RunLog(Path(metadata_dir), "data", survey.name).record(
+            "run", check="Dataset relationships",
+            files=len(result["datasets"]),
+            considered=counts.get("CONSIDER"),
+            superseded=counts.get("SUPERSEDED"),
+            dismissed=counts.get("DISMISS"),
+            unreadable=counts.get("UNREADABLE"),
+            issues=len(result["issues"]) or None)
+    except Exception:  # noqa: BLE001 - a log must never stop the check
+        pass
+    module.terminal_report(result)
+    print(f"\nSee {Path(metadata_dir) / 'dataset_relationships.md'}")
+    if do_path:
+        print(f"Proposed assembly: {do_path} (a proposal; its save is "
+              "commented out)")
+    if verify_path:
+        print(f"Verification twin: {verify_path} (the same assembly, "
+              "emitted to measure; its save is commented out)")
+    return 0
+
+
 def _run_relationships(survey: Path, metadata_dir: Path, *,
-                       hypotheses: Path | None = None) -> tuple[int, dict]:
-    """Only a successful run's new report can feed another stage."""
+                       hypotheses: Path | None = None,
+                       excluded: dict[str, str] | None = None
+                       ) -> tuple[int, dict]:
+    """Only a successful run's new report can feed another stage.
+
+    ``excluded`` is the agent session's set-aside ruling, one reason
+    per file name; only the agent path passes it. With the mapping the
+    emission runs in process, because only analyze() accepts it.
+    Without it, absent or empty, the child process runs exactly as
+    before.
+    """
     cmd = [str(CODES / "relationships" / "dataset_relationships.py"),
            str(survey), "--out", str(metadata_dir)]
     if hypotheses is not None:
@@ -1174,7 +1261,12 @@ def _run_relationships(survey: Path, metadata_dir: Path, *,
     title = MEASURE_STEP if hypotheses is not None else "dataset relationships"
     try:
         _remove_current_outputs(metadata_dir, RELATIONSHIP_OUTPUTS)
-        code = run_step(title, cmd)
+        if excluded:
+            code = _emit_relationships_in_process(title, survey,
+                                                  metadata_dir,
+                                                  hypotheses, excluded)
+        else:
+            code = run_step(title, cmd)
         if code == 0:
             report = load_json(Path(metadata_dir) / "dataset_relationships.json")
             if (isinstance(report, dict)
@@ -1286,11 +1378,17 @@ def relationships_screen(code: int, report: dict, step_name: str,
     dismissed = sum(1 for d in rows_ if d["verdict"] == "DISMISS")
     superseded = sum(1 for d in rows_ if d["verdict"] == "SUPERSEDED")
     unreadable = sum(1 for d in rows_ if d["verdict"] == "UNREADABLE")
+    set_aside = sum(1 for d in rows_ if d["verdict"] == "set_aside")
     issues = len(report.get("issues", []))
     finding = (f"{len(rows_)} datasets, {dismissed} to dismiss, "
                f"{superseded} superseded, {issues} issue(s)")
     if unreadable:
         finding += f", {unreadable} unreadable"
+    if set_aside:
+        # Only the agent session sets a file aside, so the phrase
+        # appears on the agent-measured row alone; every other row
+        # keeps today's exact wording.
+        finding += f", {set_aside} set aside by the agent"
     board_row("FAIL" if unreadable else
               "review" if dismissed or superseded or issues else "ok",
               step_name, finding, elapsed)
@@ -1605,22 +1703,30 @@ def interpretation_pass(survey: Path, metadata_dir: Path,
               format_elapsed(time.perf_counter() - started))
 
 
-# -- the applicability pass and the assembly agent ---------------------------
-# Two billable stages behind their own consent. Stage 1 maps the open
-# GLD concepts onto each dataset's labelled variables, one call per
-# dataset. Stage 2 replaces the leadership of the static relationship
-# search with an exploring agent that proves every key with a local
-# pandas test; analyze() stays the sole judge and emitter. Both stages
-# check their own window gate and print the numbers they checked.
+# -- the applicability sweep, the assembly session, the finalize -------------
+# Two billable stages behind their own consent, one integrated order.
+# Stage 1 sweeps the open GLD concepts onto each dataset's labelled
+# variables, one call per dataset, and writes a triage: the skim for
+# the session. Stage 2 runs one three-phase agent session (relevance,
+# assembly, pinning) over that triage; analyze() stays the sole judge
+# and emitter. After the emission, the finalize step writes the final
+# variable_applicability.json once, so a sure acceptance outside the
+# assembly membership is reopened, never shipped as accepted. Both
+# stages check their own window gate and print the numbers they
+# checked.
 
 APPLICABILITY_STEP = "variable applicability"
 APPLICABILITY_JSON = "variable_applicability.json"
 APPLICABILITY_MD = "variable_applicability.md"
-APPLICABILITY_OUTPUTS = (APPLICABILITY_JSON, APPLICABILITY_MD)
+APPLICABILITY_TRIAGE_JSON = "applicability_triage.json"
+APPLICABILITY_OUTPUTS = (APPLICABILITY_JSON, APPLICABILITY_MD,
+                         APPLICABILITY_TRIAGE_JSON)
 # Stage 1 needs this much window time per pending call. The pending
 # calls are counted as the .dta files; the cache is not probed before
 # consent, so a cached re-run may need far less.
 APPLICABILITY_SECONDS_PER_CALL = 2 * 60
+
+FINALIZE_STEP = "applicability finalize"
 
 AGENT_STEP = "assembly agent"
 AGENT_MEASURE_STEP = "dataset relationships (agent-measured)"
@@ -1631,9 +1737,9 @@ AGENT_HYPOTHESES_JSON = "agent_hypotheses.json"
 AGENT_OUTPUTS = (AGENT_JSON, AGENT_MD, AGENT_JOURNAL_JSON,
                  AGENT_HYPOTHESES_JSON)
 # The agent gate: the session budget, the emission estimate, and one
-# minute of margin. 25 + 35 + 1 = 61 minutes. The verification pass
+# minute of margin. 30 + 35 + 1 = 66 minutes. The verification pass
 # keeps its own gate.
-AGENT_BUDGET_SECONDS = 25 * 60
+AGENT_BUDGET_SECONDS = 30 * 60
 EMISSION_ESTIMATE_SECONDS = 35 * 60
 AGENT_MARGIN_SECONDS = 60
 
@@ -1719,7 +1825,7 @@ def stage_budget_refusal(run_started: float, need_seconds: float,
 
 def agent_budget_refusal(run_started: float,
                          environ: dict | None = None) -> str:
-    """The agent gate: 25 min agent + 35 min emission + 60 s margin."""
+    """The agent gate: 30 min session + 35 min emission + 60 s margin."""
     return stage_budget_refusal(
         run_started,
         AGENT_BUDGET_SECONDS + EMISSION_ESTIMATE_SECONDS
@@ -1728,9 +1834,11 @@ def agent_budget_refusal(run_started: float,
 
 
 def applicability_question(datasets: int, gapped: int) -> str:
-    """The stage 1 consent question. A decline logs these exact words."""
+    """The sweep consent question. A decline logs these exact words."""
     text = ("Ask the model to map the open GLD concepts onto each "
-            "dataset's labelled variables? This is a billable call: one "
+            "dataset's labelled variables? The sweep is the skim for "
+            "the assembly session: its triage feeds the agent's "
+            "relevance ruling. This is a billable call: one "
             f"call per dataset, {datasets} dataset(s) pending, plus the "
             "adapter's own repair budget.")
     if gapped:
@@ -1829,17 +1937,22 @@ def _write_applicability_workbook(survey: Path, result: dict) -> str:
     return f"{filled} workbook row(s) filled"
 
 
-def applicability_pass(survey: Path, metadata_dir: Path,
-                       backend: str | None, *,
-                       live_flag: bool | None,
-                       label_gaps: list,
-                       run_started: float) -> None:
-    """Offer one billable applicability call per dataset.
+def applicability_sweep_pass(survey: Path, metadata_dir: Path,
+                             backend: str | None, *,
+                             live_flag: bool | None,
+                             label_gaps: list,
+                             run_started: float) -> dict | None:
+    """Offer the billable applicability sweep: one call per dataset.
 
     The model maps the open GLD concepts onto each dataset's labelled
-    variables, first match accepted. The module writes the sidecars and
-    its own runlog entry; this pass owns the consent, the window gate,
-    the workbook write, and a board row on every exit path.
+    variables, first match accepted. The sweep is the skim for the
+    assembly session: the module writes applicability_triage.json and
+    its own runlog entry, and this pass returns the triage for the
+    session and the finalize step. The final variable_applicability
+    files are NOT written here; finalize_applicability_pass writes
+    them once, after the emission. This pass owns the consent, the
+    window gate, and a board row on every exit path. It returns None
+    on every skip, decline, refusal or failure.
     """
     ui.step(APPLICABILITY_STEP)
     metadata_dir = Path(metadata_dir)
@@ -1848,23 +1961,23 @@ def applicability_pass(survey: Path, metadata_dir: Path,
     except OSError as exc:
         board_row("FAIL", APPLICABILITY_STEP,
                   f"could not invalidate the prior result: {exc}")
-        return
+        return None
     if live_flag is False:
         print("   skipped: --no-applicability was given. No model call "
               "was made.")
         board_row("skip", APPLICABILITY_STEP, "--no-applicability was given")
-        return
+        return None
     stata_dir = _find_stata_dir(survey)
     datasets = sorted(stata_dir.glob("*.dta")) if stata_dir else []
     if not datasets:
         print("   skipped: no .dta under Data/Stata.")
         board_row("skip", APPLICABILITY_STEP, "no .dta under Data/Stata")
-        return
+        return None
     if backend is None:
         print("   not run: no model backend.")
         board_row("FAIL" if live_flag is True else "skip",
                   APPLICABILITY_STEP, "no model backend")
-        return
+        return None
     step_mod, why_not = _load_step_module("variable_applicability",
                                           "varprofile")
     if step_mod is None:
@@ -1872,13 +1985,13 @@ def applicability_pass(survey: Path, metadata_dir: Path,
               f"yet ({why_not}).")
         board_row("FAIL" if live_flag is True else "skip",
                   APPLICABILITY_STEP, "module not available")
-        return
+        return None
     refusal = stage_budget_refusal(
         run_started, len(datasets) * APPLICABILITY_SECONDS_PER_CALL)
     if refusal:
         print(f"   skipped: {refusal}.")
         board_row("skip", APPLICABILITY_STEP, refusal)
-        return
+        return None
 
     record_consent = _consent_recorder(metadata_dir, survey.name)
     question = applicability_question(len(datasets), len(label_gaps))
@@ -1894,7 +2007,7 @@ def applicability_pass(survey: Path, metadata_dir: Path,
             print("   skipped: no keyboard, and --applicability-live did "
                   "not arrive. No model call was made.")
             board_row("skip", APPLICABILITY_STEP, "no keyboard and no flag")
-            return
+            return None
         ui.confirm_panel("billable model calls: variable applicability",
                          [question, "",
                           "The packet carries names, labels, counts, and",
@@ -1907,13 +2020,13 @@ def applicability_pass(survey: Path, metadata_dir: Path,
             print("   skipped: no keyboard, and --applicability-live did "
                   "not arrive. No model call was made.")
             board_row("skip", APPLICABILITY_STEP, "no keyboard and no flag")
-            return
+            return None
         if not ui.is_yes(answer):
             print("   skipped: not confirmed. No model call was made.")
             record_consent(question, False)
             _remove_current_outputs(metadata_dir, APPLICABILITY_OUTPUTS)
             board_row("skip", APPLICABILITY_STEP, "not confirmed")
-            return
+            return None
         record_consent(question, True)
 
     started = time.perf_counter()
@@ -1924,22 +2037,22 @@ def applicability_pass(survey: Path, metadata_dir: Path,
               "model call was made.")
         board_row("FAIL", APPLICABILITY_STEP,
                   f"could not start: {type(exc).__name__}")
-        return
+        return None
     try:
-        result = step_mod.run_applicability(stata_dir, metadata_dir, adapter)
+        result = step_mod.run_sweep(stata_dir, metadata_dir, adapter)
     except Exception as exc:  # noqa: BLE001 - the pipeline keeps going
         print(f"   FAILED: {type(exc).__name__}: {exc}. Nothing was "
               "applied.")
         _remove_current_outputs(metadata_dir, APPLICABILITY_OUTPUTS)
         board_row("FAIL", APPLICABILITY_STEP,
                   f"failed: {type(exc).__name__}")
-        return
+        return None
     if not isinstance(result, dict):
-        print("   FAILED: run_applicability returned "
+        print("   FAILED: run_sweep returned "
               f"{type(result).__name__}, not a dict.")
         _remove_current_outputs(metadata_dir, APPLICABILITY_OUTPUTS)
         board_row("FAIL", APPLICABILITY_STEP, "bad result shape")
-        return
+        return None
 
     calls = result.get("calls_made") or 0
     hits = result.get("cache_hits") or 0
@@ -1951,12 +2064,221 @@ def applicability_pass(survey: Path, metadata_dir: Path,
     if tokens_in or tokens_out:
         print(f"   tokens: {tokens_in:,} in, {tokens_out:,} out.")
     mark, finding = applicability_row(result)
-    if mark != "FAIL" and str(result.get("status")) == "applicability_ready":
-        phrase = _write_applicability_workbook(survey, result)
-        if phrase:
-            finding += f"; {phrase}"
     board_row(mark, APPLICABILITY_STEP, finding,
               format_elapsed(time.perf_counter() - started))
+    return result
+
+
+def static_membership(report: dict) -> list[str]:
+    """The datasets the current static assembly holds.
+
+    A dataset is in the assembly when its merge set has two or more
+    members, or when an append joins its set to another; that is the
+    membership the emitted do-file assembles. When the report proposes
+    no assembly at all, every merge-set member stands on its own and
+    stays. A dismissed or superseded dataset sits in no merge set, so
+    it is never a member.
+    """
+    merge_sets = [g for g in report.get("merge_sets") or []
+                  if isinstance(g, dict)]
+    appended: set[str] = set()
+    for append in report.get("appends") or []:
+        if isinstance(append, dict):
+            appended.update(str(s) for s in append.get("sets") or [])
+    names: list[str] = []
+    for group in merge_sets:
+        members = [str(m) for m in group.get("members") or []]
+        if len(members) > 1 or str(group.get("set")) in appended:
+            names.extend(m for m in members if m not in names)
+    if names:
+        return names
+    return [str(m) for g in merge_sets for m in g.get("members") or []]
+
+
+def session_membership(session: dict) -> dict:
+    """The finalize membership from one agent session result.
+
+    The datasets are the relevance ruling's keep and bridge files. The
+    renames come from the session's pin entries: an entry whose
+    post-assembly name differs from its source column records the
+    settled merge's rename for that column.
+    """
+    relevance = session.get("relevance") or {}
+    datasets = ([str(n) for n in relevance.get("keep") or []]
+                + [str(n) for n in relevance.get("bridge") or []])
+    pins_block = session.get("pins") or {}
+    renames: list[dict[str, str]] = []
+    for entry in ((pins_block.get("pass_through") or [])
+                  + (pins_block.get("pinned") or [])):
+        if not isinstance(entry, dict):
+            continue
+        post = str(entry.get("post_assembly_column") or "")
+        column = str(entry.get("column") or "")
+        if post and column and post != column:
+            rename = {"in": str(entry.get("dataset") or ""),
+                      "from": column, "to": post}
+            if rename not in renames:
+                renames.append(rename)
+    return {"datasets": datasets, "renames": renames}
+
+
+def session_exclusions(session: dict) -> dict[str, str]:
+    """The emission's excluded mapping from one agent session result.
+
+    One entry per set_aside file: the file name and the agent's stated
+    evidence, read from the relevance ruling's files entries. The
+    submit validation refuses an empty evidence string, so the entry
+    normally carries the agent's own words. A name that stands only in
+    the bare set_aside list gets a plain fallback, so the exclusion
+    still happens and the report still says who decided.
+    """
+    relevance = session.get("relevance") or {}
+    out: dict[str, str] = {}
+    for entry in relevance.get("files") or []:
+        if not isinstance(entry, dict):
+            continue
+        if str(entry.get("ruling")) != "set_aside":
+            continue
+        name = str(entry.get("file") or "")
+        if name:
+            out[name] = (str(entry.get("evidence") or "").strip()
+                         or "no recorded evidence")
+    for name in relevance.get("set_aside") or []:
+        out.setdefault(str(name), "no recorded evidence")
+    return out
+
+
+def session_pins(session: dict) -> list[dict]:
+    """The finalize pins from one agent session result.
+
+    Only the agent's own pinned entries become pins. A pass-through
+    acceptance stays the sweep's and needs no pin; finalize passes it
+    through untouched. The pin's column is the post-assembly name,
+    as finalize expects.
+    """
+    pins_block = session.get("pins") or {}
+    out: list[dict] = []
+    for entry in pins_block.get("pinned") or []:
+        if not isinstance(entry, dict):
+            continue
+        out.append({
+            "concept": str(entry.get("concept") or ""),
+            "column": str(entry.get("post_assembly_column")
+                          or entry.get("column") or ""),
+            "dataset": str(entry.get("dataset") or ""),
+            "evidence": str(entry.get("evidence") or ""),
+        })
+    return out
+
+
+def session_row(result: dict, confirmed: int,
+                rejected: int) -> tuple[str, str]:
+    """(mark, finding) for the assembly session board row.
+
+    The finding names the three phases: the files kept, the links
+    proven, and the concepts pinned. An unresolved concept or a
+    session with no confirmed link needs review.
+    """
+    relevance = result.get("relevance") or {}
+    pins_block = result.get("pins") or {}
+    bridge = len(relevance.get("bridge") or [])
+    kept = len(relevance.get("keep") or []) + bridge
+    aside = len(relevance.get("set_aside") or [])
+    links = len(result.get("hypotheses") or [])
+    pinned = len(pins_block.get("pinned") or [])
+    passed = len(pins_block.get("pass_through") or [])
+    unresolved = len(pins_block.get("unresolved") or [])
+    finding = (f"{kept} file(s) kept ({bridge} as bridge), "
+               f"{aside} set aside; {links} link(s) proven, "
+               f"{confirmed} confirmed, {rejected} rejected; "
+               f"{pinned} concept(s) pinned, {passed} passed through, "
+               f"{unresolved} unresolved")
+    mark = "ok" if confirmed and not unresolved else "review"
+    return mark, finding
+
+
+def _amend_board_finding(step: str, phrase: str) -> None:
+    """Append one phrase to the newest board row of a step.
+
+    The summary board prints once, at the end of the run, so a later
+    stage may extend an earlier row's finding. The workbook write
+    lands on the sweep row this way when no finalize row appears.
+    """
+    for index in range(len(_PREP_BOARD) - 1, -1, -1):
+        mark, name, finding, elapsed = _PREP_BOARD[index]
+        if name == step:
+            _PREP_BOARD[index] = (mark, name, f"{finding}; {phrase}",
+                                  elapsed)
+            return
+
+
+def finalize_applicability_pass(survey: Path, metadata_dir: Path,
+                                triage: dict | None, membership,
+                                pins: list[dict] | None) -> None:
+    """Write the final variable_applicability files ONCE, then the
+    workbook rows.
+
+    ``membership`` names the datasets the current assembly holds, in
+    the shape variable_applicability.finalize accepts. ``pins`` are
+    the agent's phase 3 decisions; ``pins=None`` is the deterministic
+    fallback. finalize reopens a sure sweep acceptance whose dataset
+    is outside the membership; the concept keeps its evidence under
+    reopened_out_of_assembly and is never written as accepted. The
+    finalize board row appears when a concept was reopened or a pin
+    was dropped, and says review. With no triage this pass does
+    nothing: no sweep ran, so there is nothing to finalize.
+    """
+    if triage is None:
+        return
+    ui.step(FINALIZE_STEP)
+    metadata_dir = Path(metadata_dir)
+    step_mod, why_not = _load_step_module("variable_applicability",
+                                          "varprofile")
+    if step_mod is None:
+        print("   not finalized: the applicability module is not "
+              f"available ({why_not}). The triage stands alone.")
+        board_row("FAIL", FINALIZE_STEP, "module not available")
+        return
+    try:
+        result = step_mod.finalize(triage, membership, pins, metadata_dir)
+    except Exception as exc:  # noqa: BLE001 - the pipeline keeps going
+        print(f"   FAILED: {type(exc).__name__}: {exc}. The final "
+              "applicability file was not written.")
+        board_row("FAIL", FINALIZE_STEP, f"failed: {type(exc).__name__}")
+        return
+    if not isinstance(result, dict):
+        print(f"   FAILED: finalize returned {type(result).__name__}, "
+              "not a dict.")
+        board_row("FAIL", FINALIZE_STEP, "bad result shape")
+        return
+    block = result.get("membership") or {}
+    reopened = block.get("reopened_out_of_assembly") or []
+    dropped = block.get("pins_dropped") or []
+    counts = result.get("counts") or {}
+    print(f"   membership: {len(block.get('datasets') or [])} "
+          f"dataset(s) in the assembly, "
+          f"{len(block.get('dropped_datasets') or [])} outside it; "
+          f"{int(counts.get('pinned') or 0)} pin(s) applied.")
+    for entry in reopened:
+        print(f"   {entry.get('concept')}: the sweep accepted "
+              f"{entry.get('variable')} in {entry.get('dataset')}, but "
+              "that dataset is not in the assembly. The concept is "
+              "reopened for review; the evidence stays in the report.")
+    for entry in dropped:
+        print(f"   pin dropped: {entry.get('pin')} ({entry.get('note')}).")
+    phrase = ""
+    if str(result.get("status")) == "applicability_ready":
+        phrase = _write_applicability_workbook(survey, result)
+    if reopened or dropped:
+        finding = (f"{len(reopened)} concept(s) reopened out of the "
+                   "assembly")
+        if dropped:
+            finding += f", {len(dropped)} pin(s) dropped"
+        if phrase:
+            finding += f"; {phrase}"
+        board_row("review", FINALIZE_STEP, finding)
+    elif phrase:
+        _amend_board_finding(APPLICABILITY_STEP, phrase)
 
 
 def _remove_stale_agent(metadata_dir: Path) -> None:
@@ -1971,22 +2293,23 @@ def _remove_stale_agent(metadata_dir: Path) -> None:
 
 def agent_question(datasets: int, module) -> str:
     """The stage 2 consent question. A decline logs these exact words."""
-    requests = getattr(module, "AGENT_REQUEST_CAP", 30)
+    requests = getattr(module, "AGENT_REQUEST_CAP", 40)
     minutes = int(getattr(module, "AGENT_BUDGET_SECONDS",
                           AGENT_BUDGET_SECONDS)) // 60
-    return (f"run the exploring assembly agent over {datasets} datasets? "
-            f"Billable: at most {requests} model requests in {minutes} "
-            "minutes; every payload carries aggregates only")
+    return (f"run the three-phase assembly session over {datasets} "
+            f"datasets? Billable: at most {requests} model requests in "
+            f"{minutes} minutes; every payload carries aggregates only")
 
 
 def agent_ceiling_lines(module, datasets: int) -> list[str]:
     """The honest panel: the ceilings the agent session runs under."""
-    requests = getattr(module, "AGENT_REQUEST_CAP", 30)
+    requests = getattr(module, "AGENT_REQUEST_CAP", 40)
     merges = getattr(module, "TEST_MERGE_CAP", 40)
     chains = getattr(module, "ASSEMBLE_CAP", 3)
     minutes = int(getattr(module, "AGENT_BUDGET_SECONDS",
                           AGENT_BUDGET_SECONDS)) // 60
-    return [f"RUN the exploring assembly agent over {datasets} datasets.",
+    return [f"RUN the three-phase assembly session over {datasets} "
+            "datasets: relevance, assembly, pinning.",
             "",
             f"Billable ceilings: at most {requests} model requests, "
             f"{merges} test_merge calls, {chains} assemble_and_count "
@@ -2001,14 +2324,21 @@ def agent_ceiling_lines(module, datasets: int) -> list[str]:
 def assembly_agent_pass(survey: Path, metadata_dir: Path,
                         backend: str | None, *,
                         live_flag: bool | None,
-                        run_started: float) -> bool:
-    """Offer the exploring assembly agent, and emit through its findings.
+                        run_started: float,
+                        triage: dict | None = None
+                        ) -> tuple[bool, dict | None]:
+    """Offer the three-phase assembly session, and emit through it.
 
-    Returns True when the agent path ran the emission, so the caller
-    skips today's static path. Returns False on every skip, decline,
-    refusal, empty answer, or failure; the caller then takes today's
-    exact path: the static run, the interpretation offer, and the
-    verification pass.
+    The session reads the sweep ``triage`` and runs relevance,
+    assembly and pinning in one billable sitting. Returns (emitted,
+    session). ``emitted`` True means the agent path ran the emission,
+    so the caller skips today's static path; ``session`` is the
+    run_session result when that emission succeeded, or None when it
+    failed. (False, None) covers every skip, decline, refusal, empty
+    answer, missing ruling, and failure; the caller then takes today's
+    exact path (the static run, the interpretation offer, and the
+    verification pass), and the finalize step falls back to the static
+    membership with no pins.
     """
     ui.step(AGENT_STEP)
     metadata_dir = Path(metadata_dir)
@@ -2017,28 +2347,28 @@ def assembly_agent_pass(survey: Path, metadata_dir: Path,
     except OSError as exc:
         board_row("FAIL", AGENT_STEP,
                   f"could not invalidate the prior result: {exc}")
-        return False
+        return False, None
     if live_flag is False:
         print("   skipped: --no-assemble was given. No model call was made.")
         board_row("skip", AGENT_STEP, "--no-assemble was given")
-        return False
+        return False, None
     stata_dir = _find_stata_dir(survey)
     datasets = sorted(stata_dir.glob("*.dta")) if stata_dir else []
     if len(datasets) < 2:
         print("   skipped: fewer than 2 datasets, so there is nothing "
               "to assemble.")
         board_row("skip", AGENT_STEP, "fewer than 2 datasets")
-        return False
+        return False, None
     if backend is None:
         print("   not run: no model backend.")
         board_row("FAIL" if live_flag is True else "skip", AGENT_STEP,
                   "no model backend")
-        return False
+        return False, None
     refusal = agent_budget_refusal(run_started)
     if refusal:
         print(f"   skipped: {refusal}.")
         board_row("skip", AGENT_STEP, refusal)
-        return False
+        return False, None
     agent_mod, why_not = _load_step_module("assembly_agent",
                                            "relationships")
     if agent_mod is None:
@@ -2046,7 +2376,7 @@ def assembly_agent_pass(survey: Path, metadata_dir: Path,
               f"yet ({why_not}).")
         board_row("FAIL" if live_flag is True else "skip", AGENT_STEP,
                   "module not available")
-        return False
+        return False, None
 
     record_consent = _consent_recorder(metadata_dir, survey.name)
     question = agent_question(len(datasets), agent_mod)
@@ -2061,8 +2391,8 @@ def assembly_agent_pass(survey: Path, metadata_dir: Path,
             print("   skipped: no keyboard, and --assemble-live did not "
                   "arrive. No model call was made.")
             board_row("skip", AGENT_STEP, "no keyboard and no flag")
-            return False
-        ui.confirm_panel("billable model calls: the assembly agent",
+            return False, None
+        ui.confirm_panel("billable model calls: the assembly session",
                          [*agent_ceiling_lines(agent_mod, len(datasets)),
                           "", CONSENT_CONTRACT])
         try:
@@ -2071,31 +2401,32 @@ def assembly_agent_pass(survey: Path, metadata_dir: Path,
             print("   skipped: no keyboard, and --assemble-live did not "
                   "arrive. No model call was made.")
             board_row("skip", AGENT_STEP, "no keyboard and no flag")
-            return False
+            return False, None
         if not ui.is_yes(answer):
             print("   skipped: not confirmed. No model call was made.")
             record_consent(question, False)
             _remove_stale_agent(metadata_dir)
             board_row("skip", AGENT_STEP, "not confirmed")
-            return False
+            return False, None
         record_consent(question, True)
 
     started = time.perf_counter()
     provider = "company" if backend == "wb_gateway" else "anthropic"
     try:
-        result = agent_mod.run_agent(survey, metadata_dir,
-                                     provider=provider,
-                                     stata_dir=stata_dir)
+        result = agent_mod.run_session(survey, metadata_dir,
+                                       triage=triage,
+                                       provider=provider,
+                                       stata_dir=stata_dir)
     except Exception as exc:  # noqa: BLE001 - the fallback path runs
         print(f"   FAILED: {type(exc).__name__}: {exc}. The static path "
               "runs instead.")
         board_row("FAIL", AGENT_STEP, f"failed: {type(exc).__name__}")
-        return False
+        return False, None
     if not isinstance(result, dict):
-        print(f"   FAILED: run_agent returned {type(result).__name__}, "
+        print(f"   FAILED: run_session returned {type(result).__name__}, "
               "not a dict. The static path runs instead.")
         board_row("FAIL", AGENT_STEP, "bad result shape")
-        return False
+        return False, None
 
     status = str(result.get("status") or "")
     hypotheses = [dict(h) for h in (result.get("hypotheses") or [])
@@ -2122,7 +2453,7 @@ def assembly_agent_pass(survey: Path, metadata_dir: Path,
                   "ok" if status == "agent_empty" else "review",
                   AGENT_STEP, reason,
                   format_elapsed(time.perf_counter() - started))
-        return False
+        return False, None
 
     if result.get("salvaged"):
         print(f"   {len(hypotheses)} unsure hypothesis(es) salvaged from "
@@ -2137,9 +2468,11 @@ def assembly_agent_pass(survey: Path, metadata_dir: Path,
               "static path runs instead.")
         log.record("assembly_agent", outcome="failed", **log_fields)
         board_row("FAIL", AGENT_STEP, "hypotheses file not written")
-        return False
+        return False, None
+    exclusions = session_exclusions(result)
     code, new_report = _run_relationships(survey, metadata_dir,
-                                          hypotheses=hyp_file)
+                                          hypotheses=hyp_file,
+                                          excluded=exclusions or None)
     relationships_screen(code, new_report, AGENT_MEASURE_STEP)
     if code != 0:
         print("   the emission run failed, so nothing was recorded. "
@@ -2150,7 +2483,7 @@ def assembly_agent_pass(survey: Path, metadata_dir: Path,
         board_row("FAIL", AGENT_STEP,
                   f"the emission run exited with code {code}",
                   format_elapsed(time.perf_counter() - started))
-        return True
+        return True, None
     block = new_report.get("hypotheses") or {}
     for line in block.get("lines") or []:
         print(f"   {line}")
@@ -2160,11 +2493,10 @@ def assembly_agent_pass(survey: Path, metadata_dir: Path,
                **log_fields)
     _record_investigations(metadata_dir, hypotheses, new_report,
                            source="agent")
-    board_row("ok" if confirmed else "review", AGENT_STEP,
-              f"{len(hypotheses)} hypothesis(es) proposed, {confirmed} "
-              f"confirmed, {rejected} rejected",
+    mark, finding = session_row(result, confirmed, rejected)
+    board_row(mark, AGENT_STEP, finding,
               format_elapsed(time.perf_counter() - started))
-    return True
+    return True, result
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2561,19 +2893,29 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
                                  if durable_out_root != out_root else None,
                                  **write_options)
 
-    # -- variable applicability: which raw variable supplies each concept --
-    applicability_pass(survey, metadata_dir, backend,
-                       live_flag=args.applicability_live,
-                       label_gaps=label_gaps, run_started=run_started)
+    # -- variable applicability: the billable sweep, the session's skim ----
+    triage = applicability_sweep_pass(survey, metadata_dir, backend,
+                                      live_flag=args.applicability_live,
+                                      label_gaps=label_gaps,
+                                      run_started=run_started)
 
-    # -- the assembly agent, or today's static relationships path -----------
-    agent_emitted = assembly_agent_pass(survey, metadata_dir, backend,
-                                        live_flag=args.assemble_live,
-                                        run_started=run_started)
+    # -- the assembly session, or today's static relationships path --------
+    agent_emitted, session = assembly_agent_pass(
+        survey, metadata_dir, backend, live_flag=args.assemble_live,
+        run_started=run_started, triage=triage)
     if agent_emitted:
         # The emission run above is the relationships run, and the
         # one-call interpretation is not offered when the agent ran.
         board_row("skip", INTERPRET_STEP, "the assembly agent ran instead")
+        if session is not None:
+            membership: Any = session_membership(session)
+            pins = session_pins(session)
+        else:
+            # The emission failed, so no current assembly stands, and
+            # no acceptance may claim a place in one.
+            membership, pins = [], None
+        finalize_applicability_pass(survey, metadata_dir, triage,
+                                    membership, pins)
         verify_assembly_pass(survey, metadata_dir,
                              consented_by_flag=args.verify_assembly,
                              run_started=run_started,
@@ -2591,6 +2933,16 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
             interpretation_pass(survey, metadata_dir, backend, report,
                                 live_flag=args.interpret_live)
 
+            # The static pass decides the membership. The current
+            # report is read from disk, because the interpretation may
+            # have replaced it with the measured one, or cleared it.
+            current = load_json(metadata_dir / "dataset_relationships.json")
+            finalize_applicability_pass(
+                survey, metadata_dir, triage,
+                static_membership(current)
+                if isinstance(current, dict) else [],
+                None)
+
             # Only an assembly emitted by the current successful
             # relationship run can remain here. A failed measurement
             # clears it as well.
@@ -2602,6 +2954,9 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
             reason = "the current relationships check failed"
             board_row("skip", INTERPRET_STEP, reason)
             board_row("skip", VERIFY_STEP, reason)
+            # No assembly stands, so no acceptance may claim one.
+            finalize_applicability_pass(survey, metadata_dir, triage,
+                                        [], None)
 
     ui.step("summary")
     print_board()

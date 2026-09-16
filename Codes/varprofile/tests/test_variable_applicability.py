@@ -10,6 +10,11 @@ The suite proves both directions: the pass accepts what it should
 (first match, companions, supersession, cache hits) and refuses what it
 must (shape contradictions, unknown names, duplicate answers), without
 blocking a correct acceptance.
+
+The split-mode classes prove the run_sweep/finalize pair: the triage
+shape, the reopen of a sure acceptance whose dataset left the
+assembly, the pin placement, the fallback with pins=None, and the
+additive-only key contract against a one-shot (build-one era) file.
 """
 from __future__ import annotations
 
@@ -596,6 +601,366 @@ class TestLoneSurvey(unittest.TestCase):
                       result["skipped_datasets"])
         self.assertEqual(result["status"], "nothing_accepted")
         self.assertEqual(result["calls_made"], 1)
+
+
+def happy_script():
+    """The same three answers TestFullRun uses: lstatus, age and
+    wage_no_compen close in visit1, hsize closes and urban goes
+    provisional (shape-downgraded) in household."""
+    return [
+        answer(accept("lstatus", "empstat",
+                      evidence="label Employment status", also=["sex"]),
+               accept("age", "age", evidence="label Age in years"),
+               accept("wage_no_compen", "wage",
+                      evidence="label Monthly wage",
+                      companions=["wage_unit"])),
+        answer(),
+        answer(accept("hsize", "hh_size", evidence="label Household size"),
+               accept("urban", "region",
+                      evidence="label Region, Urban and Rural")),
+    ]
+
+
+class SplitModeBase(ApplicabilityBase):
+    def run_sweep(self, adapter):
+        return va.run_sweep(self.stata_dir, self.metadata_dir, adapter,
+                            schema_root=self.schema_root)
+
+    def finalize(self, triage, membership, pins):
+        return va.finalize(triage, membership, pins, self.metadata_dir)
+
+
+class TestSweepTriage(SplitModeBase):
+    def test_triage_shape_per_dataset(self):
+        # Household answers hsize only, so urban stays unmatched.
+        adapter = FakeAdapter([
+            answer(accept("lstatus", "empstat",
+                          evidence="label Employment status"),
+                   accept("age", "age", evidence="label Age in years"),
+                   accept("wage_no_compen", "wage",
+                          evidence="label Monthly wage",
+                          companions=["wage_unit"])),
+            answer(),
+            answer(accept("hsize", "hh_size",
+                          evidence="label Household size")),
+        ])
+        triage = self.run_sweep(adapter)
+        self.assertEqual(triage["kind"], "applicability_triage")
+        self.assertEqual(set(triage["datasets"]), {V1, V2, HH})
+        v1 = triage["datasets"][V1]
+        self.assertEqual({e["concept"] for e in v1["sure"]},
+                         {"lstatus", "age", "wage_no_compen"})
+        for entry in v1["sure"]:
+            self.assertTrue(entry["evidence"].strip())
+        self.assertEqual(len(v1["variables"]), 9)
+        self.assertEqual(set(v1["not_used"]),
+                         {"hhid", "pid", "persid", "sex", "contact"})
+        hh = triage["datasets"][HH]
+        self.assertEqual([e["concept"] for e in hh["sure"]], ["hsize"])
+        self.assertEqual(set(hh["not_used"]),
+                         {"hhid", "region", "income", "hh_note"})
+        self.assertEqual(
+            [c["concept"] for c in triage["unmatched_concepts"]], ["urban"])
+
+    def test_sweep_writes_the_triage_and_not_the_sidecars(self):
+        # A stale final pair from an earlier run must not survive the
+        # sweep, and the sweep itself writes no final file.
+        for name in (va.SIDECAR_JSON, va.SIDECAR_MD):
+            (self.metadata_dir / name).write_text("stale", encoding="utf-8")
+        triage = self.run_sweep(FakeAdapter(happy_script()))
+        self.assertFalse((self.metadata_dir / va.SIDECAR_JSON).exists())
+        self.assertFalse((self.metadata_dir / va.SIDECAR_MD).exists())
+        path = self.metadata_dir / va.TRIAGE_JSON
+        self.assertTrue(path.is_file())
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(loaded["kind"], "applicability_triage")
+        self.assertEqual(loaded["status"], triage["status"])
+        self.assertEqual(set(loaded["datasets"]), set(triage["datasets"]))
+
+    def test_unsure_refusals_and_conflicts_land_per_dataset(self):
+        adapter = FakeAdapter([
+            answer(accept("lstatus", "empstat", certainty="unsure"),
+                   accept("age", "empstat", certainty="unsure"),
+                   accept("wage_no_compen", "sex")),
+            answer(accept("lstatus", "empstat", certainty="unsure")),
+            answer(accept("urban", "region",
+                          evidence="label Region, Urban and Rural")),
+        ])
+        triage = self.run_sweep(adapter)
+        v1 = triage["datasets"][V1]
+        self.assertEqual({e["concept"] for e in v1["unsure"]},
+                         {"lstatus", "age"})
+        self.assertEqual([r["concept"] for r in v1["shape_refusals"]],
+                         ["wage_no_compen"])
+        self.assertEqual([c["variable"] for c in v1["conflicts"]],
+                         ["empstat"])
+        v2 = triage["datasets"][V2]
+        self.assertEqual([(e["concept"], e.get("role"))
+                          for e in v2["unsure"]],
+                         [("lstatus", "later_unsure")])
+        hh = triage["datasets"][HH]
+        self.assertEqual(hh["sure"], [])
+        self.assertEqual([e["concept"] for e in hh["unsure"]], ["urban"])
+        self.assertTrue(hh["unsure"][0].get("shape_downgraded"))
+
+    def test_the_sweep_shares_the_one_shot_cache(self):
+        first = self.run_sweep(FakeAdapter(happy_script()))
+        self.assertEqual(first["calls_made"], 3)
+        again = self.run_sweep(FakeAdapter([]))
+        self.assertEqual(again["calls_made"], 0)
+        self.assertEqual(again["cache_hits"], 3)
+
+
+class TestFinalize(SplitModeBase):
+    def sweep_happy(self):
+        return self.run_sweep(FakeAdapter(happy_script()))
+
+    def test_a_dropped_dataset_reopens_its_sure(self):
+        # The weight case: hsize was accepted sure in household.dta,
+        # and the assembly did not keep that file.
+        triage = self.sweep_happy()
+        final = self.finalize(triage, [V1, V2], None)
+        hsize = self.concept(final, "hsize")
+        self.assertEqual(hsize["status"], "reopened_out_of_assembly")
+        self.assertIsNone(hsize["acceptance"])
+        kept = hsize["reopened_out_of_assembly"]
+        self.assertEqual(kept["variable"], "hh_size")
+        self.assertEqual(kept["evidence"], "label Household size")
+        membership = final["membership"]
+        self.assertEqual(membership["mode"], "fallback")
+        self.assertEqual(membership["datasets"], [V1, V2])
+        self.assertEqual(membership["dropped_datasets"], [HH])
+        self.assertEqual(
+            [r["concept"] for r in membership["reopened_out_of_assembly"]],
+            ["hsize"])
+        # The sures inside the membership pass through untouched.
+        lstatus = self.concept(final, "lstatus")
+        self.assertEqual(lstatus["status"], "closed")
+        entry = dict(lstatus["acceptance"])
+        self.assertEqual(entry.pop("assembled_column"), "empstat")
+        sweep_entry = self.concept(triage, "lstatus")["acceptance"]
+        self.assertEqual(entry, sweep_entry)
+        # The unsure one stays unsure, flagged outside the assembly.
+        urban = self.concept(final, "urban")
+        self.assertEqual(urban["status"], "provisional")
+        self.assertTrue(urban["acceptance"].get("out_of_assembly"))
+        counts = final["counts"]
+        self.assertEqual(
+            (counts["closed"], counts["provisional"], counts["reopened"],
+             counts["open"]), (3, 1, 1, 0))
+        self.assertEqual(final["status"], "applicability_ready")
+        # The reopened claim is void, so hh_size is not used again;
+        # region stays claimed by the provisional urban.
+        self.assertIn("hh_size", final["not_used"][HH])
+        self.assertNotIn("region", final["not_used"][HH])
+
+    def test_finalize_writes_the_sidecars_once_with_membership(self):
+        triage = self.sweep_happy()
+        json_path = self.metadata_dir / va.SIDECAR_JSON
+        self.assertFalse(json_path.exists())
+        self.finalize(triage, [V1, V2], None)
+        loaded = json.loads(json_path.read_text(encoding="utf-8"))
+        self.assertIn("membership", loaded)
+        self.assertNotIn("kind", loaded)
+        md = (self.metadata_dir / va.SIDECAR_MD).read_text(encoding="utf-8")
+        self.assertIn("## Membership", md)
+        self.assertIn("Reopened out of the assembly", md)
+        self.assertIn("`hsize`", md)
+        self.assertIn("`household.dta`", md)
+
+    def test_finalize_with_pins_places_the_duplicate(self):
+        # Two concepts claimed empstat; the agent pins age to its own
+        # assembled column, and the conflict dissolves.
+        adapter = FakeAdapter([
+            answer(accept("lstatus", "empstat",
+                          evidence="label Employment status"),
+                   accept("age", "empstat", certainty="unsure")),
+            answer(),
+            answer(),
+        ])
+        triage = self.run_sweep(adapter)
+        self.assertEqual(len(triage["conflicts"]), 1)
+        membership = {"datasets": [V1, V2, HH],
+                      "columns": ["empstat", "age", "hh_size", "region"]}
+        pins = [{"concept": "age", "column": "age", "dataset": V1,
+                 "evidence": "the assembled age column"}]
+        final = self.finalize(triage, membership, pins)
+        age = self.concept(final, "age")
+        self.assertEqual(age["status"], "closed")
+        entry = age["acceptance"]
+        self.assertTrue(entry["pinned"])
+        self.assertEqual(entry["variable"], "age")
+        self.assertEqual(entry["assembled_column"], "age")
+        self.assertEqual(entry["certainty"], "sure")
+        # The sweep's unsure claim of empstat stays visible.
+        self.assertEqual(age["sweep_acceptance"]["variable"], "empstat")
+        self.assertEqual(final["conflicts"], [])
+        self.assertEqual(final["membership"]["pins_applied"], ["age"])
+        self.assertEqual(final["membership"]["mode"], "pins")
+        lstatus = self.concept(final, "lstatus")
+        self.assertEqual(lstatus["acceptance"]["variable"], "empstat")
+
+    def test_pin_guards_both_directions(self):
+        triage = self.sweep_happy()
+        membership = {"datasets": [V1, V2, HH],
+                      "columns": ["empstat", "age", "hh_size", "region",
+                                  "wage", "wage_unit"]}
+        pins = [
+            {"concept": "age", "column": "age", "dataset": V1,
+             "evidence": "the assembled age column"},
+            {"concept": "age", "column": "empstat", "evidence": "again"},
+            {"concept": "ghost", "column": "age"},
+            {"concept": "urban", "column": "nope_col", "evidence": "x"},
+            {"concept": "hsize"},
+            {"concept": "wage_no_compen", "column": "wage",
+             "certainty": "sure"},
+        ]
+        final = self.finalize(triage, membership, pins)
+        # The good pin lands.
+        age = self.concept(final, "age")
+        self.assertTrue(age["acceptance"]["pinned"])
+        # The four bad pins are dropped with their notes.
+        notes = {d["note"] for d in final["membership"]["pins_dropped"]}
+        self.assertIn("the concept was pinned more than once; the first "
+                      "pin kept", notes)
+        self.assertIn("names an unknown concept", notes)
+        self.assertIn("names a column outside the assembled file", notes)
+        self.assertIn("names no column", notes)
+        # A dropped pin falls back to the sweep handling.
+        urban = self.concept(final, "urban")
+        self.assertFalse(urban["acceptance"].get("pinned"))
+        self.assertEqual(self.concept(final, "hsize")["status"], "closed")
+        # A sure pin without evidence is downgraded, per the doctrine.
+        wage = self.concept(final, "wage_no_compen")
+        self.assertEqual(wage["acceptance"]["certainty"], "unsure")
+        self.assertTrue(wage["acceptance"].get("pin_downgraded"))
+        self.assertEqual(wage["status"], "provisional")
+
+    def test_fallback_with_no_membership_keeps_everything(self):
+        triage = self.sweep_happy()
+        final = self.finalize(triage, None, None)
+        self.assertEqual(final["membership"]["reopened_out_of_assembly"],
+                         [])
+        self.assertEqual(final["membership"]["dropped_datasets"], [])
+        self.assertIn("no membership was given",
+                      final["membership"]["note"])
+        self.assertEqual(final["counts"]["closed"], 4)
+        entry = self.concept(final, "hsize")["acceptance"]
+        self.assertEqual(entry["assembled_column"], "hh_size")
+
+    def test_the_rename_map_names_the_assembled_column(self):
+        triage = self.sweep_happy()
+        membership = {"datasets": [V1, V2, HH],
+                      "renames": [{"in": V1, "from": "empstat",
+                                   "to": "lstatus_src"}]}
+        final = self.finalize(triage, membership, None)
+        entry = self.concept(final, "lstatus")["acceptance"]
+        # The raw name stays for the workbook; the assembled name is
+        # additive.
+        self.assertEqual(entry["variable"], "empstat")
+        self.assertEqual(entry["assembled_column"], "lstatus_src")
+        self.assertEqual(
+            self.concept(final, "age")["acceptance"]["assembled_column"],
+            "age")
+
+    def test_finalize_reads_the_triage_from_disk(self):
+        self.sweep_happy()
+        final = self.finalize(self.metadata_dir / va.TRIAGE_JSON,
+                              [V1, V2], None)
+        self.assertEqual(self.concept(final, "hsize")["status"],
+                         "reopened_out_of_assembly")
+
+    def test_fallback_parity_with_the_sweep_verdicts(self):
+        # A supersession and a later unsure entry claim their
+        # variables in the sweep. The fallback with a full membership
+        # must reproduce the sweep's not-used pool and conflicts.
+        adapter = FakeAdapter([
+            answer(accept("lstatus", "empstat", certainty="unsure"),
+                   accept("age", "empstat", certainty="unsure")),
+            answer(accept("lstatus", "empstat", certainty="sure",
+                          evidence="label Employment status"),
+                   accept("age", "age", certainty="unsure")),
+            answer(),
+        ])
+        triage = self.run_sweep(adapter)
+        final = self.finalize(triage, None, None)
+        self.assertEqual(final["not_used"], triage["not_used"])
+
+        def norm(conflicts):
+            return [(c["dataset"], c["variable"], sorted(c["concepts"]))
+                    for c in conflicts]
+        self.assertEqual(norm(final["conflicts"]),
+                         norm(triage["conflicts"]))
+        self.assertEqual(final["counts"]["closed"],
+                         triage["counts"]["closed"])
+        self.assertEqual(final["counts"]["provisional"],
+                         triage["counts"]["provisional"])
+
+
+class TestOneShotStillWrites(SplitModeBase):
+    def test_one_shot_removes_a_stale_triage_and_has_no_membership(self):
+        self.run_sweep(FakeAdapter(happy_script()))
+        self.assertTrue((self.metadata_dir / va.TRIAGE_JSON).is_file())
+        result = self.run_pass(FakeAdapter([]))  # answered from cache
+        self.assertEqual(result["status"], "applicability_ready")
+        self.assertFalse((self.metadata_dir / va.TRIAGE_JSON).exists())
+        self.assertTrue((self.metadata_dir / va.SIDECAR_JSON).is_file())
+        self.assertNotIn("membership", result)
+
+
+class TestAdditiveKeys(SplitModeBase):
+    """The final file of the split mode keeps every key a one-shot
+    (build-one era) file carries; new keys are additive only."""
+
+    def test_split_final_is_additive_over_the_one_shot_file(self):
+        self.run_pass(FakeAdapter(happy_script()))
+        json_path = self.metadata_dir / va.SIDECAR_JSON
+        old = json.loads(json_path.read_text(encoding="utf-8"))
+        # The cache serves the sweep, so no adapter call is needed.
+        triage = self.run_sweep(FakeAdapter([]))
+        membership = {"datasets": [V1, V2, HH],
+                      "renames": [{"in": V1, "from": "empstat",
+                                   "to": "lstatus_src"}]}
+        pins = [{"concept": "age", "column": "age", "dataset": V1,
+                 "evidence": "the assembled age column"}]
+        final = self.finalize(triage, membership, pins)
+        new = json.loads(json_path.read_text(encoding="utf-8"))
+        self.assertEqual(new["status"], final["status"])
+        missing = set(old) - set(new)
+        self.assertEqual(missing, set(), "top-level keys went missing")
+        self.assertEqual(set(old["counts"]) - set(new["counts"]), set())
+        new_concepts = {c["concept"]: c for c in new["concepts"]}
+        for concept in old["concepts"]:
+            twin = new_concepts[concept["concept"]]
+            self.assertEqual(set(concept) - set(twin), set(),
+                             concept["concept"])
+            if concept.get("acceptance") and twin.get("acceptance"):
+                self.assertEqual(set(concept["acceptance"])
+                                 - set(twin["acceptance"]), set(),
+                                 concept["concept"])
+        # The workbook loader reads both eras of the file. The two loads
+        # differ where finalize pinned or renamed, and that is correct,
+        # so each load is checked on its own content and the concept
+        # coverage must match between them.
+        import workbook_applicability as wa
+        old_loaded = wa.load_acceptances(old)
+        new_loaded = wa.load_acceptances(new)
+        self.assertTrue(old_loaded, "nothing loaded from the one-shot file")
+        self.assertTrue(new_loaded, "nothing loaded from the final file")
+        self.assertEqual({e["concept"] for e in old_loaded},
+                         {e["concept"] for e in new_loaded})
+        # The pipeline's converter shape: one flat entry per closed or
+        # provisional concept, with concept, dataset and variable.
+        entries = [
+            {"concept": c["concept"], **c["acceptance"]}
+            for c in new["concepts"]
+            if c.get("status") in ("closed", "provisional")
+            and isinstance(c.get("acceptance"), dict)]
+        self.assertEqual(len(entries), 5)
+        for entry in entries:
+            self.assertTrue(str(entry["concept"]).strip())
+            self.assertTrue(str(entry["dataset"]).strip())
+            self.assertTrue(str(entry["variable"]).strip())
 
 
 if __name__ == "__main__":

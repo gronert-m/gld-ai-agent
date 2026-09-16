@@ -18,8 +18,12 @@ The brief reads its facts in this order:
      and the per-dataset layout), dataset_relationships.json
      (issues), assembly_verification.json, merge_investigations.json,
      dataset_interpretation.json, variable_applicability.json
-     (accepted against unmatched concepts), and assembly_agent.json
-     (the agent status and the hypothesis count).
+     (the finalized file's membership section gives accepted,
+     reopened, and not-used counts; the older one-shot shape gives
+     accepted against unmatched), and assembly_agent.json (the
+     status; a three-phase session summary adds files kept, links
+     proven, and concepts pinned, the older shape the hypothesis
+     count).
   3. console.log, only for the stable lines the reports do not carry:
      "Data check for <survey>: <STATE>", "Doc check for <survey>:
      <STATE>", "readiness: <verdict>", and the first error line after
@@ -385,13 +389,18 @@ def _applicability_count(data: dict, key: str, list_name: str):
 
 
 def _applicability_phrase(data: dict) -> str:
-    """The applicability outcome: accepted concepts against unmatched.
+    """The applicability outcome, from either era of the file.
 
-    The counts come from variable_applicability.json, because the
-    pass writes its outcomes into that file. Zero counts still
-    render, because a pass that accepted nothing is news. A record
-    with no readable count returns "" and the brief says nothing.
+    A finalized file carries a "membership" dict, and the phrase then
+    gives the accepted, reopened, and not-used counts. A file without
+    that dict is read the build-one way: accepted concepts against
+    unmatched. Zero counts still render, because a pass that accepted
+    nothing is news. A record with no readable count returns "" and
+    the brief says nothing.
     """
+    membership = data.get("membership")
+    if isinstance(membership, dict):
+        return _final_applicability_phrase(data, membership)
     accepted = _applicability_count(data, "accepted", "acceptances")
     unmatched = _applicability_count(data, "unmatched", "unmatched")
     if accepted is None and unmatched is None:
@@ -400,25 +409,124 @@ def _applicability_phrase(data: dict) -> str:
             f"{unmatched or 0} unmatched.")
 
 
-def _agent_phrase(data: dict) -> str:
-    """The assembly agent outcome: the status and the hypothesis count.
+def _final_applicability_phrase(data: dict, membership: dict) -> str:
+    """The finalized file's counts: accepted, reopened, not used.
 
-    The status and the submission live in assembly_agent.json, the
-    file the agent run writes. The count reads the submission's
-    hypotheses first, then a top-level hypotheses list. A record
-    with no status returns "" and the brief says nothing.
+    Accepted is closed plus provisional from the counts dict; when
+    either number is missing, the concept list's statuses stand in.
+    Reopened falls back to the membership's reopened_out_of_assembly
+    list, not used to the not_used dict. A half-shaped file with no
+    readable count returns "" and the brief says nothing.
+    """
+    counts = data.get("counts")
+    counts = counts if isinstance(counts, dict) else {}
+
+    accepted = None
+    closed = counts.get("closed")
+    provisional = counts.get("provisional")
+    if isinstance(closed, int) and isinstance(provisional, int):
+        accepted = closed + provisional
+    else:
+        concepts = data.get("concepts")
+        if isinstance(concepts, list):
+            accepted = sum(1 for c in concepts if isinstance(c, dict)
+                           and c.get("status") in ("closed",
+                                                   "provisional"))
+
+    reopened = counts.get("reopened")
+    if not isinstance(reopened, int):
+        reopened_list = membership.get("reopened_out_of_assembly")
+        reopened = len(reopened_list) \
+            if isinstance(reopened_list, list) else None
+
+    not_used = counts.get("not_used")
+    if not isinstance(not_used, int):
+        pool = data.get("not_used")
+        not_used = sum(len(v) for v in pool.values()
+                       if isinstance(v, list)) \
+            if isinstance(pool, dict) else None
+
+    if accepted is None and reopened is None and not_used is None:
+        return ""
+    return (f"Applicability: {accepted or 0} concept(s) accepted, "
+            f"{reopened or 0} reopened out of the assembly, "
+            f"{not_used or 0} variable(s) not used.")
+
+
+def _agent_phrase(data: dict) -> str:
+    """The assembly agent outcome, from either era of the file.
+
+    A three-phase session record (it carries a relevance, pins, or
+    phases key) reads as the status plus the phase results: files
+    kept, links proven, concepts pinned. A build-one record reads as
+    the status and the hypothesis count. A record with no status
+    returns "" and the brief says nothing.
     """
     status = str(data.get("status") or "").strip()
     if not status:
         return ""
+    head = f"Assembly agent: {status.replace('_', ' ')}"
+    proven = _hypothesis_count(data)
+    if not any(key in data for key in ("relevance", "pins", "phases")):
+        return f"{head}, {proven} hypothesis(es)."
+    parts = []
+    kept = _kept_file_count(data.get("relevance"))
+    if kept is not None:
+        parts.append(f"{kept} file(s) kept")
+    parts.append(f"{proven} link(s) proven")
+    pinned = _pinned_concept_count(data.get("pins"))
+    if pinned is not None:
+        parts.append(f"{pinned} concept(s) pinned")
+    return head + ", " + ", ".join(parts) + "."
+
+
+def _hypothesis_count(data: dict) -> int:
+    """The accepted hypotheses: the submission's list first, then a
+    top-level list. Each accepted hypothesis is one proven link."""
     submission = data.get("submission")
     hypotheses = submission.get("hypotheses") \
         if isinstance(submission, dict) else None
     if not isinstance(hypotheses, list):
         hypotheses = data.get("hypotheses")
-    count = len(hypotheses) if isinstance(hypotheses, list) else 0
-    return (f"Assembly agent: {status.replace('_', ' ')}, "
-            f"{count} hypothesis(es).")
+    return len(hypotheses) if isinstance(hypotheses, list) else 0
+
+
+def _kept_file_count(relevance) -> int | None:
+    """The phase 1 result: how many files enter the assembly.
+
+    A keep ruling and a bridge ruling both count, because a bridge
+    file is kept to link the others. The keep and bridge lists win;
+    the files list with its per-file rulings stands in. None means
+    no ruling is readable, and the phrase skips the part.
+    """
+    if not isinstance(relevance, dict):
+        return None
+    keep = relevance.get("keep")
+    bridge = relevance.get("bridge")
+    if isinstance(keep, list) and isinstance(bridge, list):
+        return len(keep) + len(bridge)
+    files = relevance.get("files")
+    if isinstance(files, list):
+        return sum(1 for f in files if isinstance(f, dict)
+                   and f.get("ruling") in ("keep", "bridge"))
+    return None
+
+
+def _pinned_concept_count(pins) -> int | None:
+    """The phase 3 result: how many concepts ended pinned.
+
+    The agent's pins and the pass-through pins both count, because
+    both name one column of the assembled output. None means no pin
+    record is readable, and the phrase skips the part.
+    """
+    if not isinstance(pins, dict):
+        return None
+    total = None
+    for key in ("pinned", "pass_through"):
+        section = pins.get(key)
+        if isinstance(section, list):
+            total = (total or 0) + len(section)
+    return total
 
 
 def build_brief(result_dir: Path) -> str:

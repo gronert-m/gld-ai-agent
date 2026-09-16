@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """The brief's lines for the two agentic prep sidecars.
 
-The applicability phrase counts accepted concepts against unmatched
-concepts. The agent phrase states the run status and the hypothesis
-count. Both phrases read only the file that records the outcomes:
-variable_applicability.json for the pass, assembly_agent.json for
-the agent. A brief without either file builds cleanly and says
-nothing about them.
+Each sidecar has two eras. The finalized variable_applicability.json
+carries a membership section, and the phrase gives accepted,
+reopened, and not-used counts. The build-one shape has no membership,
+and the phrase counts accepted concepts against unmatched. The
+three-phase assembly_agent.json carries a session summary, and the
+phrase names the phase results: files kept, links proven, concepts
+pinned. The build-one shape gives the status and the hypothesis
+count. Both phrases read only the file that records the outcomes. A
+brief without either file builds cleanly and says nothing about them.
 """
 from __future__ import annotations
 
@@ -71,6 +74,72 @@ class TestTheApplicabilityPhrase(unittest.TestCase):
                          "2 unmatched.", phrase)
 
 
+class TestTheFinalizedApplicabilityPhrase(unittest.TestCase):
+    """The membership era: accepted, reopened, and not-used counts."""
+
+    def test_the_counts_dict_layout(self) -> None:
+        phrase = digest._applicability_phrase(
+            {"membership": {"reopened_out_of_assembly": []},
+             "counts": {"closed": 3, "provisional": 1, "reopened": 2,
+                        "not_used": 12}})
+        self.assertEqual("Applicability: 4 concept(s) accepted, "
+                         "2 reopened out of the assembly, "
+                         "12 variable(s) not used.", phrase)
+
+    def test_the_lists_stand_in_for_missing_counts(self) -> None:
+        phrase = digest._applicability_phrase({
+            "membership": {"reopened_out_of_assembly": [{}]},
+            "concepts": [
+                {"status": "closed"}, {"status": "provisional"},
+                {"status": "open"},
+                {"status": "reopened_out_of_assembly"}],
+            "not_used": {"a.dta": ["v1", "v2"], "b.dta": ["v3"]}})
+        self.assertEqual("Applicability: 2 concept(s) accepted, "
+                         "1 reopened out of the assembly, "
+                         "3 variable(s) not used.", phrase)
+
+    def test_the_counts_dict_wins_over_the_lists(self) -> None:
+        phrase = digest._applicability_phrase({
+            "membership": {"reopened_out_of_assembly": [{}, {}]},
+            "counts": {"closed": 5, "provisional": 0, "reopened": 0,
+                       "not_used": 1},
+            "concepts": [{"status": "closed"}],
+            "not_used": {"a.dta": ["v1", "v2", "v3"]}})
+        self.assertEqual("Applicability: 5 concept(s) accepted, "
+                         "0 reopened out of the assembly, "
+                         "1 variable(s) not used.", phrase)
+
+    def test_zero_counts_still_render(self) -> None:
+        # A finalized pass that accepted nothing is news.
+        phrase = digest._applicability_phrase(
+            {"membership": {"reopened_out_of_assembly": []},
+             "counts": {"closed": 0, "provisional": 0, "reopened": 0,
+                        "not_used": 0}})
+        self.assertEqual("Applicability: 0 concept(s) accepted, "
+                         "0 reopened out of the assembly, "
+                         "0 variable(s) not used.", phrase)
+
+    def test_an_empty_membership_dict_says_nothing(self) -> None:
+        self.assertEqual("", digest._applicability_phrase(
+            {"membership": {}}))
+
+    def test_a_non_dict_membership_reads_the_old_way(self) -> None:
+        phrase = digest._applicability_phrase(
+            {"membership": "broken",
+             "counts": {"accepted": 4, "unmatched": 2}})
+        self.assertEqual("Applicability: 4 concept(s) accepted, "
+                         "2 unmatched.", phrase)
+
+    def test_malformed_sections_use_what_is_readable(self) -> None:
+        phrase = digest._applicability_phrase(
+            {"membership": {"reopened_out_of_assembly": [{}]},
+             "counts": "broken", "concepts": "broken",
+             "not_used": ["wrong", "shape"]})
+        self.assertEqual("Applicability: 0 concept(s) accepted, "
+                         "1 reopened out of the assembly, "
+                         "0 variable(s) not used.", phrase)
+
+
 class TestTheAgentPhrase(unittest.TestCase):
     def test_a_submitted_run(self) -> None:
         phrase = digest._agent_phrase(
@@ -104,6 +173,78 @@ class TestTheAgentPhrase(unittest.TestCase):
                          "0 hypothesis(es).", phrase)
 
 
+class TestTheSessionAgentPhrase(unittest.TestCase):
+    """The three-phase era: files kept, links proven, concepts pinned."""
+
+    def test_a_full_submitted_session(self) -> None:
+        phrase = digest._agent_phrase({
+            "status": "submitted",
+            "relevance": {"keep": ["a.dta", "b.dta"],
+                          "bridge": ["c.dta"],
+                          "set_aside": ["d.dta"]},
+            "submission": {"hypotheses": [{}, {}]},
+            "pins": {"status": "submitted",
+                     "pass_through": [{}, {}], "pinned": [{}],
+                     "unresolved": []},
+            "phases": [{"phase": 1}, {"phase": 2}, {"phase": 3}]})
+        self.assertEqual("Assembly agent: submitted, 3 file(s) kept, "
+                         "2 link(s) proven, 3 concept(s) pinned.",
+                         phrase)
+
+    def test_salvaged_pins_count_the_pass_through(self) -> None:
+        phrase = digest._agent_phrase({
+            "status": "partial_from_journal",
+            "relevance": {"keep": ["a.dta"], "bridge": [],
+                          "set_aside": []},
+            "hypotheses": [{}],
+            "pins": {"status": "salvaged", "pass_through": [{}, {}],
+                     "pinned": [], "unresolved": [{}]}})
+        self.assertEqual("Assembly agent: partial from journal, "
+                         "1 file(s) kept, 1 link(s) proven, "
+                         "2 concept(s) pinned.", phrase)
+
+    def test_the_files_list_stands_in_for_the_ruling_lists(self) -> None:
+        phrase = digest._agent_phrase({
+            "status": "submitted",
+            "relevance": {"files": [
+                {"file": "a.dta", "ruling": "keep"},
+                {"file": "b.dta", "ruling": "set_aside"},
+                {"file": "c.dta", "ruling": "bridge"}]},
+            "hypotheses": [{}],
+            "pins": {"pass_through": [{}], "pinned": []}})
+        self.assertEqual("Assembly agent: submitted, 2 file(s) kept, "
+                         "1 link(s) proven, 1 concept(s) pinned.",
+                         phrase)
+
+    def test_an_early_failure_names_what_it_can(self) -> None:
+        # The session died before a relevance ruling. The phrase
+        # skips the unknown phases and stays honest about the links.
+        phrase = digest._agent_phrase({
+            "status": "no_relevance", "relevance": None,
+            "submission": None, "hypotheses": [], "pins": None,
+            "phases": [{"phase": 1, "outcome": "capped"}]})
+        self.assertEqual("Assembly agent: no relevance, "
+                         "0 link(s) proven.", phrase)
+
+    def test_malformed_phase_records_do_not_crash(self) -> None:
+        phrase = digest._agent_phrase({
+            "status": "submitted", "relevance": "broken",
+            "pins": 7, "hypotheses": "broken",
+            "phases": "broken"})
+        self.assertEqual("Assembly agent: submitted, "
+                         "0 link(s) proven.", phrase)
+
+    def test_a_build_one_record_keeps_the_old_phrase(self) -> None:
+        # No relevance, pins, or phases key: the record is from the
+        # single-phase era and the hypothesis wording stands.
+        phrase = digest._agent_phrase(
+            {"status": "submitted",
+             "submission": {"hypotheses": [{}, {}]}})
+        self.assertEqual("Assembly agent: submitted, 2 hypothesis(es).",
+                         phrase)
+        self.assertNotIn("kept", phrase)
+
+
 class TestTheHeadline(unittest.TestCase):
     def test_both_reports_are_headline_sources(self) -> None:
         self.assertIn("variable_applicability.json",
@@ -131,6 +272,25 @@ class TestTheHeadline(unittest.TestCase):
             (Path("assembly_agent.json"), {}),
         ])
         self.assertEqual([], lines)
+
+    def test_integrated_records_join_the_headlines(self) -> None:
+        lines = digest._headline_lines([
+            (Path("variable_applicability.json"),
+             {"membership": {"reopened_out_of_assembly": [{}]},
+              "counts": {"closed": 4, "provisional": 0, "reopened": 1,
+                         "not_used": 6}}),
+            (Path("assembly_agent.json"),
+             {"status": "submitted",
+              "relevance": {"keep": ["a.dta"], "bridge": [],
+                            "set_aside": ["b.dta"]},
+              "hypotheses": [{}],
+              "pins": {"pass_through": [{}, {}], "pinned": [{}]}}),
+        ])
+        self.assertIn("- Applicability: 4 concept(s) accepted, "
+                      "1 reopened out of the assembly, "
+                      "6 variable(s) not used.", lines)
+        self.assertIn("- Assembly agent: submitted, 1 file(s) kept, "
+                      "1 link(s) proven, 3 concept(s) pinned.", lines)
 
 
 class BriefOnDisk(unittest.TestCase):
@@ -179,6 +339,42 @@ class BriefOnDisk(unittest.TestCase):
                       "3 unmatched.", brief)
         self.assertIn("- Assembly agent: submitted, 2 hypothesis(es).",
                       brief)
+
+    def test_fresh_integrated_sidecars_produce_both_phrases(self) -> None:
+        fresh = self.started + 10
+        self.write_artifact(
+            "metadata/variable_applicability.json",
+            {"status": "applicability_ready",
+             "membership": {"mode": "pins", "datasets": ["a.dta"],
+                            "dropped_datasets": ["b.dta"],
+                            "renames": [],
+                            "reopened_out_of_assembly": [{}],
+                            "pins_applied": ["wage"],
+                            "pins_dropped": []},
+             "counts": {"closed": 7, "provisional": 2, "reopened": 1,
+                        "open": 3, "not_used": 20, "pinned": 1}},
+            fresh)
+        self.write_artifact(
+            "metadata/assembly_agent.json",
+            {"status": "submitted",
+             "relevance": {"keep": ["a.dta", "c.dta"],
+                           "bridge": ["d.dta"], "set_aside": ["b.dta"]},
+             "submission": {"hypotheses": [{}, {}]},
+             "hypotheses": [{}, {}],
+             "pins": {"status": "submitted", "pass_through": [{}, {}],
+                      "pinned": [{}, {}, {}], "unresolved": []},
+             "phases": [
+                 {"phase": 1, "name": "relevance", "outcome": "ruled"},
+                 {"phase": 2, "name": "assembly",
+                  "outcome": "submitted"},
+                 {"phase": 3, "name": "pinning", "outcome": "pinned"}]},
+            fresh)
+        brief = digest.build_brief(self.result)
+        self.assertIn("- Applicability: 9 concept(s) accepted, "
+                      "1 reopened out of the assembly, "
+                      "20 variable(s) not used.", brief)
+        self.assertIn("- Assembly agent: submitted, 3 file(s) kept, "
+                      "2 link(s) proven, 5 concept(s) pinned.", brief)
 
     def test_absent_sidecars_leave_the_brief_clean(self) -> None:
         brief = digest.build_brief(self.result)

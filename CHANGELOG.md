@@ -17,6 +17,27 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-16: The session rules relevance first, assembles second, pins last
+
+**What changed.** The prep run follows one order now. The cheap
+applicability sweep triages every variable. The agent session rules
+each file keep, bridge, or set aside. The assembly is built from the
+files that earned it, and a set-aside file takes no part in the emitted
+do-files; its report entry says the agent set it aside and why. Each
+GLD concept is pinned only after the membership is known, and the final
+variable_applicability.json is written once, after the pins.
+
+**Why.** The old order pinned a concept before anyone knew which files
+survive into the assembly. A pin could name a column the assembled file
+does not hold, while the usable duplicate sat marked "not used".
+
+**What you will see.** The board carries the sweep row, the session row
+naming its three phases, and the emission row with a set-aside count
+when there is one. When a concept reopens because its dataset dropped
+out, a finalize row appears and the report names the reopened concepts.
+Every fallback path behaves as before, and an out-of-assembly
+acceptance is never shipped as accepted.
+
 ## 2026-09-16: The assembly agent proves every merge before it ships
 
 **What changed.** Harmonization prep gains an assembly agent, behind

@@ -31,9 +31,24 @@ propose_from_documents and interpret_datasets ride. Model calls are
 billable. The caller gates them behind a typed yes or a recorded remote
 consent; this module never asks. One single-shot call covers one
 dataset; the answer cache makes a repeat run free.
+
+The module offers two modes:
+
+  * The one-shot mode: ``run_applicability`` sweeps every dataset and
+    writes the two sidecars itself, as before.
+  * The split mode for the integrated session: ``run_sweep`` does the
+    same sweep but writes only ``applicability_triage.json``. The
+    caller then runs the assembly, and ``finalize`` merges the triage
+    with the assembly membership and the agent's pins, and writes the
+    two sidecars ONCE. A sure acceptance whose dataset did not survive
+    the assembly is never written as accepted; it is listed as
+    reopened_out_of_assembly with its evidence kept. The final JSON
+    keeps every key the one-shot file carries and adds a "membership"
+    section, so the workbook writer reads both files the same way.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -196,7 +211,15 @@ class ApplicabilityContracts:
 CACHE_NAME = "applicability_answers.json"
 SIDECAR_JSON = "variable_applicability.json"
 SIDECAR_MD = "variable_applicability.md"
-OUTPUT_NAMES = (SIDECAR_JSON, SIDECAR_MD)
+TRIAGE_JSON = "applicability_triage.json"
+# The step's whole invalidation list. A stale triage must not outlive
+# a newer run any more than a stale sidecar may.
+OUTPUT_NAMES = (SIDECAR_JSON, SIDECAR_MD, TRIAGE_JSON)
+
+# The status a finalize gives a concept whose sure acceptance points at
+# a dataset the assembly did not keep. The evidence stays on the
+# concept; the acceptance is not written as accepted.
+REOPENED_STATUS = "reopened_out_of_assembly"
 
 
 # ---------------------------------------------------------------------------
@@ -678,7 +701,7 @@ def _fresh_state() -> dict[str, Any]:
 
 def run_applicability(stata_dir: Path, metadata_dir: Path, adapter: Any,
                       schema_root: Path | None = None) -> dict[str, Any]:
-    """The whole applicability pass for one survey.
+    """The whole applicability pass for one survey, in one shot.
 
     The adapter is any object with ``classify(packet) -> outcome``
     where the outcome has ``obj`` and ``valid``; the tests inject a
@@ -689,9 +712,20 @@ def run_applicability(stata_dir: Path, metadata_dir: Path, adapter: Any,
     sidecars itself, on every status, so an earlier run's acceptances
     never outlive a run that produced none.
     """
-    stata_dir = Path(stata_dir)
     metadata_dir = Path(metadata_dir)
     remove_stale_outputs(metadata_dir)
+    result = _sweep(stata_dir, metadata_dir, adapter, schema_root)
+    _finish(result, metadata_dir)
+    return result
+
+
+def _sweep(stata_dir: Path, metadata_dir: Path, adapter: Any,
+           schema_root: Path | None = None) -> dict[str, Any]:
+    """The sweep engine both modes share: the scan, the cache, the
+    greedy first-accept rule, and the shape check. It writes nothing;
+    the callers own the writes."""
+    stata_dir = Path(stata_dir)
+    metadata_dir = Path(metadata_dir)
     atomic, derived, schema_hash = load_schema(schema_root)
     result: dict[str, Any] = {
         "survey": "",
@@ -712,17 +746,19 @@ def run_applicability(stata_dir: Path, metadata_dir: Path, adapter: Any,
         "cache_hits": 0,
         "calls": [],
         "counts": {},
+        # Variable names per scanned dataset. Names are metadata and
+        # already travel in the packets; finalize reads this to
+        # recompute the not-used pool after a reopen or a pin.
+        "dataset_variables": {},
     }
     if not atomic:
         result["status"] = "no_schema"
-        _finish(result, metadata_dir)
         return result
 
     datasets, skipped = discover_datasets(stata_dir, metadata_dir)
     result["skipped_datasets"] = skipped
     if not datasets:
         result["status"] = "no_datasets"
-        _finish(result, metadata_dir)
         return result
     result["survey"] = str(datasets[0]["summary"].get("survey")
                            or stata_dir.name)
@@ -746,6 +782,7 @@ def run_applicability(stata_dir: Path, metadata_dir: Path, adapter: Any,
         used.setdefault(name, set())
         claims.setdefault(name, {})
         scan["variable_names"] = [p["name"] for p in profiles]
+        result["dataset_variables"][name] = scan["variable_names"]
 
         open_concepts = [c for c in atomic
                          if states[c["name"]]["status"] != "closed"]
@@ -945,6 +982,355 @@ def run_applicability(stata_dir: Path, metadata_dir: Path, adapter: Any,
         result["status"] = "applicability_ready"
     else:
         result["status"] = "nothing_accepted"
+    return result
+
+
+# ---------------------------------------------------------------------------
+# the split mode: run_sweep, then the assembly, then finalize
+# ---------------------------------------------------------------------------
+
+
+def _dataset_key(name: Any) -> str:
+    """The join key for a dataset name: the basename, casefolded. It
+    accepts names written on either platform."""
+    return str(name or "").replace("\\", "/").rsplit("/", 1)[-1].casefold()
+
+
+def build_triage(result: dict[str, Any]) -> dict[str, Any]:
+    """The triage view of one sweep result.
+
+    The triage carries the whole sweep result, so finalize can rebuild
+    the final file from the triage alone. On top of it sit a "kind"
+    marker, the unmatched concepts, and a per-dataset view: the sure
+    acceptances with their evidence, the unsure ones, the conflicts,
+    the shape refusals, and the not-used pool. A dataset without a
+    not_used key carries no verdict, because its call failed.
+    """
+    triage = dict(result)
+    triage["kind"] = "applicability_triage"
+    view: dict[str, dict[str, Any]] = {}
+
+    def bucket(name: str) -> dict[str, Any]:
+        return view.setdefault(name, {
+            "variables": [], "sure": [], "unsure": [],
+            "conflicts": [], "shape_refusals": []})
+
+    for name, names in (result.get("dataset_variables") or {}).items():
+        bucket(name)["variables"] = list(names)
+    for concept in result.get("concepts") or []:
+        entry = concept.get("acceptance")
+        if isinstance(entry, dict):
+            side = "sure" if entry.get("certainty") == "sure" else "unsure"
+            bucket(str(entry.get("dataset")))[side].append(
+                {"concept": concept["concept"], **entry})
+        for later in concept.get("later_unsure") or []:
+            bucket(str(later.get("dataset")))["unsure"].append(
+                {"concept": concept["concept"], **later,
+                 "role": "later_unsure"})
+        for refusal in concept.get("shape_refusals") or []:
+            bucket(str(refusal.get("dataset")))["shape_refusals"].append(
+                {"concept": concept["concept"], **refusal})
+    for conflict in result.get("conflicts") or []:
+        bucket(str(conflict.get("dataset")))["conflicts"].append(
+            dict(conflict))
+    for name, unused in (result.get("not_used") or {}).items():
+        bucket(name)["not_used"] = list(unused)
+    triage["datasets"] = view
+    triage["unmatched_concepts"] = [
+        {"concept": c["concept"], "module": c["module"], "label": c["label"]}
+        for c in result.get("concepts") or [] if c.get("status") == "open"]
+    return triage
+
+
+def run_sweep(stata_dir: Path, metadata_dir: Path, adapter: Any,
+              schema_root: Path | None = None) -> dict[str, Any]:
+    """Phase 1 of the split mode: the sweep without the final write.
+
+    It does everything run_applicability does except the final
+    JSON/.md write. It removes the step's stale outputs first, so
+    yesterday's final file cannot stand beside today's triage, then
+    writes the triage to ``applicability_triage.json`` and returns it.
+    The caller runs the assembly and hands the triage to ``finalize``.
+    """
+    metadata_dir = Path(metadata_dir)
+    remove_stale_outputs(metadata_dir)
+    result = _sweep(stata_dir, metadata_dir, adapter, schema_root)
+    triage = build_triage(result)
+    _write_atomic(metadata_dir / TRIAGE_JSON,
+                  json.dumps(triage, indent=2, default=str) + "\n")
+    _record_runlog(result, metadata_dir, kind="applicability_sweep")
+    return triage
+
+
+def _normalize_membership(membership: Any) -> dict[str, Any] | None:
+    """One shape for the membership, or None when every dataset stays.
+
+    The caller may pass a plain list of surviving dataset names, or a
+    dict with "datasets", an optional "renames" list in the emission
+    report's shape ({"in": dataset, "from": column, "to": column}),
+    and an optional "columns" list naming the assembled file's
+    columns. When "columns" is given, a pin outside it is dropped.
+    """
+    if membership is None:
+        return None
+    if isinstance(membership, dict):
+        names = [str(n) for n in membership.get("datasets") or []]
+        raw_renames = [r for r in (membership.get("renames")
+                                   or membership.get("renames_needed")
+                                   or []) if isinstance(r, dict)]
+        columns = membership.get("columns")
+    else:
+        names = [str(n) for n in membership]
+        raw_renames = []
+        columns = None
+    rename_map: dict[tuple[str, str], str] = {}
+    for rename in raw_renames:
+        from_name = str(rename.get("from") or "")
+        to_name = str(rename.get("to") or "")
+        if from_name and to_name:
+            rename_map[(_dataset_key(rename.get("in")), from_name)] = to_name
+    return {
+        "names": names,
+        "name_set": {_dataset_key(n) for n in names},
+        "renames": raw_renames,
+        "rename_map": rename_map,
+        "columns": ({str(c) for c in columns}
+                    if isinstance(columns, (list, tuple, set)) else None),
+    }
+
+
+def _pin_acceptance(pin: dict[str, Any]) -> dict[str, Any]:
+    """The acceptance entry one pin lands as. The sweep's doctrine
+    holds here too: a sure acceptance without evidence does not
+    exist."""
+    evidence = str(pin.get("evidence") or "")
+    certainty = pin.get("certainty")
+    if certainty not in ("sure", "unsure"):
+        certainty = "sure" if evidence.strip() else "unsure"
+    entry: dict[str, Any] = {
+        "dataset": str(pin.get("dataset") or ""),
+        "variable": pin["column"],
+        "companions": [], "also_plausible": [],
+        "certainty": certainty,
+        "evidence": evidence,
+        "pinned": True,
+        "assembled_column": pin["column"],
+    }
+    if certainty == "sure" and not evidence.strip():
+        entry["certainty"] = "unsure"
+        entry["pin_downgraded"] = ["a sure pin must cite its evidence"]
+    return entry
+
+
+def finalize(triage: dict[str, Any] | Path | str, membership: Any,
+             pins: list[dict[str, Any]] | None,
+             out_paths: Path | str) -> dict[str, Any]:
+    """Phase 3 of the split mode: merge, then write ONCE.
+
+    ``triage`` is the dict run_sweep returned, or the path of
+    ``applicability_triage.json``. ``membership`` names the datasets
+    the assembly kept, with the emission report's rename map (see
+    ``_normalize_membership``); None keeps every scanned dataset.
+    ``pins`` are the agent's decisions, one per concept: {"concept",
+    "column" (the post-assembly name), optional "dataset",
+    "certainty", "evidence"}. ``pins=None`` is the fallback with no
+    agent. ``out_paths`` is the metadata directory; the two sidecars
+    land there.
+
+    The merge rules:
+      * A sure sweep acceptance whose dataset survived passes through
+        untouched; the rename map only adds its post-assembly name as
+        "assembled_column".
+      * A sure acceptance whose dataset did not survive is NOT written
+        as accepted. The concept's status becomes
+        reopened_out_of_assembly, and the entry with its evidence
+        stays on the concept.
+      * An unsure acceptance stays unsure. Outside the membership it
+        carries "out_of_assembly": true.
+      * A pin lands as the concept's acceptance under its
+        post-assembly column name. A pin that names an unknown
+        concept, repeats a concept, lacks a column, or names a column
+        outside membership["columns"] is dropped with a note, never
+        silently.
+
+    The conflicts, the not-used pool, the counts and the status are
+    recomputed from the acceptances that stand. The final JSON keeps
+    every key the one-shot file carries and adds the "membership"
+    section, so the workbook writer reads both files the same way.
+    """
+    metadata_dir = Path(out_paths)
+    if isinstance(triage, (str, Path)):
+        triage = json.loads(Path(triage).read_text(encoding="utf-8"))
+    result = copy.deepcopy(dict(triage))
+    result.pop("kind", None)
+    result.pop("datasets", None)
+    result.pop("unmatched_concepts", None)
+    member = _normalize_membership(membership)
+
+    scanned = [str(e.get("dataset")) for e in result.get("scan_order") or []]
+    if member is None:
+        surviving = list(scanned)
+        surviving_set = {_dataset_key(n) for n in scanned}
+        rename_map: dict[tuple[str, str], str] = {}
+        columns = None
+        renames: list[dict[str, str]] = []
+    else:
+        surviving = member["names"]
+        surviving_set = member["name_set"]
+        rename_map = member["rename_map"]
+        columns = member["columns"]
+        renames = member["renames"]
+
+    concepts = [c for c in result.get("concepts") or []
+                if isinstance(c, dict)]
+    known = {str(c.get("concept")) for c in concepts}
+
+    # The pins: first per concept, the greedy rule again.
+    pin_by_concept: dict[str, dict[str, Any]] = {}
+    pins_dropped: list[dict[str, Any]] = []
+    for pin in (pins or []):
+        if not isinstance(pin, dict):
+            pins_dropped.append({"pin": str(pin), "note": "not an object"})
+            continue
+        concept_name = str(pin.get("concept") or "")
+        column = str(pin.get("column") or pin.get("variable") or "")
+        words = f"{concept_name or '?'} -> {column or '?'}"
+        if not concept_name or concept_name not in known:
+            pins_dropped.append({"pin": words,
+                                 "note": "names an unknown concept"})
+            continue
+        if not column:
+            pins_dropped.append({"pin": words, "note": "names no column"})
+            continue
+        if columns is not None and column not in columns:
+            pins_dropped.append({
+                "pin": words,
+                "note": "names a column outside the assembled file"})
+            continue
+        if concept_name in pin_by_concept:
+            pins_dropped.append({
+                "pin": words,
+                "note": "the concept was pinned more than once; the "
+                        "first pin kept"})
+            continue
+        pin_by_concept[concept_name] = {**pin, "column": column}
+
+    reopened: list[dict[str, Any]] = []
+    pins_applied: list[str] = []
+    for concept in concepts:
+        name = str(concept.get("concept"))
+        pin = pin_by_concept.get(name)
+        if pin is not None:
+            old = concept.get("acceptance")
+            if isinstance(old, dict):
+                # The pin decides, and the sweep's entry stays
+                # visible; evidence is never silently dropped.
+                concept["sweep_acceptance"] = old
+            entry = _pin_acceptance(pin)
+            concept["acceptance"] = entry
+            concept["status"] = ("closed" if entry["certainty"] == "sure"
+                                 else "provisional")
+            pins_applied.append(name)
+            continue
+        entry = concept.get("acceptance")
+        if not isinstance(entry, dict):
+            continue
+        inside = _dataset_key(entry.get("dataset")) in surviving_set
+        if entry.get("certainty") == "sure" and not inside:
+            concept["status"] = REOPENED_STATUS
+            concept["acceptance"] = None
+            concept[REOPENED_STATUS] = {
+                **entry,
+                "reason": "the dataset is not in the assembly membership"}
+            reopened.append({
+                "concept": name, "dataset": entry.get("dataset"),
+                "variable": entry.get("variable"),
+                "certainty": entry.get("certainty"),
+                "evidence": entry.get("evidence", "")})
+        elif inside:
+            entry["assembled_column"] = rename_map.get(
+                (_dataset_key(entry.get("dataset")),
+                 str(entry.get("variable"))),
+                str(entry.get("variable")))
+        else:
+            entry["out_of_assembly"] = True
+
+    # Recompute the claims from the entries that stand, then the
+    # conflicts and the not-used pool. The recorded history claims
+    # too, as in the sweep: a superseded provisional and the later
+    # unsure entries keep their variables out of not-used. A reopened
+    # acceptance and a pin-superseded one claim nothing. A dataset
+    # that carried no verdict in the sweep still carries none.
+    claims: dict[str, dict[str, list[str]]] = {}
+    for concept in concepts:
+        recorded: list[dict[str, Any]] = []
+        entry = concept.get("acceptance")
+        if (isinstance(entry, dict)
+                and concept.get("status") in ("closed", "provisional")):
+            recorded.append(entry)
+        before = concept.get("provisional_before")
+        if isinstance(before, dict):
+            recorded.append(before)
+        recorded.extend(e for e in concept.get("later_unsure") or []
+                        if isinstance(e, dict))
+        for item in recorded:
+            dataset = str(item.get("dataset") or "")
+            for used_name in ([str(item.get("variable"))]
+                              + [str(c)
+                                 for c in item.get("companions") or []]):
+                claims.setdefault(dataset, {}).setdefault(used_name, [])
+                if concept["concept"] not in claims[dataset][used_name]:
+                    claims[dataset][used_name].append(concept["concept"])
+    result["conflicts"] = [
+        {"dataset": dataset, "variable": variable,
+         "concepts": claims[dataset][variable]}
+        for dataset in sorted(claims)
+        for variable in sorted(claims[dataset])
+        if len(claims[dataset][variable]) > 1]
+    variables_of = result.get("dataset_variables") or {}
+    for name in list(result.get("not_used") or {}):
+        names = variables_of.get(name)
+        if names is None:
+            continue
+        claimed = set(claims.get(name, {}))
+        result["not_used"][name] = [v for v in names if v not in claimed]
+
+    if concepts:
+        closed = sum(1 for c in concepts if c.get("status") == "closed")
+        provisional = sum(1 for c in concepts
+                          if c.get("status") == "provisional")
+        counts = dict(result.get("counts") or {})
+        counts.update({
+            "closed": closed,
+            "provisional": provisional,
+            "reopened": len(reopened),
+            "open": len(concepts) - closed - provisional - len(reopened),
+            "not_used": sum(len(v) for v
+                            in (result.get("not_used") or {}).values()),
+            "conflicts": len(result["conflicts"]),
+            "pinned": len(pins_applied),
+        })
+        result["counts"] = counts
+        if result.get("status") not in ("no_schema", "no_datasets",
+                                        "all_calls_failed"):
+            result["status"] = ("applicability_ready"
+                                if closed or provisional
+                                else "nothing_accepted")
+
+    result["membership"] = {
+        "mode": "fallback" if pins is None else "pins",
+        "datasets": surviving,
+        "dropped_datasets": [n for n in scanned
+                             if _dataset_key(n) not in surviving_set],
+        "renames": renames,
+        "reopened_out_of_assembly": reopened,
+        "pins_applied": pins_applied,
+        "pins_dropped": pins_dropped,
+    }
+    if member is None:
+        result["membership"]["note"] = ("no membership was given; every "
+                                        "scanned dataset stays")
+    result["finalized_at_utc"] = datetime.now(timezone.utc).isoformat()
     _finish(result, metadata_dir)
     return result
 
@@ -958,10 +1344,12 @@ def _finish(result: dict[str, Any], metadata_dir: Path) -> None:
     _record_runlog(result, metadata_dir)
 
 
-def _record_runlog(result: dict[str, Any], metadata_dir: Path) -> None:
-    """One runlog entry of kind ``applicability``. The log must never
-    stop the run; runlog.record already swallows its own failures, and
-    this wrapper swallows the import too."""
+def _record_runlog(result: dict[str, Any], metadata_dir: Path,
+                   kind: str = "applicability") -> None:
+    """One runlog entry, of kind ``applicability`` for a finished pass
+    and ``applicability_sweep`` for the split mode's first half. The
+    log must never stop the run; runlog.record already swallows its
+    own failures, and this wrapper swallows the import too."""
     try:
         readiness = str(CODES / "readiness")
         if readiness not in sys.path:
@@ -972,7 +1360,7 @@ def _record_runlog(result: dict[str, Any], metadata_dir: Path) -> None:
         status = result.get("status")
         runlog.RunLog(metadata_dir, "data",
                       str(result.get("survey") or "")).record(
-            "applicability",
+            kind,
             outcome=("done" if status in ("applicability_ready",
                                           "nothing_accepted")
                      else str(status)),
@@ -1001,10 +1389,11 @@ def _write_atomic(path: Path, text: str) -> None:
 
 
 def remove_stale_outputs(metadata_dir: Path) -> list[str]:
-    """Remove this step's sidecars from an earlier run. Returns what
-    went. The pipeline calls this when a run declines or skips the
-    step, so yesterday's acceptances never read as today's. The folder
-    itself is left alone."""
+    """Remove this step's outputs from an earlier run: the two
+    sidecars and the triage. Returns what went. The pipeline calls
+    this when a run declines or skips the step, so yesterday's
+    acceptances never read as today's. The folder itself is left
+    alone."""
     metadata_dir = Path(metadata_dir)
     removed = []
     for name in OUTPUT_NAMES:
@@ -1057,6 +1446,42 @@ def write_sidecars(result: dict[str, Any],
         f"answered from cache: {result.get('cache_hits', 0)}",
         "",
     ]
+    membership = result.get("membership")
+    if membership:
+        lines += ["## Membership", "",
+                  "The assembly kept these datasets. A sure acceptance "
+                  "outside them was reopened, not written as accepted.",
+                  ""]
+        kept = ", ".join(f"`{cell(n)}`"
+                         for n in membership.get("datasets") or [])
+        lines.append(f"- Kept: {kept or 'none'}")
+        dropped_sets = membership.get("dropped_datasets") or []
+        if dropped_sets:
+            lines.append("- Set aside: "
+                         + ", ".join(f"`{cell(n)}`" for n in dropped_sets))
+        if membership.get("renames"):
+            lines.append("- Renames applied by the assembly: "
+                         f"{len(membership['renames'])}")
+        if membership.get("pins_applied"):
+            lines.append("- Pinned by the agent: "
+                         + ", ".join(f"`{cell(n)}`"
+                                     for n in membership["pins_applied"]))
+        for item in membership.get("pins_dropped") or []:
+            lines.append(f"- Pin dropped: {cell(item.get('pin'))}: "
+                         f"{cell(item.get('note'))}")
+        lines.append("")
+        reopened = membership.get("reopened_out_of_assembly") or []
+        if reopened:
+            lines += ["### Reopened out of the assembly", "",
+                      "The sweep accepted these, but their dataset is "
+                      "not in the assembled output. The evidence is "
+                      "kept; a person must place each concept again.", ""]
+            for item in reopened:
+                lines.append(f"- `{cell(item.get('concept'))}` <- "
+                             f"`{cell(item.get('variable'))}` in "
+                             f"`{cell(item.get('dataset'))}`: "
+                             f"{cell(item.get('evidence'))}")
+            lines.append("")
     if result.get("failures"):
         lines += ["## Failed dataset calls", "",
                   "A failed dataset leaves every concept open and "
