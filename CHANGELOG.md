@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-16: Keep live progress moving after diagnostic requests
+## 2026-09-16: Keep live progress moving after diagnostic requests (`cfab941`)
 
 **What changed.** The watcher can send saved progress after the independent
 diagnostic task changes the mailbox. It combines only diagnostic-file changes
