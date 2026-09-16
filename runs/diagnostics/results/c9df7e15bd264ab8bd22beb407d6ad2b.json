@@ -1,0 +1,279 @@
+{
+  "version": 1,
+  "id": "c9df7e15bd264ab8bd22beb407d6ad2b",
+  "request": {
+    "version": 1,
+    "id": "c9df7e15bd264ab8bd22beb407d6ad2b",
+    "operation": "snapshot",
+    "machine": "PCACL-9BKHST3",
+    "run_id": "20260916-161817-full-prep-fresh",
+    "sample_seconds": 20,
+    "created_at": "2026-09-16T16:40:48.799428+00:00",
+    "expires_at": "2026-09-16T16:55:48.799428+00:00"
+  },
+  "request_sha": "8a56c774c0b25c7f6c202af36442343433cc1c4c",
+  "finished_at": "2026-09-16T16:42:15.993030+00:00",
+  "snapshot": {
+    "collected_at": "2026-09-16T16:41:21+00:00",
+    "repo": "C:\\Users\\wb510859\\GitHub\\gld-ai-agent",
+    "run_id": "20260916-161817-full-prep-fresh",
+    "exit_code": 0,
+    "issues": [],
+    "notes": [
+      "Metadata timestamps mark saved boundaries, not progress within a scan; old outputs may have been invalidated.",
+      "Process attribution requires repository-qualified pipeline script paths or their process tree; relative-path-only launches may be unavailable.",
+      "CPU is cumulative per process. Deltas use PID plus creation time; a missing second observation may mean exit or changed visibility.",
+      "No CPU change, quiet logs, or unchanged timestamps alone do not establish a hang."
+    ],
+    "git": {
+      "exit_code": 0,
+      "text": "## harmonization-prep...origin/harmonization-prep\n M runs/results/20260916-161817-full-prep-fresh/status.json\n M runs/results/20260916-161817-full-prep-fresh/watcher.log\n",
+      "truncated": false,
+      "timed_out": false,
+      "last_output": "## harmonization-prep...origin/harmonization-prep\n M runs/results/20260916-161817-full-prep-fresh/status.json\n M runs/results/20260916-161817-full-prep-fresh/watcher.log"
+    },
+    "files_sampled_at": "2026-09-16T16:41:22+00:00",
+    "files": [
+      {
+        "path": "runs/watcher.log",
+        "available": true,
+        "bytes": 536393,
+        "modified_at": "2026-09-16T16:40:28.987549+00:00",
+        "text": "2026-09-16T12:32:20-04:00 git commit: [harmonization-prep 2a3a493] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:32:20-04:00 git commit:  3 files changed, 21 insertions(+), 6 deletions(-)\n2026-09-16T12:32:20-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/console.log', CRLF will be replaced by LF the next time Git touches it\n2026-09-16T12:32:26-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T12:32:26-04:00 git push exited 124\n2026-09-16T12:32:26-04:00 progress is saved locally; upload will be retried.\n2026-09-16T12:33:18-04:00 git rev-list: 0\n2026-09-16T12:33:19-04:00 git commit: [harmonization-prep 24681b5] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:33:19-04:00 git commit:  2 files changed, 10 insertions(+), 2 deletions(-)\n2026-09-16T12:33:25-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T12:33:25-04:00 git push exited 124\n2026-09-16T12:33:25-04:00 progress is saved locally; upload will be retried.\n2026-09-16T12:34:18-04:00 git rev-list: 0\n2026-09-16T12:34:20-04:00 git commit: [harmonization-prep 93722a6] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:34:20-04:00 git commit:  2 files changed, 8 insertions(+), 2 deletions(-)\n2026-09-16T12:34:26-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T12:34:26-04:00 git push exited 124\n2026-09-16T12:34:26-04:00 progress is saved locally; upload will be retried.\n2026-09-16T12:35:19-04:00 git rev-list: 0\n2026-09-16T12:35:20-04:00 git commit: [harmonization-prep f67a11d] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:35:20-04:00 git commit:  2 files changed, 8 insertions(+), 2 deletions(-)\n2026-09-16T12:35:25-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T12:35:25-04:00 git push exited 124\n2026-09-16T12:35:25-04:00 progress is saved locally; upload will be retried.\n2026-09-16T12:36:20-04:00 git rev-list: 0\n2026-09-16T12:36:21-04:00 git commit: [harmonization-prep c9ddad6] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:36:21-04:00 git commit:  2 files changed, 8 insertions(+), 2 deletions(-)\n2026-09-16T12:36:26-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T12:36:26-04:00 git push exited 124\n2026-09-16T12:36:27-04:00 progress is saved locally; upload will be retried.\n2026-09-16T12:37:20-04:00 git rev-list: 0\n2026-09-16T12:37:21-04:00 git commit: [harmonization-prep 7c166e3] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:37:21-04:00 git commit:  2 files changed, 8 insertions(+), 2 deletions(-)\n2026-09-16T12:37:27-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T12:37:27-04:00 git push exited 124\n2026-09-16T12:37:27-04:00 progress is saved locally; upload will be retried.\n2026-09-16T12:38:20-04:00 git rev-list: 0\n2026-09-16T12:38:21-04:00 git commit: [harmonization-prep e31441e] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:38:21-04:00 git commit:  2 files changed, 8 insertions(+), 2 deletions(-)\n2026-09-16T12:38:27-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T12:38:27-04:00 git push exited 124\n2026-09-16T12:38:27-04:00 progress is saved locally; upload will be retried.\n2026-09-16T12:39:21-04:00 git rev-list: 0\n2026-09-16T12:39:22-04:00 git commit: [harmonization-prep c321e97] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:39:22-04:00 git commit:  2 files changed, 8 insertions(+), 2 deletions(-)\n2026-09-16T12:39:27-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T12:39:27-04:00 git push:    e31441e..c321e97  harmonization-prep -> harmonization-prep\n2026-09-16T12:40:21-04:00 git rev-list: 0\n2026-09-16T12:40:23-04:00 git commit: [harmonization-prep 7d1d9d0] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:40:23-04:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)\n2026-09-16T12:40:28-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T12:40:28-04:00 git push exi",
+        "truncated": true
+      },
+      {
+        "path": "runs/.last_tick.txt",
+        "available": true,
+        "bytes": 117,
+        "modified_at": "2026-09-16T16:41:21.983991+00:00",
+        "text": "last tick: 2026-09-16T12:41:21-04:00\nrunning 20260916-161817-full-prep-fresh: variable completeness; 1330s elapsed",
+        "truncated": false
+      },
+      {
+        "path": "runs/results/20260916-161817-full-prep-fresh/status.json",
+        "available": true,
+        "bytes": 1170,
+        "modified_at": "2026-09-16T16:41:21.960110+00:00",
+        "status": {
+          "id": "20260916-161817-full-prep-fresh",
+          "state": "running",
+          "started_at": "2026-09-16T16:19:11.118036+00:00",
+          "updated_at": "2026-09-16T16:41:21.948659+00:00",
+          "current_stage": "variable completeness",
+          "elapsed_seconds": 1330.777,
+          "pid": 41388,
+          "watcher_pid": 30436,
+          "console_bytes": 1994
+        },
+        "text": "{\"id\": \"20260916-161817-full-prep-fresh\", \"state\": \"running\", \"started_at\": \"2026-09-16T16:19:11.118036+00:00\", \"updated_at\": \"2026-09-16T16:41:21.948659+00:00\", \"current_stage\": \"variable completeness\", \"elapsed_seconds\": 1330.777, \"pid\": 41388, \"watcher_pid\": 30436, \"console_bytes\": 1994}"
+      },
+      {
+        "path": "runs/results/20260916-161817-full-prep-fresh/console.log",
+        "available": true,
+        "bytes": 1994,
+        "modified_at": "2026-09-16T16:32:07.196793+00:00",
+        "text": "Temporary output alias: Y:\\ -> C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\nharmonization prep · IND_1999_EUS · 2026-09-16 12:19\nreports: C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\n--force given, proceeding anyway: data-check's last recorded run was REVIEW, not clean; doc-review's last recorded run was never run, not clean.\n\n=== variable and categories profile ===\n   Creating the variable and category profiles.\n   Checking 15 input dataset(s).\n   Profiling 1/15: Block3-sch10--Household-Characteristics-records.dta\n   Profiling 2/15: Block31-sch10-Indebtedness-rural-labour-households-Records.dta\n   Profiling 3/15: Block4-sch10-and-10dot1-Records-combined.dta\n   Profiling 4/15: Block4-sch10-persons-demographic-migration-records.dta\n   Profiling 5/15: Block51-sch10-Persons-usual-principal-activity-Records.dta\n   Profiling 6/15: Block51-sch10-and-10dot1-Records-combined.dta\n   Profiling 7/15: Block52-sch10-Persons-subsidiary-activity-Records.dta\n   Profiling 8/15: Block52-sch10-and-10dot1-Records-combined.dta\n   Profiling 9/15: Block53-sch10-Persons-daily-activity-time-disposition-Records.dta\n   Profiling 10/15: Block53-sch10-and-10dot1-Records-combined.dta\n   Profiling 11/15: Block6-sch10-persons-unemployed-7daysweek-Records.dta\n   Profiling 12/15: Block71-sch10-Persons-availability-for-work-Records.dta\n   Profiling 13/15: Block72-sch10-Persons-change-of-work-Records.dta\n   Profiling 14/15: Block8-sch10-Females-domestic-duties-Records.dta\n   Profiling 15/15: India_occup_correspondences.dta\n   Building a fresh workbook from raw profiles; prior reviews are not carried forward.\n   Verifying inputs and workbook before publication.\n   15 dataset(s) profiled. Compiled in Y:\\varprofile\\output\\ind_1999_eus_raw_harmonizer_workbook.xlsx\n\n=== variable completeness ===",
+        "truncated": false
+      },
+      {
+        "path": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\interpretation_hypotheses.json",
+        "available": true,
+        "bytes": 5913,
+        "modified_at": "2026-09-15T15:56:42.532246+00:00",
+        "scope": "survey metadata timestamps only"
+      },
+      {
+        "path": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\dataset_relationships.json",
+        "available": true,
+        "bytes": 114975,
+        "modified_at": "2026-09-15T16:23:19.277040+00:00",
+        "scope": "survey metadata timestamps only"
+      },
+      {
+        "path": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\assembly_verification.json",
+        "available": false,
+        "reason": "not present",
+        "scope": "survey metadata timestamps only"
+      }
+    ],
+    "processes": {
+      "availability": "available",
+      "requested_sample_seconds": 20,
+      "samples": [
+        {
+          "available": true,
+          "sampled_at": "2026-09-16T16:41:35.0120296Z",
+          "processes": [
+            {
+              "working_set_bytes": 15609856,
+              "name": "conhost.exe",
+              "parent_pid": 30436,
+              "cpu_seconds": 0.96875,
+              "pid": 10216,
+              "created_at": "2026-09-16T16:19:02.1427590Z",
+              "role": "pipeline descendant"
+            },
+            {
+              "working_set_bytes": 11911168,
+              "name": "git.exe",
+              "parent_pid": 30436,
+              "cpu_seconds": 0.078125,
+              "pid": 20484,
+              "created_at": "2026-09-16T16:41:23.4326410Z",
+              "role": "pipeline descendant"
+            },
+            {
+              "working_set_bytes": 33394688,
+              "name": "python.exe",
+              "parent_pid": 33328,
+              "cpu_seconds": 46.296875,
+              "pid": 30436,
+              "created_at": "2026-09-16T16:19:02.0168420Z",
+              "role": "watcher ancestor"
+            },
+            {
+              "working_set_bytes": 12324864,
+              "name": "git.exe",
+              "parent_pid": 40556,
+              "cpu_seconds": 0.125,
+              "pid": 31140,
+              "created_at": "2026-09-16T16:41:23.7416770Z",
+              "role": "pipeline descendant"
+            },
+            {
+              "working_set_bytes": 13414400,
+              "name": "git.exe",
+              "parent_pid": 20484,
+              "cpu_seconds": 0.171875,
+              "pid": 40556,
+              "created_at": "2026-09-16T16:41:23.5736040Z",
+              "role": "pipeline descendant"
+            },
+            {
+              "working_set_bytes": 413872128,
+              "name": "python.exe",
+              "parent_pid": 30436,
+              "cpu_seconds": 1103.03125,
+              "pid": 41388,
+              "created_at": "2026-09-16T16:19:11.1573730Z",
+              "role": "harmonization-prep"
+            },
+            {
+              "working_set_bytes": 14422016,
+              "name": "git-remote-https.exe",
+              "parent_pid": 31140,
+              "cpu_seconds": 0.203125,
+              "pid": 44004,
+              "created_at": "2026-09-16T16:41:23.8924540Z",
+              "role": "pipeline descendant"
+            }
+          ],
+          "process_count": 7,
+          "truncated": false,
+          "scheduled_task": {
+            "last_run_time": "2026-09-16T16:41:01.0000000Z",
+            "last_task_result": 2147946720,
+            "name": "GLD watcher",
+            "next_run_time": "2026-09-16T16:42:00.0000000Z",
+            "state": "Running"
+          },
+          "task_error": null
+        },
+        {
+          "available": true,
+          "sampled_at": "2026-09-16T16:42:14.3642576Z",
+          "processes": [
+            {
+              "working_set_bytes": 15609856,
+              "name": "conhost.exe",
+              "parent_pid": 30436,
+              "cpu_seconds": 0.96875,
+              "pid": 10216,
+              "created_at": "2026-09-16T16:19:02.1427590Z",
+              "role": "pipeline descendant"
+            },
+            {
+              "working_set_bytes": 33357824,
+              "name": "python.exe",
+              "parent_pid": 33328,
+              "cpu_seconds": 47.359375,
+              "pid": 30436,
+              "created_at": "2026-09-16T16:19:02.0168420Z",
+              "role": "watcher ancestor"
+            },
+            {
+              "working_set_bytes": 838549504,
+              "name": "python.exe",
+              "parent_pid": 30436,
+              "cpu_seconds": 1130.65625,
+              "pid": 41388,
+              "created_at": "2026-09-16T16:19:11.1573730Z",
+              "role": "harmonization-prep"
+            }
+          ],
+          "process_count": 3,
+          "truncated": false,
+          "scheduled_task": {
+            "last_run_time": "2026-09-16T16:42:01.0000000Z",
+            "last_task_result": 2147946720,
+            "name": "GLD watcher",
+            "next_run_time": "2026-09-16T16:43:00.0000000Z",
+            "state": "Running"
+          },
+          "task_error": null
+        }
+      ],
+      "changes": [
+        {
+          "pid": 10216,
+          "created_at": "2026-09-16T16:19:02.1427590Z",
+          "change": "present_in_both_samples",
+          "cpu_delta_seconds": 0.0
+        },
+        {
+          "pid": 20484,
+          "created_at": "2026-09-16T16:41:23.4326410Z",
+          "change": "not_seen_in_second_sample"
+        },
+        {
+          "pid": 30436,
+          "created_at": "2026-09-16T16:19:02.0168420Z",
+          "change": "present_in_both_samples",
+          "cpu_delta_seconds": 1.062
+        },
+        {
+          "pid": 31140,
+          "created_at": "2026-09-16T16:41:23.7416770Z",
+          "change": "not_seen_in_second_sample"
+        },
+        {
+          "pid": 40556,
+          "created_at": "2026-09-16T16:41:23.5736040Z",
+          "change": "not_seen_in_second_sample"
+        },
+        {
+          "pid": 41388,
+          "created_at": "2026-09-16T16:19:11.1573730Z",
+          "change": "present_in_both_samples",
+          "cpu_delta_seconds": 27.625
+        },
+        {
+          "pid": 44004,
+          "created_at": "2026-09-16T16:41:23.8924540Z",
+          "change": "not_seen_in_second_sample"
+        }
+      ]
+    },
+    "scheduled_task": {
+      "last_run_time": "2026-09-16T16:42:01.0000000Z",
+      "last_task_result": 2147946720,
+      "name": "GLD watcher",
+      "next_run_time": "2026-09-16T16:43:00.0000000Z",
+      "state": "Running"
+    },
+    "scheduled_task_sampled_at": "2026-09-16T16:42:14.3642576Z",
+    "elapsed_seconds": 54.266,
+    "console": "Read-only mailbox diagnostic at 2026-09-16T16:41:21+00:00\n\nRun: 20260916-161817-full-prep-fresh\n\nCPU deltas describe observed activity; no increase alone does not establish a hang.\n\nGit status:\n## harmonization-prep...origin/harmonization-prep\n M runs/results/20260916-161817-full-prep-fresh/status.json\n M runs/results/20260916-161817-full-prep-fresh/watcher.log\n\n\nPID 10216 (created 2026-09-16T16:19:02.1427590Z): CPU +0 seconds between samples.\n\nPID 20484 (created 2026-09-16T16:41:23.4326410Z): not seen in the second sample (exit or changed visibility).\n\nPID 30436 (created 2026-09-16T16:19:02.0168420Z): CPU +1.062 seconds between samples.\n\nPID 31140 (created 2026-09-16T16:41:23.7416770Z): not seen in the second sample (exit or changed visibility).\n\nPID 40556 (created 2026-09-16T16:41:23.5736040Z): not seen in the second sample (exit or changed visibility).\n\nPID 41388 (created 2026-09-16T16:19:11.1573730Z): CPU +27.625 seconds between samples.\n\nPID 44004 (created 2026-09-16T16:41:23.8924540Z): not seen in the second sample (exit or changed visibility).\n\nProcess sample: {\"available\": true, \"sampled_at\": \"2026-09-16T16:41:35.0120296Z\", \"processes\": [{\"working_set_bytes\": 15609856, \"name\": \"conhost.exe\", \"parent_pid\": 30436, \"cpu_seconds\": 0.96875, \"pid\": 10216, \"created_at\": \"2026-09-16T16:19:02.1427590Z\", \"role\": \"pipeline descendant\"}, {\"working_set_bytes\": 11911168, \"name\": \"git.exe\", \"parent_pid\": 30436, \"cpu_seconds\": 0.078125, \"pid\": 20484, \"created_at\": \"2026-09-16T16:41:23.4326410Z\", \"role\": \"pipeline descendant\"}, {\"working_set_bytes\": 33394688, \"name\": \"python.exe\", \"parent_pid\": 33328, \"cpu_seconds\": 46.296875, \"pid\": 30436, \"created_at\": \"2026-09-16T16:19:02.0168420Z\", \"role\": \"watcher ancestor\"}, {\"working_set_bytes\": 12324864, \"name\": \"git.exe\", \"parent_pid\": 40556, \"cpu_seconds\": 0.125, \"pid\": 31140, \"created_at\": \"2026-09-16T16:41:23.7416770Z\", \"role\": \"pipeline descendant\"}, {\"working_set_bytes\": 13414400, \"name\": \"git.exe\", \"parent_pid\": 20484, \"cpu_seconds\": 0.171875, \"pid\": 40556, \"created_at\": \"2026-09-16T16:41:23.5736040Z\", \"role\": \"pipeline descendant\"}, {\"working_set_bytes\": 413872128, \"name\": \"python.exe\", \"parent_pid\": 30436, \"cpu_seconds\": 1103.03125, \"pid\": 41388, \"created_at\": \"2026-09-16T16:19:11.1573730Z\", \"role\": \"harmonization-prep\"}, {\"working_set_bytes\": 14422016, \"name\": \"git-remote-https.exe\", \"parent_pid\": 31140, \"cpu_seconds\": 0.203125, \"pid\": 44004, \"created_at\": \"2026-09-16T16:41:23.8924540Z\", \"role\": \"pipeline descendant\"}], \"process_count\": 7, \"truncated\": false, \"scheduled_task\": {\"last_run_time\": \"2026-09-16T16:41:01.0000000Z\", \"last_task_result\": 2147946720, \"name\": \"GLD watcher\", \"next_run_time\": \"2026-09-16T16:42:00.0000000Z\", \"state\": \"Running\"}, \"task_error\": null}\n\nProcess sample: {\"available\": true, \"sampled_at\": \"2026-09-16T16:42:14.3642576Z\", \"processes\": [{\"working_set_bytes\": 15609856, \"name\": \"conhost.exe\", \"parent_pid\": 30436, \"cpu_seconds\": 0.96875, \"pid\": 10216, \"created_at\": \"2026-09-16T16:19:02.1427590Z\", \"role\": \"pipeline descendant\"}, {\"working_set_bytes\": 33357824, \"name\": \"python.exe\", \"parent_pid\": 33328, \"cpu_seconds\": 47.359375, \"pid\": 30436, \"created_at\": \"2026-09-16T16:19:02.0168420Z\", \"role\": \"watcher ancestor\"}, {\"working_set_bytes\": 838549504, \"name\": \"python.exe\", \"parent_pid\": 30436, \"cpu_seconds\": 1130.65625, \"pid\": 41388, \"created_at\": \"2026-09-16T16:19:11.1573730Z\", \"role\": \"harmonization-prep\"}], \"process_count\": 3, \"truncated\": false, \"scheduled_task\": {\"last_run_time\": \"2026-09-16T16:42:01.0000000Z\", \"last_task_result\": 2147946720, \"name\": \"GLD watcher\", \"next_run_time\": \"2026-09-16T16:43:00.0000000Z\", \"state\": \"Running\"}, \"task_error\": null}\n\nruns/watcher.log: 2026-09-16T12:32:20-04:00 git commit: [harmonization-prep 2a3a493] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:32:20-04:00 git commit:  3 files changed, 21 insertions(+), 6 deletions(-)\n2026-09-16T12:32:20-04:00 git commit: warning: in the working copy of 'runs/results/20260916-161817-full-prep-fresh/console.log', CRLF will be replaced by LF the next time Git touches it\n2026-09-16T12:32:26-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T12:32:26-04:00 git push exited 124\n2026-09-16T12:32:26-04:00 progress is saved locally; upload will be retried.\n2026-09-16T12:33:18-04:00 git rev-list: 0\n2026-09-16T12:33:19-04:00 git commit: [harmonization-prep 24681b5] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:33:19-04:00 git commit:  2 files changed, 10 insertions(+), 2 deletions(-)\n2026-09-16T12:33:25-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T12:33:25-04:00 git push exited 124\n2026-09-16T12:33:25-04:00 progress is saved locally; upload will be retried.\n2026-09-16T12:34:18-04:00 git rev-list: 0\n2026-09-16T12:34:20-04:00 git commit: [harmonization-prep 93722a6] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:34:20-04:00 git commit:  2 files changed, 8 insertions(+), 2 deletions(-)\n2026-09-16T12:34:26-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T12:34:26-04:00 git push exited 124\n2026-09-16T12:34:26-04:00 progress is saved locally; upload will be retried.\n2026-09-16T12:35:19-04:00 git rev-list: 0\n2026-09-16T12:35:20-04:00 git commit: [harmonization-prep f67a11d] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:35:20-04:00 git commit:  2 files changed, 8 insertions(+), 2 deletions(-)\n2026-09-16T12:35:25-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T12:35:25-04:00 git push exited 124\n2026-09-16T12:35:25-04:00 progress is saved locally; upload will be retried.\n2026-09-16T12:36:20-04:00 git rev-list: 0\n2026-09-16T12:36:21-04:00 git commit: [harmonization-prep c9ddad6] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:36:21-04:00 git commit:  2 files changed, 8 insertions(+), 2 deletions(-)\n2026-09-16T12:36:26-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T12:36:26-04:00 git push exited 124\n2026-09-16T12:36:27-04:00 progress is saved locally; upload will be retried.\n2026-09-16T12:37:20-04:00 git rev-list: 0\n2026-09-16T12:37:21-04:00 git commit: [harmonization-prep 7c166e3] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:37:21-04:00 git commit:  2 files changed, 8 insertions(+), 2 deletions(-)\n2026-09-16T12:37:27-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T12:37:27-04:00 git push exited 124\n2026-09-16T12:37:27-04:00 progress is saved locally; upload will be retried.\n2026-09-16T12:38:20-04:00 git rev-list: 0\n2026-09-16T12:38:21-04:00 git commit: [harmonization-prep e31441e] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:38:21-04:00 git commit:  2 files changed, 8 insertions(+), 2 deletions(-)\n2026-09-16T12:38:27-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T12:38:27-04:00 git push exited 124\n2026-09-16T12:38:27-04:00 progress is saved locally; upload will be retried.\n2026-09-16T12:39:21-04:00 git rev-list: 0\n2026-09-16T12:39:22-04:00 git commit: [harmonization-prep c321e97] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:39:22-04:00 git commit:  2 files changed, 8 insertions(+), 2 deletions(-)\n2026-09-16T12:39:27-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T12:39:27-04:00 git push:    e31441e..c321e97  harmonization-prep -> harmonization-prep\n2026-09-16T12:40:21-04:00 git rev-list: 0\n2026-09-16T12:40:23-04:00 git commit: [harmonization-prep 7d1d9d0] Run progress: 20260916-161817-full-prep-fresh\n2026-09-16T12:40:23-04:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)\n2026-09-16T12:40:28-04:00 git push: git exceeded 5s; delivery is pending\n2026-09-16T12:40:28-04:00 git push exi\n\nruns/.last_tick.txt: last tick: 2026-09-16T12:41:21-04:00\nrunning 20260916-161817-full-prep-fresh: variable completeness; 1330s elapsed\n\nruns/results/20260916-161817-full-prep-fresh/status.json: {\"id\": \"20260916-161817-full-prep-fresh\", \"state\": \"running\", \"started_at\": \"2026-09-16T16:19:11.118036+00:00\", \"updated_at\": \"2026-09-16T16:41:21.948659+00:00\", \"current_stage\": \"variable completeness\", \"elapsed_seconds\": 1330.777, \"pid\": 41388, \"watcher_pid\": 30436, \"console_bytes\": 1994}\n\nruns/results/20260916-161817-full-prep-fresh/console.log: Temporary output alias: Y:\\ -> C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\nharmonization prep · IND_1999_EUS · 2026-09-16 12:19\nreports: C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\n--force given, proceeding anyway: data-check's last recorded run was REVIEW, not clean; doc-review's last recorded run was never run, not clean.\n\n=== variable and categories profile ===\n   Creating the variable and category profiles.\n   Checking 15 input dataset(s).\n   Profiling 1/15: Block3-sch10--Household-Characteristics-records.dta\n   Profiling 2/15: Block31-sch10-Indebtedness-rural-labour-households-Records.dta\n   Profiling 3/15: Block4-sch10-and-10dot1-Records-combined.dta\n   Profiling 4/15: Block4-sch10-persons-demographic-migration-records.dta\n   Profiling 5/15: Block51-sch10-Persons-usual-principal-activity-Records.dta\n   Profiling 6/15: Block51-sch10-and-10dot1-Records-combined.dta\n   Profiling 7/15: Block52-sch10-Persons-subsidiary-activity-Records.dta\n   Profiling 8/15: Block52-sch10-and-10dot1-Records-combined.dta\n   Profiling 9/15: Block53-sch10-Persons-daily-activity-time-disposition-Records.dta\n   Profiling 10/15: Block53-sch10-and-10dot1-Records-combined.dta\n   Profiling 11/15: Block6-sch10-persons-unemployed-7daysweek-Records.dta\n   Profiling 12/15: Block71-sch10-Persons-availability-for-work-Records.dta\n   Profiling 13/15: Block72-sch10-Persons-change-of-work-Records.dta\n   Profiling 14/15: Block8-sch10-Females-domestic-duties-Records.dta\n   Profiling 15/15: India_occup_correspondences.dta\n   Building a fresh workbook from raw profiles; prior reviews are not carried forward.\n   Verifying inputs and workbook before publication.\n   15 dataset(s) profiled. Compiled in Y:\\varprofile\\output\\ind_1999_eus_raw_harmonizer_workbook.xlsx\n\n=== variable completeness ===\n\nC:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\interpretation_hypotheses.json: 2026-09-15T15:56:42.532246+00:00\n\nC:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\dataset_relationships.json: 2026-09-15T16:23:19.277040+00:00\n\nC:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\assembly_verification.json: not present\n\nMetadata timestamps mark saved boundaries, not progress within a scan; old outputs may have been invalidated.\n\nProcess attribution requires repository-qualified pipeline script paths or their process tree; relative-path-only launches may be unavailable.\n\nCPU is cumulative per process. Deltas use PID plus creation time; a missing second observation may mean exit or changed visibility.\n\nNo CPU change, quiet logs, or unchanged timestamps alone do not establish a hang."
+  }
+}
