@@ -232,3 +232,48 @@ def test_progress_and_final_commits_preserve_unrelated_staged_edit(mailbox):
     assert box.git(box.worker, "diff", "--cached", "--name-only").stdout.splitlines() == ["unrelated.txt"]
     assert box.git(box.worker, "show", ":unrelated.txt").stdout == "unrelated staged edit\n"
     assert remote_text(box, "unrelated.txt") == "original\n"
+
+
+def test_concurrent_diagnostic_does_not_block_new_live_snapshots(mailbox):
+    box = mailbox
+    process = start_watcher(box)
+    try:
+        initial = wait_until(lambda: running_snapshot(box),
+                             description="first live snapshot")
+        box.git(box.sender, "pull", "--ff-only", "-q")
+        path = "runs/diagnostics/requests/current.json"
+        diagnostic = box.sender / path
+        diagnostic.parent.mkdir(parents=True)
+        diagnostic.write_text('{"read_only": true}\n')
+        box.git(box.sender, "add", "--", path)
+        box.git(box.sender, "commit", "-q", "-m", "Concurrent diagnostic")
+
+        def send_diagnostic():
+            if box.git(box.sender, "push", "-q", check=False).returncode == 0:
+                return True
+            box.git(box.sender, "pull", "--rebase", "-q")
+            return False
+
+        wait_until(send_diagnostic, description="concurrent diagnostic push")
+
+        def newer_snapshot_after_merge():
+            events = git_events(box)
+            if not any("commit-tree" in event["args"] and event["returncode"] == 0
+                       and event["child_active"] for event in events):
+                return False
+            status = running_snapshot(box)
+            return status and status["elapsed_seconds"] > initial["elapsed_seconds"]
+
+        wait_until(newer_snapshot_after_merge, description="new live snapshot after diagnostic merge")
+        assert process.poll() is None
+        assert not (box.worker / path).exists()
+        assert remote_text(box, path) == '{"read_only": true}\n'
+        assert not any(event["child_active"] and any(
+            arg in {"pull", "rebase", "merge", "reset", "checkout", "stash"}
+            for arg in event["args"]) for event in git_events(box))
+    finally:
+        exit_code = release_and_finish(box, process)
+    assert exit_code == 0, (box.root / "watcher-output.log").read_text(encoding="utf-8")
+    assert json.loads(remote_text(box, STATUS_PATH))["state"] == "completed"
+    assert remote_text(box, CONSOLE_PATH).splitlines()[-1] == "child finished"
+    assert remote_text(box, path) == '{"read_only": true}\n'

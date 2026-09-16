@@ -97,9 +97,19 @@ Later ticks retry saved results even when there are no new requests;
 they do not rerun the analysis to resend its output.
 
 Progress uploads never pull or rebase while a child is using the code.
-If another machine pushes meanwhile, progress remains local until
-the finished run can reconcile and deliver its results. Git calls
-have time limits so an unavailable connection cannot wait forever.
+If the independent diagnostic task pushes meanwhile, the watcher can
+fetch the remote commit and publish a merge made entirely as Git objects.
+It accepts only regular files under `runs/diagnostics/` (or an empty net
+diff after temporary diagnostics are deleted), checks the resulting tree,
+and leaves the live checkout, index, and open console files unchanged.
+The local branch joins that published history after the command finishes.
+
+Incoming code, configuration, pipeline requests or result changes wait
+until the child exits. Local diagnostic conflicts, unsupported Git
+`merge-tree --write-tree`, timeouts, and another concurrent push also defer
+publication safely; later observations retry without rerunning the pipeline.
+No merge-abort or index-lock cleanup is needed for these object-only merges.
+Git calls have time limits so an unavailable connection cannot wait forever.
 
 An interrupted watcher leaves partial console output and its last
 valid status. A later tick checks the recorded processes before

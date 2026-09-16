@@ -17,6 +17,24 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-16: Keep live progress moving after diagnostic requests
+
+**What changed.** The watcher can send saved progress after the independent
+diagnostic task changes the mailbox. It combines only diagnostic-file changes
+with its saved output, without changing the local files or staged edits used
+by the running command. Program changes and other mailbox updates still wait
+until the command finishes.
+
+**Why.** A diagnostic request could make every later progress upload fail until
+the run ended, even though the analysis was healthy and its local console kept
+growing. Updating the whole checkout during that run could replace code before
+the command finished using it.
+
+**What you will see.** Diagnostic requests and live progress can both arrive
+while a run continues. A conflict, timeout or unsupported Git version keeps the
+output local for a later retry; it never restarts the analysis or leaves an
+unfinished local merge to repair.
+
 ## 2026-09-16: Rebuild workbooks explicitly and apply current label recoveries (`15933db`)
 
 **What changed.** Prep can rebuild a fresh workbook from the existing raw data
