@@ -1,0 +1,415 @@
+{
+  "survey": "IND_1999_EUS",
+  "interpreted_at_utc": "2026-09-15T15:55:37.791840+00:00",
+  "status": "proposals_ready",
+  "calls_made": 1,
+  "cache_hits": 0,
+  "calls": [
+    {
+      "input_tokens": 49054,
+      "output_tokens": 5049,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    }
+  ],
+  "documents_used": [
+    {
+      "file": "IND_1999_EUS_V01_M\\Doc\\Questionnaires\\NSS-55 Round-schedule-10.pdf",
+      "chars": 25000,
+      "note": ""
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V02_A_GLD\\Doc\\Questionnaires\\NSS-55 Round-schedule-10.pdf",
+      "chars": 25000,
+      "note": ""
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V03_A_GLD\\Doc\\Questionnaires\\NSS-55 Round-schedule-10.pdf",
+      "chars": 25000,
+      "note": ""
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V04_A_GLD\\Doc\\Questionnaires\\NSS-55 Round-schedule-10.pdf",
+      "chars": 5000,
+      "note": ""
+    }
+  ],
+  "documents_skipped": [
+    {
+      "file": "IND_1999_EUS_V01_M_V05_A_GLD\\Doc\\Questionnaires\\NSS-55 Round-schedule-10.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V06_A_GLD\\Doc\\Questionnaires\\NSS-55 Round-schedule-10.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M\\Doc\\Technical\\Report No.469-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V01_A_GLD\\Doc\\Technical Documents\\Report No.469-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V02_A_GLD\\Doc\\Technical\\Report No.469-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V03_A_GLD\\Doc\\Technical\\Report No.469-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V04_A_GLD\\Doc\\Technical\\Report No.469-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V05_A_GLD\\Doc\\Technical\\Report No.469-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V06_A_GLD\\Doc\\Technical\\Report No.469-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M\\Doc\\Technical\\Report No.458-part1-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V01_A_GLD\\Doc\\Technical Documents\\Report No.458-part1-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V02_A_GLD\\Doc\\Technical\\Report No.458-part1-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V03_A_GLD\\Doc\\Technical\\Report No.458-part1-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V04_A_GLD\\Doc\\Technical\\Report No.458-part1-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V05_A_GLD\\Doc\\Technical\\Report No.458-part1-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V06_A_GLD\\Doc\\Technical\\Report No.458-part1-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M\\Doc\\Technical\\Report No.458-part2-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V01_A_GLD\\Doc\\Technical Documents\\Report No.458-part2-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V02_A_GLD\\Doc\\Technical\\Report No.458-part2-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V03_A_GLD\\Doc\\Technical\\Report No.458-part2-final.pdf",
+      "note": "budget reached"
+    },
+    {
+      "file": "IND_1999_EUS_V01_M_V04_A_GLD\\Doc\\Technical\\Report No.458-part2-final.pdf",
+      "note": "budget reached"
+    }
+  ],
+  "metadata_chars": 78066,
+  "metadata_trimmed": [
+    "value_label_pairs",
+    "key_meta_stats",
+    "labels_of_other_columns",
+    "other_columns_capped"
+  ],
+  "roles": [
+    {
+      "dataset": "Block3-sch10--Household-Characteristics-records.dta",
+      "role": "household file",
+      "evidence": "Questionnaire: Block 3 is \u201chousehold characteristics\u201d; Key_hhold is labeled \u201cKey to locate Household.\u201d"
+    },
+    {
+      "dataset": "Block31-sch10-Indebtedness-rural-labour-households-Records.dta",
+      "role": "household file",
+      "evidence": "Questionnaire: Block 3.1 covers \u201cindebtedness of rural labour household\u201d; Key_hhold locates the household."
+    },
+    {
+      "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+      "role": "person roster",
+      "evidence": "Questionnaire: Block 4 contains \u201cdemographic and migration particulars of household members\u201d; Key_prsn identifies a person."
+    },
+    {
+      "dataset": "Block4-sch10-persons-demographic-migration-records.dta",
+      "role": "person roster",
+      "evidence": "Questionnaire: Block 4 contains \u201cdemographic and migration particulars of household members\u201d; key_prsn identifies a person."
+    },
+    {
+      "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+      "role": "person roster",
+      "evidence": "Questionnaire: Block 5.1 contains \u201cusual principal activity particulars of household members\u201d; Key_prsn identifies a person."
+    },
+    {
+      "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+      "role": "person roster",
+      "evidence": "Questionnaire: Block 5.1 contains principal activity particulars of household members; Key_prsn identifies a person."
+    },
+    {
+      "dataset": "Block52-sch10-and-10dot1-Records-combined.dta",
+      "role": "unknown",
+      "evidence": "Questionnaire: Block 5.2 records subsidiary activities, potentially multiple per person; metadata includes Key_Prsn_subacty."
+    },
+    {
+      "dataset": "Block52-sch10-Persons-subsidiary-activity-Records.dta",
+      "role": "unknown",
+      "evidence": "Filename identifies subsidiary-activity records, while no columns are supplied to establish a person-roster structure."
+    },
+    {
+      "dataset": "Block53-sch10-and-10dot1-Records-combined.dta",
+      "role": "unknown",
+      "evidence": "Questionnaire: Block 5.3 records time disposition by activity; metadata includes a separate activity serial key."
+    },
+    {
+      "dataset": "Block53-sch10-Persons-daily-activity-time-disposition-Records.dta",
+      "role": "unknown",
+      "evidence": "Questionnaire: Block 5.3 records multiple current-day activities; Key_acty_Slno identifies person activity serials."
+    },
+    {
+      "dataset": "Block6-sch10-persons-unemployed-7daysweek-Records.dta",
+      "role": "person roster",
+      "evidence": "Filename identifies person records, and Key_Prsn_slno is labeled \u201cKey to locate Person.\u201d"
+    },
+    {
+      "dataset": "Block71-sch10-Persons-availability-for-work-Records.dta",
+      "role": "person roster",
+      "evidence": "Filename identifies person records, and Key_prsn_slno is labeled \u201cKey to identify Person.\u201d"
+    },
+    {
+      "dataset": "Block72-sch10-Persons-change-of-work-Records.dta",
+      "role": "person roster",
+      "evidence": "Filename identifies person records, and Key_Prsn_slno is labeled \u201cKey to identify Person.\u201d"
+    },
+    {
+      "dataset": "Block8-sch10-Females-domestic-duties-Records.dta",
+      "role": "person roster",
+      "evidence": "Filename identifies female records, and metadata supplies Key_Prsn_slno as the person-level key."
+    },
+    {
+      "dataset": "India_occup_correspondences.dta",
+      "role": "lookup table",
+      "evidence": "Dataset filename identifies occupation correspondences."
+    }
+  ],
+  "hypotheses": [
+    {
+      "kind": "merge",
+      "left": "Block31-sch10-Indebtedness-rural-labour-households-Records.dta",
+      "right": "Block3-sch10--Household-Characteristics-records.dta",
+      "left_key": [
+        "Key_hhold"
+      ],
+      "right_key": [
+        "Key_hhold"
+      ],
+      "expected": null,
+      "certainty": "sure",
+      "evidence": "Questionnaire: Block 3.1 applies to households classified in item 4 of Block 3; both keys are labeled household locators.",
+      "source": "interpretation"
+    },
+    {
+      "kind": "merge",
+      "left": "Block4-sch10-persons-demographic-migration-records.dta",
+      "right": "Block3-sch10--Household-Characteristics-records.dta",
+      "left_key": [
+        "key_Hhold"
+      ],
+      "right_key": [
+        "Key_hhold"
+      ],
+      "expected": "m:1",
+      "certainty": "sure",
+      "evidence": "Questionnaire: Block 4 lists household members under the household schedule; both columns are labeled household identifiers.",
+      "source": "interpretation"
+    },
+    {
+      "kind": "merge",
+      "left": "Block4-sch10-and-10dot1-Records-combined.dta",
+      "right": "Block3-sch10--Household-Characteristics-records.dta",
+      "left_key": [
+        "Key_Hhold"
+      ],
+      "right_key": [
+        "Key_hhold"
+      ],
+      "expected": "m:1",
+      "certainty": "sure",
+      "evidence": "Questionnaire: Block 4 lists household members; metadata labels Key_Hhold and Key_hhold as household identifiers.",
+      "source": "interpretation"
+    },
+    {
+      "kind": "merge",
+      "left": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+      "right": "Block4-sch10-persons-demographic-migration-records.dta",
+      "left_key": [
+        "Key_prsn"
+      ],
+      "right_key": [
+        "key_prsn"
+      ],
+      "expected": "1:1",
+      "certainty": "sure",
+      "evidence": "Questionnaire: Block 5.1 records principal activity for household members and takes serial number and age from Block 4.",
+      "source": "interpretation"
+    },
+    {
+      "kind": "merge",
+      "left": "Block51-sch10-and-10dot1-Records-combined.dta",
+      "right": "Block4-sch10-and-10dot1-Records-combined.dta",
+      "left_key": [
+        "Key_prsn"
+      ],
+      "right_key": [
+        "Key_prsn"
+      ],
+      "expected": "1:1",
+      "certainty": "sure",
+      "evidence": "Questionnaire: Block 5.1 records principal activity for each household member, using the member serial from Block 4.",
+      "source": "interpretation"
+    },
+    {
+      "kind": "merge",
+      "left": "Block52-sch10-and-10dot1-Records-combined.dta",
+      "right": "Block51-sch10-and-10dot1-Records-combined.dta",
+      "left_key": [
+        "Key_Prsn"
+      ],
+      "right_key": [
+        "Key_prsn"
+      ],
+      "expected": "m:1",
+      "certainty": "sure",
+      "evidence": "Questionnaire: Block 5.2 is for Block 5.1 members and permits subsidiary status numbers I and II.",
+      "source": "interpretation"
+    },
+    {
+      "kind": "merge",
+      "left": "Block53-sch10-Persons-daily-activity-time-disposition-Records.dta",
+      "right": "Block4-sch10-persons-demographic-migration-records.dta",
+      "left_key": [
+        "Key_PRSN"
+      ],
+      "right_key": [
+        "key_prsn"
+      ],
+      "expected": "m:1",
+      "certainty": "sure",
+      "evidence": "Questionnaire: Block 5.3 repeats activity rows and states its person serial number is \u201cas in col. 1, bl. 4.\u201d",
+      "source": "interpretation"
+    },
+    {
+      "kind": "merge",
+      "left": "Block53-sch10-and-10dot1-Records-combined.dta",
+      "right": "Block4-sch10-and-10dot1-Records-combined.dta",
+      "left_key": [
+        "Key_prsn_slno"
+      ],
+      "right_key": [
+        "Key_prsn"
+      ],
+      "expected": "m:1",
+      "certainty": "sure",
+      "evidence": "Questionnaire: Block 5.3 repeats activity rows per person and references the Block 4 person serial number.",
+      "source": "interpretation"
+    },
+    {
+      "kind": "merge",
+      "left": "Block6-sch10-persons-unemployed-7daysweek-Records.dta",
+      "right": "Block4-sch10-and-10dot1-Records-combined.dta",
+      "left_key": [
+        "Key_Prsn_slno"
+      ],
+      "right_key": [
+        "Key_prsn"
+      ],
+      "expected": null,
+      "certainty": "unsure",
+      "evidence": "Metadata labels both columns as person locators; the Block 6 filename identifies person records.",
+      "source": "interpretation"
+    },
+    {
+      "kind": "merge",
+      "left": "Block71-sch10-Persons-availability-for-work-Records.dta",
+      "right": "Block4-sch10-and-10dot1-Records-combined.dta",
+      "left_key": [
+        "Key_prsn_slno"
+      ],
+      "right_key": [
+        "Key_prsn"
+      ],
+      "expected": null,
+      "certainty": "unsure",
+      "evidence": "Metadata labels both columns as person identifiers; the Block 7.1 filename identifies person records.",
+      "source": "interpretation"
+    },
+    {
+      "kind": "merge",
+      "left": "Block72-sch10-Persons-change-of-work-Records.dta",
+      "right": "Block4-sch10-and-10dot1-Records-combined.dta",
+      "left_key": [
+        "Key_Prsn_slno"
+      ],
+      "right_key": [
+        "Key_prsn"
+      ],
+      "expected": null,
+      "certainty": "unsure",
+      "evidence": "Metadata labels both columns as person identifiers; the Block 7.2 filename identifies person records.",
+      "source": "interpretation"
+    },
+    {
+      "kind": "merge",
+      "left": "Block8-sch10-Females-domestic-duties-Records.dta",
+      "right": "Block4-sch10-and-10dot1-Records-combined.dta",
+      "left_key": [
+        "Key_Prsn_slno"
+      ],
+      "right_key": [
+        "Key_prsn"
+      ],
+      "expected": null,
+      "certainty": "unsure",
+      "evidence": "Metadata supplies a person serial key in Block 8 and a person identifier in Block 4.",
+      "source": "interpretation"
+    }
+  ],
+  "dropped": [],
+  "counts": {
+    "datasets": 15,
+    "proposed": 12,
+    "sure": 8,
+    "unsure": 4
+  },
+  "attribution": {
+    "model_id": "gpt-5.6-sol",
+    "prompt_version": "p2",
+    "max_output_tokens": 16000,
+    "thinking": "gateway-managed",
+    "effort": "not sent (gateway-managed)",
+    "structured_outputs": false,
+    "prompt_caching": false,
+    "sampling_parameters": "none sent",
+    "repair_attempts": 1,
+    "transient_total_calls": 3,
+    "usage": {
+      "input_tokens": 49054,
+      "output_tokens": 5049,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    "provider": "wb_gateway"
+  }
+}

@@ -3,8 +3,8 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-09-16T14:44:10.788367+00:00",
-  "updated_at": "2026-09-16T14:45:11.879184+00:00",
-  "state": "running",
+  "updated_at": "2026-09-16T14:52:27.595418+00:00",
+  "state": "failed",
   "watcher_pid": 48380,
   "push_logs": true,
   "command": [
@@ -15,12 +15,16 @@
     "--no-chat"
   ],
   "pid": 38516,
-  "elapsed_seconds": 61.06,
+  "elapsed_seconds": 496.60894849989563,
   "console_bytes": 458,
   "last_output_at": "2026-09-16T14:44:20+00:00",
   "output_scan_truncated": false,
-  "current_stage": "variable and categories profile",
+  "current_stage": "collecting reports",
   "stage_truncated": false,
   "last_output": "   Creating the variable and category profiles.",
-  "last_output_truncated": false
+  "last_output_truncated": false,
+  "exit_code": null,
+  "error": "PermissionError: [WinError 5] Access is denied: 'C:\\\\Users\\\\wb510859\\\\GitHub\\\\gld-ai-agent\\\\runs\\\\results\\\\20260916-144348-profile-refresh\\\\.status.json.tmp' -> 'C:\\\\Users\\\\wb510859\\\\GitHub\\\\gld-ai-agent\\\\runs\\\\results\\\\20260916-144348-profile-refresh\\\\status.json'",
+  "requires_process_check": false,
+  "finished_at": "2026-09-16T14:52:27.595418+00:00"
 }
