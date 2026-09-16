@@ -1,0 +1,22 @@
+{
+  "id": "20260916-151520-profile-acceptance",
+  "machine": "PCACL-9BKHST3",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "started_at": "2026-09-16T15:16:13.839224+00:00",
+  "updated_at": "2026-09-16T15:16:13.986890+00:00",
+  "state": "running",
+  "watcher_pid": 47900,
+  "push_logs": true,
+  "command": [
+    "C:\\WBG\\Python313\\python.exe",
+    "C:\\Users\\wb510859\\GitHub\\gld-ai-agent\\Codes\\readiness\\run_harmonization_prep.py",
+    "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS",
+    "--profiles-only",
+    "--no-chat"
+  ],
+  "pid": 39392,
+  "elapsed_seconds": 0.118,
+  "console_bytes": 0,
+  "last_output_at": null,
+  "output_scan_truncated": false
+}
