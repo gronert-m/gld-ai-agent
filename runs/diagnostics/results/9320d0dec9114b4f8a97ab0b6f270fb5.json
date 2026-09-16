@@ -1,0 +1,246 @@
+{
+  "version": 1,
+  "id": "9320d0dec9114b4f8a97ab0b6f270fb5",
+  "request": {
+    "version": 1,
+    "id": "9320d0dec9114b4f8a97ab0b6f270fb5",
+    "operation": "snapshot",
+    "machine": "PCACL-9BKHST3",
+    "run_id": "20260916-161817-full-prep-fresh",
+    "sample_seconds": 0,
+    "created_at": "2026-09-16T16:55:54.326743+00:00",
+    "expires_at": "2026-09-16T17:10:54.326743+00:00"
+  },
+  "request_sha": "4cb18f713360fe09d6fa756013b9ac2e885870ef",
+  "finished_at": "2026-09-16T16:56:55.290527+00:00",
+  "snapshot": {
+    "collected_at": "2026-09-16T16:56:21+00:00",
+    "repo": "C:\\Users\\wb510859\\GitHub\\gld-ai-agent",
+    "run_id": "20260916-161817-full-prep-fresh",
+    "exit_code": 0,
+    "issues": [],
+    "notes": [
+      "Metadata timestamps mark saved boundaries, not progress within a scan; old outputs may have been invalidated.",
+      "Process attribution requires repository-qualified pipeline script paths or their process tree; relative-path-only launches may be unavailable.",
+      "CPU is cumulative per process. Deltas use PID plus creation time; a missing second observation may mean exit or changed visibility.",
+      "No CPU change, quiet logs, or unchanged timestamps alone do not establish a hang."
+    ],
+    "git": {
+      "exit_code": 0,
+      "text": "## harmonization-prep...origin/harmonization-prep [ahead 1, behind 12]\n M runs/results/20260916-161817-full-prep-fresh/console.log\n M runs/results/20260916-161817-full-prep-fresh/status.json\n M runs/results/20260916-161817-full-prep-fresh/watcher.log\n",
+      "truncated": false,
+      "timed_out": false,
+      "last_output": "## harmonization-prep...origin/harmonization-prep [ahead 1, behind 12]\n M runs/results/20260916-161817-full-prep-fresh/console.log\n M runs/results/20260916-161817-full-prep-fresh/status.json\n M runs/results/20260916-161817-full-prep-fresh/watcher.log"
+    },
+    "files_sampled_at": "2026-09-16T16:56:21+00:00",
+    "files": [
+      {
+        "path": "runs/watcher.log",
+        "available": true,
+        "bytes": 549659,
+        "modified_at": "2026-09-16T16:55:34.664928+00:00",
+        "text": "2026-09-16T12:51:31-04:00 git push: hint: have locally. This is usually caused by another repository pushing to\n2026-09-16T12:51:31-04:00 git push: hint: the same ref. If you want to integrate the remote changes, use\n2026-09-16T12:51:31-04:00 git push: hint: 'git pull' before pushing again.\n2026-09-16T12:51:31-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T12:51:31-04:00 git push exited 1\n2026-09-16T12:52:28-04:00 git rev-list: 1\n2026-09-16T12:52:32-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T12:52:32-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (fetch first)\n2026-09-16T12:52:32-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T12:52:32-04:00 git push: hint: Updates were rejected because the remote contains work that you do not\n2026-09-16T12:52:32-04:00 git push: hint: have locally. This is usually caused by another repository pushing to\n2026-09-16T12:52:32-04:00 git push: hint: the same ref. If you want to integrate the remote changes, use\n2026-09-16T12:52:32-04:00 git push: hint: 'git pull' before pushing again.\n2026-09-16T12:52:32-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T12:52:32-04:00 git push exited 1\n2026-09-16T12:53:28-04:00 git rev-list: 1\n2026-09-16T12:53:33-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T12:53:33-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)\n2026-09-16T12:53:33-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T12:53:33-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind\n2026-09-16T12:53:33-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,\n2026-09-16T12:53:33-04:00 git push: hint: use 'git pull' before pushing again.\n2026-09-16T12:53:33-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T12:53:33-04:00 git push exited 1\n2026-09-16T12:54:29-04:00 git rev-list: 1\n2026-09-16T12:54:33-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T12:54:33-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)\n2026-09-16T12:54:33-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T12:54:33-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind\n2026-09-16T12:54:33-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,\n2026-09-16T12:54:33-04:00 git push: hint: use 'git pull' before pushing again.\n2026-09-16T12:54:33-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T12:54:33-04:00 git push exited 1\n2026-09-16T12:54:35-04:00 20260916-161817-full-prep-fresh: stage labels into the variable profile\n2026-09-16T12:54:39-04:00 20260916-161817-full-prep-fresh: stage dataset relationships\n2026-09-16T12:55:29-04:00 git rev-list: 1\n2026-09-16T12:55:34-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T12:55:34-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)\n2026-09-16T12:55:34-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T12:55:34-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind\n2026-09-16T12:55:34-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,\n2026-09-16T12:55:34-04:00 git push: hint: use 'git pull' before pushing again.\n2026-09-16T12:55:34-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T12:55:34-04:00 git p",
+        "truncated": true
+      },
+      {
+        "path": "runs/.last_tick.txt",
+        "available": true,
+        "bytes": 117,
+        "modified_at": "2026-09-16T16:56:21.047421+00:00",
+        "text": "last tick: 2026-09-16T12:56:21-04:00\nrunning 20260916-161817-full-prep-fresh: dataset relationships; 2229s elapsed",
+        "truncated": false
+      },
+      {
+        "path": "runs/results/20260916-161817-full-prep-fresh/status.json",
+        "available": true,
+        "bytes": 1170,
+        "modified_at": "2026-09-16T16:56:21.016371+00:00",
+        "status": {
+          "id": "20260916-161817-full-prep-fresh",
+          "state": "running",
+          "started_at": "2026-09-16T16:19:11.118036+00:00",
+          "updated_at": "2026-09-16T16:56:21.008149+00:00",
+          "current_stage": "dataset relationships",
+          "elapsed_seconds": 2229.812,
+          "pid": 41388,
+          "watcher_pid": 30436,
+          "console_bytes": 9466
+        },
+        "text": "{\"id\": \"20260916-161817-full-prep-fresh\", \"state\": \"running\", \"started_at\": \"2026-09-16T16:19:11.118036+00:00\", \"updated_at\": \"2026-09-16T16:56:21.008149+00:00\", \"current_stage\": \"dataset relationships\", \"elapsed_seconds\": 2229.812, \"pid\": 41388, \"watcher_pid\": 30436, \"console_bytes\": 9466}"
+      },
+      {
+        "path": "runs/results/20260916-161817-full-prep-fresh/console.log",
+        "available": true,
+        "bytes": 9466,
+        "modified_at": "2026-09-16T16:54:39.149782+00:00",
+        "text": "  Block51-sch10-Persons-usual-principal-activity-Records.dta: 18 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B51_q7, B51_q8, and 10 more in the report\n  Block52-sch10-and-10dot1-Records-combined.dta: 19 text-coded variable(s); the fix is to encode: Round_sch, Sector, Region, sub_round, Sub_sample, visit_no, seg_no, Stg2_stratm, and 11 more in the report\n  Block52-sch10-Persons-subsidiary-activity-Records.dta: 17 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B52_q3, B52_q8, and 9 more in the report\n  Block53-sch10-and-10dot1-Records-combined.dta: 10 text-coded variable(s); the fix is to encode: Round_sch, Sector, Region, sub_round, Sub_sample, visit_no, seg_no, Stg2_stratm, and 2 more in the report\n  Block53-sch10-Persons-daily-activity-time-disposition-Records.dta: 7 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B53_q3\n  Block6-sch10-persons-unemployed-7daysweek-Records.dta: 11 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B6_q3, B6_q4, and 3 more in the report\n  Block71-sch10-Persons-availability-for-work-Records.dta: 16 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B71_q4, B71_q5, and 8 more in the report\n  Block72-sch10-Persons-change-of-work-Records.dta: 17 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B72_q4, B72_q5, and 9 more in the report\n  Block8-sch10-Females-domestic-duties-Records.dta: 28 text-coded variable(s); the fix is to encode: Sector, Region, Sub_round, Sub_sample, Seg_no, Stg2_stratm, B8_q3, B8_q4, and 20 more in the report\n\n=== label proposals ===\n   This step sends data to wb_gateway and the calls are BILLABLE.\n   \n     1. Propose labels for the variables no exact source explains, in 15 dataset(s). One or more calls each.\n\n=== label proposals ===\n   (backend: wb_gateway; billable model calls, at most 300 calls)\n   Block3-sch10--Household-Characteristics-records.dta: nothing_found, 0 sure, 0 unsure\n   Block31-sch10-Indebtedness-rural-labour-households-Records.dta: nothing_found, 0 sure, 0 unsure\n   Block4-sch10-and-10dot1-Records-combined.dta: nothing_found, 0 sure, 0 unsure\n   Block4-sch10-persons-demographic-migration-records.dta: nothing_found, 0 sure, 0 unsure\n   Block51-sch10-and-10dot1-Records-combined.dta: nothing_found, 0 sure, 0 unsure\n   Block51-sch10-Persons-usual-principal-activity-Records.dta: nothing_found, 0 sure, 0 unsure\n   Block52-sch10-and-10dot1-Records-combined.dta: nothing_found, 0 sure, 0 unsure\n   Block52-sch10-Persons-subsidiary-activity-Records.dta: nothing_found, 0 sure, 0 unsure\n   Block53-sch10-and-10dot1-Records-combined.dta: nothing_found, 0 sure, 0 unsure\n   Block53-sch10-Persons-daily-activity-time-disposition-Records.dta: proposals_written, 1 sure, 0 unsure\n     proposed labels from documents (NOT run): apply_labels_FROM_DOCS_PROPOSED.do\n   Block6-sch10-persons-unemployed-7daysweek-Records.dta: nothing_found, 0 sure, 0 unsure\n   Block71-sch10-Persons-availability-for-work-Records.dta: nothing_found, 0 sure, 0 unsure\n   Block72-sch10-Persons-change-of-work-Records.dta: nothing_found, 0 sure, 0 unsure\n   Block8-sch10-Females-domestic-duties-Records.dta: nothing_found, 0 sure, 0 unsure\n   India_occup_correspondences.dta: proposals_written, 1 sure, 0 unsure, 1 answered from cache\n     proposed labels from documents (NOT run): apply_labels_FROM_DOCS_PROPOSED.do\n\n=== labels into the variable profile ===\n   --apply-proposed-labels explicitly authorizes writing all 9 eligible label(s); proposed confidence and exact-source markers are retained.\n   ind_1999_eus_raw_harmonizer_workbook.xlsx: 9 label(s) written, 0 row(s) marked as raw.\n\n=== dataset relationships ===",
+        "truncated": true
+      },
+      {
+        "path": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\interpretation_hypotheses.json",
+        "available": false,
+        "reason": "not present",
+        "scope": "survey metadata timestamps only"
+      },
+      {
+        "path": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\dataset_relationships.json",
+        "available": false,
+        "reason": "not present",
+        "scope": "survey metadata timestamps only"
+      },
+      {
+        "path": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\assembly_verification.json",
+        "available": false,
+        "reason": "not present",
+        "scope": "survey metadata timestamps only"
+      }
+    ],
+    "processes": {
+      "availability": "available",
+      "requested_sample_seconds": 0,
+      "samples": [
+        {
+          "available": true,
+          "sampled_at": "2026-09-16T16:56:37.8153974Z",
+          "processes": [
+            {
+              "working_set_bytes": 15609856,
+              "name": "conhost.exe",
+              "parent_pid": 30436,
+              "cpu_seconds": 1.359375,
+              "pid": 10216,
+              "created_at": "2026-09-16T16:19:02.1427590Z",
+              "role": "pipeline descendant"
+            },
+            {
+              "working_set_bytes": 951570432,
+              "name": "python.exe",
+              "parent_pid": 41388,
+              "cpu_seconds": 95.859375,
+              "pid": 10348,
+              "created_at": "2026-09-16T16:54:39.1553880Z",
+              "role": "dataset-relationships"
+            },
+            {
+              "working_set_bytes": 33370112,
+              "name": "python.exe",
+              "parent_pid": 33328,
+              "cpu_seconds": 75.234375,
+              "pid": 30436,
+              "created_at": "2026-09-16T16:19:02.0168420Z",
+              "role": "watcher ancestor"
+            },
+            {
+              "working_set_bytes": 177557504,
+              "name": "python.exe",
+              "parent_pid": 30436,
+              "cpu_seconds": 1717.78125,
+              "pid": 41388,
+              "created_at": "2026-09-16T16:19:11.1573730Z",
+              "role": "harmonization-prep"
+            }
+          ],
+          "process_count": 4,
+          "truncated": false,
+          "scheduled_task": {
+            "last_run_time": "2026-09-16T16:56:01.0000000Z",
+            "last_task_result": 2147946720,
+            "name": "GLD watcher",
+            "next_run_time": "2026-09-16T16:57:00.0000000Z",
+            "state": "Running"
+          },
+          "task_error": null
+        },
+        {
+          "available": true,
+          "sampled_at": "2026-09-16T16:56:53.7377510Z",
+          "processes": [
+            {
+              "working_set_bytes": 15609856,
+              "name": "conhost.exe",
+              "parent_pid": 30436,
+              "cpu_seconds": 1.390625,
+              "pid": 10216,
+              "created_at": "2026-09-16T16:19:02.1427590Z",
+              "role": "pipeline descendant"
+            },
+            {
+              "working_set_bytes": 953294848,
+              "name": "python.exe",
+              "parent_pid": 41388,
+              "cpu_seconds": 111.171875,
+              "pid": 10348,
+              "created_at": "2026-09-16T16:54:39.1553880Z",
+              "role": "dataset-relationships"
+            },
+            {
+              "working_set_bytes": 33370112,
+              "name": "python.exe",
+              "parent_pid": 33328,
+              "cpu_seconds": 75.921875,
+              "pid": 30436,
+              "created_at": "2026-09-16T16:19:02.0168420Z",
+              "role": "watcher ancestor"
+            },
+            {
+              "working_set_bytes": 177557504,
+              "name": "python.exe",
+              "parent_pid": 30436,
+              "cpu_seconds": 1717.78125,
+              "pid": 41388,
+              "created_at": "2026-09-16T16:19:11.1573730Z",
+              "role": "harmonization-prep"
+            }
+          ],
+          "process_count": 4,
+          "truncated": false,
+          "scheduled_task": {
+            "last_run_time": "2026-09-16T16:56:01.0000000Z",
+            "last_task_result": 2147946720,
+            "name": "GLD watcher",
+            "next_run_time": "2026-09-16T16:57:00.0000000Z",
+            "state": "Running"
+          },
+          "task_error": null
+        }
+      ],
+      "changes": [
+        {
+          "pid": 10216,
+          "created_at": "2026-09-16T16:19:02.1427590Z",
+          "change": "present_in_both_samples",
+          "cpu_delta_seconds": 0.031
+        },
+        {
+          "pid": 10348,
+          "created_at": "2026-09-16T16:54:39.1553880Z",
+          "change": "present_in_both_samples",
+          "cpu_delta_seconds": 15.312
+        },
+        {
+          "pid": 30436,
+          "created_at": "2026-09-16T16:19:02.0168420Z",
+          "change": "present_in_both_samples",
+          "cpu_delta_seconds": 0.688
+        },
+        {
+          "pid": 41388,
+          "created_at": "2026-09-16T16:19:11.1573730Z",
+          "change": "present_in_both_samples",
+          "cpu_delta_seconds": 0.0
+        }
+      ]
+    },
+    "scheduled_task": {
+      "last_run_time": "2026-09-16T16:56:01.0000000Z",
+      "last_task_result": 2147946720,
+      "name": "GLD watcher",
+      "next_run_time": "2026-09-16T16:57:00.0000000Z",
+      "state": "Running"
+    },
+    "scheduled_task_sampled_at": "2026-09-16T16:56:53.7377510Z",
+    "elapsed_seconds": 33.994,
+    "console": "Read-only mailbox diagnostic at 2026-09-16T16:56:21+00:00\n\nRun: 20260916-161817-full-prep-fresh\n\nCPU deltas describe observed activity; no increase alone does not establish a hang.\n\nGit status:\n## harmonization-prep...origin/harmonization-prep [ahead 1, behind 12]\n M runs/results/20260916-161817-full-prep-fresh/console.log\n M runs/results/20260916-161817-full-prep-fresh/status.json\n M runs/results/20260916-161817-full-prep-fresh/watcher.log\n\n\nPID 10216 (created 2026-09-16T16:19:02.1427590Z): CPU +0.031 seconds between samples.\n\nPID 10348 (created 2026-09-16T16:54:39.1553880Z): CPU +15.312 seconds between samples.\n\nPID 30436 (created 2026-09-16T16:19:02.0168420Z): CPU +0.688 seconds between samples.\n\nPID 41388 (created 2026-09-16T16:19:11.1573730Z): CPU +0 seconds between samples.\n\nProcess sample: {\"available\": true, \"sampled_at\": \"2026-09-16T16:56:37.8153974Z\", \"processes\": [{\"working_set_bytes\": 15609856, \"name\": \"conhost.exe\", \"parent_pid\": 30436, \"cpu_seconds\": 1.359375, \"pid\": 10216, \"created_at\": \"2026-09-16T16:19:02.1427590Z\", \"role\": \"pipeline descendant\"}, {\"working_set_bytes\": 951570432, \"name\": \"python.exe\", \"parent_pid\": 41388, \"cpu_seconds\": 95.859375, \"pid\": 10348, \"created_at\": \"2026-09-16T16:54:39.1553880Z\", \"role\": \"dataset-relationships\"}, {\"working_set_bytes\": 33370112, \"name\": \"python.exe\", \"parent_pid\": 33328, \"cpu_seconds\": 75.234375, \"pid\": 30436, \"created_at\": \"2026-09-16T16:19:02.0168420Z\", \"role\": \"watcher ancestor\"}, {\"working_set_bytes\": 177557504, \"name\": \"python.exe\", \"parent_pid\": 30436, \"cpu_seconds\": 1717.78125, \"pid\": 41388, \"created_at\": \"2026-09-16T16:19:11.1573730Z\", \"role\": \"harmonization-prep\"}], \"process_count\": 4, \"truncated\": false, \"scheduled_task\": {\"last_run_time\": \"2026-09-16T16:56:01.0000000Z\", \"last_task_result\": 2147946720, \"name\": \"GLD watcher\", \"next_run_time\": \"2026-09-16T16:57:00.0000000Z\", \"state\": \"Running\"}, \"task_error\": null}\n\nProcess sample: {\"available\": true, \"sampled_at\": \"2026-09-16T16:56:53.7377510Z\", \"processes\": [{\"working_set_bytes\": 15609856, \"name\": \"conhost.exe\", \"parent_pid\": 30436, \"cpu_seconds\": 1.390625, \"pid\": 10216, \"created_at\": \"2026-09-16T16:19:02.1427590Z\", \"role\": \"pipeline descendant\"}, {\"working_set_bytes\": 953294848, \"name\": \"python.exe\", \"parent_pid\": 41388, \"cpu_seconds\": 111.171875, \"pid\": 10348, \"created_at\": \"2026-09-16T16:54:39.1553880Z\", \"role\": \"dataset-relationships\"}, {\"working_set_bytes\": 33370112, \"name\": \"python.exe\", \"parent_pid\": 33328, \"cpu_seconds\": 75.921875, \"pid\": 30436, \"created_at\": \"2026-09-16T16:19:02.0168420Z\", \"role\": \"watcher ancestor\"}, {\"working_set_bytes\": 177557504, \"name\": \"python.exe\", \"parent_pid\": 30436, \"cpu_seconds\": 1717.78125, \"pid\": 41388, \"created_at\": \"2026-09-16T16:19:11.1573730Z\", \"role\": \"harmonization-prep\"}], \"process_count\": 4, \"truncated\": false, \"scheduled_task\": {\"last_run_time\": \"2026-09-16T16:56:01.0000000Z\", \"last_task_result\": 2147946720, \"name\": \"GLD watcher\", \"next_run_time\": \"2026-09-16T16:57:00.0000000Z\", \"state\": \"Running\"}, \"task_error\": null}\n\nruns/watcher.log: 2026-09-16T12:51:31-04:00 git push: hint: have locally. This is usually caused by another repository pushing to\n2026-09-16T12:51:31-04:00 git push: hint: the same ref. If you want to integrate the remote changes, use\n2026-09-16T12:51:31-04:00 git push: hint: 'git pull' before pushing again.\n2026-09-16T12:51:31-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T12:51:31-04:00 git push exited 1\n2026-09-16T12:52:28-04:00 git rev-list: 1\n2026-09-16T12:52:32-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T12:52:32-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (fetch first)\n2026-09-16T12:52:32-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T12:52:32-04:00 git push: hint: Updates were rejected because the remote contains work that you do not\n2026-09-16T12:52:32-04:00 git push: hint: have locally. This is usually caused by another repository pushing to\n2026-09-16T12:52:32-04:00 git push: hint: the same ref. If you want to integrate the remote changes, use\n2026-09-16T12:52:32-04:00 git push: hint: 'git pull' before pushing again.\n2026-09-16T12:52:32-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T12:52:32-04:00 git push exited 1\n2026-09-16T12:53:28-04:00 git rev-list: 1\n2026-09-16T12:53:33-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T12:53:33-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)\n2026-09-16T12:53:33-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T12:53:33-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind\n2026-09-16T12:53:33-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,\n2026-09-16T12:53:33-04:00 git push: hint: use 'git pull' before pushing again.\n2026-09-16T12:53:33-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T12:53:33-04:00 git push exited 1\n2026-09-16T12:54:29-04:00 git rev-list: 1\n2026-09-16T12:54:33-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T12:54:33-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)\n2026-09-16T12:54:33-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T12:54:33-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind\n2026-09-16T12:54:33-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,\n2026-09-16T12:54:33-04:00 git push: hint: use 'git pull' before pushing again.\n2026-09-16T12:54:33-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T12:54:33-04:00 git push exited 1\n2026-09-16T12:54:35-04:00 20260916-161817-full-prep-fresh: stage labels into the variable profile\n2026-09-16T12:54:39-04:00 20260916-161817-full-prep-fresh: stage dataset relationships\n2026-09-16T12:55:29-04:00 git rev-list: 1\n2026-09-16T12:55:34-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T12:55:34-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (non-fast-forward)\n2026-09-16T12:55:34-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T12:55:34-04:00 git push: hint: Updates were rejected because the tip of your current branch is behind\n2026-09-16T12:55:34-04:00 git push: hint: its remote counterpart. If you want to integrate the remote changes,\n2026-09-16T12:55:34-04:00 git push: hint: use 'git pull' before pushing again.\n2026-09-16T12:55:34-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T12:55:34-04:00 git p\n\nruns/.last_tick.txt: last tick: 2026-09-16T12:56:21-04:00\nrunning 20260916-161817-full-prep-fresh: dataset relationships; 2229s elapsed\n\nruns/results/20260916-161817-full-prep-fresh/status.json: {\"id\": \"20260916-161817-full-prep-fresh\", \"state\": \"running\", \"started_at\": \"2026-09-16T16:19:11.118036+00:00\", \"updated_at\": \"2026-09-16T16:56:21.008149+00:00\", \"current_stage\": \"dataset relationships\", \"elapsed_seconds\": 2229.812, \"pid\": 41388, \"watcher_pid\": 30436, \"console_bytes\": 9466}\n\nruns/results/20260916-161817-full-prep-fresh/console.log:   Block51-sch10-Persons-usual-principal-activity-Records.dta: 18 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B51_q7, B51_q8, and 10 more in the report\n  Block52-sch10-and-10dot1-Records-combined.dta: 19 text-coded variable(s); the fix is to encode: Round_sch, Sector, Region, sub_round, Sub_sample, visit_no, seg_no, Stg2_stratm, and 11 more in the report\n  Block52-sch10-Persons-subsidiary-activity-Records.dta: 17 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B52_q3, B52_q8, and 9 more in the report\n  Block53-sch10-and-10dot1-Records-combined.dta: 10 text-coded variable(s); the fix is to encode: Round_sch, Sector, Region, sub_round, Sub_sample, visit_no, seg_no, Stg2_stratm, and 2 more in the report\n  Block53-sch10-Persons-daily-activity-time-disposition-Records.dta: 7 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B53_q3\n  Block6-sch10-persons-unemployed-7daysweek-Records.dta: 11 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B6_q3, B6_q4, and 3 more in the report\n  Block71-sch10-Persons-availability-for-work-Records.dta: 16 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B71_q4, B71_q5, and 8 more in the report\n  Block72-sch10-Persons-change-of-work-Records.dta: 17 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B72_q4, B72_q5, and 9 more in the report\n  Block8-sch10-Females-domestic-duties-Records.dta: 28 text-coded variable(s); the fix is to encode: Sector, Region, Sub_round, Sub_sample, Seg_no, Stg2_stratm, B8_q3, B8_q4, and 20 more in the report\n\n=== label proposals ===\n   This step sends data to wb_gateway and the calls are BILLABLE.\n   \n     1. Propose labels for the variables no exact source explains, in 15 dataset(s). One or more calls each.\n\n=== label proposals ===\n   (backend: wb_gateway; billable model calls, at most 300 calls)\n   Block3-sch10--Household-Characteristics-records.dta: nothing_found, 0 sure, 0 unsure\n   Block31-sch10-Indebtedness-rural-labour-households-Records.dta: nothing_found, 0 sure, 0 unsure\n   Block4-sch10-and-10dot1-Records-combined.dta: nothing_found, 0 sure, 0 unsure\n   Block4-sch10-persons-demographic-migration-records.dta: nothing_found, 0 sure, 0 unsure\n   Block51-sch10-and-10dot1-Records-combined.dta: nothing_found, 0 sure, 0 unsure\n   Block51-sch10-Persons-usual-principal-activity-Records.dta: nothing_found, 0 sure, 0 unsure\n   Block52-sch10-and-10dot1-Records-combined.dta: nothing_found, 0 sure, 0 unsure\n   Block52-sch10-Persons-subsidiary-activity-Records.dta: nothing_found, 0 sure, 0 unsure\n   Block53-sch10-and-10dot1-Records-combined.dta: nothing_found, 0 sure, 0 unsure\n   Block53-sch10-Persons-daily-activity-time-disposition-Records.dta: proposals_written, 1 sure, 0 unsure\n     proposed labels from documents (NOT run): apply_labels_FROM_DOCS_PROPOSED.do\n   Block6-sch10-persons-unemployed-7daysweek-Records.dta: nothing_found, 0 sure, 0 unsure\n   Block71-sch10-Persons-availability-for-work-Records.dta: nothing_found, 0 sure, 0 unsure\n   Block72-sch10-Persons-change-of-work-Records.dta: nothing_found, 0 sure, 0 unsure\n   Block8-sch10-Females-domestic-duties-Records.dta: nothing_found, 0 sure, 0 unsure\n   India_occup_correspondences.dta: proposals_written, 1 sure, 0 unsure, 1 answered from cache\n     proposed labels from documents (NOT run): apply_labels_FROM_DOCS_PROPOSED.do\n\n=== labels into the variable profile ===\n   --apply-proposed-labels explicitly authorizes writing all 9 eligible label(s); proposed confidence and exact-source markers are retained.\n   ind_1999_eus_raw_harmonizer_workbook.xlsx: 9 label(s) written, 0 row(s) marked as raw.\n\n=== dataset relationships ===\n\nC:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\interpretation_hypotheses.json: not present\n\nC:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\dataset_relationships.jso\n[Console excerpt truncated; bounded structured fields are available.]",
+    "console_truncated": true
+  }
+}
