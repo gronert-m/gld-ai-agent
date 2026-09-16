@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-16: Preserve exact profile values and review work
+## 2026-09-16: Preserve exact profile values and review work (`677d875`)
 
 **What changed.** Profiles retain full dataset names, exact category strings and
 numeric codes with an explicit value type. Every workbook build validates its
