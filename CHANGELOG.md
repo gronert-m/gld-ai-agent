@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-16: Rebuild workbooks explicitly and apply current label recoveries
+## 2026-09-16: Rebuild workbooks explicitly and apply current label recoveries (`15933db`)
 
 **What changed.** Prep can rebuild a fresh workbook from the existing raw data
 when `--fresh-workbook` explicitly discards its old labels and review work. The
@@ -39,7 +39,7 @@ Applied labels retain `recovered (exact)`, `proposed (sure)` or
 `proposed (unsure)` marks; none becomes human-approved automatically. Raw datasets
 are unchanged, and a failed or concurrent refresh keeps the prior workbook.
 
-## 2026-09-16: Keep assembly key changes consistent and report omitted joins
+## 2026-09-16: Keep assembly key changes consistent and report omitted joins (`15933db`)
 
 **What changed.** Assembly scripts resolve key names across each whole merge set
 and check whether uniqueness still holds after earlier joins. Unsafe renames,
