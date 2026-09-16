@@ -1,0 +1,223 @@
+{
+  "version": 1,
+  "id": "86da2729ac04464ea09694810fb1941a",
+  "request": {
+    "version": 1,
+    "id": "86da2729ac04464ea09694810fb1941a",
+    "operation": "snapshot",
+    "machine": "PCACL-9BKHST3",
+    "run_id": "20260916-161817-full-prep-fresh",
+    "sample_seconds": 0,
+    "created_at": "2026-09-16T17:22:14.764424+00:00",
+    "expires_at": "2026-09-16T17:37:14.764424+00:00"
+  },
+  "request_sha": "83b1b262ee401a13d53f0a5589c3e370b5c61c73",
+  "finished_at": "2026-09-16T17:22:34.827605+00:00",
+  "snapshot": {
+    "collected_at": "2026-09-16T17:22:19+00:00",
+    "repo": "C:\\Users\\wb510859\\GitHub\\gld-ai-agent",
+    "run_id": "20260916-161817-full-prep-fresh",
+    "exit_code": 0,
+    "issues": [],
+    "notes": [
+      "Metadata timestamps mark saved boundaries, not progress within a scan; old outputs may have been invalidated.",
+      "Process attribution requires repository-qualified pipeline script paths or their process tree; relative-path-only launches may be unavailable.",
+      "CPU is cumulative per process. Deltas use PID plus creation time; a missing second observation may mean exit or changed visibility.",
+      "No CPU change, quiet logs, or unchanged timestamps alone do not establish a hang."
+    ],
+    "git": {
+      "exit_code": 0,
+      "text": "## harmonization-prep...origin/harmonization-prep [ahead 1, behind 12]\n M runs/results/20260916-161817-full-prep-fresh/console.log\n M runs/results/20260916-161817-full-prep-fresh/status.json\n M runs/results/20260916-161817-full-prep-fresh/watcher.log\n",
+      "truncated": false,
+      "timed_out": false,
+      "last_output": "## harmonization-prep...origin/harmonization-prep [ahead 1, behind 12]\n M runs/results/20260916-161817-full-prep-fresh/console.log\n M runs/results/20260916-161817-full-prep-fresh/status.json\n M runs/results/20260916-161817-full-prep-fresh/watcher.log"
+    },
+    "files_sampled_at": "2026-09-16T17:22:19+00:00",
+    "files": [
+      {
+        "path": "runs/watcher.log",
+        "available": true,
+        "bytes": 573615,
+        "modified_at": "2026-09-16T17:21:46.685133+00:00",
+        "text": "2026-09-16T13:17:46-04:00 git push: hint: the same ref. If you want to integrate the remote changes, use\n2026-09-16T13:17:46-04:00 git push: hint: 'git pull' before pushing again.\n2026-09-16T13:17:46-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T13:17:46-04:00 git push exited 1\n2026-09-16T13:18:42-04:00 git rev-list: 1\n2026-09-16T13:18:45-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T13:18:45-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (fetch first)\n2026-09-16T13:18:45-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T13:18:45-04:00 git push: hint: Updates were rejected because the remote contains work that you do not\n2026-09-16T13:18:45-04:00 git push: hint: have locally. This is usually caused by another repository pushing to\n2026-09-16T13:18:45-04:00 git push: hint: the same ref. If you want to integrate the remote changes, use\n2026-09-16T13:18:45-04:00 git push: hint: 'git pull' before pushing again.\n2026-09-16T13:18:45-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T13:18:45-04:00 git push exited 1\n2026-09-16T13:19:43-04:00 git rev-list: 1\n2026-09-16T13:19:46-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T13:19:46-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (fetch first)\n2026-09-16T13:19:46-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T13:19:46-04:00 git push: hint: Updates were rejected because the remote contains work that you do not\n2026-09-16T13:19:46-04:00 git push: hint: have locally. This is usually caused by another repository pushing to\n2026-09-16T13:19:46-04:00 git push: hint: the same ref. If you want to integrate the remote changes, use\n2026-09-16T13:19:46-04:00 git push: hint: 'git pull' before pushing again.\n2026-09-16T13:19:46-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T13:19:46-04:00 git push exited 1\n2026-09-16T13:20:43-04:00 git rev-list: 1\n2026-09-16T13:20:47-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T13:20:47-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (fetch first)\n2026-09-16T13:20:47-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T13:20:47-04:00 git push: hint: Updates were rejected because the remote contains work that you do not\n2026-09-16T13:20:47-04:00 git push: hint: have locally. This is usually caused by another repository pushing to\n2026-09-16T13:20:47-04:00 git push: hint: the same ref. If you want to integrate the remote changes, use\n2026-09-16T13:20:47-04:00 git push: hint: 'git pull' before pushing again.\n2026-09-16T13:20:47-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T13:20:47-04:00 git push exited 1\n2026-09-16T13:21:39-04:00 20260916-161817-full-prep-fresh: stage dataset interpretation\n2026-09-16T13:21:44-04:00 git rev-list: 1\n2026-09-16T13:21:46-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T13:21:46-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (fetch first)\n2026-09-16T13:21:46-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T13:21:46-04:00 git push: hint: Updates were rejected because the remote contains work that you do not\n2026-09-16T13:21:46-04:00 git push: hint: have locally. This is usually caused by another repository pushing to\n2026-09-16T13:21:46-04:00 git push: hint: the same ref. If you want to integrate the remote changes, use\n2026-09-16T13:21:46-04:00 git push: hint: 'git pull' before pushing again.\n2026-09-16T13:21:46-04:00 git push: hint: See the 'Note abou",
+        "truncated": true
+      },
+      {
+        "path": "runs/.last_tick.txt",
+        "available": true,
+        "bytes": 118,
+        "modified_at": "2026-09-16T17:22:19.746247+00:00",
+        "text": "last tick: 2026-09-16T13:22:19-04:00\nrunning 20260916-161817-full-prep-fresh: dataset interpretation; 3788s elapsed",
+        "truncated": false
+      },
+      {
+        "path": "runs/results/20260916-161817-full-prep-fresh/status.json",
+        "available": true,
+        "bytes": 1198,
+        "modified_at": "2026-09-16T17:22:19.740095+00:00",
+        "status": {
+          "id": "20260916-161817-full-prep-fresh",
+          "state": "running",
+          "started_at": "2026-09-16T16:19:11.118036+00:00",
+          "updated_at": "2026-09-16T17:22:19.737542+00:00",
+          "current_stage": "dataset interpretation",
+          "elapsed_seconds": 3788.426,
+          "pid": 41388,
+          "watcher_pid": 30436,
+          "console_bytes": 50126
+        },
+        "text": "{\"id\": \"20260916-161817-full-prep-fresh\", \"state\": \"running\", \"started_at\": \"2026-09-16T16:19:11.118036+00:00\", \"updated_at\": \"2026-09-16T17:22:19.737542+00:00\", \"current_stage\": \"dataset interpretation\", \"elapsed_seconds\": 3788.426, \"pid\": 41388, \"watcher_pid\": 30436, \"console_bytes\": 50126}"
+      },
+      {
+        "path": "runs/results/20260916-161817-full-prep-fresh/console.log",
+        "available": true,
+        "bytes": 50126,
+        "modified_at": "2026-09-16T17:21:39.130157+00:00",
+        "text": "  [61] Block31-sch10-Indebtedness-rural-labour-households-Records.dta names its id Key_hhold where Block51-sch10-and-10dot1-Records-combined.dta says Key_Hhold, and 100% of the values match. Rename Key_hhold to Key_Hhold before the merge.\n  [62] Block31-sch10-Indebtedness-rural-labour-households-Records.dta names its id Key_hhold where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_Hhold, and 100% of the values match. Rename Key_hhold to Key_Hhold before the merge.\n  [63] Block4-sch10-and-10dot1-Records-combined.dta names its id Key_prsn where Block52-sch10-and-10dot1-Records-combined.dta says Key_Prsn, and 100% of the values match. Rename Key_prsn to Key_Prsn before the merge.\n  [64] Block4-sch10-and-10dot1-Records-combined.dta names its id Key_prsn where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_PRSN, and 100% of the values match. Rename Key_prsn to Key_PRSN before the merge.\n  [65] Block4-sch10-persons-demographic-migration-records.dta names its id key_prsn where Block51-sch10-Persons-usual-principal-activity-Records.dta says Key_prsn, and 100% of the values match. Rename key_prsn to Key_prsn before the merge.\n  [66] Block51-sch10-and-10dot1-Records-combined.dta names its id Key_prsn where Block52-sch10-and-10dot1-Records-combined.dta says Key_Prsn, and 100% of the values match. Rename Key_prsn to Key_Prsn before the merge.\n  [67] Block51-sch10-and-10dot1-Records-combined.dta names its id Key_prsn where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_PRSN, and 100% of the values match. Rename Key_prsn to Key_PRSN before the merge.\n  [68] Block52-sch10-and-10dot1-Records-combined.dta names its id Key_Prsn where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_PRSN, and 74% of the values match. Rename Key_Prsn to Key_PRSN before the merge.\n  [69] Block53-sch10-and-10dot1-Records-combined.dta names its id Key_acty_slno where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_acty_Slno, and 100% of the values match. Rename Key_acty_slno to Key_acty_Slno before the merge.\n  [70] Block53-sch10-and-10dot1-Records-combined.dta names its id Key_prsn_slno where Block6-sch10-persons-unemployed-7daysweek-Records.dta says Key_Prsn_slno, and 100% of the values match. Rename Key_prsn_slno to Key_Prsn_slno before the merge.\n  [71] Block53-sch10-and-10dot1-Records-combined.dta names its id Key_prsn_slno where Block72-sch10-Persons-change-of-work-Records.dta says Key_Prsn_slno, and 100% of the values match. Rename Key_prsn_slno to Key_Prsn_slno before the merge.\n  [72] Block53-sch10-and-10dot1-Records-combined.dta names its id Key_prsn_slno where Block8-sch10-Females-domestic-duties-Records.dta says Key_Prsn_slno, and 100% of the values match. Rename Key_prsn_slno to Key_Prsn_slno before the merge.\n  [73] Block71-sch10-Persons-availability-for-work-Records.dta names its id Key_prsn_slno where Block72-sch10-Persons-change-of-work-Records.dta says Key_Prsn_slno, and 100% of the values match. Rename Key_prsn_slno to Key_Prsn_slno before the merge.\n  [74] Assembly set A: Block52-sch10-and-10dot1-Records-combined.dta: current-frame uniqueness is not established on a measured joining key (m:m or lost after an outer merge); not merged; review the grain.\n  [75] Assembly set A: Block6-sch10-persons-unemployed-7daysweek-Records.dta: current-frame uniqueness is not established on a measured joining key (m:m or lost after an outer merge); not merged; review the grain.\n\nSee Y:\\metadata\\dataset_relationships.md\nProposed assembly: Y:\\metadata\\DatasetAssembly_PROPOSED.do (a proposal; its save is commented out)\nVerification twin: Y:\\metadata\\DatasetAssembly_VERIFY.do (the same assembly, emitted to measure; its save is commented out)\n\n=== dataset interpretation ===\n   --interpret-live was given; the flag is the consent.",
+        "truncated": true
+      },
+      {
+        "path": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\interpretation_hypotheses.json",
+        "available": false,
+        "reason": "not present",
+        "scope": "survey metadata timestamps only"
+      },
+      {
+        "path": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\dataset_relationships.json",
+        "available": true,
+        "bytes": 105457,
+        "modified_at": "2026-09-16T17:21:37.057046+00:00",
+        "scope": "survey metadata timestamps only"
+      },
+      {
+        "path": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\assembly_verification.json",
+        "available": false,
+        "reason": "not present",
+        "scope": "survey metadata timestamps only"
+      }
+    ],
+    "processes": {
+      "availability": "available",
+      "requested_sample_seconds": 0,
+      "samples": [
+        {
+          "available": true,
+          "sampled_at": "2026-09-16T17:22:26.1857538Z",
+          "processes": [
+            {
+              "working_set_bytes": 15609856,
+              "name": "conhost.exe",
+              "parent_pid": 30436,
+              "cpu_seconds": 1.90625,
+              "pid": 10216,
+              "created_at": "2026-09-16T16:19:02.1427590Z",
+              "role": "pipeline descendant"
+            },
+            {
+              "working_set_bytes": 33435648,
+              "name": "python.exe",
+              "parent_pid": 33328,
+              "cpu_seconds": 113.640625,
+              "pid": 30436,
+              "created_at": "2026-09-16T16:19:02.0168420Z",
+              "role": "watcher ancestor"
+            },
+            {
+              "working_set_bytes": 174821376,
+              "name": "python.exe",
+              "parent_pid": 30436,
+              "cpu_seconds": 1732.1875,
+              "pid": 41388,
+              "created_at": "2026-09-16T16:19:11.1573730Z",
+              "role": "harmonization-prep"
+            }
+          ],
+          "process_count": 3,
+          "truncated": false,
+          "scheduled_task": {
+            "last_run_time": "2026-09-16T17:22:01.0000000Z",
+            "last_task_result": 2147946720,
+            "name": "GLD watcher",
+            "next_run_time": "2026-09-16T17:23:00.0000000Z",
+            "state": "Running"
+          },
+          "task_error": null
+        },
+        {
+          "available": true,
+          "sampled_at": "2026-09-16T17:22:33.5170233Z",
+          "processes": [
+            {
+              "working_set_bytes": 15609856,
+              "name": "conhost.exe",
+              "parent_pid": 30436,
+              "cpu_seconds": 1.90625,
+              "pid": 10216,
+              "created_at": "2026-09-16T16:19:02.1427590Z",
+              "role": "pipeline descendant"
+            },
+            {
+              "working_set_bytes": 33435648,
+              "name": "python.exe",
+              "parent_pid": 33328,
+              "cpu_seconds": 113.796875,
+              "pid": 30436,
+              "created_at": "2026-09-16T16:19:02.0168420Z",
+              "role": "watcher ancestor"
+            },
+            {
+              "working_set_bytes": 174551040,
+              "name": "python.exe",
+              "parent_pid": 30436,
+              "cpu_seconds": 1732.1875,
+              "pid": 41388,
+              "created_at": "2026-09-16T16:19:11.1573730Z",
+              "role": "harmonization-prep"
+            }
+          ],
+          "process_count": 3,
+          "truncated": false,
+          "scheduled_task": {
+            "last_run_time": "2026-09-16T17:22:01.0000000Z",
+            "last_task_result": 2147946720,
+            "name": "GLD watcher",
+            "next_run_time": "2026-09-16T17:23:00.0000000Z",
+            "state": "Running"
+          },
+          "task_error": null
+        }
+      ],
+      "changes": [
+        {
+          "pid": 10216,
+          "created_at": "2026-09-16T16:19:02.1427590Z",
+          "change": "present_in_both_samples",
+          "cpu_delta_seconds": 0.0
+        },
+        {
+          "pid": 30436,
+          "created_at": "2026-09-16T16:19:02.0168420Z",
+          "change": "present_in_both_samples",
+          "cpu_delta_seconds": 0.156
+        },
+        {
+          "pid": 41388,
+          "created_at": "2026-09-16T16:19:11.1573730Z",
+          "change": "present_in_both_samples",
+          "cpu_delta_seconds": 0.0
+        }
+      ]
+    },
+    "scheduled_task": {
+      "last_run_time": "2026-09-16T17:22:01.0000000Z",
+      "last_task_result": 2147946720,
+      "name": "GLD watcher",
+      "next_run_time": "2026-09-16T17:23:00.0000000Z",
+      "state": "Running"
+    },
+    "scheduled_task_sampled_at": "2026-09-16T17:22:33.5170233Z",
+    "elapsed_seconds": 15.305,
+    "console": "Read-only mailbox diagnostic at 2026-09-16T17:22:19+00:00\n\nRun: 20260916-161817-full-prep-fresh\n\nCPU deltas describe observed activity; no increase alone does not establish a hang.\n\nGit status:\n## harmonization-prep...origin/harmonization-prep [ahead 1, behind 12]\n M runs/results/20260916-161817-full-prep-fresh/console.log\n M runs/results/20260916-161817-full-prep-fresh/status.json\n M runs/results/20260916-161817-full-prep-fresh/watcher.log\n\n\nPID 10216 (created 2026-09-16T16:19:02.1427590Z): CPU +0 seconds between samples.\n\nPID 30436 (created 2026-09-16T16:19:02.0168420Z): CPU +0.156 seconds between samples.\n\nPID 41388 (created 2026-09-16T16:19:11.1573730Z): CPU +0 seconds between samples.\n\nProcess sample: {\"available\": true, \"sampled_at\": \"2026-09-16T17:22:26.1857538Z\", \"processes\": [{\"working_set_bytes\": 15609856, \"name\": \"conhost.exe\", \"parent_pid\": 30436, \"cpu_seconds\": 1.90625, \"pid\": 10216, \"created_at\": \"2026-09-16T16:19:02.1427590Z\", \"role\": \"pipeline descendant\"}, {\"working_set_bytes\": 33435648, \"name\": \"python.exe\", \"parent_pid\": 33328, \"cpu_seconds\": 113.640625, \"pid\": 30436, \"created_at\": \"2026-09-16T16:19:02.0168420Z\", \"role\": \"watcher ancestor\"}, {\"working_set_bytes\": 174821376, \"name\": \"python.exe\", \"parent_pid\": 30436, \"cpu_seconds\": 1732.1875, \"pid\": 41388, \"created_at\": \"2026-09-16T16:19:11.1573730Z\", \"role\": \"harmonization-prep\"}], \"process_count\": 3, \"truncated\": false, \"scheduled_task\": {\"last_run_time\": \"2026-09-16T17:22:01.0000000Z\", \"last_task_result\": 2147946720, \"name\": \"GLD watcher\", \"next_run_time\": \"2026-09-16T17:23:00.0000000Z\", \"state\": \"Running\"}, \"task_error\": null}\n\nProcess sample: {\"available\": true, \"sampled_at\": \"2026-09-16T17:22:33.5170233Z\", \"processes\": [{\"working_set_bytes\": 15609856, \"name\": \"conhost.exe\", \"parent_pid\": 30436, \"cpu_seconds\": 1.90625, \"pid\": 10216, \"created_at\": \"2026-09-16T16:19:02.1427590Z\", \"role\": \"pipeline descendant\"}, {\"working_set_bytes\": 33435648, \"name\": \"python.exe\", \"parent_pid\": 33328, \"cpu_seconds\": 113.796875, \"pid\": 30436, \"created_at\": \"2026-09-16T16:19:02.0168420Z\", \"role\": \"watcher ancestor\"}, {\"working_set_bytes\": 174551040, \"name\": \"python.exe\", \"parent_pid\": 30436, \"cpu_seconds\": 1732.1875, \"pid\": 41388, \"created_at\": \"2026-09-16T16:19:11.1573730Z\", \"role\": \"harmonization-prep\"}], \"process_count\": 3, \"truncated\": false, \"scheduled_task\": {\"last_run_time\": \"2026-09-16T17:22:01.0000000Z\", \"last_task_result\": 2147946720, \"name\": \"GLD watcher\", \"next_run_time\": \"2026-09-16T17:23:00.0000000Z\", \"state\": \"Running\"}, \"task_error\": null}\n\nruns/watcher.log: 2026-09-16T13:17:46-04:00 git push: hint: the same ref. If you want to integrate the remote changes, use\n2026-09-16T13:17:46-04:00 git push: hint: 'git pull' before pushing again.\n2026-09-16T13:17:46-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T13:17:46-04:00 git push exited 1\n2026-09-16T13:18:42-04:00 git rev-list: 1\n2026-09-16T13:18:45-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T13:18:45-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (fetch first)\n2026-09-16T13:18:45-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T13:18:45-04:00 git push: hint: Updates were rejected because the remote contains work that you do not\n2026-09-16T13:18:45-04:00 git push: hint: have locally. This is usually caused by another repository pushing to\n2026-09-16T13:18:45-04:00 git push: hint: the same ref. If you want to integrate the remote changes, use\n2026-09-16T13:18:45-04:00 git push: hint: 'git pull' before pushing again.\n2026-09-16T13:18:45-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T13:18:45-04:00 git push exited 1\n2026-09-16T13:19:43-04:00 git rev-list: 1\n2026-09-16T13:19:46-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T13:19:46-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (fetch first)\n2026-09-16T13:19:46-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T13:19:46-04:00 git push: hint: Updates were rejected because the remote contains work that you do not\n2026-09-16T13:19:46-04:00 git push: hint: have locally. This is usually caused by another repository pushing to\n2026-09-16T13:19:46-04:00 git push: hint: the same ref. If you want to integrate the remote changes, use\n2026-09-16T13:19:46-04:00 git push: hint: 'git pull' before pushing again.\n2026-09-16T13:19:46-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T13:19:46-04:00 git push exited 1\n2026-09-16T13:20:43-04:00 git rev-list: 1\n2026-09-16T13:20:47-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T13:20:47-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (fetch first)\n2026-09-16T13:20:47-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T13:20:47-04:00 git push: hint: Updates were rejected because the remote contains work that you do not\n2026-09-16T13:20:47-04:00 git push: hint: have locally. This is usually caused by another repository pushing to\n2026-09-16T13:20:47-04:00 git push: hint: the same ref. If you want to integrate the remote changes, use\n2026-09-16T13:20:47-04:00 git push: hint: 'git pull' before pushing again.\n2026-09-16T13:20:47-04:00 git push: hint: See the 'Note about fast-forwards' in 'git push --help' for details.\n2026-09-16T13:20:47-04:00 git push exited 1\n2026-09-16T13:21:39-04:00 20260916-161817-full-prep-fresh: stage dataset interpretation\n2026-09-16T13:21:44-04:00 git rev-list: 1\n2026-09-16T13:21:46-04:00 git push: To https://github.com/gronert-m/gld-ai-agent.git\n2026-09-16T13:21:46-04:00 git push:  ! [rejected]        harmonization-prep -> harmonization-prep (fetch first)\n2026-09-16T13:21:46-04:00 git push: error: failed to push some refs to 'https://github.com/gronert-m/gld-ai-agent.git'\n2026-09-16T13:21:46-04:00 git push: hint: Updates were rejected because the remote contains work that you do not\n2026-09-16T13:21:46-04:00 git push: hint: have locally. This is usually caused by another repository pushing to\n2026-09-16T13:21:46-04:00 git push: hint: the same ref. If you want to integrate the remote changes, use\n2026-09-16T13:21:46-04:00 git push: hint: 'git pull' before pushing again.\n2026-09-16T13:21:46-04:00 git push: hint: See the 'Note abou\n\nruns/.last_tick.txt: last tick: 2026-09-16T13:22:19-04:00\nrunning 20260916-161817-full-prep-fresh: dataset interpretation; 3788s elapsed\n\nruns/results/20260916-161817-full-prep-fresh/status.json: {\"id\": \"20260916-161817-full-prep-fresh\", \"state\": \"running\", \"started_at\": \"2026-09-16T16:19:11.118036+00:00\", \"updated_at\": \"2026-09-16T17:22:19.737542+00:00\", \"current_stage\": \"dataset interpretation\", \"elapsed_seconds\": 3788.426, \"pid\": 41388, \"watcher_pid\": 30436, \"console_bytes\": 50126}\n\nruns/results/20260916-161817-full-prep-fresh/console.log:   [61] Block31-sch10-Indebtedness-rural-labour-households-Records.dta names its id Key_hhold where Block51-sch10-and-10dot1-Records-combined.dta says Key_Hhold, and 100% of the values match. Rename Key_hhold to Key_Hhold before the merge.\n  [62] Block31-sch10-Indebtedness-rural-labour-households-Records.dta names its id Key_hhold where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_Hhold, and 100% of the values match. Rename Key_hhold to Key_Hhold before the merge.\n  [63] Block4-sch10-and-10dot1-Records-combined.dta names its id Key_prsn where Block52-sch10-and-10dot1-Records-combined.dta says Key_Prsn, and 100% of the values match. Rename Key_prsn to Key_Prsn before the merge.\n  [64] Block4-sch10-and-10dot1-Records-combined.dta names its id Key_prsn where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_PRSN, and 100% of the values match. Rename Key_prsn to Key_PRSN before the merge.\n  [65] Block4-sch10-persons-demographic-migration-records.dta names its id key_prsn where Block51-sch10-Persons-usual-principal-activity-Records.dta says Key_prsn, and 100% of the values match. Rename key_prsn to Key_prsn before the merge.\n  [66] Block51-sch10-and-10dot1-Records-combined.dta names its id Key_prsn where Block52-sch10-and-10dot1-Records-combined.dta says Key_Prsn, and 100% of the values match. Rename Key_prsn to Key_Prsn before the merge.\n  [67] Block51-sch10-and-10dot1-Records-combined.dta names its id Key_prsn where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_PRSN, and 100% of the values match. Rename Key_prsn to Key_PRSN before the merge.\n  [68] Block52-sch10-and-10dot1-Records-combined.dta names its id Key_Prsn where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_PRSN, and 74% of the values match. Rename Key_Prsn to Key_PRSN before the merge.\n  [69] Block53-sch10-and-10dot1-Records-combined.dta names its id Key_acty_slno where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_acty_Slno, and 100% of the values match. Rename Key_acty_slno to Key_acty_Slno before the merge.\n  [70] Block53-sch10-and-10dot1-Records-combined.dta names its id Key_prsn_slno where Block6-sch10-persons-unemployed-7daysweek-Records.dta says Key_Prsn_slno, and 100% of the values match. Rename Key_prsn_slno to Key_Prsn_slno before the merge.\n  [71] Block53-sch10-and-10dot1-Records-combined.dta names its id Key_prsn_slno where Block72-sch10-Persons-change-of-work-Records.dta says Key_Prsn_slno, and 100% of the values match. Rename Key_prsn_slno to Key_Prsn_slno before the merge.\n  [72] Block53-sch10-and-10dot1-Records-combined.dta names its id Key_prsn_slno where Block8-sch10-Females-domestic-duties-Records.dta says Key_Prsn_slno, and 100% of the values match. Rename Key_prsn_slno to Key_Prsn_slno before the merge.\n  [73] Block71-sch10-Persons-availability-for-work-Records.dta names its id Key_prsn_slno where Block72-sch10-Persons-change-of-work-Records.dta says Key_Prsn_slno, and 100% of the values match. Rename Key_prsn_slno to Key_Prsn_slno before the merge.\n  [74] Assembly set A: Block52-sch10-and-10dot1-Records-combined.dta: current-frame uniqueness is not established on a measured joining key (m:m or lost after an outer merge); not merged; review the grain.\n  [75] Assembly set A: Block6-sch10-persons-unemployed-7daysweek-Records.dta: current-frame uniqueness is not established on a measured joining key (m:m or lost after an outer merge); not merged; review the grain.\n\nSee Y:\\metadata\\dataset_relationships.md\nProposed assembly: Y:\\metadata\\DatasetAssembly_PROPOSED.do (a proposal; its save is commented out)\nVerification twin: Y:\\metadata\\DatasetAssembly_VERIFY.do (the same assembly, emitted to measure; its save is commented out)\n\n=== dataset interpretation ===\n   --interpret-live was given; the flag is the consent.\n\nC:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\interpretation_hypotheses.json: not present\n\nC:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\dataset_relationships.json: 2026-09-16T17:21:37.057046+00:00\n\nC:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS\\IND_1999_EUS_V01_M_V06_A_GLD\\Work\\harmonization-readiness\\metadata\\assembly_verification.json: not present\n\nMetadata timestamps mark saved boundaries, not progress within a scan; old outputs may have been invalidated.\n\nProcess attribution requires repository-qualified pipeline script paths or their process tree; relative-path-only launches may be unavailable.\n\nCPU is cumulative per process. Deltas use PID plu\n[Console excerpt truncated; bounded structured fields are available.]",
+    "console_truncated": true
+  }
+}
