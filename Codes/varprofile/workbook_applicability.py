@@ -105,8 +105,10 @@ def load_acceptances(source: Path | str | dict) -> list[dict]:
     ``source`` is the report path or the already-parsed dict. The loader
     accepts three shapes: a top-level "acceptances" list, a "datasets"
     list whose groups carry per-dataset acceptances, and a "concepts"
-    list whose entries carry an "accepted" object. An entry without a
-    concept, dataset, and variable is dropped.
+    list whose entries carry an "acceptance" object. The key name
+    "acceptance" is the one variable_applicability.py writes; an open
+    concept carries None there, and the loader skips it. An entry
+    without a concept, dataset, and variable is dropped.
     """
     if isinstance(source, dict):
         report = source
@@ -127,7 +129,7 @@ def load_acceptances(source: Path | str | dict) -> list[dict]:
     for group in report.get("concepts") or ():
         if not isinstance(group, dict):
             continue
-        entry = group.get("accepted")
+        entry = group.get("acceptance")
         if isinstance(entry, dict):
             raw.append({"concept": group.get("concept"), **entry})
     return [entry for entry in raw

@@ -36,6 +36,12 @@ interpretation step or from the assembly agent; each proposal names its
 source. Every proposal is validated before any read and then measured
 with the same bars the native search uses. A proposal never changes a
 verdict; measurement decides every edge.
+
+The ``excluded`` argument of analyze() names datasets the agent set
+aside. A set-aside dataset is still profiled and still reported, with
+the verdict "set_aside" and the reason. It joins no pair test, no
+merge set and no append group, and the do-files never name it. A
+hypothesis that names a set-aside dataset is refused, never measured.
 """
 from __future__ import annotations
 
@@ -557,6 +563,10 @@ def decide_verdicts(records: list[dict[str, Any]]) -> None:
     dismissal, and the reason is stated.
     """
     for rec in records:
+        if rec.get("verdict") == "set_aside":
+            # The agent set this dataset aside before the verdicts ran.
+            # It keeps that verdict and joins no pair test below.
+            continue
         if rec.get("error"):
             rec["verdict"], rec["why"] = "UNREADABLE", rec["error"]
         elif rec["substantive"]:
@@ -2077,9 +2087,14 @@ def _running_id_tripwire(rec: dict[str, Any], other: dict[str, Any],
 
 def _measure_hypotheses(records: list[dict[str, Any]],
                         relationships: dict[str, Any],
-                        hypotheses: list[dict[str, Any]]
+                        hypotheses: list[dict[str, Any]],
+                        set_aside: dict[str, str] | None = None
                         ) -> dict[str, Any]:
     """Amendments 4, 5 and 6: measure every membership-valid hypothesis.
+
+    ``set_aside`` maps a set-aside dataset name to its reason. A
+    hypothesis that names one is refused before any read, with the
+    refusal reason "set_aside", and is never measured.
 
     Validation runs before any read; a violation drops that hypothesis
     with one honest line. Measurement reads only the named key columns
@@ -2104,6 +2119,21 @@ def _measure_hypotheses(records: list[dict[str, Any]],
     for hyp in hypotheses:
         words = _hyp_words(hyp) if isinstance(hyp, dict) else \
             "the interpretation proposed something that is not an object"
+        if isinstance(hyp, dict) and set_aside:
+            aside = [name for name in (hyp.get("left"), hyp.get("right"))
+                     if isinstance(name, str) and name in set_aside]
+            if aside:
+                block["refused"].append({
+                    "left": hyp.get("left"), "right": hyp.get("right"),
+                    "source": _hyp_source(hyp), "result": "refused",
+                    "reason": "set_aside"})
+                said = "; ".join(
+                    f"the agent set {name} aside: {set_aside[name]}"
+                    for name in aside)
+                block["lines"].append(
+                    f"{words}; refused before any read: {said}; "
+                    "not measured.")
+                continue
         problem = _hyp_membership_problem(hyp, by_name, seen,
                                           relationships["links"])
         if problem:
@@ -2264,9 +2294,29 @@ def _measure_hypotheses(records: list[dict[str, Any]],
 # --- the whole analysis ---------------------------------------------------
 
 def analyze(stata_dir: Path,
-            hypotheses: list[dict[str, Any]] | None = None
+            hypotheses: list[dict[str, Any]] | None = None,
+            excluded: dict[str, str] | None = None
             ) -> dict[str, Any]:
+    """The whole analysis for one survey folder.
+
+    ``excluded`` maps a dataset file name to the reason the agent set
+    it aside. A set-aside dataset is still profiled and appears in the
+    datasets list, but its verdict is "set_aside" and it joins no pair
+    test, no merge set and no append group. The do-files never name
+    it. A hypothesis that names it is refused, never measured. The
+    report carries the files and reasons in a top-level "set_aside"
+    list. An absent or empty ``excluded`` changes nothing.
+    """
+    excluded = dict(excluded or {})
     records = profile_datasets(Path(stata_dir))
+    set_aside: list[dict[str, str]] = []
+    for rec in records:
+        reason = excluded.get(rec["name"])
+        if reason is None:
+            continue
+        rec["verdict"] = "set_aside"
+        rec["why"] = f"the agent set it aside: {reason}"
+        set_aside.append({"name": rec["name"], "reason": reason})
     decide_verdicts(records)
     relationships = build_relationships(records)
     hyp_block: dict[str, Any] = {"proposed": 0, "measured": 0,
@@ -2275,9 +2325,16 @@ def analyze(stata_dir: Path,
                                  "refused": [], "review": False,
                                  "lines": []}
     if hypotheses:
-        hyp_block = _measure_hypotheses(records, relationships, hypotheses)
+        hyp_block = _measure_hypotheses(records, relationships, hypotheses,
+                                        set_aside=excluded)
     issues = find_issues(records, relationships)
-    return {
+    matched = {entry["name"] for entry in set_aside}
+    for name in sorted(set(excluded) - matched):
+        issues.append(
+            f"the agent set aside {name}, but no dataset of that name "
+            "exists in the survey; the exclusion did nothing. Check "
+            "the name.")
+    result: dict[str, Any] = {
         "datasets": [{
             "name": r["name"], "rows": r["rows"],
             "variables": len(r["columns"]),
@@ -2300,6 +2357,9 @@ def analyze(stata_dir: Path,
         "issues": issues,
         "_records": records,
     }
+    if set_aside:
+        result["set_aside"] = set_aside
+    return result
 
 
 # --- the do-file proposal -------------------------------------------------
@@ -2509,8 +2569,13 @@ def write_assembly_do(result: dict[str, Any], out_dir: Path,
             "* Verdicts this assembly rests on:",
         ]
     for d in result["datasets"]:
-        if d["verdict"] != "CONSIDER":
-            lines.append(f"*   {d['name']}: {d['verdict']}. {d['why']}")
+        if d["verdict"] == "CONSIDER":
+            continue
+        if d["verdict"] == "set_aside":
+            # The do-file never names a set-aside dataset. The report
+            # carries the file and the reason.
+            continue
+        lines.append(f"*   {d['name']}: {d['verdict']}. {d['why']}")
     lines += ["", "version 16.0", "clear all"]
     if not verify:
         lines.append(f'cd "{data_dir}"')

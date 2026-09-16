@@ -13,11 +13,16 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]
+                       / "readiness" / "tests"))
 
 import openpyxl
 
+import prep_fixtures
+import variable_applicability as va
 import workbook_applicability as wa
 
 HEAD = ["source_dataset", "variable", "variable_label",
@@ -290,13 +295,33 @@ class TestLoadingTheReport(unittest.TestCase):
                           for a in loaded])
 
     def test_per_concept_groups_fill_the_concept_field(self):
+        # The key is "acceptance", the name variable_applicability.py
+        # writes. The loader read "accepted" before, a key no shipped
+        # file ever carried, and returned [] on every real report.
         report = {"concepts": [
             {"concept": "male",
-             "accepted": {"dataset": "hh.dta", "variable": "sex"}}]}
+             "acceptance": {"dataset": "hh.dta", "variable": "sex"}}]}
         loaded = wa.load_acceptances(report)
         self.assertEqual([("male", "hh.dta", "sex")],
                          [(a["concept"], a["dataset"], a["variable"])
                           for a in loaded])
+
+    def test_an_open_concept_carries_none_and_is_skipped(self):
+        report = {"concepts": [
+            {"concept": "male",
+             "acceptance": {"dataset": "hh.dta", "variable": "sex"}},
+            {"concept": "urban", "acceptance": None}]}
+        loaded = wa.load_acceptances(report)
+        self.assertEqual(["male"], [a["concept"] for a in loaded])
+
+    def test_the_dead_key_accepted_is_not_read(self):
+        # No shipped writer ever used "accepted" (checked against the
+        # whole git history of variable_applicability.py), so the
+        # loader must not resurrect it.
+        report = {"concepts": [
+            {"concept": "male",
+             "accepted": {"dataset": "hh.dta", "variable": "sex"}}]}
+        self.assertEqual([], wa.load_acceptances(report))
 
     def test_an_incomplete_entry_is_dropped(self):
         report = {"acceptances": [{"concept": "male", "dataset": "hh.dta"}]}
@@ -309,6 +334,77 @@ class TestLoadingTheReport(unittest.TestCase):
                 '{"acceptances": [{"concept": "male", "dataset": "hh.dta",'
                 ' "variable": "sex"}]}', encoding="utf-8")
             self.assertEqual(1, len(wa.load_acceptances(path)))
+
+
+class _RealWriterOutcome:
+    """The outcome shape run_applicability expects from an adapter."""
+
+    def __init__(self, obj):
+        self.obj = obj
+        self.valid = True
+        self.errors = ()
+
+
+class _RealWriterAdapter:
+    """One scripted outcome per classify call, cache-keyed like the
+    sibling suite's fake."""
+
+    def __init__(self, outcomes):
+        self.outcomes = list(outcomes)
+        self.config = SimpleNamespace(model=SimpleNamespace(id="fake-wb-1"))
+
+    def classify(self, packet):
+        return self.outcomes.pop(0)
+
+    def attribution(self):
+        return {"provider": "fake"}
+
+
+class TestLoadingTheFileTheWriterWrites(unittest.TestCase):
+    """load_acceptances against variable_applicability.json exactly as
+    run_applicability writes it, not against a hand-shaped dict. This
+    is the pairing the workbook writer runs on in the pipeline."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        cls.fixture = prep_fixtures.make_mini_survey(Path(cls._tmp.name))
+        cls.metadata_dir = cls.fixture["metadata_dir"]
+
+    def setUp(self):
+        # A repeat run with identical packets answers from the disk
+        # cache. Each test must reach its own adapter, so start cold.
+        (self.metadata_dir / va.CACHE_NAME).unlink(missing_ok=True)
+
+    def run_pass(self, adapter):
+        return va.run_applicability(self.fixture["stata_dir"],
+                                    self.metadata_dir, adapter,
+                                    schema_root=self.fixture["schema_root"])
+
+    def sidecar(self) -> Path:
+        return self.metadata_dir / va.SIDECAR_JSON
+
+    def test_a_real_report_returns_the_acceptances(self):
+        answer = _RealWriterOutcome({"acceptances": [
+            {"concept": "age", "variable": "age", "certainty": "sure",
+             "evidence": "label Age in years",
+             "companions": [], "also_plausible": []}]})
+        empty = lambda: _RealWriterOutcome({"acceptances": []})  # noqa: E731
+        result = self.run_pass(
+            _RealWriterAdapter([answer, empty(), empty()]))
+        self.assertEqual("applicability_ready", result["status"])
+        loaded = wa.load_acceptances(self.sidecar())
+        self.assertEqual([("age", "persons_visit1.dta", "age")],
+                         [(a["concept"], a["dataset"], a["variable"])
+                          for a in loaded])
+
+    def test_a_real_report_with_no_acceptances_returns_empty(self):
+        empty = lambda: _RealWriterOutcome({"acceptances": []})  # noqa: E731
+        result = self.run_pass(
+            _RealWriterAdapter([empty(), empty(), empty()]))
+        self.assertEqual("nothing_accepted", result["status"])
+        self.assertEqual([], wa.load_acceptances(self.sidecar()))
 
 
 if __name__ == "__main__":

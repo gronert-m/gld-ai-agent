@@ -1928,3 +1928,161 @@ class TestAppendRemovalReview(SurveyCase):
                         "an append removal is a review item")
         self.assertTrue(any("append entry is removed" in i
                             for i in result["issues"]), result["issues"])
+
+
+class TestSetAside(SurveyCase):
+    """analyze(..., excluded=...): the session's set-aside decision.
+    A set-aside dataset is still profiled and reported, but it joins
+    no pair test, no merge set and no append group, and neither
+    do-file names it. This closes the e2e defect where the emission
+    scanned every .dta and appended a file the session set aside."""
+
+    REASON = "the session set this delivery aside (an invented reason)"
+
+    def do_texts(self, result) -> tuple[str, str]:
+        self.out.mkdir(exist_ok=True)
+        proposed = rel.write_assembly_do(result, self.out, self.stata)
+        verify = rel.write_assembly_do(result, self.out, self.stata,
+                                       profile="verify")
+        return (proposed.read_text() if proposed else "",
+                verify.read_text() if verify else "")
+
+    def alias_pair(self) -> None:
+        # The TestHypotheses shape: only a hypothesis can link the pair.
+        self.write("person.dta", pd.DataFrame({
+            "hhid_p": [1000 + i // 4 for i in range(N)],
+            "age": RNG.integers(0, 95, N),
+            "sex": RNG.choice([1, 2], N),
+            "weight": RNG.uniform(50, 900, N).round(6),
+        }))
+        self.write("household.dta", pd.DataFrame({
+            "hhid_h": [1000 + i for i in range(N // 4)],
+            "hhweight": RNG.uniform(100, 2000, N // 4).round(6),
+        }))
+
+    def hyp(self, **over) -> dict:
+        base = {"kind": "merge", "left": "person.dta",
+                "right": "household.dta", "left_key": ["hhid_p"],
+                "right_key": ["hhid_h"], "expected": None,
+                "certainty": "unsure", "evidence": "a proven merge",
+                "source": "agent"}
+        base.update(over)
+        return base
+
+    def test_an_excluded_append_twin_stays_out_of_the_do_file(self) -> None:
+        """The defect scenario: three quarters, one set aside. The
+        kept two still append; the set-aside one is reported with its
+        verdict and reason and appears in neither do-file."""
+        self.write("q1.dta", person_frame(0))
+        self.write("q2.dta", person_frame(N))
+        self.write("q3.dta", person_frame(2 * N))
+        result = rel.analyze(self.stata, excluded={"q3.dta": self.REASON})
+        row = next(d for d in result["datasets"] if d["name"] == "q3.dta")
+        self.assertEqual("set_aside", row["verdict"])
+        self.assertIn("set it aside", row["why"])
+        self.assertIn(self.REASON, row["why"])
+        self.assertEqual([{"name": "q3.dta", "reason": self.REASON}],
+                         result["set_aside"])
+        for group in result["merge_sets"]:
+            self.assertNotIn("q3.dta", group["members"])
+        self.assertEqual(1, len(result["appends"]))
+        self.assertEqual(2 * N, result["appends"][0]["rows"],
+                         "the kept twins still append")
+        self.assertEqual([], [i for i in result["issues"]
+                              if "no dataset of that name" in i])
+        proposed, verify = self.do_texts(result)
+        self.assertIn("q2.dta", proposed, "the kept twin stays in")
+        for text in (proposed, verify):
+            self.assertNotIn("q3.dta", text)
+
+    def test_an_excluded_twin_supersedes_nothing(self) -> None:
+        """A pair-test proof: without the exclusion this fixture
+        supersedes person_v1.dta (TestSupersede). A set-aside twin
+        joins no pair test, so the smaller file stays CONSIDER."""
+        full = person_frame()
+        self.write("person_v2.dta", full)
+        self.write("person_v1.dta", full.drop(columns=["weight"]))
+        result = rel.analyze(self.stata,
+                             excluded={"person_v2.dta": self.REASON})
+        self.assertEqual("set_aside", self.verdict(result, "person_v2.dta"))
+        self.assertEqual("CONSIDER", self.verdict(result, "person_v1.dta"))
+
+    def test_a_hypothesis_into_an_excluded_file_is_refused(self) -> None:
+        calls: list = []
+        real = rel.read_frame
+
+        def spy(path, columns=None):
+            calls.append((Path(path).name,
+                          tuple(columns) if columns else None))
+            return real(path, columns)
+
+        self.alias_pair()
+        rel.read_frame = spy
+        try:
+            result = rel.analyze(
+                self.stata, hypotheses=[self.hyp()],
+                excluded={"household.dta": self.REASON})
+        finally:
+            rel.read_frame = real
+        block = result["hypotheses"]
+        self.assertEqual((1, 0, 0, 0),
+                         (block["proposed"], block["measured"],
+                          block["confirmed"], block["rejected"]))
+        self.assertEqual(1, len(block["refused"]))
+        self.assertEqual("set_aside", block["refused"][0]["reason"])
+        line = block["lines"][0]
+        self.assertIn("refused before any read", line)
+        self.assertIn("the agent set household.dta aside", line)
+        self.assertIn(self.REASON, line)
+        self.assertIn("not measured", line)
+        self.assertEqual([], result["links"])
+        self.assertEqual([], [c for c in calls if c[1] is not None],
+                         "a refused hypothesis reads no key columns")
+
+    def test_an_unrelated_exclusion_leaves_a_hypothesis_alone(self) -> None:
+        """The other direction: the refusal fires only on the named
+        files. An exclusion elsewhere blocks nothing correct."""
+        self.alias_pair()
+        self.write("notes.dta", pd.DataFrame(
+            {"uid": range(N), "w": RNG.uniform(10, 400, N).round(6)}))
+        result = rel.analyze(self.stata, hypotheses=[self.hyp()],
+                             excluded={"notes.dta": self.REASON})
+        block = result["hypotheses"]
+        self.assertEqual(1, block["confirmed"], block["lines"])
+        self.assertEqual([], block["refused"])
+        self.assertEqual(1, len(result["links"]))
+        self.assertEqual("set_aside", self.verdict(result, "notes.dta"))
+
+    def test_an_unmatched_name_is_an_issue_not_a_silence(self) -> None:
+        """A name that matches no dataset excludes nothing, and the
+        report says so, because a silent no-op would recreate the
+        defect this parameter fixes."""
+        self.write("person.dta", person_frame())
+        result = rel.analyze(self.stata, excluded={"ghost.dta": "gone"})
+        self.assertNotIn("set_aside", result)
+        self.assertEqual("CONSIDER", self.verdict(result, "person.dta"))
+        self.assertTrue(any("ghost.dta" in i and "no dataset of that name" in i
+                            for i in result["issues"]), result["issues"])
+
+    def test_an_empty_excluded_map_reproduces_the_report(self) -> None:
+        """Byte-identity: with excluded absent or empty, the written
+        JSON and markdown reports are identical, and no set_aside key
+        exists."""
+        self.write("person_h1.dta", person_frame(0))
+        self.write("employ_h1.dta", employ_frame(0))
+        self.write("person_h2.dta", person_frame(N))
+        self.write("employ_h2.dta", employ_frame(N))
+        without = rel.analyze(self.stata)
+        with_empty = rel.analyze(self.stata, excluded={})
+        self.assertNotIn("set_aside", without)
+        self.assertNotIn("set_aside", with_empty)
+        out_a = Path(self._tmp.name) / "out_a"
+        out_b = Path(self._tmp.name) / "out_b"
+        rel.write_reports(without, out_a)
+        rel.write_reports(with_empty, out_b)
+        self.assertEqual(
+            (out_a / "dataset_relationships.json").read_bytes(),
+            (out_b / "dataset_relationships.json").read_bytes())
+        self.assertEqual(
+            (out_a / "dataset_relationships.md").read_bytes(),
+            (out_b / "dataset_relationships.md").read_bytes())
