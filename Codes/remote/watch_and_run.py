@@ -141,6 +141,8 @@ def _launchers() -> dict[str, list[str]]:
             [sys.executable, str(codes / "remote" / "setup_quiet_tasks.py")],
         "verify-folder-alias":
             [sys.executable, str(codes / "remote" / "verify_folder_alias.py")],
+        "profile-identity-check":
+            [sys.executable, str(codes / "remote" / "profile_identity_check.py")],
     }
 
 
@@ -150,7 +152,7 @@ MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts", "set-watch-interval", "setu
 
 # These commands have no chat, so --no-chat would be an unknown
 # argument and an instant error.
-NO_CHAT_EXEMPT = frozenset({"dataset-relationships", "survey-board", "verify-folder-alias"}) \
+NO_CHAT_EXEMPT = frozenset({"dataset-relationships", "survey-board", "verify-folder-alias", "profile-identity-check"}) \
     | MAINTENANCE_COMMANDS
 
 # These commands get an --out folder inside the result, so their own
@@ -168,7 +170,7 @@ LOCAL_REPORTS = "local_reports"
 # contributor root holding many surveys, so that sweep would push
 # every survey's reports and collapse same-named files onto one
 # target path. The board carries back only its own --out files.
-NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board", "verify-folder-alias"})
+NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board", "verify-folder-alias", "profile-identity-check"})
 
 
 # The flags a request may carry, per command. A remote run can look
@@ -184,7 +186,7 @@ NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board", "verify-fol
 ALLOWED_REQUEST_FLAGS = {
     "harmonization-readiness": frozenset({"--no-chat", "--no-docs"}),
     "harmonization-prep": frozenset({"--no-chat", "--force",
-                                     "--verify-assembly"}),
+                                     "--verify-assembly", "--profiles-only"}),
     "dataset-relationships": frozenset(),
     "survey-board": frozenset(),
     "setup-shortcuts": frozenset(),
@@ -192,7 +194,15 @@ ALLOWED_REQUEST_FLAGS = {
     "setup-diagnostics": frozenset({"--check"}),
     "setup-quiet-tasks": frozenset({"--check"}),
     "verify-folder-alias": frozenset(),
+    "profile-identity-check": frozenset({"--dataset", "--variable"}),
 }
+
+
+def _identity_args_error(request: dict, extra: list[str]) -> str | None:
+    if request.get("command") != "profile-identity-check":
+        return None
+    from profile_identity_check import validate_request_args
+    return validate_request_args(extra)
 
 # A flag that spends money runs ONLY when the request itself records
 # the person's consent for it. The request is written by a person,
@@ -1012,6 +1022,9 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
             + (", ".join(allowed) if allowed else "none for this command")
             + ". A flag that pre-consents spending or file changes "
             "needs a person at this keyboard.")
+    elif _identity_args_error(request, extra):
+        status["exit_code"] = None
+        status["refused"] = _identity_args_error(request, extra)
     else:
         command = [*launcher, str(survey), *extra]
         name = str(request.get("command") or "")
@@ -1032,29 +1045,30 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
         streamed = runner is None
         observer = _progress_callback(out_dir, status, push_logs) if streamed else None
         capture_started = time.monotonic()
+        timeout_seconds = 180 if name == "profile-identity-check" else RUN_TIMEOUT_SECONDS
         try:
             # The child learns its whole time budget from the
             # environment, so a long step near the end of the window
             # (the assembly verification) can skip itself honestly
             # instead of being killed mid-run.
             env = {**os.environ,
-                   "GLD_RUN_TIMEOUT_SECONDS": str(RUN_TIMEOUT_SECONDS)}
+                   "GLD_RUN_TIMEOUT_SECONDS": str(timeout_seconds)}
             if streamed:
                 completed = run_capture(
-                    command, console_path, timeout=RUN_TIMEOUT_SECONDS, env=env,
+                    command, console_path, timeout=timeout_seconds, env=env,
                     on_progress=observer)
             else:
                 completed = runner(command, capture_output=True, text=True,
                                    encoding="utf-8", errors="replace",
-                                   timeout=RUN_TIMEOUT_SECONDS,
+                                   timeout=timeout_seconds,
                                    stdin=subprocess.DEVNULL, env=env)
             status["exit_code"] = completed.returncode
             console = _console_output(completed.stdout, completed.stderr)
         except subprocess.TimeoutExpired as exc:
             status["exit_code"] = None
             status["timed_out"] = True
-            status["timeout_seconds"] = RUN_TIMEOUT_SECONDS
-            status["error"] = (f"run exceeded {RUN_TIMEOUT_SECONDS}s timeout; "
+            status["timeout_seconds"] = timeout_seconds
+            status["error"] = (f"run exceeded {timeout_seconds}s timeout; "
                                "stopped before completion")
             console = _console_output(exc.output, exc.stderr)
         except Exception as exc:  # noqa: BLE001 - the status must be written

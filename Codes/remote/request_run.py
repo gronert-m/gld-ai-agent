@@ -32,7 +32,7 @@ REQUESTS = REPO / "runs" / "requests"
 COMMANDS = ("harmonization-readiness", "harmonization-prep",
             "dataset-relationships", "survey-board",
             "setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks",
-            "verify-folder-alias")
+            "verify-folder-alias", "profile-identity-check")
 
 
 def main(argv: list[str] | None = None) -> int:

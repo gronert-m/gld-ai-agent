@@ -1,8 +1,8 @@
 """Build the variable profile and the categories profile for one survey.
 
-This drives the Stata profiler under ``Codes/Summarized Data/gld_var_profile``
-and produces the harmonizer workbook the completeness step and the label
-step both read:
+This runs the Python profiler with the shared workbook scripts under
+``Codes/Summarized Data/gld_var_profile`` and produces the harmonizer workbook
+the completeness step and the label step both read:
 
     raw_variable_profile   one row per dataset + variable
     categorical_values     one row per dataset + variable + observed code
@@ -22,11 +22,14 @@ Nothing here touches the raw datasets. The profiler only reads them.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Any, Callable
 
@@ -179,38 +182,99 @@ def _stata_batch_log(project_root: Path, config: Path | None = None) -> Path | N
     return max(found, key=lambda p: p.stat().st_mtime)
 
 
-def build(survey_root: Path | str, out_root: Path | str, stata_exe: str,
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _validate_python_receipt(project_root: Path, workbook: Path, stub: str,
+                             files: list[str], build_id: str) -> Path:
+    """Accept only this call's complete, confined set of published artifacts."""
+    receipt_path = project_root / "output" / f"{stub}_build.json"
+    canonical_output = (project_root / "output").resolve()
+    if not receipt_path.resolve().is_relative_to(canonical_output):
+        raise ValueError("the Python build receipt resolves outside the output folder")
+    if not receipt_path.is_file():
+        raise ValueError("the Python build wrote no completion receipt")
+    if receipt_path.stat().st_size > 1024 * 1024:
+        raise ValueError("the Python build receipt exceeds the size limit")
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    if not isinstance(receipt, dict):
+        raise ValueError("the Python build receipt is not an object")
+    if type(receipt.get("schema_version")) is not int or receipt["schema_version"] != 2:
+        raise ValueError("the Python build receipt has an unsupported schema")
+    if receipt.get("state") != "complete" or receipt.get("build_id") != build_id:
+        raise ValueError("the Python build receipt does not complete this build")
+    if receipt.get("workbook") != workbook.name:
+        raise ValueError("the Python build receipt names a different workbook")
+
+    def valid_hash(value):
+        return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+    workbook_hash = receipt.get("workbook_sha256")
+    if not valid_hash(workbook_hash):
+        raise ValueError("the Python build receipt has no valid workbook hash")
+    inputs = receipt.get("inputs")
+    if (not isinstance(inputs, list) or len(inputs) != len(files)
+            or any(not isinstance(item, dict) or not isinstance(item.get("name"), str)
+                   or not valid_hash(item.get("sha256")) for item in inputs)
+            or sorted(item["name"] for item in inputs) != sorted(files)):
+        raise ValueError("the Python build receipt does not identify every input dataset")
+
+    build_root = f"output/builds/{build_id}"
+    workbook_key = f"output/{workbook.name}"
+    expected = {
+        workbook_key,
+        f"{build_root}/csv/{stub}_variable_profile_combined.csv",
+        f"{build_root}/categorical_csv/{stub}_categorical_breakdown_combined.csv",
+        f"{build_root}/candidate_csv/{stub}_gld_candidate_mapping.csv",
+        f"{build_root}/candidate_xlsx/{stub}_gld_candidate_mapping.xlsx",
+    }
+    artifacts = receipt.get("artifacts")
+    if (not isinstance(artifacts, dict) or set(artifacts) != expected
+            or any(not valid_hash(value) for value in artifacts.values())
+            or artifacts.get(workbook_key) != workbook_hash):
+        raise ValueError("the Python build receipt has an invalid artifact manifest")
+    for relative, expected_hash in artifacts.items():
+        artifact = project_root / relative
+        if not artifact.resolve().is_relative_to(canonical_output):
+            raise ValueError("a Python build artifact resolves outside the output folder")
+        # Keep the alias spelling for I/O after checking its real destination.
+        if not artifact.is_file() or _sha256(artifact) != expected_hash:
+            raise ValueError(f"the Python build artifact is missing or changed: {relative}")
+    return receipt_path
+
+
+def build(survey_root: Path | str, out_root: Path | str, stata_exe: str = "",
           runner: Callable[..., Any] = subprocess.run,
-          engine: str = "stata", *,
+          engine: str = "python", *,
           durable_out_root: Path | str | None = None) -> dict:
     """Build both profiles for one survey. Returns what happened.
 
     ``runner`` is injected so the tests drive the Stata path without
     Stata.
 
-    ``engine`` picks who computes: "stata" (the default, and the
-    primary engine), "python" (the pyreadstat twin in
-    python_profiles.py), or "auto" (Stata when ``stata_exe`` is set,
-    the twin when it is not). The twin exists for machines without
-    Stata; where both engines are available, Stata stays primary. The
-    result says which engine built under the "engine" key, and only
-    there: the workbook itself carries no engine marker, because the
-    two engines' workbooks must match cell for cell.
+    ``engine`` defaults to "python"; "auto" also selects Python on every
+    machine. The explicit "stata" engine remains for historical parity
+    tests. Prep never chooses it or retries failed Python builds with it.
 
     ``durable_out_root`` is the canonical location when ``out_root`` is a
     temporary Windows drive alias for that same folder. Saved config.do
     retains the canonical paths; only the live Stata config uses the alias.
 
-    Success is decided by the WORKBOOK BEING THERE, not by the exit code.
-    Stata in batch mode reports 0 for a do-file that stopped early, so the
-    only honest question is whether the thing we asked for exists.
+    Python success requires a receipt for this call and matching hashes of
+    every output. Existing files or modification times cannot prove success.
+    The explicit legacy Stata path retains its workbook freshness check.
     """
     survey_root = Path(survey_root)
     result: dict[str, Any] = {"status": "failed", "workbook": None,
                               "returncode": None, "reason": "", "log": None,
                               "engine": None}
     if engine == "auto":
-        engine = "stata" if stata_exe else "python"
+        engine = "python"
     if engine not in ("stata", "python"):
         result.update(reason=f"unknown engine {engine!r}")
         return result
@@ -242,15 +306,26 @@ def build(survey_root: Path | str, out_root: Path | str, stata_exe: str,
     if engine == "python":
         import python_profiles
         log = project_root / "logs" / f"{stub}_python_engine.log"
+        build_id = uuid.uuid4().hex
+        result["build_id"] = build_id
         try:
             reason = python_profiles.build_from_datasets(
-                project_root, stata_dir, stub, workbook, files, log)
+                project_root, stata_dir, stub, workbook, files, log,
+                build_id=build_id)
         except Exception as exc:  # noqa: BLE001 - reported, not raised
             reason = f"{type(exc).__name__}: {exc}"
         result["log"] = str(log) if log.is_file() else None
         if reason:
             result["reason"] = reason
             return result
+        try:
+            receipt = _validate_python_receipt(project_root, workbook, stub,
+                                                files, build_id)
+        except (OSError, ValueError) as exc:
+            result["reason"] = f"Python profile build could not be verified: {exc}"
+            return result
+        result.update(status="built", receipt=str(receipt))
+        return result
     else:
         runtime_config = None
         try:

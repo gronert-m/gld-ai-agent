@@ -217,9 +217,9 @@ def main() -> int:
     out_xlsx.parent.mkdir(parents=True, exist_ok=True)
 
     try:
-        df = pd.read_csv(profile_csv, encoding="utf-8")
+        df = pd.read_csv(profile_csv, encoding="utf-8", dtype=str, keep_default_na=False)
     except UnicodeDecodeError:
-        df = pd.read_csv(profile_csv, encoding="latin-1")
+        df = pd.read_csv(profile_csv, encoding="latin-1", dtype=str, keep_default_na=False)
     out = build_candidates(df)
 
     out.to_csv(out_csv, index=False)

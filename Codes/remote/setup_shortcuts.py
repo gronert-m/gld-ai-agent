@@ -38,9 +38,10 @@ def commands() -> dict[str, list[str]]:
     from watch_and_run import (  # noqa: PLC0415 - same folder
         MAINTENANCE_COMMANDS, _launchers)
 
-    # Setup and the fixed mailbox probe are not survey pipeline commands.
+    # Setup and fixed mailbox diagnostics are not survey pipeline commands.
     return {name: launcher for name, launcher in _launchers().items()
-            if name not in MAINTENANCE_COMMANDS and name != "verify-folder-alias"}
+            if name not in MAINTENANCE_COMMANDS
+            and name not in {"verify-folder-alias", "profile-identity-check"}}
 
 
 def bat_text(exe: str, script: str) -> str:

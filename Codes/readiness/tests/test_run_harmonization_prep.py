@@ -226,6 +226,63 @@ class TestDatasetRelationshipsRanAsPartOfPrep(unittest.TestCase):
         self.assertIn("Dataset relationships", checks)
 
 
+class TestProfilesOnly(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.survey = Path(self.tmp.name) / "GEO_2024_LFS"
+        (self.survey / "Data" / "Stata").mkdir(parents=True)
+
+    def test_only_profiles_run_without_readiness_model_stata_or_chat(self):
+        cases = (
+            ({"status": "built", "datasets": ["raw.dta"], "workbook": "new.xlsx"},
+             0, "ok", "Profile generation completed."),
+            ({"status": "failed", "reason": "duplicate category identity"},
+             1, "FAIL", "Profile generation failed."),
+            ({"status": "no_datasets", "reason": "no .dta in Data/Stata"},
+             0, "skip", "Profile generation skipped; no workbook was built."),
+        )
+        for result, expected_code, mark, ending in cases:
+            with self.subTest(status=result["status"]), contextlib.ExitStack() as stack:
+                module = mock.Mock()
+                module.build.return_value = result
+                stack.enter_context(mock.patch.dict(sys.modules, {"build_profiles": module}))
+                stack.enter_context(mock.patch.object(prep, "ensure_dependencies"))
+                forbidden = [stack.enter_context(mock.patch.object(
+                    prep, name, side_effect=AssertionError(f"unexpected {name}")))
+                    for name in ("last_check_state", "readiness_gate", "detect_model_backend",
+                                 "find_stata", "run_step", "interpretation_pass",
+                                 "verify_assembly_pass", "write_labels_to_workbook")]
+                launch = stack.enter_context(mock.patch.object(
+                    prep.subprocess, "run", side_effect=AssertionError("unexpected child process")))
+                output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                code = prep.main([str(self.survey), "--profiles-only", "--no-install",
+                                  "--no-short-paths"])
+
+                self.assertEqual(expected_code, code)
+                self.assertIn(ending, output.getvalue())
+                self.assertIn("=== summary ===", output.getvalue())
+                self.assertEqual([mark], [row[0] for row in prep._PREP_BOARD])
+                module.build.assert_called_once_with(
+                    self.survey.resolve(), self.survey.resolve() / "Work" / prep.OUT_DIRNAME,
+                    "", engine="python")
+                for action in (*forbidden, launch):
+                    action.assert_not_called()
+
+    def test_conflicting_requested_work_is_rejected_before_any_setup(self):
+        for flag in ("--labels-live", "--interpret-live", "--verify-assembly"):
+            with self.subTest(flag=flag), \
+                    mock.patch.object(prep, "ensure_dependencies") as setup, \
+                    mock.patch.object(prep, "build_the_profiles") as build, \
+                    contextlib.redirect_stderr(io.StringIO()) as errors:
+                with self.assertRaises(SystemExit) as caught:
+                    prep.main([str(self.survey), "--profiles-only", flag])
+                self.assertEqual(2, caught.exception.code)
+                self.assertIn("--profiles-only cannot be combined", errors.getvalue())
+                setup.assert_not_called()
+                build.assert_not_called()
+
+
 class TestSimpleGapBlocks(unittest.TestCase):
     """The two basic questions, answered with names. These tests
     supersede the one-day-old tier tests: Angelo simplified the spec
@@ -399,6 +456,42 @@ class TestCurrentRunResults(unittest.TestCase):
             prep.build_the_profiles(self.survey, self.metadata.parent)
         self.assertEqual("FAIL", prep._PREP_BOARD[-1][0])
         self.assertIn("unreadable", prep._PREP_BOARD[-1][2])
+
+    def test_profile_failure_never_discovers_or_falls_back_to_stata(self):
+        module = mock.Mock()
+        module.build.return_value = {
+            "status": "failed", "reason": "duplicate category identity",
+            "log": "profile-build.log",
+        }
+        prep._PREP_BOARD.clear()
+        output = io.StringIO()
+        with mock.patch.dict(sys.modules, {"build_profiles": module}), \
+                mock.patch.object(prep, "find_stata", side_effect=AssertionError("no Stata discovery")), \
+                contextlib.redirect_stdout(output):
+            prep.build_the_profiles(self.survey, self.metadata.parent)
+
+        module.build.assert_called_once_with(self.survey, self.metadata.parent, "", engine="python")
+        self.assertEqual("FAIL", prep._PREP_BOARD[-1][0])
+        self.assertIn("duplicate category identity", output.getvalue())
+        self.assertIn("profile-build.log", output.getvalue())
+        self.assertNotIn("trying Stata", output.getvalue())
+
+    def test_profile_success_uses_python_and_forwards_durable_output_root(self):
+        module = mock.Mock()
+        module.build.return_value = {
+            "status": "built", "datasets": ["data.dta"], "workbook": "current.xlsx",
+        }
+        short = self.survey / "short"
+        durable = self.metadata.parent
+        prep._PREP_BOARD.clear()
+        with mock.patch.dict(sys.modules, {"build_profiles": module}), \
+                mock.patch.object(prep, "find_stata", side_effect=AssertionError("no Stata discovery")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            prep.build_the_profiles(self.survey, short, durable)
+
+        module.build.assert_called_once_with(self.survey, short, "", engine="python",
+                                             durable_out_root=durable)
+        self.assertEqual("ok", prep._PREP_BOARD[-1][0])
 
 
 
