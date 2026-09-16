@@ -17,6 +17,23 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-16: Keep profile runs alive during mailbox file locks (`5b7ce30`)
+
+**What changed.** Status publication retries brief Windows sharing errors, and
+an optional progress-write failure no longer terminates the running command.
+The watcher retains the observed child exit result if report delivery fails and
+retries a saved final status before starting more work. Python profile error
+logs can travel back with the mailbox result.
+
+**Why.** The India profile-only refresh was interrupted when Windows denied
+replacement of `status.json`. That reporting exception escaped the progress
+callback and triggered process cleanup, so the missing completion was a watcher
+failure rather than evidence of a profile error.
+
+**What you will see.** A temporary progress-file lock is reported while the
+command continues. Persistent final-status locks leave delivery pending, with
+the recorded outcome available for a later tick instead of rerunning the job.
+
 ## 2026-09-16: Preserve exact profile values and review work (`677d875`)
 
 **What changed.** Profiles retain full dataset names, exact category strings and
