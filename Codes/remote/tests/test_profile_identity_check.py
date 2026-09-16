@@ -208,7 +208,7 @@ def receipt_build(survey):
         new.parent.mkdir(parents=True, exist_ok=True)
         old.rename(new)
     receipt = {"schema_version": 2, "state": "complete", "build_id": build_id,
-               "artifacts": {str(path.relative_to(output.parent)): hashlib.sha256(path.read_bytes()).hexdigest()
+               "artifacts": {path.relative_to(output.parent).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
                              for path in (new_profile, new_category)}}
     receipt_path = output / "ind_1999_eus_raw_build.json"
     receipt_path.write_text(json.dumps(receipt))
