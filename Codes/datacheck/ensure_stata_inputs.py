@@ -80,6 +80,8 @@ import json
 import os
 import subprocess
 import sys
+import re
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -628,7 +630,7 @@ def choose_conversion_sources(decisions: list[Decision]) -> None:
 # The do-file
 # ---------------------------------------------------------------------------
 
-def stata_import_lines(source: Path) -> list[str]:
+def stata_import_lines(source: Path, inventory: dict | None = None) -> list[str]:
     suffix = source.suffix.lower()
     raw_ref = f'`path_in_other\'/{source.name}'
     dta_ref = f'`path_in_stata\'/{source.stem}.dta'
@@ -638,6 +640,20 @@ def stata_import_lines(source: Path) -> list[str]:
             f'import spss using "{raw_ref}", clear',
             f'save "{dta_ref}", replace',
         ]
+    if inventory and suffix in {".csv", ".tsv", ".tab", ".txt"}:
+        selection = inventory["source_selection"]
+        delimiter = "tab" if selection["delimiter"] == "\t" else '","'
+        return [f'import delimited using "{raw_ref}", delimiter({delimiter}) '
+                'varnames(1) case(lower) clear',
+                'local __gld_encoding "`r(encoding)\'"',
+                f'save "{dta_ref}", replace']
+    if inventory and suffix in {".xlsx", ".xls"}:
+        sheet = inventory["source_selection"]["sheet"]
+        if any(c in sheet for c in ('"', '`', '$', '\n', '\r')):
+            raise ValueError("Excel sheet name cannot be safely expressed in this fixed Stata import")
+        return [f'import excel using "{raw_ref}", sheet("{sheet}") '
+                'cellrange(A1) firstrow case(preserve) clear',
+                f'save "{dta_ref}", replace']
     if suffix == ".csv":
         return [
             f'import delimited using "{raw_ref}", varnames(1) clear',
@@ -665,7 +681,113 @@ def stata_import_lines(source: Path) -> list[str]:
     return []
 
 
-def write_conversion_dofile(raw_folder: Path, sources: list[Path]) -> Path:
+def _prepare_native_lineage(sources: list[Path], stata_dir: Path) -> dict[Path, dict]:
+    from name_lineage import capture_source_inventory
+    plans = {}
+    for source in sources:
+        token = uuid.uuid4().hex
+        plan = {"token": token, "marker": stata_dir / f".gld-names-{token}.txt"}
+        try:
+            if any(c in str(source) for c in ('"', '`', '$', '\n', '\r')):
+                raise ValueError("source path contains Stata macro or quote characters; literal-source lineage is unverified")
+            plan["inventory"] = capture_source_inventory(source)
+            # Validate controlled import options before emitting executable text.
+            stata_import_lines(source, plan["inventory"])
+        except Exception as exc:
+            plan.pop("inventory", None)
+            plan["error"] = f"{type(exc).__name__}: {exc}"
+        plans[source] = plan
+    return plans
+
+
+def _observation_lines(source: Path, plan: dict) -> list[str]:
+    marker = f'`path_in_stata\'/{plan["marker"].name}'
+    # Headers never become code here. Stata supplies actual legal names after
+    # import, and this unique token binds the completion record to this run.
+    lines = []
+    if source.suffix.lower() == ".dta":
+        lines.append(f'use "`path_in_stata\'/{source.stem}.dta", clear')
+    encoding = '`__gld_encoding\'' if source.suffix.lower() in {".csv", ".tsv", ".tab", ".txt"} else ""
+    return lines + [
+        f'file open __gld_names using "{marker}", write text replace',
+        f'file write __gld_names "GLD_NAMES_V1" _n "{plan["token"]}" _n',
+        'file write __gld_names "`c(stata_version)\'" _n "`c(version)\'" _n',
+        f'file write __gld_names "{encoding}" _n',
+        'unab __gld_vars : _all',
+        'foreach __gld_var of local __gld_vars {',
+        '    file write __gld_names "`__gld_var\'" _n',
+        '}',
+        'file close __gld_names',
+    ]
+
+
+def _finish_native_lineage(plans: dict[Path, dict], stata_dir: Path, returncode: int) -> list[dict]:
+    from name_lineage import capture_source_inventory, read_dta_metadata, write_name_lineage
+    reports = []
+    for source, plan in plans.items():
+        target = stata_dir / f"{source.stem}.dta"
+        report = {"source": str(source), "target": str(target), "status": "unverified"}
+        marker = plan["marker"]
+        try:
+            if "error" in plan:
+                raise ValueError(plan["error"])
+            if returncode != 0:
+                raise ValueError("Stata invocation failed; no observed mapping was published")
+            if not marker.is_file() or marker.is_symlink() or marker.stat().st_size > 8 * 1024 * 1024:
+                raise ValueError("no bounded completion record from this Stata invocation")
+            lines = marker.read_text(encoding="utf-8-sig").splitlines()
+            if (len(lines) < 6 or lines[:2] != ["GLD_NAMES_V1", plan["token"]]
+                    or not all(re.fullmatch(r"\d+(?:\.\d+)?", v.strip()) for v in lines[2:4])):
+                raise ValueError("Stata completion record is malformed or belongs to another run")
+            inventory = plan["inventory"]
+            encoding_evidence = None
+            if source.suffix.lower() in {".csv", ".tsv", ".tab", ".txt"}:
+                if len(lines[4]) > 128:
+                    raise ValueError("Stata reported an invalid text encoding")
+                encoding = lines[4]
+                encoding_evidence = "importer_reported"
+                if not encoding:
+                    # The version-16 importer does not return r(encoding).
+                    # ASCII bytes are unambiguous; other text stays unverified
+                    # instead of changing import behavior or guessing a codec.
+                    with source.open("rb") as handle:
+                        ascii_only = all(chunk.isascii() for chunk in iter(lambda: handle.read(1024 * 1024), b""))
+                    if not ascii_only:
+                        raise ValueError("Stata did not report the encoding of this non-ASCII text import; names remain unverified")
+                    encoding, encoding_evidence = "ASCII", "source_bytes_ascii"
+                observed_inventory = capture_source_inventory(source, encoding=encoding)
+                if observed_inventory["fingerprint"] != inventory["fingerprint"]:
+                    raise ValueError("source changed after its pre-conversion inventory")
+                inventory = observed_inventory
+            actual = read_dta_metadata(target)
+            if actual["names"] != lines[5:] or len(actual["names"]) != len(inventory["names"]):
+                raise ValueError("source, observed import and reopened DTA column inventories do not agree")
+            if inventory["rows"] is None or actual["rows"] != inventory["rows"]:
+                raise ValueError("source and reopened DTA row counts do not establish a whole-table import")
+            columns = [{"source_ordinal": ordinal, "source_name": original, "target_name": final}
+                       for ordinal, (original, final) in enumerate(zip(inventory["names"], actual["names"]), 1)]
+            command = {".sav": "import spss", ".xlsx": "import excel", ".xls": "import excel",
+                       ".dta": "copy"}.get(source.suffix.lower(), "import delimited")
+            options = {**inventory["source_selection"], "syntax_version": lines[3].strip(),
+                       "completion_token": plan["token"]}
+            if encoding_evidence is not None:
+                options.update(encoding_evidence=encoding_evidence, reported_encoding=lines[4] or None)
+            options["case"] = "lower" if command == "import delimited" else "preserve"
+            sidecar = write_name_lineage(target, source, columns=columns,
+                importer={"name": f"Stata {command}", "version": lines[2].strip(), "options": options},
+                source_selection=inventory["source_selection"], source_fingerprint=inventory["fingerprint"])
+            report.update(status="verified", sidecar=str(sidecar), column_count=len(columns),
+                          renamed_count=sum(c["source_name"] != c["target_name"] for c in columns))
+        except Exception as exc:
+            report["reason"] = str(exc)
+        finally:
+            marker.unlink(missing_ok=True)
+        reports.append(report)
+    return reports
+
+
+def write_conversion_dofile(raw_folder: Path, sources: list[Path],
+                           lineage_plans: dict[Path, dict] | None = None) -> Path:
     programs_dir = raw_folder / "Programs"
     programs_dir.mkdir(parents=True, exist_ok=True)
     dofile = programs_dir / f"{raw_folder.name}_raw_to_stata.do"
@@ -677,6 +799,8 @@ def write_conversion_dofile(raw_folder: Path, sources: list[Path]) -> Path:
         "clear all",
         "set more off",
         "set varabbrev off",
+        "* Final verified name sidecars are published by ensure_stata_inputs.py after this do-file exits.",
+        "* A manual do-file run alone does not publish a verified source-to-output mapping.",
         "",
         f'local path_in_other "{str(original_dir).replace(chr(92), "/")}"',
         f'local path_in_stata "{str(stata_dir).replace(chr(92), "/")}"',
@@ -685,10 +809,12 @@ def write_conversion_dofile(raw_folder: Path, sources: list[Path]) -> Path:
         "",
     ]
     for source in sources:
+        plan = (lineage_plans or {}).get(source, {})
         lines.extend(
             [
                 f'display as text "Converting {source.name}"',
-                *stata_import_lines(source),
+                *stata_import_lines(source, plan.get("inventory")),
+                *(_observation_lines(source, plan) if plan.get("inventory") else []),
                 "",
             ]
         )
@@ -745,6 +871,14 @@ def write_markdown(path: Path, summary: dict[str, Any], rows: list[dict[str, str
     if notes:
         lines.extend(["", "## Why", ""])
         lines.extend(f"- `{Path(row['source_file']).name}`: {row['note']}" for row in notes)
+    if summary.get("name_lineage"):
+        lines.extend(["", "## Observed variable names", "",
+                      "Verified sidecars contain every source column and actual output name, including unchanged names. "
+                      "They bind names to file hashes; they do not prove value equivalence.", ""])
+        for item in summary["name_lineage"]:
+            detail = (f"{item['column_count']} columns recorded in `{item['sidecar']}`"
+                      if item["status"] == "verified" else item["reason"])
+            lines.append(f"- `{Path(item['source']).name}` — {item['status']}: {detail}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -1055,9 +1189,11 @@ def main() -> None:
     stdout = ""
     stderr = ""
     status = planned_status
+    name_lineage = []
 
     if to_convert and not args.dry_run:
-        conversion_dofile = str(write_conversion_dofile(raw_folder, to_convert))
+        lineage_plans = _prepare_native_lineage(to_convert, stata_dir)
+        conversion_dofile = str(write_conversion_dofile(raw_folder, to_convert, lineage_plans))
         stata_exe = os.environ.get("STATA_EXE", DEFAULT_STATA)
         result = subprocess.run(
             [stata_exe, "-b", "do", conversion_dofile],
@@ -1069,6 +1205,7 @@ def main() -> None:
         stderr = result.stderr.strip()
         if result.returncode != 0:
             status = "conversion_failed"
+        name_lineage = _finish_native_lineage(lineage_plans, stata_dir, result.returncode)
 
     nesstar_converted: list[dict[str, str]] = []
     nesstar_errors: list[str] = []
@@ -1162,6 +1299,7 @@ def main() -> None:
         "converted_files": [str(path) for path in to_convert],
         "nesstar_converted": nesstar_converted,
         "nesstar_errors": nesstar_errors,
+        "name_lineage": name_lineage,
         "nesstar_held": [{"file": name, "why": why}
                          for name, why in nesstar_held],
         "already_present_files": [str(d.source) for d in skipped],
@@ -1181,6 +1319,9 @@ def main() -> None:
                         unsupported=unsupported_sources)
 
     print_plan(decisions, unsupported_sources)
+    for item in name_lineage:
+        print(f"  names {item['status']}: {Path(item['source']).name}: "
+              + (item.get("reason") or f"{item['column_count']} observed columns recorded"))
     for entry in nesstar_converted:
         print(f"  nesstar: {Path(entry['from']).name} wrote {entry['to']}")
     for why in nesstar_errors:

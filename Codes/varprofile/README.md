@@ -236,3 +236,17 @@ The historical Stata fixture remains a statistical reference. Tests compare
 classification, observation counts and summary statistics against it; they no
 longer require reproducing its truncated strings or inferred Excel code types.
 Lossless identities are tested through real DTA-to-CSV-to-workbook refreshes.
+
+When a raw DTA has a conversion name record (`<filename>.dta.names.json`), the
+variable profile can include `original_source_file`, `original_variable_name`,
+`original_column_ordinal` and `name_mapping_status`. The `variable` field always
+contains the actual Stata name. Original names are populated only after verifying
+the current DTA and its original file under the sibling `Data/Original` folder.
+Stale, invalid or unavailable evidence leaves the original name blank and reports
+the mapping status. Neither a manifest path nor a guessed Stata rename can choose
+an unrelated file. Changed original-name evidence keeps review history and marks
+the affected variable for review.
+
+The producer reads each DTA once for both profiles and prints progress for each
+dataset. It checks inputs, name records and the review workbook again before
+publication so a concurrent change cannot silently enter the published build.

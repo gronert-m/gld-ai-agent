@@ -17,6 +17,25 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-16: Record original names during conversion (commit pending)
+
+**What changed.** Supported native and Nesstar conversions save every original
+column name beside the name actually written to the Stata file. The record
+identifies the exact input and output files and the import settings. Data checks
+verify that record before using it. Profiles show verified original names beside
+actual Stata names and read each dataset once while printing progress.
+
+**Why.** Predicting names such as `_v1` can connect the wrong columns when names
+are long, invalid, duplicated or collide after conversion. A name that happens
+to match can also belong to a different original column. File fingerprints keep
+an old conversion record from being applied to changed data.
+
+**What you will see.** Verified conversion records explain renames, including
+unchanged names and large sets of renamed columns. Uncertain correspondence is
+reported as not checked; the software does not silently guess. Comparison of
+summary statistics remains distinct from proof that every cell is identical.
+Existing datasets are not reconverted just to fabricate a name record.
+
 ## 2026-09-16: Preserve exact profile values and review work (`677d875`)
 
 **What changed.** Profiles retain full dataset names, exact category strings and
@@ -36,8 +55,9 @@ did not fix the shared workbook builder, and old files could suggest success.
 Ambiguous old codes and text exceeding Excel's cell limit produce a clear error.
 CLI, chat and mailbox keep readable raw codes while using typed identities for
 selection. Stata runs only when a separate operation explicitly requests it.
-The India-specific cause will be established by the diagnostic; these regression
-fixes do not assume which collision occurred in that survey.
+The India diagnostic confirmed that `B53_q3` is stored as `str2`: codes such as
+`01` and `1` were distinct in both the raw data and saved CSV. Inferring the CSV
+column as numeric collapsed four such pairs during workbook construction.
 
 ## 2026-09-15: Give Windows prep outputs a temporary short folder path (`aeb6543`)
 

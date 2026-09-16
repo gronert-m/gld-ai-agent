@@ -30,9 +30,12 @@ and the expectation above is left as it stands.
    between a Stata or SPSS file and a CSV or Excel file, a missing-count difference is
    reported but does not fail, because a CSV cannot carry an SPSS user-missing code.
 7. A file that cannot be read gives "could not check", never "disagrees".
-8. Columns Stata renamed because they were over 32 characters or held an illegal character
-   (renamed to `_v1`, `_v2` and so on) must still match, via a simulation of Stata's
-   renaming.
+8. Columns renamed during import match only through a verified, complete conversion
+   record bound to the source and target file hashes. A predicted `_vN` rename or
+   case/whitespace similarity is unresolved evidence, never sufficient for agreement.
+   Without a record, unique exact names match case-sensitively. Excel comparison uses
+   the first worksheet, matching the converter; it never searches later sheets for an
+   agreement or silently skips a cover.
 9. Output is one row per dataset name, with columns `filename`, `extensions`,
    `equivalence`, `reasons`, `method`.
 
@@ -90,7 +93,7 @@ Precondition met: two `.dta` files in Data/Stata.
 | filename | extensions | equivalence | reasons | method |
 |---|---|---|---|---|
 | broken | .dta, .sav | none agree | row count 4 against 5, and the numeric summaries of `pid` and `hours` move with the dropped row | profile |
-| wide | .dta, .sav | .dta, .sav | note: 2 columns renamed by Stata, `_v1` for `@15` and `_v2` for `Previous_work_experience_last_8_years_detail` | profile |
+| wide | .dta, .sav | not compared | unverified column identity: possible `_v1` / `@15` and `_v2` / long-name renames without an observed conversion record | profile |
 
 Reasoning for `broken`: rule 6's first criterion is the row count, and 4 is not 5. This is a
 real disagreement, measured, so it is "disagrees" and not "could not check". The dropped
@@ -99,14 +102,13 @@ reasons should say, because the row count alone does not tell a reviewer whether
 missing row mattered.
 
 Reasoning for `wide`: the `.sav` holds `@15` (illegal leading character) and a 44-character
-name, and the `.dta` holds `_v1` and `_v2` in those two positions. Rule 8 says the rename
-simulation has to reconcile them, so the variable-name sets match after simulation and the
-other five criteria pass on 5 rows and 6 columns with identical values. This row agrees. The
-renames are still worth stating in `reasons`, because a difference that was measured and
-deliberately did not fail should be visible.
+name, and the `.dta` holds `_v1` and `_v2` in those two positions. These are plausible
+legacy renames, but this fixture has no observed conversion record. The summary values
+do not prove which variables correspond, so rule 8 requires `not_checked` and reports
+the candidate matches. The fixture may agree after a verified record is supplied.
 
-Expected findings: exactly one disagreement, on `broken`. Nothing here is unreadable and
-nothing needs converting.
+Expected findings: one disagreement on `broken` and one unresolved comparison on `wide`.
+Both files can be read and neither needs converting.
 
 ---
 
@@ -153,16 +155,16 @@ Precondition met: three `.dta` files in Data/Stata.
 
 | filename | extensions | equivalence | reasons | method |
 |---|---|---|---|---|
-| book | .dta, .xlsx | .dta, .xlsx | (empty, or a note naming the sheet that was compared) | profile |
+| book | .dta, .xlsx | not compared, could not read | first sheet has no data; no later sheet was selected | read_failed |
 | fake | .dta, .csv | not compared, could not read | fake.csv: could not check, the contents are not tabular | not_read |
 | orphan | .nesstar | not compared, only one file | no .dta, conversion needed, and the format cannot be read or converted | not_read |
 | panel | .dta, .nesstar | not compared, could not read | panel.nesstar: could not check, unsupported format | not_read |
 
-Reasoning for `book`: rule 4 applies, and the comparison has to land on Sheet2. Sheet1 is a
-one-cell cover and Sheet3 holds unrelated firm data, so a check that took the first sheet
-would compare a title against a dataset and report a disagreement that does not exist.
-Against Sheet2 all of rule 6 passes on 5 rows and 3 columns. Stata against Excel is a rule 6
-exception pairing, and there is no missing-count difference here for it to excuse.
+Reasoning for `book`: the converter imports the first worksheet, so comparison must use
+that same selection. Sheet1 is a one-cell cover with no data rows. The check reports that
+it cannot verify the selected sheet; it does not switch to Sheet2 merely because that
+sheet's summaries happen to agree. An import using another sheet needs an explicit,
+supported selection and its observed conversion record.
 
 Reasoning for `fake`: the `.csv` is an HTML error page. It cannot be read, so rule 7 makes
 this "could not check". Calling it a disagreement would be a claim about data nobody

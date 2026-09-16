@@ -3,7 +3,7 @@
 
 This is the reader and comparison layer of the Data check. Every
 library-specific quirk lives in here: which reader opens which extension, what
-flags each reader needs, and what Stata does to variable names it dislikes.
+flags each reader needs, and how observed conversion names are verified.
 It has no idea what a survey folder looks like. ``data_check.py`` owns that.
 
 THE ONE DESIGN CHOICE EVERYTHING FOLLOWS FROM
@@ -43,6 +43,9 @@ profile(s) of one file as JSON, for eyeballing.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
+import codecs
+import csv
 import dataclasses
 import hashlib
 import json
@@ -64,8 +67,8 @@ from pandas.api.types import is_datetime64_any_dtype, is_numeric_dtype
 NUMERIC_RTOL = 1e-4
 NUMERIC_ATOL = 1e-6
 
-# Stata refuses a variable name longer than this and renames it. See
-# stata_safe_name for what it renames it to.
+# Limit used only by the legacy rename candidate heuristic. Actual importers
+# use different rules; a prediction never establishes column identity.
 STATA_NAME_MAX = 32
 
 # Extensions this module has a reader for. Anything else profiles as
@@ -76,12 +79,10 @@ STATA_NAME_MAX = 32
 # that can be converted but never read cannot be verified: the content guard in
 # ensure_stata_inputs cannot compare it against the .dta files in Data/Stata, so
 # every .txt beside an unmatched .dta was held back forever with no way out.
-READABLE_EXTENSIONS = {".dta", ".sav", ".csv", ".tsv", ".tab", ".txt", ".xlsx"}
+READABLE_EXTENSIONS = {".dta", ".sav", ".csv", ".tsv", ".tab", ".txt", ".xlsx", ".xls"}
 
-# .txt is read exactly as a .csv is, comma-separated with a header row, which is
-# what the generated do-file's `import delimited ... varnames(1)` line does with
-# it and what dataset_stocktake.py already assumes. A tab-separated file is
-# delivered as .tsv or .tab.
+# TXT uses an unambiguous comma or tab header, matching conversion inventory.
+# CSV always uses commas; TSV/TAB always use tabs. Ambiguous TXT is not guessed.
 _DELIMITED_EXTENSIONS = {".csv", ".tsv", ".tab", ".txt"}
 
 # A missing-count difference is only trustworthy between two formats that can
@@ -104,10 +105,6 @@ MISSING_COUNT_STRICT_FOR_DELIMITED = False
 # Stata's rule for an acceptable variable name.
 _STATA_LEGAL_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-# Excel sheets smaller than this are cover pages, not datasets.
-_MIN_SHEET_ROWS = 2
-_MIN_SHEET_COLS = 2
-
 _DIGEST_CHUNK_BYTES = 1024 * 1024
 
 
@@ -126,10 +123,9 @@ class ColumnProfile:
     """
 
     name: str          # exactly as the reader handed it back
-    # The column name after normalize_name has cleaned it up (spaces trimmed,
-    # letters lower-cased), so "Region " and "region" become the same key. When
-    # we later try to match a column in one file to a column in the other, this
-    # cleaned-up key is the first thing we compare on.
+    # A cosmetic normalization used only to suggest unresolved candidates.
+    # Exact names remain authoritative; case and whitespace can distinguish
+    # different columns.
     key: str
     kind: str          # "numeric" | "text" | "datetime" | "empty"
     n_missing: int
@@ -171,6 +167,10 @@ class DatasetProfile:
     # sentence, for example "file_not_found" or "content_not_tabular". Empty
     # string when the read succeeded.
     error: str = ""
+    # Bind a cached profile to the bytes that were read before trusting a
+    # conversion record subsequently loaded from disk.
+    source_sha256: str = ""
+    source_selection: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -189,41 +189,21 @@ class ComparisonResult:
 # --------------------------------------------------------------------------
 
 def normalize_name(name: str) -> str:
-    """Clean up a column name so tiny cosmetic differences do not split one
-    column into two. We lower-case every letter and squeeze any run of spaces
-    down to one (trimming the ends too), so "Region " and "region" come out
-    identical.
-
-    This is the first and main way we match a column in one file to the same
-    column in the other. On the measured GEO_2022 pair (LFS_ECSTAT_ENG_2022,
-    134 columns) it lines up 121 of them on its own, and the Stata rename
-    simulation below catches the remaining 13.
-    """
+    """A case/whitespace candidate key, never proof two columns are identical."""
     return " ".join(str(name).split()).casefold()
 
 
 def _needs_stata_rename(name: str) -> bool:
-    """Would Stata refuse this name and replace it? See stata_safe_name."""
+    """Would this name trigger the historical ASCII rename heuristic?"""
     return len(name) > STATA_NAME_MAX or not _STATA_LEGAL_NAME.match(name)
 
 
 def stata_safe_name(name: str, seq: int) -> str:
-    """Reproduce what Stata does to a variable name it will not accept.
+    """Suggest the rename observed in one legacy SPSS conversion.
 
-    Stata rejects names over 32 characters and names containing anything
-    outside ``[A-Za-z0-9_]`` (or starting with a digit), and renames them to
-    ``_v1``, ``_v2``, ... in the order they appear. That is documented Stata
-    behaviour, not a broken conversion, so this function exists to *predict*
-    the rename rather than report it as a difference.
-
-    Measured on LFS_ECSTAT_ENG_2022.sav against its .dta, a conversion known to
-    be correct: 13 of 134 columns were renamed this way. Twelve were between 33
-    and 51 characters; one was ``@15``, only three characters but carrying an
-    illegal ``@``. A rule that compared names directly would report thirteen
-    mismatches on a file that is entirely fine.
-
-    ``seq`` is the position among the *renamed* columns, counting from 1, not
-    the column's position in the file. stata_name_map maintains that counter.
+    This is not a universal Stata rule. CSV, Excel, SPSS, and Python writers
+    differ. Only a verified conversion record establishes an actual rename.
+    ``seq`` counts proposed renamed columns rather than column positions.
     """
     if _needs_stata_rename(name):
         return f"_v{seq}"
@@ -231,26 +211,17 @@ def stata_safe_name(name: str, seq: int) -> str:
 
 
 def stata_name_map(names: list[str]) -> dict[str, str]:
-    """Map every original name to the name Stata would give it.
+    """Generate legacy rename candidates, reserving already-used names.
 
     The ``_vN`` counter advances only on a rename, which is why this cannot be
     a plain comprehension over enumerate(names): in the measured GEO pair the
     illegal name sits at column index 1 and became ``_v1``, while the first
     over-long name sits at index 3 and became ``_v2``.
 
-    NAMES THE FILE ALREADY USES ARE RESERVED BEFORE ANY ``_vN`` IS HANDED OUT.
-    Stata will not give a new variable a name that is already taken, and without
-    reserving them this function produced two originals mapping to one simulated
-    name:
-
-        >>> stata_name_map(["_v1", "x@1"])
-        {'_v1': '_v1', 'x@1': '_v1'}
-
-    End to end that broke a correct conversion. A CSV with headers
-    ``_v1, bad@name, keep`` against the .dta Stata would really write
-    (``_v1, _v2, keep``) reported "none agree" with ``unaligned_column: _v2``.
+    Duplicate original headers cannot be represented by this dictionary and
+    are rejected by the reader or reported as ambiguous by the comparer.
     """
-    # Every name Stata keeps as-is is a name it cannot reuse for a rename.
+    # Reserve existing names so even a suggestion cannot reuse them.
     reserved = {name.casefold() for name in names if not _needs_stata_rename(name)}
 
     mapping: dict[str, str] = {}
@@ -420,13 +391,18 @@ def _profile_column(name: str, series: pd.Series) -> ColumnProfile:
 
 
 def _profile_frame(path: Path, ext: str, frame: pd.DataFrame, sheet: str | None) -> DatasetProfile:
+    names = [str(name) for name in frame.columns]
+    if any(not name for name in names):
+        return _unreadable(path, ext, "blank_column_name", sheet)
+    if len(set(names)) != len(names):
+        return _unreadable(path, ext, "duplicate_column_names", sheet)
     return DatasetProfile(
         path=path,
         ext=ext,
         sheet=sheet,
         n_rows=int(frame.shape[0]),
         n_cols=int(frame.shape[1]),
-        columns=[_profile_column(name, frame[name]) for name in frame.columns],
+        columns=[_profile_column(name, frame.iloc[:, index]) for index, name in enumerate(names)],
     )
 
 
@@ -505,12 +481,64 @@ def _header_looks_tabular(path: Path, delimiter: str) -> bool:
     return False
 
 
+def _delimited_header(path: Path, encodings=("utf-8-sig", "latin-1")) -> tuple[list[str], str, str]:
+    """Inspect headers before pandas can rename duplicate or empty fields."""
+    for encoding in encodings:
+        try:
+            with path.open("r", encoding=encoding, newline="") as handle:
+                first = handle.readline(1024 * 1024 + 1)
+                if len(first) > 1024 * 1024:
+                    raise ValueError("source header exceeds the bounded read limit")
+                ext = path.suffix.lower()
+                if ext in {".tab", ".tsv"}:
+                    delimiter = "\t"
+                elif ext == ".csv":
+                    delimiter = ","
+                else:
+                    choices = [d for d in (",", "\t") if len(next(csv.reader([first], delimiter=d))) > 1]
+                    if len(choices) != 1:
+                        raise ValueError("TXT delimiter is not uniquely comma or tab")
+                    delimiter = choices[0]
+                handle.seek(0)
+                for row in csv.reader(handle, delimiter=delimiter):
+                    if row and not (len(row) == 1 and not row[0].strip()):
+                        return row, delimiter, encoding
+                return [], delimiter, encoding
+        except UnicodeDecodeError:
+            if encoding == "latin-1":
+                raise
+    raise ValueError("unsupported delimited text encoding")
+
+
+def _header_error(names: list[str]) -> str:
+    if not names or any(not name for name in names):
+        return "blank_column_name"
+    if len(set(names)) != len(names):
+        return "duplicate_column_names"
+    return ""
+
+
+def _file_version(path: Path) -> tuple[int, int, int]:
+    stat = path.stat()
+    return stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _complete_profiles(path: Path, profiles: list[DatasetProfile], version: tuple) -> list[DatasetProfile]:
+    if not any(profile.read_ok for profile in profiles):
+        return profiles
+    digest = file_digest(path)
+    if _file_version(path) != version:
+        return [_unreadable(path, path.suffix.lower(), "file_changed_during_profile")]
+    for profile in profiles:
+        profile.source_sha256 = digest
+    return profiles
+
+
 def profile_file(path: Path) -> list[DatasetProfile]:
     """Reduce one file to profiles. Always a list, never raises.
 
-    A list because one Excel workbook holds several datasets, one per sheet.
-    Every other format returns a single-element list. A uniform return type
-    kills a special case in every caller.
+    The list return type is retained for callers. Excel profiles only its
+    first worksheet, matching the converter's default import selection.
 
     Never raises because this runs over folders of files that humans assembled
     by hand over years. An unreadable file is a normal outcome and gets a
@@ -526,15 +554,33 @@ def profile_file(path: Path) -> list[DatasetProfile]:
         return [_unreadable(path, ext, f"unsupported_extension:{ext or 'none'}")]
 
     try:
+        version = _file_version(path)
         if ext == ".dta":
             frame = _read_stata_frame(path)
         elif ext == ".sav":
             frame = _read_sav_frame(path)
         elif ext in _DELIMITED_EXTENSIONS:
-            delimiter = "\t" if ext in {".tsv", ".tab"} else ","
-            frame = pd.read_csv(path, sep=delimiter)
-        elif ext == ".xlsx":
-            return _profile_workbook(path, ext)
+            with path.open("rb") as handle:
+                prefix = handle.read(4)
+            if prefix.startswith((b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")):
+                return [_unreadable(path, ext, "unsupported_text_encoding:utf16_or_utf32")]
+            names, delimiter, encoding = _delimited_header(path)
+            if error := _header_error(names):
+                return [_unreadable(path, ext, error)]
+            try:
+                frame = pd.read_csv(path, sep=delimiter, encoding=encoding)
+            except UnicodeDecodeError:
+                # A UTF-8 header does not establish the encoding of later
+                # rows. The native converter uses the same Latin-1 fallback.
+                names, delimiter, encoding = _delimited_header(path, ("latin-1",))
+                if error := _header_error(names):
+                    return [_unreadable(path, ext, error)]
+                frame = pd.read_csv(path, sep=delimiter, encoding=encoding)
+            if len(names) != frame.shape[1]:
+                return [_unreadable(path, ext, "header_column_count_mismatch")]
+            frame.columns = names
+        elif ext in {".xlsx", ".xls"}:
+            return _complete_profiles(path, _profile_workbook(path, ext), version)
         else:  # pragma: no cover - READABLE_EXTENSIONS and this branch agree
             return [_unreadable(path, ext, f"unsupported_extension:{ext}")]
     except ImportError as exc:
@@ -542,7 +588,7 @@ def profile_file(path: Path) -> list[DatasetProfile]:
         # for a missing optional engine (openpyxl on the .xlsx path), so name
         # the library that is actually missing rather than always blaming
         # pyreadstat and sending the reader on a wrong errand.
-        library = "pyreadstat" if ext == ".sav" else (exc.name or "unknown")
+        library = {".sav": "pyreadstat", ".xlsx": "openpyxl", ".xls": "xlrd"}.get(ext, exc.name or "unknown")
         return [_unreadable(path, ext, f"reader_unavailable:{library}")]
     except Exception as exc:
         if ext in _DELIMITED_EXTENSIONS:
@@ -560,35 +606,39 @@ def profile_file(path: Path) -> list[DatasetProfile]:
         del frame
         return [_unreadable(path, ext, "content_not_tabular")]
 
-    profile = _profile_frame(path, ext, frame, sheet=None)
-    del frame  # the whole point: the frame dies here, the profile survives
-    return [profile]
+    try:
+        profile = _profile_frame(path, ext, frame, sheet=None)
+        if ext in _DELIMITED_EXTENSIONS:
+            profile.source_selection = {"sheet": None, "header_row": 1, "delimiter": delimiter,
+                                        "encoding": "UTF-8" if encoding == "utf-8-sig" else "ISO-8859-1"}
+        del frame  # the whole point: the frame dies here, the profile survives
+        return _complete_profiles(path, [profile], version)
+    except Exception as exc:
+        return [_unreadable(path, ext, f"read_failed:{type(exc).__name__}")]
 
 
 def _profile_workbook(path: Path, ext: str) -> list[DatasetProfile]:
-    """One profile per sheet, cover sheets dropped.
-
-    ``sheet_name=None`` is the one place this module holds more than one
-    dataset at a time, because that is the only pandas call that enumerates
-    sheets and reads them in a single pass. Workbooks in these folders are
-    small; the 126 MB files that motivated the whole profile design are .dta,
-    never .xlsx. If that ever stops being true, switch to reading sheet names
-    first and looping one sheet at a time.
-
-    A sheet under 2 rows or under 2 columns is a cover page or a note, not a
-    dataset. S5's book.xlsx opens with one title cell in Sheet1 followed by two
-    real 5-row sheets.
-    """
-    sheets = pd.read_excel(path, sheet_name=None)
-    profiles: list[DatasetProfile] = []
-    for sheet_name, frame in sheets.items():
-        if frame.shape[0] < _MIN_SHEET_ROWS or frame.shape[1] < _MIN_SHEET_COLS:
-            continue
-        profiles.append(_profile_frame(path, ext, frame, sheet=str(sheet_name)))
-    del sheets
-    if not profiles:
-        return [_unreadable(path, ext, "no_data_sheets")]
-    return profiles
+    """Read the first sheet's original headers, without choosing a nicer sheet."""
+    with pd.ExcelFile(path, engine="xlrd" if ext == ".xls" else "openpyxl") as book:
+        if not book.sheet_names:
+            return [_unreadable(path, ext, "no_data_sheets")]
+        sheet = str(book.sheet_names[0])
+        header = book.parse(sheet_name=0, header=None, nrows=1, dtype=object, keep_default_na=False)
+        if header.empty:
+            return [_unreadable(path, ext, "empty_first_sheet", sheet)]
+        names = [str(int(value)) if isinstance(value, float) and value.is_integer()
+                 else str(value) for value in header.iloc[0]]
+        if error := _header_error(names):
+            return [_unreadable(path, ext, error, sheet)]
+        frame = book.parse(sheet_name=0, header=0)
+    if len(names) != frame.shape[1]:
+        return [_unreadable(path, ext, "header_column_count_mismatch", sheet)]
+    if frame.empty:
+        return [_unreadable(path, ext, "first_sheet_has_no_data", sheet)]
+    frame.columns = names
+    profile = _profile_frame(path, ext, frame, sheet)
+    profile.source_selection = {"sheet": sheet, "header_row": 1, "cellrange": "A1"}
+    return [profile]
 
 
 def file_digest(path: Path) -> str:
@@ -634,80 +684,194 @@ def numbers_agree(a: float | None, b: float | None) -> bool:
     return abs(a - b) <= max(NUMERIC_ATOL, NUMERIC_RTOL * abs(b))
 
 
-def _align_columns(
-    ref: DatasetProfile, other: DatasetProfile
-) -> tuple[list[tuple[ColumnProfile, ColumnProfile]], list[str], list[str]]:
-    """Match reference columns to candidate columns. Returns (pairs, unaligned, notes).
+@dataclass
+class _ColumnAlignment:
+    pairs: list[tuple[ColumnProfile, ColumnProfile]] = field(default_factory=list)
+    unmatched: list[str] = field(default_factory=list)
+    uncertain: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    blocked: bool = False
+    blocked_reason: str = "ambiguous_column_identity"
 
-    Two passes, first match wins, because comparing names directly rejects
-    correct conversions (see stata_safe_name for the measurement).
 
-    1. Exact normalized name. The ordinary case.
-    2. The simulated Stata rename map, run in BOTH directions. If one side is
-       ``@15`` and the other is ``_v1``, that is Stata behaving as documented.
-       Both directions are needed because the reference is normally the .dta,
-       whose names are already Stata-safe, so simulating on the reference alone
-       would never fire on the pair that matters.
+def _verified_ascii_source(source: DatasetProfile, report: dict) -> bool:
+    """ASCII and UTF-8 agree only when the verified input bytes prove it."""
+    options = report.get("importer", {}).get("options", {})
+    if (options.get("encoding_evidence") != "source_bytes_ascii"
+            or "reported_encoding" not in options or options["reported_encoding"] is not None):
+        return False
+    digest = hashlib.sha256()
+    try:
+        version = _file_version(source.path)
+        with source.path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(_DIGEST_CHUNK_BYTES), b""):
+                if not chunk.isascii():
+                    return False
+                digest.update(chunk)
+        return (version == _file_version(source.path)
+                and digest.hexdigest() == report.get("source", {}).get("sha256"))
+    except OSError:
+        return False
 
-    A match from pass two goes into notes and NEVER into hard_reasons, because a
-    predicted Stata rename is a specific, checkable claim. A column that
-    survives both passes is genuinely absent from the other file, and the caller
-    treats that as a hard difference.
 
-    THERE WAS A THIRD PASS AND IT IS GONE ON PURPOSE. It paired columns by
-    POSITION whenever the two column counts happened to be equal. That defeats
-    the criterion "same set of variable names": two files sharing not one single
-    column name would align end to end and report as agreeing, as long as they
-    had the same width. Do not add it back. Pass two already covers the real
-    case it was written for, the ``_v1``/``_v2`` rename (fixture S3 wide.sav vs
-    wide.dta passes on pass two alone).
-    """
-    pairs: list[tuple[ColumnProfile, ColumnProfile]] = []
-    unaligned: list[str] = []
-    notes: list[str] = []
-    renamed: list[str] = []
+def _lineage_alignment(ref: DatasetProfile, other: DatasetProfile) -> _ColumnAlignment | None:
+    """A verified full conversion map takes precedence over coincident names."""
+    if (ref.ext == ".dta") == (other.ext == ".dta"):
+        return None
+    target, source = (ref, other) if ref.ext == ".dta" else (other, ref)
+    from name_lineage import read_verified_lineage
+
+    report = read_verified_lineage(target.path, source_path=source.path)
+    if report.get("status") == "missing":
+        return None
+    status = report.get("status", "invalid")
+    result = _ColumnAlignment()
+    if status != "verified":
+        result.notes.append(f"conversion_lineage_{status}: no rename mapping was accepted")
+        result.notes.extend(str(note) for note in report.get("warnings", []))
+        return result
+    if any(profile.source_sha256 and profile.source_sha256 != report.get(role, {}).get("sha256")
+           for profile, role in ((source, "source"), (target, "target"))):
+        result.blocked = True
+        result.blocked_reason = "lineage_profile_mismatch"
+        result.notes.append("conversion_lineage_profile_mismatch: a file changed since profiling; "
+                            "rebuild the profiles before comparing")
+        return result
+    records = report.get("columns", [])
+    selection = report.get("source_selection", {})
+    expected_source = [column.name for column in source.columns]
+    expected_target = [column.name for column in target.columns]
+
+    def same_selection(key, expected):
+        actual = selection.get(key)
+        if key != "encoding":
+            return actual == expected
+        try:
+            left, right = codecs.lookup(str(actual)).name, codecs.lookup(str(expected)).name
+            # utf-8-sig controls BOM handling in Python, not a different source
+            # character set. Other codecs (notably CP1252 and Latin-1) differ.
+            left, right = left.removesuffix("-sig"), right.removesuffix("-sig")
+            if left == right:
+                return True
+            if left == "ascii" and right == "utf-8":
+                return _verified_ascii_source(source, report)
+            return False
+        except LookupError:
+            return False
+
+    valid = (len(records) == len(expected_source) == len(expected_target)
+             and [row.get("source_ordinal") for row in records] == list(range(1, len(records) + 1))
+             and [row.get("source_name") for row in records] == expected_source
+             and [row.get("target_name") for row in records] == expected_target
+             and selection.get("full_table") is True
+             and selection.get("order_preserved") is True
+             and (source.sheet is None or selection.get("sheet") == source.sheet)
+             and all(same_selection(key, value) for key, value in source.source_selection.items()))
+    if not valid:
+        result.blocked = True
+        result.blocked_reason = "lineage_profile_mismatch"
+        result.notes.append("conversion_lineage_profile_mismatch: verified mapping does not describe "
+                            "the profiled columns and worksheet; rebuild the profiles")
+        return result
+    source_by_position = list(source.columns)
+    target_by_name = {column.name: column for column in target.columns}
+    for row, source_column in zip(records, source_by_position):
+        target_column = target_by_name[row["target_name"]]
+        pair = ((target_column, source_column) if target is ref
+                else (source_column, target_column))
+        result.pairs.append(pair)
+    renamed = [f"{row['source_name']} -> {row['target_name']}" for row in records
+               if row["source_name"] != row["target_name"]]
+    result.notes.append("verified conversion lineage: " +
+                        ("; ".join(renamed) if renamed else "all variable names unchanged"))
+    return result
+
+
+def _column_alignment(ref: DatasetProfile, other: DatasetProfile) -> _ColumnAlignment:
+    """Use observed lineage or unique exact names; heuristics only explain gaps."""
+    result = _ColumnAlignment()
+    ref_counts = Counter(column.name for column in ref.columns)
+    other_counts = Counter(column.name for column in other.columns)
+    duplicates = {name for name, count in ref_counts.items() if count > 1}
+    duplicates.update(name for name, count in other_counts.items() if count > 1)
+    if duplicates:
+        result.blocked = True
+        result.unmatched = [column.name for column in ref.columns]
+        result.notes.append("ambiguous_column_identity: duplicate column names: " +
+                            ", ".join(sorted(duplicates)))
+        return result
+
+    lineage = _lineage_alignment(ref, other)
+    if lineage is not None:
+        if lineage.pairs or lineage.blocked:
+            return lineage
+        result.notes.extend(lineage.notes)
+
+    if ref.ext != other.ext:
+        # An import may turn A,a into a,a1. The surviving exact name 'a'
+        # does not establish which original column it came from. Identical
+        # exact-name sets (including a reordered A,a pair) remain safe.
+        ref_groups: dict[str, set[str]] = {}
+        other_groups: dict[str, set[str]] = {}
+        for columns, groups in ((ref.columns, ref_groups), (other.columns, other_groups)):
+            for column in columns:
+                groups.setdefault(normalize_name(column.name), set()).add(column.name)
+        conflicts = [key for key in ref_groups.keys() & other_groups.keys()
+                     if ref_groups[key] != other_groups[key]
+                     and max(len(ref_groups[key]), len(other_groups[key])) > 1]
+        if conflicts:
+            result.blocked = True
+            result.unmatched = [column.name for column in ref.columns]
+            result.notes.append("ambiguous_column_identity: case or whitespace collisions require "
+                                "observed conversion lineage: " + ", ".join(sorted(conflicts)))
+            return result
+
+    # Reserve every exact match before looking at weaker similarities. A and
+    # a remain separate variables even when either file changes column order.
+    by_name = {column.name: column for column in other.columns}
+    claimed = set()
+    for column in ref.columns:
+        if column.name in by_name:
+            result.pairs.append((column, by_name[column.name]))
+            claimed.add(column.name)
+        else:
+            result.unmatched.append(column.name)
+    remaining = [column for column in other.columns if column.name not in claimed]
+    if not result.unmatched or not remaining or ref.ext == other.ext == ".dta":
+        return result
 
     ref_safe = stata_name_map([column.name for column in ref.columns])
     other_safe = stata_name_map([column.name for column in other.columns])
+    for name in result.unmatched:
+        candidates = []
+        for candidate in remaining:
+            if normalize_name(name) == normalize_name(candidate.name):
+                candidates.append(candidate.name)
+            elif ((ref.ext == ".dta" and other.ext != ".dta"
+                   and name == other_safe.get(candidate.name))
+                  or (other.ext == ".dta" and ref.ext != ".dta"
+                      and candidate.name == ref_safe.get(name))):
+                candidates.append(candidate.name)
+        if candidates:
+            result.uncertain.append(name)
+            label = "ambiguous_column_identity" if len(candidates) > 1 else "unverified_column_identity"
+            result.notes.append(f"{label}: {name} may correspond to " + ", ".join(candidates) +
+                                "; a predicted rename is not a verified conversion mapping")
+        elif ((ref.ext == ".dta" and other.ext != ".dta"
+               and any(_needs_stata_rename(column.name) for column in remaining))
+              or (other.ext == ".dta" and ref.ext != ".dta" and _needs_stata_rename(name))):
+            result.uncertain.append(name)
+            result.notes.append(f"unverified_column_identity: {name}; the source may require an "
+                                "importer-specific rename, but no verified mapping is available")
+    return result
 
-    by_key: dict[str, list[ColumnProfile]] = {}
-    by_safe_key: dict[str, list[ColumnProfile]] = {}
-    for column in other.columns:
-        by_key.setdefault(column.key, []).append(column)
-        by_safe_key.setdefault(normalize_name(other_safe[column.name]), []).append(column)
 
-    claimed: set[int] = set()
-
-    def take(index: dict[str, list[ColumnProfile]], key: str) -> ColumnProfile | None:
-        for candidate in index.get(key, []):
-            if id(candidate) not in claimed:
-                claimed.add(id(candidate))
-                return candidate
-        return None
-
-    for column in ref.columns:
-        match = take(by_key, column.key)
-
-        if match is None:
-            # Reference name renamed forward, e.g. ref "@15" -> candidate "_v1".
-            match = take(by_key, normalize_name(ref_safe[column.name]))
-            if match is None:
-                # Candidate name renamed forward, e.g. ref "_v1" <- candidate "@15".
-                match = take(by_safe_key, column.key)
-            if match is not None:
-                renamed.append(f"{column.name} <-> {match.name}")
-
-        if match is None:
-            unaligned.append(column.name)
-        else:
-            pairs.append((column, match))
-
-    if renamed:
-        notes.append(
-            f"{len(renamed)} column(s) renamed by Stata "
-            f"(name too long or illegal character): " + "; ".join(renamed)
-        )
-    return pairs, unaligned, notes
+def _align_columns(
+    ref: DatasetProfile, other: DatasetProfile
+) -> tuple[list[tuple[ColumnProfile, ColumnProfile]], list[str], list[str]]:
+    """Compatibility wrapper returning proven pairs, unmatched names, and notes."""
+    result = _column_alignment(ref, other)
+    return result.pairs, result.unmatched, result.notes
 
 
 def compare_profiles(ref: DatasetProfile, other: DatasetProfile) -> ComparisonResult:
@@ -719,8 +883,8 @@ def compare_profiles(ref: DatasetProfile, other: DatasetProfile) -> ComparisonRe
 
       1. same number of rows
       2. same number of columns
-      3. same set of variable names, order irrelevant (enforced by the
-         unaligned-column check, see _align_columns)
+      3. unique exact variable names, or a verified observed conversion map;
+         predicted renames remain unresolved (see _column_alignment)
       4. same character-length distribution at p25/p50/p75, for text columns and
          also for any column whose kind differs between the two sides, which is
          the only measurement those two sides share
@@ -737,10 +901,10 @@ def compare_profiles(ref: DatasetProfile, other: DatasetProfile) -> ComparisonRe
     difference, and a check that reports a disagreement it never actually
     measured teaches a reviewer to ignore its output.
 
-    hard_reasons set the verdict. weak_reasons are recorded and shown but never
-    change it: they are the evidence that sits OUTSIDE the six criteria, such as
-    a distinct-value count. notes are things that are fine, or at least not
-    disqualifying, and worth recording, the main one being Stata renames.
+    Hard reasons establish measured differences. When column identity is
+    ambiguous or requires an unverified rename, the result is not_checked.
+    Weak reasons record evidence outside the six criteria, such as distinct
+    counts. Notes explain accepted lineage and unresolved correspondence.
     """
     if not ref.read_ok or not other.read_ok:
         unreadable = [p for p in (ref, other) if not p.read_ok]
@@ -768,10 +932,13 @@ def compare_profiles(ref: DatasetProfile, other: DatasetProfile) -> ComparisonRe
     if ref.n_cols != other.n_cols:
         hard.append(f"column_count: {ref.n_cols} vs {other.n_cols}")
 
-    pairs, unaligned, align_notes = _align_columns(ref, other)
-    notes.extend(align_notes)
-    for name in unaligned:
-        hard.append(f"unaligned_column: {name}")
+    alignment = _column_alignment(ref, other)
+    notes.extend(alignment.notes)
+    if alignment.blocked:
+        return ComparisonResult("not_checked", alignment.blocked_reason, notes=notes)
+    for name in alignment.unmatched:
+        if name not in alignment.uncertain:
+            hard.append(f"unaligned_column: {name}")
 
     # Criterion 6, with the one deliberate format asymmetry in this module. Both
     # .dta and .sav can represent a missing value natively, so between them a
@@ -781,7 +948,7 @@ def compare_profiles(ref: DatasetProfile, other: DatasetProfile) -> ComparisonRe
         ref.ext in _MISSING_CAPABLE_EXTENSIONS and other.ext in _MISSING_CAPABLE_EXTENSIONS
     )
 
-    for a, b in pairs:
+    for a, b in alignment.pairs:
         label = a.name if a.name == b.name else f"{a.name}/{b.name}"
 
         # ------------------------------------------------------------------
@@ -883,6 +1050,8 @@ def compare_profiles(ref: DatasetProfile, other: DatasetProfile) -> ComparisonRe
         # The reason is the machine code of the first hard difference, and the
         # ordering note above the shape checks is why that is the useful one.
         return ComparisonResult("disagrees", hard[0].split(":", 1)[0], hard, weak, notes)
+    if alignment.uncertain:
+        return ComparisonResult("not_checked", "unverified_column_identity", [], weak, notes)
     return ComparisonResult("agrees", "", [], weak, notes)
 
 
@@ -892,7 +1061,7 @@ def compare_profiles(ref: DatasetProfile, other: DatasetProfile) -> ComparisonRe
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Print one file's dataset profile(s) as JSON.")
-    parser.add_argument("file", type=Path, help="Path to a .dta/.sav/.csv/.tsv/.tab/.txt/.xlsx file")
+    parser.add_argument("file", type=Path, help="Path to a .dta/.sav/.csv/.tsv/.tab/.txt/.xlsx/.xls file")
     args = parser.parse_args()
 
     profiles = profile_file(args.file.resolve())

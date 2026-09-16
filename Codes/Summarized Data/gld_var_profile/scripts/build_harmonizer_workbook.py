@@ -76,6 +76,26 @@ COLUMN_DICTIONARY = [
     },
     {
         "sheet": "raw_variable_profile",
+        "column": "original_source_file",
+        "definition": "Original file verified against the saved conversion record; blank when unverified.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "original_variable_name",
+        "definition": "Exact original column header before conversion. The variable column remains the actual Stata name.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "original_column_ordinal",
+        "definition": "One-based column position in the original input, recorded during conversion.",
+    },
+    {
+        "sheet": "raw_variable_profile",
+        "column": "name_mapping_status",
+        "definition": "Whether the conversion record matches the current original and Stata files: verified, stale, invalid or unverified.",
+    },
+    {
+        "sheet": "raw_variable_profile",
         "column": "variable_label",
         "definition": "Variable label stored in the raw Stata file.",
     },
@@ -222,6 +242,8 @@ COLUMN_DICTIONARY = [
 ]
 
 REVIEW_COLUMNS = ("harmonizer_review_status", "selected_gld_target", "harmonizer_note")
+ORIGINAL_NAME_COLUMNS = ("original_source_file", "original_variable_name",
+                         "original_column_ordinal", "name_mapping_status")
 PROFILE_SHEET = "raw_variable_profile"
 VALUES_SHEET = "categorical_values"
 
@@ -358,10 +380,11 @@ def preserve_review(sheets: dict[str, pd.DataFrame], previous) -> list[dict]:
                 current = current_by_index[index]
                 fields = (("storage_type", "value_label_name", "rule_based_type",
                            "total_obs", "nonmissing", "missing", "distinct_nonmissing",
-                           "mean", "min", "max") if name == PROFILE_SHEET
+                           "mean", "min", "max", "original_source_file", "original_variable_name",
+                           "original_column_ordinal", "name_mapping_status") if name == PROFILE_SHEET
                           else ("n_obs",))
                 altered = [field for field in fields
-                           if field in old and field in current
+                           if (field in old and field in current or field in ORIGINAL_NAME_COLUMNS)
                            and not _same(old.get(field), current.get(field))]
                 old_label, new_label = _text(old.get(label)), _text(current.get(label))
                 origin = _text(old.get("label_source"))
@@ -394,7 +417,8 @@ def preserve_review(sheets: dict[str, pd.DataFrame], previous) -> list[dict]:
                         fresh.at[index, column] = old[column]
                 # Custom review columns also belong to the person.
                 for column, value in old.items():
-                    if column and column not in current and column not in REVIEW_COLUMNS:
+                    if (column and column not in current and column not in REVIEW_COLUMNS
+                            and column not in ORIGINAL_NAME_COLUMNS):
                         if column not in fresh:
                             fresh[column] = ""
                         fresh.at[index, column] = value
@@ -603,6 +627,8 @@ def build_profile_with_sections(
         "classification_reason",
         "review_flag",
     ]
+    cols.extend(name for name in ORIGINAL_NAME_COLUMNS
+                if name in merged.columns)
     return merged[cols]
 
 

@@ -175,29 +175,30 @@ class TestFixtures(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
         ui.force_plain()
 
-    def test_unreadable_case_marks_three_rows_and_explains_each(self):
+    def test_unreadable_case_does_not_skip_excel_cover_to_find_an_agreement(self):
         summary, meta = run(fixture_survey("S5_unreadable_and_unverifiable", self.tmp))
         text = plain(summary, meta)
         lines = text.splitlines()
         self.assertEqual(lines[0], "Data check for GEO_2024_LFS: REVIEW")
-        self.assertIn("4 names: 1 agreed, 0 disagreed, 1 single file, 2 not checked, "
+        self.assertIn("4 names: 1 single file, nothing to compare, 3 not checked, "
                       "1 to convert, "
-                      "2 formats not read", lines)
+                      "3 formats not read", lines)
         body = table_body(text)
         self.assertEqual(len(body), 4)
         by_name = {ln.split()[0]: ln for ln in body}
-        self.assertNotIn("[", by_name["book"])
-        self.assertTrue(by_name["fake"].endswith("[1]"))
-        self.assertTrue(by_name["orphan"].endswith("[2]"))
-        self.assertTrue(by_name["panel"].endswith("[3]"))
+        self.assertTrue(by_name["book"].endswith("[1]"))
+        self.assertTrue(by_name["fake"].endswith("[2]"))
+        self.assertTrue(by_name["orphan"].endswith("[3]"))
+        self.assertTrue(by_name["panel"].endswith("[4]"))
         self.assertIn("not read", by_name["fake"])
         self.assertIn("single file", by_name["orphan"])
-        self.assertIn("Issues (3)", text)
-        self.assertIn("[1] fake.csv could not be read (content not tabular).", text)
-        self.assertIn("[2] No .dta in Data/Stata. Conversion needed for orphan.nesstar. "
+        self.assertIn("Issues (4)", text)
+        self.assertIn("[1] book.xlsx could not be read (first sheet has no data).", text)
+        self.assertIn("[2] fake.csv could not be read (content not tabular).", text)
+        self.assertIn("[3] No .dta in Data/Stata. Conversion needed for orphan.nesstar. "
                       "The Stata conversion step does not handle .nesstar, so convert it "
                       "by hand.", text)
-        self.assertIn("[3] panel.nesstar is a format the check cannot open (.nesstar).", text)
+        self.assertIn("[4] panel.nesstar is a format the check cannot open (.nesstar).", text)
         self.assertIn(f"See {meta / 'data_check.md'}", text)
         self.assertFalse(set(text) & BOX_CHARS)
 
@@ -227,7 +228,10 @@ class TestFixtures(unittest.TestCase):
         by_name = {ln.split()[0]: ln for ln in table_body(text)}
         self.assertIn("none agree", by_name["broken"])
         self.assertTrue(by_name["broken"].endswith("[1]"))
-        self.assertNotIn("[", by_name["wide"])
+        self.assertTrue(by_name["wide"].endswith("[2]"))
+        self.assertIn("not compared", by_name["wide"])
+        self.assertIn("wide.sav could not be checked: variable names differ, "
+                      "and their conversion mapping is unverified.", text)
         self.assertIn("[1] broken.sav disagrees on 3 criteria (row_count, numeric_summary, "
                       "text_length). First: row_count 4 vs 5.", text)
 
@@ -430,12 +434,24 @@ class TestRichRendering(unittest.TestCase):
     def test_the_footnote_title_is_a_count(self):
         summary, meta = run(fixture_survey("S3_renames_and_a_real_break", self.tmp))
         text = rich_text(summary, meta, 100)
-        self.assertIn("Issues (1)", text)
+        self.assertIn("Issues (2)", text)
         self.assertIn("[1] broken.sav disagrees on 3 criteria", text)
 
 
 class TestNotes(unittest.TestCase):
     """issue_notes on hand-built summaries, one path each. Invented data."""
+
+    def test_name_identity_reasons_explain_the_required_resolution(self):
+        cases = {
+            "unverified_column_identity": "conversion mapping is unverified",
+            "ambiguous_column_identity": "observed conversion mapping is required",
+            "lineage_profile_mismatch": "rebuild the profiles",
+        }
+        for reason, expected in cases.items():
+            with self.subTest(reason=reason):
+                text = data_check._comparison_sentence(comparison(verdict="not_checked", reason=reason))
+                self.assertIn(expected, text)
+                self.assertNotIn(reason, text)
 
     def test_an_agreeing_row_with_a_noted_difference_says_so(self):
         summary = {"names": [entry("flat", comparisons=[comparison(

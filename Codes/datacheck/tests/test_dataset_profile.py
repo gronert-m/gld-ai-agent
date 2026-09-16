@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from unittest import mock
 
 # The scripts import each other as top-level modules, so the scripts dir must be
 # on sys.path for the module under test to import.
@@ -219,13 +220,44 @@ def test_genuinely_different_names_are_not_matched():
     assert result.reason == "unaligned_column"
 
 
-def test_alignment_ignores_case_and_surrounding_whitespace():
-    """'Region ' and 'region' are one column, per normalize_name."""
+def test_case_and_whitespace_similarity_is_unverified_evidence():
+    """Cosmetic similarity cannot establish an import rename."""
     ref = dataset(".dta", [text_col("region")])
     other = dataset(".sav", [text_col("  Region ")])
     pairs, unaligned, _ = _align_columns(ref, other)
-    assert len(pairs) == 1 and unaligned == []
+    assert pairs == [] and unaligned == ["region"]
+    assert compare_profiles(ref, other).verdict == "not_checked"
+
+
+def test_exact_names_are_reserved_globally_despite_case_and_reordered_columns():
+    ref = dataset(".dta", [numeric_col("A", mean=1), numeric_col("a", mean=99)])
+    other = dataset(".sav", [numeric_col("a", mean=99), numeric_col("A", mean=1)])
+    pairs, unaligned, _ = _align_columns(ref, other)
+    assert [(left.name, right.name) for left, right in pairs] == [("A", "A"), ("a", "a")]
+    assert not unaligned
     assert compare_profiles(ref, other).verdict == "agrees"
+
+
+def test_ambiguous_casefold_candidates_are_never_first_wins():
+    ref = dataset(".dta", [numeric_col("A"), numeric_col("a ")])
+    other = dataset(".sav", [numeric_col("a"), numeric_col(" A ")])
+    pairs, unmatched, notes = _align_columns(ref, other)
+    assert not pairs and unmatched == ["A", "a "]
+    assert any("ambiguous_column_identity" in note for note in notes)
+    assert compare_profiles(ref, other).verdict == "not_checked"
+
+
+def test_duplicate_exact_names_are_ambiguous_even_with_matching_summaries():
+    ref = dataset(".dta", [numeric_col("A"), numeric_col("B")])
+    other = dataset(".sav", [numeric_col("A"), numeric_col("A")])
+    result = compare_profiles(ref, other)
+    assert result.verdict == "not_checked" and result.reason == "ambiguous_column_identity"
+
+
+def test_existing_dta_names_are_case_sensitive():
+    result = compare_profiles(dataset(".dta", [numeric_col("A")]),
+                              dataset(".dta", [numeric_col("a")]))
+    assert result.verdict == "disagrees" and result.reason == "unaligned_column"
 
 
 def test_normalize_name_collapses_case_and_internal_whitespace():
@@ -544,8 +576,7 @@ def test_stata_name_map_steps_past_several_reserved_names():
     assert mapping["also bad!"] == "_v4"
 
 
-def test_alignment_matches_renamed_columns_dta_as_reference():
-    """The ordinary direction: the .dta holds _v1/_v2, the .sav holds the originals."""
+def test_legacy_rename_predictions_are_unverified_dta_as_reference():
     ref = dataset(".dta", [numeric_col("hhid"), numeric_col("_v1"), numeric_col("_v2")])
     other = dataset(".sav", [
         numeric_col("hhid"),
@@ -553,16 +584,15 @@ def test_alignment_matches_renamed_columns_dta_as_reference():
         numeric_col("Previous_work_experience_last_8_years_detail"),
     ])
     pairs, unaligned, notes = _align_columns(ref, other)
-    assert unaligned == []
-    assert len(pairs) == 3
-    assert any("renamed by Stata" in n for n in notes)
+    assert unaligned == ["_v1", "_v2"]
+    assert len(pairs) == 1
+    assert any("predicted rename" in n for n in notes)
     result = compare_profiles(ref, other)
-    assert result.verdict == "agrees", reasons_text(result)
-    assert any("renamed by Stata" in n for n in result.notes)
+    assert result.verdict == "not_checked", reasons_text(result)
+    assert any("predicted rename" in n for n in result.notes)
 
 
-def test_alignment_matches_renamed_columns_sav_as_reference():
-    """And the reverse. Both directions are needed, per _align_columns."""
+def test_legacy_rename_predictions_are_unverified_sav_as_reference():
     ref = dataset(".sav", [
         numeric_col("hhid"),
         numeric_col("@15"),
@@ -570,10 +600,10 @@ def test_alignment_matches_renamed_columns_sav_as_reference():
     ])
     other = dataset(".dta", [numeric_col("hhid"), numeric_col("_v1"), numeric_col("_v2")])
     pairs, unaligned, notes = _align_columns(ref, other)
-    assert unaligned == []
-    assert len(pairs) == 3
-    assert any("renamed by Stata" in n for n in notes)
-    assert compare_profiles(ref, other).verdict == "agrees"
+    assert unaligned == ["@15", "Previous_work_experience_last_8_years_detail"]
+    assert len(pairs) == 1
+    assert any("predicted rename" in n for n in notes)
+    assert compare_profiles(ref, other).verdict == "not_checked"
 
 
 def test_alignment_survives_a_file_that_already_holds_a_v1():
@@ -581,32 +611,114 @@ def test_alignment_survives_a_file_that_already_holds_a_v1():
     ref = dataset(".dta", [numeric_col("_v1"), numeric_col("_v2"), numeric_col("keep")])
     other = dataset(".csv", [numeric_col("_v1"), numeric_col("bad@name"), numeric_col("keep")])
     pairs, unaligned, _ = _align_columns(ref, other)
-    assert unaligned == []
-    assert len(pairs) == 3
+    assert unaligned == ["_v2"]
+    assert len(pairs) == 2
     # The _v1 on each side must be paired with the other _v1, not stolen by the
     # renamed bad@name.
     paired = {a.name: b.name for a, b in pairs}
     assert paired["_v1"] == "_v1"
-    assert paired["_v2"] == "bad@name"
-    assert compare_profiles(ref, other).verdict == "agrees"
+    assert "_v2" not in paired
+    assert compare_profiles(ref, other).verdict == "not_checked"
 
 
 def test_a_rename_note_is_never_a_hard_reason():
-    """A predicted rename is a checkable claim, so it may not decide a verdict."""
+    """A predicted rename is unresolved evidence rather than a hard mismatch."""
     ref = dataset(".dta", [numeric_col("_v1")])
     other = dataset(".sav", [numeric_col("@15")])
     result = compare_profiles(ref, other)
     assert result.hard_reasons == []
-    assert result.notes and "renamed by Stata" in result.notes[0]
+    assert result.notes and "predicted rename" in result.notes[0]
+    assert result.verdict == "not_checked"
 
 
-def test_a_renamed_column_is_still_value_checked():
-    """Matching through the rename map must not exempt the column's contents."""
+def test_guessed_renames_do_not_compare_unproven_column_pairs():
     ref = dataset(".dta", [numeric_col("_v1", mean=3.0)])
     other = dataset(".sav", [numeric_col("@15", mean=99.0)])
     result = compare_profiles(ref, other)
-    assert result.verdict == "disagrees"
-    assert result.reason == "numeric_summary"
+    assert result.verdict == "not_checked"
+    assert result.reason == "unverified_column_identity"
+
+
+def lineage_record(source_names, target_names, **extra):
+    return {"status": "verified", "columns": [
+        {"source_ordinal": index, "source_name": source, "target_name": target}
+        for index, (source, target) in enumerate(zip(source_names, target_names), 1)],
+        "source_selection": {"full_table": True, "order_preserved": True}, **extra}
+
+
+def test_verified_mapping_is_used_in_both_comparison_directions():
+    target = dataset(".dta", [numeric_col("_v1")])
+    source = dataset(".sav", [numeric_col("@15")])
+    record = lineage_record(["@15"], ["_v1"])
+    with mock.patch("name_lineage.read_verified_lineage", return_value=record):
+        for ref, other in ((target, source), (source, target)):
+            result = compare_profiles(ref, other)
+            assert result.verdict == "agrees"
+            assert any("verified conversion lineage" in note for note in result.notes)
+
+
+def test_verified_renamed_columns_are_still_value_checked():
+    target = dataset(".dta", [numeric_col("_v1", mean=3)])
+    source = dataset(".sav", [numeric_col("@15", mean=99)])
+    with mock.patch("name_lineage.read_verified_lineage", return_value=lineage_record(["@15"], ["_v1"])):
+        result = compare_profiles(target, source)
+    assert result.verdict == "disagrees" and result.reason == "numeric_summary"
+
+
+def test_verified_mapping_precedes_a_coincidental_exact_name():
+    source = dataset(".csv", [numeric_col("A", mean=1), numeric_col("a", mean=99)])
+    target = dataset(".dta", [numeric_col("a", mean=1), numeric_col("a1", mean=99)])
+    with mock.patch("name_lineage.read_verified_lineage", return_value=lineage_record(["A", "a"], ["a", "a1"])):
+        for ref, other in ((target, source), (source, target)):
+            result = compare_profiles(ref, other)
+            assert result.verdict == "agrees", result
+
+
+def test_coincidental_exact_name_in_case_collision_is_ambiguous_without_mapping():
+    source = dataset(".csv", [numeric_col("A", mean=1), numeric_col("a", mean=99)])
+    target = dataset(".dta", [numeric_col("a", mean=1), numeric_col("a1", mean=99)])
+    for ref, other in ((target, source), (source, target)):
+        result = compare_profiles(ref, other)
+        assert result.verdict == "not_checked" and result.reason == "ambiguous_column_identity"
+        assert not result.hard_reasons
+
+
+def test_stale_and_invalid_mapping_never_resolve_a_predicted_rename():
+    source = dataset(".sav", [numeric_col("@15")])
+    target = dataset(".dta", [numeric_col("_v1")])
+    for status in ("stale", "invalid", "unverified"):
+        with mock.patch("name_lineage.read_verified_lineage", return_value={"status": status}):
+            result = compare_profiles(target, source)
+        assert result.verdict == "not_checked"
+        assert any(status in note for note in result.notes)
+
+
+def test_verified_mapping_cannot_describe_different_cached_profile_columns():
+    source = dataset(".sav", [numeric_col("@15")])
+    target = dataset(".dta", [numeric_col("_v1")])
+    record = lineage_record(["some_other_name"], ["_v1"])
+    with mock.patch("name_lineage.read_verified_lineage", return_value=record):
+        result = compare_profiles(target, source)
+    assert result.verdict == "not_checked"
+    assert any("profile_mismatch" in note for note in result.notes)
+
+
+def test_verified_encoding_selection_accepts_aliases_but_not_different_decoders():
+    source = dataset(".csv", [numeric_col("@15")])
+    source.source_selection = {"encoding": "UTF-8"}
+    target = dataset(".dta", [numeric_col("_v1")])
+    for encoding, verdict in (("utf8", "agrees"), ("utf-8-sig", "agrees"),
+                              ("cp1252", "not_checked"), ("unknown-codec", "not_checked")):
+        record = lineage_record(["@15"], ["_v1"])
+        record["source_selection"]["encoding"] = encoding
+        with mock.patch("name_lineage.read_verified_lineage", return_value=record):
+            assert compare_profiles(target, source).verdict == verdict
+
+
+def test_importer_specific_non_v_rename_stays_unverified_without_a_record():
+    source = dataset(".xlsx", [numeric_col("2001")])
+    target = dataset(".dta", [numeric_col("C")])
+    assert compare_profiles(target, source).verdict == "not_checked"
 
 
 # --- standalone runner -----------------------------------------------------
