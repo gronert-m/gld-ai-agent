@@ -3,7 +3,7 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-09-16T15:16:13.839224+00:00",
-  "updated_at": "2026-09-16T15:23:17.902765+00:00",
+  "updated_at": "2026-09-16T15:24:18.701976+00:00",
   "state": "running",
   "watcher_pid": 47900,
   "push_logs": true,
@@ -15,12 +15,12 @@
     "--no-chat"
   ],
   "pid": 39392,
-  "elapsed_seconds": 424.025,
-  "console_bytes": 932,
-  "last_output_at": "2026-09-16T15:22:01+00:00",
+  "elapsed_seconds": 484.823,
+  "console_bytes": 1158,
+  "last_output_at": "2026-09-16T15:24:12+00:00",
   "output_scan_truncated": false,
   "current_stage": "variable and categories profile",
   "stage_truncated": false,
-  "last_output": "   Profiling 6/15: Block51-sch10-and-10dot1-Records-combined.dta",
+  "last_output": "   Profiling 9/15: Block53-sch10-Persons-daily-activity-time-disposition-Records.dta",
   "last_output_truncated": false
 }
