@@ -41,3 +41,23 @@ def test_fixed_smoke_command_cannot_take_code_flags():
     assert command in watcher.NO_CHAT_EXEMPT
     assert command in watcher.NO_ARTIFACT_COPY
     assert not watcher.ALLOWED_REQUEST_FLAGS[command]
+
+
+def test_only_python_engine_logs_under_varprofile_logs_are_carried(tmp_path):
+    survey = tmp_path / "survey"
+    logs = survey / "Work" / "harmonization-readiness" / "varprofile" / "logs"
+    logs.mkdir(parents=True)
+    engine = logs / "IND_1999_EUS_python_engine.log"
+    engine.write_text("FAILED: duplicate category identity\n")
+    unrelated = survey / "Data" / "Original"
+    unrelated.mkdir(parents=True)
+    (unrelated / engine.name).write_text("unrelated log")
+    (logs / "raw.dta").write_bytes(b"raw data must remain local")
+    (logs / "review.xlsx").write_bytes(b"workbook must remain local")
+    (logs / "arbitrary.log").write_text("not an allowed log")
+    out = tmp_path / "result"
+    watcher._copy_artifacts_from(survey, out)
+    copied = list((out / "artifacts").rglob("*"))
+    files = [path for path in copied if path.is_file()]
+    assert files == [out / "artifacts" / "varprofile" / "logs" / engine.name]
+    assert files[0].read_text() == engine.read_text()
