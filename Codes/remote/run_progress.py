@@ -6,11 +6,15 @@ import os
 import csv
 import io
 import subprocess
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 
 ACTIVE_STATES = frozenset({"running", "collecting_reports"})
+# Windows readers, antivirus, and sync tools can briefly deny replacement.
+# Keep retries below one second so a progress update cannot hide a deadline.
+STATUS_RETRY_DELAYS = (.05, .1, .2, .4)
 
 
 def now_iso() -> str:
@@ -18,16 +22,28 @@ def now_iso() -> str:
 
 
 def write_status(folder: Path, status: dict) -> None:
-    """Readers see either complete JSON version, including after interruption."""
-    folder.mkdir(parents=True, exist_ok=True)
+    """Atomically save status, retaining the complete scratch on a locked target.
+
+    The watcher can retry that scratch on its next tick without rerunning the
+    command or turning a known child exit into an unknown interruption.
+    """
     path = folder / "status.json"
     scratch = folder / ".status.json.tmp"
-    with scratch.open("w", encoding="utf-8", newline="\n") as handle:
-        json.dump(status, handle, indent=2, default=str)
-        handle.write("\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(scratch, path)
+    for attempt in range(len(STATUS_RETRY_DELAYS) + 1):
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            with scratch.open("w", encoding="utf-8", newline="\n") as handle:
+                json.dump(status, handle, indent=2, default=str)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(scratch, path)
+            return
+        except OSError as exc:
+            transient = isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in {5, 32, 33}
+            if not transient or attempt == len(STATUS_RETRY_DELAYS):
+                raise
+            time.sleep(STATUS_RETRY_DELAYS[attempt])
 
 
 def update_status(status: dict, sample: dict, *, public_output: bool) -> None:

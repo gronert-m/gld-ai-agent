@@ -81,8 +81,11 @@ def test_real_child_streams_before_exit_and_persists_initial_and_final_state(wor
     def snapshot(folder, push_logs):
         path = folder / ("console.log" if push_logs else "console.local.log")
         console = path.read_bytes() if path.exists() else b""
-        observations.append((load_status(folder), console))
-        if b"partial warning" in console:
+        saved = load_status(folder)
+        observations.append((saved, console))
+        # Console bytes can arrive after the callback sampled status. Wait
+        # for the recorded banner too before allowing the child to finish.
+        if b"partial warning" in console and (not push_logs or saved.get("current_stage") == "profiles"):
             observed.touch()
 
     monkeypatch.setattr(watcher, "_publish_progress", snapshot)
@@ -284,9 +287,205 @@ def test_failed_status_replace_keeps_last_complete_json_and_suppresses_rerun(wor
         raise PermissionError("status file temporarily locked")
 
     monkeypatch.setattr(run_progress.os, "replace", locked)
+    monkeypatch.setattr(run_progress, "STATUS_RETRY_DELAYS", (0, 0))
     with pytest.raises(PermissionError):
         run_progress.write_status(workspace.folder, {"id": "r1", "state": "completed", "exit_code": 0})
     assert load_status(workspace.folder) == old
+    assert watcher.pending_requests() == []
+
+
+@pytest.mark.parametrize("winerror", [5, 32, 33])
+def test_transient_windows_status_lock_is_retried_boundedly(workspace, monkeypatch, winerror):
+    run_progress.write_status(workspace.folder, {"state": "running"})
+    replace = run_progress.os.replace
+    attempts = []
+    waits = []
+
+    def sharing_violation(source, target):
+        attempts.append((source, target))
+        if len(attempts) <= 2:
+            error = OSError("Windows status sharing violation")
+            error.winerror = winerror
+            raise error
+        return replace(source, target)
+
+    monkeypatch.setattr(run_progress.os, "replace", sharing_violation)
+    monkeypatch.setattr(run_progress.time, "sleep", waits.append)
+    final = {"state": "completed", "exit_code": 0}
+    run_progress.write_status(workspace.folder, final)
+    assert load_status(workspace.folder) == final
+    assert len(attempts) == 3 and len(waits) == 2
+    assert sum(run_progress.STATUS_RETRY_DELAYS) < 1
+    assert not (workspace.folder / ".status.json.tmp").exists()
+
+
+def test_nontransient_status_error_is_not_retried(workspace, monkeypatch):
+    import errno
+    attempts = []
+
+    def full(source, target):
+        attempts.append(target)
+        raise OSError(errno.ENOSPC, "disk full")
+
+    monkeypatch.setattr(run_progress.os, "replace", full)
+    with pytest.raises(OSError, match="disk full"):
+        run_progress.write_status(workspace.folder, {"state": "completed", "exit_code": 0})
+    assert len(attempts) == 1
+
+
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_persistent_progress_status_lock_cannot_kill_child_or_erase_exit(workspace, monkeypatch, exit_code):
+    launch_script(workspace, monkeypatch,
+                  f"import sys,time\nprint('started',flush=True)\ntime.sleep(.1)\n"
+                  f"print('finished',flush=True)\nsys.exit({exit_code})\n")
+    replace = run_progress.os.replace
+    failures = []
+
+    def locked_progress(source, target):
+        if Path(target).name == "status.json":
+            candidate = json.loads(Path(source).read_text())
+            if candidate.get("state") == "running" and candidate.get("pid"):
+                failures.append(candidate)
+                raise PermissionError("status file locked by a reader")
+        return replace(source, target)
+
+    monkeypatch.setattr(run_progress, "STATUS_RETRY_DELAYS", (0, 0))
+    monkeypatch.setattr(run_progress.os, "replace", locked_progress)
+    final = watcher.run_request(workspace.request)
+    assert failures
+    assert final["exit_code"] == exit_code
+    assert final["state"] == ("completed" if exit_code == 0 else "failed")
+    assert final["progress_write_failures"] > 0 and "error" not in final
+    assert "status file locked" in final["last_progress_write_error"]
+    assert final == load_status(workspace.folder)
+    assert (workspace.folder / "console.log").read_text() == "started\nfinished\n"
+
+
+def test_private_progress_file_lock_does_not_terminate_child(workspace, monkeypatch):
+    launch_script(workspace, monkeypatch, "print('finished private child')\n")
+    write_text = Path.write_text
+
+    def locked(path, *args, **kwargs):
+        if path.name == "progress.local.json":
+            raise PermissionError("private snapshot locked")
+        return write_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", locked)
+    final = watcher.run_request(workspace.request, push_logs=False)
+    assert final["exit_code"] == 0 and final["state"] == "completed"
+    assert final["progress_write_failures"] > 0
+    assert (workspace.folder / "console.local.log").read_text() == "finished private child\n"
+
+
+@pytest.mark.parametrize("operation", ["_write_result_log", "_publish_progress"])
+def test_progress_publication_oserror_does_not_terminate_child(workspace, monkeypatch, operation):
+    launch_script(workspace, monkeypatch, "print('finished despite upload failure')\n")
+
+    def locked(*args, **kwargs):
+        raise PermissionError("optional progress publication locked")
+
+    monkeypatch.setattr(watcher, operation, locked)
+    final = watcher.run_request(workspace.request)
+    assert final["exit_code"] == 0 and final["state"] == "completed"
+    assert "progress publication" in final["last_progress_write_error"]
+    assert (workspace.folder / "console.log").read_text() == "finished despite upload failure\n"
+
+
+def test_durable_capture_failure_still_stops_child_safely(workspace, monkeypatch):
+    launch_script(workspace, monkeypatch, "import time\nprint('ready',flush=True)\ntime.sleep(20)\n")
+    children = []
+    popen = console_capture.subprocess.Popen
+    snapshot = console_capture._Progress.snapshot
+
+    def launch(*args, **kwargs):
+        child = popen(*args, **kwargs)
+        children.append(child)
+        return child
+
+    def capture_error(progress, process):
+        sample = snapshot(progress, process)
+        if sample.get("last_output") == "ready":
+            raise OSError("authoritative console cannot be read")
+        return sample
+
+    monkeypatch.setattr(console_capture.subprocess, "Popen", launch)
+    monkeypatch.setattr(console_capture._Progress, "snapshot", capture_error)
+    final = watcher.run_request(workspace.request)
+    assert final["state"] == "failed" and final["exit_code"] is None
+    assert "authoritative console cannot be read" in final["error"]
+    assert children[0].poll() is not None
+
+
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_report_collection_failure_preserves_the_observed_child_exit(workspace, monkeypatch, exit_code):
+    launch_script(workspace, monkeypatch, f"import sys\nprint('child finished')\nsys.exit({exit_code})\n")
+    monkeypatch.setattr(watcher, "_copy_artifacts", lambda *a, **k: (_ for _ in ()).throw(
+        PermissionError("report folder locked")))
+    final = watcher.run_request(workspace.request)
+    assert final["exit_code"] == exit_code and final["state"] == "failed"
+    assert "report folder locked" in final["error"]
+    assert final == load_status(workspace.folder)
+
+
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_locked_final_status_recovers_actual_outcome_without_rerunning(workspace, monkeypatch, exit_code):
+    launch_script(workspace, monkeypatch, f"import sys\nprint('finished')\nsys.exit({exit_code})\n")
+    replace = run_progress.os.replace
+    locked = True
+
+    def locked_final(source, target):
+        if locked and Path(target).name == "status.json":
+            candidate = json.loads(Path(source).read_text())
+            if candidate.get("finished_at"):
+                raise PermissionError("final status locked")
+        return replace(source, target)
+
+    monkeypatch.setattr(run_progress, "STATUS_RETRY_DELAYS", (0, 0))
+    monkeypatch.setattr(run_progress.os, "replace", locked_final)
+    final = watcher.run_request(workspace.request)
+    assert final["exit_code"] == exit_code and final["status_write_pending"]
+    assert load_status(workspace.folder)["state"] == "collecting_reports"
+    pending = json.loads((workspace.folder / ".status.json.tmp").read_text())
+    assert pending["exit_code"] == exit_code and pending["finished_at"]
+    monkeypatch.setattr(watcher, "run_request", lambda *a, **k: pytest.fail("must not rerun"))
+    assert not watcher._recover_incomplete_results()
+    assert json.loads((workspace.folder / ".status.json.tmp").read_text()) == pending
+    locked = False
+    assert watcher._recover_incomplete_results()
+    assert load_status(workspace.folder) == pending
+    assert "not automatically restarted" not in load_status(workspace.folder).get("error", "")
+    assert watcher.pending_requests() == []
+    assert not (workspace.folder / ".status.json.tmp").exists()
+
+
+def test_pending_final_status_makes_tick_fail_and_stops_further_requests(workspace, monkeypatch):
+    launch_script(workspace, monkeypatch, "print('child finished')\n")
+    second = {**workspace.request, "id": "r2"}
+    (workspace.runs / "requests" / "r2.json").write_text(json.dumps(second))
+    replace = run_progress.os.replace
+
+    def locked_final(source, target):
+        if Path(target).name == "status.json" and json.loads(Path(source).read_text()).get("finished_at"):
+            raise PermissionError("final status locked")
+        return replace(source, target)
+
+    monkeypatch.setattr(run_progress, "STATUS_RETRY_DELAYS", (0, 0))
+    monkeypatch.setattr(run_progress.os, "replace", locked_final)
+    assert watcher.main(["--no-git"]) == 1
+    assert not (workspace.results / "r2").exists()
+    assert not (workspace.folder / "brief.md").exists()
+    assert "delivery pending" in watcher.HEARTBEAT.read_text()
+
+
+def test_recovery_uses_pending_live_pid_before_classifying_an_interruption(workspace, monkeypatch):
+    old = {"id": "r1", "state": "running", "machine": "test-laptop", "watcher_pid": 111,
+           "started_at": "2026-09-16T10:00:00+00:00", "updated_at": "2026-09-16T10:00:00+00:00"}
+    run_progress.write_status(workspace.folder, old)
+    pending = {**old, "pid": 222, "updated_at": "2026-09-16T10:01:00+00:00"}
+    (workspace.folder / ".status.json.tmp").write_text(json.dumps(pending))
+    monkeypatch.setattr(watcher, "process_alive", lambda pid: pid == 222)
+    assert not watcher._recover_incomplete_results()
+    assert load_status(workspace.folder) == pending
     assert watcher.pending_requests() == []
 
 

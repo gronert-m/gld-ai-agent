@@ -920,18 +920,40 @@ def _publish_progress(folder: Path, push_logs: bool) -> None:
 def _progress_callback(folder: Path, status: dict, push_logs: bool):
     last_publish = float("-inf")
     last_stage = None
+    warned: set[str] = set()
+
+    def io_warning(operation: str, exc: OSError) -> None:
+        status["progress_write_failures"] = status.get("progress_write_failures", 0) + 1
+        status["last_progress_write_error"] = f"{operation}: {type(exc).__name__}: {exc}"
+        if operation not in warned:
+            _say(f"{status['id']}: {operation} could not be saved: "
+                 f"{type(exc).__name__}: {exc}; the command continues and "
+                 "the next observation will retry.", err=True)
+            warned.add(operation)
 
     def record(sample: dict) -> None:
         nonlocal last_publish, last_stage
         update_status(status, sample, public_output=push_logs)
-        write_status(folder, status)
+        status_saved = True
+        try:
+            write_status(folder, status)
+            warned.discard("progress status")
+        except OSError as exc:
+            status_saved = False
+            io_warning("progress status", exc)
         if not push_logs:
-            (folder / "progress.local.json").write_text(
-                json.dumps(sample, indent=2) + "\n", encoding="utf-8")
+            try:
+                (folder / "progress.local.json").write_text(
+                    json.dumps(sample, indent=2) + "\n", encoding="utf-8")
+            except OSError as exc:
+                io_warning("private progress snapshot", exc)
         # A quiet child is still observed. Refresh the lock while it runs;
         # another scheduled tick must not mistake a long run for an old lock.
-        if LOCK.exists():
-            os.utime(LOCK)
+        try:
+            if LOCK.exists():
+                os.utime(LOCK)
+        except OSError as exc:
+            io_warning("watcher lock timestamp", exc)
         stage = status.get("current_stage")
         if stage and stage != last_stage:
             _say(f"{status['id']}: stage {stage}")
@@ -940,10 +962,13 @@ def _progress_callback(folder: Path, status: dict, push_logs: bool):
         _write_heartbeat(f"running {status['id']}: {stage or 'waiting for output'}; "
                          f"{elapsed}s elapsed")
         now = time.monotonic()
-        if now - last_publish >= PROGRESS_PUSH_SECONDS:
+        if status_saved and now - last_publish >= PROGRESS_PUSH_SECONDS:
             last_publish = now
-            _write_result_log(folder, local_only=not push_logs)
-            _publish_progress(folder, push_logs)
+            try:
+                _write_result_log(folder, local_only=not push_logs)
+                _publish_progress(folder, push_logs)
+            except OSError as exc:
+                io_warning("progress publication", exc)
 
     return record
 
@@ -975,7 +1000,7 @@ def run_request(request: dict, runner=None,
     try:
         _run_request_steps(request, out_dir, status, runner, push_logs)
     except Exception as exc:  # noqa: BLE001 - the status must be written
-        status["exit_code"] = None
+        status.setdefault("exit_code", None)
         status["error"] = (f"the watcher could not process this request: "
                            f"{type(exc).__name__}: {exc}")
         _say(traceback.format_exc().rstrip(), err=True)
@@ -983,7 +1008,15 @@ def run_request(request: dict, runner=None,
     status["updated_at"] = status["finished_at"]
     status["state"] = ("completed" if status.get("exit_code") == 0
                        and not status.get("error") else "failed")
-    write_status(out_dir, status)
+    try:
+        write_status(out_dir, status)
+    except OSError as exc:
+        # write_status retains its fsynced scratch after a failed replace.
+        # Recovery publishes that same outcome; it never reruns the pipeline.
+        status["status_write_pending"] = True
+        _say(f"{run_id}: final status publication failed: {type(exc).__name__}: {exc}; "
+             f"observed child exit={status.get('exit_code')!r}, state={status['state']}. "
+             "Saved status publication will be retried before new work.", err=True)
     return status
 
 
@@ -1086,7 +1119,6 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
                 status["state"] = "collecting_reports"
                 status["current_stage"] = "collecting reports"
                 status["updated_at"] = now_iso()
-                write_status(out_dir, status)
                 if observer:
                     def collecting():
                         observer({"stage": "collecting reports",
@@ -1094,6 +1126,11 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
                     collecting()
                     _copy_artifacts(survey, out_dir, on_progress=collecting)
                 else:
+                    try:
+                        write_status(out_dir, status)
+                    except OSError as exc:
+                        _say(f"{status['id']}: report-collection status could not be saved: "
+                             f"{type(exc).__name__}: {exc}; keeping the observed child exit.", err=True)
                     _copy_artifacts(survey, out_dir)
         else:
             local = out_dir / "console.local.log"
@@ -1123,7 +1160,10 @@ def _copy_artifacts_from(survey: Path, out_dir: Path, on_progress=None) -> None:
         if on_progress and time.monotonic() - last_progress >= 1:
             on_progress()
             last_progress = time.monotonic()
-        if path.name in ARTIFACT_NAMES and path.is_file():
+        python_profile_log = (path.name.endswith("_python_engine.log")
+                              and path.parent.name == "logs"
+                              and path.parent.parent.name == "varprofile")
+        if (path.name in ARTIFACT_NAMES or python_profile_log) and path.is_file():
             rel = path.relative_to(survey)
             target = artifacts / Path(*rel.parts[-3:])
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -1269,6 +1309,8 @@ def _push_results() -> bool:
 
 def _recover_incomplete_results() -> bool:
     """Keep interrupted output without repeating a potentially billable run."""
+    if not _recover_pending_statuses():
+        return False
     ready = True
     for path in sorted(RESULTS.glob("*/status.json")):
         try:
@@ -1298,6 +1340,41 @@ def _recover_incomplete_results() -> bool:
     return ready
 
 
+def _recover_pending_statuses() -> bool:
+    """Publish the last intact snapshot that a Windows file lock held back."""
+    ready = True
+    for scratch in sorted(RESULTS.glob("*/.status.json.tmp")):
+        try:
+            if scratch.is_symlink() or scratch.stat().st_size > 1024 * 1024:
+                continue
+            status = json.loads(scratch.read_text(encoding="utf-8"))
+            if (not isinstance(status, dict) or status.get("id") != scratch.parent.name
+                    or status.get("machine") != platform.node()
+                    or status.get("state") not in {"running", "collecting_reports", "completed", "failed", "interrupted"}):
+                continue
+            stamp = datetime.fromisoformat(status["updated_at"])
+            path = scratch.parent / "status.json"
+            if path.exists():
+                current = json.loads(path.read_text(encoding="utf-8"))
+                if (not isinstance(current, dict) or current.get("id") != status["id"]
+                        or current.get("machine") != status["machine"]
+                        or current.get("started_at") != status.get("started_at")):
+                    continue
+                if datetime.fromisoformat(current["updated_at"]) > stamp:
+                    continue
+            if not is_active(status) and not status.get("finished_at"):
+                continue
+            write_status(scratch.parent, status)
+            if not is_active(status) and status.get("push_logs", True):
+                _write_brief(scratch.parent)
+            _say(f"{status['id']}: recovered saved {status['state']} status; no automatic rerun.")
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            _say(f"{scratch.parent.name}: saved status cannot be recovered yet: "
+                 f"{type(exc).__name__}: {exc}; no new work will start.", err=True)
+            ready = False
+    return ready
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--status-only", action="store_true",
@@ -1323,7 +1400,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         _write_heartbeat("tick in progress.")
         if not _recover_incomplete_results():
-            _write_heartbeat("an earlier run still has a live or unknown process; "
+            _write_heartbeat("previous run recovery cannot safely finish yet; "
                              "no new work started")
             return 1
         if not args.no_git:
@@ -1358,6 +1435,8 @@ def main(argv: list[str] | None = None) -> int:
                 word = f"exit {status['exit_code']}"
             else:
                 word = "incomplete: no exit code"
+            if status.get("status_write_pending"):
+                word += "; final status publication pending"
             failed = failed or status.get("exit_code") != 0 or bool(
                 status.get("timed_out") or status.get("refused")
                 or status.get("error"))
@@ -1370,10 +1449,16 @@ def main(argv: list[str] | None = None) -> int:
             if not args.status_only:
                 # A brief quotes console lines and report numbers, so
                 # --status-only (keep the logs local) skips it too.
-                _write_brief(out_dir)
+                if not status.get("status_write_pending"):
+                    _write_brief(out_dir)
                 _write_result_log(out_dir, local_only=False)
             _end_request()
             ran.append((request["id"], word))
+            if status.get("status_write_pending"):
+                delivery_ok = False
+                _say("the final status could not be published; its saved snapshot "
+                     "will be retried before further requests start.", err=True)
+                break
             if status.get("requires_process_check"):
                 failed = True
                 delivery_ok = False
