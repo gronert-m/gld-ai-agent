@@ -186,7 +186,7 @@ local out_file "`level_2_harm'_ALL.dta"
 
 
 *<_pid_>
-	gen  pid = .
+	gen  pid = ""
 	label var pid "Individual ID"
 *</_pid_>
 
@@ -210,25 +210,25 @@ local out_file "`level_2_harm'_ALL.dta"
 
 
 *<_psu_>
-	gen psu = .
+	gen psu = ""
 	label var psu "Primary sampling units"
 *</_psu_>
 
 
 *<_ssu_>
-	gen ssu = .
+	gen ssu = ""
 	label var ssu "Secondary sampling units"
 *</_ssu_>
 
 
 *<_strata_>
-	gen strata = .
+	gen strata = ""
 	label var strata "Strata"
 *</_strata_>
 
 
 *<_wave_>
-	gen wave = .
+	gen wave = ""
 	label var wave "Survey wave"
 *</_wave_>
 
@@ -304,19 +304,19 @@ local out_file "`level_2_harm'_ALL.dta"
 	subnatid1_prev is coded as missing unless the classification used for subnatid1 has changed since the previous survey.
 
 </_subnatid1_prev_note> */
-	gen subnatid1_prev = .
+	gen subnatid1_prev = ""
 	label var subnatid1_prev "Classification used for subnatid1 from previous survey"
 *</_subnatid1_prev_>
 
 
 *<_subnatid2_prev_>
-	gen subnatid2_prev = .
+	gen subnatid2_prev = ""
 	label var subnatid2_prev "Classification used for subnatid2 from previous survey"
 *</_subnatid2_prev_>
 
 
 *<_subnatid3_prev_>
-	gen subnatid3_prev = .
+	gen subnatid3_prev = ""
 	label var subnatid3_prev "Classification used for subnatid3 from previous survey"
 *</_subnatid3_prev_>
 
@@ -586,7 +586,7 @@ Education module is only asked to those XX and older.
 
 
 *<_educat_orig_>
-	gen educat_orig = .
+	gen educat_orig = ""
 	label var educat_orig "Original survey education code"
 *</_educat_orig_>
 
@@ -632,6 +632,7 @@ foreach ed_var of local ed_vars {
 	gen vocational = .
 	label de lblvocational 0 "No" 1 "Yes"
 	label var vocational "Ever received vocational training"
+	label values vocational lblvocational
 *</_vocational_>
 
 
@@ -665,6 +666,7 @@ foreach ed_var of local ed_vars {
 	gen vocational_financed = .
 	label de lblvocational_financed 1 "Employer" 2 "Government" 3 "Mixed Employer/Government" 4 "Own funds" 5 "Other"
 	label var vocational_financed "How training was financed"
+	label values vocational_financed lblvocational_financed
 *</_vocational_financed_>
 
 }
@@ -760,14 +762,14 @@ foreach ed_var of local ed_vars {
 
 
 *<_industry_orig_>
-	gen industry_orig = .
+	gen industry_orig = ""
 	label var industry_orig "Original survey industry code, main job 7 day recall"
 *</_industry_orig_>
 
 
 *<_industrycat_isic_>
-	gen industrycat_isic = .
-	replace industrycat_isic = . if lstatus != 1
+	gen industrycat_isic = ""
+	replace industrycat_isic = "" if lstatus != 1
 	* Check that no errors --> using our universe check function, count should be 0 (no obs wrong)
 	* https://github.com/worldbank/gld/tree/main/Support/Z%20-%20GLD%20Ecosystem%20Tools/ISIC%20ISCO%20universe%20check
 	preserve 
@@ -801,7 +803,7 @@ foreach ed_var of local ed_vars {
 
 
 *<_occup_orig_>
-	gen occup_orig = .
+	gen occup_orig = ""
 	label var occup_orig "Original occupation record primary job 7 day recall"
 *</_occup_orig_>
 
@@ -964,13 +966,13 @@ foreach ed_var of local ed_vars {
 
 
 *<_industry_orig_2_>
-	gen industry_orig_2 = .
+	gen industry_orig_2 = ""
 	label var industry_orig_2 "Original survey industry code, secondary job 7 day recall"
 *</_industry_orig_2_>
 
 
 *<_industrycat_isic_2_>
-	gen industrycat_isic_2 = .
+	gen industrycat_isic_2 = ""
 	label var industrycat_isic_2 "ISIC code of secondary job 7 day recall"
 *</_industrycat_isic_2_>
 
@@ -991,7 +993,7 @@ foreach ed_var of local ed_vars {
 
 
 *<_occup_orig_2_>
-	gen occup_orig_2 = .
+	gen occup_orig_2 = ""
 	label var occup_orig_2 "Original occupation record secondary job 7 day recall"
 *</_occup_orig_2_>
 
@@ -1080,7 +1082,7 @@ foreach ed_var of local ed_vars {
 
 *<_t_wage_others_>
 	gen t_wage_others = .
-	label var t_wage_others "Annualized wage in all but primary and secondary jobs (12-mon ref period)"
+	label var t_wage_others "Annualized wage in all but primary and secondary jobs (7-day recall)"
 *</_t_wage_others_>
 
 
@@ -1177,13 +1179,13 @@ foreach ed_var of local ed_vars {
 *</_ocusec_year_>
 
 *<_industry_orig_year_>
-	gen industry_orig_year = .
+	gen industry_orig_year = ""
 	label var industry_orig_year "Original industry record main job 12 month recall"
 *</_industry_orig_year_>
 
 
 *<_industrycat_isic_year_>
-	gen industrycat_isic_year = .
+	gen industrycat_isic_year = ""
 
 	* Check that no errors --> using our universe check function, count should be 0 (no obs wrong)
 	* https://github.com/worldbank/gld/tree/main/Support/Z%20-%20GLD%20Ecosystem%20Tools/ISIC%20ISCO%20universe%20check
@@ -1216,7 +1218,7 @@ foreach ed_var of local ed_vars {
 
 
 *<_occup_orig_year_>
-	gen occup_orig_year = .
+	gen occup_orig_year = ""
 	label var occup_orig_year "Original occupation record primary job 12 month recall"
 *</_occup_orig_year_>
 
@@ -1307,7 +1309,7 @@ foreach ed_var of local ed_vars {
 
 *<_socialsec_year_>
 	gen byte socialsec_year = .
-	label var socialsec_year "Employment has social security insurance primary job 7 day recall"
+	label var socialsec_year "Employment has social security insurance primary job 12 month recall"
 	la de lblsocialsec_year 1 "With social security" 0 "Without social security"
 	label values socialsec_year lblsocialsec_year
 *</_socialsec_year_>
@@ -1355,13 +1357,13 @@ foreach ed_var of local ed_vars {
 
 
 *<_industry_orig_2_year_>
-	gen industry_orig_2_year = .
+	gen industry_orig_2_year = ""
 	label var industry_orig_2_year "Original survey industry code, secondary job 12 month recall"
 *</_industry_orig_2_year_>
 
 
 *<_industrycat_isic_2_year_>
-	gen industrycat_isic_2_year = .
+	gen industrycat_isic_2_year = ""
 	label var industrycat_isic_2_year "ISIC code of secondary job 12 month recall"
 *</_industrycat_isic_2_year_>
 
@@ -1382,7 +1384,7 @@ foreach ed_var of local ed_vars {
 
 
 *<_occup_orig_2_year_>
-	gen occup_orig_2_year = .
+	gen occup_orig_2_year = ""
 	label var occup_orig_2_year "Original occupation record secondary job 12 month recall"
 *</_occup_orig_2_year_>
 
