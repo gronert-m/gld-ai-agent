@@ -3,7 +3,7 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-09-16T15:16:13.839224+00:00",
-  "updated_at": "2026-09-16T15:18:14.908804+00:00",
+  "updated_at": "2026-09-16T15:19:15.775342+00:00",
   "state": "running",
   "watcher_pid": 47900,
   "push_logs": true,
@@ -15,12 +15,12 @@
     "--no-chat"
   ],
   "pid": 39392,
-  "elapsed_seconds": 121.037,
-  "console_bytes": 712,
-  "last_output_at": "2026-09-16T15:16:42+00:00",
+  "elapsed_seconds": 181.903,
+  "console_bytes": 787,
+  "last_output_at": "2026-09-16T15:18:52+00:00",
   "output_scan_truncated": false,
   "current_stage": "variable and categories profile",
   "stage_truncated": false,
-  "last_output": "   Profiling 3/15: Block4-sch10-and-10dot1-Records-combined.dta",
+  "last_output": "   Profiling 4/15: Block4-sch10-persons-demographic-migration-records.dta",
   "last_output_truncated": false
 }
