@@ -122,6 +122,50 @@ before and adds one note: "Doc/archive is named in lowercase; the
 convention is Doc/Archive. Rename the folder when convenient." The
 note does not put the survey in REVIEW.
 
+## 2026-09-17: A code correspondence table is filed as a classification
+
+**What changed.** A correspondence table is a table that maps the codes
+of one classification to another. The classifier prompt now tells the
+model to file it as a classification. A table of occupation codes gets
+an `Occ-Class-` name, and a table of industry codes gets an
+`Ind-Class-` name, even when one side is ISCO or ISIC. It never gets an
+`ISCO-####-` or `ISIC-R#-` name. A table that maps occupation codes to
+industry codes still gets an `Other-` name. The classifier prompt is
+now version p4.
+
+**Why.** The old prompt told the model that such a table is "other".
+The GFFS naming convention has no `Other-` prefix. It says that
+`Occ-Class-` and `Ind-Class-` hold any occupation or industry
+classification not based on ISCO or ISIC. Because of the old rule,
+India's table from NCO 1968 to NCO 2004 was renamed
+`IND_1999_EUS_Other-01.pdf`. A versioned ISCO or ISIC name is still
+wrong for such a table, because the table maps between versions and
+names no single one.
+
+**What you will see.** A table of this kind gets a name like
+`IND_1999_EUS_Occ-Class-NCO1968-NCO2004.pdf` in Doc/Technical. The
+GFFS convention file and the list of document types now say the same
+thing. Saved model answers from the old prompt are not used again.
+The next live run pays once more for each document it sends to the
+model.
+
+## 2026-09-17: The conversion step no longer calls the data ready
+
+**What changed.** When nothing is left to convert, the readiness run now
+says "every source file already has its .dta." It used to say "the data
+is ready." When data-check has already flagged something, the next line
+names that finding in the same words the summary board uses.
+
+**Why.** The old line came from the conversion plan alone. It did not
+read the data-check findings. A survey with unreadable files was told
+the data was ready, and the verdict at the end of the same run said a
+person was needed. Both screens read the same report, so one of them
+was wrong.
+
+**What you will see.** No readiness claim at the conversion step. Open
+data-check findings appear there in yellow, and the verdict at the end
+of the run stays the only place that calls the data ready.
+
 ## 2026-09-17: A Stata run no longer waits for a click to finish
 
 **What changed.** The data conversion in harmonization-readiness and the

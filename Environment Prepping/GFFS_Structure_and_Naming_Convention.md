@@ -277,6 +277,8 @@ The `[Further-Details]` segment must begin with one of the standardised short-co
 | `Occ-Class-` | Any other occupation classification not based on ISCO (used in GLD `occup*` variables). |
 | `Subnat-Class-` | Any subnational geographic or administrative classification (used in GLD `subnatid*` variables). |
 
+> **Conversion tables:** A conversion or correspondence table between classifications takes the prefix of its domain, `Occ-Class-` for occupation and `Ind-Class-` for industry. It never takes a versioned `ISIC-R#-` or `ISCO-[0-9]{4}-` prefix, because it maps between versions and names no single one.
+
 > **Extensibility note:** The list of short-code prefixes above is not exhaustive. Additional prefixes will be added as new classification types or document categories are encountered. Any new prefix should follow the same `[A-Za-z0-9-]` character constraint and end with a hyphen (`-`) to clearly delimit it from the free-form descriptive text that follows.
 
 **Examples:**
@@ -288,6 +290,7 @@ The `[Further-Details]` segment must begin with one of the standardised short-co
 | `ETH_2022_LFS_ISCO-2008-OccupationCodes.pdf` | ISCO 2008 occupation classification reference |
 | `ETH_2022_LFS_Subnat-Class-RegionCodes.xlsx` | Subnational region classification codes |
 | `ETH_2022_LFS_Ind-Class-NationalSectors.pdf` | National (non-ISIC) industry classification |
+| `ETH_2022_LFS_Occ-Class-NCO1968-NCO2004.pdf` | Conversion table between the 1968 and 2004 editions of a national occupation classification (NCO) |
 
 ### The archive folder
 
