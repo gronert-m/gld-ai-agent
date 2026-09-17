@@ -51,9 +51,10 @@ except the label proposals and the dataset interpretation:
 
 Two optional billable stages ride beside the six steps, each behind
 its own typed yes or consent flag, and together they form one order.
-The variable applicability sweep (--applicability-live) maps the open
-GLD concepts onto each dataset's labelled variables, one model call
-per dataset, and writes a triage: the skim for the assembly session.
+The variable applicability step (--applicability-live) suggests survey
+variables for GLD fields such as age, sex and wages. It uses one model
+request per dataset that needs a new answer, plus any retries. Its
+suggestions help the assembly session choose which datasets to use.
 The assembly session (--assemble-live) reads the triage and runs
 three phases: relevance (which files matter), assembly (merge keys
 proven by local pandas tests), and pinning (one column per concept in
@@ -1717,7 +1718,7 @@ def interpretation_pass(survey: Path, metadata_dir: Path,
 # stages check their own window gate and print the numbers they
 # checked.
 
-APPLICABILITY_STEP = "variable applicability"
+APPLICABILITY_STEP = "find variables for GLD"
 APPLICABILITY_JSON = "variable_applicability.json"
 APPLICABILITY_MD = "variable_applicability.md"
 APPLICABILITY_TRIAGE_JSON = "applicability_triage.json"
@@ -1837,15 +1838,22 @@ def agent_budget_refusal(run_started: float,
 
 def applicability_question(datasets: int, gapped: int) -> str:
     """The sweep consent question. A decline logs these exact words."""
-    text = ("Ask the model to map the open GLD concepts onto each "
-            "dataset's labelled variables? The sweep is the skim for "
-            "the assembly session: its triage feeds the agent's "
-            "relevance ruling. This is a billable call: one "
-            f"call per dataset, {datasets} dataset(s) pending, plus the "
-            "adapter's own repair budget.")
+    text = ("Use AI to suggest which survey variables can supply GLD "
+            "fields, such as age, sex and wages?\n\n"
+            "Result: suggested matches for review. These help the next "
+            "step choose which datasets to use and combine.\n\n"
+            f"Cost: {datasets} dataset(s) found. Allow one paid request "
+            "per dataset. Saved answers can reduce this; retries may "
+            "add paid requests.")
     if gapped:
-        text += (f" {gapped} dataset(s) still carry label gaps; the "
-                 "pass uses the proposed labels where they exist.")
+        text += (f"\n\nThe earlier label check flagged {gapped} dataset(s) "
+                 "for review, before label filling.")
+    text += ("\n\nAvailable proposed variable labels are used too, "
+             "including ones you have not written to the workbook.\n\n"
+             "Sent to the model: survey and dataset names, GLD field "
+             "definitions, variable names and labels, category codes "
+             "and labels, counts and format summaries. Individual "
+             "survey responses stay on this computer.")
     return text
 
 
@@ -1854,15 +1862,15 @@ def applicability_row(result: dict) -> tuple[str, str]:
     status = str(result.get("status") or "")
     counts = result.get("counts") or {}
     if status == "no_schema":
-        return "skip", "no GLD schema concept was found"
+        return "skip", "no GLD field definitions were found"
     if status == "no_datasets":
-        return "skip", "no dataset carries a variable profile"
+        return "skip", "no datasets have a variable profile to check"
     if status == "all_calls_failed":
         return "FAIL", f"failed on all {counts.get('datasets', 0)} dataset(s)"
-    finding = (f"{counts.get('closed', 0)} closed, "
-               f"{counts.get('provisional', 0)} provisional, "
-               f"{counts.get('open', 0)} open of "
-               f"{counts.get('concepts', 0)} concept(s)")
+    finding = (f"GLD fields: {counts.get('closed', 0)} matched, "
+               f"{counts.get('provisional', 0)} uncertain, "
+               f"{counts.get('open', 0)} without a match "
+               f"({counts.get('concepts', 0)} checked)")
     failures = len(result.get("failures") or [])
     conflicts = len(result.get("conflicts") or [])
     unprofiled = len(result.get("skipped_datasets") or [])
@@ -2010,14 +2018,10 @@ def applicability_sweep_pass(survey: Path, metadata_dir: Path,
                   "not arrive. No model call was made.")
             board_row("skip", APPLICABILITY_STEP, "no keyboard and no flag")
             return None
-        ui.confirm_panel("billable model calls: variable applicability",
-                         [question, "",
-                          "The packet carries names, labels, counts, and",
-                          "format descriptors. No data cell value, minimum,",
-                          "maximum, mean or median leaves the machine.",
-                          "", CONSENT_CONTRACT])
+        ui.confirm_panel("paid AI check: find variables for GLD",
+                         [*question.splitlines(), "", CONSENT_CONTRACT])
         try:
-            answer = ui.ask("  Type yes to ask the model: ")
+            answer = ui.ask("  Type yes to find matching variables: ")
         except (EOFError, OSError):
             print("   skipped: no keyboard, and --applicability-live did "
                   "not arrive. No model call was made.")
@@ -2058,7 +2062,8 @@ def applicability_sweep_pass(survey: Path, metadata_dir: Path,
 
     calls = result.get("calls_made") or 0
     hits = result.get("cache_hits") or 0
-    print(f"   {calls} model call(s) made, {hits} answered from cache.")
+    print(f"   {calls} dataset request(s) attempted; "
+          f"{hits} saved answer(s) reused. Retries are not counted here.")
     usage_rows = [c for c in (result.get("calls") or [])
                   if isinstance(c, dict)]
     tokens_in = sum(int(c.get("input_tokens") or 0) for c in usage_rows)
@@ -2066,6 +2071,8 @@ def applicability_sweep_pass(survey: Path, metadata_dir: Path,
     if tokens_in or tokens_out:
         print(f"   tokens: {tokens_in:,} in, {tokens_out:,} out.")
     mark, finding = applicability_row(result)
+    if result.get("status") not in {"no_schema", "no_datasets", "all_calls_failed"}:
+        print("   Matches are suggestions for review, not approved GLD mappings.")
     board_row(mark, APPLICABILITY_STEP, finding,
               format_elapsed(time.perf_counter() - started))
     return result
@@ -2541,15 +2548,15 @@ def main(argv: list[str] | None = None) -> int:
                              "model call")
     parser.add_argument("--applicability-live", dest="applicability_live",
                         action="store_true",
-                        help="ask the model to map the open GLD concepts "
-                             "onto each dataset's labelled variables, one "
-                             "call per dataset. It asks first because the "
-                             "calls are billable. Passing this flag IS the "
-                             "consent, so it does not ask")
+                        help="use AI to suggest survey variables for GLD "
+                             "fields such as age, sex and wages. Authorizes "
+                             "paid requests without a keyboard prompt; "
+                             "saved answers may be reused and retries "
+                             "may add requests")
     parser.add_argument("--no-applicability", dest="applicability_live",
                         action="store_false",
-                        help="skip the variable applicability pass; makes "
-                             "no model call")
+                        help="skip the AI search for survey variables "
+                             "that match GLD fields; makes no model call")
     parser.add_argument("--assemble-live", dest="assemble_live",
                         action="store_true",
                         help="run the exploring assembly agent: it proves "

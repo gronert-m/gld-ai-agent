@@ -972,17 +972,17 @@ class TestApplicabilitySweepPass(unittest.TestCase):
         self.assertEqual("yes", consents[0]["answer"])
         self.assertEqual("--applicability-live",
                          consents[0].get("consent_source"))
-        self.assertIn("billable", consents[0]["question"])
-        self.assertIn("skim for the assembly session",
+        self.assertIn("paid request", consents[0]["question"])
+        self.assertIn("suggest which survey variables can supply GLD fields",
                       consents[0]["question"])
-        self.assertIn("2 model call(s) made, 1 answered from cache", out)
+        self.assertIn("2 dataset request(s) attempted; 1 saved answer(s) reused", out)
         self.assertIn("tokens: 100 in, 20 out", out)
         row = _board_rows(prep.APPLICABILITY_STEP)[-1]
         self.assertEqual("review", row[0])
-        self.assertIn("2 closed, 1 provisional, 2 open of 5 concept(s)",
+        self.assertIn("2 matched, 1 uncertain, 2 without a match (5 checked)",
                       row[2])
 
-    def test_a_typed_yes_is_logged_and_the_panel_names_the_skim(self):
+    def test_a_typed_yes_is_logged_and_the_panel_explains_the_search(self):
         fake = self.fake_module(self.ready_triage())
         triage, _ = self.run_pass(live_flag=None, fake=fake, ask=["yes"])
         fake.run_sweep.assert_called_once()
@@ -993,7 +993,7 @@ class TestApplicabilitySweepPass(unittest.TestCase):
         self.panel.assert_called_once()
         body = "\n".join(str(line)
                          for line in self.panel.call_args.args[1])
-        self.assertIn("skim for the assembly session", body)
+        self.assertIn("suggest which survey variables can supply GLD fields", body)
 
     def test_a_typed_no_is_a_logged_decline_and_removes_stale(self):
         self.seed_stale()

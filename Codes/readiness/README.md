@@ -128,6 +128,18 @@ runs it anyway, and says so.
    guarded Stata. `--verify-assembly` authorizes it; raw datasets stay read only.
 7. **the agent**, over everything this run wrote, unless `--no-chat`.
 
+After label proposals, **find variables for GLD** (variable applicability)
+offers to use AI to suggest which survey variables can supply fields such as
+age, sex and wages. It sends variable descriptions and basic profile summaries,
+including category codes and labels; individual survey responses stay local.
+It can use proposed variable labels even when they have not been written to
+the workbook. The label-check review count comes from the earlier check and
+includes text-code review as well as missing labels.
+Allow one paid request per dataset; matching saved answers reduce new requests,
+and retries can add requests. `--applicability-live` authorizes this step in
+advance; `--no-applicability` skips it. The matches remain suggestions for review
+and help the later assembly step choose which datasets to use and combine.
+
 `harmonization-prep` writes into the SAME `<*_A_GLD>/Work/harmonization-readiness/`
 folder as readiness: one data log, one doc log, one metadata folder per
 survey, whichever command you happen to run.
