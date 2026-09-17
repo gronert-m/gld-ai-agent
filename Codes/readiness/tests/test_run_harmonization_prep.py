@@ -460,12 +460,20 @@ class TestFullLabelCompletion(unittest.TestCase):
         code, screen, _ = self.run_full()
         self.assertEqual(0, code)
         self.assertIn("2 labels written (0 sure, 1 unsure, 1 exact)", screen)
+        self.assertIn("D01", screen)
+        self.assertIn("D02", screen)
+        self.assertNotIn("variable(s) without a label:", screen)
+        report = (self.metadata / "label-summary.md").read_text()
+        self.assertIn("exact.dta", report)
+        self.assertIn("gapped.dta", report)
 
     def test_failed_current_model_call_cannot_apply_its_previous_report(self):
         code, screen, old_report = self.run_full(proposal_fails=True)
         self.assertEqual(1, code)
         self.assertFalse(old_report.exists())
-        self.assertIn("current proposal request failed", screen)
+        self.assertIn("FAIL", screen)
+        self.assertIn("current proposal request failed",
+                      (self.metadata / "label-summary.md").read_text())
         self.assertNotIn("STALE LABEL", screen)
 
     def test_failed_adapter_startup_cannot_apply_previous_model_report(self):
@@ -505,6 +513,15 @@ class TestSimpleGapBlocks(unittest.TestCase):
         self.assertEqual([], no_cats,
                          "encoding is its own fix, not a label gap")
         self.assertEqual(["sex_str"], encode)
+
+    def test_text_storage_is_visible_when_a_variable_label_is_also_missing(self):
+        no_label, no_cats, text = prep.simple_gap_blocks(self._summary([
+            {"variable": "area_code", "status": "no_variable_label",
+             "needs_variable_label": True, "needs_encoding": True},
+        ]))
+        self.assertEqual(["area_code"], no_label)
+        self.assertEqual([], no_cats)
+        self.assertEqual(["area_code"], text)
 
     def test_the_named_line_caps_at_eight_and_counts_the_rest(self):
         line = prep._named_line("lfs.dta", "variable(s) without a label",

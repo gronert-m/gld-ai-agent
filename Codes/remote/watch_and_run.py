@@ -70,6 +70,7 @@ import sys
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from console_capture import run_capture
 from result_delivery import commit_saved_results, push_pending_commits
@@ -246,6 +247,7 @@ ARTIFACT_NAMES = ("data_log.md", "doc_log.md", "data_check.md",
                   "dataset_relationships.json",
                   "document_label_proposals.json",
                   "document_label_proposals.md",
+                  "label-summary.md",
                   "apply_labels_FROM_DOCS_PROPOSED.do",
                   "apply_labels_PROPOSED.do",
                   "DatasetAssembly_PROPOSED.do",
@@ -1290,6 +1292,7 @@ def _copy_artifacts(survey: Path, out_dir: Path, on_progress=None) -> None:
 
 def _copy_artifacts_from(survey: Path, out_dir: Path, on_progress=None) -> None:
     artifacts = out_dir / "artifacts"
+    copied: dict[Path, Path] = {}
     last_progress = time.monotonic()
     # Yield files as they are found; sorting first hides all progress until
     # the entire (possibly cloud-backed) survey has been traversed.
@@ -1308,6 +1311,44 @@ def _copy_artifacts_from(survey: Path, out_dir: Path, on_progress=None) -> None:
                 shutil.copy2(path, target)
             except OSError:
                 continue
+            # Only the last successful copy exists if the legacy layout collides.
+            copied = {source: destination for source, destination in copied.items()
+                      if destination != target}
+            copied[Path(os.path.abspath(path))] = target
+    _rewrite_label_summary_links(copied)
+
+
+def _rewrite_label_summary_links(copied: dict[Path, Path]) -> None:
+    """Point copied summaries at copied reports; leave survey files untouched."""
+    for source, destination in copied.items():
+        if source.name != "label-summary.md":
+            continue
+
+        def rewrite(match: re.Match) -> str:
+            try:
+                link = urlsplit(match.group(1))
+            except ValueError:
+                return match.group(0)
+            if link.scheme or link.netloc or not link.path:
+                return match.group(0)
+            relative = unquote(link.path)
+            if relative.startswith(("/", "\\")) or Path(relative).anchor:
+                return match.group(0)
+            original = Path(os.path.abspath(source.parent / relative))
+            target = copied.get(original)
+            if target is None:
+                return match.group(0)
+            adjusted = os.path.relpath(target, destination.parent).replace(os.sep, "/")
+            url = urlunsplit(("", "", quote(adjusted, safe="/"), link.query, link.fragment))
+            return f"]({url})"
+
+        try:
+            text = destination.read_text(encoding="utf-8")
+            adjusted = re.sub(r"\]\(([^\s)]+)\)", rewrite, text)
+            if adjusted != text:
+                destination.write_text(adjusted, encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            print(f"Label summary links remain survey-local: {type(exc).__name__}: {exc}")
 
 
 def _write_brief(out_dir: Path) -> None:
