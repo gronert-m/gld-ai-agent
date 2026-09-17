@@ -267,7 +267,8 @@ def build(survey_root: Path | str, out_root: Path | str, stata_exe: str = "",
 
     ``durable_out_root`` is the canonical location when ``out_root`` is a
     temporary Windows drive alias for that same folder. Saved config.do
-    retains the canonical paths; only the live Stata config uses the alias.
+    and returned workbook/log/receipt paths retain the canonical locations;
+    output file access and the live Stata config continue through the alias.
 
     Python success requires a receipt for this call and matching hashes of
     every output. Existing files or modification times cannot prove success.
@@ -305,10 +306,17 @@ def build(survey_root: Path | str, out_root: Path | str, stata_exe: str = "",
     workbook = workbook_path(project_root, stub)
     durable_project_root = (Path(durable_out_root) / STAGE_DIRNAME
                             if durable_out_root is not None else project_root)
+    def public_path(path):
+        return str(durable_project_root / path.relative_to(project_root))
+
+    def public_text(text):
+        from short_paths import display_path_text
+        return display_path_text(text, out_root, durable_out_root or out_root)
+
     config = write_config(durable_project_root, stata_dir, stub,
                           workbook_path(durable_project_root, stub), files,
                           output_path=project_root / CONFIG_NAME)
-    result["workbook"] = str(workbook)
+    result["workbook"] = public_path(workbook)
     result["datasets"] = files
     result["engine"] = engine
 
@@ -320,23 +328,25 @@ def build(survey_root: Path | str, out_root: Path | str, stata_exe: str = "",
         build_id = uuid.uuid4().hex
         result["build_id"] = build_id
         try:
+            display_options = ({"public_text": public_text}
+                               if durable_project_root != project_root else {})
             reason = python_profiles.build_from_datasets(
                 project_root, stata_dir, stub, workbook, files, log,
-                build_id=build_id, fresh_workbook=fresh_workbook)
+                build_id=build_id, fresh_workbook=fresh_workbook, **display_options)
         except Exception as exc:  # noqa: BLE001 - reported, not raised
             reason = f"{type(exc).__name__}: {exc}"
-        result["log"] = str(log) if log.is_file() else None
+        result["log"] = public_path(log) if log.is_file() else None
         if reason:
-            result["reason"] = reason
+            result["reason"] = public_text(reason)
             return result
         try:
             receipt = _validate_python_receipt(project_root, workbook, stub,
                                                 files, build_id,
                                                 fresh_workbook=fresh_workbook)
         except (OSError, ValueError) as exc:
-            result["reason"] = f"Python profile build could not be verified: {exc}"
+            result["reason"] = public_text(f"Python profile build could not be verified: {exc}")
             return result
-        result.update(status="built", receipt=str(receipt))
+        result.update(status="built", receipt=public_path(receipt))
         return result
     else:
         runtime_config = None
@@ -359,14 +369,14 @@ def build(survey_root: Path | str, out_root: Path | str, stata_exe: str = "",
             )
             result["returncode"] = getattr(completed, "returncode", None)
             log = _stata_batch_log(project_root, config)
-            result["log"] = str(log) if log else None
+            result["log"] = public_path(log) if log else None
         finally:
             if runtime_config is not None:
                 runtime_config.unlink(missing_ok=True)
 
     where = (f"{result['log']} and the step logs under "
-             f"{project_root / 'logs'}" if result["log"]
-             else f"the logs under {project_root / 'logs'}")
+             f"{durable_project_root / 'logs'}" if result["log"]
+             else f"the logs under {durable_project_root / 'logs'}")
     if not workbook.is_file():
         result["reason"] = (result["reason"] or
                             f"the profiler ran but wrote no workbook; "

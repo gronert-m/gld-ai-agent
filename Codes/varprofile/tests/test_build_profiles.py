@@ -281,10 +281,11 @@ class TestTemporaryOutputAlias(BuildCase):
                           engine="stata", durable_out_root=self.out_root)
 
         self.assertEqual("built", result["status"])
-        self.assertEqual(str(bp.workbook_path(self.project, bp.output_stub(self.survey))),
+        durable_project = self.out_root / bp.STAGE_DIRNAME
+        self.assertEqual(str(bp.workbook_path(durable_project, bp.output_stub(self.survey))),
                          result["workbook"])
-        self.assertEqual(str(runtime_paths[0].with_suffix(".log")), result["log"])
-        self.assertTrue(Path(result["log"]).is_file())
+        self.assertEqual(str(durable_project / runtime_paths[0].with_suffix(".log").name), result["log"])
+        self.assertTrue(runtime_paths[0].with_suffix(".log").is_file())
         self.assert_runtime_removed()
         self.assertEqual(raw_before, {path.name: path.read_bytes() for path in self.stata_dir.iterdir()})
 
@@ -299,7 +300,8 @@ class TestTemporaryOutputAlias(BuildCase):
 
         self.assertEqual("failed", result["status"])
         self.assertEqual(1, result["returncode"])
-        self.assertEqual(str(self.project / "run_all.log"), result["log"])
+        self.assertEqual(str(self.out_root / bp.STAGE_DIRNAME / "run_all.log"), result["log"])
+        self.assertNotIn(str(self.alias), result["reason"])
         self.assert_runtime_removed()
 
     def test_runner_exception_and_timeout_remove_runtime_before_propagating(self):
@@ -333,7 +335,7 @@ class TestTemporaryOutputAlias(BuildCase):
         self.assert_runtime_removed()
 
     def test_python_uses_alias_paths_but_never_writes_runtime_config(self):
-        def compute(project, raw, stub, workbook, files, log, *, build_id, fresh_workbook=False):
+        def compute(project, raw, stub, workbook, files, log, *, build_id, fresh_workbook=False, public_text=str):
             self.assertEqual(self.project, project)
             self.assertEqual(self.stata_dir, raw)
             self.assertEqual(bp.workbook_path(self.project, stub), workbook)
@@ -344,6 +346,8 @@ class TestTemporaryOutputAlias(BuildCase):
             workbook.write_bytes(b"Python workbook")
             write_python_receipt(project, raw, stub, workbook, files, build_id,
                              fresh_workbook=fresh_workbook)
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_text(public_text(f"Built {workbook}"))
             return None
 
         engine = types.SimpleNamespace(build_from_datasets=compute)
@@ -352,16 +356,33 @@ class TestTemporaryOutputAlias(BuildCase):
                               durable_out_root=self.out_root)
 
         self.assertEqual("built", result["status"])
+        self.assertEqual(str(bp.workbook_path(self.out_root / bp.STAGE_DIRNAME, bp.output_stub(self.survey))), result["workbook"])
+        for field in ("workbook", "log", "receipt"):
+            self.assertTrue(Path(result[field]).is_relative_to(self.out_root))
+            self.assertNotIn(str(self.alias), result[field])
         self.assert_runtime_removed()
 
     def test_failed_python_keeps_saved_config_canonical(self):
-        engine = types.SimpleNamespace(build_from_datasets=mock.Mock(side_effect=RuntimeError("build failed")))
+        engine = types.SimpleNamespace(build_from_datasets=mock.Mock(side_effect=RuntimeError(f"build failed: {self.project / 'output'}")))
         with mock.patch.dict(sys.modules, {"python_profiles": engine}):
             result = bp.build(self.survey, self.alias, "", engine="python",
                               durable_out_root=self.out_root)
 
         self.assertEqual("failed", result["status"])
         self.assertIn("build failed", result["reason"])
+        self.assertNotIn(str(self.alias), result["reason"])
+        self.assertIn(str(self.out_root), result["reason"])
+        self.assert_runtime_removed()
+
+    def test_receipt_validation_error_uses_durable_path(self):
+        engine = types.SimpleNamespace(build_from_datasets=lambda *args, **kwargs: "")
+        failure = OSError(f"Cannot read {self.project / 'output' / 'receipt.json'}")
+        with mock.patch.dict(sys.modules, {"python_profiles": engine}), \
+                mock.patch.object(bp, "_validate_python_receipt", side_effect=failure):
+            result = bp.build(self.survey, self.alias, "", durable_out_root=self.out_root)
+        self.assertEqual("failed", result["status"])
+        self.assertIn(str(self.out_root), result["reason"])
+        self.assertNotIn(str(self.alias), result["reason"])
         self.assert_runtime_removed()
 
     def test_runtime_batch_log_search_ignores_a_previous_config_log(self):

@@ -9,6 +9,31 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import short_paths as short
 
 
+@pytest.mark.parametrize("style", ["native", "forward", "repr"])
+def test_display_path_text_handles_windows_alias_spellings(style):
+    durable = "C:\\Survey folder\\Work\\harmonization-prep"
+    active = "X:\\"
+    value, expected = "X:\\varprofile\\book.xlsx", durable + "\\varprofile\\book.xlsx"
+    if style == "forward":
+        value, expected = value.lower().replace("\\", "/"), expected.replace("\\", "/")
+    elif style == "repr":
+        value, expected = repr(value), repr(expected)
+    assert short.display_path_text("Done: " + value, active, durable) == "Done: " + expected
+
+
+def test_display_path_text_preserves_unrelated_paths_and_root_prefix_neighbors():
+    value = "/tmp/short/book.xlsx /tmp/short-other/book.xlsx /other/tmp/short/book.xlsx /raw/data.dta"
+    assert short.display_path_text(value, "/tmp/short", "/survey/Work") == (
+        "/survey/Work/book.xlsx /tmp/short-other/book.xlsx /other/tmp/short/book.xlsx /raw/data.dta")
+
+
+def test_display_path_text_accepts_path_and_exception_objects_without_io():
+    assert short.display_path_text(Path("/short/report.md"), "/short", "/survey/Work") == "/survey/Work/report.md"
+    error = FileNotFoundError(2, "Missing", "X:\\varprofile\\book.xlsx")
+    assert "X:" not in short.display_path_text(error, "X:\\", "C:\\survey\\Work")
+    assert short.display_path_text(error, "X:\\", "X:\\") == str(error)
+
+
 class Backend:
     def __init__(self):
         self.mappings = {}

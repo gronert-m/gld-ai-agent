@@ -64,7 +64,7 @@ import gld_settings  # noqa: E402
 import runlog  # noqa: E402
 import ui  # noqa: E402
 from label_summary import LabelSummary  # noqa: E402
-from short_paths import ShortPathError, short_output_path  # noqa: E402
+from short_paths import ShortPathError, display_path_text, short_output_path  # noqa: E402
 from survey_paths import survey_folder_of  # noqa: E402
 from run_readiness import (  # noqa: E402
     CONSENT_CONTRACT, OUT_DIRNAME, ask_to, detect_model_backend,
@@ -132,19 +132,23 @@ def build_the_profiles(survey: Path, out_root: Path,
     """
     ui.step("variable and categories profile")
     started = time.perf_counter()
+
+    def error_text(error):
+        return display_path_text(error, out_root, durable_out_root or out_root)
+
     try:
         # Even a profiles-only run replaces evidence used by classification.
         # Retire the old report before a rebuild can change that evidence.
         _remove_current_outputs(out_root / "metadata", CLASSIFICATION_OUTPUTS)
     except OSError as exc:
-        print(f"   not built: previous relationship classification could not be retired ({exc})")
+        print(f"   not built: previous relationship classification could not be retired ({error_text(exc)})")
         board_row("FAIL", "variable and categories profile", "old classification could not be retired")
         return
     try:
         sys.path.insert(0, str(CODES / "varprofile"))
         import build_profiles  # noqa: PLC0415
     except Exception as exc:  # noqa: BLE001
-        print(f"   not built: the module would not load ({exc})")
+        print(f"   not built: the module would not load ({error_text(exc)})")
         board_row("FAIL", "variable and categories profile", "module could not be imported")
         return
     # Profile generation uses Python on every machine. A failed build is
@@ -158,8 +162,8 @@ def build_the_profiles(survey: Path, out_root: Path,
         result = build_profiles.build(survey, out_root, "",
                                       engine="python", **path_options)
     except Exception as exc:  # noqa: BLE001 - a profiler fault is not a crash
-        print(f"   not built: {type(exc).__name__}: {exc}")
-        board_row("FAIL", "variable and categories profile", f"not built: {exc}",
+        print(f"   not built: {type(exc).__name__}: {error_text(exc)}")
+        board_row("FAIL", "variable and categories profile", f"not built: {error_text(exc)}",
                   format_elapsed(time.perf_counter() - started))
         return
     if result["status"] == "built":
@@ -293,6 +297,10 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
     eligible sure and unsure proposals are applied with their original
     proposed markers; this does not mark them as reviewed.
     """
+    def error_text(error):
+        return (display_path_text(error, output_roots[1], output_roots[0])
+                if output_roots else str(error))
+
     if not kinds or not label_gaps:
         if apply_proposals:
             board_row("ok", "labels into the variable profile",
@@ -302,7 +310,7 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
         sys.path.insert(0, str(CODES / "varprofile"))
         import workbook_labels  # noqa: PLC0415
     except Exception as exc:  # noqa: BLE001
-        print(f"   labels not written: the module would not load ({exc})")
+        print(f"   labels not written: the module would not load ({error_text(exc)})")
         board_row("FAIL", "labels into the variable profile", "module could not be imported")
         return
 
@@ -335,7 +343,7 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
         proposals = (workbook_labels.load_proposals(reports, exact_paths=exact_reports)
                      if apply_proposals else workbook_labels.load_proposals(reports))
     except Exception as exc:  # noqa: BLE001
-        print(f"   labels not written: proposals could not be read ({exc})")
+        print(f"   labels not written: proposals could not be read ({error_text(exc)})")
         board_row("FAIL", "labels into the variable profile",
                   "0 labels written; proposal reports could not be read")
         return
@@ -386,7 +394,10 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
         print(f"   {len(books)} harmonizer workbooks found, so none was "
               "chosen. Name the one you mean with --workbook:")
         for book in books:
-            print(f"     {book}")
+            display_book = (durable / book.relative_to(short)
+                            if output_roots and book.is_relative_to(short)
+                            else book)
+            print(f"     {display_book}")
         if apply_proposals:
             board_row("FAIL", "labels into the variable profile",
                       "0 labels written; multiple harmonizer workbooks found")
@@ -396,7 +407,7 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
     try:
         outcome = workbook_labels.plan(book, proposals)
     except Exception as exc:  # noqa: BLE001 - a bad workbook is not a crash
-        print(f"   {book.name} could not be read: {type(exc).__name__}: {exc}")
+        print(f"   {book.name} could not be read: {type(exc).__name__}: {error_text(exc)}")
         board_row("FAIL", "labels into the variable profile", f"could not read {book.name}")
         return
     for sheet in outcome["missing"]:
@@ -436,7 +447,7 @@ def write_labels_to_workbook(survey: Path, label_gaps: list, override,
         try:
             written = workbook_labels.apply(book, proposals, keys=chosen_keys)
         except Exception as exc:  # noqa: BLE001
-            print(f"   FAILED to write {book.name}: {type(exc).__name__}: {exc}")
+            print(f"   FAILED to write {book.name}: {type(exc).__name__}: {error_text(exc)}")
             board_row("FAIL", "labels into the variable profile",
                       f"could not write {book.name}")
             return
@@ -2643,7 +2654,9 @@ def classification_pass(survey: Path, metadata_dir: Path, backend: str | None,
         _remove_current_outputs(metadata_dir, CLASSIFICATION_OUTPUTS)
         _retire_assembly_for_classification(metadata_dir)
     except (OSError, ValueError) as exc:
-        board_row("FAIL", CLASSIFICATION_STEP, f"could not retire previous reports: {exc}")
+        error = display_path_text(exc, metadata_dir.parent,
+                                  durable_out_root or metadata_dir.parent)
+        board_row("FAIL", CLASSIFICATION_STEP, f"could not retire previous reports: {error}")
         return {"status": "failed", "classification": None}
     if not profiles_ready:
         board_row("skip", CLASSIFICATION_STEP, "the current profile build failed; rebuild it before classifying")
@@ -3195,8 +3208,8 @@ def main(argv: list[str] | None = None) -> int:
         with short_output_path(durable_out_root,
                                enabled=not args.no_short_paths) as out_root:
             if out_root != durable_out_root:
-                print(f"Temporary output alias: {out_root} -> {durable_out_root}",
-                      flush=True)
+                print("Windows long-path protection is on. Files stay in "
+                      "the Work folder shown below.", flush=True)
             return _run_prep(args, survey, out_root, durable_out_root)
     except ShortPathError as exc:
         print(f"Preparation failed: {exc}", file=sys.stderr)
@@ -3210,6 +3223,9 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
     metadata_dir = out_root / "metadata"
     docreview_dir = out_root / "docreview"
     metadata_dir.mkdir(parents=True, exist_ok=True)
+
+    def error_text(error):
+        return display_path_text(error, out_root, durable_out_root)
 
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     ui.styled(f"harmonization prep · {survey.name} · {stamp}", "bold cyan")
@@ -3256,7 +3272,7 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
     try:
         _remove_current_outputs(metadata_dir, ("label-summary.md",))
     except OSError as exc:
-        print(f"   Previous label summary could not be removed: {exc}")
+        print(f"   Previous label summary could not be removed: {error_text(exc)}")
     varcomplete = None
     varproposals = None
     varprofile_dir = str(CODES / "varprofile")
@@ -3305,7 +3321,7 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
                 do_file = varcomplete.write_apply_labels_do(summary, dataset, target)
             except Exception as exc:
                 totals["failed"] += 1
-                label_view.failed_check(dataset, f"{type(exc).__name__}: {exc}")
+                label_view.failed_check(dataset, f"{type(exc).__name__}: {error_text(exc)}")
                 continue
             current_label_sources.append((dataset, target))
             counts = summary["counts"]
@@ -3409,7 +3425,7 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
                     outcome = varproposals.run(
                         survey, target / "variable_completeness.json", target, adapter)
                 except Exception as exc:
-                    label_view.failed_proposal(dataset, f"{type(exc).__name__}: {exc}")
+                    label_view.failed_proposal(dataset, f"{type(exc).__name__}: {error_text(exc)}")
                     failed += 1
                     continue
                 status = outcome.get("status")

@@ -17,6 +17,26 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-17: Show the permanent Work location for prep outputs
+
+**Commit:** Included in this change; linked after commit.
+
+**What changed.** Prep's workbook locations and saved profile logs now point to
+the harmonized survey's `Work/harmonization-readiness` folder. Windows still
+uses a temporary drive shortcut internally to avoid long-path errors.
+
+**Why.** A drive letter such as `X:` made it look as though metadata was saved
+outside the survey, and references using that shortcut stopped working after
+prep closed it. The files were already stored under Work, using the same folder
+selection as readiness.
+
+**What you will see.** Messages show the permanent folder, workbook choices and
+profile log links remain usable after the run, and saved profile logs no longer
+refer to the temporary shortcut. Existing report folders and workbook reviews
+stay in place.
+
+---
+
 ## 2026-09-17: Explain each dataset, flag special releases and review shared variables
 
 **Commit:** [108c84c](https://github.com/gronert-m/gld-ai-agent/commit/108c84c)

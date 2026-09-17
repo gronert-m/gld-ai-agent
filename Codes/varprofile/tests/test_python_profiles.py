@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -241,6 +242,54 @@ class TestTheTwinBuild(unittest.TestCase):
             self.assertIn(key, result)
         self.assertIsNone(result["returncode"])
         self.assertTrue(Path(result["log"]).is_file())
+
+    def output_alias(self, durable):
+        durable.mkdir(parents=True, exist_ok=True)
+        alias = durable.with_name("temporary-output-alias")
+        try:
+            alias.symlink_to(durable, target_is_directory=True)
+        except OSError:
+            self.skipTest("Directory aliases are unavailable on this test host")
+        return alias
+
+    def test_public_result_paths_and_saved_log_survive_alias_removal(self):
+        survey, durable = self.make_survey("A", "TWINFIX_2021_LFS")
+        alias = self.output_alias(durable)
+        result = bp.build(survey, alias, durable_out_root=durable)
+        self.assertEqual("built", result["status"], result["reason"])
+        alias.unlink()
+        for field in ("workbook", "log", "receipt"):
+            self.assertTrue(Path(result[field]).is_relative_to(durable))
+            self.assertTrue(Path(result[field]).is_file(), result[field])
+        log = Path(result["log"]).read_text()
+        self.assertNotIn(str(alias), log)
+        self.assertIn(str(durable), log)
+        self.assertIn("Done. Workbook:", log)
+        self.assertNotIn(str(alias), Path(result["receipt"]).read_text())
+
+    def test_failed_child_stdout_and_errors_keep_durable_locations_after_cleanup(self):
+        survey, durable = self.make_survey("A", "TWINFIX_2021_LFS")
+        for raises in (False, True):
+            with self.subTest(raises=raises):
+                alias = self.output_alias(durable)
+                def failed_child(python_exe, script, arguments, log_lines):
+                    self.assertTrue(script.is_relative_to(alias))
+                    log_lines.append("Child output: " + str(script))
+                    message = "Could not build " + repr(str(script.parent / "review.xlsx"))
+                    if raises:
+                        raise OSError(message)
+                    return message
+                with mock.patch.object(pp, "_run_script", side_effect=failed_child):
+                    result = bp.build(survey, alias, durable_out_root=durable)
+                self.assertEqual("failed", result["status"])
+                alias.unlink()
+                self.assertTrue(Path(result["log"]).is_file())
+                self.assertNotIn(str(alias), result["reason"])
+                self.assertIn(str(durable), result["reason"])
+                log = Path(result["log"]).read_text()
+                self.assertNotIn(str(alias), log)
+                self.assertIn("Child output: " + str(durable), log)
+                self.assertIn("FAILED:", log)
 
     def test_a_survey_with_no_categoricals_gets_an_empty_sheet(self) -> None:
         """An empty categorical result is valid when all variables are other kinds."""
