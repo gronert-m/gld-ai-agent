@@ -17,6 +17,20 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-17: A Stata run no longer waits for a click to finish
+
+**What changed.** The data conversion in harmonization-readiness and the
+Stata profile builder now start Stata with `/e` on Windows. They used
+`-b`, which is Windows batch mode with a closing dialog. The Stata tool,
+the assembly verification, and the folder alias check already used `/e`.
+
+**Why.** Under `-b`, Stata finishes the do-file and then shows a dialog.
+Stata does not exit until someone clicks OK, so PowerShell waited too.
+The run looked frozen after every conversion.
+
+**What you will see.** A conversion finishes and the run moves straight
+on to the next step. Nothing changes on the Mac, where Stata keeps `-b`.
+
 ## 2026-09-16: The doc check now sees hand-placed files inside the Doc subfolders
 
 **What changed.** The document check now looks inside Doc/Questionnaires

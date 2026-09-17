@@ -1049,6 +1049,19 @@ def print_plan(decisions: list[Decision], unsupported: list[Path]) -> None:
 
 # ---------------------------------------------------------------------------
 
+def stata_batch_command(stata_exe: str, *do_args: str,
+                        platform: str | None = None) -> list[str]:
+    """The command line for a Stata batch run of a do-file.
+
+    Windows /e exits by itself when the do-file ends. Windows /b stops on a
+    confirmation dialog, so the pipeline waits until a person clicks OK.
+    Other platforms use -b. Codes/readiness/stata_exec.py applies the same
+    rule; the copy here keeps this module standalone.
+    """
+    flag = "/e" if (platform or os.name) == "nt" else "-b"
+    return [stata_exe, flag, "do", *do_args]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("survey_dir", type=Path, help="Path to COUNTRY_YEAR_SURVEY folder")
@@ -1196,7 +1209,7 @@ def main() -> None:
         conversion_dofile = str(write_conversion_dofile(raw_folder, to_convert, lineage_plans))
         stata_exe = os.environ.get("STATA_EXE", DEFAULT_STATA)
         result = subprocess.run(
-            [stata_exe, "-b", "do", conversion_dofile],
+            stata_batch_command(stata_exe, conversion_dofile),
             text=True,
             capture_output=True,
         )
