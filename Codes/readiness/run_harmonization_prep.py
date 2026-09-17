@@ -18,50 +18,27 @@ refuses and says which one is not, because there is no point profiling
 variables in a dataset that is still going to be converted, or labelling
 a survey whose documents nobody has filed. Pass --force to override.
 
-Six steps, in order, each building on the last, all free and local
-except the label proposals and the dataset interpretation:
+The workflow is relationship-first:
 
-  1. the profiles     Stata builds the variable profile and the categories
-                      profile from the raw datasets into a workbook. It
-                      reads them and writes nothing back
-  2. completeness     which variables and which categories have no label;
-                      closes what it can from the survey's own do-files,
-                      dictionaries and .sav twin
-  3. label proposals  asks a model to propose the rest from the survey's
-                      own documents (billable; after its own question),
-                      then offers to write them into the workbook
-  4. dataset          which datasets belong in the GLD (one GLD-shaped
-     relationships    variable keeps a file; shape speaks every language),
-                      which merge, which append, on which keys, and what
-                      stands in the way. Writes DatasetAssembly_PROPOSED.do,
-                      whose save is commented out
-  5. dataset          on every survey with two or more datasets,
-     interpretation   offers ONE billable model call that reads the
-                      survey's documents, interprets each dataset, and
-                      proposes the relationships and keys
-                      (after its own question, or the --interpret-live
-                      flag, which is the consent). The static check then
-                      measures every proposal; a proposal that fails the
-                      measurement creates no edge
-  6. assembly         runs DatasetAssembly_VERIFY.do in Stata, after its
-     verification     own consent question (or the --verify-assembly flag,
-                      which is the consent). Free and local. It parses the
-                      VERIFY sentinel lines and writes what each merge or
-                      append measured into assembly_verification.json/.md
+  1. Build raw variable/category profiles in Python, check labels and offer
+     document-based label proposals. Raw data are never overwritten.
+  2. The paid relationship agent describes each file's module, observation
+     unit, population and period. It proposes named groups with explicit
+     merge/append operations; every source has a recorded disposition.
+  3. Local Python tools test the complete plan, then build and read back
+     actual assembled datasets under Work. Unsafe or unresolved plans are
+     reported as blocked and cannot feed later GLD matching.
+  4. Only after successful assembly, a separate paid step searches each final
+     output for GLD variables. Its report keeps all contributing source
+     columns, and proposals go into a separate assembled-data workbook.
 
-Two optional billable stages ride beside the six steps, each behind
-its own typed yes or consent flag, and together they form one order.
-The variable applicability step (--applicability-live) suggests survey
-variables for GLD fields such as age, sex and wages. It uses one model
-request per dataset that needs a new answer, plus any retries. Its
-suggestions help the assembly session choose which datasets to use.
-The assembly session (--assemble-live) reads the triage and runs
-three phases: relevance (which files matter), assembly (merge keys
-proven by local pandas tests), and pinning (one column per concept in
-the assembled output). The final variable_applicability.json is
-written once, by the finalize step after the emission, so no pin can
-name a column outside the assembled file. When neither stage runs,
-the pipeline takes exactly the path above.
+--assemble-live authorizes the paid planning session and safe local assembly.
+--applicability-live authorizes matching after assembly. Without these flags,
+the interactive command asks. There is no GLD-variable preselection of files.
+If the planner is declined, the older local relationships report remains
+available, with its separate interpretation and Stata-verification offers.
+A proposed or verified legacy script is not a published assembled dataset,
+so that fallback does not run variable matching on raw files.
 
 It writes into the SAME metadata folder harmonization-readiness uses, so
 both commands share one data log and one doc log per survey.
@@ -2508,6 +2485,280 @@ def assembly_agent_pass(survey: Path, metadata_dir: Path,
     return True, result
 
 
+RELATIONSHIP_PLAN_STEP = "understand and group datasets"
+ASSEMBLY_EXECUTE_STEP = "build dataset assembly"
+ASSEMBLED_MAPPING_STEP = "find GLD variables in assembled data"
+
+
+def _assembly_issues(result: dict) -> None:
+    for issue in result.get("issues") or []:
+        if isinstance(issue, dict):
+            print(f"   {issue.get('severity', 'review')}: {issue.get('message', '')}",
+                  flush=True)
+        else:
+            print(f"   {issue}", flush=True)
+
+
+def relationship_first_pass(survey: Path, metadata_dir: Path, backend: str | None,
+                            *, live_flag: bool | None,
+                            run_started: float,
+                            durable_out_root: Path | None = None) -> dict | None:
+    """Understand every source, validate an explicit plan, then publish data.
+
+    None means the optional agent was skipped; a failed/blocked result means
+    it ran but did not establish a safe assembly. That result must never be
+    replaced by heuristic file selection or used for GLD variable matching.
+    """
+    ui.step(RELATIONSHIP_PLAN_STEP)
+    assembly_dir = metadata_dir.parent / "assembly"
+    try:
+        _remove_current_outputs(metadata_dir, (
+            "relationship-plan.json", "relationship-plan.md",
+            "relationship-agent.json", "relationship-agent-journal.json",
+            "assembled-applicability.json", "assembled-applicability.md",
+            *APPLICABILITY_OUTPUTS, *AGENT_OUTPUTS, *RELATIONSHIP_OUTPUTS))
+        # Preserve paid caches and workbook reviews, while retiring reports
+        # about outputs from the previous run, including skipped/failed runs.
+        scoped = metadata_dir / "assembled-applicability"
+        for filename in ("variable_applicability.json", "variable_applicability.md",
+                         "assembly_lineage.md", "variable_completeness.json",
+                         "variable_completeness.csv", "variable_completeness.md"):
+            for old in scoped.rglob(filename):
+                old.unlink()
+        engine, why_not = _load_step_module("assembly_plan", "relationships")
+        if engine is None:
+            board_row("FAIL", ASSEMBLY_EXECUTE_STEP, f"module unavailable: {why_not}")
+            return {"status": "failed", "outputs": []}
+        engine.invalidate_outputs(assembly_dir)
+    except (OSError, ValueError) as exc:
+        board_row("FAIL", ASSEMBLY_EXECUTE_STEP, f"could not retire prior assembly: {exc}")
+        return {"status": "failed", "outputs": []}
+    stata_dir = _find_stata_dir(survey)
+    datasets = sorted(stata_dir.glob("*.dta")) if stata_dir else []
+    if not datasets:
+        board_row("skip", RELATIONSHIP_PLAN_STEP, "no raw Stata datasets found")
+        return None
+    if live_flag is False:
+        board_row("skip", RELATIONSHIP_PLAN_STEP, "--no-assemble was given")
+        return None
+    if backend is None:
+        board_row("FAIL" if live_flag else "skip", RELATIONSHIP_PLAN_STEP,
+                  "no model backend")
+        return {"status": "failed", "outputs": []} if live_flag else None
+    module, why_not = _load_step_module("relationship_agent", "relationships")
+    if module is None:
+        board_row("FAIL", RELATIONSHIP_PLAN_STEP, f"module unavailable: {why_not}")
+        return {"status": "failed", "outputs": []}
+    refusal = stage_budget_refusal(run_started, 30 * 60)
+    if refusal:
+        board_row("FAIL" if live_flag else "skip", RELATIONSHIP_PLAN_STEP, refusal)
+        return {"status": "blocked", "outputs": []} if live_flag else None
+    question = (
+        f"Use AI to understand and combine {len(datasets)} survey datasets?\n\n"
+        "It identifies modules, samples and periods, then proposes named groups "
+        "with merge keys and append steps. Similar columns do not make a file "
+        "redundant. Unclear relationships are reported for review.\n\n"
+        "The tools test the full plan locally. A safe plan produces assembled "
+        "datasets under Work; raw files stay unchanged. Separate populations "
+        "or periods keep their source information.\n\n"
+        "This uses paid model requests. The session has a 30-minute budget "
+        "and monitors requests between turns; an active request may finish "
+        "after that budget. Local assembly can take additional time.\n\n"
+        "The model can read survey documents and receives dataset descriptions "
+        "and aggregate test results. Respondent rows are processed locally."
+    )
+    record = _consent_recorder(metadata_dir, survey.name)
+    if live_flag is True:
+        print("   --assemble-live authorizes the agent and local assembly.", flush=True)
+        record(question, True, consent_source="--assemble-live")
+    else:
+        if not _keyboard_available():
+            board_row("skip", RELATIONSHIP_PLAN_STEP, "no keyboard and no --assemble-live")
+            return None
+        ui.confirm_panel("paid AI check and local dataset assembly",
+                         [*question.splitlines(), "", CONSENT_CONTRACT])
+        try:
+            approved = ui.is_yes(ui.ask("  Type yes to plan and build the assembly: "))
+        except (EOFError, OSError):
+            board_row("skip", RELATIONSHIP_PLAN_STEP, "no keyboard")
+            return None
+        record(question, approved)
+        if not approved:
+            board_row("skip", RELATIONSHIP_PLAN_STEP, "not confirmed")
+            return None
+    started = time.perf_counter()
+    try:
+        proposed = module.run_session(
+            survey, metadata_dir, stata_dir=stata_dir,
+            provider="company" if backend == "wb_gateway" else "anthropic")
+    except Exception as exc:
+        board_row("FAIL", RELATIONSHIP_PLAN_STEP,
+                  f"{type(exc).__name__}: {exc}", format_elapsed(time.perf_counter() - started))
+        return {"status": "failed", "outputs": []}
+    if not isinstance(proposed, dict) or proposed.get("status") != "plan_ready":
+        reason = (str(proposed.get("reason") or proposed.get("status"))
+                  if isinstance(proposed, dict) else "invalid agent result")
+        if isinstance(proposed, dict):
+            _assembly_issues(proposed)
+        board_row("FAIL", RELATIONSHIP_PLAN_STEP,
+                  f"assembly not established: {reason}",
+                  format_elapsed(time.perf_counter() - started))
+        print("   Review relationship-plan.md; GLD matching will wait for an assembly.")
+        return {"status": "blocked", "outputs": []}
+    plan = proposed.get("plan")
+    if not isinstance(plan, dict):
+        board_row("FAIL", RELATIONSHIP_PLAN_STEP, "the agent returned no structured plan")
+        return {"status": "failed", "outputs": []}
+    preview = proposed.get("preview")
+    if (not isinstance(preview, dict) or preview.get("status") != "ready"
+            or not preview.get("source_fingerprints")):
+        board_row("FAIL", RELATIONSHIP_PLAN_STEP,
+                  "the plan has no ready preview tied to the current source files")
+        return {"status": "failed", "outputs": []}
+    board_row("ok", RELATIONSHIP_PLAN_STEP,
+              f"{len(plan.get('groups') or [])} named operation(s); "
+              f"{len(plan.get('outputs') or [])} planned output(s)",
+              format_elapsed(time.perf_counter() - started))
+    ui.step(ASSEMBLY_EXECUTE_STEP)
+    started = time.perf_counter()
+    print("   Rechecking the plan against the source files and building the outputs.",
+          flush=True)
+    try:
+        result = engine.execute_plan(
+            plan, stata_dir, assembly_dir,
+            expected_source_fingerprints=preview["source_fingerprints"],
+            durable_output_dir=(durable_out_root / "assembly"
+                                if durable_out_root else assembly_dir))
+    except Exception as exc:
+        board_row("FAIL", ASSEMBLY_EXECUTE_STEP, f"{type(exc).__name__}: {exc}")
+        return {"status": "failed", "outputs": []}
+    if not isinstance(result, dict):
+        board_row("FAIL", ASSEMBLY_EXECUTE_STEP, "invalid assembly result")
+        return {"status": "failed", "outputs": []}
+    _assembly_issues(result)
+    if result.get("status") != "assembled" or not result.get("outputs"):
+        board_row("FAIL", ASSEMBLY_EXECUTE_STEP,
+                  "blocked; no current completed assembly",
+                  format_elapsed(time.perf_counter() - started))
+        return result
+    rows = [[str(o.get("id")), str(o.get("rows")),
+             str(len(o.get("columns") or [])), str(len(o.get("sources") or []))]
+            for o in result["outputs"]]
+    ui.flat_table(["Output", "Rows", "Variables", "Source files"], rows)
+    print("   Files and source-column history: assembly/assembly-manifest.json")
+    board_row("review" if result.get("issues") else "ok", ASSEMBLY_EXECUTE_STEP,
+              f"{len(rows)} assembled output(s) written and checked",
+              format_elapsed(time.perf_counter() - started))
+    return result
+
+
+def assembled_applicability_pass(survey: Path, metadata_dir: Path,
+                                 backend: str | None, assembly: dict | None,
+                                 *, live_flag: bool | None,
+                                 durable_metadata_dir: Path | None = None) -> None:
+    """Match actual assembled output columns, independently for every output."""
+    ui.step(ASSEMBLED_MAPPING_STEP)
+    if live_flag is False:
+        board_row("skip", ASSEMBLED_MAPPING_STEP, "--no-applicability was given")
+        return
+    if not assembly or assembly.get("status") != "assembled" or not assembly.get("outputs"):
+        board_row("FAIL" if live_flag is True else "skip", ASSEMBLED_MAPPING_STEP,
+                  "no current completed assembly; raw-file matching was not run")
+        return
+    if backend is None:
+        board_row("FAIL" if live_flag else "skip", ASSEMBLED_MAPPING_STEP,
+                  "no model backend")
+        return
+    helper, reason = _load_step_module("assembled_applicability", "varprofile")
+    matching, why_not = _load_step_module("variable_applicability", "varprofile")
+    if helper is None or matching is None:
+        board_row("FAIL", ASSEMBLED_MAPPING_STEP, f"module unavailable: {reason or why_not}")
+        return
+    count = len(assembly["outputs"])
+    question = (
+        f"Use AI to suggest GLD variables in the {count} assembled output(s)?\n\n"
+        "Each output is checked independently, so a match in one sample "
+        "does not hide another sample. The report records contributing raw "
+        "files and columns. Suggestions go into a separate assembled-data "
+        "workbook for review.\n\n"
+        "Allow one paid request per output; saved answers may be reused and "
+        "retries may add requests. The model receives names, labels, category "
+        "definitions and profile summaries; individual responses stay local."
+    )
+    record = _consent_recorder(metadata_dir, survey.name)
+    if live_flag is True:
+        record(question, True, consent_source="--applicability-live")
+    else:
+        if not _keyboard_available():
+            board_row("skip", ASSEMBLED_MAPPING_STEP, "no keyboard and no --applicability-live")
+            return
+        ui.confirm_panel("paid AI check: GLD variables after assembly",
+                         [*question.splitlines(), "", CONSENT_CONTRACT])
+        try:
+            approved = ui.is_yes(ui.ask("  Type yes to find GLD variables: "))
+        except (EOFError, OSError):
+            board_row("skip", ASSEMBLED_MAPPING_STEP, "no keyboard")
+            return
+        record(question, approved)
+        if not approved:
+            board_row("skip", ASSEMBLED_MAPPING_STEP, "not confirmed")
+            return
+    started = time.perf_counter()
+    try:
+        result = helper.run(
+            survey, metadata_dir, assembly, matching.build_adapter(backend),
+            durable_metadata_dir=durable_metadata_dir or metadata_dir)
+    except Exception as exc:
+        board_row("FAIL", ASSEMBLED_MAPPING_STEP, f"{type(exc).__name__}: {exc}")
+        return
+    if not isinstance(result, dict):
+        board_row("FAIL", ASSEMBLED_MAPPING_STEP, "invalid matching result")
+        return
+    _assembly_issues(result)
+    status = result.get("status")
+    board_row("ok" if status == "complete" else "FAIL", ASSEMBLED_MAPPING_STEP,
+              f"{len(result.get('outputs') or [])} assembled output(s) checked; {status}",
+              format_elapsed(time.perf_counter() - started))
+    if result.get("workbook"):
+        print(f"   Proposed mappings: {Path(result['workbook']).name}")
+
+
+def run_relationship_workflow(args, survey: Path, metadata_dir: Path,
+                              backend: str | None, run_started: float,
+                              durable_out_root: Path | None = None) -> None:
+    assembly = relationship_first_pass(survey, metadata_dir, backend,
+                                       live_flag=args.assemble_live,
+                                       run_started=run_started,
+                                       durable_out_root=durable_out_root)
+    if assembly is None:
+        # A declined planner still permits the existing read-only local report.
+        # Its proposed script is not an executed assembly and cannot feed GLD matching.
+        started = time.perf_counter()
+        _remove_stale_interpretation(metadata_dir)
+        code, report = _run_relationships(survey, metadata_dir)
+        relationships_screen(code, report, "dataset relationships",
+                             format_elapsed(time.perf_counter() - started))
+        if code == 0:
+            interpretation_pass(survey, metadata_dir, backend, report,
+                                live_flag=args.interpret_live)
+            verify_assembly_pass(survey, metadata_dir,
+                                 consented_by_flag=args.verify_assembly,
+                                 run_started=run_started,
+                                 write_assembly=args.write_assembly)
+        else:
+            board_row("skip", INTERPRET_STEP, "the current relationships check failed")
+            board_row("skip", VERIFY_STEP, "the current relationships check failed")
+    elif assembly.get("status") == "assembled":
+        board_row("skip", INTERPRET_STEP, "relationships were tested in the explicit plan")
+        if args.verify_assembly or args.write_assembly:
+            print("   The named plan was executed and its outputs checked in Python; "
+                  "legacy Stata-script flags apply only to the fallback report.")
+    assembled_applicability_pass(survey, metadata_dir, backend, assembly,
+                                 live_flag=args.applicability_live,
+                                 durable_metadata_dir=(durable_out_root / "metadata"
+                                                       if durable_out_root else metadata_dir))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -2548,8 +2799,8 @@ def main(argv: list[str] | None = None) -> int:
                              "model call")
     parser.add_argument("--applicability-live", dest="applicability_live",
                         action="store_true",
-                        help="use AI to suggest survey variables for GLD "
-                             "fields such as age, sex and wages. Authorizes "
+                        help="after successful assembly, use AI to suggest "
+                             "GLD fields in each output independently. Authorizes "
                              "paid requests without a keyboard prompt; "
                              "saved answers may be reused and retries "
                              "may add requests")
@@ -2559,18 +2810,18 @@ def main(argv: list[str] | None = None) -> int:
                              "that match GLD fields; makes no model call")
     parser.add_argument("--assemble-live", dest="assemble_live",
                         action="store_true",
-                        help="run the exploring assembly agent: it proves "
-                             "merge keys with local tests and feeds the "
-                             "relationships emission. It asks first because "
-                             "the session is billable. Passing this flag IS "
-                             "the consent, so it does not ask")
+                        help="authorize the paid agent to identify modules, "
+                             "samples and periods, test a named merge/append "
+                             "plan, and build its outputs locally under Work. "
+                             "Raw files stay unchanged")
     parser.add_argument("--no-assemble", dest="assemble_live",
                         action="store_false",
-                        help="skip the assembly agent; makes no model call "
-                             "and takes the static relationships path")
+                        help="skip the assembly agent and keep the local "
+                             "relationship report; GLD matching waits until "
+                             "a current assembly has been built")
     parser.add_argument("--write-assembly", dest="write_assembly",
                         action="store_true",
-                        help="after the verification pass, put the real "
+                        help="for the legacy fallback script, after verification put the real "
                              "save line into the proposed and verification "
                              "do-files; the save targets Work/"
                              "harmonization-readiness/assembly/. Passing "
@@ -2581,7 +2832,7 @@ def main(argv: list[str] | None = None) -> int:
                              "more than one")
     parser.add_argument("--verify-assembly", dest="verify_assembly",
                         action="store_true",
-                        help="verify the proposed assembly by running its "
+                        help="verify the legacy fallback assembly by running its "
                              "VERIFY twin in Stata. Free and local: no model "
                              "call, and nothing outside Work is written. "
                              "Passing this flag IS the consent, so it does "
@@ -2876,70 +3127,9 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
                                  if durable_out_root != out_root else None,
                                  **write_options)
 
-    # -- variable applicability: the billable sweep, the session's skim ----
-    triage = applicability_sweep_pass(survey, metadata_dir, backend,
-                                      live_flag=args.applicability_live,
-                                      label_gaps=label_gaps,
-                                      run_started=run_started)
-
-    # -- the assembly session, or today's static relationships path --------
-    agent_emitted, session = assembly_agent_pass(
-        survey, metadata_dir, backend, live_flag=args.assemble_live,
-        run_started=run_started, triage=triage)
-    if agent_emitted:
-        # The emission run above is the relationships run, and the
-        # one-call interpretation is not offered when the agent ran.
-        board_row("skip", INTERPRET_STEP, "the assembly agent ran instead")
-        if session is not None:
-            membership: Any = session_membership(session)
-            pins = session_pins(session)
-        else:
-            # The emission failed, so no current assembly stands, and
-            # no acceptance may claim a place in one.
-            membership, pins = [], None
-        finalize_applicability_pass(survey, metadata_dir, triage,
-                                    membership, pins)
-        verify_assembly_pass(survey, metadata_dir,
-                             consented_by_flag=args.verify_assembly,
-                             run_started=run_started,
-                             write_assembly=args.write_assembly)
-    else:
-        # -- dataset relationships: consider or dismiss, merge, append -----
-        started = time.perf_counter()
-        _remove_stale_interpretation(metadata_dir)
-        code, report = _run_relationships(survey, metadata_dir)
-        relationships_screen(code, report, "dataset relationships",
-                             format_elapsed(time.perf_counter() - started))
-
-        # -- dataset interpretation: a billable second opinion on the keys --
-        if code == 0:
-            interpretation_pass(survey, metadata_dir, backend, report,
-                                live_flag=args.interpret_live)
-
-            # The static pass decides the membership. The current
-            # report is read from disk, because the interpretation may
-            # have replaced it with the measured one, or cleared it.
-            current = load_json(metadata_dir / "dataset_relationships.json")
-            finalize_applicability_pass(
-                survey, metadata_dir, triage,
-                static_membership(current)
-                if isinstance(current, dict) else [],
-                None)
-
-            # Only an assembly emitted by the current successful
-            # relationship run can remain here. A failed measurement
-            # clears it as well.
-            verify_assembly_pass(survey, metadata_dir,
-                                 consented_by_flag=args.verify_assembly,
-                                 run_started=run_started,
-                                 write_assembly=args.write_assembly)
-        else:
-            reason = "the current relationships check failed"
-            board_row("skip", INTERPRET_STEP, reason)
-            board_row("skip", VERIFY_STEP, reason)
-            # No assembly stands, so no acceptance may claim one.
-            finalize_applicability_pass(survey, metadata_dir, triage,
-                                        [], None)
+    # Dataset relationships determine the outputs before any GLD matching.
+    run_relationship_workflow(args, survey, metadata_dir, backend, run_started,
+                              durable_out_root)
 
     ui.step("summary")
     print_board()

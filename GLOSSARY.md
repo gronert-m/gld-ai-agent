@@ -318,33 +318,46 @@ expectation.
 per-file suffixed names), or `interpretation` (proposed by the model,
 confirmed by measurement). The do-file comments carry the same words.
 
-## The applicability pass and the assembly agent
+## Dataset assembly and GLD variable matching
 
-**Applicability pass.** One model call per dataset that says which raw
-variable supplies each GLD concept. The call reads names, labels,
-codes, and format descriptors, never a data value. It accepts the
-first satisfying variable and moves on; a code check refuses an
-acceptance that contradicts the variable's profile. Every unclaimed
-variable is marked "not used", which is a review verdict, never a
-delete instruction. Recorded in `variable_applicability.json` and
-`.md`.
+**Relationship agent.** A model session that identifies each dataset's module,
+observation unit, population and period, then proposes how the files fit
+together. It can inspect profiles and documents and request local tests. It
+receives descriptions and aggregate results rather than respondent rows. Its
+plan and issues are recorded in `relationship-plan.json` and `.md`, and its
+session outcome is in `relationship-agent.json`.
 
-**Assembly agent.** A model session with a fixed set of tools that
-proposes how the datasets connect. Every tool answers with counts,
-names, labels, and format descriptors, never a data value. The agent
-proves each proposed key by running the merge locally with the
-pipeline's own bars, then submits its hypotheses. The existing
-measurement judges them and the emission writes the reports and
-do-files, exactly as for any other proposal. Recorded in
-`assembly_agent.json` and `.md`.
+**Named group.** A merge or append step with a descriptive name. Its inputs
+can be raw files or earlier groups, so a plan can merge the modules for each
+month before appending the monthly results.
 
-**Agent edge.** A link the assembly agent proposed and the measurement
-confirmed. Its provenance word is `agent`, beside the existing words
-`shapes`, `suffix_stems`, and `interpretation`, in the reports and in
-the do-file comments.
+**Assembly plan.** The ordered list of groups, source decisions and final
+outputs. A ready preview means the plan passed local checks; it is not proof
+that files were saved. The executor rechecks the plan and writes actual
+assembled datasets under Work, leaving raw data unchanged.
 
-**Journal.** The record of every tool call in one agent session
-(`assembly_agent_journal.json`), one entry per call, written the
-moment the call returns, so a crash keeps the evidence. The agent's
-submission may only claim links the journal proves, and a capped-out
-session salvages its qualifying journal entries as unsure hypotheses.
+**Assembly manifest.** `assembly-manifest.json` records publication status,
+output locations, rows and columns, merge counts, content hashes and source
+history. Only `assembled` means this run published checked outputs. A hash is
+a content fingerprint used to detect changes between reading and publication.
+
+**Source lineage.** The record of which raw files and columns contributed to
+an assembled column. An appended column can have several contributors; a
+renamed column retains its original name in this record.
+
+**Applicability pass.** The GLD variable search after assembly. Each output
+gets an independent search using its actual names, labels, category definitions
+and profile summaries. The proposals are recorded under
+`metadata/assembled-applicability/` and in a separate workbook for review.
+`assembled-applicability.md` summarizes all outputs. A match in one output does
+not end the search in another output or decide which raw datasets to retain.
+
+**Journal.** `relationship-agent-journal.json` records tool calls as they
+finish, preserving the investigation if planning stops. The agent must preview
+a complete plan successfully before submitting the unchanged plan. Unresolved
+or blocked plans remain visible and cannot feed GLD matching.
+
+The earlier `assembly_agent.json`, `assembly_agent_journal.json` and top-level
+`variable_applicability.json` belong to the legacy workflow. Existing local
+relationship reports and Stata scripts remain available when the new planner
+is skipped; they do not establish a current published assembly.

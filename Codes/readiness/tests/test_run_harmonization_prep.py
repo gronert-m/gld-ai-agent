@@ -1704,148 +1704,78 @@ class TestFinalizePass(unittest.TestCase):
 
 
 class TestPrepSeamWiring(unittest.TestCase):
-    """The seam in _run_prep: the integrated order, the fallback
-    membership, and the flags."""
+    """Only a completed assembly can reach matching; failure never selects files."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.survey = Path(self.tmp.name) / "SVY"
         (self.survey / "Data" / "Stata").mkdir(parents=True)
-        self.metadata = (self.survey / "Work" / prep.OUT_DIRNAME
-                         / "metadata")
+        self.metadata = self.survey / "Work" / prep.OUT_DIRNAME / "metadata"
 
-    def run_seam(self, *, agent_result, extra=(), triage=None,
-                 static_report=None, static_code=0):
+    def run_seam(self, assembly, *, extra=(), static_code=0):
         events = []
-
         def note(name, result=None):
-            def side_effect(*args, **kwargs):
+            def call(*args, **kwargs):
                 events.append((name, args, kwargs))
+                if name == "assembly" and result and result.get("status") != "assembled":
+                    prep.board_row("FAIL", prep.ASSEMBLY_EXECUTE_STEP, "blocked")
                 return result
-            return side_effect
-
-        def static(*args, **kwargs):
-            events.append(("static", args, kwargs))
-            if static_code == 0 and static_report is not None:
-                self.metadata.mkdir(parents=True, exist_ok=True)
-                (self.metadata / "dataset_relationships.json").write_text(
-                    json.dumps(static_report), encoding="utf-8")
-            return static_code, (static_report or {})
-
+            return call
+        report = {"datasets": [], "issues": [], "merge_sets": [], "appends": []}
         with mock.patch.object(prep, "ensure_dependencies"), \
-                mock.patch.object(prep, "last_check_state",
-                                  side_effect=lambda m, w: prep.CLEAN_STATE[w]), \
-                mock.patch.object(prep, "detect_model_backend",
-                                  return_value="anthropic"), \
+                mock.patch.object(prep, "last_check_state", side_effect=lambda m, w: prep.CLEAN_STATE[w]), \
+                mock.patch.object(prep, "detect_model_backend", return_value="anthropic"), \
                 mock.patch.object(prep, "build_the_profiles"), \
-                mock.patch.object(prep, "applicability_sweep_pass",
-                                  side_effect=note("applicability",
-                                                   triage)), \
-                mock.patch.object(prep, "assembly_agent_pass",
-                                  side_effect=note("agent",
-                                                   agent_result)), \
-                mock.patch.object(prep, "_run_relationships",
-                                  side_effect=static), \
-                mock.patch.object(prep, "interpretation_pass",
-                                  side_effect=note("interpret")), \
-                mock.patch.object(prep, "finalize_applicability_pass",
-                                  side_effect=note("finalize")), \
-                mock.patch.object(prep, "verify_assembly_pass",
-                                  side_effect=note("verify")), \
+                mock.patch.object(prep, "relationship_first_pass", side_effect=note("assembly", assembly)), \
+                mock.patch.object(prep, "assembled_applicability_pass", side_effect=note("matching")), \
+                mock.patch.object(prep, "applicability_sweep_pass", side_effect=AssertionError("raw matching forbidden")), \
+                mock.patch.object(prep, "assembly_agent_pass", side_effect=AssertionError("legacy agent forbidden")), \
+                mock.patch.object(prep, "_run_relationships", side_effect=note("static", (static_code, report))), \
+                mock.patch.object(prep, "interpretation_pass", side_effect=note("interpret")), \
+                mock.patch.object(prep, "verify_assembly_pass", side_effect=note("verify")), \
                 contextlib.redirect_stdout(io.StringIO()):
             code = prep.main([str(self.survey), "--no-chat", "--no-labels",
                               "--no-install", "--no-short-paths", *extra])
         return code, events
 
-    @staticmethod
-    def named(events, name):
-        return [(args, kwargs) for step, args, kwargs in events
-                if step == name]
-
-    def test_the_agent_path_finalizes_with_the_session_and_verifies(self):
-        triage = {"concepts": []}
-        code, events = self.run_seam(
-            agent_result=(True, dict(SEAM_SESSION)), triage=triage)
+    def test_complete_assembly_precedes_matching_and_passes_actual_outputs(self):
+        assembly = {"status": "assembled", "outputs": [{"path": "persons.dta"}]}
+        code, events = self.run_seam(assembly, extra=("--assemble-live", "--applicability-live"))
         self.assertEqual(0, code)
-        self.assertEqual(["applicability", "agent", "finalize", "verify"],
-                         [name for name, _, _ in events])
-        interpret_rows = _board_rows(prep.INTERPRET_STEP)
-        self.assertEqual("the assembly agent ran instead",
-                         interpret_rows[-1][2])
-        args, _ = self.named(events, "finalize")[0]
-        self.assertIs(triage, args[2])
-        self.assertEqual({"datasets": ["a.dta", "b.dta"],
-                          "renames": [{"in": "a.dta", "from": "age_orig",
-                                       "to": "age"}]}, args[3])
-        self.assertEqual(prep.session_pins(SEAM_SESSION), args[4])
-        agent_args, agent_kwargs = self.named(events, "agent")[0]
-        self.assertIs(triage, agent_kwargs["triage"])
+        self.assertEqual(["assembly", "matching"], [e[0] for e in events])
+        self.assertIs(assembly, events[1][1][3])
+        self.assertIs(True, events[0][2]["live_flag"])
+        self.assertIs(True, events[1][2]["live_flag"])
+        self.assertEqual(self.metadata.parent.resolve(), events[0][2]["durable_out_root"].resolve())
+        self.assertEqual(self.metadata.resolve(), events[1][2]["durable_metadata_dir"].resolve())
 
-    def test_a_failed_agent_emission_finalizes_with_nothing(self):
-        code, events = self.run_seam(agent_result=(True, None),
-                                     triage={"concepts": []})
+    def test_blocked_plan_does_not_fall_back_to_heuristic_file_selection(self):
+        for status in ("blocked", "failed"):
+            with self.subTest(status=status):
+                code, events = self.run_seam({"status": status, "outputs": []})
+                self.assertEqual(1, code)
+                self.assertEqual(["assembly", "matching"], [e[0] for e in events])
+                self.assertEqual(status, events[1][1][3]["status"])
+
+    def test_skipping_the_agent_keeps_local_report_but_no_assembly_for_matching(self):
+        code, events = self.run_seam(None, extra=("--no-assemble", "--write-assembly"))
         self.assertEqual(0, code)
-        args, _ = self.named(events, "finalize")[0]
-        self.assertEqual([], args[3])
-        self.assertIsNone(args[4])
+        self.assertEqual(["assembly", "static", "interpret", "verify", "matching"],
+                         [e[0] for e in events])
+        self.assertIsNone(events[-1][1][3])
+        self.assertTrue(events[-2][2]["write_assembly"])
 
-    def test_the_fallback_finalizes_with_the_static_membership(self):
-        report = {"datasets": [], "issues": [],
-                  "merge_sets": [{"set": "A",
-                                  "members": ["a.dta", "b.dta"]}],
-                  "appends": []}
-        code, events = self.run_seam(agent_result=(False, None),
-                                     triage={"concepts": []},
-                                     static_report=report)
-        self.assertEqual(0, code)
-        self.assertEqual(
-            ["applicability", "agent", "static", "interpret",
-             "finalize", "verify"],
-            [name for name, _, _ in events])
-        _, static_kwargs = self.named(events, "static")[0]
-        self.assertNotIn("excluded", static_kwargs,
-                         "the fallback emission passes no exclusions")
-        args, _ = self.named(events, "finalize")[0]
-        self.assertEqual(["a.dta", "b.dta"], args[3])
-        self.assertIsNone(args[4], "every fallback path passes pins=None")
-
-    def test_a_failed_static_run_finalizes_with_an_empty_membership(self):
-        code, events = self.run_seam(agent_result=(False, None),
-                                     triage={"concepts": []},
-                                     static_code=7)
+    def test_failed_local_report_does_not_verify_stale_script(self):
+        code, events = self.run_seam(None, static_code=7)
         self.assertEqual(1, code)
-        self.assertEqual([], self.named(events, "interpret"))
-        self.assertEqual([], self.named(events, "verify"))
-        args, _ = self.named(events, "finalize")[0]
-        self.assertEqual([], args[3])
-        self.assertIsNone(args[4])
+        self.assertEqual(["assembly", "static", "matching"], [e[0] for e in events])
 
-    def test_flags_off_hands_no_triage_to_the_finalize(self):
-        report = {"datasets": [], "issues": [], "merge_sets": [],
-                  "appends": []}
-        _, events = self.run_seam(agent_result=(False, None),
-                                  triage=None, static_report=report)
-        args, _ = self.named(events, "finalize")[0]
-        self.assertIsNone(args[2])
-
-    def test_applicability_receives_label_gaps_and_the_run_clock(self):
-        _, events = self.run_seam(
-            agent_result=(False, None),
-            static_report={"datasets": [], "issues": [],
-                           "merge_sets": [], "appends": []})
-        _, kwargs = self.named(events, "applicability")[0]
-        self.assertIn("label_gaps", kwargs)
-        self.assertIn("run_started", kwargs)
-        self.assertIsNone(kwargs["live_flag"])
-
-    def test_write_assembly_reaches_the_verification_pass(self):
-        for extra, expected in (((), False), (("--write-assembly",), True)):
-            with self.subTest(extra=extra):
-                _, events = self.run_seam(
-                    agent_result=(True, dict(SEAM_SESSION)), extra=extra)
-                _, kwargs = self.named(events, "verify")[0]
-                self.assertIs(expected, kwargs["write_assembly"])
+    def test_new_assembly_does_not_invoke_legacy_stata_verification(self):
+        code, events = self.run_seam({"status": "assembled", "outputs": [{}]},
+                                     extra=("--write-assembly", "--verify-assembly"))
+        self.assertEqual(0, code)
+        self.assertEqual(["assembly", "matching"], [e[0] for e in events])
 
 
 class TestWriteAssemblyAmendment(unittest.TestCase):
@@ -1917,149 +1847,31 @@ class TestWriteAssemblyAmendment(unittest.TestCase):
                          (row[0], row[2]))
 
 
-class TestSweepOnlyReopen(unittest.TestCase):
-    """The fallback proof, with the REAL finalize: a sweep-only run
-    (applicability on, assemble off) writes a final file whose
-    out-of-membership sure acceptances are reopened, not accepted. The
-    static report keeps only part0.dta, and the sweep's sure wage
-    acceptance sits in part1.dta, so the weight case cannot ship."""
+class TestMatchingRequiresAssembly(unittest.TestCase):
+    def test_no_current_assembly_cannot_trigger_raw_variable_matching(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            survey, metadata = _dummy_survey(Path(tmp), 2)
+            for assembly in (None, {"status": "blocked", "outputs": []},
+                             {"status": "assembled", "outputs": []}):
+                prep._PREP_BOARD.clear()
+                with mock.patch.object(prep, "_load_step_module", side_effect=AssertionError("must not load model")), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    prep.assembled_applicability_pass(survey, metadata, "anthropic", assembly, live_flag=True)
+                self.assertEqual("FAIL", _board_rows(prep.ASSEMBLED_MAPPING_STEP)[-1][0])
+                self.assertFalse((metadata / "variable_applicability.json").exists())
 
-    TRIAGE = {
-        "kind": "applicability_triage",
-        "survey": "AGT_2026_LFS",
-        "checked_at_utc": "2026-09-16T00:00:00+00:00",
-        "status": "applicability_ready",
-        "schema_hash": "fixture",
-        "scan_order": [
-            {"position": 1, "dataset": "part0.dta", "variables": 1,
-             "bytes": 10, "outcome": "answered"},
-            {"position": 2, "dataset": "part1.dta", "variables": 1,
-             "bytes": 10, "outcome": "answered"}],
-        "skipped_datasets": [],
-        "concepts": [
-            {"concept": "age", "module": "DEM", "label": "Age",
-             "data_type": "numeric_integer", "status": "closed",
-             "acceptance": {"dataset": "part0.dta", "variable": "age",
-                            "companions": [], "also_plausible": [],
-                            "certainty": "sure",
-                            "evidence": "the age label"},
-             "provisional_before": None, "later_unsure": [],
-             "shape_refusals": []},
-            {"concept": "wage", "module": "LAB", "label": "Wage",
-             "data_type": "numeric_continuous", "status": "closed",
-             "acceptance": {"dataset": "part1.dta", "variable": "wage",
-                            "companions": [], "also_plausible": [],
-                            "certainty": "sure",
-                            "evidence": "the wage label"},
-             "provisional_before": None, "later_unsure": [],
-             "shape_refusals": []}],
-        "derived_skipped": [], "conflicts": [],
-        "not_used": {"part0.dta": [], "part1.dta": []},
-        "dropped": [], "failures": [],
-        "calls_made": 2, "cache_hits": 0, "calls": [],
-        "counts": {"concepts": 2, "closed": 2, "provisional": 0,
-                   "open": 0, "datasets": 2, "failed_datasets": 0,
-                   "not_used": 0, "conflicts": 0},
-        "dataset_variables": {"part0.dta": ["age"],
-                              "part1.dta": ["wage"]},
-        "datasets": {}, "unmatched_concepts": [],
-    }
-
-    STATIC_REPORT = {
-        "datasets": [
-            {"name": "part0.dta", "verdict": "CONSIDER", "why": ""},
-            {"name": "part1.dta", "verdict": "DISMISS",
-             "why": "a dismissed fixture"}],
-        "merge_sets": [{"set": "A", "members": ["part0.dta"]}],
-        "appends": [], "issues": [],
-    }
-
-    def test_the_out_of_membership_sure_is_reopened_not_accepted(self):
-        varprofile = str(prep.CODES / "varprofile")
-        if varprofile not in sys.path:
-            sys.path.insert(0, varprofile)
-        import variable_applicability as real_va  # noqa: PLC0415
-
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        survey, metadata = _dummy_survey(Path(tmp.name), 2)
-        prep._PREP_BOARD.clear()
-
-        fake_va = types.SimpleNamespace(
-            build_adapter=mock.Mock(return_value=object()),
-            run_sweep=mock.Mock(
-                return_value=json.loads(json.dumps(self.TRIAGE))),
-            finalize=real_va.finalize)
-        comp = mock.Mock()
-        comp.check.side_effect = lambda survey_, dataset: {
-            "dataset": dataset.name,
-            "counts": {"variables": 1, "complete": 1, "unresolved": 0,
-                       "closed_by_exact_source": 0,
-                       "partially_recovered": 0},
-            "variables": []}
-        comp.output_dir_for.side_effect = (
-            lambda dataset, survey_, output, several: output / dataset.stem)
-        comp.write_reports.return_value = None
-        comp.write_apply_labels_do.return_value = None
-
-        def static_run(*args, **kwargs):
-            (metadata / "dataset_relationships.json").write_text(
-                json.dumps(self.STATIC_REPORT), encoding="utf-8")
-            return 0
-
-        with mock.patch.dict(sys.modules,
-                             {"variable_applicability": fake_va,
-                              "completeness": comp}), \
-                mock.patch.object(prep, "ensure_dependencies"), \
-                mock.patch.object(prep, "last_check_state",
-                                  side_effect=lambda m, w: prep.CLEAN_STATE[w]), \
-                mock.patch.object(prep, "detect_model_backend",
-                                  return_value="anthropic"), \
-                mock.patch.object(prep, "build_the_profiles"), \
-                mock.patch.object(prep, "run_step",
-                                  side_effect=static_run), \
-                mock.patch.object(prep, "find_stata",
-                                  return_value=(None, "")), \
-                mock.patch.object(prep.ui, "ask",
-                                  side_effect=AssertionError("no keyboard")), \
-                contextlib.redirect_stdout(io.StringIO()) as output:
-            code = prep.main([str(survey), "--no-chat", "--no-labels",
-                              "--no-interpret", "--no-assemble",
-                              "--applicability-live",
-                              "--no-install", "--no-short-paths"])
-
-        self.assertEqual(0, code, output.getvalue())
-        fake_va.run_sweep.assert_called_once()
-        final = json.loads((metadata / "variable_applicability.json")
-                           .read_text(encoding="utf-8"))
-        by_name = {c["concept"]: c for c in final["concepts"]}
-        wage = by_name["wage"]
-        self.assertEqual("reopened_out_of_assembly", wage["status"])
-        self.assertIsNone(wage["acceptance"])
-        self.assertEqual("wage",
-                         wage["reopened_out_of_assembly"]["variable"])
-        self.assertEqual("the wage label",
-                         wage["reopened_out_of_assembly"]["evidence"])
-        age = by_name["age"]
-        self.assertEqual("closed", age["status"])
-        self.assertEqual("age", age["acceptance"]["assembled_column"])
-        membership = final["membership"]
-        self.assertEqual("fallback", membership["mode"])
-        self.assertEqual(["part0.dta"], membership["datasets"])
-        self.assertEqual(["part1.dta"], membership["dropped_datasets"])
-        self.assertEqual(["wage"],
-                         [r["concept"] for r
-                          in membership["reopened_out_of_assembly"]])
-        self.assertEqual(1, final["counts"]["reopened"])
-        self.assertEqual(0, final["counts"]["pinned"])
-        self.assertIn("## Membership",
-                      (metadata / "variable_applicability.md")
-                      .read_text(encoding="utf-8"))
-        row = _board_rows(prep.FINALIZE_STEP)[-1]
-        self.assertEqual("review", row[0])
-        self.assertIn("1 concept(s) reopened out of the assembly",
-                      row[2])
-        self.assertEqual(1, len(_board_rows(prep.APPLICABILITY_STEP)))
+    def test_corrupt_prior_manifest_is_a_reported_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            survey, metadata = _dummy_survey(Path(tmp), 2)
+            assembly = metadata.parent / "assembly"
+            assembly.mkdir()
+            (assembly / "assembly-manifest.json").write_text("broken")
+            prep._PREP_BOARD.clear()
+            with contextlib.redirect_stdout(io.StringIO()):
+                result = prep.relationship_first_pass(survey, metadata, "anthropic", live_flag=True,
+                                                       run_started=time.perf_counter())
+            self.assertEqual("failed", result["status"])
+            self.assertEqual("FAIL", _board_rows(prep.ASSEMBLY_EXECUTE_STEP)[-1][0])
 
 
 class TestFlagsOffByteIdentity(unittest.TestCase):
