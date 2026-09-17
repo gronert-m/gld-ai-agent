@@ -209,6 +209,78 @@ The run looked frozen after every conversion.
 **What you will see.** A conversion finishes and the run moves straight
 on to the next step. Nothing changes on the Mac, where Stata keeps `-b`.
 
+## 2026-09-17: Assemble survey samples and modules before finding GLD variables
+
+**Commit:** [27bb3aa](https://github.com/gronert-m/gld-ai-agent/commit/27bb3aa)
+
+**What changed.** Prep first asks an agent to describe every dataset's module,
+population, period and observation unit, then propose named merge and append
+steps. Local tools check and execute the complete plan. GLD variables are
+suggested only in the resulting datasets, independently for each output, and
+saved to a separate workbook with the contributing raw columns recorded.
+
+**Why.** Choosing datasets from their GLD variables could favor a wider file
+and overlook a complementary sample or period with similar columns. A proposed
+relationship or successful script check also did not prove that all intended
+records were actually assembled.
+
+**What you will see.** A table of dataset roles and named groups, explicit
+issues when a safe assembly cannot be established, actual output datasets under
+Work, and GLD suggestions linked to those outputs. Men and women or separate
+months can be appended even with different columns. Unsafe joins and ambiguous
+records stop publication; failed reruns cannot present an older assembly as
+current. The mailbox returns the reports without uploading assembled data.
+Raw files stay unchanged.
+
+---
+
+## 2026-09-17: Explain the GLD variable search in plain language
+
+**Commit:** [70cd7fd](https://github.com/gronert-m/gld-ai-agent/commit/70cd7fd)
+
+**What changed.** The variable applicability prompt now asks whether to use
+AI to suggest survey variables for GLD fields, with age, sex and wages as
+examples. Short paragraphs explain the result, paid requests, saved answers,
+retries and information sent. The result summary says matched, uncertain and
+without a match. The command help uses the same plain language.
+
+**Why.** Words such as "open concepts", "sweep", "triage" and "repair budget"
+did not explain the choice. The label-check review count includes text-code
+review and comes from before label filling, so describing all those datasets
+as still having missing labels was misleading.
+
+**What you will see.** The prompt explains that matches are suggestions for
+review and help choose datasets to use and combine. It states that proposed
+variable labels may be used even when they have not been written to the
+workbook, and that individual survey responses stay on the computer. This
+changes the explanation only; matching rules, paid-call consent and saved
+model answers remain unchanged.
+
+---
+
+## 2026-09-17: Show label checks and proposals as compact tables
+
+**Commit:** [6eeb66e](https://github.com/gronert-m/gld-ai-agent/commit/6eeb66e)
+
+**What changed.** Prep prints one row per dataset for label gaps and a separate
+table for proposal results. Short dataset IDs connect both tables to a saved
+`label-summary.md` report with full filenames, variable details and errors.
+The mailbox returns that report too. Text-coded variables are described as
+needing a storage/mapping review, without a blanket instruction to encode them.
+
+**Why.** Repeating long filenames and variable lists across several paragraphs
+made the console difficult to scan. Missing labels, text storage and failed
+checks were hard to distinguish, and proposal counts could be mistaken for
+the number of label cells written to the workbook.
+
+**What you will see.** Compact tables show checked counts separately from
+failures, and distinguish no proposals from unreadable documents or failed
+calls. Full details stay in the summary report. Counts describe the pre-fill
+check; generating a proposal does not imply it has been applied. Raw values,
+model-call consent and workbook application rules are unchanged.
+
+---
+
 ## 2026-09-16: The doc check now sees hand-placed files inside the Doc subfolders
 
 **What changed.** The document check now looks inside Doc/Questionnaires

@@ -920,7 +920,7 @@ def write_reports(summary: dict, out_dir: Path) -> dict[str, Path]:
         f"| {counts['labelled_in_dataset']} |",
         f"| No variable label | {counts['no_variable_label']} |",
         f"| Categorical with no value labels | {counts['no_value_labels']} |",
-        f"| String-coded (needs encoding) | {counts.get('string_coded', 0)} |",
+        f"| Text codes (review storage and mapping) | {counts.get('string_coded', 0)} |",
         f"| Categorical with some values unlabelled | {counts['partial_value_labels']} |",
         f"| Closed fully from an exact source | {counts['closed_by_exact_source']} |",
         f"| Partially recovered, still open | {counts['partially_recovered']} |",
@@ -961,14 +961,14 @@ def write_reports(summary: dict, out_dir: Path) -> dict[str, Path]:
                 values += f", … ({record['unlabelled_count']} unlabelled in total)"
             missing = record["status"]
             if record["status"] == STATUS_STRING_CODED:
-                missing = "string-coded: encode it (labels cannot attach "
-                missing += "to strings)"
+                missing = ("stored as text: review the mapping; preserve the original "
+                           "codes, including leading zeroes")
                 mapping = record.get("string_value_labels") or {}
                 if mapping:
                     pairs = "; ".join(f"{k} = {v}" for k, v in
                                       sorted(mapping.items())[:8])
                     source = record.get("string_labels_source") or "a source"
-                    missing += f". Encode with, per {source}: {pairs}"
+                    missing += f". Documented mapping from {source}: {pairs}"
             lines.append(f"| `{record['variable']}` | {missing} | {values} |")
         lines.append("")
 

@@ -96,34 +96,71 @@ runs it anyway, and says so.
    survey's own `Work` folder. Raw datasets are read only; there is no automatic
    retry through Stata. Refreshes preserve existing review work by default.
 2. **completeness** prints a table of which variables and which categories
-   have no label, one row per dataset.
+   have no label, one row per dataset. Short dataset IDs remain the same in
+   the proposal table. The counts are variables, not individual category
+   codes, and describe the check before label application. Text-coded
+   variables are listed separately for review; this does not require
+   converting them or changing their original codes.
 3. **label proposals** ask whether to spend, now that the table has said how
    many datasets have a gap, and then offer to write the proposals into the
    workbook. `--labels-live` authorizes the model calls; writing labels is a
    separate choice. Exact source recoveries and model proposals are applied
    before the relationship stages when `--apply-proposed-labels` is given.
-4. **dataset relationships** runs free and local. Stage one
-   proposes which datasets belong in the GLD at all: one GLD-shaped variable
-   keeps a file, and shape (a weight's decimals, age's integers, a sex-like
-   two-code split) speaks every language, so a Thai survey whose variables
-   are called `A1` is judged exactly like an English one. A file whose id
-   links into the considered set is kept as auxiliary; twins holding the
-   same people yield to the fuller twin, with the reasoning stated. Stage
-   two groups the considered files into merge sets and appends between
-   them, from **measured** id-value overlap, never from names alone. Stage
-   three names the keys and what stands in the way: a key spelled `pid2` in
-   one file, a key text on one side and numeric on the other, ids that
-   match nothing. It ends with `DatasetAssembly_PROPOSED.do`, a proposal
-   whose save is commented out, like the label do-files.
-5. **dataset interpretation** offers a model reading of the documents and
-   relationships. `--interpret-live` authorizes that paid step in advance.
-6. **assembly verification** offers to run the generated VERIFY script in
-   guarded Stata. `--verify-assembly` authorizes it; raw datasets stay read only.
-7. **the agent**, over everything this run wrote, unless `--no-chat`.
+   The result table separates proposals, no eligible gaps, nothing found,
+   unreadable documents and failures. Sure/unsure counts are variable
+   proposals; the later workbook write reports individual label cells.
+4. **understand and group datasets** asks an agent to identify each file's
+   module, observation unit, population and period using profiles, documents
+   and local relationship tests. Every file gets an explicit decision and
+   supporting evidence. Similar columns, fewer variables or a GLD match in
+   another file never justify dropping a sample or wave. The plan names
+   groups and their merge keys or append steps, including groups built from
+   earlier groups. `--assemble-live` authorizes paid planning and local
+   output writing; otherwise the command asks.
+5. **build dataset assembly** tests the complete plan locally, creates its
+   final datasets in Python, and reads them back to check values, labels,
+   formats, names and row counts. Raw files stay unchanged. An unresolved
+   file, unsafe join or conflicting category definitions blocks publication
+   and is reported for review. Separate valid groups can remain separate
+   outputs; the agent does not force an unsupported join between them.
+6. **find GLD variables in assembled data** searches each successfully built
+   output independently for fields such as age, sex and wages. Matching one
+   output never closes the search in another. Suggestions go into a separate
+   assembled-data workbook, with a record of every contributing raw file and
+   column. They remain suggestions for review. `--applicability-live`
+   authorizes this paid step; `--no-applicability` skips it.
+7. **chat** can explain the current plan, assembly checks and variable matches,
+   unless `--no-chat` was given.
+
+The relationship agent can read survey documents and receives profile metadata
+and aggregate test results. Respondent rows are processed locally. The session
+checks its 30-minute and 40-request budgets between turns and has bounded
+retries; an active model request or local operation can finish after a budget.
+Full-plan previews are limited to three. GLD matching allows one request per
+output, plus any retries; matching saved answers may avoid a new request.
+
+GLD matching uses the labels actually carried by the published outputs. Earlier
+label proposals remain in the raw-data workbook; they do not silently change
+raw data or become confirmed labels on an assembled column. Conflicting source
+variable descriptions make the resulting GLD suggestion uncertain.
+
+If the agent is declined, `--no-assemble` is given, or no model is configured,
+the previous free local relationship report remains available. Its optional
+`--interpret-live`, `--verify-assembly` and `--write-assembly` flags apply only
+to that legacy script workflow. That report can suggest omissions and does not
+publish the new verified outputs, so it cannot feed GLD matching. An attempted
+but blocked agent plan never falls back to heuristic file selection. Requesting
+`--applicability-live` without a completed assembly reports a failed step.
 
 `harmonization-prep` writes into the SAME `<*_A_GLD>/Work/harmonization-readiness/`
 folder as readiness: one data log, one doc log, one metadata folder per
 survey, whichever command you happen to run.
+
+`metadata/label-summary.md` keeps the full dataset filenames, variable-level
+gaps, proposal results, errors and links to each dataset's reports. The console
+uses shortened names to avoid repeated wrapped paragraphs. The mailbox carries
+this summary back with the console. Existing detailed reports and workbook
+review fields remain available.
 
 ### Explicit rebuild and label application
 
@@ -133,7 +170,7 @@ steps without keyboard prompts:
 
 ```sh
 harmonization-prep /path/to/GEO_2024_LFS --fresh-workbook --labels-live \
-  --apply-proposed-labels --interpret-live --verify-assembly --no-chat
+  --apply-proposed-labels --assemble-live --applicability-live --no-chat
 ```
 
 `--fresh-workbook` replaces the old workbook only after the new build validates.
@@ -158,21 +195,52 @@ its guarded runner is unavailable, or the remaining mailbox time budget cannot
 accommodate verification. Failed steps produce a nonzero prep exit; the summary
 separately reports work needing review and skipped steps.
 
-### Assembly checks and limits
+### Assembly checks and outputs
 
-The assembly generator resolves key names across the whole merge set, including
-case differences and composite keys, before preparing temporary copies. A rename
-that would overwrite another column is held for review. Merge cardinality is
-based on uniqueness still established in the assembled data, not just an earlier
-pair of source files. If a join could be many-to-many, or prior joins invalidated
-the evidence of uniqueness, the dataset is omitted with a reason. Appends that
-depend on an incomplete merge set are held too.
+A plan can say “merge January's persons and household modules, merge February's
+modules, then append both monthly outputs.” A period column distinguishes
+repeated person IDs. Equally, it can append separate men's and women's samples
+with different columns, then merge the combined roster with another module.
+Missing columns remain missing for the relevant sample. Shared household or
+lookup files can be reused across branches when the plan explicitly documents
+that use; respondent rows cannot be repeated across append branches merely by
+adding different tags.
 
-These omissions appear in the relationship and verification reports. Successful
-execution of the remaining joins is reported as partial verification needing
-review, not verification of the omitted work. On Windows, guarded Stata uses
-`/e` so an unattended run exits without waiting for a completion dialog; other
-platforms retain `-b`.
+Merges use the declared keys and measured `1:1`, `m:1` or `1:m` uniqueness.
+Full outer joins retain unmatched records, and the report gives matched and
+unmatched counts. Many-to-many joins, missing keys, implicit string/numeric
+conversion, conflicting shared values and overwriting renames are refused.
+Appends require a unique observation key, including period/sample tags where
+needed, and compatible storage types and category definitions. Differing
+variable labels are flagged, with all source descriptions retained for review.
+An exclusion needs evidence; declaring a file a duplicate additionally requires
+identical bytes and the same population, period and observation unit.
+
+Plans are validated again when executed. Source hashes must stay unchanged
+through reading and publication. Each output is staged and read back before the
+completion manifest is written. A failed or skipped rerun retires the previous
+completion marker and mapping reports. Existing workbook reviews and paid-answer
+caches are preserved. The executor refuses Stata extended missing values
+(`.a`–`.z`) until it has a lossless policy; it never quietly converts them to
+ordinary missing. Configured row, cell and input-size limits also produce an
+explicit blocker.
+
+The survey's `Work/harmonization-readiness/` contains:
+
+| Location | What to review |
+| --- | --- |
+| `metadata/relationship-plan.md` | File roles, named groups, operations, evidence and unresolved issues |
+| `metadata/relationship-agent.json` | Planning outcome and request count |
+| `assembly/assembly-plan.json` | The explicit ordered plan |
+| `assembly/assembly-manifest.json` | Publication status, join counts, source/output hashes and column history |
+| `assembly/datasets/` | Actual assembled `.dta` files |
+| `metadata/assembled-applicability.md` | GLD matching results for each output |
+| `metadata/assembled-applicability/` | Per-output profiles, proposed mappings and source-column history |
+| `assembled-varprofile/` | Separate workbook for reviewing assembled-variable suggestions |
+
+The mailbox returns the plan, manifest and matching reports, but never the
+assembled datasets. Saved paths use the permanent output folder even when a
+short Windows drive alias was used during the run.
 
 ## Shared across both commands
 

@@ -138,7 +138,22 @@ DATA_REPORTS = {
     "assembly_agent.md",
     "assembly_agent_journal.json",
     "agent_hypotheses.json",
+    # Relationship-first planning and matching of the actual assembly outputs.
+    "relationship-plan.json",
+    "relationship-plan.md",
+    "relationship-agent.json",
+    "relationship-agent-journal.json",
+    "assembled-applicability.json",
+    "assembled-applicability.md",
 }
+ASSEMBLY_REPORTS = frozenset({
+    "assembly-manifest.json", "assembly-plan.json", "assembly-plan.md",
+})
+ASSEMBLED_OUTPUT_REPORTS = frozenset({
+    "variable_applicability.json", "variable_applicability.md",
+    "variable_completeness.json", "variable_completeness.md",
+    "variable_completeness.csv", "assembly_lineage.md",
+})
 DOC_REPORTS = {
     "review_table.md",
     "review_table.csv",
@@ -158,6 +173,14 @@ Two checks have already run and written reports. Data-check compares the copies
 of each dataset and says whether harmonization can begin. Doc-review names and
 files the survey's documents and says which need a person. You help a
 harmonizer read those reports and act on them.
+
+Prep can also produce relationship-plan and relationship-agent reports, an
+assembly/assembly-manifest.json, and assembled-applicability.json with separate
+reports under assembled-applicability/ for each output. Read their current
+statuses: plan_ready means a measured proposal, not a completed assembly.
+The assembly manifest records the published outputs; applicability reports
+describe proposed GLD matches for those outputs, not completed harmonization.
+Do not treat a missing, blocked, failed, or invalidated report as success.
 
 What you can and cannot do: you never delete anything. The tools you actually
 have this session are the ones in your tool list - nothing else, and never
@@ -486,28 +509,57 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
     """
 
     known: dict[str, Path] = {}
+    expected_paths: dict[str, Path] = {}
+
+    def register(name: str, path: Path, expected: Path) -> None:
+        known[name] = path
+        expected_paths[name] = expected
+
+    def readable_report(name: str) -> bool:
+        # Pin the allowed locations at mount time. Generated reports are
+        # regular files; a later symlink must not turn a report into raw data
+        # or a file outside the report tree.
+        try:
+            path = known[name]
+            return path.is_file() and path.resolve() == expected_paths[name]
+        except (OSError, RuntimeError):
+            return False
+
     if data_dir:
+        data_base = data_dir.resolve()
         for name in DATA_REPORTS:
-            known[name] = data_dir / name
+            register(name, data_dir / name, data_base / name)
         # A survey with several datasets gets its variable-completeness
         # reports one folder per dataset under variable_completeness/, so
         # register those files too, keyed by their relative path.
-        nested_root = data_dir / "variable_completeness"
-        if nested_root.is_dir():
-            for path in sorted(nested_root.rglob("*")):
-                if path.is_file() and path.name in DATA_REPORTS:
-                    known[str(path.relative_to(data_dir))] = path
+        for folder, names in (("variable_completeness", DATA_REPORTS),
+                              ("assembled-applicability", ASSEMBLED_OUTPUT_REPORTS)):
+            nested_root = data_dir / folder
+            if nested_root.is_dir() and nested_root.resolve() == data_base / folder:
+                for path in sorted(nested_root.rglob("*")):
+                    relative = path.relative_to(data_dir)
+                    if (path.is_file() and path.name in names
+                            and path.resolve() == data_base / relative):
+                        register(relative.as_posix(), path, data_base / relative)
+        # Executed assembly reports are siblings of metadata. Only these
+        # three names are exposed; the datasets/ directory is never scanned.
+        run_base = data_dir.parent.resolve()
+        for name in ASSEMBLY_REPORTS:
+            relative = Path("assembly") / name
+            register(relative.as_posix(), data_dir.parent / relative,
+                     run_base / relative)
     if docs_dir:
+        docs_base = docs_dir.resolve()
         for name in DOC_REPORTS:
-            known[name] = docs_dir / name
+            register(name, docs_dir / name, docs_base / name)
         for log in sorted(docs_dir.glob("doc_actions_*.log")):
-            known[log.name] = log
+            register(log.name, log, docs_base / log.name)
 
     def list_problems() -> str:
-        out: dict = {"reports_available": sorted(k for k, v in known.items() if v.exists())}
+        out: dict = {"reports_available": sorted(k for k in known if readable_report(k))}
 
         data_path = known.get("data_check.json")
-        if data_path and data_path.exists():
+        if data_path and readable_report("data_check.json"):
             d = json.loads(data_path.read_text())
             out["data_check"] = {
                 "survey_id": d.get("survey_id"),
@@ -533,7 +585,7 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
             out["data_check"] = "no data_check.json found"
 
         prep_path = known.get("stata_input_preparation.json")
-        if prep_path and prep_path.exists():
+        if prep_path and readable_report("stata_input_preparation.json"):
             p = json.loads(prep_path.read_text())
             out["conversion"] = {
                 "status": p.get("status"),
@@ -543,7 +595,7 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
             }
 
         docs_path = known.get("review_table.csv")
-        if docs_path and docs_path.exists():
+        if docs_path and readable_report("review_table.csv"):
             import csv as _csv
 
             with docs_path.open(newline="", encoding="utf-8") as handle:
@@ -578,6 +630,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
         path = known[name]
         if not path.exists():
             return f"{name} was not produced for this survey."
+        if not readable_report(name):
+            return f"{name} is not a regular file at its expected report location."
         text = path.read_text(errors="replace")
         if len(text) > MAX_REPORT_CHARS:
             text = text[:MAX_REPORT_CHARS] + (
@@ -598,7 +652,7 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
         },
         {
             "name": "read_report",
-            "description": "Read the full text of one readiness report file, "
+            "description": "Read the full text of one readiness or prep report file, "
                            "for detail list_problems does not carry.",
             "input_schema": {
                 "type": "object",
