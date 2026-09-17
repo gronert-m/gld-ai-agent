@@ -123,13 +123,15 @@ runs it anyway, and says so.
    file, unsafe join or conflicting category definitions blocks publication
    and is reported for review. Separate valid groups can remain separate
    outputs; the agent does not force an unsupported join between them.
-6. **find GLD variables in assembled data** searches each successfully built
+6. **reproduce assembly in Stata** writes a do-file. With `--verify-assembly`,
+   it runs Stata and compares every output value and its metadata.
+7. **find GLD variables in assembled data** searches each successfully built
    output independently for fields such as age, sex and wages. Matching one
    output never closes the search in another. Suggestions go into a separate
    assembled-data workbook, with a record of every contributing raw file and
    column. They remain suggestions for review. `--applicability-live`
    authorizes this paid step; `--no-applicability` skips it.
-7. **chat** can explain the current plan, assembly checks and variable matches,
+8. **chat** can explain the current plan, assembly checks and variable matches,
    unless `--no-chat` was given.
 
 The relationship agent can read survey documents and receives profile metadata
@@ -139,15 +141,31 @@ retries; an active model request or local operation can finish after a budget.
 Full-plan previews are limited to three. GLD matching allows one request per
 output, plus any retries; matching saved answers may avoid a new request.
 
-GLD matching uses the labels actually carried by the published outputs. Earlier
-label proposals remain in the raw-data workbook; they do not silently change
-raw data or become confirmed labels on an assembled column. Conflicting source
-variable descriptions make the resulting GLD suggestion uncertain.
+Every output must have one row per person, or person per period for a panel.
+Activity records are reshaped into wide columns while retaining all activities.
+The complete declared population is reconciled against the output, including
+employed and non-employed respondents. Combined-file shortcuts require a measured
+coverage check for every component. Weights are preserved and pooling is flagged.
+
+Prep also writes `assembly/DatasetAssembly.do`, using folder macros and temporary
+intermediates. `--verify-assembly` runs it in Stata and compares actual outputs with
+the Python assembly. `assembly-stata.json` distinguishes a generated script from
+successful verification. A requested verification failure blocks GLD matching.
+
+GLD matching uses output labels plus the raw profile workbook through source-column
+history. Original, reviewed, proposed and uncertain labels remain distinct. Conflicts
+or uncertain proposals make the GLD suggestion uncertain. No workbook labels are
+written into raw or assembled DTA files. A changed or ambiguous workbook blocks the
+step; `--workbook` selects an explicit raw profile workbook.
+
+The [assembly contracts and tools](../relationships/README.md) describe the schemas,
+local checks, prompts and output fields. Dedicated survey-design/rotation analysis
+is deferred.
 
 If the agent is declined, `--no-assemble` is given, or no model is configured,
 the previous free local relationship report remains available. Its optional
-`--interpret-live`, `--verify-assembly` and `--write-assembly` flags apply only
-to that legacy script workflow. That report can suggest omissions and does not
+`--interpret-live` and `--write-assembly` flags apply only to that legacy script
+workflow. `--verify-assembly` verifies whichever assembly route was used. That report can suggest omissions and does not
 publish the new verified outputs, so it cannot feed GLD matching. An attempted
 but blocked agent plan never falls back to heuristic file selection. Requesting
 `--applicability-live` without a completed assembly reports a failed step.
@@ -234,6 +252,8 @@ The survey's `Work/harmonization-readiness/` contains:
 | `assembly/assembly-plan.json` | The explicit ordered plan |
 | `assembly/assembly-manifest.json` | Publication status, join counts, source/output hashes and column history |
 | `assembly/datasets/` | Actual assembled `.dta` files |
+| `assembly/DatasetAssembly.do` | Reproducible Stata merge/append/reshape steps |
+| `assembly/assembly-stata.json` and `.md` | Generated versus verified status and output comparison |
 | `metadata/assembled-applicability.md` | GLD matching results for each output |
 | `metadata/assembled-applicability/` | Per-output profiles, proposed mappings and source-column history |
 | `assembled-varprofile/` | Separate workbook for reviewing assembled-variable suggestions |

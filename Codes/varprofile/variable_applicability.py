@@ -74,83 +74,15 @@ SYSTEM_SENTENCE = (
     "in dataset order, or nothing."
 )
 
-PROMPT_TEXT = """You map GLD concepts onto the variables of one labor force survey dataset.
-
-An NSO produced this survey. The GLD schema defines concepts that a
-harmonization must fill. The open concepts and the dataset's variables
-follow, the variables in dataset order. Your job is to decide which
-variable supplies which concept, from that material only.
-
-The rules:
-
-1. Work concept by concept. For each open concept, accept the FIRST
-   variable in dataset order that satisfies it, then stop looking for
-   that concept. Do not weigh later variables against the accepted one.
-2. List up to 3 later variable names that also look plausible in
-   also_plausible, without examining them. Leave the list empty when
-   nothing else looks plausible.
-3. Name companion variables (at most 3) only when the concept's
-   definition needs a set, for example a wage amount plus the unit
-   variable that states its payment period. A companion counts as used.
-4. Mark an acceptance "sure" only when the label or the codes state the
-   concept plainly. When you had to infer, mark it "unsure". There is
-   no middle value.
-5. Use only the variable and concept names you were given, spelled
-   exactly. Never invent a name.
-6. Accept nothing for a concept when no variable satisfies it. An
-   empty list is a correct answer.
-7. In evidence, name the label or the codes that support the
-   acceptance. Keep it under 30 words. A "sure" acceptance without
-   evidence is invalid.
-8. Return exactly one JSON object matching the schema below. No prose
-   before or after it.
-
-The output schema:
-
-{{OUTPUT_SCHEMA}}
-
-{{FILE_CONTEXT}}
-
-The open concepts and then the dataset's variables follow.
-"""
+PROMPT_TEXT = (HERE / "prompts" / "gld-variable-matching.md").read_text(encoding="utf-8")
 
 MAX_VALUE_LABEL_PAIRS = 12
 MAX_COMPANIONS = 3
 MAX_ALSO_PLAUSIBLE = 3
 MAX_LATER_UNSURE = 3
 
-APPLICABILITY_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["acceptances"],
-    "properties": {
-        "acceptances": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["concept", "variable", "certainty",
-                             "evidence"],
-                "properties": {
-                    "concept": {"type": "string"},
-                    "variable": {"type": "string"},
-                    "companions": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "maxItems": MAX_COMPANIONS,
-                    },
-                    "also_plausible": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "maxItems": MAX_ALSO_PLAUSIBLE,
-                    },
-                    "certainty": {"enum": ["sure", "unsure"]},
-                    "evidence": {"type": "string"},
-                },
-            },
-        },
-    },
-}
+APPLICABILITY_SCHEMA: dict[str, Any] = json.loads(
+    (HERE / "schemas" / "gld-variable-matching.schema.json").read_text(encoding="utf-8"))
 
 _ACCEPTANCE_REQUIRED = {"concept", "variable", "certainty", "evidence"}
 _ACCEPTANCE_KEYS = _ACCEPTANCE_REQUIRED | {"companions", "also_plausible"}
@@ -431,6 +363,7 @@ def working_profiles(summary: dict[str, Any],
                     and float(v) == int(v)]
         profiles.append({
             "name": name,
+            "label_metadata": record.get("label_metadata"),
             "label": str(label).strip() if label else None,
             "value_labels": {str(k): str(v)
                              for k, v in dict(value_labels).items()},
@@ -509,6 +442,21 @@ def _variable_block(profile: dict[str, Any]) -> dict[str, Any]:
         descriptor = _digit_descriptor(profile.get("observed") or [])
         if descriptor:
             block["digits"] = descriptor
+    if profile.get("label_metadata"):
+        metadata = profile["label_metadata"]
+        block["label_metadata"] = {
+            "scope": "workbook_overlay", "uncertain": bool(metadata.get("uncertain")),
+            "issues": list(metadata.get("issues") or []),
+            "sources": [{key: source[key] for key in
+                         ("dataset", "variable", "variable_label", "label_source",
+                          "review_status", "uncertain", "reshape_slot") if key in source}
+                        for source in metadata.get("sources") or []],
+            "category_sources": [{key: category[key] for key in
+                                  ("code", "value_kind", "code_identity", "label",
+                                   "label_source", "review_status", "uncertain") if key in category}
+                                 for source in metadata.get("sources") or []
+                                 for category in source.get("categories") or []][:MAX_VALUE_LABEL_PAIRS],
+        }
     if profile.get("string_coded"):
         block["string_coded"] = True
     return block

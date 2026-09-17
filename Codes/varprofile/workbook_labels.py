@@ -59,11 +59,13 @@ UNSURE = "proposed (unsure)"
 # --- finding the workbook -------------------------------------------------
 
 def find_workbooks(survey_root: Path | str) -> list[Path]:
-    """Every harmonizer workbook under the survey's Work folder.
+    """Raw-data harmonizer workbooks under the survey's Work folder.
 
     The profiler writes into its own project folder, so a workbook only
     reaches the survey when somebody copies it there. That is the layout
     seen in practice: …_A_GLD/Work/<something>/<stub>_harmonizer_workbook.xlsx.
+
+    The separate assembled-varprofile workbook is never a raw-label target.
 
     Returns a LIST on purpose. Zero means the profiler has not been run
     for this survey, which is a plain skip and not a fault. More than one
@@ -76,7 +78,8 @@ def find_workbooks(survey_root: Path | str) -> list[Path]:
     found = [path for path in root.rglob(WORKBOOK_GLOB)
              if path.is_file()
              and not path.name.startswith("~$")     # an Excel lock file
-             and "Work" in path.parts]
+             and "Work" in path.parts
+             and "assembled-varprofile" not in {part.casefold() for part in path.parts}]
     return sorted(found)
 
 

@@ -127,6 +127,12 @@ class TestFindingTheWorkbook(unittest.TestCase):
         second.write_bytes(b"x")
         self.assertEqual([first, second], wl.find_workbooks(self.survey))
 
+    def test_assembled_workbook_is_not_a_raw_label_target(self):
+        assembled = self.survey / "Work" / "assembled-varprofile" / "output" / "survey_assembled_harmonizer_workbook.xlsx"
+        assembled.parent.mkdir(parents=True)
+        assembled.touch()
+        self.assertEqual([], wl.find_workbooks(self.survey))
+
 
 class TestReadingTheProposals(WorkbookCase):
     def test_the_join_is_on_the_dataset_file_name(self) -> None:

@@ -54,20 +54,28 @@ def make_survey(tmp_path):
         "mapping_role: atomic\ndata_type: numeric_continuous\n---\nAge in completed years.\n")
     files = [{"file": f"{name}.dta", "module": "roster", "observation_unit": unit,
               "population": name, "period": "2026", "disposition": "include",
+              "role": "population" if unit == "person" else "module",
               "evidence": "Fixture guide identifies samples and household module",
               **({"reusable": True} if unit == "household" else {})}
              for name, unit in (("men", "person"), ("women", "person"), ("household", "household"))]
     groups = [{"id": name + "_with_household", "label": name.title() + " with household details",
                "operation": "merge", "inputs": [name + ".dta", "household.dta"],
                "observation_unit": "person", "evidence": "Documented household key",
-               "left_key": ["hh"], "right_key": ["hh"], "cardinality": "m:1"}
+               "left_key": ["hh"], "right_key": ["hh"], "cardinality": "m:1",
+               "unmatched_policy": "master", "unmatched_reason": "Person rosters define respondent coverage"}
               for name in ("men", "women")]
     groups.append({"id": "persons", "label": "Men and women", "operation": "append",
                    "inputs": ["men_with_household", "women_with_household"],
                    "observation_unit": "person", "evidence": "Complementary samples with separate identifier namespaces",
                    "row_key": ["sample", "pid"],
                    "tags": {"sample": {"men_with_household": "men", "women_with_household": "women"}}})
-    return survey, schema, {"files": files, "groups": groups, "outputs": ["persons"]}
+    return survey, schema, {"schema_version": 2, "files": files, "groups": groups, "outputs": ["persons"],
+                           "issues": [], "coverage_checks": [], "output_specs": [{
+                               "output": "persons", "unit": "person", "person_key": ["sample", "pid"],
+                               "time_key": [], "weight_columns": [], "design_columns": [],
+                               "evidence": "Complete person rosters across both sample namespaces",
+                               "population": [{"file": name + ".dta", "key": ["pid"], "output_key": ["pid"],
+                                               "constants": {"sample": name}} for name in ("men", "women")]}]}
 
 
 class Runner:
@@ -170,6 +178,11 @@ def test_separate_outputs_each_get_the_full_gld_search(tmp_path):
     survey, schema, plan = make_survey(tmp_path)
     plan["groups"].pop()
     plan["outputs"] = ["men_with_household", "women_with_household"]
+    plan["output_specs"] = [{"output": name + "_with_household", "unit": "person", "person_key": ["pid"],
+                            "time_key": [], "weight_columns": [], "design_columns": [],
+                            "evidence": "One separate complete person roster",
+                            "population": [{"file": name + ".dta", "key": ["pid"], "output_key": ["pid"],
+                                            "constants": {}}]} for name in ("men", "women")]
     run = run_prep(survey, schema, plan)
     assert run.code == 0, run.screen
     assert len(run.adapter.packets) == 2
@@ -192,3 +205,46 @@ def test_unsafe_rerun_retires_success_and_does_not_match_or_fall_back(tmp_path):
     assert not list((second.metadata / "assembled-applicability").rglob("variable_applicability.json"))
     assert "GLD matching will wait" in second.screen
     assert "without failures" not in second.screen.lower()
+
+
+def test_full_prep_uses_workbook_labels_without_modifying_datasets(tmp_path):
+    import openpyxl
+
+    survey, schema, plan = make_survey(tmp_path)
+    raw = survey / "Data" / "Stata"
+    # Source DTA metadata is intentionally blank: workbook completion is the
+    # only available label source, and must flow through the assembly lineage.
+    for name in ("men.dta", "women.dta"):
+        frame, _ = pyreadstat.read_dta(str(raw / name))
+        pyreadstat.write_dta(frame, str(raw / name))
+    workbook = survey / "Work" / "varprofile" / "raw_harmonizer_workbook.xlsx"
+    workbook.parent.mkdir(parents=True)
+    book = openpyxl.Workbook()
+    profile = book.active
+    profile.title = "raw_variable_profile"
+    profile.append(["source_dataset", "variable", "variable_label", "storage_type", "label_source", "harmonizer_note"])
+    for name in ("men.dta", "women.dta"):
+        profile.append([name, "age", "Age in completed years", "double", "proposed (unsure)", "PRIVATE REVIEW NOTE"])
+    categories = book.create_sheet("categorical_values")
+    categories.append(["source_dataset", "variable", "raw_value", "value_label", "value_kind"])
+    book.save(workbook)
+    book.close()
+    before = {path.name: digest(path) for path in raw.glob("*.dta")}
+    workbook_before = digest(workbook)
+    run = run_prep(survey, schema, plan)
+    assert run.code == 0, run.screen
+    assert len(run.adapter.packets) == 1
+    packet = run.adapter.packets[0]["content"]["text"]
+    assert '"label": "Age in completed years"' in packet
+    assert "proposed (unsure)" in packet
+    assert "PRIVATE REVIEW NOTE" not in packet
+    assert before == {path.name: digest(path) for path in raw.glob("*.dta")}
+    assert workbook_before == digest(workbook)
+    mapping = json.loads((run.metadata / "assembled-applicability.json").read_text())
+    assert mapping["label_workbook"]["fingerprint"]["sha256"] == workbook_before
+    age = mapping["outputs"][0]["result"]["concepts"][0]["acceptance"]
+    assert age["certainty"] == "unsure"
+    assert {entry["dataset"] for entry in age["label_metadata"]["age"]["sources"]} == {"men.dta", "women.dta"}
+    manifest = json.loads((run.metadata.parent / "assembly" / "assembly-manifest.json").read_text())
+    _, assembled_metadata = pyreadstat.read_dta(manifest["outputs"][0]["path"], metadataonly=True)
+    assert not assembled_metadata.column_names_to_labels["age"]

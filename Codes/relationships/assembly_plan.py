@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import hashlib
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -70,7 +71,18 @@ def _validate_plan(plan: dict, available_files: list[str]) -> None:
         raise PlanError("plan must be an object")
     if len(_canonical(plan).encode("utf-8")) > MAX_PLAN_BYTES:
         raise PlanError("plan exceeds the 1 MB limit")
-    if set(plan) - {"files", "groups", "outputs", "issues"}:
+    version = plan.get("schema_version", 1)
+    if type(version) is not int or version not in {1, 2}:
+        raise PlanError("schema_version must be 1 or 2")
+    if version == 2:
+        contract_spec = importlib.util.spec_from_file_location("assembly_contract_validation", Path(__file__).with_name("assembly_contract.py"))
+        contract = importlib.util.module_from_spec(contract_spec)
+        contract_spec.loader.exec_module(contract)
+        try:
+            contract.validate("assembly-plan", plan)
+        except ValueError as exc:
+            raise PlanError(str(exc)) from exc
+    if set(plan) - {"schema_version", "files", "groups", "outputs", "issues", "output_specs", "coverage_checks"}:
         raise PlanError("unknown plan fields")
     files, groups, outputs = (plan.get(k) for k in ("files", "groups", "outputs"))
     if not isinstance(files, list) or not 1 <= len(files) <= MAX_FILES:
@@ -83,7 +95,8 @@ def _validate_plan(plan: dict, available_files: list[str]) -> None:
     for row in files:
         if not isinstance(row, dict) or set(row) - {
                 "file", "module", "observation_unit", "population", "period",
-                "disposition", "evidence", "exclusion_reason", "duplicate_of", "reusable"}:
+                "disposition", "evidence", "exclusion_reason", "duplicate_of", "reusable",
+                "role", "covered_by", "coverage_check"}:
             raise PlanError("invalid file record or unknown file fields")
         name = row.get("file")
         if not _leaf(name) or not name.lower().endswith(".dta"):
@@ -91,6 +104,8 @@ def _validate_plan(plan: dict, available_files: list[str]) -> None:
         for field in ("module", "observation_unit", "population", "period", "evidence"):
             _text(row.get(field), f"{name}: {field}")
         disposition = row.get("disposition")
+        if version == 2 and row.get("role") not in {"population", "module", "reference"}:
+            raise PlanError(f"{name}: v2 requires population, module or reference role")
         if "reusable" in row and type(row["reusable"]) is not bool:
             raise PlanError(f"{name}: reusable must be a boolean")
         if row.get("reusable") and (disposition != "include" or row["observation_unit"].lower() not in {"household", "lookup", "reference", "bridge"}):
@@ -98,11 +113,13 @@ def _validate_plan(plan: dict, available_files: list[str]) -> None:
         if disposition not in {"include", "exclude", "unresolved"}:
             raise PlanError(f"{name}: invalid disposition")
         if disposition == "exclude":
-            if row.get("exclusion_reason") not in {"reference", "nonrespondent", "not_needed", "duplicate"}:
+            if version == 2 and row.get("role") == "population" and row.get("exclusion_reason") not in {"duplicate", "covered_by_combined"}:
+                raise PlanError(f"{name}: population exclusion requires verified duplicate or combined-file coverage")
+            if row.get("exclusion_reason") not in {"reference", "nonrespondent", "not_needed", "duplicate", "covered_by_combined"}:
                 raise PlanError(f"{name}: exclusion needs an explicit supported exclusion_reason")
             if row["exclusion_reason"] == "duplicate" and not _leaf(row.get("duplicate_of")):
                 raise PlanError(f"{name}: duplicate exclusion needs duplicate_of")
-        elif row.get("duplicate_of") or row.get("exclusion_reason"):
+        elif any(row.get(k) for k in ("duplicate_of", "exclusion_reason", "covered_by", "coverage_check")):
             raise PlanError(f"{name}: exclusion fields require exclude disposition")
         listed.append(name)
         dispositions[name] = disposition
@@ -121,16 +138,17 @@ def _validate_plan(plan: dict, available_files: list[str]) -> None:
     for group in groups:
         if not isinstance(group, dict) or set(group) - {
                 "id", "label", "operation", "inputs", "observation_unit", "evidence",
-                "left_key", "right_key", "cardinality", "row_key", "tags", "renames"}:
+                "left_key", "right_key", "cardinality", "row_key", "tags", "renames",
+                "id_keys", "activity_key", "values", "unmatched_policy", "unmatched_reason"}:
             raise PlanError("invalid group record or unknown group fields")
         ident, operation, inputs = (group.get(k) for k in ("id", "operation", "inputs"))
         if not isinstance(ident, str) or not _ID.fullmatch(ident) or ident in lineage:
             raise PlanError("group id must be a unique safe identifier")
         for field in ("label", "observation_unit", "evidence"):
             _text(group.get(field), f"{ident}: {field}")
-        if operation not in {"merge", "append"}:
-            raise PlanError(f"{ident}: operation must be merge or append")
-        if (not isinstance(inputs, list) or len(inputs) < 2
+        if operation not in ({"merge", "append", "reshape"} if version == 2 else {"merge", "append"}):
+            raise PlanError(f"{ident}: unsupported operation")
+        if (not isinstance(inputs, list) or len(inputs) < (1 if operation == "reshape" else 2)
                 or any(not isinstance(i, str) or i not in lineage for i in inputs)
                 or len(set(inputs)) != len(inputs)):
             raise PlanError(f"{ident}: inputs must be distinct raw files or earlier groups")
@@ -144,6 +162,23 @@ def _validate_plan(plan: dict, available_files: list[str]) -> None:
             _keys(group.get("right_key"), f"{ident}: right_key")
             if len(group["left_key"]) != len(group["right_key"]):
                 raise PlanError(f"{ident}: key arities differ")
+            if version == 2:
+                if group.get("unmatched_policy") not in {"all", "master"}:
+                    raise PlanError(f"{ident}: merge needs unmatched_policy all or master")
+                if group["unmatched_policy"] == "master":
+                    _text(group.get("unmatched_reason"), f"{ident}: unmatched_reason")
+        elif operation == "reshape":
+            if len(inputs) != 1:
+                raise PlanError(f"{ident}: reshape requires one input")
+            for field in ("id_keys", "activity_key"):
+                _keys(group.get(field), f"{ident}: {field}")
+            values = group.get("values")
+            if not isinstance(values, list) or not values or len(values) != len(set(values)) or any(not isinstance(v, str) or not _NAME.fullmatch(v) for v in values):
+                raise PlanError(f"{ident}: values must contain distinct Stata column names")
+            if set(group["id_keys"]) & (set(group["activity_key"]) | set(group["values"])):
+                raise PlanError(f"{ident}: reshape identifiers cannot also be activities or values")
+            if any(k in group for k in ("left_key", "right_key", "cardinality", "row_key", "unmatched_policy", "unmatched_reason")):
+                raise PlanError(f"{ident}: reshape cannot carry merge/append settings")
         else:
             if any(k in group for k in ("left_key", "right_key", "cardinality")):
                 raise PlanError(f"{ident}: append cannot carry merge settings")
@@ -153,6 +188,10 @@ def _validate_plan(plan: dict, available_files: list[str]) -> None:
             repeated = {s for s in sources if sum(s in lineage[i] for i in inputs) > 1}
             if any(not file_rows[s].get("reusable", False) for s in repeated):
                 raise PlanError(f"{ident}: append repeats respondent raw lineage; only explicit reusable bridges may repeat")
+        if operation != "reshape" and any(k in group for k in ("id_keys", "activity_key", "values")):
+            raise PlanError(f"{ident}: reshape fields require reshape operation")
+        if operation != "merge" and any(k in group for k in ("unmatched_policy", "unmatched_reason")):
+            raise PlanError(f"{ident}: unmatched policy requires merge operation")
         if "row_key" in group:
             _keys(group["row_key"], f"{ident}: row_key")
         tags, renames = group.get("tags", {}), group.get("renames", {})
@@ -177,12 +216,86 @@ def _validate_plan(plan: dict, available_files: list[str]) -> None:
     reached = set().union(*(lineage[o] for o in outputs))
     if reached != {n for n, state in dispositions.items() if state == "include"}:
         raise PlanError("every included raw file must reach an output; excluded/unresolved files cannot be outputs")
+    if version == 2:
+        _validate_v2_specs(plan, file_rows)
+    elif any(k in plan for k in ("output_specs", "coverage_checks")):
+        raise PlanError("output specifications and coverage checks require schema_version 2")
     for issue in plan.get("issues", []):
         if not isinstance(issue, dict) or issue.get("severity") not in {"blocking", "review"}:
             raise PlanError("issues require blocking/review severity")
         _text(issue.get("message"), "issue message")
         if "files" in issue and (not isinstance(issue["files"], list) or any(n not in dispositions for n in issue["files"])):
             raise PlanError("issue files must name known datasets")
+
+
+def _validate_v2_specs(plan: dict, files: dict) -> None:
+    specs = plan.get("output_specs")
+    if not isinstance(specs, list) or len(specs) != len(plan["outputs"]):
+        raise PlanError("v2 requires one output specification per output")
+    if {s.get("output") for s in specs if isinstance(s, dict)} != set(plan["outputs"]):
+        raise PlanError("output specifications must name every final output exactly once")
+    populations = set()
+    for spec in specs:
+        if not isinstance(spec, dict) or set(spec) - {"output", "unit", "person_key", "time_key", "population", "weight_columns", "design_columns", "evidence"}:
+            raise PlanError("invalid output specification")
+        _text(spec.get("evidence"), "output specification evidence")
+        _keys(spec.get("person_key"), "person_key")
+        if spec.get("unit") not in {"person", "person_period"}:
+            raise PlanError("final output unit must be person or person_period")
+        time = spec.get("time_key")
+        if spec["unit"] == "person" and time != []:
+            raise PlanError("person outputs require an empty time_key")
+        if spec["unit"] == "person_period":
+            _keys(time, "time_key")
+        if set(spec["person_key"]) & set(time):
+            raise PlanError("person and time keys must be distinct")
+        final_keys = set(spec["person_key"] + time)
+        for field in ("weight_columns", "design_columns"):
+            if spec.get(field) != []:
+                _keys(spec.get(field), field)
+        population = spec.get("population")
+        if not isinstance(population, list) or not population:
+            raise PlanError("each output needs population identity evidence")
+        seen = set()
+        for entry in population:
+            if not isinstance(entry, dict) or set(entry) - {"file", "key", "output_key", "constants"}:
+                raise PlanError("invalid population source specification")
+            name = entry.get("file")
+            if name not in files or files[name].get("role") != "population" or name in seen:
+                raise PlanError("population sources must name distinct population-role raw files")
+            seen.add(name)
+            populations.add(name)
+            _keys(entry.get("key"), "population source key")
+            _keys(entry.get("output_key"), "population output_key")
+            if len(entry["key"]) != len(entry["output_key"]):
+                raise PlanError("population source and output key arities differ")
+            constants = entry.get("constants", {})
+            if not isinstance(constants, dict) or set(constants) & set(entry["output_key"]):
+                raise PlanError("population constants must add distinct output key components")
+            if set(entry["output_key"]) | set(constants) != final_keys:
+                raise PlanError("population mappings must cover exactly the final person/time key")
+            if any(type(v) not in {str, int, float} or v == "" or (isinstance(v, float) and not math.isfinite(v)) for v in constants.values()):
+                raise PlanError("population constants require nonmissing finite numbers or strings")
+    if populations != {name for name, row in files.items() if row.get("role") == "population"}:
+        raise PlanError("all population files must be reconciled against final outputs, including excluded files")
+    checks = plan.get("coverage_checks", [])
+    if not isinstance(checks, list):
+        raise PlanError("coverage_checks must be a list")
+    check_ids = [c.get("id") for c in checks if isinstance(c, dict)]
+    if len(check_ids) != len(checks) or len(set(check_ids)) != len(checks) or any(not isinstance(i, str) or not _ID.fullmatch(i) for i in check_ids):
+        raise PlanError("coverage checks require unique safe ids")
+    for row in files.values():
+        if row.get("exclusion_reason") == "covered_by_combined":
+            other = files.get(row.get("covered_by"))
+            if other is None or other["file"] == row["file"] or other["disposition"] != "include":
+                raise PlanError("covered_by must name a different included combined file")
+            if row.get("coverage_check") not in check_ids:
+                raise PlanError("combined-file exclusions require a named coverage check")
+            check = next(c for c in checks if c["id"] == row["coverage_check"])
+            if check.get("combined") != row["covered_by"] or check.get("component") != row["file"]:
+                raise PlanError("coverage check must test the exact excluded component and included combined file")
+        elif any(k in row for k in ("covered_by", "coverage_check")):
+            raise PlanError("coverage exclusion fields require covered_by_combined reason")
 
 
 def validate_plan(plan: dict, available_files: list[str]) -> None:
@@ -288,6 +401,9 @@ def _unique(table: _Table, keys: list[str], where: str) -> None:
 
 def _prepare(table: _Table, group: dict, ref: str) -> _Table:
     mapping = group.get("renames", {}).get(ref, {})
+    has_provenance = any(info.get("generated_source") for info in table.metadata.values())
+    if has_provenance and (any(_source_flag(c) for c in mapping) or any(_source_flag(c) for c in mapping.values()) or any(_source_flag(c) for c in group.get("tags", {}))):
+        raise PlanError(f"{group['id']}: row-provenance columns cannot be renamed or tagged")
     if any(name not in table.frame for name in mapping):
         raise PlanError(f"{group['id']}: rename source does not exist in {ref}")
     names = [mapping.get(c, c) for c in table.frame]
@@ -303,6 +419,157 @@ def _prepare(table: _Table, group: dict, ref: str) -> _Table:
         metadata[column] = {"kind": "string", "label": column, "format": "%80s", "values": {}}
         lineage[column] = []  # A declared tag is derived, not a raw variable.
     return _Table(frame, metadata, lineage, set(table.sources))
+
+
+def reshape_name(column: str, slot: int) -> str:
+    """Name a widened column deterministically without exceeding Stata's limit."""
+    if not isinstance(column, str) or not _NAME.fullmatch(column) or type(slot) is not int or slot < 1:
+        raise PlanError("reshape names require a Stata column and positive integer slot")
+    suffix = f"_a{slot:03d}"
+    candidate = column + suffix
+    if len(candidate) <= 32:
+        return candidate
+    digest = hashlib.sha256(column.encode("utf-8")).hexdigest()[:8]
+    return column[:32 - len(suffix) - 9] + "_" + digest + suffix
+
+
+def _source_flag(name: str) -> bool:
+    return bool(re.fullmatch(r"gld_src[0-9]{3}", name))
+
+
+def _add_source_flag(table: _Table, name: str, flag: str) -> _Table:
+    if any(_source_flag(c) for c in table.frame):
+        raise PlanError(f"{name}: reserved row-provenance column already exists")
+    table.frame[flag] = 1
+    table.metadata[flag] = {"kind": "numeric", "label": ("Source: " + name)[:80],
+                            "format": "%8.0g", "values": {0: "No", 1: "Yes"}, "generated_source": name}
+    table.lineage[flag] = []
+    return table
+
+
+def _fill_source_flags(table: _Table) -> None:
+    for column in table.frame:
+        if table.metadata[column].get("generated_source"):
+            table.frame[column] = table.frame[column].fillna(0).astype("int8")
+
+
+def _reshape(group: dict, table: _Table) -> tuple[_Table, dict]:
+    ident, keys, activities = group["id"], group["id_keys"], group["activity_key"]
+    if set(keys) & (set(activities) | set(group["values"])):
+        raise PlanError(f"{ident}: reshape identifiers cannot also be activities or values")
+    values = list(dict.fromkeys(group["values"] + activities))
+    if any(c not in table.frame for c in keys + values):
+        raise PlanError(f"{ident}: reshape names an unavailable column")
+    if any(_source_flag(c) for c in keys + values):
+        raise PlanError(f"{ident}: provenance flags cannot be reshape identifiers or values")
+    _unique(table, keys + activities, ident + " person/activity identity")
+    frame = table.frame
+    constant = [c for c in frame if c not in keys + values]
+    flags = [c for c in constant if table.metadata[c].get("generated_source")]
+    constants = [c for c in constant if c not in flags]
+    grouped = frame.groupby(keys, sort=False, dropna=False)
+    if constants and grouped[constants].nunique(dropna=False).gt(1).any().any():
+        raise PlanError(f"{ident}: non-reshaped columns vary within person/time identifiers; list every varying activity column")
+    slots = frame[activities].drop_duplicates().sort_values(activities, kind="stable")
+    slot_count = len(slots)
+    output_columns = len(keys) + len(constant) + len(values) * slot_count
+    persons = frame[keys].drop_duplicates().reset_index(drop=True)
+    if len(persons) > MAX_ROWS or len(persons) * output_columns > MAX_CELLS or output_columns > 32767:
+        raise PlanError(f"{ident}: projected reshape exceeds row/cell/column limits")
+    wide = frame[keys + constants].drop_duplicates(keys).reset_index(drop=True)
+    metadata = {c: dict(table.metadata[c]) for c in wide}
+    lineage = {c: list(table.lineage[c]) for c in wide}
+    for flag in flags:
+        totals = grouped[flag].max().reset_index()
+        wide = wide.merge(totals, on=keys, validate="1:1", sort=False)
+        metadata[flag], lineage[flag] = dict(table.metadata[flag]), list(table.lineage[flag])
+    # Temporary integer row identities stay in memory only. Real activity values
+    # are preserved in the widened columns, never included in aggregate reports.
+    row_ids = grouped.ngroup()
+    identity_rows = pd.DataFrame({"row": row_ids})
+    slot_codes = pd.MultiIndex.from_frame(frame[activities])
+    checks = 0
+    for slot, activity_tuple in enumerate(slots.itertuples(index=False, name=None), 1):
+        mask = slot_codes == activity_tuple
+        positions = identity_rows.loc[mask, "row"].to_numpy()
+        for column in values:
+            name = reshape_name(column, slot)
+            if name in wide:
+                raise PlanError(f"{ident}: reshape generated a colliding variable name")
+            info = table.metadata[column]
+            widened = pd.Series("" if info["kind"] == "string" else float("nan"), index=wide.index)
+            original = frame.loc[mask, column].reset_index(drop=True)
+            widened.iloc[positions] = original.to_numpy()
+            copied = widened.iloc[positions].reset_index(drop=True)
+            equal = copied.eq(original) | (copied.isna() & original.isna())
+            if not equal.all():
+                raise PlanError(f"{ident}: reshape failed its value-preservation check")
+            wide[name] = widened
+            metadata[name] = dict(info)
+            lineage[name] = [{**source, "reshape_slot": slot} for source in table.lineage[column]]
+            checks += len(original)
+    result = _Table(wide, metadata, lineage, set(table.sources))
+    _unique(result, keys, ident + " reshaped identity")
+    return result, {"id": ident, "operation": "reshape", "input_rows": len(frame),
+                    "rows": len(wide), "slot_count": slot_count, "id_keys": keys,
+                    "activity_key": activities, "values": group["values"],
+                    "preserved_cells": checks, "row_key_unique": True}
+
+
+def _reconcile_population(spec: dict, output: _Table, paths: dict, file_rows: dict) -> dict:
+    keys = spec["person_key"] + spec["time_key"]
+    _unique(output, keys, spec["output"] + " final person identity")
+    expected = []
+    sources = []
+    source_identities = []
+    for entry in spec["population"]:
+        source = _read(paths[entry["file"]])
+        for key in entry["key"]:
+            if key not in source.frame or _missing(source.frame[key], source.metadata[key]["kind"]).any():
+                raise PlanError(f"{entry['file']}: population identity is missing or unavailable")
+        identity = source.frame[entry["key"]].rename(columns=dict(zip(entry["key"], entry["output_key"]))).copy()
+        for source_key, output_key in zip(entry["key"], entry["output_key"]):
+            if source.metadata[source_key]["kind"] != output.metadata[output_key]["kind"]:
+                raise PlanError(f"{entry['file']}: population key type does not match final identity")
+        for column, value in entry.get("constants", {}).items():
+            if ("string" if isinstance(value, str) else "numeric") != output.metadata[column]["kind"]:
+                raise PlanError(f"{entry['file']}: population constant type does not match final identity")
+            identity[column] = value
+        identity = identity[keys].drop_duplicates()
+        expected.append(identity)
+        source_identities.append((entry["file"], pd.MultiIndex.from_frame(identity)))
+        sources.append({"file": entry["file"], "source_rows": len(source.frame), "distinct_person_periods": len(identity)})
+    def scope(name):
+        row = file_rows[name]
+        return tuple(" ".join(row[field].split()).casefold() for field in ("population", "period"))
+    def canonical_duplicate(name):
+        row = file_rows[name]
+        return row["duplicate_of"] if row.get("exclusion_reason") == "duplicate" else name
+    certified_pairs = {frozenset((row["file"], row["covered_by"])) for row in file_rows.values()
+                       if row.get("exclusion_reason") == "covered_by_combined"}
+    # Similar/reused numeric identifiers must not collapse distinct samples.
+    # Coverage permits a component to overlap its combined export, but two
+    # distinct component populations still need separate identities even when
+    # both happen to match the same already-combined file.
+    for index, (left_name, left_index) in enumerate(source_identities):
+        for right_name, right_index in source_identities[index + 1:]:
+            if scope(left_name) == scope(right_name):
+                continue
+            pair = frozenset((canonical_duplicate(left_name), canonical_duplicate(right_name)))
+            if len(pair) == 1 or pair in certified_pairs:
+                continue
+            overlap = len(left_index.intersection(right_index))
+            if overlap:
+                raise PlanError(f"{spec['output']}: {left_name} and {right_name} describe different populations or periods but share {overlap} final identities; use an explicit sample/period namespace and append separate people rather than merge reused identifiers")
+    universe = pd.concat(expected, ignore_index=True).drop_duplicates()
+    comparison = universe.merge(output.frame[keys], on=keys, how="outer", indicator=True, validate="1:1")
+    counts = comparison["_merge"].value_counts()
+    missing, extra = int(counts.get("left_only", 0)), int(counts.get("right_only", 0))
+    check = {"output": spec["output"], "unit": spec["unit"], "row_key": keys,
+             "expected": len(universe), "actual": len(output.frame), "missing": missing, "extra": extra,
+             "matched": int(counts.get("both", 0)), "sources": sources,
+             "status": "passed" if not missing and not extra else "blocked"}
+    return check
 
 
 def _combine_metadata(tables: list[_Table], issues: list[dict], ident: str) -> tuple[dict, dict]:
@@ -373,19 +640,31 @@ def _merge(group: dict, tables: list[_Table], issues: list[dict]) -> tuple[_Tabl
     check = {"id": group["id"], "operation": "merge", "cardinality": card,
              "left_unique": l_unique, "right_unique": r_unique,
              "matched": int(counts.get("both", 0)), "left_only": int(counts.get("left_only", 0)),
-             "right_only": int(counts.get("right_only", 0)), "rows": len(frame)}
+             "right_only": int(counts.get("right_only", 0)), "rows": len(frame),
+             "unmatched_policy": group.get("unmatched_policy", "all")}
     if not check["matched"]:
         raise PlanError(f"{group['id']}: zero matched rows ({check['left_only']} left-only, {check['right_only']} right-only); the proposed keys do not establish a merge")
+    if group.get("unmatched_policy") == "master":
+        check["excluded_right_only"] = check["right_only"]
+        check["unmatched_reason"] = group["unmatched_reason"]
+        frame = frame.loc[frame[indicator] != "right_only"].copy()
+        check["rows"] = len(frame)
     if check["left_only"] or check["right_only"]:
-        issues.append({"severity": "review", "message": f"{group['id']}: merge has {check['matched']} matched, {check['left_only']} left-only and {check['right_only']} right-only rows; all rows are retained, but join coverage needs review"})
+        retained = "right-only rows are excluded under the declared master policy" if group.get("unmatched_policy") == "master" else "all rows are retained"
+        issues.append({"severity": "review", "message": f"{group['id']}: merge has {check['matched']} matched, {check['left_only']} left-only and {check['right_only']} right-only rows; {retained}, but join coverage needs review"})
     for col in common:
         rhs = remap[col]
+        if metadata[col].get("generated_source"):
+            frame[col] = frame[[col, rhs]].max(axis=1)
+            continue
         lm, rm = _missing(frame[col], metadata[col]["kind"]), _missing(frame[rhs], metadata[col]["kind"])
         if ((~lm & ~rm) & ~frame[col].eq(frame[rhs])).any():
             raise PlanError(f"{group['id']}: populated shared values conflict in {col}; provide explicit renames")
         frame[col] = frame[col].where(~lm, frame[rhs])
     frame = frame.drop(columns=[indicator, *remap.values()])
-    return _Table(frame, metadata, lineage, left.sources | right.sources), check
+    result = _Table(frame, metadata, lineage, left.sources | right.sources)
+    _fill_source_flags(result)
+    return result, check
 
 
 def _append(group: dict, tables: list[_Table], issues: list[dict]) -> tuple[_Table, dict]:
@@ -395,6 +674,7 @@ def _append(group: dict, tables: list[_Table], issues: list[dict]) -> tuple[_Tab
         raise PlanError(f"{group['id']}: projected append exceeds row/cell limits")
     frame = pd.concat([t.frame for t in tables], ignore_index=True, sort=False)
     table = _Table(frame, metadata, lineage, set().union(*(t.sources for t in tables)))
+    _fill_source_flags(table)
     _unique(table, group["row_key"], group["id"])
     return table, {"id": group["id"], "operation": "append", "input_rows": [len(t.frame) for t in tables],
                    "rows": len(frame), "row_key": group["row_key"], "row_key_unique": True}
@@ -405,6 +685,7 @@ def _measure(plan: dict, stata_dir: Path, *, expected_source_fingerprints: dict 
     try:
         paths = _inventory(Path(stata_dir))
         validate_plan(plan, list(paths))
+        v2 = plan.get("schema_version", 1) == 2
         result["plan_sha256"] = hashlib.sha256(_canonical(plan).encode("utf-8")).hexdigest()
         result["issues"] = list(plan.get("issues", []))
         result["issues"] += [{"severity": "blocking", "message": f"{r['file']}: disposition is unresolved", "files": [r["file"]]}
@@ -425,17 +706,68 @@ def _measure(plan: dict, stata_dir: Path, *, expected_source_fingerprints: dict 
         for row in plan["files"]:
             if row.get("exclusion_reason") == "duplicate" and fingerprints[row["file"]] != fingerprints[row["duplicate_of"]]:
                 raise PlanError(f"{row['file']}: duplicate exclusion is not supported by full-byte equality")
+        if v2:
+            result["schema_version"] = 2
+            result["output_specs"] = plan["output_specs"]
+            result["file_decisions"] = plan["files"]
+            result["population_reconciliation"] = []
+            result["row_provenance"] = {f"gld_src{index:03d}": name for index, name in enumerate(sorted(paths), 1)
+                                        if next(r for r in plan["files"] if r["file"] == name)["disposition"] == "include"}
+            if plan.get("coverage_checks"):
+                tool_spec = importlib.util.spec_from_file_location("assembly_coverage_tools", Path(__file__).with_name("assembly_tools.py"))
+                coverage_tools = importlib.util.module_from_spec(tool_spec)
+                tool_spec.loader.exec_module(coverage_tools)
+                result["coverage_checks"] = []
+                for coverage_check in plan["coverage_checks"]:
+                    checked = coverage_tools.check_combined_coverage(Path(stata_dir), coverage_check)
+                    result["coverage_checks"].append(checked)
+                    if checked.get("status") != "covered":
+                        raise PlanError(f"{coverage_check['id']}: current combined-file coverage did not pass")
+        covered_lineage = {}
+        if v2:
+            for row in plan["files"]:
+                reason = row.get("exclusion_reason")
+                if reason not in {"covered_by_combined", "duplicate"}:
+                    continue
+                component = _read(paths[row["file"]])
+                if reason == "duplicate":
+                    # Full-byte equality was checked above. Preserve completed
+                    # workbook metadata filed under either duplicate filename.
+                    target_name = row["duplicate_of"]
+                    mapping = {column: column for column in component.frame}
+                else:
+                    coverage = next(check for check in plan["coverage_checks"] if check["id"] == row["coverage_check"])
+                    target_name = row["covered_by"]
+                    mapping = dict(zip(coverage["component_key"], coverage["combined_key"]))
+                    mapping.update(coverage["columns"])
+                target = covered_lineage.setdefault(target_name, {})
+                for original, combined in mapping.items():
+                    target.setdefault(combined, []).extend(component.lineage[original])
         remaining = Counter(ref for g in plan["groups"] for ref in g["inputs"])
         remaining.update(plan["outputs"])
         built: dict[str, _Table] = {}
         def get(ref):
-            return built[ref] if ref in built else _read(paths[ref])
+            if ref in built:
+                return built[ref]
+            table = _read(paths[ref])
+            for column, contributors in covered_lineage.get(ref, {}).items():
+                for contributor in contributors:
+                    if contributor not in table.lineage[column]:
+                        table.lineage[column].append(contributor)
+            if v2:
+                flag = next(flag for flag, source in result["row_provenance"].items() if source == ref)
+                _add_source_flag(table, ref, flag)
+            return table
         for group in plan["groups"]:
             tables = [_prepare(get(ref), group, ref) for ref in group["inputs"]]
             if group["operation"] == "merge":
                 table, check = _merge(group, tables, result["issues"])
-            else:
+            elif group["operation"] == "append":
                 table, check = _append(group, tables, result["issues"])
+                if v2:
+                    result["issues"].append({"severity": "review", "message": f"{group['id']}: appended samples or periods retain their original weights; confirm that weights, strata and sampling units are comparable before pooled analysis. No weight adjustment was made."})
+            else:
+                table, check = _reshape(group, tables[0])
             if group.get("row_key"):
                 _unique(table, group["row_key"], group["id"])
             _bounds(table.frame)
@@ -447,9 +779,23 @@ def _measure(plan: dict, stata_dir: Path, *, expected_source_fingerprints: dict 
                     built.pop(ref, None)
         output_tables = {ref: get(ref) for ref in plan["outputs"]}
         for ref, table in output_tables.items():
+            spec = None
+            if v2:
+                spec = next(s for s in plan["output_specs"] if s["output"] == ref)
+                absent = [c for c in spec["weight_columns"] + spec["design_columns"] if c not in table.frame]
+                if absent:
+                    raise PlanError(f"{ref}: declared weight/design columns are absent")
+                reconciliation = _reconcile_population(spec, table, paths, {row["file"]: row for row in plan["files"]})
+                result["population_reconciliation"].append(reconciliation)
+                if reconciliation["status"] != "passed":
+                    raise PlanError(f"{ref}: final population differs from source identities ({reconciliation['missing']} missing, {reconciliation['extra']} extra)")
             result["outputs"].append({"id": ref, "rows": len(table.frame), "columns": list(table.frame),
                                       "sources": sorted(table.sources), "lineage": table.lineage,
                                       "reusable_sources": [r["file"] for r in plan["files"] if r.get("reusable") and r["file"] in table.sources]})
+            if spec is not None:
+                result["outputs"][-1].update({"unit": spec["unit"], "person_key": spec["person_key"], "time_key": spec["time_key"],
+                    "row_key": spec["person_key"] + spec["time_key"], "weight_columns": spec["weight_columns"],
+                    "design_columns": spec["design_columns"], "metadata_sources": sorted({origin["dataset"] for origins in table.lineage.values() for origin in origins} - table.sources), "row_provenance": {flag: source for flag, source in result["row_provenance"].items() if flag in table.frame}})
         # No successful result can refer to inputs that changed during analysis.
         if any(_fingerprint(paths[n]) != fp for n, fp in fingerprints.items()):
             raise PlanError("raw source changed during assembly; rerun against a stable input snapshot")
@@ -490,6 +836,29 @@ def _write_report(root: Path, result: dict) -> None:
         lines += [f"- {o['id']}: {o['rows']:,} rows; sources: {', '.join(o['sources'])}" for o in result["outputs"]]
     else:
         lines.append("No current completed assembly is available from this run.")
+    if result.get("groups"):
+        lines += ["", "## Assembly operations", ""]
+        for check in result["groups"]:
+            if check["operation"] == "merge":
+                lines.append(f"- {check['id']}: merge {check['cardinality']}; {check['matched']:,} matched, {check['left_only']:,} master-only, {check['right_only']:,} using-only; {check['rows']:,} output rows.")
+                if check.get("excluded_right_only"):
+                    lines.append(f"  Excluded {check['excluded_right_only']:,} using-only records: {check['unmatched_reason']}")
+            elif check["operation"] == "append":
+                lines.append(f"- {check['id']}: append {', '.join(str(n) for n in check['input_rows'])} source rows; {check['rows']:,} output rows.")
+            else:
+                lines.append(f"- {check['id']}: reshape {check['input_rows']:,} activity rows into {check['rows']:,} person/period rows; {check['slot_count']:,} activity slots; {check['preserved_cells']:,} cells checked.")
+    if result.get("file_decisions"):
+        lines += ["", "## File decisions", ""]
+        lines += [f"- {r['file']}: {r['disposition']} ({r['role']}); {r.get('exclusion_reason', r['evidence'])}" for r in result["file_decisions"]]
+    if result.get("population_reconciliation"):
+        lines += ["", "## Population reconciliation", "", "| Output | Expected identities | Final rows | Missing | Extra |", "|---|---:|---:|---:|---:|"]
+        lines += [f"| {c['output']} | {c['expected']:,} | {c['actual']:,} | {c['missing']:,} | {c['extra']:,} |" for c in result["population_reconciliation"]]
+    if result.get("row_provenance"):
+        lines += ["", "## Record sources", "", "Each flag is 1 when that raw file contributes to the assembled record and 0 otherwise.", ""]
+        lines += [f"- `{flag}`: {name}" for flag, name in result["row_provenance"].items()]
+    if result.get("output_specs"):
+        lines += ["", "## Final observation units", ""]
+        lines += [f"- {s['output']}: {s['unit']}; identity: {', '.join(s['person_key'] + s['time_key'])}; weights: {', '.join(s['weight_columns']) or 'none declared'}; design: {', '.join(s['design_columns']) or 'none declared'}" for s in result["output_specs"]]
     lines += [f"- {i['severity']}: {i['message']}" for i in result.get("issues", [])]
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -551,10 +920,21 @@ def _write_dataset(table: _Table, path: Path) -> None:
     for col, meta in table.metadata.items():
         if meta["kind"] == "string":
             frame[col] = frame[col].fillna("")
-    pyreadstat.write_dta(frame, str(path), version=15,
-                        column_labels={c: m["label"] for c, m in table.metadata.items()},
-                        variable_value_labels={c: m["values"] for c, m in table.metadata.items() if m["values"]},
-                        variable_format={c: m["format"] for c, m in table.metadata.items() if m["format"]})
+    labels = {c: m["label"] for c, m in table.metadata.items()}
+    values = {c: m["values"] for c, m in table.metadata.items() if m["values"]}
+    formats = {c: m["format"] for c, m in table.metadata.items() if m["format"]}
+    if any(c.startswith("_") for c in frame):
+        # ReadStat's writer rejects legal Stata import names such as _v1.
+        # Pandas preserves them. Supply original formats explicitly, then use
+        # the identical readback checks below rather than trusting either writer.
+        from pandas.io.stata import StataWriterUTF8
+        writer = StataWriterUTF8(path, frame, write_index=False, version=118,
+                                 variable_labels=labels, value_labels=values)
+        writer.fmtlist = [formats.get(column, default) for column, default in zip(frame, writer.fmtlist)]
+        writer.write_file()
+    else:
+        pyreadstat.write_dta(frame, str(path), version=15, column_labels=labels,
+                            variable_value_labels=values, variable_format=formats)
     actual, meta = _PROFILES.read_dta(path)
     if list(actual) != list(frame) or len(actual) != len(frame):
         raise PlanError("written dataset changed names or row count")

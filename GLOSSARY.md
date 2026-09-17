@@ -327,7 +327,7 @@ receives descriptions and aggregate results rather than respondent rows. Its
 plan and issues are recorded in `relationship-plan.json` and `.md`, and its
 session outcome is in `relationship-agent.json`.
 
-**Named group.** A merge or append step with a descriptive name. Its inputs
+**Named group.** A merge, append or activity-reshape step with a descriptive name. Its inputs
 can be raw files or earlier groups, so a plan can merge the modules for each
 month before appending the monthly results.
 
@@ -347,7 +347,7 @@ renamed column retains its original name in this record.
 
 **Applicability pass.** The GLD variable search after assembly. Each output
 gets an independent search using its actual names, labels, category definitions
-and profile summaries. The proposals are recorded under
+and profile summaries, with completed workbook labels linked through source history. The proposals are recorded under
 `metadata/assembled-applicability/` and in a separate workbook for review.
 `assembled-applicability.md` summarizes all outputs. A match in one output does
 not end the search in another output or decide which raw datasets to retain.
@@ -361,3 +361,23 @@ The earlier `assembly_agent.json`, `assembly_agent_journal.json` and top-level
 `variable_applicability.json` belong to the legacy workflow. Existing local
 relationship reports and Stata scripts remain available when the new planner
 is skipped; they do not establish a current published assembly.
+
+
+**Person-period identity.** The person identifier together with the actual month,
+wave or interview period needed to distinguish repeat observations of that person.
+
+**Population reconciliation.** A local check that the assembled identities match
+the union of the declared raw population sources, with no missing or extra people.
+
+**Activity reshape.** Putting multiple activity/job records into separate columns
+within each person or person-period, preserving the activity identifiers and values.
+
+**Combined-file coverage check.** Comparing each component's identities and required
+nonmissing values with a proposed combined export before replacing the component.
+
+**Workbook metadata overlay.** Using workbook labels, source and review status to
+interpret columns without writing those labels into the underlying datasets.
+
+**Stata reproduction receipt.** `assembly-stata.json` records whether the do-file
+was generated, actually verified against Python outputs, failed, or is no longer
+current. Generation alone is not verification.

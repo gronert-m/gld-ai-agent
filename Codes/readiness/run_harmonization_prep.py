@@ -24,11 +24,13 @@ The workflow is relationship-first:
      document-based label proposals. Raw data are never overwritten.
   2. The paid relationship agent describes each file's module, observation
      unit, population and period. It proposes named groups with explicit
-     merge/append operations; every source has a recorded disposition.
+     merge/append/reshape operations; every source has a recorded disposition.
   3. Local Python tools test the complete plan, then build and read back
      actual assembled datasets under Work. Unsafe or unresolved plans are
      reported as blocked and cannot feed later GLD matching.
-  4. Only after successful assembly, a separate paid step searches each final
+  4. Generate a reproducible Stata do-file. --verify-assembly runs it and
+     compares its actual outputs with the Python assembly.
+  5. Only after successful assembly, a separate paid step searches each final
      output for GLD variables. Its report keeps all contributing source
      columns, and proposals go into a separate assembled-data workbook.
 
@@ -2491,18 +2493,23 @@ ASSEMBLED_MAPPING_STEP = "find GLD variables in assembled data"
 
 
 def _assembly_issues(result: dict) -> None:
-    for issue in result.get("issues") or []:
+    issues = sorted(result.get("issues") or [],
+                    key=lambda item: 0 if isinstance(item, dict) and item.get("severity") == "blocking" else 1)
+    for issue in issues[:8]:
         if isinstance(issue, dict):
             print(f"   {issue.get('severity', 'review')}: {issue.get('message', '')}",
                   flush=True)
         else:
             print(f"   {issue}", flush=True)
+    if len(issues) > 8:
+        print(f"   {len(issues) - 8} more issue(s); see the saved plan and assembly reports.", flush=True)
 
 
 def relationship_first_pass(survey: Path, metadata_dir: Path, backend: str | None,
                             *, live_flag: bool | None,
                             run_started: float,
-                            durable_out_root: Path | None = None) -> dict | None:
+                            durable_out_root: Path | None = None,
+                            workbook_path: Path | str | None = None) -> dict | None:
     """Understand every source, validate an explicit plan, then publish data.
 
     None means the optional agent was skipped; a failed/blocked result means
@@ -2511,6 +2518,24 @@ def relationship_first_pass(survey: Path, metadata_dir: Path, backend: str | Non
     """
     ui.step(RELATIONSHIP_PLAN_STEP)
     assembly_dir = metadata_dir.parent / "assembly"
+    # Retire completion receipts independently before cleanup can fail on a
+    # locked report. One edited/unsafe artifact must not preserve the other's
+    # old success marker for this run.
+    engine, engine_error = _load_step_module("assembly_plan", "relationships")
+    artifacts, artifact_error = _load_step_module("assembly_artifacts", "relationships")
+    retirement_errors = []
+    for module, method, detail in ((engine, "invalidate_outputs", engine_error),
+                                    (artifacts, "invalidate", artifact_error)):
+        try:
+            if module is None:
+                raise ValueError(f"Assembly module unavailable: {detail}")
+            getattr(module, method)(assembly_dir)
+        except (OSError, ValueError) as exc:
+            retirement_errors.append(str(exc))
+    if retirement_errors:
+        board_row("FAIL", ASSEMBLY_EXECUTE_STEP,
+                  "could not retire prior assembly: " + "; ".join(retirement_errors))
+        return {"status": "failed", "outputs": []}
     try:
         _remove_current_outputs(metadata_dir, (
             "relationship-plan.json", "relationship-plan.md",
@@ -2525,13 +2550,8 @@ def relationship_first_pass(survey: Path, metadata_dir: Path, backend: str | Non
                          "variable_completeness.csv", "variable_completeness.md"):
             for old in scoped.rglob(filename):
                 old.unlink()
-        engine, why_not = _load_step_module("assembly_plan", "relationships")
-        if engine is None:
-            board_row("FAIL", ASSEMBLY_EXECUTE_STEP, f"module unavailable: {why_not}")
-            return {"status": "failed", "outputs": []}
-        engine.invalidate_outputs(assembly_dir)
     except (OSError, ValueError) as exc:
-        board_row("FAIL", ASSEMBLY_EXECUTE_STEP, f"could not retire prior assembly: {exc}")
+        board_row("FAIL", ASSEMBLY_EXECUTE_STEP, f"could not retire prior reports: {exc}")
         return {"status": "failed", "outputs": []}
     stata_dir = _find_stata_dir(survey)
     datasets = sorted(stata_dir.glob("*.dta")) if stata_dir else []
@@ -2565,7 +2585,8 @@ def relationship_first_pass(survey: Path, metadata_dir: Path, backend: str | Non
         "and monitors requests between turns; an active request may finish "
         "after that budget. Local assembly can take additional time.\n\n"
         "The model can read survey documents and receives dataset descriptions "
-        "and aggregate test results. Respondent rows are processed locally."
+        "and aggregate test results. Workbook labels include their source and review "
+        "status. Respondent rows are processed locally."
     )
     record = _consent_recorder(metadata_dir, survey.name)
     if live_flag is True:
@@ -2588,9 +2609,17 @@ def relationship_first_pass(survey: Path, metadata_dir: Path, backend: str | Non
             return None
     started = time.perf_counter()
     try:
+        labels, why_not = _load_step_module("workbook_metadata", "varprofile")
+        if labels is None:
+            raise ValueError(f"Workbook metadata reader unavailable: {why_not}")
+        snapshot = labels.load_metadata(survey, workbook_path=workbook_path,
+            output_roots=(durable_out_root or metadata_dir.parent, metadata_dir.parent))
+        labels.assert_unchanged(snapshot)
         proposed = module.run_session(
             survey, metadata_dir, stata_dir=stata_dir,
-            provider="company" if backend == "wb_gateway" else "anthropic")
+            provider="company" if backend == "wb_gateway" else "anthropic",
+            workbook_metadata=snapshot)
+        labels.assert_unchanged(snapshot)
     except Exception as exc:
         board_row("FAIL", RELATIONSHIP_PLAN_STEP,
                   f"{type(exc).__name__}: {exc}", format_elapsed(time.perf_counter() - started))
@@ -2615,6 +2644,9 @@ def relationship_first_pass(survey: Path, metadata_dir: Path, backend: str | Non
         board_row("FAIL", RELATIONSHIP_PLAN_STEP,
                   "the plan has no ready preview tied to the current source files")
         return {"status": "failed", "outputs": []}
+    if preview.get("workbook_metadata") != labels.metadata_reference(snapshot):
+        board_row("FAIL", RELATIONSHIP_PLAN_STEP, "the plan preview does not match the current label workbook")
+        return {"status": "failed", "outputs": []}
     board_row("ok", RELATIONSHIP_PLAN_STEP,
               f"{len(plan.get('groups') or [])} named operation(s); "
               f"{len(plan.get('outputs') or [])} planned output(s)",
@@ -2624,12 +2656,30 @@ def relationship_first_pass(survey: Path, metadata_dir: Path, backend: str | Non
     print("   Rechecking the plan against the source files and building the outputs.",
           flush=True)
     try:
+        labels.assert_unchanged(snapshot)
+        metadata_issues = labels.coverage_issues(snapshot, plan.get("coverage_checks", []))
+        metadata_issues += labels.assembly_issues(snapshot, preview)
+        if any(issue["severity"] == "blocking" for issue in metadata_issues):
+            _assembly_issues({"issues": metadata_issues})
+            raise ValueError("Workbook definitions conflict across the proposed assembly")
         result = engine.execute_plan(
             plan, stata_dir, assembly_dir,
             expected_source_fingerprints=preview["source_fingerprints"],
             durable_output_dir=(durable_out_root / "assembly"
                                 if durable_out_root else assembly_dir))
+        labels.assert_unchanged(snapshot)
+        actual_issues = labels.assembly_issues(snapshot, result)
+        if any(issue["severity"] == "blocking" for issue in actual_issues):
+            _assembly_issues({"issues": actual_issues})
+            raise ValueError("Workbook definitions conflict in the assembled output")
+        result.setdefault("issues", []).extend(actual_issues)
+        result["_workbook_metadata"] = snapshot
+        result["_plan"] = plan
     except Exception as exc:
+        try:
+            engine.invalidate_outputs(assembly_dir)
+        except (OSError, ValueError):
+            board_row("FAIL", ASSEMBLY_EXECUTE_STEP, "could not retire the assembly receipt")
         board_row("FAIL", ASSEMBLY_EXECUTE_STEP, f"{type(exc).__name__}: {exc}")
         return {"status": "failed", "outputs": []}
     if not isinstance(result, dict):
@@ -2680,7 +2730,8 @@ def assembled_applicability_pass(survey: Path, metadata_dir: Path,
         "Each output is checked independently, so a match in one sample "
         "does not hide another sample. The report records contributing raw "
         "files and columns. Suggestions go into a separate assembled-data "
-        "workbook for review.\n\n"
+        "workbook for review. Available workbook labels are used with their "
+        "source and uncertainty; raw data are unchanged.\n\n"
         "Allow one paid request per output; saved answers may be reused and "
         "retries may add requests. The model receives names, labels, category "
         "definitions and profile summaries; individual responses stay local."
@@ -2707,7 +2758,8 @@ def assembled_applicability_pass(survey: Path, metadata_dir: Path,
     try:
         result = helper.run(
             survey, metadata_dir, assembly, matching.build_adapter(backend),
-            durable_metadata_dir=durable_metadata_dir or metadata_dir)
+            durable_metadata_dir=durable_metadata_dir or metadata_dir,
+            workbook_metadata=assembly.get("_workbook_metadata"))
     except Exception as exc:
         board_row("FAIL", ASSEMBLED_MAPPING_STEP, f"{type(exc).__name__}: {exc}")
         return
@@ -2729,7 +2781,8 @@ def run_relationship_workflow(args, survey: Path, metadata_dir: Path,
     assembly = relationship_first_pass(survey, metadata_dir, backend,
                                        live_flag=args.assemble_live,
                                        run_started=run_started,
-                                       durable_out_root=durable_out_root)
+                                       durable_out_root=durable_out_root,
+                                       workbook_path=getattr(args, "workbook", None))
     if assembly is None:
         # A declined planner still permits the existing read-only local report.
         # Its proposed script is not an executed assembly and cannot feed GLD matching.
@@ -2750,9 +2803,38 @@ def run_relationship_workflow(args, survey: Path, metadata_dir: Path,
             board_row("skip", VERIFY_STEP, "the current relationships check failed")
     elif assembly.get("status") == "assembled":
         board_row("skip", INTERPRET_STEP, "relationships were tested in the explicit plan")
-        if args.verify_assembly or args.write_assembly:
-            print("   The named plan was executed and its outputs checked in Python; "
-                  "legacy Stata-script flags apply only to the fallback report.")
+        module, why_not = _load_step_module("assembly_artifacts", "relationships")
+        labels, _ = _load_step_module("workbook_metadata", "varprofile")
+        ui.step("reproduce assembly in Stata")
+        try:
+            if module is None or labels is None:
+                raise ValueError(f"Assembly script modules unavailable: {why_not}")
+            labels.assert_unchanged(assembly["_workbook_metadata"])
+            executable, _ = find_stata() if args.verify_assembly else (None, "")
+            reproduced = module.publish(assembly["_plan"], assembly,
+                _find_stata_dir(survey), metadata_dir.parent / "assembly",
+                durable_output_dir=(durable_out_root or metadata_dir.parent) / "assembly",
+                stata_executable=executable, verify=args.verify_assembly,
+                timeout=VERIFY_TIMEOUT_SECONDS,
+                workbook_reference=labels.metadata_reference(assembly["_workbook_metadata"]))
+            labels.assert_unchanged(assembly["_workbook_metadata"])
+            _assembly_issues(reproduced)
+            status = reproduced["status"]
+            board_row("ok" if status == "verified" else "review" if status == "generated" else "FAIL",
+                      VERIFY_STEP, f"Stata do-file: {status}; see assembly/assembly-stata.md")
+            if status == "failed":
+                assembly = {"status": "failed", "outputs": []}
+        except Exception as exc:
+            board_row("FAIL", VERIFY_STEP, f"Stata reproduction failed: {type(exc).__name__}")
+            try:
+                if module is not None:
+                    module.invalidate(metadata_dir.parent / "assembly")
+                engine, _ = _load_step_module("assembly_plan", "relationships")
+                if engine is not None:
+                    engine.invalidate_outputs(metadata_dir.parent / "assembly")
+            except (OSError, ValueError):
+                board_row("FAIL", VERIFY_STEP, "could not retire a prior result; edited files were preserved")
+            assembly = {"status": "failed", "outputs": []}
     assembled_applicability_pass(survey, metadata_dir, backend, assembly,
                                  live_flag=args.applicability_live,
                                  durable_metadata_dir=(durable_out_root / "metadata"
@@ -2832,8 +2914,8 @@ def main(argv: list[str] | None = None) -> int:
                              "more than one")
     parser.add_argument("--verify-assembly", dest="verify_assembly",
                         action="store_true",
-                        help="verify the legacy fallback assembly by running its "
-                             "VERIFY twin in Stata. Free and local: no model "
+                        help="verify the generated assembly in Stata and compare its outputs; "
+                             "use the VERIFY twin for the legacy fallback. No model "
                              "call, and nothing outside Work is written. "
                              "Passing this flag IS the consent, so it does "
                              "not ask")

@@ -11,6 +11,19 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import assembly_plan as ap
+import assembly_contract
+
+
+@pytest.fixture(autouse=True)
+def validate_engine_result_contract(monkeypatch):
+    """Every fixture result must satisfy the shared public result contract."""
+    for name in ("preview_plan", "execute_plan"):
+        original = getattr(ap, name)
+        def validated(*args, _original=original, **kwargs):
+            result = _original(*args, **kwargs)
+            assembly_contract.validate("assembly-result", result)
+            return result
+        monkeypatch.setattr(ap, name, validated)
 
 
 def write(folder, name, values, **kwargs):
@@ -466,3 +479,404 @@ def test_oversized_metadata_preflight_never_loads_source_values(tmp_path, monkey
         ap._read(tmp_path / "large.dta")
     assert metadata_calls == [{"metadataonly": True, "disable_datetime_conversion": True}]
     assert full_calls == []
+
+
+# V2 specifies the final grain and respondent universe independently of the DAG.
+def v2(groups, files, output, *, person_key=None, time_key=None, populations=None):
+    files = [{**row, "role": row.get("role", "population")} for row in files]
+    time_key = time_key or []
+    person_key = person_key or ["id"]
+    for group in groups:
+        if group["operation"] == "merge":
+            group.setdefault("unmatched_policy", "all")
+            group.setdefault("unmatched_reason", "Retain all respondent records")
+    return {"schema_version": 2, "files": files, "groups": groups, "outputs": [output],
+            "coverage_checks": [], "issues": [], "output_specs": [{"output": output,
+            "unit": "person_period" if time_key else "person", "person_key": person_key,
+            "time_key": time_key, "population": populations or [
+                {"file": row["file"], "key": person_key + time_key,
+                 "output_key": person_key + time_key, "constants": {}}
+                for row in files if row["role"] == "population"],
+            "weight_columns": [], "design_columns": [], "evidence": "complete survey roster"}]}
+
+
+def reshape_group(**kwargs):
+    return {"id": "persons", "label": "All activities per person", "operation": "reshape",
+            "inputs": ["a.dta"], "observation_unit": "person", "evidence": "Activity serial within person",
+            "id_keys": ["id"], "activity_key": ["activity"], "values": ["hours"], **kwargs}
+
+
+def test_v2_reshape_preserves_activity_values_labels_and_person_identity(tmp_path):
+    raw = tmp_path / "raw"
+    original = write(raw, "a.dta", {"id": ["02", "01", "01"], "activity": [2, 2, 1],
+                                      "hours": [12, 9, 40], "sex": [2, 1, 1]},
+                     column_labels={"hours": "Weekly hours"}, variable_value_labels={"activity": {1: "Main", 2: "Other"}})
+    before = original.read_bytes()
+    p = v2([reshape_group()], [file("a.dta", observation_unit="activity")], "persons")
+    result = ap.execute_plan(p, raw, tmp_path / "out")
+    assert result["status"] == "assembled", result
+    frame, metadata = pyreadstat.read_dta(result["outputs"][0]["path"])
+    frame = frame.set_index("id")
+    assert len(frame) == 2
+    assert frame.loc["01", ["hours_a001", "hours_a002"]].tolist() == [40, 9]
+    assert frame.loc["02", "hours_a002"] == 12
+    assert pd.isna(frame.loc["02", "hours_a001"])
+    assert frame.loc["01", ["activity_a001", "activity_a002"]].tolist() == [1, 2]
+    assert metadata.column_names_to_labels["hours_a001"] == "Weekly hours"
+    assert metadata.variable_value_labels["activity_a002"] == {1: "Main", 2: "Other"}
+    assert frame.gld_src001.tolist() == [1, 1]
+    assert result["groups"][0]["slot_count"] == 2
+    assert result["groups"][0]["preserved_cells"] == 6
+    assert result["outputs"][0]["lineage"]["hours_a002"][0]["reshape_slot"] == 2
+    assert result["population_reconciliation"][0]["missing"] == 0
+    assert original.read_bytes() == before
+
+
+def test_v2_rotation_panel_reshape_is_unique_per_person_period(tmp_path):
+    raw = tmp_path / "raw"
+    write(raw, "a.dta", {"id": [1, 1, 1], "month": [1, 1, 2], "activity": [1, 2, 1], "hours": [10, 20, 30]})
+    p = v2([reshape_group(id_keys=["id", "month"], observation_unit="person_period")],
+           [file("a.dta", observation_unit="activity")], "persons", time_key=["month"])
+    result = ap.preview_plan(p, raw)
+    assert result["status"] == "ready", result
+    assert result["outputs"][0]["row_key"] == ["id", "month"]
+    assert result["outputs"][0]["rows"] == 2
+    p["output_specs"][0].update(unit="person", time_key=[])
+    p["output_specs"][0]["population"][0].update(key=["id"], output_key=["id"])
+    assert "not unique" in messages(ap.preview_plan(p, raw))
+
+
+@pytest.mark.parametrize("values,reason", [
+    ({"id": [1, 1], "activity": [1, 1], "hours": [3, 4]}, "not unique"),
+    ({"id": [1, 1], "activity": [1, None], "hours": [3, 4]}, "missing"),
+    ({"id": [1, 1], "activity": [1, 2], "hours": [3, 4], "other": [5, 6]}, "non-reshaped columns vary"),
+    ({"id": [1], "activity": [1], "hours": [3], "hours_a001": [7]}, "colliding"),
+])
+def test_v2_reshape_blocks_lossy_or_ambiguous_inputs(tmp_path, values, reason):
+    raw = tmp_path / "raw"
+    write(raw, "a.dta", values)
+    p = v2([reshape_group()], [file("a.dta", observation_unit="activity")], "persons")
+    result = ap.preview_plan(p, raw)
+    assert result["status"] == "blocked", result
+    assert reason in messages(result)
+
+
+def test_reshape_shortens_long_names_without_colliding():
+    one = ap.reshape_name("very_long_variable_name_12345678", 1)
+    two = ap.reshape_name("very_long_variable_name_12345670", 1)
+    assert len(one) == 32
+    assert len(two) == 32
+    assert one != two
+    assert one.endswith("_a001")
+    assert ap.reshape_name("hours", 1000) == "hours_a1000"
+
+
+def test_v2_append_preserves_employed_and_nonemployed_provenance(tmp_path):
+    raw = tmp_path / "raw"
+    write(raw, "a.dta", {"id": ["01", "02"], "employed": [1, 1], "weight": [2, 3]})
+    write(raw, "b.dta", {"id": ["03"], "employed": [0], "weight": [4]})
+    p = v2([append()], [file("a.dta"), file("b.dta")], "combined")
+    p["output_specs"][0]["weight_columns"] = ["weight"]
+    result = ap.execute_plan(p, raw, tmp_path / "out")
+    assert result["status"] == "assembled", result
+    data, _ = pyreadstat.read_dta(result["outputs"][0]["path"])
+    assert data.employed.tolist() == [1, 1, 0]
+    assert data.gld_src001.tolist() == [1, 1, 0]
+    assert data.gld_src002.tolist() == [0, 0, 1]
+    assert data.weight.tolist() == [2, 3, 4]
+    assert "No weight adjustment" in messages(result)
+    assert result["population_reconciliation"][0]["expected"] == 3
+
+
+def test_v2_master_policy_excludes_reference_only_rows_and_records_reason(tmp_path):
+    raw = tmp_path / "raw"
+    write(raw, "a.dta", {"id": [1, 2], "age": [20, 30]})
+    write(raw, "b.dta", {"id": [1, 2, 3], "region": [4, 5, 6]})
+    p = v2([merge(unmatched_policy="master", unmatched_reason="Reference includes out-of-scope records")],
+           [file("a.dta"), file("b.dta", role="reference")], "joined")
+    result = ap.execute_plan(p, raw, tmp_path / "out")
+    assert result["status"] == "assembled", result
+    assert result["outputs"][0]["rows"] == 2
+    assert result["groups"][0]["excluded_right_only"] == 1
+    assert result["groups"][0]["unmatched_reason"] == "Reference includes out-of-scope records"
+    p["files"][1]["role"] = "population"
+    p["output_specs"][0]["population"].append({"file": "b.dta", "key": ["id"], "output_key": ["id"], "constants": {}})
+    blocked = ap.preview_plan(p, raw)
+    assert blocked["status"] == "blocked"
+    assert blocked["population_reconciliation"][0]["missing"] == 1
+
+
+def test_v2_outer_merge_cannot_add_people_outside_declared_population(tmp_path):
+    raw = tmp_path / "raw"
+    write(raw, "a.dta", {"id": [1]})
+    write(raw, "b.dta", {"id": [1, 2], "x": [4, 5]})
+    p = v2([merge()], [file("a.dta"), file("b.dta", role="module")], "joined")
+    result = ap.preview_plan(p, raw)
+    assert result["status"] == "blocked", result
+    assert result["population_reconciliation"][0]["extra"] == 1
+
+
+def test_v2_population_constants_disambiguate_reused_monthly_identifiers(tmp_path):
+    raw = tmp_path / "raw"
+    write(raw, "a.dta", {"id": [1]})
+    write(raw, "b.dta", {"id": [1]})
+    p = v2([append(tags={"month": {"a.dta": "January", "b.dta": "February"}}, row_key=["id", "month"])],
+           [file("a.dta"), file("b.dta")], "combined", time_key=["month"], populations=[
+               {"file": name, "key": ["id"], "output_key": ["id"], "constants": {"month": month}}
+               for name, month in [("a.dta", "January"), ("b.dta", "February")]])
+    result = ap.preview_plan(p, raw)
+    assert result["status"] == "ready", result
+    assert result["population_reconciliation"][0]["matched"] == 2
+
+
+def test_v2_identity_and_scope_fields_cannot_be_omitted(tmp_path):
+    p = v2([], [file("a.dta")], "a.dta")
+    del p["output_specs"]
+    with pytest.raises(ValueError, match="required"):
+        ap.validate_plan(p, ["a.dta"])
+    p = v2([], [file("a.dta"), file("b.dta", disposition="exclude", exclusion_reason="duplicate", duplicate_of="a.dta")], "a.dta")
+    p["output_specs"][0]["population"].pop()
+    with pytest.raises(ValueError, match="all population files"):
+        ap.validate_plan(p, ["a.dta", "b.dta"])
+
+
+def test_v2_reserved_provenance_collision_blocks(tmp_path):
+    raw = tmp_path / "raw"
+    write(raw, "a.dta", {"id": [1], "gld_src001": [99]})
+    result = ap.preview_plan(v2([], [file("a.dta")], "a.dta"), raw)
+    assert result["status"] == "blocked"
+    assert "reserved row-provenance" in messages(result)
+
+
+def test_v2_provenance_numbering_includes_excluded_inventory(tmp_path):
+    raw = tmp_path / "raw"
+    write(raw, "a.dta", {"id": [1]})
+    write(raw, "aa.dta", {"lookup": [1]})
+    write(raw, "b.dta", {"id": [2]})
+    p = v2([append()], [file("a.dta"), file("aa.dta", role="reference", disposition="exclude", exclusion_reason="reference"), file("b.dta")], "combined")
+    result = ap.preview_plan(p, raw)
+    assert result["status"] == "ready", result
+    assert result["row_provenance"] == {"gld_src001": "a.dta", "gld_src003": "b.dta"}
+
+
+def test_legal_stata_import_names_and_formats_survive_publication(tmp_path):
+    from pandas.io.stata import StataWriterUTF8
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    values = pd.DataFrame({"_id": ["001", "01"], "_v1": [1., 2.], "date": [100., 101.], "code": [1., 9.]})
+    writer = StataWriterUTF8(raw / "a.dta", values, write_index=False, version=118,
+                            variable_labels={"_v1": "Imported field", "code": "Zero-padded category"},
+                            value_labels={"_v1": {1: "Yes", 2: "No"}})
+    writer.fmtlist = ["%3s", "%8.0g", "%td", "%03.0f"]
+    writer.write_file()
+    p = v2([], [file("a.dta")], "a.dta", person_key=["_id"])
+    result = ap.execute_plan(p, raw, tmp_path / "out")
+    assert result["status"] == "assembled", result
+    frame, meta = pyreadstat.read_dta(result["outputs"][0]["path"], disable_datetime_conversion=True)
+    assert frame._id.tolist() == ["001", "01"]
+    assert frame._v1.tolist() == [1., 2.]
+    assert meta.variable_value_labels["_v1"] == {1: "Yes", 2: "No"}
+    assert meta.original_variable_types["date"] == "%td"
+    assert meta.original_variable_types["code"] == "%03.0f"
+
+
+def test_v2_combined_file_shortcut_is_rechecked_against_full_component(tmp_path):
+    raw = tmp_path / "raw"
+    write(raw, "a.dta", {"id": [1, 2], "age": [20, 30]})
+    write(raw, "b.dta", {"id": [1, 2, 3], "age": [20, 30, 40], "employed": [0, 1, 0]})
+    p = v2([], [file("a.dta", disposition="exclude", exclusion_reason="covered_by_combined",
+                     covered_by="b.dta", coverage_check="component_check"), file("b.dta")], "b.dta")
+    p["coverage_checks"] = [{"id": "component_check", "component": "a.dta", "combined": "b.dta",
+        "component_key": ["id"], "combined_key": ["id"], "columns": {"age": "age"},
+        "not_required": [], "evidence": "combined release carries full component"}]
+    preview = ap.preview_plan(p, raw)
+    assert preview["status"] == "ready", preview
+    assert preview["coverage_checks"][0]["status"] == "covered"
+    assert preview["row_provenance"] == {"gld_src002": "b.dta"}
+    assert preview["population_reconciliation"][0]["expected"] == 3
+    write(raw, "b.dta", {"id": [1, 2, 3], "age": [20, 99, 40], "employed": [0, 1, 0]})
+    blocked = ap.execute_plan(p, raw, tmp_path / "out")
+    assert blocked["status"] == "blocked", blocked
+    assert blocked["coverage_checks"][0]["columns"][1]["mismatched_values"] == 1
+    assert not list((tmp_path / "out").rglob("*.dta"))
+
+
+def test_v2_coverage_exclusion_cannot_borrow_another_components_proof():
+    p = v2([], [file("a.dta", disposition="exclude", exclusion_reason="covered_by_combined",
+                     covered_by="b.dta", coverage_check="component_check"), file("b.dta")], "b.dta")
+    p["coverage_checks"] = [{"id": "component_check", "component": "b.dta", "combined": "a.dta",
+        "component_key": ["id"], "combined_key": ["id"], "columns": {},
+        "not_required": [], "evidence": "wrong direction"}]
+    with pytest.raises(ValueError, match="exact excluded component"):
+        ap.validate_plan(p, ["a.dta", "b.dta"])
+
+
+def test_v2_reshape_composite_activity_key_preserves_code_strings_without_disclosure(tmp_path):
+    raw = tmp_path / "raw"
+    secret = "ACTIVITY-SENTINEL-987654321"
+    write(raw, "a.dta", {"id": [1, 1], "activity": [secret, secret], "day": [1, 2], "hours": [3, 4]})
+    p = v2([reshape_group(activity_key=["activity", "day"])],
+           [file("a.dta", observation_unit="activity")], "persons")
+    preview = ap.preview_plan(p, raw)
+    assert preview["status"] == "ready", preview
+    assert secret not in json.dumps(preview)
+    result = ap.execute_plan(p, raw, tmp_path / "out")
+    assert result["status"] == "assembled", result
+    frame, _ = pyreadstat.read_dta(result["outputs"][0]["path"])
+    assert frame.activity_a001.tolist() == [secret]
+    assert frame.activity_a002.tolist() == [secret]
+    assert frame.day_a001.tolist() == [1]
+    assert frame.day_a002.tolist() == [2]
+
+
+def test_v2_merge_with_disjoint_sources_keeps_record_provenance(tmp_path):
+    raw = tmp_path / "raw"
+    write(raw, "a.dta", {"id": [1, 2], "age": [20, 30]})
+    write(raw, "b.dta", {"id": [2, 3], "region": [5, 6]})
+    p = v2([merge()], [file("a.dta"), file("b.dta")], "joined")
+    result = ap.execute_plan(p, raw, tmp_path / "out")
+    assert result["status"] == "assembled", result
+    frame, _ = pyreadstat.read_dta(result["outputs"][0]["path"])
+    frame = frame.sort_values("id")
+    assert frame.gld_src001.tolist() == [1, 1, 0]
+    assert frame.gld_src002.tolist() == [0, 1, 1]
+
+
+def test_v1_provenance_like_raw_column_is_never_reinterpreted(tmp_path):
+    raw = tmp_path / "raw"
+    write(raw, "a.dta", {"id": [1], "gld_src001": [9]})
+    write(raw, "b.dta", {"id": [1], "gld_src001": [4]})
+    result = ap.preview_plan(plan([merge()]), raw)
+    assert result["status"] == "blocked"
+    assert "conflict" in messages(result)
+
+
+def test_v2_population_cannot_be_excluded_by_declaring_it_unneeded():
+    p = v2([], [file("a.dta"), file("b.dta", disposition="exclude", exclusion_reason="not_needed")], "a.dta")
+    with pytest.raises(ValueError, match="verified duplicate or combined-file coverage"):
+        ap.validate_plan(p, ["a.dta", "b.dta"])
+
+
+def test_v2_duplicate_population_exclusion_proves_full_bytes(tmp_path):
+    raw = tmp_path / "raw"
+    first = write(raw, "a.dta", {"id": [1], "age": [20]})
+    (raw / "b.dta").write_bytes(first.read_bytes())
+    p = v2([], [file("a.dta"), file("b.dta", disposition="exclude", exclusion_reason="duplicate", duplicate_of="a.dta")], "a.dta")
+    assert ap.preview_plan(p, raw)["status"] == "ready"
+    write(raw, "b.dta", {"id": [1], "age": [30]})
+    blocked = ap.preview_plan(p, raw)
+    assert blocked["status"] == "blocked"
+    assert "full-byte equality" in messages(blocked)
+
+
+def test_distinct_population_reused_person_ids_cannot_be_merged(tmp_path):
+    raw = tmp_path / "raw"
+    write(raw, "a.dta", {"id": [1, 2], "male_answers": [5, 6]})
+    write(raw, "b.dta", {"id": [1, 2], "female_answers": [7, 8]})
+    p = v2([merge()], [file("a.dta", population="men"), file("b.dta", population="women")], "joined")
+    result = ap.execute_plan(p, raw, tmp_path / "out")
+    assert result["status"] == "blocked", result
+    assert "share 2 final identities" in messages(result)
+    assert "namespace" in messages(result)
+    assert not list((tmp_path / "out").rglob("*.dta"))
+
+
+def test_distinct_population_append_requires_person_namespace(tmp_path):
+    raw = tmp_path / "raw"
+    write(raw, "a.dta", {"id": [1, 2], "male_answers": [5, 6]})
+    write(raw, "b.dta", {"id": [1, 2], "female_answers": [7, 8]})
+    p = v2([append(row_key=["sample", "id"], tags={"sample": {"a.dta": "men", "b.dta": "women"}})],
+        [file("a.dta", population="men"), file("b.dta", population="women")], "combined",
+        person_key=["sample", "id"], populations=[
+            {"file": name, "key": ["id"], "output_key": ["id"], "constants": {"sample": sample}}
+            for name, sample in [("a.dta", "men"), ("b.dta", "women")]])
+    result = ap.execute_plan(p, raw, tmp_path / "out")
+    assert result["status"] == "assembled", result
+    assert result["outputs"][0]["rows"] == 4
+    assert result["population_reconciliation"][0]["expected"] == 4
+
+
+def test_same_population_modules_can_share_person_identity(tmp_path):
+    raw = tmp_path / "raw"
+    write(raw, "a.dta", {"id": [1, 2], "age": [20, 30]})
+    write(raw, "b.dta", {"id": [1, 2], "employed": [0, 1]})
+    p = v2([merge()], [file("a.dta", population="Survey  respondents"), file("b.dta", population="survey respondents")], "joined")
+    assert ap.preview_plan(p, raw)["status"] == "ready"
+    p["files"][1]["period"] = "2021"
+    result = ap.preview_plan(p, raw)
+    assert result["status"] == "blocked"
+    assert "different populations or periods" in messages(result)
+
+
+def test_direct_combined_coverage_preserves_component_metadata_lineage(tmp_path):
+    raw = tmp_path / "raw"
+    write(raw, "a.dta", {"id": [1, 2], "age": [20, 30]})
+    write(raw, "b.dta", {"id": [1, 2, 3], "age": [20, 30, 40], "sex": [2, 2, 1]})
+    p = v2([], [file("a.dta", population="women", disposition="exclude", exclusion_reason="covered_by_combined",
+                     covered_by="b.dta", coverage_check="women_check"), file("b.dta", population="all people")], "b.dta")
+    p["coverage_checks"] = [{"id": "women_check", "component": "a.dta", "combined": "b.dta",
+        "component_key": ["id"], "combined_key": ["id"], "columns": {"age": "age"}, "not_required": [], "evidence": "women in combined sample"}]
+    result = ap.preview_plan(p, raw)
+    assert result["status"] == "ready", result
+    output = result["outputs"][0]
+    assert output["sources"] == ["b.dta"]
+    assert output["metadata_sources"] == ["a.dta"]
+    assert output["row_provenance"] == {"gld_src002": "b.dta"}
+    assert {entry["dataset"] for entry in output["lineage"]["age"]} == {"a.dta", "b.dta"}
+    assert {entry["dataset"] for entry in output["lineage"]["id"]} == {"a.dta", "b.dta"}
+    assert {entry["dataset"] for entry in output["lineage"]["sex"]} == {"b.dta"}
+
+
+def test_shared_combined_file_cannot_excuse_collapsed_distinct_populations(tmp_path):
+    raw = tmp_path / "raw"
+    write(raw, "a.dta", {"id": [1, 2], "male_answers": [5, 6]})
+    write(raw, "b.dta", {"id": [1, 2], "female_answers": [7, 8]})
+    write(raw, "c.dta", {"id": [1, 2], "male_answers": [5, 6], "female_answers": [7, 8]})
+    p = v2([], [file("a.dta", population="men", disposition="exclude", exclusion_reason="covered_by_combined", covered_by="c.dta", coverage_check="men_check"),
+        file("b.dta", population="women", disposition="exclude", exclusion_reason="covered_by_combined", covered_by="c.dta", coverage_check="women_check"),
+        file("c.dta", population="all people")], "c.dta")
+    p["coverage_checks"] = [{"id": key, "component": component, "combined": "c.dta", "component_key": ["id"], "combined_key": ["id"],
+        "columns": {column: column}, "not_required": [], "evidence": "all source cells match"}
+        for key, component, column in [("men_check", "a.dta", "male_answers"), ("women_check", "b.dta", "female_answers")]]
+    result = ap.preview_plan(p, raw)
+    assert all(check["status"] == "covered" for check in result["coverage_checks"])
+    assert result["status"] == "blocked", result
+    assert "a.dta and b.dta" in messages(result)
+    assert "share 2 final identities" in messages(result)
+
+
+def test_verified_component_lineage_survives_reshape(tmp_path):
+    raw = tmp_path / "raw"
+    write(raw, "a.dta", {"id": [1, 1], "activity": [1, 2], "hours": [10, 20]})
+    write(raw, "b.dta", {"id": [1, 1, 2], "activity": [1, 2, 1], "hours": [10, 20, 30], "age": [40, 40, 50]})
+    p = v2([reshape_group(inputs=["b.dta"])], [file("a.dta", observation_unit="activity", disposition="exclude",
+        exclusion_reason="covered_by_combined", covered_by="b.dta", coverage_check="activity_check"), file("b.dta", observation_unit="activity")], "persons")
+    p["coverage_checks"] = [{"id": "activity_check", "component": "a.dta", "combined": "b.dta",
+        "component_key": ["id", "activity"], "combined_key": ["id", "activity"], "columns": {"hours": "hours"},
+        "not_required": [], "evidence": "complete activity module"}]
+    result = ap.preview_plan(p, raw)
+    assert result["status"] == "ready", result
+    lineage = result["outputs"][0]["lineage"]["hours_a002"]
+    assert {entry["dataset"] for entry in lineage} == {"a.dta", "b.dta"}
+    assert all(entry["reshape_slot"] == 2 for entry in lineage)
+
+
+def test_verified_byte_duplicate_preserves_metadata_alias_without_physical_flag(tmp_path):
+    raw = tmp_path / "raw"
+    original = write(raw, "a.dta", {"id": [1, 2], "age": [20, 30]}, column_labels={"age": "Age"})
+    (raw / "b.dta").write_bytes(original.read_bytes())
+    p = v2([], [file("a.dta"), file("b.dta", disposition="exclude", exclusion_reason="duplicate", duplicate_of="a.dta")], "a.dta")
+    result = ap.execute_plan(p, raw, tmp_path / "out")
+    assert result["status"] == "assembled", result
+    output = result["outputs"][0]
+    assert output["sources"] == ["a.dta"]
+    assert output["metadata_sources"] == ["b.dta"]
+    assert output["row_provenance"] == {"gld_src001": "a.dta"}
+    assert {origin["dataset"] for origin in output["lineage"]["age"]} == {"a.dta", "b.dta"}
+    assert {origin["dataset"] for origin in output["lineage"]["id"]} == {"a.dta", "b.dta"}
+    assert result["source_fingerprints"]["a.dta"] == result["source_fingerprints"]["b.dta"]
+    write(raw, "b.dta", {"id": [1, 2], "age": [20, 99]})
+    changed = ap.preview_plan(p, raw)
+    assert changed["status"] == "blocked"
+    assert changed["outputs"] == []
+    assert "full-byte equality" in messages(changed)

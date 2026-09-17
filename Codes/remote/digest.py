@@ -79,10 +79,10 @@ HEADLINE_JSON_NAMES = ("doc_check_screen.json", "proposed_actions.json",
                        "variable_applicability.json",
                        "assembly_agent.json",
                        "relationship-agent.json",
-                       "assembly-manifest.json",
+                       "assembly-manifest.json", "assembly-stata.json",
                        "assembled-applicability.json")
 RELATIONSHIP_REPORTS = frozenset({"relationship-agent.json",
-                                 "assembly-manifest.json",
+                                 "assembly-manifest.json", "assembly-stata.json",
                                  "assembled-applicability.json"})
 
 # The digest's own outputs and the watcher's bookkeeping files. They
@@ -305,6 +305,13 @@ def _headline_lines(fresh_reports: list[tuple[Path, dict]], *,
                 lines.append("- " + phrase)
         elif path.name == "relationship-agent.json":
             lines.extend(_relationship_lines(data))
+        elif path.name == "assembly-stata.json":
+            status = data.get("status", "unknown")
+            description = {"verified": "ran in Stata and matched the Python outputs",
+                           "generated": "do-file generated; Stata has not verified it",
+                           "failed": "generation or verification failed",
+                           "not_run": "no current Stata verification"}.get(status, "unknown verification state")
+            lines.append(f"- Stata assembly: {status}; {description}.")
         elif path.name == "assembly-manifest.json":
             lines.extend(_assembly_lines(data))
         elif path.name == "assembled-applicability.json":

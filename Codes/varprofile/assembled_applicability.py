@@ -1,8 +1,8 @@
 """Match GLD concepts independently against published assembly datasets.
 
-Only the assembled files' actual labels enter the model packet. Raw label
-proposals are not promoted into assembly metadata. Source lineage remains an
-audit trail, and proposals go into a separate workbook with its own reviews.
+Workbook labels supplement the assembled metadata through exact source lineage.
+Their provenance and uncertainty remain visible; neither source nor assembled
+data is relabelled. Suggestions go into a separate workbook with its own reviews.
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ import completeness
 import python_profiles
 import variable_applicability as applicability
 import workbook_applicability
+import workbook_metadata as label_metadata
 
 REPORT_NAME = "assembled-applicability.json"
 REPORT_MARKDOWN = "assembled-applicability.md"
@@ -83,6 +84,11 @@ def _validate_outputs(assembly: dict) -> list[dict]:
         sources = output.get("sources")
         if not isinstance(sources, list) or not sources or any(not isinstance(s, str) or not s for s in sources):
             raise ValueError(f"{identity}: assembly source inventory is missing")
+        metadata_sources = output.get("metadata_sources", [])
+        if (not isinstance(metadata_sources, list) or len(metadata_sources) != len(set(metadata_sources))
+                or any(not isinstance(source, str) or not source for source in metadata_sources)
+                or set(metadata_sources) & set(sources)):
+            raise ValueError(f"{identity}: invalid covered metadata source inventory")
         lineage = output.get("lineage")
         if not isinstance(lineage, dict) or set(lineage) - set(columns):
             raise ValueError(f"{identity}: column lineage is missing or invalid")
@@ -90,9 +96,14 @@ def _validate_outputs(assembly: dict) -> list[dict]:
             if not isinstance(origins, list):
                 raise ValueError(f"{identity}/{column}: invalid source lineage")
             for origin in origins:
-                if (not isinstance(origin, dict) or origin.get("dataset") not in sources
+                if (not isinstance(origin, dict) or origin.get("dataset") not in sources + metadata_sources
                         or not isinstance(origin.get("variable"), str) or not origin["variable"]):
                     raise ValueError(f"{identity}/{column}: invalid source lineage")
+                if origin["dataset"] in metadata_sources:
+                    _validate_metadata_origin(assembly, output, column, origin, origins)
+        actual_aliases = {origin["dataset"] for origins in lineage.values() for origin in origins} - set(sources)
+        if actual_aliases != set(metadata_sources):
+            raise ValueError(f"{identity}: covered metadata source inventory disagrees with lineage")
         checked.append({**output, "path": path, "sha256": expected.lower()})
     if len(parents) != 1:
         raise ValueError("assembled datasets must share one publication directory")
@@ -104,6 +115,46 @@ def _validate_outputs(assembly: dict) -> list[dict]:
         if not manifest or not Path(manifest).is_file() or _sha256(Path(manifest)) != manifest_hash:
             raise ValueError("assembly manifest changed after publication")
     return checked
+
+
+def _validate_metadata_origin(assembly: dict, output: dict, column: str, origin: dict,
+                              column_origins: list[dict]) -> None:
+    """Only verified component mappings can add nonphysical label contributors."""
+    fingerprints = assembly.get("source_fingerprints") or {}
+    def valid_fingerprint(value):
+        return (isinstance(value, dict)
+                and re.fullmatch(r"[0-9a-fA-F]{64}", str(value.get("sha256") or ""))
+                and type(value.get("size")) is int and value["size"] > 0)
+    for decision in assembly.get("file_decisions") or []:
+        target = decision.get("duplicate_of")
+        if (decision.get("file") == origin["dataset"] and decision.get("disposition") == "exclude"
+                and decision.get("exclusion_reason") == "duplicate" and target in output["sources"]
+                and valid_fingerprint(fingerprints.get(target))
+                and fingerprints.get(origin["dataset"]) == fingerprints[target]
+                and any(raw["dataset"] == target and raw["variable"] == origin["variable"]
+                        and raw.get("reshape_slot") == origin.get("reshape_slot") for raw in column_origins)):
+            return
+    for proof in assembly.get("coverage_checks") or []:
+        if (not isinstance(proof, dict) or proof.get("status") != "covered"
+                or proof.get("component") != origin["dataset"]
+                or proof.get("combined") not in output["sources"]
+                or proof.get("missing_rows") != 0
+                or proof.get("matched_rows") != proof.get("component_rows")):
+            continue
+        proofs = proof.get("source_fingerprints") or {}
+        for source in (proof["component"], proof["combined"]):
+            recorded = fingerprints.get(source)
+            if not valid_fingerprint(recorded) or proofs.get(source) != recorded:
+                break
+        else:
+            for mapping in proof.get("columns") or []:
+                if (mapping.get("status") == "covered" and mapping.get("component_variable") == origin["variable"]
+                        and any(raw["dataset"] == proof["combined"]
+                                and raw["variable"] == mapping.get("combined_variable")
+                                and raw.get("reshape_slot") == origin.get("reshape_slot")
+                                for raw in column_origins)):
+                    return
+    raise ValueError(f"{output['id']}/{column}: metadata contributor lacks current verified combined-file coverage or duplicate proof")
 
 
 def _check_unchanged(outputs: list[dict]) -> None:
@@ -131,6 +182,7 @@ def _completeness_profile(survey: Path, path: Path) -> dict:
     variables = []
     for record in records:
         entry = asdict(record)
+        entry["value_kind"] = "string" if meta.readstat_variable_types.get(record.variable) == "string" else "numeric"
         entry["observed_count"] = len(record.observed_values)
         entry["unlabelled_count"] = len(record.unlabelled_values)
         entry["observed_values"] = record.observed_values[:50]
@@ -157,12 +209,92 @@ def _completeness_profile(survey: Path, path: Path) -> dict:
             "sps_statements_skipped": 0, "label_conflicts": [], "candidate_documents": []}
 
 
-def _attach_lineage(result: dict, output: dict) -> list[dict]:
+def _overlay_labels(profile: dict, output: dict, snapshot: dict) -> dict:
+    """Supplement missing labels without inventing agreement among contributors."""
+    index = {(entry["dataset"], entry["variable"]): entry for entry in snapshot["entries"]}
+    audit = {}
+    for record in profile["variables"]:
+        name = record["variable"]
+        origins = output["lineage"].get(name, [])
+        candidates = []
+        issues = []
+        for origin in origins:
+            source = index.get((origin["dataset"], origin["variable"]))
+            if source is None:
+                issues.append("A contributing variable has no exact workbook identity.")
+                continue
+            candidates.append({**source, **({"reshape_slot": origin["reshape_slot"]}
+                                            if "reshape_slot" in origin else {})})
+        if not candidates:
+            continue
+        labels = {entry["variable_label"] for entry in candidates if entry["variable_label"]}
+        raw_label = record.get("variable_label")
+        if len(labels) > 1:
+            issues.append("Contributing workbook variable labels conflict.")
+        elif labels:
+            label = next(iter(labels))
+            if raw_label and raw_label != label:
+                issues.append("Workbook variable label differs from the assembled dataset label.")
+            elif not raw_label:
+                record["variable_label"] = label
+            if any(not entry["variable_label"] for entry in candidates):
+                issues.append("Some contributors have no usable workbook variable label.")
+        if any(entry.get("rejected") for entry in candidates):
+            issues.append("A contributing workbook variable label was rejected.")
+        category_origins = {}
+        for entry in candidates:
+            for category in entry["categories"]:
+                category_origins.setdefault(category["code_identity"], []).append(category)
+        value_labels = dict(record.get("value_labels") or record.get("string_value_labels") or {})
+        # Each source variable's typed identity is authoritative; never infer a
+        # string code's kind from its digits or normalize its leading zeros.
+        kinds = {category["value_kind"] for values in category_origins.values() for category in values}
+        if len(kinds) > 1:
+            issues.append("Contributing workbook category types conflict.")
+        elif kinds and record.get("value_kind") and kinds != {record["value_kind"]}:
+            issues.append("Workbook category type differs from the assembled variable type.")
+        else:
+            kind = next(iter(kinds), None)
+            raw_keys = {label_metadata.workbook_labels._identity.value_key(code, kind): code
+                        for code in value_labels} if kind else {}
+            for typed, categories in category_origins.items():
+                label_set = {category["label"] for category in categories if category["label"]}
+                if any(category.get("rejected") for category in categories):
+                    issues.append("A contributing workbook category label was rejected.")
+                if len(label_set) > 1:
+                    issues.append("Contributing workbook category labels conflict.")
+                    continue
+                if not label_set:
+                    continue
+                label = next(iter(label_set))
+                existing_key = raw_keys.get(typed)
+                if existing_key is not None and value_labels[existing_key] != label:
+                    issues.append("Workbook category label differs from the assembled dataset label.")
+                    continue
+                if existing_key is None:
+                    value_labels[categories[0]["code"]] = label
+                    if len(categories) < len(candidates):
+                        issues.append("Some contributors have no workbook label for a supplemented category.")
+        record["value_labels"] = value_labels
+        uncertain = bool(issues or any(entry["uncertain"] for entry in candidates)
+                         or any(category["uncertain"] for entry in candidates for category in entry["categories"]))
+        metadata = {"scope": "workbook_overlay", "uncertain": uncertain,
+                    "issues": sorted(set(issues)), "sources": candidates}
+        record["label_metadata"] = metadata
+        audit[name] = metadata
+    profile["label_scope"] = "published_assembly_with_workbook_overlay"
+    profile["workbook_metadata"] = label_metadata.metadata_reference(snapshot)
+    profile["label_overlay"] = audit
+    return audit
+
+
+def _attach_lineage(result: dict, output: dict, overlay: dict | None = None) -> list[dict]:
     """Keep assembled identities primary, with every raw origin alongside."""
     acceptances = []
     result["scope"] = "assembled_output"
     result["assembly_output"] = {"id": output["id"], "dataset": output["path"].name,
-                                 "sha256": output["sha256"], "sources": output["sources"]}
+                                 "sha256": output["sha256"], "sources": output["sources"],
+                                 "metadata_sources": output.get("metadata_sources", [])}
     result["source_lineage"] = output["lineage"]
     for concept in result.get("concepts") or []:
         acceptance = concept.get("acceptance")
@@ -176,6 +308,14 @@ def _attach_lineage(result: dict, output: dict) -> list[dict]:
         acceptance["companion_lineage"] = {
             name: output["lineage"].get(name, []) for name in acceptance.get("companions") or []}
         issues = []
+        relevant_metadata = {name: (overlay or {}).get(name) for name in
+                             [column, *(acceptance.get("companions") or [])]
+                             if (overlay or {}).get(name)}
+        if relevant_metadata:
+            acceptance["label_metadata"] = relevant_metadata
+            for name, metadata in relevant_metadata.items():
+                if metadata["uncertain"]:
+                    issues.append(f"{name}: workbook labels are uncertain or conflicting")
         issue = _label_issue(origins)
         if not origins:
             issue = "no raw contributor is recorded for this assembled column; review its derivation"
@@ -204,7 +344,7 @@ def _write_output_reports(result: dict, output: dict, directory: Path) -> dict[s
     lines = ["# Assembled variable source lineage", "",
              f"Output: `{output['id']}` (`{output['path'].name}`).", "",
              "Matches name assembled columns. The raw contributors below are an audit trail, "
-             "not separate raw-variable approvals. Labels used for matching came only from the published dataset.", ""]
+             "not separate raw-variable approvals. Matching uses published labels with the recorded workbook overlay; uncertain or conflicting labels require review.", ""]
     for concept in result.get("concepts") or []:
         entry = concept.get("acceptance")
         if not isinstance(entry, dict):
@@ -234,7 +374,7 @@ def _profile_workbook(survey: Path, metadata: Path, outputs: list[dict]) -> Path
     return workbook
 
 
-def _write_workbook(workbook: Path, acceptances: list[dict], outputs: list[dict]) -> dict:
+def _write_workbook(workbook: Path, acceptances: list[dict], outputs: list[dict], *, snapshot: dict | None = None) -> dict:
     """Preserve human reviews and publish proposals plus a lineage audit."""
     import openpyxl
 
@@ -261,16 +401,26 @@ def _write_workbook(workbook: Path, acceptances: list[dict], outputs: list[dict]
                 del book[LINEAGE_SHEET]
             audit = book.create_sheet(LINEAGE_SHEET)
             audit.append(["output_id", "assembled_dataset", "assembled_column", "source_dataset",
-                          "source_variable", "source_variable_label", "review_note", "output_sha256"])
+                          "source_variable", "source_variable_label", "review_note", "output_sha256",
+                          "reshape_slot", "workbook_variable_label", "workbook_label_source",
+                          "workbook_review_status", "workbook_label_uncertain", "label_workbook_sha256"])
+            metadata_index = {(entry["dataset"], entry["variable"]): entry
+                              for entry in (snapshot or {}).get("entries", [])}
             for output in outputs:
                 for column in output["columns"]:
                     origins = output["lineage"].get(column, [])
                     for origin in origins or [{}]:
+                        source_metadata = metadata_index.get((origin.get("dataset"), origin.get("variable")), {})
                         audit.append([output["id"], output["path"].name, column,
                                       origin.get("dataset", ""), origin.get("variable", ""),
                                       origin.get("variable_label", origin.get("label", "")),
                                       _label_issue(origins) if origins else "No raw contributor recorded",
-                                      output["sha256"]])
+                                      output["sha256"],
+                                      json.dumps(origin["reshape_slot"], ensure_ascii=False)
+                                      if "reshape_slot" in origin else "",
+                                      source_metadata.get("variable_label"), source_metadata.get("label_source"),
+                                      source_metadata.get("review_status"), source_metadata.get("uncertain"),
+                                      ((snapshot or {}).get("fingerprint") or {}).get("sha256")])
             for row in audit:
                 for cell in row:
                     if isinstance(cell.value, str):
@@ -286,6 +436,8 @@ def _write_workbook(workbook: Path, acceptances: list[dict], outputs: list[dict]
         _check_unchanged(outputs)
         if _sha256(workbook) != before:
             raise ValueError("assembled workbook changed while applying proposals; newer reviews were kept")
+        if snapshot is not None:
+            label_metadata.assert_unchanged(snapshot)
         staged.replace(workbook)
         return changes
     finally:
@@ -298,8 +450,8 @@ def _write_summary(summary: dict, metadata: Path, durable: Path) -> None:
     lines = ["# GLD variable suggestions after assembly", "",
              f"Status: **{summary['status']}**.", "",
              "Each published output is checked independently. Matches are suggestions for review, "
-             "not approved harmonization decisions. Only labels in the actual assembled datasets "
-             "were used; conflicting source labels make the suggestion uncertain.", "",
+             "not approved harmonization decisions. Published dataset labels and exact workbook labels "
+             "were used without changing data. Uncertain or conflicting source labels make the suggestion uncertain.", "",
              "| Output | Status | GLD matched | Uncertain | No match |",
              "|---|---|---:|---:|---:|"]
     for entry in summary["outputs"]:
@@ -336,7 +488,8 @@ def _write_summary(summary: dict, metadata: Path, durable: Path) -> None:
 
 def run(survey: Path, metadata_dir: Path, assembly_result: dict, adapter: Any,
         *, schema_root: Path | None = None,
-        durable_metadata_dir: Path | None = None) -> dict:
+        durable_metadata_dir: Path | None = None,
+        workbook_metadata: dict | None = None) -> dict:
     """Profile and match each real assembly output, without touching raw books.
 
     A failed output or model call cannot masquerade as a current acceptance.
@@ -355,6 +508,11 @@ def run(survey: Path, metadata_dir: Path, assembly_result: dict, adapter: Any,
                 applicability.remove_stale_outputs(directory)
                 (directory / "assembly_lineage.md").unlink(missing_ok=True)
         outputs = _validate_outputs(assembly_result)
+        snapshot = (workbook_metadata if workbook_metadata is not None
+                    else label_metadata.load_metadata(survey))
+        label_metadata.assert_unchanged(snapshot)
+        summary["label_workbook"] = label_metadata.metadata_reference(snapshot)
+        summary["issues"].extend(snapshot.get("issues") or [])
         acceptances = []
         successes = 0
         for output in outputs:
@@ -365,13 +523,19 @@ def run(survey: Path, metadata_dir: Path, assembly_result: dict, adapter: Any,
             summary["outputs"].append(entry)
             try:
                 _check_unchanged([output])
+                label_metadata.assert_unchanged(snapshot)
                 profile = _completeness_profile(survey, output["path"])
+                overlay = (_overlay_labels(profile, output, snapshot)
+                           if snapshot["status"] == "ready" else {})
                 completeness.write_reports(profile, directory)
                 result = applicability.run_applicability(
                     output["path"].parent, directory, adapter, schema_root=schema_root,
                     dataset_names=[output["path"].name])
                 _check_unchanged([output])
-                chosen = _attach_lineage(result, output)
+                label_metadata.assert_unchanged(snapshot)
+                result["label_workbook"] = label_metadata.metadata_reference(snapshot)
+                result["label_overlay"] = overlay
+                chosen = _attach_lineage(result, output, overlay)
                 entry.update(result=result, counts=result.get("counts") or {},
                              reports=_write_output_reports(result, output, directory))
                 if result.get("status") not in {"applicability_ready", "nothing_accepted"} or result.get("failures"):
@@ -385,8 +549,10 @@ def run(survey: Path, metadata_dir: Path, assembly_result: dict, adapter: Any,
         _check_unchanged(outputs)
         if not successes:
             raise ValueError("no assembled output completed applicability")
+        label_metadata.assert_unchanged(snapshot)
         workbook = _profile_workbook(survey, metadata, outputs)
-        summary["changes"] = _write_workbook(workbook, acceptances, outputs)
+        label_metadata.assert_unchanged(snapshot)
+        summary["changes"] = _write_workbook(workbook, acceptances, outputs, snapshot=snapshot)
         summary["workbook"] = str(workbook)
         summary["workbook_sha256"] = _sha256(workbook)
         summary["status"] = "complete" if successes == len(outputs) else "partial"
