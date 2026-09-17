@@ -19,7 +19,7 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-17: Assemble survey samples and modules before finding GLD variables
 
-**Commit:** included in this change; hash recorded in the next push.
+**Commit:** [27bb3aa](https://github.com/gronert-m/gld-ai-agent/commit/27bb3aa)
 
 **What changed.** Prep first asks an agent to describe every dataset's module,
 population, period and observation unit, then propose named merge and append
