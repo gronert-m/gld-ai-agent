@@ -568,7 +568,31 @@ def is_yes(answer: Any) -> bool:
     return text in YES_WORDS
 
 
+def _drop_pending_input() -> None:
+    """Throw away keystrokes typed before the question existed.
+
+    A long free stage invites a stray Enter, and a buffered empty line
+    would answer the next consent question the instant it appears. That
+    is how a person watches a prompt say "not opened" with no chance to
+    type. Only a real keyboard is flushed; a piped or scheduled stdin is
+    left alone so tests and scripted runs can still feed answers.
+    """
+    try:
+        if not sys.stdin.isatty():
+            return
+        if os.name == "nt":
+            import msvcrt  # noqa: PLC0415
+            while msvcrt.kbhit():
+                msvcrt.getwch()
+        else:
+            import termios  # noqa: PLC0415
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+    except Exception:  # noqa: BLE001 - flushing is best effort, never fatal
+        pass
+
+
 def ask(prompt: str) -> str:
+    _drop_pending_input()
     c = _rich()
     if c:
         return c.input(f"[bold magenta]{prompt}[/bold magenta]")
