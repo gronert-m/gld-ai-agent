@@ -158,3 +158,17 @@ def test_classification_chat_exposes_only_current_readonly_context(tmp_path):
     assert "not a readiness report" in dispatch("read_report", {"name": "assembly/assembly-manifest.json"})
     assert {tool["name"] for tool in tools} <= chat.CLASSIFICATION_CHAT_TOOLS
     assert "read-only" in dispatch("interpret_datasets", {})
+
+
+@pytest.mark.parametrize("status,show_details", [("needs_review", True), ("failed", False)])
+def test_mailbox_review_counts_distinguish_differences_and_unverified(status, show_details):
+    output = "\n".join(digest._classification_lines({"status": status, "classification": {
+        "schema_version": 2, "datasets": [{}, {}],
+        "overall_judgment": {"classification": "modular"},
+        "relationships": [{"master_recommendation": {"file": "master.dta"}}],
+        "release_relationships": [{"kind": "precombined", "certainty": "unverified"}],
+        "shared_variable_findings": [{"status": "different", "recommendation": "review"},
+                                     {"status": "unverified", "recommendation": "unverified"}]}}))
+    assert ("1 release flag(s); 1 advisory master(s)" in output) is show_details
+    assert ("1 differing, 1 unverified, 1 requiring review" in output) is show_details
+    assert "a person decides the assembly approach" in output

@@ -17,6 +17,29 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-17: Explain each dataset, flag special releases and review shared variables
+
+**Commit:** [108c84c](https://github.com/gronert-m/gld-ai-agent/commit/108c84c)
+
+**What changed.** The relationship report now starts with an inventory of what
+each dataset contains. It adds an overall judgment, revised/duplicate/combined-file
+flags, and a recommended master with its selection criterion. Shared variables,
+including weights, are compared locally only when documentation identifies how
+records should align. Unchecked values remain explicitly unverified.
+
+**Why.** Survey structure and file versions answer different questions. A revised
+release or an already combined file should be visible before deciding how to
+assemble the survey. Shared names or labels do not prove that values agree, and
+choosing a master must not silently discard another population or sample.
+
+**What you will see.** A dataset table first, then the relationship judgment and
+review tables. Each recommendation names its evidence and limits. Agreement,
+differences, missing values and records that could not be aligned are distinguished.
+The agent still does not search for merge keys or execute an assembly; a human
+decides what to do about flagged issues.
+
+---
+
 ## 2026-09-17: Describe dataset relationships before deciding how to assemble them
 
 **Commit:** [f7d5933](https://github.com/gronert-m/gld-ai-agent/commit/f7d5933)

@@ -60,6 +60,13 @@ reports are excluded. `classified` and `needs_review` describe classification
 outcomes, not saved datasets or approved GLD mappings. The brief counts datasets
 and relationships only for valid classification outcomes.
 
+The classification report starts with the dataset inventory, then its overall
+judgment, revised/combined-release flags, recommended master and shared-variable
+issues. Any value comparisons use documented identifiers and run locally; only
+aggregate counts and metadata enter the returned report. Unverified comparisons
+are not reported as agreement. A master recommendation does not execute a merge
+or discard another sample.
+
 `--arg=--no-classify` skips classification without paid permission. The older
 `--arg=--interpret-live --allow-billable interpretation` request remains accepted
 and reaches the classification CLI alias; `--no-interpret` also skips it.

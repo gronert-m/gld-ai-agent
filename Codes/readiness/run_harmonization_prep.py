@@ -26,9 +26,11 @@ The default workflow stops at relationship classification:
      to classify groups as modular, rotation panel, pooled cross-section,
      a combination, or uncertain. Supporting lookup files are distinguished
      from questionnaire modules. Repeated IDs alone do not establish a panel.
-  3. Save a table with the evidence, uncertainties and questions for a human.
-     No merge keys are searched, no assembly is executed, and no GLD matching
-     follows automatically. A classification is not an assembly solution.
+  3. Present the dataset inventory, overall judgment, revised/combined-file
+     flags and an advisory master with its selection criterion. Shared values
+     can be checked locally using documented identifiers; unknown alignment
+     stays unverified. No merge keys are searched, no assembly is executed,
+     and no GLD matching follows automatically.
 
 --classify-live authorizes paid classification without a keyboard prompt.
 --interpret-live is a compatibility alias on this default path.
@@ -2546,6 +2548,89 @@ def _retire_assembly_for_classification(metadata_dir: Path) -> None:
             previous.unlink()
 
 
+def _show_classification(result: dict) -> None:
+    """Present file roles before the judgment, then decisions needing review."""
+    report = result["classification"]
+    datasets = report.get("datasets", [])
+    facts = {row["file"]: row for row in report.get("inventory", [])}
+    ids = {name: f"D{index:02d}" for index, name in enumerate(
+        sorted(row["file"] for row in datasets), 1)}
+
+    def short(text, limit=160):
+        text = " ".join(str(text or "").split())
+        return text if len(text) <= limit else text[:limit - 3] + "..."
+
+    def files(names):
+        return ", ".join(ids.get(name, name) for name in names)
+
+    if datasets:
+        rows = []
+        for dataset in sorted(datasets, key=lambda row: row["file"]):
+            name = dataset["file"]
+            measured = facts.get(name, {})
+            rows.append([ids[name], name, short(dataset.get("description", "Unknown")),
+                         dataset.get("period", "Unknown"),
+                         str(measured.get("rows")) if measured.get("rows") is not None else "-",
+                         str(measured.get("variable_count")) if measured.get("variable_count") is not None else "-"])
+        ui.flat_table(["ID", "Dataset", "Type / contents", "Period", "Rows", "Vars"], rows,
+                      title="Dataset inventory")
+    judgment = report.get("overall_judgment")
+    if judgment:
+        print("   Overall judgment: " + str(judgment["classification"]).replace("_", " "))
+        print("   " + short(judgment["basis"], 240))
+
+    rows = []
+    for group in report["relationships"]:
+        kind = str(group.get("classification", "uncertain")).replace("_", " ")
+        if kind == "combination":
+            components = dict.fromkeys(str(part["classification"]).replace("_", " ")
+                                       for part in group.get("components", []))
+            kind += ": " + " + ".join(components)
+        rows.append([group.get("name", ""), kind, files(group.get("files", [])),
+                     short(group.get("basis", ""))])
+    ui.flat_table(["Group", "Relationship", "Files", "Basis"], rows)
+
+    releases = report.get("release_relationships", [])
+    if releases:
+        ui.flat_table(["Special case", "Files", "Preferred release", "Evidence status", "Basis"], [
+            [item["kind"].replace("_", " "), files(item["files"]),
+             ids.get(item.get("preferred_file"), item.get("preferred_file")) or "Not established",
+             item["certainty"], short(item["basis"])]
+            for item in releases], title="Release and combined-file flags")
+        print("   A combined-file flag does not verify coverage of its original files.")
+
+    masters = []
+    for group in report["relationships"]:
+        master = group.get("master_recommendation")
+        if master:
+            name = master.get("file")
+            masters.append([group["name"], f"{ids.get(name, '')} {name}".strip() if name else "Deferred",
+                            master["criterion"].replace("_", " "), short(master["basis"])])
+    if masters:
+        ui.flat_table(["Group", "Recommended master", "Criterion", "Why"], masters)
+        print("   The master is a starting-file recommendation; other samples remain accounted for.")
+        for group in report["relationships"]:
+            check = group.get("master_recommendation", {}).get("employment_topic_check")
+            if check:
+                print(f"   {group['name']}: {short(check, 240)}")
+
+    findings = report.get("shared_variable_findings", [])
+    if findings:
+        retained = sum(item.get("recommendation") == "retain_master" for item in findings)
+        review = [item for item in findings if item.get("recommendation") != "retain_master"]
+        print(f"   Shared-variable checks: {retained} support keeping the master; "
+              f"{len(review)} need review or remain unverified.")
+        if review:
+            ui.flat_table(["Files", "Variable", "Values", "Recommendation"], [
+                [files([item["master"], item["using"]]), item.get("variable", item.get("name", "")),
+                 item.get("status", "unverified"), item.get("recommendation", "unverified").replace("_", " ")]
+                for item in review[:12]], title="Shared variables needing attention")
+            if len(review) > 12:
+                print(f"   {len(review) - 12} more shared-variable findings are in the saved report.")
+    print("   Full filenames, evidence and review details: relationship-classification.md")
+    print("   Assembly is a separate follow-up decision.")
+
+
 def classification_pass(survey: Path, metadata_dir: Path, backend: str | None,
                         *, live_flag: bool | None, run_started: float,
                         durable_out_root: Path | None = None,
@@ -2585,12 +2670,16 @@ def classification_pass(survey: Path, metadata_dir: Path, backend: str | None,
         "It reads variable labels and survey documents, then classifies groups "
         "as modular, rotation panel, pooled cross-section, a combination, or uncertain. "
         "Questionnaire modules and supporting code/name lookup files are distinguished.\n\n"
-        "You receive a table explaining the basis, evidence and questions for review. "
-        "This step does not find merge keys or combine datasets. A human decides "
-        "how to proceed; assembly can be requested separately.\n\n"
+        "You receive a dataset table, an overall judgment, flags for revised or "
+        "combined files, and a recommended master with its selection criteria. "
+        "Shared variables can be compared locally when the identifiers are "
+        "documented; otherwise their values remain unverified. "
+        "This step does not search for merge keys or combine datasets. A human "
+        "decides how to proceed; assembly can be requested separately.\n\n"
         "This uses paid model requests, with checkpoints at 16 requests or 10 minutes. "
         "An active request may finish after a checkpoint. The model sees metadata, "
-        "workbook label sources and document text; individual responses stay local."
+        "workbook label sources, document text and aggregate comparison counts; "
+        "individual responses stay local."
     )
     record = _consent_recorder(metadata_dir, survey.name)
     if live_flag is True:
@@ -2637,22 +2726,9 @@ def classification_pass(survey: Path, metadata_dir: Path, backend: str | None,
         board_row("FAIL", CLASSIFICATION_STEP, "no current classification; see relationship-classification.md",
                   format_elapsed(time.perf_counter() - started))
         return {"status": "failed", "classification": None}
-    rows = []
-    for group in report["relationships"]:
-        kind = str(group.get("classification", "uncertain")).replace("_", " ")
-        if kind == "combination":
-            components = dict.fromkeys(str(part["classification"]).replace("_", " ")
-                                       for part in group.get("components", []))
-            kind += ": " + " + ".join(components)
-        basis = " ".join(str(group.get("basis", "")).split())
-        rows.append([str(group.get("name", "")), kind,
-                     str(len(group.get("files") or [])),
-                     basis if len(basis) <= 160 else basis[:157] + "..."])
-    ui.flat_table(["Group", "Relationship", "Files", "Basis"], rows)
-    print("   Evidence and questions for review: relationship-classification.md")
-    print("   Assembly is a separate follow-up decision.")
+    _show_classification(result)
     board_row("review" if result["status"] == "needs_review" else "ok", CLASSIFICATION_STEP,
-              f"{len(rows)} group(s) described; assembly was not requested",
+              f"{len(report['relationships'])} group(s) described; assembly was not requested",
               format_elapsed(time.perf_counter() - started))
     return result
 
