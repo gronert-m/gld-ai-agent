@@ -19,7 +19,7 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-17: Show the permanent Work location for prep outputs
 
-**Commit:** Included in this change; linked after commit.
+**Commit:** [f88b816](https://github.com/gronert-m/gld-ai-agent/commit/f88b816)
 
 **What changed.** Prep's workbook locations and saved profile logs now point to
 the harmonized survey's `Work/harmonization-readiness` folder. Windows still
