@@ -17,6 +17,35 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-17: The assembly agent no longer fails with a 400 after a file lock
+
+**What changed.** Every tool call from the model now gets an answer,
+even when the tool or the step after the model reply fails. Before a
+retry, the chat answers each call that the failed attempt left open.
+The assembly agent's journal and its two report files,
+`assembly_agent.json` and `assembly_agent.md`, get three write
+attempts each. A write that still fails is reported and does not stop
+the session. When a phase is already finished, a failed reply is not
+sent again. The failure text now names the first error and the last
+error, and the report lists every provider error, also the ones that a
+retry recovered from.
+
+**Why.** On the laptop, OneDrive locked the journal file. The write
+failed after the model had asked for a tool, so that call never got an
+answer. The model gateway refuses a request that holds an unanswered
+call, so every retry failed with "BadRequestError: Error code: 400 ...
+No tool output found for function call". The report showed only that
+400, and the lock that caused it was lost. The same gap existed for
+the other two providers. After a pause at the round limit, a Claude
+session also sent two user messages in a row, which the API refuses.
+
+**What you will see.** A locked file no longer ends the session. If the
+journal cannot be saved, the prep screen shows one line with the count
+and the error. If a report file cannot be saved, the screen shows
+"assembly_agent.json could not be saved: ..." and the session result
+stays the same. When a session does fail, the reason reads "First
+error: ...; last error: ...".
+
 ## 2026-09-17: The Doc archive folder is now named Archive
 
 **What changed.** The folder that holds the originals of converted

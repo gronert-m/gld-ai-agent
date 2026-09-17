@@ -13,11 +13,15 @@ shared prep builders, which plant sentinels in the data cells.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -30,6 +34,7 @@ sys.path.insert(0, str(HERE.parents[2] / "readiness" / "tests"))
 import assembly_agent as aa  # noqa: E402
 import dataset_relationships as rel  # noqa: E402
 import prep_fixtures  # noqa: E402
+import protocol_fakes as pf  # noqa: E402
 import readiness_chat  # noqa: E402
 
 SENTINEL_TEXT = prep_fixtures.SENTINEL_TEXT
@@ -1338,6 +1343,414 @@ class TestMountAndBrief(unittest.TestCase):
                       "set_aside file", aa.AGENT_SYSTEM)
         self.assertIn("do not re-litigate", aa.AGENT_SYSTEM)
         self.assertIn("column of a surviving dataset", aa.AGENT_SYSTEM)
+
+
+# ---------------------------------------------------------------------------
+# the tool protocol through the real chat runner
+# ---------------------------------------------------------------------------
+
+
+RULING_ARGS = {"files": [
+    ruling_entry("household.dta",
+                 evidence="the roster carries region and income"),
+    ruling_entry("persons_visit1.dta",
+                 evidence="person records with wage and status"),
+    ruling_entry("persons_visit2.dta", "set_aside",
+                 evidence="a twin of visit 1; visit 1 carries the "
+                          "content"),
+]}
+TEST_ARGS = {"left": "persons_visit1.dta", "right": "household.dta",
+             "left_key": ["hhid"], "right_key": ["hhid"]}
+ASSEMBLY_ARGS = {"hypotheses": [dict(MERGE_HYP)],
+                 "verdict_notes": ["household.dta is the roster"],
+                 "plan": "merge the roster into the person file",
+                 "notes": "visit 2 was set aside in phase 1"}
+PINS_ARGS = {"pins": list(TestSubmitPins.GOOD_PINS)}
+WIN_LOCK_ARGS = (32, "The process cannot access the file because it is "
+                     "being used by another process")
+
+
+def full_script() -> list:
+    """A model that runs the three phases with five tool calls. The
+    first reply carries two calls, so one response holds two open
+    calls."""
+    return [
+        [("list_files", {"subfolder": "."}),
+         ("submit_relevance", RULING_ARGS)],
+        "ruled",
+        [("test_merge", TEST_ARGS)],
+        [("submit_assembly", ASSEMBLY_ARGS)],
+        "submitted",
+        [("submit_pins", PINS_ARGS)],
+        "pinned",
+    ]
+
+
+def interrupt_after_create(number: int, error: BaseException):
+    """Raise ``error`` between the model's reply and the tool outputs on
+    the given accepted request. readiness_chat._tally runs there on every
+    transport."""
+    original = readiness_chat._tally
+    count = {"n": 0}
+
+    def tally(usage):
+        count["n"] += 1
+        if count["n"] == number:
+            raise error
+        return original(usage)
+
+    return mock.patch.object(readiness_chat, "_tally", tally)
+
+
+class TestToolProtocolSession(unittest.TestCase):
+    """Three-phase sessions through readiness_chat.build_runner, on every
+    transport, against fakes that reject a tool call without its answer
+    the way the real APIs do."""
+
+    def setUp(self) -> None:
+        ledger = tempfile.TemporaryDirectory()
+        self.addCleanup(ledger.cleanup)
+        patcher = mock.patch.dict(os.environ, {
+            "GLD_USAGE_LEDGER": str(Path(ledger.name) / "ledger.json")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_live(self, transport, steps, fault=None, wrap=None, **kwargs):
+        fixture = mini()
+        client = pf.make_client(transport, steps, fault)
+        holder: dict = {}
+
+        def factory(provider, system_text, tools, dispatch):
+            if wrap is not None:
+                dispatch = wrap(dispatch)
+            runner = pf.build_runner(transport, client, system_text,
+                                     tools, dispatch)
+            holder["runner"] = runner
+            return runner
+
+        metadata = Path(tempfile.mkdtemp(dir=_TMP.name))
+        screen = io.StringIO()
+        with contextlib.redirect_stdout(screen):
+            result = aa.run_session(fixture["survey"], metadata,
+                                    triage=TRIAGE, provider="fake",
+                                    runner_factory=factory,
+                                    stata_dir=fixture["stata_dir"],
+                                    **kwargs)
+        return result, client, holder.get("runner"), metadata, \
+            screen.getvalue()
+
+    def assert_three_phases(self, result) -> None:
+        self.assertEqual("submitted", result["status"], result["reason"])
+        self.assertEqual(["ruled", "submitted", "pinned"],
+                         [row["outcome"] for row in result["phases"]])
+        self.assertEqual(1, len(result["hypotheses"]))
+        self.assertEqual("submitted", result["pins"]["status"])
+
+    def test_a_clean_session_is_valid_and_reports_nothing_extra(self) -> None:
+        for transport in pf.TRANSPORTS:
+            with self.subTest(transport=transport):
+                result, client, runner, metadata, screen = self.run_live(
+                    transport, full_script())
+                self.assert_three_phases(result)
+                self.assertEqual([], client.rejections)
+                self.assertEqual(7, client.accepted)
+                for key in aa.DIAGNOSTIC_FIELDS:
+                    self.assertNotIn(key, result)
+                blob = json.loads(
+                    (metadata / "assembly_agent.json").read_text())
+                for key in aa.DIAGNOSTIC_FIELDS:
+                    self.assertNotIn(key, blob)
+                self.assertNotIn("journal could not be saved", screen)
+                journal = json.loads(
+                    (metadata / aa.JOURNAL_NAME).read_text())
+                self.assertEqual(5, len(journal["entries"]))
+
+    def test_a_dispatch_that_raises_once_answers_every_call(self) -> None:
+        for transport in pf.TRANSPORTS:
+            with self.subTest(transport=transport):
+                def wrap(dispatch):
+                    seen = {"n": 0}
+
+                    def raising(name, args):
+                        seen["n"] += 1
+                        if seen["n"] == 1:
+                            raise PermissionError(*WIN_LOCK_ARGS)
+                        return dispatch(name, args)
+
+                    return raising
+
+                result, client, _, _, _ = self.run_live(
+                    transport, full_script(), wrap=wrap)
+                self.assert_three_phases(result)
+                self.assertEqual([], client.rejections)
+                answers = pf.outputs(transport, client.requests[1])
+                self.assertEqual(2, len(answers))
+                self.assertTrue(answers[0].startswith(
+                    "tool list_files failed: PermissionError: "), answers)
+                self.assertIn("relevance recorded", answers[1])
+
+    def test_a_journal_that_never_saves_does_not_break_the_session(self) -> None:
+        original_replace = os.replace
+        attempts = {"n": 0}
+
+        def locked_replace(source, destination):
+            if Path(destination).name == aa.JOURNAL_NAME:
+                attempts["n"] += 1
+                raise PermissionError(*WIN_LOCK_ARGS)
+            return original_replace(source, destination)
+
+        for transport in pf.TRANSPORTS:
+            with self.subTest(transport=transport):
+                attempts["n"] = 0
+                with mock.patch.object(os, "replace", locked_replace), \
+                        mock.patch.object(aa, "JOURNAL_BACKOFF_SECONDS",
+                                          0.0):
+                    result, client, _, metadata, screen = self.run_live(
+                        transport, full_script())
+                self.assert_three_phases(result)
+                self.assertEqual([], client.rejections)
+                # Five tool calls, each tried JOURNAL_WRITE_ATTEMPTS times.
+                self.assertEqual(5 * aa.JOURNAL_WRITE_ATTEMPTS,
+                                 attempts["n"])
+                self.assertEqual(5, result["journal_write_failures"])
+                self.assertTrue(result["journal_write_error"].startswith(
+                    "PermissionError: "), result["journal_write_error"])
+                self.assertIn("being used by another process",
+                              result["journal_write_error"])
+                blob = json.loads(
+                    (metadata / "assembly_agent.json").read_text())
+                self.assertEqual(5, blob["journal_write_failures"])
+                self.assertEqual(result["journal_write_error"],
+                                 blob["journal_write_error"])
+                self.assertEqual(5, blob["journal"]["entries"])
+                self.assertIn("journal could not be saved 5 time(s)",
+                              screen)
+                markdown = (metadata / "assembly_agent.md").read_text()
+                self.assertIn("* write failures: the tool-call journal "
+                              "could not be saved 5 time(s)", markdown)
+                self.assertFalse((metadata / aa.JOURNAL_NAME).exists())
+                self.assertEqual([], [p.name for p in metadata.iterdir()
+                                      if p.name.endswith(".tmp")])
+
+    def test_a_journal_lock_that_clears_is_not_a_failure(self) -> None:
+        original_replace = os.replace
+        failures = {"left": 2}
+
+        def briefly_locked(source, destination):
+            if (Path(destination).name == aa.JOURNAL_NAME
+                    and failures["left"] > 0):
+                failures["left"] -= 1
+                raise PermissionError(*WIN_LOCK_ARGS)
+            return original_replace(source, destination)
+
+        with mock.patch.object(os, "replace", briefly_locked), \
+                mock.patch.object(aa, "JOURNAL_BACKOFF_SECONDS", 0.0):
+            result, client, _, metadata, screen = self.run_live(
+                "responses_server", full_script())
+        self.assert_three_phases(result)
+        self.assertEqual(0, failures["left"])
+        self.assertNotIn("journal_write_failures", result)
+        self.assertNotIn("journal could not be saved", screen)
+        journal = json.loads((metadata / aa.JOURNAL_NAME).read_text())
+        self.assertEqual(5, len(journal["entries"]))
+
+    def test_an_interruption_then_a_retry_repairs_and_completes(self) -> None:
+        for transport in pf.TRANSPORTS:
+            with self.subTest(transport=transport):
+                steps = full_script()
+                # The interrupted reply's calls never run, so the model
+                # makes the ruling again after the retry.
+                steps.insert(1, [("submit_relevance", RULING_ARGS)])
+                with interrupt_after_create(
+                        1, PermissionError(*WIN_LOCK_ARGS)):
+                    result, client, runner, metadata, _ = self.run_live(
+                        transport, steps)
+                self.assert_three_phases(result)
+                self.assertEqual([], client.rejections)
+                self.assertEqual(2, result["repaired_tool_calls"])
+                self.assertEqual(
+                    [{"phase": 1, "attempt": 1,
+                      "error": "PermissionError: [Errno 32] The process "
+                               "cannot access the file because it is "
+                               "being used by another process"}],
+                    result["provider_errors"])
+                kinds = pf.tail(transport, client.requests[1])
+                self.assertEqual(
+                    [("output", readiness_chat.INTERRUPTED_OUTPUT),
+                     ("output", readiness_chat.INTERRUPTED_OUTPUT)],
+                    kinds[:2])
+                self.assertEqual("user", kinds[2][0])
+                self.assertTrue(kinds[2][1].startswith(
+                    "The survey holds 3 dataset(s)"))
+                blob = json.loads(
+                    (metadata / "assembly_agent.json").read_text())
+                self.assertEqual(result["provider_errors"],
+                                 blob["provider_errors"])
+
+    def test_the_failure_text_names_the_first_cause(self) -> None:
+        """The live shape: an interruption, then retries that fail. The
+        retries now meet only the outage, never a protocol 400, and the
+        report names the interruption as the cause."""
+        def outage(number):
+            if number >= 2:
+                return pf.InternalServerError(
+                    "Error code: 500 - the gateway is unavailable")
+            return None
+
+        for transport in pf.TRANSPORTS:
+            with self.subTest(transport=transport):
+                with interrupt_after_create(
+                        1, PermissionError(*WIN_LOCK_ARGS)):
+                    result, client, _, _, _ = self.run_live(
+                        transport, full_script(), fault=outage)
+                self.assertEqual("agent_failed", result["status"])
+                self.assertEqual([], client.rejections)
+                self.assertEqual(
+                    "the provider failed after 2 retries. First error: "
+                    "PermissionError: [Errno 32] The process cannot "
+                    "access the file because it is being used by another "
+                    "process; last error: InternalServerError: Error "
+                    "code: 500 - the gateway is unavailable",
+                    result["reason"])
+                self.assertEqual(3, len(result["provider_errors"]))
+
+    def test_without_the_repair_the_live_400_returns(self) -> None:
+        """The same interruption with the repair switched off reproduces
+        the live failure, and the report still names the first cause."""
+        for transport in ("responses_server", "responses_client"):
+            with self.subTest(transport=transport):
+                with interrupt_after_create(
+                        1, PermissionError(*WIN_LOCK_ARGS)), \
+                        mock.patch.object(readiness_chat,
+                                          "repair_responses",
+                                          return_value=0):
+                    result, client, _, _, _ = self.run_live(
+                        transport, full_script())
+                self.assertEqual("agent_failed", result["status"])
+                self.assertTrue(result["reason"].startswith(
+                    "the provider failed after 2 retries. First error: "
+                    "PermissionError: "), result["reason"])
+                self.assertIn("last error: BadRequestError: Error code: "
+                              "400", result["reason"])
+                self.assertIn("No tool output found for function call "
+                              "call_", result["reason"])
+                self.assertEqual(2, len(client.rejections))
+
+    def test_the_round_cap_then_continue_stays_valid(self) -> None:
+        for transport in pf.TRANSPORTS:
+            with self.subTest(transport=transport):
+                steps = [[("submit_relevance", RULING_ARGS)],
+                         [("test_merge", TEST_ARGS)],
+                         [("submit_assembly", ASSEMBLY_ARGS)],
+                         [("submit_pins", PINS_ARGS)]]
+                with mock.patch.object(readiness_chat, "MAX_TOOL_ROUNDS",
+                                       1):
+                    result, client, _, _, _ = self.run_live(
+                        transport, steps)
+                self.assert_three_phases(result)
+                self.assertEqual([], client.rejections)
+                # The third request answers test_merge, then continues.
+                kinds = pf.tail(transport, client.requests[2])
+                self.assertEqual("output", kinds[0][0])
+                self.assertIn('"qualifies": true', kinds[0][1])
+                self.assertEqual(("user", "continue"), kinds[1])
+
+    def test_a_phase_transition_after_a_submit_stays_valid(self) -> None:
+        """The round cap ends the turn right after submit_relevance and
+        after submit_assembly, so the next brief follows the unsent
+        answer to the submit call."""
+        for transport in pf.TRANSPORTS:
+            with self.subTest(transport=transport):
+                steps = [[("submit_relevance", RULING_ARGS)],
+                         [("test_merge", TEST_ARGS)],
+                         [("submit_assembly", ASSEMBLY_ARGS)],
+                         [("submit_pins", PINS_ARGS)]]
+                with mock.patch.object(readiness_chat, "MAX_TOOL_ROUNDS",
+                                       1):
+                    result, client, _, _, _ = self.run_live(
+                        transport, steps)
+                self.assert_three_phases(result)
+                self.assertEqual([], client.rejections)
+                after_relevance = pf.tail(transport, client.requests[1])
+                self.assertEqual("output", after_relevance[0][0])
+                self.assertIn("relevance recorded", after_relevance[0][1])
+                self.assertEqual("user", after_relevance[1][0])
+                self.assertIn("The relevance ruling is recorded",
+                              after_relevance[1][1])
+                after_assembly = pf.tail(transport, client.requests[3])
+                self.assertEqual("output", after_assembly[0][0])
+                self.assertIn("submission accepted", after_assembly[0][1])
+                self.assertEqual("user", after_assembly[1][0])
+                self.assertIn("do not re-litigate", after_assembly[1][1])
+
+    def test_no_retry_is_sent_after_the_phase_is_done(self) -> None:
+        """The ruling is recorded, then the reply that ends phase 1 is
+        interrupted. A retry would send the phase 1 brief again as a paid
+        request. The session moves on to phase 2 instead."""
+        for transport in pf.TRANSPORTS:
+            with self.subTest(transport=transport):
+                with interrupt_after_create(
+                        2, PermissionError(*WIN_LOCK_ARGS)):
+                    result, client, _, _, _ = self.run_live(
+                        transport, full_script())
+                self.assert_three_phases(result)
+                self.assertEqual([], client.rejections)
+                self.assertEqual(7, client.accepted)
+                self.assertEqual(1, len(result["provider_errors"]))
+                self.assertEqual(1, result["provider_errors"][0]["phase"])
+                briefs = [text for request in client.requests
+                          for kind, text in pf.tail(transport, request)
+                          if kind == "user"]
+                self.assertEqual(1, sum(text.startswith(
+                    "The survey holds 3 dataset(s)") for text in briefs))
+
+    def test_a_locked_sidecar_does_not_fail_the_session(self) -> None:
+        original_replace = os.replace
+        attempts = {"n": 0}
+
+        def locked_replace(source, destination):
+            if Path(destination).name == aa.SIDECAR_JSON:
+                attempts["n"] += 1
+                raise PermissionError(*WIN_LOCK_ARGS)
+            return original_replace(source, destination)
+
+        with mock.patch.object(os, "replace", locked_replace), \
+                mock.patch.object(aa, "JOURNAL_BACKOFF_SECONDS", 0.0):
+            result, client, _, metadata, screen = self.run_live(
+                "responses_server", full_script())
+        self.assert_three_phases(result)
+        self.assertEqual(aa.JOURNAL_WRITE_ATTEMPTS, attempts["n"])
+        self.assertEqual(1, len(result["sidecar_write_errors"]))
+        self.assertTrue(result["sidecar_write_errors"][0].startswith(
+            "assembly_agent.json could not be saved: PermissionError: "))
+        self.assertIn("assembly_agent.json could not be saved", screen)
+        self.assertFalse((metadata / aa.SIDECAR_JSON).exists())
+        self.assertIn("* status: submitted",
+                      (metadata / aa.SIDECAR_MD).read_text())
+        self.assertEqual([], [p.name for p in metadata.iterdir()
+                              if p.name.endswith(".tmp")])
+
+    def test_a_sidecar_lock_that_clears_is_not_a_failure(self) -> None:
+        original_replace = os.replace
+        failures = {"left": 2}
+
+        def briefly_locked(source, destination):
+            if (Path(destination).name == aa.SIDECAR_JSON
+                    and failures["left"] > 0):
+                failures["left"] -= 1
+                raise PermissionError(*WIN_LOCK_ARGS)
+            return original_replace(source, destination)
+
+        with mock.patch.object(os, "replace", briefly_locked), \
+                mock.patch.object(aa, "JOURNAL_BACKOFF_SECONDS", 0.0):
+            result, _, _, metadata, screen = self.run_live(
+                "responses_server", full_script())
+        self.assert_three_phases(result)
+        self.assertEqual(0, failures["left"])
+        self.assertNotIn("sidecar_write_errors", result)
+        self.assertNotIn("could not be saved", screen)
+        blob = json.loads((metadata / aa.SIDECAR_JSON).read_text())
+        self.assertEqual("submitted", blob["status"])
 
 
 if __name__ == "__main__":

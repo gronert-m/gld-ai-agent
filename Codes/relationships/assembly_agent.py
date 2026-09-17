@@ -37,8 +37,10 @@ pass-through pins, and marks the work-list concepts unresolved.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -62,6 +64,12 @@ ASSEMBLE_CAP = 3
 AGENT_BUDGET_SECONDS = 30 * 60
 CHAIN_BYTES_CAP = 4_000_000_000
 PROVIDER_RETRIES = 2
+# The journal write. On a OneDrive-synced survey folder, os.replace fails
+# with PermissionError while OneDrive, antivirus, or the indexer holds the
+# file, and the lock is usually gone a moment later. The attempt count and
+# the backoff step (seconds, times the attempt number) bound that wait.
+JOURNAL_WRITE_ATTEMPTS = 3
+JOURNAL_BACKOFF_SECONDS = 0.1
 
 # The output names. The names are final; the pipeline registers them.
 JOURNAL_NAME = "assembly_agent_journal.json"
@@ -388,6 +396,42 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _write_journal_file(path: Path, value: dict) -> None:
+    """Write the journal JSON through a temporary file and one rename."""
+    _write_text_file(path, lambda: json.dumps(value, indent=2, default=str))
+
+
+def _write_text_file(path: Path, render) -> None:
+    """Write ``render()`` through a temporary file and one rename.
+
+    The same shape as survey_tools._write_json_atomic, with one change:
+    the clean-up of the temporary file never raises. On Windows the
+    unlink can fail with the same lock that failed the rename, and that
+    second error would hide the first. The caller gets the first error.
+    """
+    path = Path(path)
+    temporary: Path | None = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n", dir=path.parent,
+            prefix=f".{path.name}.", suffix=".tmp", delete=False,
+        )
+        temporary = Path(handle.name)
+        with handle:
+            handle.write(render())
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+        temporary = None
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def _value_format(series) -> str:
     """A format descriptor for one column, never a value."""
     import pandas as pd  # noqa: PLC0415
@@ -583,6 +627,11 @@ class AssemblyTools:
         self.journal: list[dict[str, Any]] = []
         self.journal_path = (self.metadata_dir / JOURNAL_NAME
                              if self.metadata_dir else None)
+        # A failed journal write never stops a tool call. The count and
+        # the first failure's message go into the session result.
+        self.journal_write_failures = 0
+        self.journal_write_error: str | None = None
+        self.sleep = time.sleep
         self.clock = time.monotonic
         self.deadline: float | None = None
         # The phase state. The driver moves the phase forward; the
@@ -1663,21 +1712,57 @@ class AssemblyTools:
     def _journal(self, tool: str, args: dict, ok: bool,
                  qualifies: bool | None, text: str,
                  seconds: float) -> None:
-        entry = {
-            "seq": len(self.journal) + 1,
-            "utc": _utc_now(),
-            "phase": int(self.phase),
-            "tool": tool,
-            "arguments": args,
-            "ok": bool(ok),
-            "qualifies": qualifies,
-            "summary": text[:SUMMARY_CHARS],
-            "seconds": round(float(seconds), 3),
-        }
-        self.journal.append(entry)
+        """Add one entry to the journal. It never raises.
+
+        The in-memory journal keeps the entry whatever the disk does,
+        because the submit cross-check and the salvage read it. A write
+        that fails after every attempt is counted, and the first
+        failure's message is kept for the session result.
+        """
+        try:
+            entry = {
+                "seq": len(self.journal) + 1,
+                "utc": _utc_now(),
+                "phase": int(self.phase),
+                "tool": tool,
+                "arguments": args,
+                "ok": bool(ok),
+                "qualifies": qualifies,
+                "summary": str(text)[:SUMMARY_CHARS],
+                "seconds": round(float(seconds), 3),
+            }
+            self.journal.append(entry)
+        except Exception as exc:  # noqa: BLE001 - a journal problem is data
+            self._journal_failed(exc)
+            return
         if self.journal_path is not None:
-            survey_tools_mod._write_json_atomic(
-                self.journal_path, {"entries": self.journal})
+            self._write_journal()
+
+    def _write_journal(self) -> None:
+        """Write the whole journal, with retries. It never raises."""
+        failure: BaseException | None = None
+        for attempt in range(1, JOURNAL_WRITE_ATTEMPTS + 1):
+            try:
+                _write_journal_file(self.journal_path,
+                                    {"entries": self.journal})
+                return
+            except OSError as exc:  # PermissionError is an OSError
+                failure = exc
+                if attempt < JOURNAL_WRITE_ATTEMPTS:
+                    try:
+                        self.sleep(JOURNAL_BACKOFF_SECONDS * attempt)
+                    except Exception:  # noqa: BLE001 - the wait is optional
+                        pass
+            except Exception as exc:  # noqa: BLE001 - a retry cannot help
+                failure = exc
+                break
+        self._journal_failed(failure)
+
+    def _journal_failed(self, exc: BaseException | None) -> None:
+        self.journal_write_failures += 1
+        if self.journal_write_error is None:
+            self.journal_write_error = (f"{type(exc).__name__}: {exc}"
+                                        if exc is not None else "unknown")
 
     def journal_summary(self) -> dict[str, Any]:
         by_tool: dict[str, dict[str, int]] = {}
@@ -1946,15 +2031,43 @@ NUDGE_PINS = ("You ended the turn without calling submit_pins. Call "
               "column with its evidence, or unresolved with a reason.")
 
 
-def _turn_with_retries(runner, text: str) -> tuple[str | None, str | None]:
-    """(reply, None) or (None, the error after the retries)."""
-    error = None
-    for _ in range(1 + PROVIDER_RETRIES):
+def _turn_with_retries(runner, text: str,
+                       errors: list[str] | None = None,
+                       done=None) -> tuple[str | None, str | None]:
+    """(reply, None) or (None, the failure text after the retries).
+
+    Every error is kept, in order, and also added to ``errors`` when the
+    caller gives that list. The first error is usually the cause: after
+    it, a retry meets whatever state the first failure left. The
+    failure text names the first error and the last one. A retry goes
+    through runner.run_turn, and the chat runner answers every tool call
+    the failed attempt left open before it sends the text again.
+
+    When the caller gives ``done`` and it is true after a failed attempt,
+    no retry is sent and the reply is empty. The failed attempt already
+    recorded what the phase needs, and a retry would send the brief
+    again as a paid request.
+    """
+    seen: list[str] = []
+    for attempt in range(1 + PROVIDER_RETRIES):
+        if attempt and done is not None and done():
+            return "", None
         try:
             return runner.run_turn(text), None
         except Exception as exc:  # noqa: BLE001 - a provider error, retried
-            error = f"{type(exc).__name__}: {exc}"
-    return None, error
+            seen.append(f"{type(exc).__name__}: {exc}")
+            if errors is not None:
+                errors.append(seen[-1])
+    return None, _retry_failure_text(seen)
+
+
+def _retry_failure_text(errors: list[str], where: str = "") -> str:
+    """The failure sentence: the first error as the cause, and the last
+    error as what the retries met."""
+    first = errors[0] if errors else "unknown"
+    last = errors[-1] if errors else "unknown"
+    return (f"the provider failed{where} after {PROVIDER_RETRIES} "
+            f"retries. First error: {first}; last error: {last}")
 
 
 def _surviving_salvage(tools: AssemblyTools,
@@ -2052,6 +2165,12 @@ def run_session(survey_root: Path, metadata_dir: Path,
 
     state = {"capped": None, "wrapup_spent": False}
 
+    def _keep_errors(phase: int, errors: list[str]) -> None:
+        """Every provider error lands in the result, a retried one too."""
+        for number, message in enumerate(errors, start=1):
+            result.setdefault("provider_errors", []).append(
+                {"phase": phase, "attempt": number, "error": message})
+
     def run_phase(phase: int, brief: str, done, nudge: str,
                   wrapup: str) -> str:
         """'done', 'capped', or the provider error after the retries."""
@@ -2068,10 +2187,11 @@ def run_session(survey_root: Path, metadata_dir: Path,
             if runner.request_count() >= request_cap:
                 state["capped"] = "requests"
                 break
-            reply, error = _turn_with_retries(runner, text)
+            errors: list[str] = []
+            reply, error = _turn_with_retries(runner, text, errors, done)
+            _keep_errors(phase, errors)
             if error is not None:
-                return (f"the provider failed after "
-                        f"{PROVIDER_RETRIES} retries: {error}")
+                return error
             if done():
                 return "done"
             if reply.startswith("(paused after"):
@@ -2082,9 +2202,12 @@ def run_session(survey_root: Path, metadata_dir: Path,
             text = nudge
         if not state["wrapup_spent"]:
             state["wrapup_spent"] = True
-            reply, error = _turn_with_retries(runner, wrapup)
+            errors = []
+            _, error = _turn_with_retries(runner, wrapup, errors, done)
+            _keep_errors(phase, errors)
             if error is not None:
-                return f"the provider failed in the wrap-up turn: {error}"
+                return _retry_failure_text(errors,
+                                           where=" in the wrap-up turn")
             if done():
                 return "done"
         return "capped"
@@ -2190,11 +2313,36 @@ def _read_usage(result: dict, runner) -> None:
         result["usage"] = dict(runner.usage())
     except Exception:  # noqa: BLE001 - usage is advisory
         pass
+    # The chat runner counts the tool calls it answered for an
+    # interrupted turn. A runner without the counter reports nothing.
+    repaired = getattr(runner, "repaired", 0)
+    if isinstance(repaired, int) and not isinstance(repaired, bool) \
+            and repaired > 0:
+        result["repaired_tool_calls"] = repaired
+
+
+# The diagnostic fields. Each lands in the result and in
+# assembly_agent.json only when it holds something, so a clean session
+# keeps today's shape.
+DIAGNOSTIC_FIELDS = ("journal_write_failures", "journal_write_error",
+                     "provider_errors", "repaired_tool_calls")
+
+
+def _journal_failure_line(result: dict) -> str | None:
+    count = result.get("journal_write_failures") or 0
+    if not count:
+        return None
+    return (f"the tool-call journal could not be saved {count} time(s); "
+            f"first failure: {result.get('journal_write_error')}. The "
+            "session kept every entry in memory.")
 
 
 def _finish(result: dict, tools: AssemblyTools | None,
             metadata_dir: Path, survey_root: Path) -> None:
     result["finished_utc"] = _utc_now()
+    if tools is not None and tools.journal_write_failures:
+        result["journal_write_failures"] = tools.journal_write_failures
+        result["journal_write_error"] = tools.journal_write_error
     blob = {
         "generated_at": result["finished_utc"],
         "survey": Path(survey_root).name,
@@ -2203,21 +2351,61 @@ def _finish(result: dict, tools: AssemblyTools | None,
             "requests", "usage", "caps", "relevance", "submission",
             "hypotheses", "salvaged", "pins", "phases",
             "started_utc", "finished_utc")},
+        **{key: result[key] for key in DIAGNOSTIC_FIELDS
+           if result.get(key)},
         "journal": (tools.journal_summary() if tools
                     else {"entries": 0, "by_tool": {}}),
         "payload_classes": dict(tools.class_counts) if tools else {},
     }
-    write_sidecars(metadata_dir, blob)
+    line = _journal_failure_line(result)
+    if line:
+        # The prep screen prints the session lines indented by three.
+        print(f"   {line}")
+    problems = write_sidecars(metadata_dir, blob,
+                              sleep=tools.sleep if tools else time.sleep)
+    for problem in problems:
+        print(f"   {problem}")
+    if problems:
+        result["sidecar_write_errors"] = problems
 
 
-def write_sidecars(metadata_dir: Path, blob: dict[str, Any]) -> None:
-    """assembly_agent.json and assembly_agent.md, rendered whole."""
+def write_sidecars(metadata_dir: Path, blob: dict[str, Any],
+                   sleep=time.sleep) -> list[str]:
+    """assembly_agent.json and assembly_agent.md, rendered whole.
+
+    Each file gets the journal's retries. A file that still cannot be
+    written is returned as one sentence and never raised. The session is
+    paid for and finished, and a OneDrive lock on one report file must
+    not turn it into a failure. An empty list means both files were
+    written.
+    """
     metadata_dir = Path(metadata_dir)
-    metadata_dir.mkdir(parents=True, exist_ok=True)
-    survey_tools_mod._write_json_atomic(
-        metadata_dir / SIDECAR_JSON, blob)
-    (metadata_dir / SIDECAR_MD).write_text(
-        render_markdown(blob), encoding="utf-8")
+    files = ((SIDECAR_JSON, lambda: json.dumps(blob, indent=2)),
+             (SIDECAR_MD, lambda: render_markdown(blob)))
+    problems: list[str] = []
+    for name, render in files:
+        failure: BaseException | None = None
+        for attempt in range(1, JOURNAL_WRITE_ATTEMPTS + 1):
+            try:
+                _write_text_file(metadata_dir / name, render)
+                failure = None
+                break
+            except OSError as exc:  # PermissionError is an OSError
+                failure = exc
+                if attempt < JOURNAL_WRITE_ATTEMPTS:
+                    try:
+                        sleep(JOURNAL_BACKOFF_SECONDS * attempt)
+                    except Exception:  # noqa: BLE001 - the wait is optional
+                        pass
+            except Exception as exc:  # noqa: BLE001 - a retry cannot help
+                failure = exc
+                break
+        if failure is not None:
+            problems.append(f"{name} could not be saved: "
+                            f"{type(failure).__name__}: {failure}. The "
+                            "session finished; only this file is "
+                            "missing.")
+    return problems
 
 
 def _audit_sentence(classes: dict[str, int]) -> str:
@@ -2240,6 +2428,13 @@ def render_markdown(blob: dict[str, Any]) -> str:
         lines.append(f"* reason: {blob['reason']}")
     if blob.get("capped"):
         lines.append(f"* capped: {blob['capped']}")
+    for entry in blob.get("provider_errors") or []:
+        lines.append(f"* provider error (phase {entry.get('phase')}, "
+                     f"attempt {entry.get('attempt')}): "
+                     f"{entry.get('error')}")
+    if blob.get("repaired_tool_calls"):
+        lines.append(f"* interrupted tool calls answered before a retry: "
+                     f"{blob['repaired_tool_calls']}")
     lines.append(f"* provider: {blob.get('provider')} "
                  f"({blob.get('model') or 'no model'})")
     usage = blob.get("usage") or {}
@@ -2318,6 +2513,9 @@ def render_markdown(blob: dict[str, Any]) -> str:
     journal = blob.get("journal") or {}
     lines += ["", "## Journal", ""]
     lines.append(f"* entries: {journal.get('entries', 0)}")
+    failure = _journal_failure_line(blob)
+    if failure:
+        lines.append(f"* write failures: {failure}")
     by_phase = journal.get("by_phase") or {}
     if by_phase:
         shown = ", ".join(f"phase {phase}: {count}"
