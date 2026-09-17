@@ -942,3 +942,46 @@ class TestNewDataReports(unittest.TestCase):
                 '<report name="variable_applicability.json">'))
             absent = dispatch("read_report", {"name": "assembly_agent.json"})
             self.assertIn("was not produced", absent)
+
+
+class TestTheStageScope(unittest.TestCase):
+    """A readiness-stage chat never starts harmonization-prep's work."""
+
+    def _survey(self, tmp: Path) -> Path:
+        import prep_fixtures
+        return prep_fixtures.make_mini_survey(Path(tmp))["survey"]
+
+    def test_the_readiness_stage_removes_exactly_the_prep_verbs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            survey = self._survey(Path(tmp))
+            prep_tools, _ = rc.build_tools(None, None, survey_root=survey)
+            ready_tools, _ = rc.build_tools(None, None, survey_root=survey,
+                                            stage="readiness")
+            prep_names = {t["name"] for t in prep_tools}
+            ready_names = {t["name"] for t in ready_tools}
+            self.assertEqual(prep_names - ready_names,
+                             set(rc.PREP_STAGE_TOOLS))
+            self.assertTrue(rc.PREP_STAGE_TOOLS.isdisjoint(ready_names))
+
+    def test_a_prep_verb_in_readiness_answers_with_the_pointer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            survey = self._survey(Path(tmp))
+            _, dispatch = rc.build_tools(None, None, survey_root=survey,
+                                         stage="readiness")
+            for name in sorted(rc.PREP_STAGE_TOOLS):
+                answer = dispatch(name, {})
+                self.assertEqual(answer, rc.PREP_STAGE_REPLY, name)
+                self.assertIn("harmonization-prep", answer)
+
+    def test_the_prep_stage_still_reaches_the_verbs(self) -> None:
+        """The default mount is today's behaviour: the verb itself answers,
+        never the stage pointer."""
+        with tempfile.TemporaryDirectory() as tmp:
+            survey = self._survey(Path(tmp))
+            _, dispatch = rc.build_tools(None, None, survey_root=survey)
+            answer = dispatch("record_hypothesis", {})
+            self.assertNotEqual(answer, rc.PREP_STAGE_REPLY)
+
+    def test_the_stage_note_is_added_only_for_readiness(self) -> None:
+        self.assertIn("harmonization-prep", rc.READINESS_STAGE_NOTE)
+        self.assertNotIn(rc.READINESS_STAGE_NOTE.strip()[:40], rc.SYSTEM)

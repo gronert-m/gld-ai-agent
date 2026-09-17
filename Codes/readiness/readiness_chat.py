@@ -388,13 +388,42 @@ def read_contract(which: str) -> str:
     return f"=== {filename} ===\n{text}"
 
 
+# The merge-investigation verbs belong to harmonization-prep. A chat opened
+# from the readiness stage knows that stage exists and never starts its work:
+# readiness decides whether the survey can be harmonized, and prep identifies
+# the keys, tests the merges, and proposes the assembly.
+PREP_STAGE_TOOLS = frozenset({
+    "run_stata", "record_hypothesis", "record_outcome", "interpret_datasets"})
+PREP_STAGE_REPLY = (
+    "that belongs to harmonization-prep, the next stage. Readiness decides "
+    "whether this survey can be harmonized; identifying keys, testing merges "
+    "and running Stata on the datasets happen in prep, where every claim is "
+    "measured and recorded. When readiness is settled, run harmonization-prep "
+    "on this survey and ask there.")
+
+READINESS_STAGE_NOTE = """
+
+THE STAGE YOU ARE IN. This chat is the readiness stage. Its question is
+whether the survey can be harmonized: datasets readable, labels present,
+documents filed. The NEXT stage, harmonization-prep, identifies the linking
+keys, tests the merges, and proposes the dataset assembly, with every claim
+measured before it is recorded. You may tell a person what prep will do
+there; you never start that work here. When asked to inspect keys, test a
+merge, or run Stata on the datasets, say it belongs to prep and point the
+person to it."""
+
+
 def build_tools(data_dir: Path | None, docs_dir: Path | None,
                 survey_root: Path | None = None,
-                doc_dir: Path | None = None):
+                doc_dir: Path | None = None,
+                stage: str = "prep"):
     """Tool schemas plus a dispatch function, scoped to the given folders.
 
     With ``survey_root`` set, the survey tools are added: read-only access to
-    the files inside that folder, plus the proposals log.
+    the files inside that folder, plus the proposals log. ``stage`` names the
+    pipeline stage that opened the chat: "readiness" removes the
+    merge-investigation verbs and answers them with a pointer to prep, and
+    "prep" (the default) mounts everything, which is today's behaviour.
     """
 
     known: dict[str, Path] = {}
@@ -547,7 +576,10 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
             survey_root, metadata_dir=data_dir, docs_dir=docs_dir,
             doc_dir=doc_dir,
         )
-        tools = tools + survey_tools_mod.tool_schemas()
+        schemas = survey_tools_mod.tool_schemas()
+        if stage == "readiness":
+            schemas = [s for s in schemas if s["name"] not in PREP_STAGE_TOOLS]
+        tools = tools + schemas
         # The GLD audit pack rides along with the survey tools: the same
         # survey root, the same read-only character, no gate needed. A broken
         # pack fails loudly, the way wba.mount_packs does. Only an absent
@@ -566,6 +598,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
             ui.warn(f"GLD audit pack not mounted: no folder {TOOLS_DIR}")
 
     def dispatch(name: str, args: dict) -> str:
+        if stage == "readiness" and name in PREP_STAGE_TOOLS:
+            return PREP_STAGE_REPLY
         try:
             if name == "list_problems":
                 return list_problems()
@@ -1047,6 +1081,12 @@ def main() -> None:
     parser.add_argument("--survey", type=Path, default=None,
                         help="the survey root folder; adds read-only tools "
                              "that open the survey's own files")
+    parser.add_argument("--stage", choices=("prep", "readiness"),
+                        default="prep",
+                        help="which pipeline stage opened this chat. "
+                             "readiness removes the merge-investigation "
+                             "verbs and answers them with a pointer to "
+                             "harmonization-prep.")
     parser.add_argument("--provider", choices=("company", "anthropic"),
                         default="company")
     args = parser.parse_args()
@@ -1059,8 +1099,10 @@ def main() -> None:
             parser.error(f"{label}: not a folder: {folder}")
 
     tools, dispatch = build_tools(args.data, args.docs, survey_root=args.survey,
-                                  doc_dir=args.doc_dir)
+                                  doc_dir=args.doc_dir, stage=args.stage)
     system_text = SYSTEM + (SURVEY_ADDENDUM if args.survey else "")
+    if args.stage == "readiness":
+        system_text += READINESS_STAGE_NOTE
 
     if args.provider == "company":
         try:
