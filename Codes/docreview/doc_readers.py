@@ -21,6 +21,17 @@ A reader that stops early on a valid file, for example at MAX_XML_DEPTH,
 gives partial with a note. A reader that stops at max_units, max_chars or a
 scan limit sets truncated and says which limit stopped it.
 
+max_scan_bytes is the work budget of one call. When a caller gives it, a
+reader reads at most that many bytes of the file, or of the decompressed
+parts of a zip package, whether or not it finds text in them. The rating
+runs on every file on every run, so it needs this bound: a file without
+early text otherwise costs a walk of the whole file. When the budget stops a
+reader, the text found so far gives machine_readable with truncated set, and
+no text gives partial with a note. A parse error that the cut causes is not
+corruption, so it never gives corrupted. The .xls reader (xlrd) and an
+injected legacy_office_reader load the file whole, so the budget does not
+bound them.
+
 The size limit works in two ways. A reader that loads a plain file whole
 refuses a file above max_file_bytes. A reader for a zip package (.xlsx,
 .docx, .pptx, .odt) reads only the XML parts that hold text, never media,
@@ -28,6 +39,33 @@ and all of those reads go through _Package, one bounded member reader. The
 declared sizes of the parts it reads count toward max_file_bytes, so a
 large package full of photographs still reads, and a package whose text
 parts expand above the limit is unsupported.
+
+A zip package with more than MAX_ZIP_MEMBERS members, with a central
+directory above MAX_ZIP_DIRECTORY_BYTES, or with an entry whose extra field
+is above MAX_ZIP_EXTRA_BYTES, is unsupported. The reader walks the headers
+of the central directory itself before zipfile reads the directory, because
+zipfile builds an object for every member, and decodes every extra field,
+before any other limit applies.
+
+A location is bounded. A key, a tag, an attribute name or an identity value
+keeps at most MAX_SEGMENT_CHARS characters in a location, and a whole
+location keeps at most MAX_LOCATION_CHARS characters. LOCATION_CUT_MARK
+shows each cut. A path that is too long keeps its end, which is nearest the
+text, and a JSON or YAML path also keeps its root, such as "$" or
+"document 2, $". Every unit holds its own location, and the readers build
+each location in steps of bounded length, so a file of long keys or of deep
+long tags costs no more memory per unit than a file of short ones.
+
+A location stays distinct after a cut. Two long keys, tags, identity values
+or attribute names that differ only after the cut would share a location, so
+the second and every later one inside the same container carries an index:
+an XML tag or an attribute name gets "[2]", and a JSON or YAML key gets
+"['the cut key' #2]". The index goes inside the brackets of a key, because
+"[2]" after a key already means item 2 of the list under that key.
+
+A reason never quotes the text of the file. A parser message that quotes a
+token of the file keeps the kind of error and its place, and it leaves the
+token out.
 
 A bad file never raises. A vanished file raises FileNotFoundError from the
 first stat call, exactly like readability.rate. A bad keyword value, such as
@@ -51,6 +89,7 @@ import json
 import posixpath
 import re
 import stat as _stat
+import struct
 import zipfile
 from collections import Counter
 from dataclasses import dataclass, field
@@ -135,9 +174,45 @@ MAX_ROW_CELLS_SCANNED = 16_384
 # PyYAML parses in pure Python, at about 0.5 MB a second, so YAML has its own
 # lower size limit.
 MAX_YAML_BYTES = 5_000_000
+# For the same reason, a YAML file gets this share of max_scan_bytes: one
+# eighth, so 250,000 bytes of a 2,000,000-byte budget. PyYAML scans 250 KB of
+# a list of nulls in about one second.
+YAML_SCAN_DIVISOR = 8
 # Encoding detection on a text file larger than this runs on a sample of
-# this size. The whole file is then decoded with the detected encoding.
-DETECTION_SAMPLE_BYTES = 1_000_000
+# this size. The whole file is then decoded with the detected encoding. The
+# detectors cost about 2.5 seconds a megabyte, and they give the same answer
+# on 100 KB of a syntax file as on 1 MB, so the rating of a legacy code page
+# file stays well under a second.
+DETECTION_SAMPLE_BYTES = 100_000
+# A location names the place of a unit in the file. A key, a tag, an
+# attribute name or an identity value keeps at most MAX_SEGMENT_CHARS
+# characters in it, and the whole location keeps at most MAX_LOCATION_CHARS.
+# Each unit holds its own location. Before these caps, one JSON key of
+# 1.5 MB above 20,000 values took more than 2 GB of memory in one packet.
+MAX_SEGMENT_CHARS = 80
+MAX_LOCATION_CHARS = 512
+# The text that marks a cut segment or a cut location.
+LOCATION_CUT_MARK = "..."
+# A zip package with more members than this is unsupported. zipfile builds
+# one ZipInfo object and two dictionary entries per member when it opens the
+# package, and _Package adds two more. A made-up .pptx with 565,005 empty
+# members took 418 MB of memory to rate on a Mac, before any other limit
+# applied. A real Office or OpenDocument file has a few hundred members.
+MAX_ZIP_MEMBERS = 120_000
+# A zip package whose central directory is larger than this is unsupported
+# too. zipfile reads the whole directory into memory and keeps every member
+# name, so long names cost memory that the member count does not show: a
+# made-up .pptx of 20,000 members with names of 10,000 characters took
+# 457 MB to rate. 120,000 members with names of 87 characters fit.
+MAX_ZIP_DIRECTORY_BYTES = 16_000_000
+# A zip package with an entry whose extra field is larger than this is
+# unsupported too. zipfile.ZipInfo._decodeExtra copies the rest of the extra
+# field once for every record in it, so the cost grows with the square of
+# the length of the extra field. A made-up .pptx of 248 members, 243 of them
+# with an extra field of 65,532 bytes, stays under both limits above and
+# still took 2.94 seconds in one zipfile.ZipFile call, and 5.71 seconds to
+# build its packet. A real zip entry has an extra field of a few dozen bytes.
+MAX_ZIP_EXTRA_BYTES = 4_096
 
 # The family names each extension. The extension, and not the content,
 # picks the reader, so that the result matches what readability.rate and
@@ -186,6 +261,7 @@ def extract(
     max_units: int = 20_000,
     max_chars: int = 2_000_000,
     legacy_office_reader: LegacyOfficeReader | None = None,
+    max_scan_bytes: int | None = None,
 ) -> Extraction:
     """Read the text of one file into located units.
 
@@ -196,10 +272,15 @@ def extract(
     result, because a reader that fails on a file has found a file it cannot
     parse. Only path.stat() raises, when the file vanished, and a bad
     keyword value raises ValueError before the file is touched.
+
+    max_scan_bytes None means that only max_file_bytes bounds the reading.
+    A number is the work budget that the module docstring describes.
     """
     _check_count("max_file_bytes", max_file_bytes)
     _check_count("max_units", max_units)
     _check_count("max_chars", max_chars)
+    if max_scan_bytes is not None:
+        _check_count("max_scan_bytes", max_scan_bytes)
     if legacy_office_reader is not None and not callable(legacy_office_reader):
         raise ValueError(
             "legacy_office_reader must be a callable or None, not "
@@ -231,7 +312,7 @@ def extract(
     except PermissionError:
         return Extraction("unsupported", PERMISSION_REASON, family)
 
-    limits = _Limits(max_file_bytes, max_units, max_chars)
+    limits = _Limits(max_file_bytes, max_units, max_chars, max_scan_bytes)
     try:
         if family == "legacy_office":
             return _read_legacy_office(path, size, limits, legacy_office_reader)
@@ -310,6 +391,100 @@ class _Limits:
     max_file_bytes: int
     max_units: int
     max_chars: int
+    max_scan_bytes: int | None = None
+
+
+class _Scan:
+    """The byte budget of one reading, shared by every stream it opens.
+
+    used counts the bytes that the streams gave to a reader. exhausted is
+    true when a stream refused bytes because the budget was spent and the
+    file or the part had more. A reader checks exhausted when a parse fails,
+    because a parse that stops at the budget fails on a document that is
+    not broken.
+    """
+
+    __slots__ = ("limit", "used", "exhausted")
+
+    def __init__(self, limit: int | None):
+        self.limit = limit
+        self.used = 0
+        self.exhausted = False
+
+    def left(self) -> int | None:
+        return None if self.limit is None else max(self.limit - self.used, 0)
+
+    @property
+    def note(self) -> str:
+        return (f"the reader stopped after scanning {self.limit:,} bytes "
+                f"(max_scan_bytes={self.limit}), so the file holds more than "
+                "it read")
+
+
+class _ScanStream:
+    """A file stream that stops at the scan budget.
+
+    tail is given once, at the first read after the budget ran out, when
+    the file holds more bytes. The XML reader gives the empty element <a/>.
+    Inside a text node, that element makes the parser hand over the text
+    read so far, and the walk emits it. Everywhere else it adds no text: in
+    a tag or an attribute value it is a syntax error, which the cut
+    explains, and in a comment it is comment text.
+    """
+
+    def __init__(self, raw: BinaryIO, scan: _Scan, tail: bytes = b""):
+        self.raw = raw
+        self.scan = scan
+        self.tail = tail
+
+    def read(self, size: int = -1) -> bytes:
+        left = self.scan.left()
+        if left is not None:
+            if left == 0:
+                if not self.scan.exhausted and self.raw.read(1):
+                    self.scan.exhausted = True
+                    return self.tail
+                return b""
+            if size is None or size < 0 or size > left:
+                size = left
+        data = self.raw.read(-1 if size is None else size)
+        self.scan.used += len(data)
+        return data
+
+    def close(self) -> None:
+        self.raw.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
+
+
+def _read_scanned(path: Path, scan: _Scan) -> bytes:
+    """The bytes of a plain file, at most what the scan budget allows."""
+    with path.open("rb") as handle:
+        left = scan.left()
+        if left is None:
+            data = handle.read()
+        else:
+            data = handle.read(left)
+            if handle.read(1):
+                scan.exhausted = True
+    scan.used += len(data)
+    return data
+
+
+def _blank(family: str, scan: _Scan) -> Extraction:
+    """A text that holds only white space: empty, or partial after a cut."""
+    if scan.exhausted:
+        return Extraction("partial", scan.note, family, [], True, [scan.note])
+    return Extraction("empty", NO_TEXT_REASON, family)
+
+
+def _cut_short(family: str, scan: _Scan) -> Extraction:
+    """The budget stopped a reader before it found any text."""
+    return Extraction("partial", scan.note, family, [], True, [scan.note])
 
 
 class _Collector:
@@ -403,6 +578,7 @@ def _result(
     parts_ok: int,
     notes: list[str] | None = None,
     incomplete: list[str] | None = None,
+    scan: _Scan | None = None,
 ) -> Extraction:
     """Turn a finished collector into an Extraction.
 
@@ -410,11 +586,15 @@ def _result(
     parts that parsed give partial, and the units that did come out stay in
     the result. A reader that stopped early on a valid file, listed in
     incomplete, gives partial. A clean parse without text gives empty,
-    unless a scan limit skipped content, which gives partial.
+    unless a scan limit skipped content, which gives partial. A spent scan
+    budget counts as a scan limit.
     """
+    if scan is not None and scan.exhausted:
+        collector.mark_cut(scan.note)
     for unit in collector.units:
-        if not isinstance(unit.location, str):
-            unit.location = str(unit.location)
+        # Each reader builds a bounded location. The cut here holds every
+        # reader to MAX_LOCATION_CHARS, a sheet name included.
+        unit.location = _cut_location(str(unit.location))
     incomplete = list(incomplete or [])
     all_notes = (list(failures) + list(notes or []) + incomplete
                  + list(collector.cut_notes))
@@ -518,6 +698,68 @@ def _short(text: str, limit: int = 60) -> str:
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
+def _cut_segment(text: str) -> str:
+    """A key, a tag or a name, cut to MAX_SEGMENT_CHARS characters."""
+    if len(text) <= MAX_SEGMENT_CHARS:
+        return text
+    return text[:MAX_SEGMENT_CHARS - len(LOCATION_CUT_MARK)] + LOCATION_CUT_MARK
+
+
+def _cut_location(location: str, keep: int = 0) -> str:
+    """A location of at most MAX_LOCATION_CHARS characters.
+
+    A longer location keeps its first keep characters, such as the "$" of a
+    JSON path, then LOCATION_CUT_MARK, then its end. A path that grows one
+    step at a time and is cut after each step gives the same text as a cut
+    of the whole path, so a reader never needs to build the whole path.
+    """
+    if len(location) <= MAX_LOCATION_CHARS:
+        return location
+    keep = min(keep, MAX_LOCATION_CHARS // 2)
+    end = MAX_LOCATION_CHARS - keep - len(LOCATION_CUT_MARK)
+    return location[:keep] + LOCATION_CUT_MARK + location[-end:]
+
+
+# A quoted piece of a parser message. Parsers quote the text of the file at
+# the place where they stopped, such as a tag, a keyword or a value.
+_QUOTED_PIECE = re.compile(r"""'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*\"""")
+# A quoted piece that is not text of the file stays: a PyYAML token name such
+# as '<block end>', or one punctuation character such as ':'.
+_KEPT_PIECE = re.compile(r"""(['"])(?:<[a-z ]+>|[^\w\s'"\\])\1""")
+
+
+def _without_quoted_text(message: str) -> str:
+    """A parser message without the quoted pieces of the file's text."""
+    kept = _QUOTED_PIECE.sub(
+        lambda match: match.group(0) if _KEPT_PIECE.fullmatch(match.group(0)) else "",
+        message)
+    return " ".join(kept.split()).replace(" ,", ",")
+
+
+def _xml_error_text(exc: BaseException) -> str:
+    """The kind of an XML parse error and its place, without the file's text.
+
+    expat names each error with a fixed message and gives the line and the
+    column. ElementTree can add the name of an undefined entity to that
+    message, so the message comes from the error code. The name of an
+    unknown encoding is text of the file, so that error gets a fixed
+    sentence. Any other error keeps its message without quoted pieces.
+    """
+    code = getattr(exc, "code", None)
+    if isinstance(exc, (ET.ParseError, expat.ExpatError)) and isinstance(code, int):
+        message = expat.ErrorString(code)
+        position = getattr(exc, "position", None) or (
+            getattr(exc, "lineno", None), getattr(exc, "offset", None))
+        if message and position[0] is not None:
+            return f"{message}: line {position[0]}, column {position[1]}"
+        if message:
+            return message
+    if isinstance(exc, LookupError) and str(exc).startswith("unknown encoding"):
+        return ("the XML declaration names an encoding that this reader does not "
+                f"know ({type(exc).__name__})")
+    return _short(_without_quoted_text(str(exc)), 200) or type(exc).__name__
+
+
 def _quote(value: str) -> str:
     if "'" not in value:
         return f"'{value}'"
@@ -573,7 +815,41 @@ def _codec_key(encoding: str) -> str:
         return encoding.lower()
 
 
-def _decode_bytes(raw: bytes) -> tuple[str | None, str]:
+def _drop_cut_character(raw: bytes) -> bytes:
+    """Remove a character that the scan budget cut in two at the end.
+
+    A decode of the cut bytes would otherwise fail on the last character,
+    and a code page that accepts every byte would then win. The check knows
+    UTF-8 and the byte-order marks. _decode_bytes handles the other codecs
+    that use more than one byte for a character.
+    """
+    for bom, encoding in _readability._BOMS:
+        if not raw.startswith(bom):
+            continue
+        if encoding == "utf-32":
+            return raw[:len(raw) - len(raw) % 4]
+        if encoding == "utf-16":
+            end = len(raw) - len(raw) % 2
+            if end >= 4:
+                order = "big" if raw.startswith(b"\xfe\xff") else "little"
+                if 0xD800 <= int.from_bytes(raw[end - 2:end], order) <= 0xDBFF:
+                    end -= 2
+            return raw[:end]
+        break
+    return _utf8_safe_sample(raw)
+
+
+def _strict_decode(raw: bytes, encoding: str, cut: bool) -> str:
+    """raw.decode(encoding), which forgives only a character cut at the end."""
+    try:
+        return raw.decode(encoding)
+    except UnicodeDecodeError as exc:
+        if not cut or exc.start < len(raw) - 4:
+            raise
+        return raw[:exc.start].decode(encoding)
+
+
+def _decode_bytes(raw: bytes, cut: bool = False) -> tuple[str | None, str]:
     """(text, encoding), or (None, "") when no plausible decode exists.
 
     A file up to DETECTION_SAMPLE_BYTES goes through readability.decode_text
@@ -583,7 +859,12 @@ def _decode_bytes(raw: bytes) -> tuple[str | None, str]:
     the detected encoding. When the bytes after the sample do not fit, the
     detection runs once more on a sample that starts at the first byte that
     failed. The code pages that decode_text tries last come after that.
+
+    cut says that the scan budget stopped the reading, so the last
+    character can be incomplete. That character is left out.
     """
+    if cut:
+        raw = _drop_cut_character(raw)
     if len(raw) <= DETECTION_SAMPLE_BYTES:
         return _readability.decode_text(raw)
     for bom, encoding in _readability._BOMS:
@@ -606,7 +887,7 @@ def _decode_bytes(raw: bytes) -> tuple[str | None, str]:
             continue
         tried.add(key)
         try:
-            text = raw.decode(encoding)
+            text = _strict_decode(raw, encoding, cut)
         except UnicodeDecodeError as exc:
             if not window_used:
                 window_used = True
@@ -666,7 +947,10 @@ def _refuse_entities(stream: BinaryIO) -> None:
     parser.StartElementHandler = stop
     try:
         while True:
-            chunk = stream.read(1 << 16)
+            # Small reads, because the pass usually stops within the first
+            # kilobyte or two, and every byte it reads counts toward the scan
+            # budget, also for a zip part that the main pass reads again.
+            chunk = stream.read(1 << 10)
             parser.Parse(chunk, not chunk)
             if not chunk:
                 return
@@ -703,7 +987,9 @@ def _iter_xml(open_stream: Callable[[], BinaryIO],
                     yield event, element
                     elements.pop()
                     if elements:
-                        elements[-1].remove(element)
+                        # The element is the only child left in its parent,
+                        # because every earlier child left at its own end.
+                        del elements[-1][:]
             return
         flags: list[bool] = []
         kept = 0
@@ -804,15 +1090,24 @@ def _is_text_codec(name: str) -> bool:
         return False
 
 
-def _first_undecodable_offset(path: Path, encoding: str) -> int | None:
-    """The offset of the first byte that does not decode, or None."""
+def _first_undecodable_offset(path: Path, encoding: str,
+                              limit: int | None = None) -> int | None:
+    """The offset of the first byte that does not decode, or None.
+
+    With a limit, only the first limit bytes are checked, and a character
+    that the limit cuts in two is not an error.
+    """
     decoder = codecs.getincrementaldecoder(encoding)("strict")
     offset = 0
     with path.open("rb") as handle:
         while True:
-            chunk = handle.read(1 << 20)
+            size = 1 << 20
+            if limit is not None:
+                size = min(size, limit - offset)
+            chunk = handle.read(size) if size > 0 else b""
+            final = not chunk and (limit is None or offset < limit)
             try:
-                decoder.decode(chunk, not chunk)
+                decoder.decode(chunk, final)
             except UnicodeDecodeError as exc:
                 return max(0, offset + exc.start)
             if not chunk:
@@ -820,13 +1115,14 @@ def _first_undecodable_offset(path: Path, encoding: str) -> int | None:
             offset += len(chunk)
 
 
-def _xml_retry_encoding(path: Path) -> str | None:
+def _xml_retry_encoding(path: Path, limit: int | None = None) -> str | None:
     """The encoding for the one retry of an XML file that did not parse.
 
     A retry happens only when the bytes do not decode in the encoding the
     file declares. The detection then runs on a bounded sample: the first
     DETECTION_SAMPLE_BYTES, or a sample of that size at the first bad byte
-    when the start of the file decodes cleanly.
+    when the start of the file decodes cleanly. With a scan budget, the
+    check for a bad byte reads only the bytes within that budget.
     """
     with path.open("rb") as handle:
         head = handle.read(DETECTION_SAMPLE_BYTES)
@@ -834,7 +1130,7 @@ def _xml_retry_encoding(path: Path) -> str | None:
     if declared is None:
         return None
     try:
-        bad_at = _first_undecodable_offset(path, declared)
+        bad_at = _first_undecodable_offset(path, declared, limit)
     except (LookupError, ValueError):
         return None
     if bad_at is None:
@@ -915,19 +1211,33 @@ def _over_budget(family: str, exc: _OverBudget) -> Extraction:
 
 
 class _MemberStream:
-    """A zip member stream that never returns more than the declared size."""
+    """A zip member stream that never returns more than the declared size.
 
-    def __init__(self, inner, declared: int):
+    With a scan, the decompressed bytes it returns count toward the scan
+    budget, and it stops when the budget is spent.
+    """
+
+    def __init__(self, inner, declared: int, scan: _Scan | None = None):
         self.inner = inner
         self.remaining = declared
+        self.scan = scan
 
     def read(self, size: int = -1) -> bytes:
         if self.remaining <= 0:
             return b""
         if size is None or size < 0 or size > self.remaining:
             size = self.remaining
+        scan = self.scan
+        if scan is not None and scan.limit is not None:
+            left = scan.limit - scan.used
+            if left <= 0:
+                scan.exhausted = True
+                return b""
+            size = min(size, left)
         data = self.inner.read(size)
         self.remaining -= len(data)
+        if scan is not None:
+            scan.used += len(data)
         return data
 
     def close(self) -> None:
@@ -947,10 +1257,17 @@ class _Package:
     member, it checks the member's declared size against what is left of
     max_file_bytes, so a read that would pass the limit raises _OverBudget
     and reads nothing. The stream it returns stops at the declared size.
-    A member counts once, however often it is opened.
+    A member counts once, however often it is opened. used is the running
+    total of the declared sizes charged so far.
+
+    scan is the work budget: the decompressed bytes that every stream
+    returns count toward it, also when a member opens a second time.
+    relationships keeps the relationships of each part that was read, so
+    that no relationships part is parsed twice.
     """
 
-    def __init__(self, archive: zipfile.ZipFile, limit: int):
+    def __init__(self, archive: zipfile.ZipFile, limit: int,
+                 scan_limit: int | None = None):
         self.archive = archive
         self.limit = limit
         self.infos = {info.filename: info for info in archive.infolist()}
@@ -958,10 +1275,9 @@ class _Package:
         for name in self.infos:
             self._folded.setdefault(name.lower(), name)
         self.charged: dict[str, int] = {}
-
-    @property
-    def used(self) -> int:
-        return sum(self.charged.values())
+        self.used = 0
+        self.scan = _Scan(scan_limit)
+        self.relationships: dict[str, list] = {}
 
     def find(self, name: str | None) -> str | None:
         """The member name, matched without case as OPC part names are."""
@@ -985,7 +1301,8 @@ class _Package:
             if needed > self.limit:
                 raise _OverBudget(needed, self.limit)
             self.charged[name] = info.file_size
-        return _MemberStream(self.archive.open(info), info.file_size)
+            self.used = needed
+        return _MemberStream(self.archive.open(info), info.file_size, self.scan)
 
     def read(self, name: str) -> bytes:
         with self.open(name) as stream:
@@ -996,9 +1313,15 @@ def _open_package(path: Path, family: str, what: str, limits: _Limits):
     """(archive, package, None), or (None, None, a verdict).
 
     The verdicts come from the zip directory alone, and no member is read:
-    a file that is not a zip is corrupted, a member with the encryption flag
+    a package with more than MAX_ZIP_MEMBERS members, a directory above
+    MAX_ZIP_DIRECTORY_BYTES, or an entry whose extra field is above
+    MAX_ZIP_EXTRA_BYTES is unsupported before zipfile reads its directory, a
+    file that is not a zip is corrupted, a member with the encryption flag
     is encrypted, and a directory whose sizes cannot be true is corrupted.
     """
+    too_many = _too_many_members(path, family)
+    if too_many:
+        return None, None, too_many
     try:
         archive = zipfile.ZipFile(path)
     except Exception:  # noqa: BLE001
@@ -1013,7 +1336,170 @@ def _open_package(path: Path, family: str, what: str, limits: _Limits):
     if verdict:
         archive.close()
         return None, None, verdict
-    return archive, _Package(archive, limits.max_file_bytes), None
+    return archive, _Package(archive, limits.max_file_bytes, limits.max_scan_bytes), None
+
+
+# The zip records that _too_many_members reads, as the zip format fixes them.
+_ZIP_END = struct.Struct("<4s4H2LH")            # end of central directory
+_ZIP64_LOCATOR = struct.Struct("<4sLQL")        # zip64 end of central directory locator
+_ZIP64_END = struct.Struct("<4sQ2H2L4Q")        # zip64 end of central directory record
+_ZIP_ENTRY_SIZE = 46                            # a central directory entry before its name
+_ZIP_MAX_COMMENT = 65_535
+# The value a 32-bit field of the end record holds when the true value lives
+# in the zip64 end record instead.
+_ZIP_NO_VALUE_32 = 0xFFFF_FFFF
+
+
+def _too_many_members(path: Path, family: str) -> Extraction | None:
+    """Refuse a zip package above one of the three zip directory limits.
+
+    The counts and the sizes come from the end records, before zipfile reads
+    the central directory. The end of central directory record holds a
+    16-bit count, and a zip64 end record, when a locator points to one,
+    holds a 64-bit count. zipfile trusts neither count: it reads entries
+    until the directory size in the end record is used up. This check
+    therefore walks the entry headers of every package itself, from each
+    start that an interpreter can use, and it stops one entry past
+    MAX_ZIP_MEMBERS. The walk also reads the extra field length of each
+    header, and it stops at the first entry above MAX_ZIP_EXTRA_BYTES. The
+    walk costs about 0.04 seconds for 120,000 entries, against 0.28 seconds
+    for the zipfile parse of the same directory, so it runs for every
+    package and not only for a large directory. A file without an end record
+    is left to zipfile, which rates it as not a zip package.
+    """
+    limit = MAX_ZIP_MEMBERS
+    try:
+        with path.open("rb") as handle:
+            found = _zip_directory(handle)
+            if found is None:
+                return None
+            declared, starts, size = found
+            if declared > limit:
+                return Extraction(
+                    "unsupported",
+                    f"the zip package lists {declared:,} members, above this "
+                    f"reader's limit of {limit:,} members",
+                    family,
+                )
+            if size > MAX_ZIP_DIRECTORY_BYTES:
+                return Extraction(
+                    "unsupported",
+                    f"the zip directory is {size:,} bytes, above this reader's "
+                    f"limit of {MAX_ZIP_DIRECTORY_BYTES:,} bytes",
+                    family,
+                )
+            for start in starts:
+                count, extra = _count_zip_entries(handle, start, size, limit + 1)
+                if extra:
+                    return Extraction(
+                        "unsupported",
+                        f"a zip entry has an extra field of {extra:,} bytes, above "
+                        f"this reader's limit of {MAX_ZIP_EXTRA_BYTES:,} bytes",
+                        family,
+                    )
+                if count > limit:
+                    return Extraction(
+                        "unsupported",
+                        f"the zip directory holds more than {limit:,} members, "
+                        f"although its end record declares {declared:,}; this "
+                        f"reader's limit is {limit:,} members",
+                        family,
+                    )
+    except OSError:
+        return None
+    return None
+
+
+def _zip_directory(handle) -> tuple[int, tuple[int, ...], int] | None:
+    """(largest declared count, the directory starts, largest declared size).
+
+    The end record is found the way zipfile finds it: at the end of the
+    file, or before a comment of at most 65,535 bytes. Three records can
+    state the count and the size of the directory: the end record, the zip64
+    end record that lies just before the locator, and the zip64 end record
+    at the offset the locator gives. An older zipfile reads the record
+    before the locator, and a newer one reads the record at the locator's
+    offset, so this function takes the largest count and the largest size of
+    all three, and it returns every directory start that one of them
+    implies. The caller walks the entries from each start, so the package is
+    refused whichever record the interpreter follows.
+
+    A 32-bit field of the end record holds _ZIP_NO_VALUE_32 when the true
+    value lives in the zip64 record, so a zip64 size replaces that
+    placeholder instead of losing to it.
+    """
+    handle.seek(0, 2)
+    file_size = handle.tell()
+    if file_size < _ZIP_END.size:
+        return None
+    tail_start = max(file_size - _ZIP_MAX_COMMENT - _ZIP_END.size, 0)
+    handle.seek(tail_start)
+    tail = handle.read()
+    if tail[-_ZIP_END.size:-_ZIP_END.size + 4] == b"PK\x05\x06" and tail[-2:] == b"\0\0":
+        at = len(tail) - _ZIP_END.size
+    else:
+        at = tail.rfind(b"PK\x05\x06")
+    if at < 0 or len(tail) - at < _ZIP_END.size:
+        return None
+    fields = _ZIP_END.unpack_from(tail, at)
+    declared = max(fields[3], fields[4])
+    size = fields[5]
+    end_at = tail_start + at
+    # zipfile puts the directory where the end record's size says. The
+    # record's own offset field is the start of a package with nothing in
+    # front of it, and it is the start zipfile uses when it trusts the
+    # offset, so it is a candidate too.
+    starts = {end_at - size, fields[6]}
+
+    locator_at = end_at - _ZIP64_LOCATOR.size
+    if locator_at >= 0:
+        handle.seek(locator_at)
+        locator = handle.read(_ZIP64_LOCATOR.size)
+        if len(locator) == _ZIP64_LOCATOR.size and locator[:4] == b"PK\x06\x07":
+            record_offset = _ZIP64_LOCATOR.unpack(locator)[2]
+            zip64_records = _ZIP64_END.size + _ZIP64_LOCATOR.size
+            for offset in dict.fromkeys((locator_at - _ZIP64_END.size, record_offset)):
+                if offset < 0 or offset > file_size - _ZIP64_END.size:
+                    continue
+                handle.seek(offset)
+                record = handle.read(_ZIP64_END.size)
+                if record[:4] != b"PK\x06\x06":
+                    continue
+                values = _ZIP64_END.unpack(record)
+                declared = max(declared, values[6], values[7])
+                size = (values[8] if size == _ZIP_NO_VALUE_32
+                        else max(size, values[8]))
+                starts.add(end_at - values[8] - zip64_records)
+                starts.add(values[9])
+    return declared, tuple(sorted(s for s in starts if 0 <= s < file_size)), size
+
+
+def _count_zip_entries(handle, start: int, size: int,
+                       stop: int) -> tuple[int, int]:
+    """(the entries from start, up to stop; the first extra field above the limit).
+
+    The walk reads each 46-byte entry header and skips its name, extra
+    field and comment, so it holds no entry in memory. It stops at a header
+    that is cut short or that has the wrong signature, where zipfile stops
+    with an error too. It also stops at the first extra field above
+    MAX_ZIP_EXTRA_BYTES and reports that length, because zipfile decodes
+    every extra field at a cost that grows with the square of its length.
+    """
+    if start < 0:
+        return 0, 0
+    handle.seek(start)
+    count = used = 0
+    while used < size and count < stop:
+        header = handle.read(_ZIP_ENTRY_SIZE)
+        if len(header) < _ZIP_ENTRY_SIZE or header[:4] != b"PK\x01\x02":
+            break
+        name, extra, comment = struct.unpack_from("<3H", header, 28)
+        if extra > MAX_ZIP_EXTRA_BYTES:
+            return count, extra
+        handle.seek(name + extra + comment, 1)
+        used += _ZIP_ENTRY_SIZE + name + extra + comment
+        count += 1
+    return count, 0
 
 
 def _zip_encrypted(infos: list[zipfile.ZipInfo], family: str) -> Extraction | None:
@@ -1094,9 +1580,15 @@ def _relationships(package: _Package, part: str) -> list[tuple[str, str, str | N
     The source part "" means the package root. External targets resolve to
     None. A missing or broken relationships part gives an empty list, so the
     caller can fall back to the usual part names. _OverBudget still raises.
+    A part that the scan budget cut gives the relationships read before the
+    cut. The result is kept, so a second call does not read the part again.
     """
+    cached = package.relationships.get(part)
+    if cached is not None:
+        return cached
     name = package.find(_rels_name(part) if part else "_rels/.rels")
     if name is None:
+        package.relationships[part] = []
         return []
     found = []
     try:
@@ -1113,7 +1605,9 @@ def _relationships(package: _Package, part: str) -> list[tuple[str, str, str | N
     except _OverBudget:
         raise
     except Exception:  # noqa: BLE001 - a broken relationships part is skipped
-        return []
+        if not package.scan.exhausted:
+            found = []
+    package.relationships[part] = found
     return found
 
 
@@ -1146,7 +1640,8 @@ class _PathNode:
     group, which later siblings still raise. A location that refers to this
     node therefore reads the final count when _result turns it into a
     string. The stack keeps one node per open element, so the memory for
-    paths grows with depth, and not with depth squared.
+    paths grows with depth, and not with depth squared. A segment holds at
+    most MAX_SEGMENT_CHARS characters of a tag or an identity value.
     """
 
     __slots__ = ("parent", "segment", "ordinal", "group")
@@ -1158,15 +1653,28 @@ class _PathNode:
         self.group = group
 
     def __str__(self) -> str:
-        steps = []
+        return self.location()
+
+    def location(self, suffix: str = "") -> str:
+        """The path to this node, then suffix, cut to MAX_LOCATION_CHARS.
+
+        The walk goes up from this node and stops as soon as its steps hold
+        more than MAX_LOCATION_CHARS characters. The kept end of the path
+        lies within those steps, so the whole path of a deep element is
+        never built.
+        """
+        steps = [suffix]
+        length = len(suffix)
         node = self
-        while node is not None:
+        while node is not None and length <= MAX_LOCATION_CHARS:
             if node.group is not None and node.group[0] > 1:
-                steps.append(f"/{node.segment}[{node.ordinal}]")
+                step = f"/{node.segment}[{node.ordinal}]"
             else:
-                steps.append("/" + node.segment)
+                step = "/" + node.segment
+            steps.append(step)
+            length += len(step)
             node = node.parent
-        return "".join(reversed(steps))
+        return _cut_location("".join(reversed(steps)))
 
 
 class _AttributePath:
@@ -1177,7 +1685,7 @@ class _AttributePath:
         self.name = name
 
     def __str__(self) -> str:
-        return f"{self.node}/@{self.name}"
+        return self.node.location(f"/@{self.name}")
 
 
 def _read_xml(path: Path, size: int, limits: _Limits) -> Extraction:
@@ -1187,35 +1695,48 @@ def _read_xml(path: Path, size: int, limits: _Limits) -> Extraction:
         return refused
 
     collector = _Collector(limits)
+    scan = _Scan(limits.max_scan_bytes)
     try:
-        incomplete = _xml_pass(lambda: path.open("rb"), collector)
-        return _result(family, collector, [], 1, [], incomplete)
+        incomplete = _xml_pass(
+            lambda: _ScanStream(path.open("rb"), scan, _XML_CUT_TAIL), collector)
+        return _result(family, collector, [], 1, [], incomplete, scan)
     except _EntityDeclared:
         return Extraction("corrupted", ENTITY_REASON, family)
     except Exception as exc:  # noqa: BLE001 - expat's codec hook raises other types
+        if scan.exhausted:
+            # The parse failed because the budget ended the document early.
+            return _result(family, collector, [], 1, [], [], scan)
         first = exc
 
     # The bytes may not match their declared encoding, for example a file
     # that says UTF-8 and was saved in Windows-1252. The reader tries once
     # more with the encoding the doc check's decoder detects. The first
     # error is the one reported, because it describes the file as it is.
-    encoding = _xml_retry_encoding(path)
+    encoding = _xml_retry_encoding(path, limits.max_scan_bytes)
     if encoding is not None:
         collector = _Collector(limits)
+        scan = _Scan(limits.max_scan_bytes)
+        note = ("the XML bytes did not match their declared encoding; "
+                f"the doc check's decoder read them as {encoding}")
         try:
             incomplete = _xml_pass(
-                lambda: _TranscodedStream(path.open("rb"), encoding), collector)
+                lambda: _TranscodedStream(
+                    _ScanStream(path.open("rb"), scan, _XML_CUT_TAIL), encoding),
+                collector)
         except _EntityDeclared:
             return Extraction("corrupted", ENTITY_REASON, family)
         except Exception:  # noqa: BLE001 - the first error is reported
-            pass
+            if scan.exhausted:
+                return _result(family, collector, [], 1, [note], [], scan)
         else:
-            note = ("the XML bytes did not match their declared encoding; "
-                    f"the doc check's decoder read them as {encoding}")
-            return _result(family, collector, [], 1, [note], incomplete)
+            return _result(family, collector, [], 1, [note], incomplete, scan)
     return Extraction(
-        "corrupted", f"the XML does not parse: {_short(str(first), 200)}", family
+        "corrupted", f"the XML does not parse: {_xml_error_text(first)}", family
     )
+
+
+# The element that _ScanStream adds after a cut in an XML file.
+_XML_CUT_TAIL = b"<a/>"
 
 
 def _xml_pass(open_stream: Callable[[], BinaryIO], collector: _Collector) -> list[str]:
@@ -1236,11 +1757,18 @@ def _walk_xml_events(events, collector: _Collector) -> None:
     element is complete at its first child's start or at its end, and a
     child's tail is complete at the next sibling's start or at the parent's
     end, so the walk reads each piece at that moment.
+
+    A tag, an identity value and an attribute name go into a location cut
+    to MAX_SEGMENT_CHARS. The sibling groups count by the cut text, so two
+    long tags that differ only after the cut get an index each. The
+    attribute names of one element count the same way, so two long
+    attribute names that differ only after the cut give two locations, such
+    as /var/@aaa...[2].
     """
     stack: list[list] = []
     for event, element in events:
         if event == "start":
-            tag = _local(element.tag)
+            tag = _cut_segment(_local(element.tag))
             attributes = ({_local(key): value for key, value in element.attrib.items()}
                           if element.attrib else None)
             if stack:
@@ -1260,22 +1788,34 @@ def _walk_xml_events(events, collector: _Collector) -> None:
                 if identity is None:
                     node = _PathNode(parent[1], tag, tag_group[0], tag_group)
                 else:
-                    key = (tag, identity)
+                    shown = _cut_segment(identity[1])
+                    key = (tag, identity[0], shown)
                     key_group = parent[3].get(key)
                     if key_group is None:
                         key_group = parent[3][key] = [0]
                     key_group[0] += 1
-                    segment = f"{tag}[@{identity[0]}={_quote(identity[1])}]"
+                    segment = f"{tag}[@{identity[0]}={_quote(shown)}]"
                     node = _PathNode(parent[1], segment, key_group[0], key_group)
             else:
                 node = _PathNode(None, tag)
             stack.append([element, node, None, None, None])
             if attributes:
+                names = None
                 for key, value in attributes.items():
-                    if key in _ALWAYS_ATTRIBUTES or tag in _ALL_ATTRIBUTE_ELEMENTS:
-                        value = value.strip()
-                        if value and not collector.add(_AttributePath(node, key), value):
-                            return
+                    if key not in _ALWAYS_ATTRIBUTES and tag not in _ALL_ATTRIBUTE_ELEMENTS:
+                        continue
+                    value = value.strip()
+                    if not value:
+                        continue
+                    name = _cut_segment(key)
+                    if _marked_key(key):
+                        if names is None:
+                            names = {}
+                        repeat = names[name] = names.get(name, 0) + 1
+                        if repeat > 1:
+                            name = f"{name}[{repeat}]"
+                    if not collector.add(_AttributePath(node, name), value):
+                        return
         else:
             frame = stack.pop()
             last = frame[4]
@@ -1377,7 +1917,7 @@ def _read_workbook(package: _Package, limits: _Limits, family: str) -> Extractio
         return not_a_workbook
     main = _main_part(package, "xl/workbook.xml")
     if main is None:
-        return not_a_workbook
+        return _cut_short(family, package.scan) if package.scan.exhausted else not_a_workbook
 
     relationships = _relationships(package, main)
     try:
@@ -1394,6 +1934,8 @@ def _read_workbook(package: _Package, limits: _Limits, family: str) -> Extractio
     except _EntityDeclared:
         return Extraction("corrupted", f"{main} {ENTITY_REASON}", family)
     except Exception as exc:  # noqa: BLE001
+        if package.scan.exhausted:
+            return _cut_short(family, package.scan)
         return Extraction(
             "corrupted",
             f"the workbook does not open: {main} does not parse: "
@@ -1438,6 +1980,8 @@ def _read_workbook(package: _Package, limits: _Limits, family: str) -> Extractio
         except _OverBudget:
             raise
         except Exception as exc:  # noqa: BLE001
+            if package.scan.exhausted:
+                return _cut_short(family, package.scan)
             return Extraction(
                 "corrupted",
                 f"the workbook does not open: {strings_part} does not parse: "
@@ -1452,6 +1996,8 @@ def _read_workbook(package: _Package, limits: _Limits, family: str) -> Extractio
         except _OverBudget:
             raise
         except Exception:  # noqa: BLE001
+            if package.scan.exhausted:
+                return _cut_short(family, package.scan)
             notes.append(f"the styles part {styles_part} does not parse, so "
                          "dates show as serial numbers")
 
@@ -1463,7 +2009,7 @@ def _read_workbook(package: _Package, limits: _Limits, family: str) -> Extractio
     failures: list[str] = []
     sheets_ok = 0
     for title, target in worksheets:
-        if collector.full or context.stopped:
+        if collector.full or context.stopped or package.scan.exhausted:
             break
         name = package.find(target)
         if name is None:
@@ -1480,12 +2026,16 @@ def _read_workbook(package: _Package, limits: _Limits, family: str) -> Extractio
             sheets_ok += 1
             context.incomplete.append(_depth_note(f"sheet {_quote(title)}"))
         except Exception as exc:  # noqa: BLE001
+            if package.scan.exhausted:
+                # The budget ended the sheet. The cells read before the cut
+                # are real, so they stay.
+                break
             collector.rollback(mark)
             failures.append(
                 f"sheet {_quote(title)} does not read: {_short(str(exc), 200)}"
             )
     return _result(family, collector, failures, sheets_ok, notes,
-                   context.incomplete)
+                   context.incomplete, package.scan)
 
 
 def _workbook_sheets(package: _Package, part: str) -> tuple[list[tuple[str, str | None]], bool]:
@@ -1886,7 +2436,8 @@ def _read_delimited(path: Path, size: int, limits: _Limits) -> Extraction:
     if refused:
         return refused
 
-    text, encoding = _decode_bytes(path.read_bytes())
+    scan = _Scan(limits.max_scan_bytes)
+    text, encoding = _decode_bytes(_read_scanned(path, scan), scan.exhausted)
     if text is None:
         return Extraction(
             "corrupted",
@@ -1894,7 +2445,7 @@ def _read_delimited(path: Path, size: int, limits: _Limits) -> Extraction:
             family,
         )
     if not text.strip():
-        return Extraction("empty", NO_TEXT_REASON, family)
+        return _blank(family, scan)
 
     if path.suffix.lower() == ".tsv":
         delimiter = "\t"
@@ -1905,7 +2456,8 @@ def _read_delimited(path: Path, size: int, limits: _Limits) -> Extraction:
     collector = _Collector(limits)
     failures: list[str] = []
     rows_ok = 0
-    lines = itertools.chain(io.StringIO(text, newline=""), [_END_OF_FILE])
+    cell_limit = MAX_ROW_CELLS_SCANNED
+    lines = itertools.chain(_lines_with_ends(text), [_END_OF_FILE])
     reader = csv.reader(lines, delimiter=delimiter)
     try:
         for row_number, row in enumerate(reader, start=1):
@@ -1914,7 +2466,11 @@ def _read_delimited(path: Path, size: int, limits: _Limits) -> Extraction:
             unterminated = bool(row) and row[-1].endswith(_END_OF_FILE)
             if unterminated:
                 row[-1] = row[-1][:-len(_END_OF_FILE)]
-            for column, cell in enumerate(row, start=1):
+            if len(row) > cell_limit:
+                collector.mark_cut(
+                    f"a row has more than {cell_limit:,} cells; the reader "
+                    "skipped the cells after that count in such rows")
+            for column, cell in enumerate(itertools.islice(row, cell_limit), start=1):
                 cell = cell.strip()
                 if not cell:
                     continue
@@ -1925,9 +2481,11 @@ def _read_delimited(path: Path, size: int, limits: _Limits) -> Extraction:
                     break
             rows_ok += 1
             if unterminated:
-                failures.append(
-                    f"the quoted field in row {row_number} is never closed, "
-                    "so the reader read the rest of the file as one cell")
+                if not scan.exhausted:
+                    # A cut inside a quoted field is the budget, not damage.
+                    failures.append(
+                        f"the quoted field in row {row_number} is never closed, "
+                        "so the reader read the rest of the file as one cell")
                 break
             if collector.full:
                 break
@@ -1936,7 +2494,33 @@ def _read_delimited(path: Path, size: int, limits: _Limits) -> Extraction:
             f"the delimited text stops parsing near line {reader.line_num}: "
             f"{_short(str(exc), 200)}"
         )
-    return _result(family, collector, failures, rows_ok, _decode_note(encoding))
+    return _result(family, collector, failures, rows_ok, _decode_note(encoding),
+                   scan=scan)
+
+
+def _lines_with_ends(text: str, piece: int = 1 << 20) -> Iterator[str]:
+    """The lines of text with their line ends, as io.StringIO(text, newline="") gives them.
+
+    io.StringIO keeps its buffer at four bytes a character, so a StringIO on
+    the whole text costs four times the text. The text goes to StringIO in
+    pieces of about one megabyte instead. A piece ends just after a line
+    end, and never between a CR and its LF, so the lines are the same.
+    """
+    start = 0
+    length = len(text)
+    while start < length:
+        end = start + piece
+        if end < length:
+            found = _LINE_END_AFTER.search(text, end)
+            end = found.end() if found else length
+        else:
+            end = length
+        yield from io.StringIO(text[start:end], newline="")
+        start = end
+
+
+# A line end that a piece can stop after: an LF, or a CR that no LF follows.
+_LINE_END_AFTER = re.compile(r"\n|\r(?!\n)")
 
 
 def _sample_rows(text: str, delimiter: str, limit: int) -> list[list[str]]:
@@ -2062,7 +2646,8 @@ def _read_text(path: Path, size: int, limits: _Limits) -> Extraction:
     if refused:
         return refused
 
-    text, encoding = _decode_bytes(path.read_bytes())
+    scan = _Scan(limits.max_scan_bytes)
+    text, encoding = _decode_bytes(_read_scanned(path, scan), scan.exhausted)
     if text is None:
         return Extraction(
             "corrupted",
@@ -2070,7 +2655,7 @@ def _read_text(path: Path, size: int, limits: _Limits) -> Extraction:
             family,
         )
     if not text.strip():
-        return Extraction("empty", NO_TEXT_REASON, family)
+        return _blank(family, scan)
 
     collector = _Collector(limits)
     lines = _iter_lines(text)
@@ -2085,7 +2670,7 @@ def _read_text(path: Path, size: int, limits: _Limits) -> Extraction:
             if not collector.add(location, body):
                 break
         start += len(chunk)
-    return _result(family, collector, [], 1, _decode_note(encoding))
+    return _result(family, collector, [], 1, _decode_note(encoding), scan=scan)
 
 
 def _iter_lines(text: str) -> Iterator[str]:
@@ -2142,6 +2727,8 @@ class _HtmlBlocks(HTMLParser):
         self.mode = "before"      # "before" the head, in "head", or in "body"
         self.head_text = 0        # open title, noscript and similar in head
         self.buffer: list[str] = []
+        self.buffered = 0
+        self.compact_at = collector.max_chars - collector.chars
         self.heading: tuple[str, str] | None = None
         self.blocks = 0
         self.stopped = False
@@ -2195,10 +2782,41 @@ class _HtmlBlocks(HTMLParser):
                 return
             self._leave_head()
         self.buffer.append(data)
+        self.buffered += len(data)
+        if self.buffered > self.compact_at:
+            self._compact()
+
+    def _compact(self) -> None:
+        """Keep a long block within max_chars.
+
+        The buffer collapses its white space, as flush does. A block whose
+        collapsed text is longer than the characters the collector has left
+        is cut there anyway, so it is flushed now and the reader stops. The
+        unit is the same as a flush at the end of the block would give.
+        """
+        raw = "".join(self.buffer)
+        text = " ".join(raw.split())
+        remaining = self.collector.max_chars - self.collector.chars
+        if len(text) > remaining:
+            self.buffer = [text]
+            self.flush()
+            self.stopped = True
+            return
+        if raw[:1].isspace():
+            text = " " + text
+        if raw[-1:].isspace() and text.strip():
+            text += " "
+        self.buffer = [text]
+        self.buffered = len(text)
+        self.compact_at = max(remaining, 2 * len(text))
 
     def flush(self) -> str:
+        if not self.buffer:
+            return ""
         text = " ".join("".join(self.buffer).split())
         self.buffer = []
+        self.buffered = 0
+        self.compact_at = self.collector.max_chars - self.collector.chars
         if not text or self.stopped:
             return text
         self.blocks += 1
@@ -2217,7 +2835,8 @@ def _read_html(path: Path, size: int, limits: _Limits) -> Extraction:
     if refused:
         return refused
 
-    text, encoding = _decode_bytes(path.read_bytes())
+    scan = _Scan(limits.max_scan_bytes)
+    text, encoding = _decode_bytes(_read_scanned(path, scan), scan.exhausted)
     if text is None:
         return Extraction(
             "corrupted",
@@ -2225,7 +2844,7 @@ def _read_html(path: Path, size: int, limits: _Limits) -> Extraction:
             family,
         )
     if not text.strip():
-        return Extraction("empty", NO_TEXT_REASON, family)
+        return _blank(family, scan)
 
     collector = _Collector(limits)
     parser = _HtmlBlocks(collector)
@@ -2236,12 +2855,21 @@ def _read_html(path: Path, size: int, limits: _Limits) -> Extraction:
             if parser.stopped:
                 break
         if not parser.stopped:
-            parser.close()
+            if not scan.exhausted:
+                # close() reads a cut tag at the end as text, so it runs
+                # only when the reader saw the whole file.
+                parser.close()
             parser.flush()
     except Exception as exc:  # noqa: BLE001
-        failures.append(f"the HTML stops parsing: {_short(str(exc), 200)}")
+        # html.parser quotes the text where it stopped, such as a keyword in
+        # a marked section, so the reason keeps the message without it and
+        # gives the place. The column starts at 1.
+        line, offset = parser.getpos()
+        message = _short(_without_quoted_text(str(exc)), 200) or type(exc).__name__
+        failures.append(f"the HTML stops parsing: {message} "
+                        f"(line {line}, column {offset + 1})")
     return _result(family, collector, failures, 0 if failures else 1,
-                   _decode_note(encoding))
+                   _decode_note(encoding), scan=scan)
 
 
 # ---------------------------------------------------------------------------
@@ -2555,6 +3183,8 @@ def _read_word_package(package: _Package, limits: _Limits, family: str) -> Extra
     """
     main = _main_part(package, "word/document.xml")
     if main is None:
+        if package.scan.exhausted:
+            return _cut_short(family, package.scan)
         return Extraction(
             "corrupted",
             "a zip archive that is not a Word document: it has no main document part",
@@ -2581,12 +3211,15 @@ def _read_word_package(package: _Package, limits: _Limits, family: str) -> Extra
     except _EntityDeclared:
         return Extraction("corrupted", f"{main} {ENTITY_REASON}", family)
     except Exception as exc:  # noqa: BLE001
-        return Extraction(
-            "corrupted",
-            f"the Word document does not open: {main} does not parse: "
-            f"{_short(str(exc), 200)}",
-            family,
-        )
+        if not package.scan.exhausted:
+            return Extraction(
+                "corrupted",
+                f"the Word document does not open: {main} does not parse: "
+                f"{_short(str(exc), 200)}",
+                family,
+            )
+    if walker.root is None and package.scan.exhausted:
+        return _cut_short(family, package.scan)
     root_namespace, root_local = walker.root or ("", "")
     if root_namespace not in _W_NAMESPACES or root_local != "document":
         return Extraction(
@@ -2615,7 +3248,7 @@ def _read_word_package(package: _Package, limits: _Limits, family: str) -> Extra
                 break
 
     for label, target, what in extra:
-        if collector.full:
+        if collector.full or package.scan.exhausted:
             break
         name = package.find(target)
         if name is None:
@@ -2632,11 +3265,13 @@ def _read_word_package(package: _Package, limits: _Limits, family: str) -> Extra
             collector.rollback(mark)
             failures.append(f"{what} ({name}) {ENTITY_REASON}")
         except Exception as exc:  # noqa: BLE001
+            if package.scan.exhausted:
+                break
             collector.rollback(mark)
             failures.append(f"{what} ({name}) does not parse: {_short(str(exc), 200)}")
 
     notes = [] if collector.found_text else _media_note(package.infos, "word/media/")
-    return _result(family, collector, failures, 1, notes, incomplete)
+    return _result(family, collector, failures, 1, notes, incomplete, package.scan)
 
 
 # ---------------------------------------------------------------------------
@@ -2698,7 +3333,7 @@ def _read_odt_package(package: _Package, limits: _Limits, family: str) -> Extrac
     incomplete: list[str] = []
     try:
         with contextlib.closing(_iter_xml(lambda: package.open(content))) as events:
-            _walk_odt_events(events, collector)
+            _walk_odt_events(events, collector, package.scan)
     except _OverBudget:
         raise
     except _TooDeep:
@@ -2706,12 +3341,13 @@ def _read_odt_package(package: _Package, limits: _Limits, family: str) -> Extrac
     except _EntityDeclared:
         return Extraction("corrupted", f"content.xml {ENTITY_REASON}", family)
     except Exception as exc:  # noqa: BLE001
-        return Extraction(
-            "corrupted",
-            f"content.xml does not parse: {_short(str(exc), 200)}",
-            family,
-        )
-    return _result(family, collector, [], 1, [], incomplete)
+        if not package.scan.exhausted:
+            return Extraction(
+                "corrupted",
+                f"content.xml does not parse: {_xml_error_text(exc)}",
+                family,
+            )
+    return _result(family, collector, [], 1, [], incomplete, package.scan)
 
 
 def _manifest_declares_encryption(package: _Package, name: str) -> bool:
@@ -2733,9 +3369,19 @@ def _manifest_declares_encryption(package: _Package, name: str) -> bool:
 
 
 class _OdtOwner:
-    """A paragraph or a comment that collects text pieces."""
+    """A paragraph or a comment that collects text pieces.
 
-    __slots__ = ("label", "comment", "anchor", "parts", "pending", "paragraphs")
+    parts keeps at most max_chars + 1 characters, spaces from text:s
+    included, and pending keeps at most max_units units. The collector
+    cannot take more than that from one owner, so a larger owner is cut
+    anyway. White space before the first text is not kept, because the unit
+    is stripped, so it uses none of the room. overflow records that text
+    other than white space was left out, so the result says that the reading
+    was cut.
+    """
+
+    __slots__ = ("label", "comment", "anchor", "parts", "pending", "paragraphs",
+                 "size", "overflow")
 
     def __init__(self, label: str, comment: bool, anchor):
         self.label = label
@@ -2744,9 +3390,35 @@ class _OdtOwner:
         self.parts: list[str] = []
         self.pending: list[tuple[str, str]] = []
         self.paragraphs = 0
+        self.size = 0
+        self.overflow = False
+
+    def add(self, piece: str, cap: int) -> None:
+        if not self.parts and (not piece or piece.isspace()):
+            return
+        room = cap - self.size
+        if len(piece) > room:
+            if not self.overflow and piece[max(room, 0):].strip():
+                self.overflow = True
+            piece = piece[:max(room, 0)]
+        if piece:
+            self.parts.append(piece)
+            self.size += len(piece)
+
+    def hold(self, units: list[tuple[str, str]], cap: int) -> None:
+        room = cap - len(self.pending)
+        if len(units) > room:
+            if any(text for _, text in units[max(room, 0):]):
+                self.overflow = True
+            units = units[:max(room, 0)]
+        self.pending.extend(units)
 
 
-def _walk_odt_events(events, collector: _Collector) -> None:
+_ODT_CUT_NOTE = ("a paragraph or a comment holds more text than the extraction "
+                 "can keep, so the reader cut it")
+
+
+def _walk_odt_events(events, collector: _Collector, scan: _Scan | None = None) -> None:
     """Emit one unit per text:p and text:h, and one per comment.
 
     Paragraphs are numbered in start tag order. A paragraph inside another
@@ -2754,11 +3426,40 @@ def _walk_odt_events(events, collector: _Collector) -> None:
     and it comes after the paragraph that holds it. A comment
     (office:annotation) is one unit located "comment in paragraph N". Its
     author and date are left out, and its paragraphs do not get numbers.
+    When the scan budget ends the part, the paragraphs and comments that
+    are open give their text so far, outermost first, before the error goes
+    to the caller.
 
     Each frame is [element, owner, last child, keeps text].
     """
     frames: list[list] = []
+    try:
+        _walk_odt_frames(events, collector, frames)
+    except Exception:
+        if scan is not None and scan.exhausted:
+            _flush_odt_owners(frames, collector)
+        raise
+
+
+def _flush_odt_owners(frames: list[list], collector: _Collector) -> None:
+    seen: set[int] = set()
+    for frame in frames:
+        owner = frame[1]
+        if owner is None or id(owner) in seen:
+            continue
+        seen.add(id(owner))
+        if owner.overflow:
+            collector.mark_cut(_ODT_CUT_NOTE)
+        units = [(owner.label, "".join(owner.parts).strip())] + owner.pending
+        for label, text in units:
+            if not collector.add(label, text):
+                return
+
+
+def _walk_odt_frames(events, collector: _Collector, frames: list[list]) -> None:
     number = 0
+    chars = collector.max_chars + 1
+    units_cap = collector.max_units + 1
 
     def enclosing_paragraph():
         for frame in reversed(frames):
@@ -2776,7 +3477,7 @@ def _walk_odt_events(events, collector: _Collector) -> None:
             if parent is not None:
                 piece = parent[0].text if parent[2] is None else parent[2].tail
                 if piece and owner is not None and keeps:
-                    owner.parts.append(piece)
+                    owner.add(piece, chars)
                 parent[2] = None
             if tag == _ODF_ANNOTATION:
                 anchor = enclosing_paragraph()
@@ -2788,7 +3489,7 @@ def _walk_odt_events(events, collector: _Collector) -> None:
             elif tag in (_ODF_P, _ODF_H):
                 if owner is not None and owner.comment:
                     if owner.paragraphs:
-                        owner.parts.append("\n")
+                        owner.add("\n", chars)
                     owner.paragraphs += 1
                 else:
                     number += 1
@@ -2800,11 +3501,12 @@ def _walk_odt_events(events, collector: _Collector) -> None:
                         count = int(element.get(f"{{{_ODF_TEXT}}}c", "1"))
                     except ValueError:
                         count = 1
-                    owner.parts.append(" " * max(1, min(count, 1000)))
+                    if owner.parts and owner.size < chars:
+                        owner.add(" " * max(1, min(count, 1000)), chars)
                 elif tag == _ODF_TAB:
-                    owner.parts.append("\t")
+                    owner.add("\t", chars)
                 elif tag == _ODF_LINE_BREAK:
-                    owner.parts.append("\n")
+                    owner.add("\n", chars)
             frames.append([element, owner, None, keeps])
             continue
 
@@ -2813,17 +3515,22 @@ def _walk_odt_events(events, collector: _Collector) -> None:
         piece = element.text if frame[2] is None else frame[2].tail
         if piece and owner is not None and frame[3] and tag not in (
                 _ODF_SPACE, _ODF_TAB, _ODF_LINE_BREAK):
-            owner.parts.append(piece)
+            owner.add(piece, chars)
         parent = frames[-1] if frames else None
         if parent is not None:
             parent[2] = element
         if owner is None or (parent is not None and parent[1] is owner):
             continue
         units = [(owner.label, "".join(owner.parts).strip())] + owner.pending
+        owner.parts, owner.pending = [], []
         destination = owner.anchor if owner.comment else enclosing_paragraph()
         if destination is not None:
-            destination.pending.extend(units)
+            destination.hold(units, units_cap)
+            if owner.overflow:
+                destination.overflow = True
             continue
+        if owner.overflow:
+            collector.mark_cut(_ODT_CUT_NOTE)
         for label, text in units:
             if not collector.add(label, text):
                 return
@@ -2887,11 +3594,14 @@ def _read_rtf(path: Path, size: int, limits: _Limits) -> Extraction:
     if refused:
         return refused
 
-    data = path.read_bytes()
+    scan = _Scan(limits.max_scan_bytes)
+    data = _read_scanned(path, scan)
     stripped = data.lstrip(b" \t\r\n")
     if stripped.startswith(b"\xef\xbb\xbf"):
         stripped = stripped[3:]
     if not stripped.startswith(b"{\\rtf"):
+        if scan.exhausted and len(stripped) < 8:
+            return _cut_short(family, scan)
         return Extraction(
             "corrupted",
             "the file does not start with {\\rtf, so it is not a valid RTF file",
@@ -2901,11 +3611,11 @@ def _read_rtf(path: Path, size: int, limits: _Limits) -> Extraction:
     collector = _Collector(limits)
     open_groups = _rtf_paragraphs(stripped, collector)
     failures = []
-    if open_groups:
+    if open_groups and not scan.exhausted:
         failures.append(
             f"the file ends inside {open_groups} open groups, so it looks cut short"
         )
-    return _result(family, collector, failures, 0)
+    return _result(family, collector, failures, 0, scan=scan)
 
 
 def _rtf_paragraphs(data: bytes, collector: _Collector) -> int:
@@ -2921,6 +3631,9 @@ def _rtf_paragraphs(data: bytes, collector: _Collector) -> int:
     skip = False
     uc = 1
     stack: list[tuple[bool, int]] = []
+    # Groups that open deeper than _RTF_MAX_DEPTH are only counted. Their
+    # text is skipped, so their state does not need a stack entry.
+    overflow = 0
     pending = 0          # fallback characters still to skip after \uN
     group_start = False  # true directly after "{", where \* is valid
     hex_bytes = bytearray()
@@ -2958,10 +3671,16 @@ def _rtf_paragraphs(data: bytes, collector: _Collector) -> int:
         if brace is not None:
             pending = 0
             if brace == b"{":
-                stack.append((skip, uc))
                 if len(stack) > _RTF_MAX_DEPTH:
-                    skip = True
+                    overflow += 1
+                else:
+                    stack.append((skip, uc))
+                    if len(stack) > _RTF_MAX_DEPTH:
+                        skip = True
                 group_start = True
+                continue
+            if overflow:
+                overflow -= 1
                 continue
             if stack:
                 skip, uc = stack.pop()
@@ -3052,7 +3771,7 @@ def _rtf_paragraphs(data: bytes, collector: _Collector) -> int:
     flush_hex()
     if "".join(parts).strip():
         end_paragraph()
-    return len(stack)
+    return len(stack) + overflow
 
 
 # ---------------------------------------------------------------------------
@@ -3094,12 +3813,23 @@ def _read_presentation_package(package: _Package, limits: _Limits,
 
     Slide numbers are positions in that list, as PowerPoint shows them. A
     slide part that the list does not name is a deleted slide that a tool
-    left in the package, so the reader skips it with a note. Notes come
-    through each slide's relationships, and a notes target outside
-    ppt/notesSlides/ is skipped with a note.
+    left in the package, so the reader skips it with a note. A list entry
+    that names a part an earlier entry named is read only once, with a note.
+    Notes come through each slide's relationships, and a notes target
+    outside ppt/notesSlides/ is skipped with a note.
+
+    The declared sizes of all listed slide parts count toward
+    max_file_bytes before any slide is read. Each slide's relationships are
+    read just before the slide, so the reading stops at max_units or at the
+    scan budget without reading the relationships of later slides. The
+    notes part of a slide counts toward max_file_bytes before that slide is
+    read.
     """
+    scan = package.scan
     main = _main_part(package, "ppt/presentation.xml")
     if main is None:
+        if scan.exhausted:
+            return _cut_short(family, scan)
         return Extraction(
             "corrupted",
             "a zip archive that is not a presentation: it has no "
@@ -3108,8 +3838,9 @@ def _read_presentation_package(package: _Package, limits: _Limits,
         )
     relationships = {rid: (rtype, target, raw)
                      for rid, rtype, target, raw in _relationships(package, main)}
+    slide_ids: list[str] = []
     try:
-        slide_ids = _presentation_slide_ids(package, main)
+        _presentation_slide_ids(package, main, slide_ids)
     except _OverBudget:
         raise
     except _WrongRoot:
@@ -3122,59 +3853,59 @@ def _read_presentation_package(package: _Package, limits: _Limits,
     except _EntityDeclared:
         return Extraction("corrupted", f"{main} {ENTITY_REASON}", family)
     except Exception as exc:  # noqa: BLE001
-        return Extraction(
-            "corrupted",
-            f"the presentation does not open: {main} does not parse: "
-            f"{_short(str(exc), 200)}",
-            family,
-        )
+        if not scan.exhausted:
+            return Extraction(
+                "corrupted",
+                f"the presentation does not open: {main} does not parse: "
+                f"{_xml_error_text(exc)}",
+                family,
+            )
+        # The budget cut the slide list. The entries read before the cut
+        # are real, so the reader reads those slides.
 
     notes: list[str] = []
     slides: list[tuple[int, str]] = []
-    listed: set[str] = set()
+    first_number: dict[str, int] = {}
+    missing = repeats = 0
     for number, rid in enumerate(slide_ids, start=1):
         rtype, target, raw = relationships.get(rid, ("", None, ""))
         name = package.find(target) if rtype.endswith("/slide") else None
         if name is None or not name.lower().endswith(".xml"):
-            notes.append(f"slide {number} points to {target or raw or rid!s}, "
-                         "which is not a slide part in the package; the reader "
-                         "skipped it")
+            missing += 1
+            if missing <= _SLIDE_NOTE_LIMIT:
+                notes.append(f"slide {number} points to {target or raw or rid!s}, "
+                             "which is not a slide part in the package; the reader "
+                             "skipped it")
             continue
-        listed.add(name)
+        if name in first_number:
+            repeats += 1
+            continue
+        first_number[name] = number
         slides.append((number, name))
+    if missing > _SLIDE_NOTE_LIMIT:
+        notes.append(f"{missing - _SLIDE_NOTE_LIMIT} more slides point to parts "
+                     "that are not slide parts in the package; the reader skipped them")
+    if repeats:
+        notes.append(f"{repeats} entries of the slide list in {main} name a slide "
+                     "part that an earlier entry names; the reader read each part once")
     unlisted = sorted((name for name in package.infos
-                       if _SLIDE_PART.match(name) and name not in listed),
+                       if _SLIDE_PART.match(name) and name not in first_number),
                       key=_natural_key)
     if unlisted:
         shown = ", ".join(unlisted[:5]) + (", ..." if len(unlisted) > 5 else "")
         notes.append(f"the package holds {len(unlisted)} slide parts that {main} "
                      f"does not list ({shown}); the reader skipped them")
-
-    plan: list[tuple[int, str, str | None]] = []
-    for number, name in slides:
-        notes_name = None
-        for _, rtype, target, raw in _relationships(package, name):
-            if not rtype.endswith("/notesSlide"):
-                continue
-            inside = (target is not None and target.startswith(_NOTES_FOLDER)
-                      and "/" not in target[len(_NOTES_FOLDER):])
-            if not inside:
-                notes.append(f"slide {number} notes point to {target or raw}, "
-                             f"outside {_NOTES_FOLDER}; the reader skipped them")
-            else:
-                notes_name = package.find(target)
-            break
-        plan.append((number, name, notes_name))
-    package.require([part for _, name, notes_name in plan
-                     for part in (name, notes_name) if part])
+    package.require([name for _, name in slides])
 
     collector = _Collector(limits)
     failures: list[str] = []
     incomplete: list[str] = []
     parts_ok = 0
-    for number, name, notes_name in plan:
-        if collector.full:
+    for number, name in slides:
+        if collector.full or scan.exhausted:
             break
+        notes_name = _slide_notes_part(package, name, number, notes)
+        package.require([part for part in (name, notes_name) if part])
         location = f"slide {number}"
         if not _read_slide_part(package, name, location, _SLIDE_SKIP, collector,
                                 failures, incomplete):
@@ -3186,11 +3917,37 @@ def _read_presentation_package(package: _Package, limits: _Limits,
                          collector, failures, incomplete, notes_part=True)
 
     extra = [] if collector.found_text else _media_note(package.infos, "ppt/media/")
-    return _result(family, collector, failures, parts_ok, notes + extra, incomplete)
+    return _result(family, collector, failures, parts_ok, notes + extra, incomplete,
+                   scan)
 
 
-def _presentation_slide_ids(package: _Package, part: str) -> list[str]:
-    ids: list[str] = []
+# A deck whose slide list names many parts that do not exist gets this many
+# notes that name a slide, and one note that counts the rest.
+_SLIDE_NOTE_LIMIT = 5
+
+
+def _slide_notes_part(package: _Package, slide: str, number: int,
+                      notes: list[str]) -> str | None:
+    """The notes part of one slide, or None. A target outside the folder is noted."""
+    for _, rtype, target, raw in _relationships(package, slide):
+        if not rtype.endswith("/notesSlide"):
+            continue
+        inside = (target is not None and target.startswith(_NOTES_FOLDER)
+                  and "/" not in target[len(_NOTES_FOLDER):])
+        if not inside:
+            notes.append(f"slide {number} notes point to {target or raw}, "
+                         f"outside {_NOTES_FOLDER}; the reader skipped them")
+            return None
+        return package.find(target)
+    return None
+
+
+def _presentation_slide_ids(package: _Package, part: str, ids: list[str]) -> list[str]:
+    """Add the relationship ids of p:sldIdLst to ids, in order.
+
+    The ids go into the list that the caller passes, so the ids read before
+    a scan budget cut stay with the caller when the parse fails.
+    """
     parents: list[str] = []
     with contextlib.closing(_iter_xml(lambda: package.open(part))) as events:
         for event, element in events:
@@ -3227,8 +3984,12 @@ def _read_slide_part(package: _Package, part: str, location: str, skip_types,
         failures.append(f"{what} {ENTITY_REASON}")
         return False
     except Exception as exc:  # noqa: BLE001
+        if package.scan.exhausted:
+            # The budget ended the part. The paragraphs read before the cut
+            # are real, so they stay.
+            return True
         collector.rollback(mark)
-        failures.append(f"{what} {verb}: {_short(str(exc), 200)}")
+        failures.append(f"{what} {verb}: {_xml_error_text(exc)}")
         return False
     return True
 
@@ -3238,69 +3999,100 @@ def _emit_drawing_paragraphs(package: _Package, part: str, location: str,
     """One unit per DrawingML paragraph (a:p), in document order.
 
     A shape whose placeholder type is in skip_types is left out. In
-    mc:AlternateContent, only the first mc:Choice is read.
+    mc:AlternateContent, only the first mc:Choice is read. The open
+    paragraph keeps at most max_chars + 1 characters, because the collector
+    cannot take more from it. When the scan budget ends the part inside a
+    paragraph, the text of that paragraph so far becomes a unit before the
+    error goes to the caller.
     """
     frames: list[tuple[str | None, list | None]] = []
     shapes: list[list] = []
     paragraph: list[str] | None = None
+    size = 0
+    overflow = False
+    cap = collector.max_chars + 1
     skip = 0
-    with contextlib.closing(_iter_xml(lambda: package.open(part))) as events:
-        for event, element in events:
-            if event == "start":
-                if skip:
-                    skip += 1
-                    continue
-                namespace, local = _split_tag(element.tag)
-                parent = frames[-1] if frames else None
-                if namespace == _MC_NAMESPACE:
-                    if (local in ("Choice", "Fallback") and parent is not None
-                            and parent[0] == "alt"):
-                        if parent[1][0]:
+
+    def emit() -> bool:
+        if overflow:
+            collector.mark_cut(_DRAWING_CUT_NOTE)
+        return collector.add(location, "".join(paragraph).strip())
+
+    try:
+        with contextlib.closing(_iter_xml(lambda: package.open(part))) as events:
+            for event, element in events:
+                if event == "start":
+                    if skip:
+                        skip += 1
+                        continue
+                    namespace, local = _split_tag(element.tag)
+                    parent = frames[-1] if frames else None
+                    if namespace == _MC_NAMESPACE:
+                        if (local in ("Choice", "Fallback") and parent is not None
+                                and parent[0] == "alt"):
+                            if parent[1][0]:
+                                skip = 1
+                                continue
+                            parent[1][0] = True
+                        frames.append(("alt", [False]) if local == "AlternateContent"
+                                      else (None, None))
+                        continue
+                    if local == "sp" and "presentationml" in namespace:
+                        shape = [None]
+                        shapes.append(shape)
+                        frames.append(("sp", shape))
+                        continue
+                    if local == "ph" and "presentationml" in namespace:
+                        if shapes and shapes[-1][0] is None:
+                            # A placeholder without a type attribute is an
+                            # object placeholder.
+                            shapes[-1][0] = element.get("type", "obj")
+                    elif local == "p" and "drawingml" in namespace:
+                        if shapes and shapes[-1][0] in skip_types:
                             skip = 1
                             continue
-                        parent[1][0] = True
-                    frames.append(("alt", [False]) if local == "AlternateContent"
-                                  else (None, None))
+                        if paragraph is None:
+                            paragraph, size, overflow = [], 0, False
+                            frames.append(("p", None))
+                            continue
+                    frames.append((None, None))
                     continue
-                if local == "sp" and "presentationml" in namespace:
-                    shape = [None]
-                    shapes.append(shape)
-                    frames.append(("sp", shape))
-                    continue
-                if local == "ph" and "presentationml" in namespace:
-                    if shapes and shapes[-1][0] is None:
-                        # A placeholder without a type attribute is an object
-                        # placeholder.
-                        shapes[-1][0] = element.get("type", "obj")
-                elif local == "p" and "drawingml" in namespace:
-                    if shapes and shapes[-1][0] in skip_types:
-                        skip = 1
-                        continue
-                    if paragraph is None:
-                        paragraph = []
-                        frames.append(("p", None))
-                        continue
-                frames.append((None, None))
-                continue
 
-            if skip:
-                skip -= 1
-                continue
-            kind, _ = frames.pop()
-            if kind == "sp":
-                shapes.pop()
-            elif kind == "p":
-                text = "".join(paragraph).strip()
-                paragraph = None
-                if not collector.add(location, text):
-                    return
-            elif paragraph is not None:
-                namespace, local = _split_tag(element.tag)
-                if "drawingml" in namespace:
-                    if local == "t":
-                        paragraph.append(element.text or "")
-                    elif local == "br":
-                        paragraph.append("\n")
+                if skip:
+                    skip -= 1
+                    continue
+                kind, _ = frames.pop()
+                if kind == "sp":
+                    shapes.pop()
+                elif kind == "p":
+                    stop = not emit()
+                    paragraph = None
+                    if stop:
+                        return
+                elif paragraph is not None:
+                    namespace, local = _split_tag(element.tag)
+                    if "drawingml" in namespace:
+                        piece = None
+                        if local == "t":
+                            piece = element.text or ""
+                        elif local == "br":
+                            piece = "\n"
+                        if piece is not None:
+                            if size + len(piece) > cap:
+                                if piece[max(cap - size, 0):].strip():
+                                    overflow = True
+                                piece = piece[:max(cap - size, 0)]
+                            if piece:
+                                paragraph.append(piece)
+                                size += len(piece)
+    except Exception:
+        if package.scan.exhausted and paragraph is not None:
+            emit()
+        raise
+
+
+_DRAWING_CUT_NOTE = ("a slide paragraph holds more text than the extraction can "
+                     "keep, so the reader cut it")
 
 
 # ---------------------------------------------------------------------------
@@ -3312,6 +4104,14 @@ _PLAIN_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _read_structured(path: Path, size: int, limits: _Limits) -> Extraction:
+    """Read JSON and YAML scalars with a lazy walk over tokens or events.
+
+    Neither format is loaded into objects first. The walk emits each scalar
+    as the parser reaches it, so max_units stops the parsing too, and a file
+    of empty lists or nulls costs no more memory than its text. The scan
+    budget of a YAML file is max_scan_bytes divided by YAML_SCAN_DIVISOR,
+    because PyYAML parses in pure Python.
+    """
     family = "structured"
     is_yaml = path.suffix.lower() in (".yaml", ".yml")
     yaml = None
@@ -3326,7 +4126,11 @@ def _read_structured(path: Path, size: int, limits: _Limits) -> Extraction:
     if refused:
         return refused
 
-    text, encoding = _decode_bytes(path.read_bytes())
+    scan_limit = limits.max_scan_bytes
+    if is_yaml and scan_limit is not None:
+        scan_limit //= YAML_SCAN_DIVISOR
+    scan = _Scan(scan_limit)
+    text, encoding = _decode_bytes(_read_scanned(path, scan), scan.exhausted)
     if text is None:
         return Extraction(
             "corrupted",
@@ -3334,72 +4138,64 @@ def _read_structured(path: Path, size: int, limits: _Limits) -> Extraction:
             family,
         )
     if not text.strip():
-        return Extraction("empty", NO_TEXT_REASON, family)
+        return _blank(family, scan)
 
     kind = "YAML" if is_yaml else "JSON"
     collector = _Collector(limits)
     try:
         if is_yaml:
-            documents = list(yaml.safe_load_all(text))
+            incomplete = _walk_yaml_events(text, collector, yaml, scan.exhausted)
         else:
-            documents = [json.loads(text)]
-    except RecursionError:
-        # The parser recurses once per level, so a valid file that nests a
-        # few hundred levels deep fails there. A walk over the parser's
-        # events or tokens has no recursion, and it stops at
-        # MAX_STRUCTURED_DEPTH.
-        collector = _Collector(limits)
-        try:
-            if is_yaml:
-                incomplete = _walk_yaml_events(text, collector, yaml)
-            else:
-                incomplete = _walk_json_tokens(text, collector)
-        except Exception as exc:  # noqa: BLE001
-            return Extraction(
-                "corrupted", f"the {kind} does not parse: {_short(str(exc), 200)}",
-                family,
-            )
-        return _result(family, collector, [], 1, _decode_note(encoding), incomplete)
+            incomplete = _walk_json_tokens(text, collector, scan.exhausted)
     except Exception as exc:  # noqa: BLE001
-        return Extraction(
-            "corrupted", f"the {kind} does not parse: {_short(str(exc), 200)}",
-            family,
-        )
-
-    _walk_structured(documents, collector)
-    return _result(family, collector, [], 1, _decode_note(encoding))
+        detail = _yaml_error_text(exc, text) if is_yaml else _short(str(exc), 200)
+        return Extraction("corrupted", f"the {kind} does not parse: {detail}", family)
+    return _result(family, collector, [], 1, _decode_note(encoding), incomplete, scan)
 
 
-def _walk_structured(documents: list, collector: _Collector) -> None:
-    """Emit every string and number with a JSONPath location.
+class _YamlValueError(Exception):
+    """A YAML scalar that does not convert to its type, and its place.
 
-    List indices are 0-based, as JSONPath writes them. YAML aliases can make
-    one list or mapping appear in many places, or inside itself. The walk
-    reads each container once, which stops alias bombs and cycles.
+    problem_mark has the name that PyYAML gives the place of an error, so
+    _yaml_error_at_cut and _yaml_error_text read it the same way.
     """
-    several = len(documents) > 1
-    seen: set[int] = set()
-    for number, document in enumerate(documents, start=1):
-        prefix = f"document {number}, " if several else ""
-        stack: list[tuple[object, str]] = [(document, "$")]
-        while stack:
-            if collector.full:
-                return
-            value, path = stack.pop()
-            if isinstance(value, dict):
-                if id(value) in seen:
-                    continue
-                seen.add(id(value))
-                for key, child in reversed(list(value.items())):
-                    stack.append((child, path + _key_segment(key)))
-            elif isinstance(value, (list, tuple)):
-                if id(value) in seen:
-                    continue
-                seen.add(id(value))
-                for index in range(len(value) - 1, -1, -1):
-                    stack.append((value[index], f"{path}[{index}]"))
-            else:
-                _emit_scalar(collector, prefix + path, value)
+
+    def __init__(self, error: BaseException, mark):
+        super().__init__(type(error).__name__)
+        self.error = error
+        self.problem_mark = mark
+
+
+def _yaml_error_text(exc: BaseException, text: str = "") -> str:
+    """The kind of a YAML error and its line and column, without the file's text.
+
+    str() of a PyYAML error quotes the line of the file around the problem,
+    and a problem, a tag or a failed value can quote a token of the file. A
+    reason goes into the review table, the readiness summary and the chat's
+    context, so it names the kind of error and the place, and it leaves the
+    content of the file out. A MarkedYAMLError gives its context and problem
+    without their quoted pieces. Any other error gives its exception type
+    only, with the line and the column when they are known.
+    """
+    mark = getattr(exc, "problem_mark", None)
+    problem = getattr(exc, "problem", None)
+    if isinstance(exc, _YamlValueError):
+        detail = f"a value does not convert to its type: {type(exc.error).__name__}"
+    elif problem:
+        context = getattr(exc, "context", None)
+        detail = _without_quoted_text(f"{context}, {problem}" if context else str(problem))
+    else:
+        detail = type(exc).__name__
+    where = ""
+    position = getattr(exc, "position", None)
+    if mark is not None:
+        where = f" (line {mark.line + 1}, column {mark.column + 1})"
+    elif isinstance(position, int) and 0 <= position <= len(text):
+        # A ReaderError gives a character position and no mark.
+        line = text.count("\n", 0, position) + 1
+        column = position - text.rfind("\n", 0, position)
+        where = f" (line {line}, column {column})"
+    return _short(detail, 200) + where
 
 
 def _emit_scalar(collector: _Collector, location: str, value) -> bool:
@@ -3412,11 +4208,54 @@ def _emit_scalar(collector: _Collector, location: str, value) -> bool:
     return not collector.full
 
 
-def _key_segment(key) -> str:
-    if isinstance(key, str) and _PLAIN_KEY.fullmatch(key):
+class _Step(str):
+    """A path step that is built already, so _key_segment passes it through."""
+
+    __slots__ = ()
+
+
+def _key_segment(key, repeat: int = 1) -> str:
+    """The path step of a mapping key, cut to MAX_SEGMENT_CHARS characters.
+
+    repeat numbers a cut key that repeats inside one container. The number
+    goes inside the brackets, because "[2]" after a key already means item 2
+    of the list under that key.
+    """
+    if isinstance(key, _Step):
+        return key
+    if (isinstance(key, str) and len(key) <= MAX_SEGMENT_CHARS
+            and _PLAIN_KEY.fullmatch(key)):
         return f".{key}"
-    text = str(key).replace("\\", "\\\\").replace("'", "\\'")
+    text = _cut_segment(str(key)).replace("\\", "\\\\").replace("'", "\\'")
+    if repeat > 1:
+        return f"['{text}' #{repeat}]"
     return f"['{text}']"
+
+
+def _marked_key(key) -> bool:
+    """True when the step of this key can collide with the step of another.
+
+    A key longer than MAX_SEGMENT_CHARS is cut, and a key that holds
+    LOCATION_CUT_MARK itself reads like a cut key. Every other key keeps its
+    whole text, so its step is already distinct. The two tests here cost one
+    length and one substring search, and they keep the walks from building a
+    step for every short key.
+    """
+    return isinstance(key, str) and (len(key) > MAX_SEGMENT_CHARS
+                                     or LOCATION_CUT_MARK in key)
+
+
+def _mapping_step(seen: dict, key) -> _Step:
+    """The step of a key from _marked_key, with an index when it repeats.
+
+    Two long keys that differ only after the cut give one step, and a reader
+    then cannot tell the two fields apart. seen counts the steps of one
+    container, so the second key with a step and every later one carries an
+    index.
+    """
+    step = _key_segment(key)
+    repeat = seen[step] = seen.get(step, 0) + 1
+    return _Step(step if repeat == 1 else _key_segment(key, repeat))
 
 
 def _structured_depth_note(kind: str) -> str:
@@ -3424,39 +4263,71 @@ def _structured_depth_note(kind: str) -> str:
             "the reader stopped at that depth and did not read the rest")
 
 
-def _walk_yaml_events(text: str, collector: _Collector, yaml) -> list[str]:
+def _yaml_error_at_cut(exc: BaseException, text: str) -> bool:
+    """True when a YAML error points into the last two lines of a cut text.
+
+    A document that the scan budget cut ends in the middle of a node, and
+    PyYAML reports that at the end of the stream. An error earlier in the
+    text is a real error.
+    """
+    mark = getattr(exc, "problem_mark", None)
+    if mark is None:
+        return False
+    last = text.rfind("\n", 0, max(len(text) - 1, 0))
+    tail_start = text.rfind("\n", 0, last) + 1 if last > 0 else 0
+    return mark.index >= tail_start
+
+
+def _walk_yaml_events(text: str, collector: _Collector, yaml,
+                      cut: bool = False) -> list[str]:
     """Emit YAML scalars from the parser's events, without recursion.
 
     PyYAML's safe loader resolves and builds each scalar on its own, so a
     scalar reads as in safe_load. An alias to a scalar repeats the scalar,
-    and an alias to a container is skipped, as the container walk does. A
-    mapping key that is itself a container gets the key "?".
+    and an alias to a container is skipped, because its scalars were read
+    where the container was defined. A mapping key that is itself a
+    container gets the key "?". A cut key that repeats inside one mapping
+    carries an index, so two long keys that differ only after the cut give
+    two paths. With cut, an error at the end of the text is the scan budget,
+    and the walk ends without an error.
     """
     loader = yaml.SafeLoader("")
     anchors: dict[str, object] = {}
     container = object()
     documents = 0
     prefix = ""
-    # A frame is [kind, path, state]. For "seq", state is the next index.
-    # For "map", state is None while a key comes next, and a one-item list
-    # with the key while its value comes next. A "key" frame is a container
-    # used as a mapping key, and nothing inside it is emitted.
+    # A frame is [kind, path, state, cut keys seen]. For "seq", state is the
+    # next index. For "map", state is None while a key comes next, and a
+    # one-item list with the key while its value comes next. A "key" frame
+    # is a container used as a mapping key, and nothing inside it is
+    # emitted. The last slot is a dict only after a cut key, and it numbers
+    # the cut keys of this mapping.
     frames: list[list] = []
 
     def slot() -> str | None:
-        """The path of the next node: None for a key, "" inside a key."""
+        """The path of the next node: None for a key, "" inside a key.
+
+        Each path is cut to MAX_LOCATION_CHARS as it grows, and it keeps its
+        root: "$", or "document 2, $" after the first document.
+        """
         if not frames:
             return prefix + "$"
         frame = frames[-1]
         if frame[0] == "seq":
             frame[2] += 1
-            return f"{frame[1]}[{frame[2] - 1}]"
+            return _cut_location(f"{frame[1]}[{frame[2] - 1}]", len(prefix) + 1)
         if frame[0] == "map":
             if frame[2] is None:
                 return None
             key = frame[2][0]
             frame[2] = None
-            return frame[1] + _key_segment(key)
+            if _marked_key(key):
+                if frame[3] is None:
+                    frame[3] = {}
+                step = _mapping_step(frame[3], key)
+            else:
+                step = _key_segment(key)
+            return _cut_location(frame[1] + step, len(prefix) + 1)
         return ""
 
     def scalar_value(event):
@@ -3465,47 +4336,59 @@ def _walk_yaml_events(text: str, collector: _Collector, yaml) -> list[str]:
             tag = loader.resolve(yaml.ScalarNode, event.value, event.implicit)
         node = yaml.ScalarNode(tag, event.value, event.start_mark, event.end_mark,
                                style=event.style)
-        value = loader.construct_object(node)
+        try:
+            value = loader.construct_object(node)
+        except yaml.YAMLError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - int() or float() on a bad value
+            raise _YamlValueError(exc, event.start_mark) from exc
         loader.constructed_objects.clear()
         return value
 
-    for event in yaml.parse(text, Loader=yaml.SafeLoader):
-        if isinstance(event, yaml.DocumentStartEvent):
-            documents += 1
-            if documents == 2:
-                for unit in collector.units:
-                    unit.location = f"document 1, {unit.location}"
-            prefix = f"document {documents}, " if documents > 1 else ""
-        elif isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
-            if len(frames) >= MAX_STRUCTURED_DEPTH:
-                return [_structured_depth_note("YAML")]
-            if event.anchor:
-                anchors[event.anchor] = container
-            path = slot()
-            if path is None:
-                frames[-1][2] = ["?"]
-                frames.append(["key", "", None])
-            elif not path:
-                frames.append(["key", "", None])
-            elif isinstance(event, yaml.MappingStartEvent):
-                frames.append(["map", path, None])
-            else:
-                frames.append(["seq", path, 0])
-        elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
-            frames.pop()
-        elif isinstance(event, (yaml.ScalarEvent, yaml.AliasEvent)):
-            if isinstance(event, yaml.ScalarEvent):
-                value = scalar_value(event)
+    try:
+        for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            if isinstance(event, yaml.DocumentStartEvent):
+                documents += 1
+                if documents == 2:
+                    first = "document 1, "
+                    for unit in collector.units:
+                        unit.location = _cut_location(f"{first}{unit.location}",
+                                                      len(first) + 1)
+                prefix = f"document {documents}, " if documents > 1 else ""
+            elif isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
+                if len(frames) >= MAX_STRUCTURED_DEPTH:
+                    return [_structured_depth_note("YAML")]
                 if event.anchor:
-                    anchors[event.anchor] = value
-            else:
-                value = anchors.get(event.anchor, container)
-            path = slot()
-            if path is None:
-                frames[-1][2] = ["?" if value is container else value]
-            elif path and value is not container:
-                if not _emit_scalar(collector, path, value):
-                    return []
+                    anchors[event.anchor] = container
+                path = slot()
+                if path is None:
+                    frames[-1][2] = ["?"]
+                    frames.append(["key", "", None, None])
+                elif not path:
+                    frames.append(["key", "", None, None])
+                elif isinstance(event, yaml.MappingStartEvent):
+                    frames.append(["map", path, None, None])
+                else:
+                    frames.append(["seq", path, 0, None])
+            elif isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+                frames.pop()
+            elif isinstance(event, (yaml.ScalarEvent, yaml.AliasEvent)):
+                if isinstance(event, yaml.ScalarEvent):
+                    value = scalar_value(event)
+                    if event.anchor:
+                        anchors[event.anchor] = value
+                else:
+                    value = anchors.get(event.anchor, container)
+                path = slot()
+                if path is None:
+                    frames[-1][2] = ["?" if value is container else value]
+                elif path and value is not container:
+                    if not _emit_scalar(collector, path, value):
+                        return []
+    except (yaml.YAMLError, _YamlValueError) as exc:
+        if cut and _yaml_error_at_cut(exc, text):
+            return []
+        raise
     return []
 
 
@@ -3514,101 +4397,200 @@ _JSON_WORDS = (("true", True), ("false", False), ("null", None),
                ("NaN", float("nan")), ("Infinity", float("inf")),
                ("-Infinity", float("-inf")))
 _JSON_SPACE = re.compile(r"[ \t\n\r]*")
+_JSON_SPACE_CHARACTERS = frozenset(" \t\n\r")
+# The longest word in _JSON_WORDS, "-Infinity", has nine characters.
+_JSON_LONGEST_WORD = 9
+# The states of the JSON walk: what the next token can be.
+_J_VALUE, _J_VALUE_OR_END, _J_KEY, _J_KEY_OR_END, _J_COMMA, _J_DONE = range(6)
+_J_END_MESSAGES = {
+    _J_VALUE: "Expecting value",
+    _J_VALUE_OR_END: "Expecting value",
+    _J_KEY: "Expecting property name enclosed in double quotes",
+    _J_KEY_OR_END: "Expecting property name enclosed in double quotes",
+    _J_COMMA: "Expecting ',' delimiter",
+}
 
 
-def _walk_json_tokens(text: str, collector: _Collector) -> list[str]:
+def _json_string_cut(exc: ValueError, length: int) -> bool:
+    """True when a string error comes from a text that ends inside the string."""
+    message = getattr(exc, "msg", "")
+    position = getattr(exc, "pos", -1)
+    return message.startswith("Unterminated string") or position >= length - 6
+
+
+def _walk_json_tokens(text: str, collector: _Collector, cut: bool = False) -> list[str]:
     """Emit JSON scalars from a token scan, without recursion.
 
     Strings decode with json's own scanstring, and numbers with json.loads,
-    so values read as in json.loads. The scan raises ValueError at the first
-    token that breaks the JSON grammar.
+    so values read as in json.loads. true, false and null are not text, so
+    they give no unit. A syntax error raises json.JSONDecodeError, with the
+    message and the position that json.loads gives. With cut, a text that
+    ends inside a value is the scan budget, and the walk ends without an
+    error.
+
+    The path of a container is built only when a scalar inside it becomes a
+    unit, and an empty [] or {} opens no frame, so a file of empty
+    containers or of nulls costs one pass over its characters. A key longer
+    than MAX_SEGMENT_CHARS is the one exception: its step is built where the
+    key is read, because a cut key that repeats inside one object carries an
+    index. Each path is cut to MAX_LOCATION_CHARS as it grows, and it keeps
+    its root "$".
     """
+    from json import JSONDecodeError
     from json.decoder import scanstring
 
-    frames: list[list] = []   # [kind, path, next index, key]
-    position = _JSON_SPACE.match(text, 0).end()
-    expect = "value"
+    length = len(text)
+    spaces = _JSON_SPACE_CHARACTERS
+    # A frame is [opener, slot in the parent, path or None, count, key, cut
+    # keys seen]. For a list, count is the number of values started so far,
+    # so the value that is open has the index count - 1. The last slot is a
+    # dict only after a cut key, and it numbers the cut keys of this
+    # container.
+    frames: list[list] = []
 
-    def next_path() -> str:
+    def container_path(depth: int) -> str:
+        frame = frames[depth]
+        if frame[2] is None:
+            top = depth
+            while frames[top][2] is None:
+                top -= 1
+            path = frames[top][2]
+            for index in range(top + 1, depth + 1):
+                slot = frames[index][1]
+                if frames[index - 1][0] == "[":
+                    path = _cut_location(f"{path}[{slot}]", 1)
+                else:
+                    path = _cut_location(path + _key_segment(slot), 1)
+                frames[index][2] = path
+        return frame[2]
+
+    def value_path() -> str:
         if not frames:
             return "$"
         frame = frames[-1]
+        base = container_path(len(frames) - 1)
         if frame[0] == "[":
-            path = f"{frame[1]}[{frame[2]}]"
-            frame[2] += 1
-            return path
-        return frame[1] + _key_segment(frame[3])
+            return _cut_location(f"{base}[{frame[3] - 1}]", 1)
+        return _cut_location(base + _key_segment(frame[4]), 1)
 
-    def after_value() -> str:
-        return "comma" if frames else "done"
-
+    position = _JSON_SPACE.match(text, 0).end()
+    state = _J_VALUE
     while True:
-        if expect == "done":
-            if position != len(text):
-                raise ValueError(f"extra data at character {position}")
-            return []
-        if position >= len(text):
-            raise ValueError("the JSON ends before its last value")
+        if position >= length:
+            if state == _J_DONE or cut:
+                return []
+            raise JSONDecodeError(_J_END_MESSAGES[state], text, position)
         character = text[position]
-        if expect in ("value", "value_or_end"):
-            if expect == "value_or_end" and character == "]":
+        if state == _J_DONE:
+            raise JSONDecodeError("Extra data", text, position)
+
+        if state == _J_VALUE or state == _J_VALUE_OR_END:
+            if state == _J_VALUE_OR_END and character == "]":
                 frames.pop()
                 position += 1
-                expect = after_value()
-            elif character in "[{":
-                if len(frames) >= MAX_STRUCTURED_DEPTH:
-                    return [_structured_depth_note("JSON")]
-                frames.append([character, next_path(), 0, None])
-                position += 1
-                expect = "value_or_end" if character == "[" else "key_or_end"
-            elif character == '"':
-                path = next_path()
-                value, position = scanstring(text, position + 1)
-                if not _emit_scalar(collector, path, value):
-                    return []
-                expect = after_value()
+                state = _J_COMMA if frames else _J_DONE
             else:
-                path = next_path()
-                match = _JSON_NUMBER.match(text, position)
-                if match and not text.startswith("-Infinity", position):
-                    value = json.loads(match.group(0))
-                    position = match.end()
-                else:
-                    for word, value in _JSON_WORDS:
-                        if text.startswith(word, position):
-                            position += len(word)
-                            break
+                if frames and frames[-1][0] == "[":
+                    frames[-1][3] += 1
+                if character == "[" or character == "{":
+                    after = position + 1
+                    if after < length and text[after] in spaces:
+                        after = _JSON_SPACE.match(text, after).end()
+                    closer = "]" if character == "[" else "}"
+                    if after < length and text[after] == closer:
+                        position = after + 1
+                        state = _J_COMMA if frames else _J_DONE
                     else:
-                        raise ValueError(f"unexpected character at {position}")
-                if not _emit_scalar(collector, path, value):
-                    return []
-                expect = after_value()
-        elif expect in ("key", "key_or_end"):
-            if expect == "key_or_end" and character == "}":
-                frames.pop()
-                position += 1
-                expect = after_value()
-            elif character == '"':
-                frames[-1][3], position = scanstring(text, position + 1)
-                position = _JSON_SPACE.match(text, position).end()
-                if text[position:position + 1] != ":":
-                    raise ValueError(f"expected ':' at character {position}")
-                position += 1
-                expect = "value"
-            else:
-                raise ValueError(f"expected a key at character {position}")
-        elif expect == "comma":
-            closer = "]" if frames[-1][0] == "[" else "}"
+                        if len(frames) >= MAX_STRUCTURED_DEPTH:
+                            return [_structured_depth_note("JSON")]
+                        if frames:
+                            parent = frames[-1]
+                            slot = parent[3] - 1 if parent[0] == "[" else parent[4]
+                            frames.append([character, slot, None, 0, None, None])
+                        else:
+                            frames.append([character, None, "$", 0, None, None])
+                        position += 1
+                        state = _J_VALUE_OR_END if character == "[" else _J_KEY_OR_END
+                elif character == '"':
+                    try:
+                        value, position = scanstring(text, position + 1)
+                    except JSONDecodeError as exc:
+                        if cut and _json_string_cut(exc, length):
+                            return []
+                        raise
+                    value = value.strip()
+                    if value and not collector.add(value_path(), value):
+                        return []
+                    state = _J_COMMA if frames else _J_DONE
+                else:
+                    match = _JSON_NUMBER.match(text, position)
+                    if match and not text.startswith("-Infinity", position):
+                        if cut and match.end() == length:
+                            return []
+                        value = json.loads(match.group(0))
+                        position = match.end()
+                    else:
+                        for word, value in _JSON_WORDS:
+                            if text.startswith(word, position):
+                                position += len(word)
+                                break
+                        else:
+                            rest = text[position:position + _JSON_LONGEST_WORD]
+                            if (cut and length - position < _JSON_LONGEST_WORD
+                                    and any(word.startswith(rest) for word, _ in _JSON_WORDS)):
+                                return []
+                            raise JSONDecodeError("Expecting value", text, position)
+                    if value is not None and not isinstance(value, bool):
+                        if not collector.add(value_path(), str(value).strip()):
+                            return []
+                    state = _J_COMMA if frames else _J_DONE
+
+        elif state == _J_COMMA:
+            opener = frames[-1][0]
             if character == ",":
                 position += 1
-                expect = "value" if closer == "]" else "key"
-            elif character == closer:
+                state = _J_VALUE if opener == "[" else _J_KEY
+            elif character == ("]" if opener == "[" else "}"):
                 frames.pop()
                 position += 1
-                expect = after_value()
+                state = _J_COMMA if frames else _J_DONE
             else:
-                raise ValueError(f"expected ',' or {closer!r} at character {position}")
-        position = _JSON_SPACE.match(text, position).end()
+                raise JSONDecodeError("Expecting ',' delimiter", text, position)
+
+        else:  # _J_KEY or _J_KEY_OR_END
+            if state == _J_KEY_OR_END and character == "}":
+                frames.pop()
+                position += 1
+                state = _J_COMMA if frames else _J_DONE
+            elif character == '"':
+                try:
+                    key, position = scanstring(text, position + 1)
+                except JSONDecodeError as exc:
+                    if cut and _json_string_cut(exc, length):
+                        return []
+                    raise
+                frame = frames[-1]
+                if _marked_key(key):
+                    if frame[5] is None:
+                        frame[5] = {}
+                    key = _mapping_step(frame[5], key)
+                frame[4] = key
+                if position < length and text[position] in spaces:
+                    position = _JSON_SPACE.match(text, position).end()
+                if position >= length:
+                    if cut:
+                        return []
+                    raise JSONDecodeError("Expecting ':' delimiter", text, position)
+                if text[position] != ":":
+                    raise JSONDecodeError("Expecting ':' delimiter", text, position)
+                position += 1
+                state = _J_VALUE
+            else:
+                raise JSONDecodeError(
+                    "Expecting property name enclosed in double quotes", text, position)
+
+        if position < length and text[position] in spaces:
+            position = _JSON_SPACE.match(text, position).end()
 
 
 # ---------------------------------------------------------------------------

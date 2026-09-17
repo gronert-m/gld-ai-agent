@@ -923,13 +923,29 @@ def voided_waiver_names(metadata_dir: Path, doc_dir: Path) -> dict[str, str]:
         return {}
 
 
+def _needs_person_why(row: dict) -> str:
+    """The reason a document needs a person, for the summary table.
+
+    The blocking condition wins over the evidence. An unreadable file keeps
+    its evidence beside the condition, because "file_unreadable" alone does
+    not say what is wrong with the file, and the evidence does: for example
+    "Corrupted: the PDF does not open: EOF marker not found."
+    """
+    codes = row.get("blocking_conditions") or ""
+    evidence = row.get("evidence_summary") or ""
+    if codes and evidence and "file_unreadable" in codes:
+        return f"{codes}: {evidence}"
+    return codes or evidence
+
+
 def doc_review_row(csv_path: Path, log_path: Path | None = None,
                    waived: set[str] | None = None
                    ) -> tuple[str, str, list[list[str]]]:
     """(mark, finding, the rows that need a person) from doc-review's outputs.
 
     Each detail row is ``[file, why]``. The why is the blocking condition when
-    the classifier raised one, and the evidence summary otherwise. The audit
+    the classifier raised one, and the evidence summary otherwise. An
+    unreadable file shows both (see _needs_person_why). The audit
     log is read for a batch halt, which the review table does not carry: a
     halted batch files nothing, however many rows say auto_file.
     """
@@ -945,8 +961,7 @@ def doc_review_row(csv_path: Path, log_path: Path | None = None,
                        if r.get("recommended_action") == "needs_human"
                        and r.get("original_filename") in (waived or set()))
     auto = sum(1 for r in rows if r.get("recommended_action") == "auto_file")
-    detail = [[r.get("original_filename", ""),
-               r.get("blocking_conditions") or r.get("evidence_summary") or ""]
+    detail = [[r.get("original_filename", ""), _needs_person_why(r)]
               for r in needs]
     halts = []
     if log_path is not None:

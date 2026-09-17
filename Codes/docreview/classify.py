@@ -27,6 +27,7 @@ from typing import Any
 
 from vendored import load_json
 from contracts import Contracts, ClassifierValidationError
+import readability
 import response_provider
 
 
@@ -93,21 +94,43 @@ _REMEDIES = {
 }
 
 
-def unreadable_reason(file_name: str, readability_status: str) -> str:
+# The status word in front of a specific reason, such as
+# "Corrupted: the PDF does not open: EOF marker not found."
+_STATUS_WORDS = {"unsupported": "Unsupported", "encrypted": "Encrypted",
+                 "corrupted": "Corrupted", "empty": "Empty"}
+
+
+def unreadable_reason(file_name: str, readability_status: str,
+                      reason: str | None = None) -> str:
     """One sentence saying what is wrong and, when it is knowable, what to do.
 
     The status alone is a category, not an instruction. A folder from a
     statistics office is full of formats older than the pipeline, and for
     most of them the fix is one save-as away.
+
+    ``reason`` is readability.explain's reason for this file. With it, the
+    sentence names the status and the specific cause, such as "Corrupted:
+    the PDF does not open: EOF marker not found." Without it, the sentence
+    says only what the status means.
     """
     suffix = Path(file_name).suffix.lower()
+    if reason and str(reason).strip():
+        word = _STATUS_WORDS.get(readability_status, readability_status)
+        sentence = f"{word}: {str(reason).strip().rstrip('.')}."
+        remedy = None
+        if readability_status == "unsupported":
+            remedy = _REMEDIES.get(suffix)
+        elif readability_status == "encrypted":
+            remedy = "Remove the password and run again."
+        return f"{sentence} {remedy}" if remedy else sentence
     if readability_status == "unsupported":
         named = suffix or "no extension"
         remedy = _REMEDIES.get(suffix)
         if remedy:
             return f"This pipeline cannot open {named}. {remedy}"
-        return (f"This pipeline cannot open {named}. It reads .pdf, .docx, "
-                ".xlsx, .xlsm, .xls, .csv, .txt and .dcf.")
+        readable = sorted(readability.SUPPORTED_EXTENSIONS)
+        return (f"This pipeline cannot open {named}. It reads "
+                f"{', '.join(readable[:-1])} and {readable[-1]}.")
     if readability_status == "encrypted":
         return "The file is password protected. Remove the password and run again."
     if readability_status == "empty":
@@ -117,8 +140,13 @@ def unreadable_reason(file_name: str, readability_status: str) -> str:
     return f"File is {readability_status}; cannot be read."
 
 
-def unreadable_result(file_name: str, readability_status: str) -> ClassifyResult:
-    """The short-circuit result for a file that cannot be read at all."""
+def unreadable_result(file_name: str, readability_status: str,
+                      reason: str | None = None) -> ClassifyResult:
+    """The short-circuit result for a file that cannot be read at all.
+
+    ``reason`` is readability.explain's reason, and it goes into the
+    evidence, which the review table, the audit log and the screen show.
+    """
     return ClassifyResult(
         file_name=file_name,
         readability_status=readability_status,
@@ -129,7 +157,8 @@ def unreadable_result(file_name: str, readability_status: str) -> ClassifyResult
         # not_applicable, not review: review means we looked and hesitated.
         certainty="not_applicable",
         blocking_flags=["file_unreadable"],
-        evidence=[{"finding": unreadable_reason(file_name, readability_status)}],
+        evidence=[{"finding": unreadable_reason(file_name, readability_status,
+                                                reason)}],
     )
 
 
@@ -222,6 +251,7 @@ def classify(
     responses: Any,
     contracts: Contracts,
     packet: Any = None,
+    readability_reason: str | None = None,
 ) -> ClassifyResult:
     """Classify one file.
 
@@ -230,12 +260,15 @@ def classify(
     packet from ``handover.build_packet``; it is required by a live provider and
     ignored by the fixture one. When it is None the file NAME is used as the
     lookup key, which is all the fixture provider ever needed.
+    ``readability_reason`` is readability.explain's reason; an unreadable
+    file carries it in its evidence.
     """
     # Short-circuit: unreadable files need no model answer. This stays AHEAD of
     # the provider on purpose - reaching the provider here would be a wasted
     # paid call on a file that by definition carries nothing to read.
     if contracts.is_unreadable_status(readability_status):
-        return unreadable_result(file_name, readability_status)
+        return unreadable_result(file_name, readability_status,
+                                 readability_reason)
 
     # The same reasoning for the provenance ReadMe. It is identified by its
     # one fixed filename, it is never renamed, and it always belongs in

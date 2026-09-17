@@ -13,6 +13,13 @@ classifier. This module does the MECHANICS of getting a document to the model:
     are converted to a small text payload: sheet names and first rows, or the
     document's paragraphs. This is the only leftover of the old extraction
     pipeline; it is not a full extractor.
+  * the formats that doc_readers.py reads (readability.READER_EXTENSIONS:
+    .xml, .tsv, .md, .html, .htm, .asc, .rtf, .odt, .pptx, .json, .yaml,
+    .yml, .do, .ado, .dct, .sps, .sas) are sent as located text. Each piece
+    of text starts with its place in the file, such as an XML path, a slide
+    number or a row and column, so the model can cite that place. The same
+    text_max_chars limit applies, and a .tsv also keeps the sheet row and
+    column limits.
 
 It does NOT build a prompt, does NOT know a model id, and does NOT call anything
 over the network. Ever.
@@ -44,6 +51,7 @@ removes the easy way to be wrong; the prompt is what removes the rest.
 from __future__ import annotations
 
 import base64
+import dataclasses
 import hashlib
 import io
 import json
@@ -56,6 +64,8 @@ from typing import Any, Iterable, Sequence
 from readability import (
     PDF_EXTENSIONS,
     LEGACY_SHEET_EXTENSIONS,
+    READER_EXTENSIONS,
+    SCAN_MAX_BYTES,
     SHEET_EXTENSIONS,
     TEXT_EXTENSIONS,
     WORD_EXTENSIONS,
@@ -631,6 +641,51 @@ def build_packet(
                 unbuildable_reason=None,
             )
 
+        if ext in READER_EXTENSIONS:
+            # A separate branch, so the payload of the formats above stays
+            # byte-identical. The substantive count reads the text of the
+            # units only: a long XML path in front of two letters is not
+            # substantive text.
+            text, notes, substantive = located_text(path, ext, settings)
+            if substantive < settings.min_substantive_chars:
+                reason = ("no substantive text extracted "
+                          f"({substantive} non-whitespace characters, "
+                          f"minimum {settings.min_substantive_chars})")
+                # A file cut by the scan budget can hold text after the cut,
+                # so the reason says where the reading stopped.
+                scan_cut = next((note for note in notes
+                                 if _SCAN_LIMIT_NOTE in note), None)
+                if scan_cut is not None:
+                    reason += f"; {scan_cut.removeprefix('partial: ')}"
+                return fail(reason, notes)
+            content = {
+                "type": KIND_TEXT,
+                "media_type": TEXT_MEDIA_TYPE,
+                "label": (f"converted text from {ext}; each piece of text starts "
+                          "with its location in the file, in square brackets"),
+                "text": text,
+                "chars": len(text),
+            }
+            return _packet(
+                current_file_name=name,
+                extension=ext,
+                readability_status=readability_status,
+                survey_identifier=survey_id,
+                survey_identifier_determined=determined,
+                folder_context=folder_context,
+                folder_year=folder_year,
+                file_path=str(path),
+                file_hash=file_hash,
+                file_size=file_size,
+                payload_kind=KIND_TEXT,
+                content=content,
+                total_pages=None,
+                page_selection=(),
+                notes=tuple(notes),
+                buildable=True,
+                unbuildable_reason=None,
+            )
+
         # Unreachable on the normal path: readability.rate already returned
         # `unsupported` for this extension and classify short-circuited.
         return fail(f"unsupported extension for handover: {ext or 'no extension'}")
@@ -756,6 +811,9 @@ def convert_to_text(
     """
     ext = ext.lower()
 
+    if ext in READER_EXTENSIONS:
+        text, notes, _ = located_text(path, ext, settings)
+        return text, notes
     if ext in LEGACY_SHEET_EXTENSIONS:
         return _convert_legacy_sheet(path, settings)
     if ext in SHEET_EXTENSIONS:
@@ -779,6 +837,117 @@ def _truncate(text: str, max_chars: int) -> tuple[str, list[str]]:
     if cut <= 0:
         cut = max_chars
     return text[:cut], [f"truncated to {cut} chars of {len(text)}"]
+
+
+# The statuses that still hand text over. partial means some of the file did
+# not parse; the units that did parse go to the model, and the notes say so.
+_LOCATED_STATUSES = ("machine_readable", "partial")
+# A delimited cell location, as doc_readers writes it: "row 3, column 2".
+_CELL_LOCATION = re.compile(r"^row (\d+), column (\d+)\b")
+# The notes doc_readers adds when max_units or max_chars stopped it.
+_EXTRACTION_LIMIT_NOTE = "the extraction stopped at max_"
+# The part of the note doc_readers adds when the scan budget stopped it.
+_SCAN_LIMIT_NOTE = "max_scan_bytes="
+# The note doc_readers.render puts in the text when units do not fit.
+_RENDER_CUT_NOTE = re.compile(r"\[note: the render cut (\d+) of (\d+) units")
+# Room for the brackets and the closing notes of a render, in characters.
+_RENDER_NOTE_ROOM = 400
+
+
+def located_text(path: Path, ext: str,
+                 settings: ConverterSettings) -> tuple[str, list[str], int]:
+    """(text, notes, substantive characters) for a doc_readers format.
+
+    Each unit is rendered as "[location] text" by doc_readers.render, within
+    settings.text_max_chars, and _truncate then applies the same limit as
+    for every other converted format. The notes carry the doc_readers notes,
+    the partial reason, and every cut, so an evidence claim is never made
+    about text the model did not get.
+
+    A .tsv keeps only the cells in the first sheet_max_rows rows and
+    sheet_max_cols columns. A .csv sends at most text_max_chars characters
+    of raw text. A located cell costs more characters than a raw one,
+    because its location has at least 18 characters, so a .tsv sends no
+    more cells than a .csv of the same table. The one exception is a table
+    whose cells hold many quote characters, which a .csv writes twice.
+
+    Raises HandoverError when doc_readers cannot read the file at all.
+    """
+    import doc_readers  # noqa: PLC0415 - imported where it is used
+
+    ext = ext.lower()
+    # The same scan budget as the rating, so the packet reads the bytes that
+    # the rating read, and a hostile file costs the same bounded work here.
+    extraction = doc_readers.extract(path, max_chars=settings.text_max_chars,
+                                     max_scan_bytes=SCAN_MAX_BYTES)
+    if extraction.status not in _LOCATED_STATUSES:
+        raise HandoverError(f"{extraction.status}: {extraction.reason}",
+                            extraction.notes)
+
+    notes: list[str] = []
+    if extraction.status == "partial":
+        notes.append(f"partial: {extraction.reason}")
+    extraction_notes = list(extraction.notes)
+    units = list(extraction.units)
+    truncated = extraction.truncated
+
+    if ext == ".tsv":
+        kept, beyond, read_past = [], False, False
+        for unit in units:
+            match = _CELL_LOCATION.match(unit.location)
+            if match is None:
+                kept.append(unit)
+                continue
+            row, column = int(match.group(1)), int(match.group(2))
+            if row > settings.sheet_max_rows:
+                beyond = read_past = True
+            elif column > settings.sheet_max_cols:
+                beyond = True
+            else:
+                kept.append(unit)
+        if beyond:
+            notes.append(
+                f"showed the cells in the first {settings.sheet_max_rows} rows "
+                f"and {settings.sheet_max_cols} columns, as for a sheet"
+            )
+        if read_past:
+            # The extraction read past the rows that are kept, so its own
+            # limit did not cut them, and its limit note does not apply.
+            truncated = False
+            extraction_notes = [note for note in extraction_notes
+                                if not note.startswith(_EXTRACTION_LIMIT_NOTE)]
+        units = kept
+
+    for note in extraction_notes:
+        if note not in notes:
+            notes.append(note)
+
+    # doc_readers.render keeps whole units only. The extraction cuts the text
+    # to text_max_chars, but the location in front of it is extra, so a first
+    # unit that fills the whole limit would not fit and nothing would be
+    # sent. It is cut here to leave room for its location and the notes.
+    if units:
+        first = units[0]
+        room = max(0, settings.text_max_chars - len(first.location)
+                   - _RENDER_NOTE_ROOM)
+        if len(first.text) > room:
+            units[0] = doc_readers.Unit(first.location, first.text[:room])
+            truncated = True
+            notes.append(f"cut the first text unit to {room} characters")
+
+    shown = dataclasses.replace(extraction, units=units, truncated=truncated,
+                                notes=list(extraction_notes))
+    text = doc_readers.render(shown, settings.text_max_chars)
+    cut = _RENDER_CUT_NOTE.search(text)
+    if cut:
+        notes.append(
+            f"sent {int(cut.group(2)) - int(cut.group(1))} of {cut.group(2)} "
+            f"text units to stay within {settings.text_max_chars} characters"
+        )
+    text, truncation_notes = _truncate(text, settings.text_max_chars)
+    notes.extend(truncation_notes)
+    substantive = sum(len("".join(unit.text.split())) for unit in units)
+    return text, notes, substantive
 
 
 def _convert_plain_text(path: Path) -> tuple[str, list[str]]:

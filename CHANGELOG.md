@@ -17,6 +17,216 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-17: The doc check reads DDI codebooks and 16 more formats, and says why a file is unreadable
+
+**What changed.** The doc check now reads the content of these formats:
+`.xml` (for example a DDI codebook), `.tsv`, `.md`, `.html`, `.htm`,
+`.asc`, `.rtf`, `.odt`, `.pptx`, `.json`, `.yaml`, `.yml`, and the
+syntax files `.do`, `.ado`, `.dct`, `.sps` and `.sas`. Before, it rated
+each of them unsupported and never opened them. The reader is
+`Codes/docreview/doc_readers.py`. It gives each piece of text its place
+in the file, such as an XML path, a slide number, or a row and a column.
+Images still are not read, because the doc check does not run OCR.
+
+Every unreadable file now carries a reason. The reason says what the
+check found: the parser error of a damaged file, the lock of an
+encrypted file, the missing package, the size limit or the format
+behind an unsupported file, or that a file holds no text. The formats
+the doc check read before (`.pdf`, `.txt`, `.csv`, `.dcf`, `.xlsx`,
+`.xlsm`, `.xls` and `.docx`) get reasons too. Their statuses do not
+change.
+
+`.doc` and `.ppt` stay unsupported, because no reader on this machine
+opens them. They now get their own reason. The doc check still offers
+to convert a `.doc` to `.docx` and a `.ppt` to a PDF.
+
+A valid `.rtf` or `.odt` now reads, so the doc check no longer offers to
+convert it. It still offers to convert a damaged one. An encrypted `.odt`
+is not offered either, because no converter knows the password. At
+6b92710 the doc check offered to convert every `.odt`, the encrypted ones
+included. The chat's `convert_document` still converts any `.rtf` or
+`.odt` when a person asks. A `.rtf` or `.odt` original that a failed
+tidy-up left beside its `.docx` is no longer offered for the archive,
+because the original now reads. Both copies are then classified, and
+their proposed names differ by extension.
+
+A file above 50,000,000 bytes still rates unsupported in every new
+format, a DDI `.xml` codebook included. The reason now gives the size,
+for example "Unsupported: the file is 55,000,164 bytes, above this
+reader's limit of 50,000,000 bytes."
+
+The chat's `read_document` reads `.xml`, `.html`, `.htm`, `.asc`,
+`.rtf`, `.odt`, `.pptx`, `.yaml`, `.yml` and the syntax files through
+the same reader. Each piece of text starts with its place. When a file
+does not read, the answer gives the status and the reason. For a `.doc`
+or a `.ppt` it names `convert_document`. `.txt`, `.csv`, `.tsv`, `.md`,
+`.log` and `.json` still show their raw text, exactly as at 6b92710. The
+reader leaves out the values true, false and null, and every location
+uses characters of the reply, so the raw text is the better view of a
+flag file such as `proposed_actions.json` or of a long table. A first
+piece of text that is longer than the whole reply, such as 40 very long
+syntax lines, now shows its start instead of an empty reply.
+
+**Why.** The doc check reported a DDI `.xml` codebook as unreadable, and
+it said only "unsupported". A person could not tell a damaged file from
+a locked file, or from a format the check did not read. Angelo asked
+for the content of these formats to be read, with OCR left out.
+
+**What goes to the model, and what it costs.** A file in a new format
+that reads now goes to the classifier as text, the same way a `.docx`
+does. That is a billable model call the first time, because no earlier
+run asked about that file. These formats send text to the model:
+`.xml`, `.tsv`, `.md`, `.html`, `.htm`, `.asc`, `.rtf`, `.odt`, `.pptx`,
+`.json`, `.yaml`, `.yml`, `.do`, `.ado`, `.dct`, `.sps` and `.sas`. The
+text is cut at the same `text_max_chars` limit as every other converted
+format (40,000 characters). A `.tsv` also keeps the sheet limit of the
+first 30 rows and 20 columns, so it sends no more cells than a `.csv` of
+the same table. (The one exception is a table whose cells hold many quote
+characters, which a `.csv` writes twice.) A `partial` file, where some parts did not parse,
+goes to the model too, and the notes say what did not parse. `.doc`,
+`.ppt` and every unreadable file still go to nobody.
+
+The formats read before send exactly the same text as before. A test
+builds their packets and compares each packet digest with the value
+that commit 6b92710 computed. The saved classifier answers stay valid,
+because nothing in their key changed: the file hash, the model, the
+prompt version, the page policy and the contracts are the same. A
+survey whose Doc folder holds many files in the new formats sends more
+files per run, and the run limit `cost.max_files_per_run` (50) still
+refuses a run above it.
+
+The rating runs on every file on every run, so its reading has a byte
+limit. For a file in a new format, the rating reads at most the first
+2,000,000 bytes of the file, or of the unpacked parts of an `.odt` or a
+`.pptx`. A `.yaml` or `.yml` file gets 250,000 bytes, because the YAML
+reader is slow. The rating also stops after 200 pieces of text or 20,000
+characters, whichever comes first. A file that holds no text within its
+bytes rates `partial`, which is not an unreadable status, and its note
+says where the reading stopped. The packet for the model and the chat's
+`read_document` read the same bytes, so a file whose text starts after
+them gets no packet. Its screen note then says "no substantive text
+extracted (0 non-whitespace characters, minimum 40); the reader stopped
+after scanning 2,000,000 bytes (max_scan_bytes=2000000), so the file
+holds more than it read", and a person reviews it. An XML element whose
+text is longer than the limit still gives the start of its text.
+
+Without this limit, a hostile or odd file cost a lot. On this Mac, with
+made-up test files just under the 50 MB size limit, one rating of a file
+of empty XML elements took 38 seconds, a JSON file of empty lists took
+40 seconds and 3.1 GB of memory, a zipped `.odt` of 119 KB that unpacks
+to many spaces took 3.2 GB, and a `.pptx` whose slide list repeats one
+slide ran for more than 60 seconds. With the limit, the same 69 made-up
+files, among them these, a 45 MB data `.tsv`, a 45 MB SDMX `.xml` and
+syntax files in Windows code pages, rated in 15 seconds together. The
+slowest single rating took 1.05 seconds (49 MB of opening `<p>` tags
+in an `.htm`). The largest memory use was 155 MB (a `.pptx` with 50,000
+slides, where the zip directory itself takes most of it). The rating
+and the packet of one file together took at most 2.11 seconds and
+170 MB. These numbers come from made-up files on one Mac, and a slower
+laptop takes longer.
+
+The place in front of each piece of text has a length limit too. A key,
+a tag or a name keeps at most 80 characters of the place, and the whole
+place keeps at most 512 characters. A cut shows "...". A long place keeps
+its end, which is nearest the text, and a JSON or YAML place also keeps
+its start, such as `$`. Before this limit, every piece of text held its
+own copy of its place. On this Mac, a made-up JSON file with one key of
+1.5 MB above 20,000 values took more than 2.4 GB of memory to build its
+packet, and a made-up XML file of 250 nested tags of 3,500 characters
+took 19.9 seconds and 2.3 GB. With the limit, each of the four made-up
+files of this kind (one long JSON key, deep long JSON keys, a long YAML
+key and deep long XML tags) rated, built its packet and read in the chat
+in at most 0.3 seconds and 80 MB each. Because the places are shorter,
+a packet now holds more pieces of text within its 40,000 characters. A
+file whose place was so long that it left no room for its text now sends
+its text to the model. For example, a made-up XML file whose first
+element has a `name` of 1.5 MB built no packet before, and now it builds
+one.
+
+A short place stays a place a person can use. Two long keys, tags, names
+or values that are the same for their first 80 characters would get the
+same place. The second one, and every later one in the same object or
+element, now carries a number. An XML tag or attribute name gets `[2]`,
+and a JSON or YAML key gets `['the cut key' #2]`. The number of a key
+goes inside the brackets, because `[2]` after a key already means item 2
+of the list under that key. Before this change, 4,111 pieces of text of
+one made-up JSON file carried one place, and a reviewer could not tell
+two cited fields apart. Now all 4,111 places differ.
+
+An `.odt` or a `.pptx` with more than 120,000 zip members, or with a zip
+directory larger than 16,000,000 bytes, now rates unsupported. The reason
+gives the count or the size and the limit, for example "the zip package
+lists 565,463 members, above this reader's limit of 120,000 members".
+The check reads only the end of the zip file and the headers of the zip
+directory, and it also counts the members when the zip directory states a
+smaller count than it holds. A real Office or OpenDocument file has a few
+hundred members. Before the check, a made-up `.pptx` of 48.5 MB with
+565,463 empty members and one slide took 385 MB of memory to rate and
+451 MB to build its packet. Now it takes at most 0.05 seconds and 55 MB
+in the rating, the packet and the chat. A made-up `.pptx` with 120,000
+members still reads, in 0.73 seconds and 145 MB for the packet. The
+`.docx` path did not change, because a test pins its packets to 6b92710.
+A made-up `.docx` with 565,463 empty members still takes about 350 MB of
+memory to rate, which is a known limit.
+
+A zip entry also carries an extra field, and an entry whose extra field is
+larger than 4,096 bytes now makes the package unsupported. Python's
+`zipfile` copies the rest of an extra field once for every record in it,
+so the cost grows with the square of the length of the field. A made-up
+`.pptx` of 248 members with 243 extra fields of 65,532 bytes stays under
+the member limit and under the directory limit. It took 2.90 seconds to
+rate and 5.81 seconds to build its packet, and an `.odt` of the same
+shape cost the same. Now each of them takes at most 0.07 seconds in the
+rating, the packet and the chat. A real zip entry has an extra field of a
+few dozen bytes, and a made-up package with entries of exactly 4,096
+bytes still reads.
+
+The check reads every end record that can state the size of the zip
+directory: the end record, the zip64 record that lies before the locator,
+and the zip64 record at the offset the locator gives. It takes the largest
+count and the largest size, and it walks the entry headers from each start
+that one of them gives. A made-up `.pptx` of 200,005 entries put the truth
+only in the record at the locator's offset. The Python of this machine
+(3.12.8) reads the record before the locator, so it refused the file with
+an error, but a Python that reads the record at the locator's offset
+would have built 200,005 member objects. The verdict no longer depends on
+the Python version.
+
+The encoding check got faster too. A text file that is valid UTF-8 no
+longer runs the encoding detectors at all. The result is the same,
+because UTF-8 was always tried first. For a file in an old code page,
+the detectors now read a 100 KB sample of a large file instead of 1 MB.
+A made-up 3.7 MB Spanish `.sps` in Windows-1252 took 4.2 seconds to rate
+and now takes 0.6 seconds. The rating of the older `.txt` and `.csv`
+files uses the same check, so a UTF-8 `.txt` or `.csv` no longer runs
+the detectors either, and its status is the same. A test still proves that the packets of
+the older formats did not change.
+
+**What you will see.** The review table, the audit log, the screen note
+and `doc_check_screen.json` give the reason, for example:
+"cut.xml: file unreadable. Corrupted: the XML does not parse: no element
+found: line 1, column 36." or "Industry_code.doc: file unreadable.
+Unsupported: a legacy Word file (.doc), and no reader on this machine
+opens it. Save it as .docx and run again." The readiness summary table
+shows the reason beside `file_unreadable`. A DDI codebook shows in the
+table as a readable file with a type, for example `Codebook`, and a
+proposed name such as `GEO_2024_LFS_Codebook-Main.xml`. The column names
+of the review table and the keys of the screen JSON did not change. A
+reason names the kind of error and its place, and it does not quote the
+text of the file. A damaged YAML file gives, for example, "the YAML does
+not parse: mapping values are not allowed here (line 2, column 17)". A
+YAML value that does not match its tag gives "the YAML does not parse: a
+value does not convert to its type: ValueError (line 1, column 4)". An
+XML file that declares an unknown encoding gives "the XML does not parse:
+the XML declaration names an encoding that this reader does not know
+(LookupError)". A damaged HTML file gives, for example, "the HTML stops
+parsing: unknown status keyword in marked section (line 1, column 1)".
+Before, these reasons could quote a value, a tag, an encoding name or a
+keyword from the file, and the reason goes into the evidence and the
+readiness summary.
+
+---
+
 ## 2026-09-17: Data/Archive is the place for retired data files
 
 **What changed.** The folder convention now names `Data/Archive` in the

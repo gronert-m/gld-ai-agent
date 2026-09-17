@@ -1936,7 +1936,11 @@ class TestDecodingAndStatuses(ReaderTestCase):
         import yaml
 
         path = self.write("big.yaml", "a: b\n" * (doc_readers.MAX_YAML_BYTES // 5 + 1))
-        with mock.patch.object(yaml, "safe_load_all") as parse:
+        # CHANGED: the mock target was yaml.safe_load_all. The YAML reader now
+        # walks yaml.parse events and never calls safe_load_all, so the old
+        # mock would pass even if the file were parsed. The assertion is the
+        # same: the parser is not called.
+        with mock.patch.object(yaml, "parse") as parse:
             result = extract(path)
         parse.assert_not_called()
         self.assertStatus(result, "unsupported")

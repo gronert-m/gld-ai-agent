@@ -165,6 +165,96 @@ def _load_doc_check():
         return None
 
 
+def _load_document_readers():
+    """(doc_readers, readability), or None when docreview is not there.
+
+    Imported late for the same reason as _load_doc_check.
+    """
+    try:
+        docreview = str(Path(__file__).resolve().parent.parent / "docreview")
+        if docreview not in sys.path:
+            sys.path.insert(0, docreview)
+        import doc_readers  # noqa: PLC0415
+        import readability  # noqa: PLC0415
+
+        return doc_readers, readability
+    except Exception:
+        return None
+
+
+# The plain-text formats read_document decodes as raw bytes. .tsv, .md and
+# .json stay here although doc_readers reads them for the doc check: the raw
+# text shows every value, true, false and null included, and every row of a
+# table within the read cap. The chat reads these files to check facts, and a
+# located reading drops booleans and nulls and spends characters on
+# locations.
+_RAW_TEXT_EXTENSIONS = {".txt", ".csv", ".tsv", ".md", ".log", ".json"}
+# readability.READER_EXTENSIONS without .tsv, .md and .json, plus .doc and
+# .ppt. The set is written out because the chat imports without docreview;
+# a test keeps the two in step. These formats go through _located_document.
+_LOCATED_EXTENSIONS = {
+    ".xml", ".html", ".htm", ".asc", ".rtf", ".odt", ".pptx",
+    ".yaml", ".yml", ".do", ".ado", ".dct", ".sps", ".sas",
+    ".doc", ".ppt",
+}
+# The statuses that still give text to show. partial shows what parsed.
+_SHOWN_STATUSES = ("machine_readable", "partial")
+# Room for the brackets and the closing notes of a render, in characters.
+_RENDER_NOTE_ROOM = 400
+
+
+def _located_document(target: Path, shown: str) -> tuple[bool, str]:
+    """(True, located text) or (False, why nothing can be shown).
+
+    The text comes from doc_readers, one "[location] text" line per unit,
+    within MAX_TEXT_CHARS. A file that does not read gives its status and
+    reason. A .doc or a .ppt has no reader on this machine, so the answer
+    names convert_document, which makes a readable copy after a typed yes.
+    """
+    readers = _load_document_readers()
+    if readers is None:
+        return False, "the document readers could not be loaded; nothing was read."
+    doc_readers, readability = readers
+    ext = target.suffix.lower()
+    if ext in readability.LEGACY_OFFICE_EXTENSIONS:
+        status, reason = readability.explain(target)
+        doc_check = _load_doc_check()
+        converts_to = (doc_check.CONVERTIBLE.get(ext)
+                       if doc_check is not None else None)
+        advice = (f" convert_document converts it to {converts_to} after a "
+                  "typed yes; read that copy afterwards."
+                  if converts_to and status == "unsupported" else "")
+        return False, f"{shown!r} cannot be read: {status}: {reason}.{advice}"
+
+    # The scan budget of the doc check's rating, so a large file without
+    # early text costs the chat bounded work too.
+    extraction = doc_readers.extract(target, max_chars=MAX_TEXT_CHARS,
+                                     max_scan_bytes=readability.SCAN_MAX_BYTES)
+    if extraction.status not in _SHOWN_STATUSES:
+        why = f"{extraction.status}: {extraction.reason}"
+        return False, f"{shown!r} cannot be read: {why}."
+    header = f"[{extraction.status}: {extraction.reason}"
+    stopped = ("; the reading stopped at its limit, so the file holds more "
+               "text than this")
+    # The wrapper that read_document adds counts toward MAX_TEXT_CHARS too,
+    # so the render keeps room for it and its own closing note survives.
+    room = max(MAX_TEXT_CHARS - len(header) - len(stopped) - 1
+               - len(target.name) - 64, 0)
+    # render keeps whole units only. A first unit that fills the whole room,
+    # such as 40 long syntax lines or one long XML text, would not fit, and
+    # nothing would show. It is cut to fit, as handover.located_text cuts it.
+    if extraction.units:
+        first = extraction.units[0]
+        fits = max(room - len(first.location) - _RENDER_NOTE_ROOM, 0)
+        if len(first.text) > fits:
+            extraction.units[0] = doc_readers.Unit(first.location, first.text[:fits])
+            extraction.truncated = True
+    if extraction.truncated:
+        header += stopped
+    header += "]"
+    return True, header + "\n" + doc_readers.render(extraction, room)
+
+
 def _existing_archive_folder(parent: Path) -> Path | None:
     """An existing child folder of ``parent`` named Archive in any case.
 
@@ -691,13 +781,21 @@ class SurveyTools:
         return _capped(json.dumps(results, indent=2, default=str))
 
     def read_document(self, path: str, pages: str = "") -> str:
-        """Extract the text of one document: PDF, Word, or plain text.
+        """Extract the text of one document: PDF, Word, or another text format.
 
         PDFs are read with pypdf: the first pages by default, or the pages
         named in ``pages`` ("7" or "3-9"), at most MAX_PDF_PAGES per call.
         Every page is marked with its number, so a fact can be cited by
         page. A scanned PDF with no text layer honestly returns almost
         nothing rather than invented content.
+
+        .txt, .csv, .tsv, .md, .log and .json show their raw text. The
+        other formats in readability.READER_EXTENSIONS, such as a DDI .xml
+        codebook, a .pptx or a .sps file, are read by doc_readers. Every
+        piece of text starts with its location, such as an XML path or a
+        slide number. A file that does not read gives its status and the
+        reason. A .doc or a .ppt gives the reason and points to
+        convert_document.
         """
         target = self._inside(path)
         if not target.is_file():
@@ -739,7 +837,7 @@ class SurveyTools:
 
                 document = docx.Document(str(target))
                 body = "\n".join(p.text for p in document.paragraphs)
-            elif ext in {".txt", ".csv", ".tsv", ".md", ".log", ".json"}:
+            elif ext in _RAW_TEXT_EXTENSIONS:
                 # Bound the READ, not just the reply: a multi-gigabyte log
                 # must not be pulled into memory to be thrown away.
                 with target.open("rb") as handle:
@@ -748,9 +846,13 @@ class SurveyTools:
                 body = raw.decode("utf-8", errors="replace")
                 if truncated_read:
                     body += "\n[file continues beyond the read cap]"
+            elif ext in _LOCATED_EXTENSIONS:
+                readable, body = _located_document(target, path)
+                if not readable:
+                    return body
             else:
                 return (f"no reader for {ext!r}. This tool opens .pdf, .docx, "
-                        "and plain-text files.")
+                        f"{', '.join(sorted(_RAW_TEXT_EXTENSIONS | _LOCATED_EXTENSIONS))}.")
         except Exception as exc:
             return f"could not read {path!r}: {type(exc).__name__}: {exc}"
         if not body.strip():
@@ -1258,10 +1360,11 @@ class SurveyTools:
     def convert_document(self, path: str, confirm=input) -> str:
         """Convert one document the pipeline cannot read, after a typed yes.
 
-        A .doc, .rtf, .odt or .ppt, or a corrupted .xls, is unreadable
+        A .doc or .ppt, or a damaged .rtf, .odt or .xls, is unreadable
         to this pipeline, so it is reported as unreadable on every run
         and nobody can act on it. This makes the readable copy without
-        leaving the chat.
+        leaving the chat. A valid .rtf or .odt reads since 2026-09-17, and
+        this still converts one when a person asks.
 
         The original is KEPT and moved into Doc/Archive, which the GFFS
         contract names for exactly this. Nothing is deleted and nothing is
@@ -3614,7 +3717,12 @@ def tool_schemas() -> list[dict]:
         {
             "name": "read_document",
             "description": "Extract the text of one document in the survey "
-                           "(.pdf with page numbers, .docx, or plain text). "
+                           "(.pdf with page numbers, .docx, plain text such "
+                           "as .txt, .csv, .tsv, .md or .json, or a located "
+                           "format such as a DDI .xml codebook, .pptx, .odt, "
+                           ".rtf, .html, .yaml or a syntax file, "
+                           "where each piece of text starts with its location "
+                           "in square brackets). "
                            "A PDF shows its first pages unless pages names "
                            "a range such as 3-9.",
             "input_schema": {
@@ -3741,9 +3849,9 @@ def tool_schemas() -> list[dict]:
         {
             "name": "convert_document",
             "description": "Convert one document this pipeline cannot read "
-                           "into a format it can: .doc, .rtf and .odt "
-                           "become .docx, a corrupted .xls becomes .xlsx, "
-                           "and a .ppt becomes a PDF. Use it when a check "
+                           "into a format it can: a .doc, or a damaged .rtf "
+                           "or .odt, becomes .docx, a corrupted .xls becomes "
+                           ".xlsx, and a .ppt becomes a PDF. Use it when a check "
                            "reports a document as unreadable. The "
                            "original is kept and moved into Doc/Archive, "
                            "nothing is deleted, nothing is overwritten, and "

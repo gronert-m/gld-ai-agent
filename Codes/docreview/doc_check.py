@@ -1589,10 +1589,12 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
 # can never be read here, so every .doc is offered; a .xls usually reads
 # fine and is offered only when THAT file does not. One rule for all of
 # them: if the pipeline cannot read it and an Office app could, upgrade.
-# .ppt deliberately upgrades to .pdf, not .pptx: the pipeline reads
-# PDFs and classifies them, while a .pptx would rate unsupported forever
-# and park the survey in review. The rule is "turn it into something the
-# next check can read", and for slides that is a PDF.
+# .ppt deliberately upgrades to .pdf, not .pptx. A .pptx reads since
+# 2026-09-17, but only its text reaches the model, while a PDF goes to the
+# model whole, slide layout and pictures included. The rule is "turn it
+# into something the next check can read", and for slides that is a PDF.
+# A valid .rtf or .odt reads since 2026-09-17 too, so the readability rule
+# below leaves it alone, and only a damaged one is offered.
 CONVERTIBLE = {".doc": ".docx", ".rtf": ".docx", ".odt": ".docx",
                ".xls": ".xlsx", ".ppt": ".pdf"}
 # Which Office application owns which source, for the COM drivers.
@@ -1859,8 +1861,9 @@ def convertible_documents(doc_dir: Path) -> list[tuple[Path, Path]]:
             continue
         # One rule for every format: offer the upgrade when THIS file
         # cannot be read. A .doc never can, so every .doc is offered; a
-        # healthy .xls reads fine and is left alone; a corrupted one is
-        # offered, because Excel opens files the Python readers cannot.
+        # healthy .xls, .rtf or .odt reads fine and is left alone; a
+        # corrupted one is offered, because Office opens files the Python
+        # readers cannot.
         # Empty and encrypted files are excluded: no Office app fills an
         # empty file or knows a password the person did not give.
         if readability.rate(child) in _UNCONVERTIBLE_STATES:

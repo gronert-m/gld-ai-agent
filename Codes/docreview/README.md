@@ -66,9 +66,11 @@ It works in three passes:
 
 (1) It checks the size first. A file of zero bytes is `empty`, whatever its extension. Size comes first so that an empty file always gets the same answer.
 
-(2) It checks the extension. The supported types are `.pdf`, `.txt`, `.csv`, `.dcf`, `.xlsx`, `.xlsm`, and `.docx`. Anything else is `unsupported` and is never opened.
+(2) It checks the extension. The supported types are `.pdf`, `.txt`, `.csv`, `.dcf`, `.xlsx`, `.xlsm`, `.xls` and `.docx`, and the formats that [`doc_readers.py`](doc_readers.py) reads: `.xml` (for example a DDI codebook), `.tsv`, `.md`, `.html`, `.htm`, `.asc`, `.rtf`, `.odt`, `.pptx`, `.json`, `.yaml`, `.yml`, and the syntax files `.do`, `.ado`, `.dct`, `.sps` and `.sas`. Anything else is `unsupported` and is never opened. `.doc` and `.ppt` stay unsupported, because no reader on the machine opens them, and the doc check offers to convert them.
 
-(3) It opens the file with a probe suited to the format. A PDF is opened and its pages are read until text is found. A spreadsheet is opened read-only and the first 20 rows and 20 columns are inspected. A text file is decoded. Each probe answers whether the file opens, whether it is locked, and whether it holds anything.
+(3) It opens the file with a probe suited to the format. A PDF is opened and its pages are read until text is found. A spreadsheet is opened read-only and the first 20 rows and 20 columns are inspected. A text file is decoded. A `doc_readers` format is read until the first 200 pieces of text, 20,000 characters or 2,000,000 bytes, whichever comes first. The byte limit is `readability.SCAN_MAX_BYTES`. It counts the bytes of the file, or the decompressed bytes of the parts of an `.odt` or `.pptx`, and a YAML file gets one eighth of it, because PyYAML parses slowly. The limit keeps the rating of a large or hostile file under about one second. A file that holds no text within that limit rates `partial`, and its note says where the reading stopped. Each probe answers whether the file opens, whether it is locked, and whether it holds anything.
+
+`readability.explain` gives the same status and a reason, such as "the PDF does not open: EOF marker not found" or "a legacy Word file (.doc), and no reader on this machine opens it". The reason of an unreadable file goes into its evidence, so the review table, the audit log, the screen notes and the readiness summary say why the file was not read.
 
 The statuses are fixed in [`readability_statuses.yaml`](https://github.com/gronert-m/gld-ai-agent/blob/doc-check/Environment%20Prepping/readability_statuses.yaml):
 
@@ -76,7 +78,7 @@ The statuses are fixed in [`readability_statuses.yaml`](https://github.com/grone
 |---|---|---|
 | machine_readable | The file opened and its text came out | Yes |
 | image_scan | The file opened but holds no text, so it is a picture of a page | Yes, if it is a PDF |
-| partial | Only part of the file could be read | Defined in the contract, never produced by the code |
+| partial | Only part of the file could be read | Yes. Only a `doc_readers` format gives it, and the notes say what did not parse or where the byte limit stopped the reading |
 | encrypted | The file is locked | No |
 | corrupted | The file will not open | No |
 | unsupported | The format is not one we handle | No |
@@ -109,7 +111,7 @@ It does four things:
 
 (2) A PDF longer than the page budget (determined by the page policy below) is cut down in memory with pypdf, and the subset is sent instead of the original.
 
-(3) Anything that is not a PDF is converted to a small text payload. The supported conversions are `.xlsx` and `.xlsm` (sheet names plus the first rows), `.docx` (paragraphs, then table cell text), and `.txt`, `.csv` and `.dcf` (the decoded file).
+(3) Anything that is not a PDF is converted to a small text payload. The supported conversions are `.xlsx`, `.xlsm` and `.xls` (sheet names plus the first rows), `.docx` (paragraphs, then table cell text), and `.txt`, `.csv` and `.dcf` (the decoded file). A `doc_readers` format is sent as located text: each piece of text starts with its place in the file in square brackets, such as `[/codeBook/dataDscr/var[@name='AGE']/labl] Age in completed years` or `[slide 2]`. The same `text_max_chars` limit applies, and a `.tsv` also keeps the sheet limits of 30 rows and 20 columns. The packet reads the same first 2,000,000 bytes as the rating, so a file whose text starts after them builds no packet, and the reason says "no substantive text extracted" and where the reading stopped. The payload of the older formats did not change, and `tests/test_payload_pin.py` proves it.
 
 (4) It records what was sent, so a reviewer can later check an evidence claim like "page 40" against what the model actually had.
 
@@ -594,8 +596,12 @@ could move it, so it would sit in the wrong folder being reported forever.
 ## Which documents can be read, and in what language
 
 The reader opens `.pdf`, `.txt`, `.csv`, `.dcf`, `.xlsx`, `.xlsm`, `.xls`
-and `.docx`. A scanned PDF is rated `image_scan`, which is NOT unreadable:
-the classifier is multimodal and reads the pages themselves.
+and `.docx`, and through `doc_readers.py` also `.xml`, `.tsv`, `.md`,
+`.html`, `.htm`, `.asc`, `.rtf`, `.odt`, `.pptx`, `.json`, `.yaml`, `.yml`,
+`.do`, `.ado`, `.dct`, `.sps` and `.sas`. A scanned PDF is rated
+`image_scan`, which is NOT unreadable: the classifier is multimodal and
+reads the pages themselves. Images (`.png`, `.jpg`, `.tif`) are not read,
+because the doc check does not run OCR.
 
 `.xls` is the pre-2007 Excel format and needs `xlrd`, because openpyxl
 cannot open it. A statistics office that published in 2003 published `.xls`,
@@ -603,9 +609,9 @@ and every data dictionary and layout in the Thai LFS folders is one.
 
 `.doc`, the pre-2007 Word format, is not read directly. Reading it needs a
 converter this repo does not ship. Instead, before anything is rated, the
-run OFFERS to convert it, and every other format whose conversion is
-lossless enough to classify from: `.doc`, `.rtf` and `.odt` all become
-`.docx`.
+run OFFERS to convert it, and every other file whose conversion is
+lossless enough to classify from and that does not read: a `.doc`, and a
+damaged `.rtf` or `.odt`, become `.docx`.
 
     CONVERT 2 document(s) so they can be read, using textutil.
 
@@ -901,14 +907,13 @@ later run, because it was never on the list the person said yes to.
 ## Converting what nobody can read
 
 One rule for every legacy Office format: if the pipeline cannot read the
-file and an Office app could, the upgrade is offered. `.doc`, `.rtf` and
-`.odt` become `.docx` (nothing here reads them); a `.xls` becomes `.xlsx`
-only when THAT file is corrupted, because a healthy `.xls` reads fine and
-Excel opens files the Python readers cannot; a `.ppt` becomes a `.pdf`,
-because the pipeline reads PDFs, while a `.pptx` would rate unsupported
-forever and park the survey in review. Empty and encrypted files are never
-offered: no app fills an empty file or knows a password the person did
-not give.
+file and an Office app could, the upgrade is offered. A `.doc` becomes
+`.docx` (nothing here reads it); a `.rtf`, `.odt` or `.xls` is offered only
+when THAT file does not read, because a healthy one reads fine and Office
+opens files the Python readers cannot; a `.ppt` becomes a `.pdf`, because a
+PDF goes to the model whole, while a `.pptx` sends only its text. Empty and
+encrypted files are never offered: no app fills an empty file or knows a
+password the person did not give.
 
 The converter is chosen per format, best first: `textutil` (every macOS,
 Word family only), LibreOffice's `soffice` (everything), and **Microsoft

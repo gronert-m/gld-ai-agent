@@ -63,7 +63,10 @@ class ConversionCase(unittest.TestCase):
         self.docs = base / "docreview"
         self.docs.mkdir()
         self.source = self.doc / "report.rtf"
-        self.source.write_text(r"{\rtf1\ansi A labour force report.}")
+        # A damaged .rtf: it has no {\rtf header, so it rates corrupted.
+        # The doc check offers a conversion only for a file it cannot read,
+        # and since 2026-09-17 a valid .rtf reads.
+        self.source.write_text("A labour force report, saved with a broken RTF header.")
         self.tools = SurveyTools(self.root, metadata_dir=self.meta,
                                  docs_dir=self.docs)
 
