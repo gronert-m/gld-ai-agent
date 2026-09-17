@@ -1,0 +1,27 @@
+{
+  "id": "20260917-002348-harmonization-prep",
+  "machine": "PCACL-9BKHST3",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "started_at": "2026-09-17T00:24:09.884395+00:00",
+  "updated_at": "2026-09-17T00:24:10.016185+00:00",
+  "state": "running",
+  "watcher_pid": 19076,
+  "push_logs": true,
+  "billable_ok": [
+    "applicability"
+  ],
+  "requested_by": "angelosantos",
+  "command": [
+    "C:\\WBG\\Python313\\python.exe",
+    "C:\\Users\\wb510859\\GitHub\\gld-ai-agent\\Codes\\readiness\\run_harmonization_prep.py",
+    "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS",
+    "--force",
+    "--applicability-live",
+    "--no-chat"
+  ],
+  "pid": 49132,
+  "elapsed_seconds": 0.103,
+  "console_bytes": 0,
+  "last_output_at": null,
+  "output_scan_truncated": false
+}
