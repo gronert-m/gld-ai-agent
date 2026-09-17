@@ -1,0 +1,4299 @@
+{
+  "survey": "IND_1999_EUS",
+  "checked_at_utc": "2026-09-17T00:38:30.624403+00:00",
+  "status": "applicability_ready",
+  "schema_hash": "07834d63346f7be2459600cefd194b1082b9965c598b2b133987b67aebc61254",
+  "scan_order": [
+    {
+      "position": 1,
+      "dataset": "Block8-sch10-Females-domestic-duties-Records.dta",
+      "variables": 45,
+      "bytes": 28915206,
+      "outcome": "answered"
+    },
+    {
+      "position": 2,
+      "dataset": "Block31-sch10-Indebtedness-rural-labour-households-Records.dta",
+      "variables": 43,
+      "bytes": 900039,
+      "outcome": "answered"
+    },
+    {
+      "position": 3,
+      "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+      "variables": 39,
+      "bytes": 84364567,
+      "outcome": "answered"
+    },
+    {
+      "position": 4,
+      "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+      "variables": 39,
+      "bytes": 59078348,
+      "outcome": "answered"
+    },
+    {
+      "position": 5,
+      "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+      "variables": 38,
+      "bytes": 81907372,
+      "outcome": "answered"
+    },
+    {
+      "position": 6,
+      "dataset": "Block4-sch10-persons-demographic-migration-records.dta",
+      "variables": 38,
+      "bytes": 57288128,
+      "outcome": "answered"
+    },
+    {
+      "position": 7,
+      "dataset": "Block52-sch10-and-10dot1-Records-combined.dta",
+      "variables": 37,
+      "bytes": 3046122,
+      "outcome": "answered"
+    },
+    {
+      "position": 8,
+      "dataset": "Block52-sch10-Persons-subsidiary-activity-Records.dta",
+      "variables": 37,
+      "bytes": 2236558,
+      "outcome": "answered"
+    },
+    {
+      "position": 9,
+      "dataset": "Block53-sch10-Persons-daily-activity-time-disposition-Records.dta",
+      "variables": 36,
+      "bytes": 93930836,
+      "outcome": "answered"
+    },
+    {
+      "position": 10,
+      "dataset": "Block72-sch10-Persons-change-of-work-Records.dta",
+      "variables": 36,
+      "bytes": 22102742,
+      "outcome": "answered"
+    },
+    {
+      "position": 11,
+      "dataset": "Block53-sch10-and-10dot1-Records-combined.dta",
+      "variables": 34,
+      "bytes": 123890645,
+      "outcome": "answered"
+    },
+    {
+      "position": 12,
+      "dataset": "Block71-sch10-Persons-availability-for-work-Records.dta",
+      "variables": 33,
+      "bytes": 20507642,
+      "outcome": "answered"
+    },
+    {
+      "position": 13,
+      "dataset": "Block3-sch10--Household-Characteristics-records.dta",
+      "variables": 31,
+      "bytes": 11460048,
+      "outcome": "answered"
+    },
+    {
+      "position": 14,
+      "dataset": "Block6-sch10-persons-unemployed-7daysweek-Records.dta",
+      "variables": 29,
+      "bytes": 865219,
+      "outcome": "answered"
+    },
+    {
+      "position": 15,
+      "dataset": "India_occup_correspondences.dta",
+      "variables": 3,
+      "bytes": 7055,
+      "outcome": "answered"
+    }
+  ],
+  "skipped_datasets": [],
+  "concepts": [
+    {
+      "concept": "age",
+      "module": "MOD-DEM",
+      "label": "Age in years",
+      "data_type": "numeric_integer",
+      "status": "closed",
+      "acceptance": {
+        "dataset": "Block8-sch10-Females-domestic-duties-Records.dta",
+        "variable": "B8_q2",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "sure",
+        "evidence": "Label states \"Age(in years)\".",
+        "assembled_column": "B8_q2"
+      },
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "comm_dsablty",
+      "module": "MOD-DEM",
+      "label": "Difficulty communicating",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "conc_dsord",
+      "module": "MOD-DEM",
+      "label": "Difficulty concentrating",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "eye_dsablty",
+      "module": "MOD-DEM",
+      "label": "Difficulty seeing",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "hear_dsablty",
+      "module": "MOD-DEM",
+      "label": "Difficulty hearing",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "male",
+      "module": "MOD-DEM",
+      "label": "Sex of household member",
+      "data_type": "binary",
+      "status": "closed",
+      "acceptance": {
+        "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+        "variable": "B4_q4",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "sure",
+        "evidence": "Label is \u201cSex\u201d; the variable has two distinct values.",
+        "assembled_column": "B4_q4"
+      },
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "marital",
+      "module": "MOD-DEM",
+      "label": "Marital status",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": [
+        {
+          "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+          "variable": "B4_q6",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block4-sch10-persons-demographic-migration-records.dta",
+          "variable": "B4_q6",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        }
+      ]
+    },
+    {
+      "concept": "relationcs",
+      "module": "MOD-DEM",
+      "label": "Relationship to head of household country/region specific",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": [
+        {
+          "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+          "variable": "B4_q3",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block4-sch10-persons-demographic-migration-records.dta",
+          "variable": "B4_q3",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        }
+      ]
+    },
+    {
+      "concept": "slfcre_dsablty",
+      "module": "MOD-DEM",
+      "label": "Difficulty w/ selfcare",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "walk_dsablty",
+      "module": "MOD-DEM",
+      "label": "Difficulty walking / steps",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "ed_mod_age",
+      "module": "MOD-EDU",
+      "label": "Education module minumum age",
+      "data_type": "numeric_integer",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "educat7",
+      "module": "MOD-EDU",
+      "label": "Level of education 7 categories",
+      "data_type": "categorical_ordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": [
+        {
+          "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+          "variable": "B4_q7",
+          "reason": "is_categorical false against data_type categorical_ordered"
+        },
+        {
+          "dataset": "Block4-sch10-persons-demographic-migration-records.dta",
+          "variable": "B4_q7",
+          "reason": "is_categorical false against data_type categorical_ordered"
+        }
+      ]
+    },
+    {
+      "concept": "educat_isced",
+      "module": "MOD-EDU",
+      "label": "International Standard Classification of Education (ISCED A)",
+      "data_type": "numeric_continuous",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+        "variable": "B4_q7",
+        "companions": [],
+        "also_plausible": [
+          "B4_q8"
+        ],
+        "certainty": "unsure",
+        "evidence": "Label is \u201cGeneral education\u201d, permitting an inferred mapping to ISCED.",
+        "assembled_column": "B4_q7"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block4-sch10-persons-demographic-migration-records.dta",
+          "variable": "B4_q7",
+          "companions": [],
+          "also_plausible": [
+            "B4_q8"
+          ],
+          "certainty": "unsure",
+          "evidence": "General education may be mapped to ISCED, but no ISCED classification or category codes are provided."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "educat_orig",
+      "module": "MOD-EDU",
+      "label": "Original education code",
+      "data_type": "string",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+        "variable": "B4_q7",
+        "companions": [],
+        "also_plausible": [
+          "B4_q8"
+        ],
+        "certainty": "unsure",
+        "evidence": "Label identifies the source survey\u2019s general-education variable, whose values can preserve original education codes.",
+        "assembled_column": "B4_q7"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block4-sch10-persons-demographic-migration-records.dta",
+          "variable": "B4_q7",
+          "companions": [],
+          "also_plausible": [
+            "B4_q8"
+          ],
+          "certainty": "unsure",
+          "evidence": "Label identifies the source general-education variable, plausibly containing original education codes."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "educy",
+      "module": "MOD-EDU",
+      "label": "Years of education",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "literacy",
+      "module": "MOD-EDU",
+      "label": "Individual can read and write",
+      "data_type": "binary",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "school",
+      "module": "MOD-EDU",
+      "label": "Currently in school",
+      "data_type": "binary",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+        "variable": "B4_q9",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label is \u201cAttendance in edu. Instt.\u201d, indicating educational attendance but not explicitly current school enrollment.",
+        "assembled_column": "B4_q9"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block4-sch10-persons-demographic-migration-records.dta",
+          "variable": "B4_q9",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "Label states \u201cAttendance in edu. Instt.\u201d but does not explicitly state current attendance."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "gaul_adm1_code",
+      "module": "MOD-GEO",
+      "label": "GAUL ADM1 code",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "gaul_adm2_code",
+      "module": "MOD-GEO",
+      "label": "GAUL ADM2 code",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "gaul_adm3_code",
+      "module": "MOD-GEO",
+      "label": "GAUL ADM3 code",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "strata",
+      "module": "MOD-GEO",
+      "label": "Strata",
+      "data_type": "string",
+      "status": "closed",
+      "acceptance": {
+        "dataset": "Block8-sch10-Females-domestic-duties-Records.dta",
+        "variable": "Stratum",
+        "companions": [],
+        "also_plausible": [
+          "Stg2_stratm"
+        ],
+        "certainty": "sure",
+        "evidence": "Label states \"Stratum\".",
+        "assembled_column": "Stratum"
+      },
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "subnatid1",
+      "module": "MOD-GEO",
+      "label": "Subnational ID - first level",
+      "data_type": "string",
+      "status": "closed",
+      "acceptance": {
+        "dataset": "Block31-sch10-Indebtedness-rural-labour-households-Records.dta",
+        "variable": "State",
+        "companions": [],
+        "also_plausible": [
+          "Region"
+        ],
+        "certainty": "sure",
+        "evidence": "Label is \u201cState,\u201d explicitly identifying the first-level subnational geography.",
+        "assembled_column": "State"
+      },
+      "provisional_before": {
+        "dataset": "Block8-sch10-Females-domestic-duties-Records.dta",
+        "variable": "State",
+        "companions": [],
+        "also_plausible": [
+          "Region",
+          "District"
+        ],
+        "certainty": "unsure",
+        "evidence": "Label states \"State\", inferred as India's first subnational level."
+      },
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "subnatid1_prev",
+      "module": "MOD-GEO",
+      "label": "Subnatid previous - [ith] level",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "subnatid2",
+      "module": "MOD-GEO",
+      "label": "Subnational ID - second level",
+      "data_type": "string",
+      "status": "closed",
+      "acceptance": {
+        "dataset": "Block31-sch10-Indebtedness-rural-labour-households-Records.dta",
+        "variable": "District",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "sure",
+        "evidence": "Label is \u201cDistrict,\u201d explicitly identifying district geography.",
+        "assembled_column": "District"
+      },
+      "provisional_before": {
+        "dataset": "Block8-sch10-Females-domestic-duties-Records.dta",
+        "variable": "Region",
+        "companions": [],
+        "also_plausible": [
+          "District"
+        ],
+        "certainty": "unsure",
+        "evidence": "Label states \"Region\", inferred as the second available source geographic level."
+      },
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "subnatid2_prev",
+      "module": "MOD-GEO",
+      "label": "Subnatid previous - [ith] level",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "subnatid3",
+      "module": "MOD-GEO",
+      "label": "Subnational ID - third level",
+      "data_type": "string",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block8-sch10-Females-domestic-duties-Records.dta",
+        "variable": "District",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label states \"District\", inferred as the third available source geographic level.",
+        "assembled_column": "District"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+          "variable": "District",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "District follows State and Region, suggesting the third listed geographic level."
+        },
+        {
+          "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+          "variable": "District",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "Label is \u201cDistrict\u201d; State, Region, and District suggest it is the third available geographic level."
+        },
+        {
+          "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+          "variable": "District",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "Label is \u201cDistrict\u201d; following State and Region, it appears to be the third available geographic level."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "subnatid3_prev",
+      "module": "MOD-GEO",
+      "label": "Subnatid previous - [ith] level",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "subnatidsurvey",
+      "module": "MOD-GEO",
+      "label": "Lowest level of Subnational ID",
+      "data_type": "string",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block8-sch10-Females-domestic-duties-Records.dta",
+        "variable": "District",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "District is inferred to be the lowest geographic level available in this file.",
+        "assembled_column": "District"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block31-sch10-Indebtedness-rural-labour-households-Records.dta",
+          "variable": "District",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "District is the lowest explicit administrative geography in the variable profile."
+        },
+        {
+          "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+          "variable": "District",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "District is the lowest explicitly labelled administrative geography in the dataset."
+        },
+        {
+          "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+          "variable": "District",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "Label is \u201cDistrict,\u201d the lowest identifiable subnational administrative level provided."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "urban",
+      "module": "MOD-GEO",
+      "label": "Binary - Individual in urban area",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": [
+        {
+          "dataset": "Block8-sch10-Females-domestic-duties-Records.dta",
+          "variable": "Sector",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block31-sch10-Indebtedness-rural-labour-households-Records.dta",
+          "variable": "Sector",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+          "variable": "Sector",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+          "variable": "Sector",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+          "variable": "Sector",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block4-sch10-persons-demographic-migration-records.dta",
+          "variable": "Sector",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block52-sch10-and-10dot1-Records-combined.dta",
+          "variable": "Sector",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block52-sch10-Persons-subsidiary-activity-Records.dta",
+          "variable": "Sector",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block53-sch10-Persons-daily-activity-time-disposition-Records.dta",
+          "variable": "Sector",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block72-sch10-Persons-change-of-work-Records.dta",
+          "variable": "Sector",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block53-sch10-and-10dot1-Records-combined.dta",
+          "variable": "Sector",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block71-sch10-Persons-availability-for-work-Records.dta",
+          "variable": "Sector",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block3-sch10--Household-Characteristics-records.dta",
+          "variable": "Sector",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block6-sch10-persons-unemployed-7daysweek-Records.dta",
+          "variable": "Sector",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        }
+      ]
+    },
+    {
+      "concept": "contract",
+      "module": "MOD-LAB",
+      "label": "Contract (7-day ref period)",
+      "data_type": "binary",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "contract_year",
+      "module": "MOD-LAB",
+      "label": "Contract (12-mon ref period)",
+      "data_type": "binary",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "empstat",
+      "module": "MOD-LAB",
+      "label": "Employment status, primary job, 7-day reference period",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": [
+        {
+          "dataset": "Block53-sch10-Persons-daily-activity-time-disposition-Records.dta",
+          "variable": "B53_q20",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block53-sch10-and-10dot1-Records-combined.dta",
+          "variable": "B53_q20",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        }
+      ]
+    },
+    {
+      "concept": "empstat_2",
+      "module": "MOD-LAB",
+      "label": "Employment status, secondary job (7-day ref period)",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "empstat_2_year",
+      "module": "MOD-LAB",
+      "label": "Employment status, secondary job (12-mon ref period)",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": [
+        {
+          "dataset": "Block52-sch10-Persons-subsidiary-activity-Records.dta",
+          "variable": "B52_q3",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block72-sch10-Persons-change-of-work-Records.dta",
+          "variable": "B72_q4",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block71-sch10-Persons-availability-for-work-Records.dta",
+          "variable": "B71_q4",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        }
+      ]
+    },
+    {
+      "concept": "empstat_year",
+      "module": "MOD-LAB",
+      "label": "Employment status, primary job (12-mon ref period)",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": [
+        {
+          "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+          "variable": "B51_q3",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+          "variable": "B51_q3",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block72-sch10-Persons-change-of-work-Records.dta",
+          "variable": "B72_q3",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block71-sch10-Persons-availability-for-work-Records.dta",
+          "variable": "B71_q3",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        }
+      ]
+    },
+    {
+      "concept": "firmsize_l",
+      "module": "MOD-LAB",
+      "label": "Firm size (lower bracket), primary job (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "firmsize_l_2",
+      "module": "MOD-LAB",
+      "label": "Firm size (lower bracket), secondary job (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "firmsize_l_2_year",
+      "module": "MOD-LAB",
+      "label": "Firm size (lower bracket), secondary job (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block52-sch10-Persons-subsidiary-activity-Records.dta",
+        "variable": "B52_q10",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label \u201cWorkers? (code)\u201d likely gives a worker-count band for the subsidiary activity, from which its lower bound could be derived.",
+        "out_of_assembly": true
+      },
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "firmsize_l_year",
+      "module": "MOD-LAB",
+      "label": "Firm size (lower bracket), primary job (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+        "variable": "B51_q12",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label Workers?(code) and seven coded values suggest worker-count size brackets for the principal activity.",
+        "assembled_column": "B51_q12"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+          "variable": "B51_q12",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "Label is \u201cNo of workers(code),\u201d indicating coded establishment-size brackets for the principal activity."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "firmsize_u",
+      "module": "MOD-LAB",
+      "label": "Firm size (upper bracket), primary job (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "firmsize_u_2",
+      "module": "MOD-LAB",
+      "label": "Firm size (upper bracket), secondary job (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "firmsize_u_2_year",
+      "module": "MOD-LAB",
+      "label": "Firm size (upper bracket), secondary job (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block52-sch10-Persons-subsidiary-activity-Records.dta",
+        "variable": "B52_q10",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label \u201cWorkers? (code)\u201d likely gives a worker-count band for the subsidiary activity, from which its upper bound could be derived.",
+        "out_of_assembly": true
+      },
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "firmsize_u_year",
+      "module": "MOD-LAB",
+      "label": "Firm size (upper bracket), primary job (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+        "variable": "B51_q12",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label Workers?(code) and seven coded values suggest worker-count size brackets for the principal activity.",
+        "assembled_column": "B51_q12"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+          "variable": "B51_q12",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "Label is \u201cNo of workers(code),\u201d from which each firm-size bracket\u2019s upper bound can be assigned."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "healthins",
+      "module": "MOD-LAB",
+      "label": "Health insurance (7-day ref period)",
+      "data_type": "binary",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "healthins_year",
+      "module": "MOD-LAB",
+      "label": "Health insurance (12-mon ref period)",
+      "data_type": "binary",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "industry_orig",
+      "module": "MOD-LAB",
+      "label": "Original industry code, primary job (7-day ref period)",
+      "data_type": "string",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block53-sch10-Persons-daily-activity-time-disposition-Records.dta",
+        "variable": "B53_q21",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label \u201cWeekly acty NIC\u201d identifies a weekly National Industrial Classification code; primary-job status is inferred.",
+        "assembled_column": "B53_q21"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block53-sch10-and-10dot1-Records-combined.dta",
+          "variable": "B53_q21",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "Label \u201cWeekly acty NIC\u201d identifies the original weekly industry classification; primary-job interpretation is inferred."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "industry_orig_2",
+      "module": "MOD-LAB",
+      "label": "Original industry code, secondary job (7-day ref period)",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "industry_orig_2_year",
+      "module": "MOD-LAB",
+      "label": "Original industry code, secondary job (12-mon ref period)",
+      "data_type": "string",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block52-sch10-Persons-subsidiary-activity-Records.dta",
+        "variable": "B52_q5",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label \u201cSub acty industry\u201d identifies the original industry code for subsidiary activity; annual secondary-job interpretation is inferred.",
+        "out_of_assembly": true
+      },
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "industry_orig_year",
+      "module": "MOD-LAB",
+      "label": "Original industry code, primary job (12-mon ref period)",
+      "data_type": "string",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+        "variable": "B51_q5",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label Principal acty industry and 935 values indicate an original detailed industry code; annual reference is inferred.",
+        "assembled_column": "B51_q5"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+          "variable": "B51_q5",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "Label is \u201cPrincipal NIC code\u201d in the usual-principal-activity file, indicating the original industry code for principal work."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "industrycat_isic_2",
+      "module": "MOD-LAB",
+      "label": "ISIC code of the classification, secondary job (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "industrycat_isic_2_year",
+      "module": "MOD-LAB",
+      "label": "ISIC code of the classification, secondary job (12 month ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "industrycat_isic_year",
+      "module": "MOD-LAB",
+      "label": "ISIC code of the classification, primary job (12 month ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "linc_nc",
+      "module": "MOD-LAB",
+      "label": "Total annual wage income in all jobs, excl. bonuses, etc.",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "lstatus",
+      "module": "MOD-LAB",
+      "label": "Labor status (7-day ref period)",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": [
+        {
+          "dataset": "Block53-sch10-Persons-daily-activity-time-disposition-Records.dta",
+          "variable": "B53_q20",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block53-sch10-and-10dot1-Records-combined.dta",
+          "variable": "B53_q20",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        }
+      ]
+    },
+    {
+      "concept": "lstatus_year",
+      "module": "MOD-LAB",
+      "label": "Labor status (12-mon ref period)",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": [
+        {
+          "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+          "variable": "B51_q3",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+          "variable": "B51_q3",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block72-sch10-Persons-change-of-work-Records.dta",
+          "variable": "B72_q3",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block71-sch10-Persons-availability-for-work-Records.dta",
+          "variable": "B71_q3",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        }
+      ]
+    },
+    {
+      "concept": "minlaborage",
+      "module": "MOD-LAB",
+      "label": "Labor module application age",
+      "data_type": "numeric_integer",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "njobs",
+      "module": "MOD-LAB",
+      "label": "Total number of jobs",
+      "data_type": "numeric_continuous",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+        "variable": "B51_q8",
+        "companions": [
+          "B51_q3",
+          "B51_q7"
+        ],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label Number of sub acty supplies secondary-activity count; principal status and engagement indicate whether to include other jobs.",
+        "assembled_column": "B51_q8"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+          "variable": "B51_q8",
+          "companions": [
+            "B51_q3"
+          ],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "Label is \u201cNo of sub acty\u201d; total jobs can be inferred by combining subsidiary activities with principal activity status."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "nlfreason",
+      "module": "MOD-LAB",
+      "label": "Reason not in the labor force (7-day ref period)",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": [
+        {
+          "dataset": "Block53-sch10-Persons-daily-activity-time-disposition-Records.dta",
+          "variable": "B53_q20",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        }
+      ]
+    },
+    {
+      "concept": "nlfreason_year",
+      "module": "MOD-LAB",
+      "label": "Reason not in the labor force (12-mon ref period)",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": [
+        {
+          "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+          "variable": "B51_q3",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+          "variable": "B51_q3",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block71-sch10-Persons-availability-for-work-Records.dta",
+          "variable": "B71_q3",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        }
+      ]
+    },
+    {
+      "concept": "occup_orig",
+      "module": "MOD-LAB",
+      "label": "Original occupational classification, primary job (7-day ref period)",
+      "data_type": "string",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block53-sch10-Persons-daily-activity-time-disposition-Records.dta",
+        "variable": "B53_q22",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label \u201cWeekly acty NCO\u201d identifies a weekly National Classification of Occupations code; primary-job status is inferred.",
+        "assembled_column": "B53_q22"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block53-sch10-and-10dot1-Records-combined.dta",
+          "variable": "B53_q22",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "Label \u201cWeekly acty NCO\u201d identifies the original weekly occupational classification; primary-job interpretation is inferred."
+        },
+        {
+          "dataset": "India_occup_correspondences.dta",
+          "variable": "nco_68",
+          "companions": [],
+          "also_plausible": [
+            "nco_04",
+            "isco_88"
+          ],
+          "certainty": "unsure",
+          "evidence": "Variable name suggests National Classification of Occupations 1968; label is unavailable.",
+          "shape_notes": [
+            "no working label from any source"
+          ]
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "occup_orig_2",
+      "module": "MOD-LAB",
+      "label": "Original occupational classification, secondary job (7-day ref period)",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "occup_orig_2_year",
+      "module": "MOD-LAB",
+      "label": "Original occupational classification, secondary job (12-mon ref period)",
+      "data_type": "string",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block52-sch10-Persons-subsidiary-activity-Records.dta",
+        "variable": "B52_q6",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label \u201cSub acty NCO\u201d identifies an occupational classification for subsidiary activity; annual secondary-job interpretation is inferred.",
+        "out_of_assembly": true
+      },
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "occup_orig_year",
+      "module": "MOD-LAB",
+      "label": "Original occupational classification, primary job (12-mon ref period)",
+      "data_type": "string",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+        "variable": "B51_q6",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label Principal acty NCO and 695 values indicate an original detailed occupational code; annual reference is inferred.",
+        "assembled_column": "B51_q6"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+          "variable": "B51_q6",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "Label is \u201cPrincipal NCO\u201d in the usual-principal-activity file, indicating the original occupation code for principal work."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "ocusec",
+      "module": "MOD-LAB",
+      "label": "Sector of activity, primary job (7-day ref period)",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "ocusec_2",
+      "module": "MOD-LAB",
+      "label": "Sector of activity, secondary job (7-day ref period)",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "ocusec_2_year",
+      "module": "MOD-LAB",
+      "label": "Sector of activity, secondary job (12-mon ref period)",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": [
+        {
+          "dataset": "Block52-sch10-Persons-subsidiary-activity-Records.dta",
+          "variable": "B52_q8",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        }
+      ]
+    },
+    {
+      "concept": "ocusec_year",
+      "module": "MOD-LAB",
+      "label": "Sector of activity, primary job (12-mon ref period)",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": [
+        {
+          "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+          "variable": "B51_q10",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+          "variable": "B51_q10",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        }
+      ]
+    },
+    {
+      "concept": "potential_lf",
+      "module": "MOD-LAB",
+      "label": "Potential labour force (7-day ref period)",
+      "data_type": "binary",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "potential_lf_year",
+      "module": "MOD-LAB",
+      "label": "Potential labour force (12-mon ref period)",
+      "data_type": "binary",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "socialsec",
+      "module": "MOD-LAB",
+      "label": "Social security (7-day ref period)",
+      "data_type": "binary",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "socialsec_year",
+      "module": "MOD-LAB",
+      "label": "Social security (12-mon ref period)",
+      "data_type": "binary",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block72-sch10-Persons-change-of-work-Records.dta",
+        "variable": "B72_q8",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label \u201cCovered provident fund\u201d identifies coverage by an employment-related social security program.",
+        "assembled_column": "B72_q8"
+      },
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "t_hours_annual",
+      "module": "MOD-LAB",
+      "label": "Total hours worked in all jobs in the previous 12 months",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "t_hours_others",
+      "module": "MOD-LAB",
+      "label": "Total hours of work in the last 12 months in other jobs excluding the primary and secondary ones",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "t_hours_others_year",
+      "module": "MOD-LAB",
+      "label": "Annualized hours worked in all but primary and secondary jobs (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "t_hours_total",
+      "module": "MOD-LAB",
+      "label": "Annualized hours worked in all jobs (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "t_hours_total_year",
+      "module": "MOD-LAB",
+      "label": "Annualized hours worked in all jobs (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "t_wage_nocompen_others",
+      "module": "MOD-LAB",
+      "label": "Annualized wage in all jobs excluding the primary and secondary ones (excluding tips, bonuses, etc.).",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "t_wage_nocompen_others_year",
+      "module": "MOD-LAB",
+      "label": "Annualized wage in all but primary & secondary jobs excl. bonuses, etc. (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "t_wage_nocompen_total",
+      "module": "MOD-LAB",
+      "label": "Annualized wage in all jobs excl. bonuses, etc. (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "t_wage_nocompen_total_year",
+      "module": "MOD-LAB",
+      "label": "Annualized wage in all jobs excl. bonuses, etc. (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "t_wage_others",
+      "module": "MOD-LAB",
+      "label": "Annualized wage (including tips, bonuses, etc.) in all other jobs excluding the primary and secondary ones. (7 day ref).",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "t_wage_others_year",
+      "module": "MOD-LAB",
+      "label": "Annualized wage in all but primary and secondary jobs (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "t_wage_total",
+      "module": "MOD-LAB",
+      "label": "Annualized total wage for all jobs (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "t_wage_total_year",
+      "module": "MOD-LAB",
+      "label": "Annualized total wage for all jobs (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "underemployment",
+      "module": "MOD-LAB",
+      "label": "Underemployment (7-day ref period)",
+      "data_type": "binary",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "underemployment_year",
+      "module": "MOD-LAB",
+      "label": "Underemployment (12-mon ref period)",
+      "data_type": "binary",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block71-sch10-Persons-availability-for-work-Records.dta",
+        "variable": "B71_q10",
+        "companions": [],
+        "also_plausible": [
+          "B71_q12"
+        ],
+        "certainty": "unsure",
+        "evidence": "Label \u201cSought addl work\u201d indicates a desire for additional work, a component of time-related underemployment.",
+        "assembled_column": "B71_q10"
+      },
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "unempldur_l",
+      "module": "MOD-LAB",
+      "label": "Unemployment duration (months) lower bracket (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block6-sch10-persons-unemployed-7daysweek-Records.dta",
+        "variable": "B6_q4",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label is \u201cDuration\u201d in the file for persons unemployed throughout the seven-day reference week.",
+        "assembled_column": "B6_q4"
+      },
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "unempldur_l_year",
+      "module": "MOD-LAB",
+      "label": "Unemployment duration (months) lower bracket (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+        "variable": "B51_q20",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label Period seeking work with six coded values suggests categorized unemployment duration; units and annual framework are inferred.",
+        "assembled_column": "B51_q20"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+          "variable": "B51_q20",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "Label is \u201cPeriod seeking work\u201d with six categories, permitting assignment of unemployment-duration lower bounds."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "unempldur_u",
+      "module": "MOD-LAB",
+      "label": "Unemployment duration (months) upper bracket (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block6-sch10-persons-unemployed-7daysweek-Records.dta",
+        "variable": "B6_q4",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label is \u201cDuration\u201d with nine coded values in the file for persons unemployed throughout the reference week.",
+        "assembled_column": "B6_q4"
+      },
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "unempldur_u_year",
+      "module": "MOD-LAB",
+      "label": "Unemployment duration (months) upper bracket (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+        "variable": "B51_q20",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label Period seeking work with six coded values suggests categorized unemployment duration; units and annual framework are inferred.",
+        "assembled_column": "B51_q20"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+          "variable": "B51_q20",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "Label is \u201cPeriod seeking work\u201d with six categories, permitting assignment of unemployment-duration upper bounds."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "union",
+      "module": "MOD-LAB",
+      "label": "Union membership (7-day ref period)",
+      "data_type": "binary",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "union_year",
+      "module": "MOD-LAB",
+      "label": "Union membership (12-mon ref period)",
+      "data_type": "binary",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block72-sch10-Persons-change-of-work-Records.dta",
+        "variable": "B72_q6",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label \u201cMember union/association?\u201d plainly identifies membership; the annual framework is inferred from principal activity context.",
+        "assembled_column": "B72_q6"
+      },
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "unitwage",
+      "module": "MOD-LAB",
+      "label": "Time unit of last wages payment, primary job (7-day ref period)",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "unitwage_2",
+      "module": "MOD-LAB",
+      "label": "Time unit of last wages payment, secondary job (7-day ref period)",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "unitwage_2_year",
+      "module": "MOD-LAB",
+      "label": "Time unit of last wages payment, secondary job (12-mon ref period)",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "unitwage_year",
+      "module": "MOD-LAB",
+      "label": "Time unit of last wages payment, primary job (12-mon ref period)",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "wage_no_compen",
+      "module": "MOD-LAB",
+      "label": "Last wage payment, primary job, excl. bonuses, etc. (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "wage_no_compen_2",
+      "module": "MOD-LAB",
+      "label": "wage payment, secondary job, excl. bonuses, etc. (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "wage_no_compen_2_year",
+      "module": "MOD-LAB",
+      "label": "last wage payment, secondary job, excl. bonuses, etc. (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "wage_no_compen_year",
+      "module": "MOD-LAB",
+      "label": "Last wage payment, primary job, excl. bonuses, etc. (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "wage_total",
+      "module": "MOD-LAB",
+      "label": "Annualized total wage, primary job (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "wage_total_2",
+      "module": "MOD-LAB",
+      "label": "Annualized total wage, secondary job (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "wage_total_2_year",
+      "module": "MOD-LAB",
+      "label": "Annualized total wage, secondary job (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "wage_total_year",
+      "module": "MOD-LAB",
+      "label": "Annualized total wage, primary job (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "whours",
+      "module": "MOD-LAB",
+      "label": "Hours of work in last week, primary job (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "whours_2",
+      "module": "MOD-LAB",
+      "label": "Hours of work in last week, secondary job (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "whours_2_year",
+      "module": "MOD-LAB",
+      "label": "Hours of work in last week, secondary job (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "whours_year",
+      "module": "MOD-LAB",
+      "label": "Hours of work in last week, primary job (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "wmonths",
+      "module": "MOD-LAB",
+      "label": "Months worked in the last 12 months, primary job (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "wmonths_2",
+      "module": "MOD-LAB",
+      "label": "Months worked in the last 12 months, secondary job (7-day ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "wmonths_2_year",
+      "module": "MOD-LAB",
+      "label": "Months worked in the last 12 months, secondary job (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "wmonths_year",
+      "module": "MOD-LAB",
+      "label": "Months worked in the last 12 months, primary job (12-mon ref period)",
+      "data_type": "numeric_continuous",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block71-sch10-Persons-availability-for-work-Records.dta",
+        "variable": "B71_q7",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label \u201cNo of months without work\u201d can be transformed into months worked during the annual reference period.",
+        "assembled_column": "B71_q7"
+      },
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "migrated_binary",
+      "module": "MOD-MIG",
+      "label": "Individual has migrated",
+      "data_type": "binary",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+        "variable": "B4_q11",
+        "companions": [],
+        "also_plausible": [
+          "B4_q12",
+          "B4_q13"
+        ],
+        "certainty": "unsure",
+        "evidence": "Label \u201cStayed in same place\u201d can distinguish persons who moved from those continuously resident.",
+        "assembled_column": "B4_q11"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block4-sch10-persons-demographic-migration-records.dta",
+          "variable": "B4_q11",
+          "companions": [],
+          "also_plausible": [
+            "B4_q12",
+            "B4_q13"
+          ],
+          "certainty": "unsure",
+          "evidence": "Label \u201cStayed in same place\u201d can indicate whether the person moved from another place."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "migrated_from_cat",
+      "module": "MOD-MIG",
+      "label": "Category of migration area",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": [
+        {
+          "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+          "variable": "B4_q15",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block4-sch10-persons-demographic-migration-records.dta",
+          "variable": "B4_q15",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        }
+      ]
+    },
+    {
+      "concept": "migrated_from_code",
+      "module": "MOD-MIG",
+      "label": "Code of migration area",
+      "data_type": "string",
+      "status": "closed",
+      "acceptance": {
+        "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+        "variable": "B4_q17",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "sure",
+        "evidence": "Label is \u201cLast resd state code\u201d, an origin-area code.",
+        "assembled_column": "B4_q17"
+      },
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "migrated_from_country",
+      "module": "MOD-MIG",
+      "label": "Code of migration country",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "migrated_from_urban",
+      "module": "MOD-MIG",
+      "label": "Migrated from area",
+      "data_type": "binary",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+        "variable": "B4_q15",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "\u201clocation last residence\u201d may categorize the previous residence by rural or urban location, but codes are unavailable.",
+        "assembled_column": "B4_q15"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block4-sch10-persons-demographic-migration-records.dta",
+          "variable": "B4_q15",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "Location of last residence may distinguish urban and rural origins, but codes are unavailable."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "migrated_mod_age",
+      "module": "MOD-MIG",
+      "label": "Migration module application age",
+      "data_type": "numeric_integer",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "migrated_reason",
+      "module": "MOD-MIG",
+      "label": "Reason for migrating",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": [
+        {
+          "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+          "variable": "B4_q20",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        },
+        {
+          "dataset": "Block4-sch10-persons-demographic-migration-records.dta",
+          "variable": "B4_q20",
+          "reason": "is_categorical false against data_type categorical_unordered"
+        }
+      ]
+    },
+    {
+      "concept": "migrated_ref_time",
+      "module": "MOD-MIG",
+      "label": "Reference time applied to migration questions",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "migrated_years",
+      "module": "MOD-MIG",
+      "label": "Years since latest migration",
+      "data_type": "numeric_continuous",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+        "variable": "B4_q14",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label is \u201cperiod since leaving\u201d, which appears to measure migration recency, though the unit is not stated.",
+        "assembled_column": "B4_q14"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block4-sch10-persons-demographic-migration-records.dta",
+          "variable": "B4_q14",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "Label states \u201cperiod since leaving(years),\u201d suggesting years elapsed since migration."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "countrycode",
+      "module": "MOD-SUR",
+      "label": "ISO 3 Letter country code",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "harmonization",
+      "module": "MOD-SUR",
+      "label": "Kind of harmonization",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "hhid",
+      "module": "MOD-SUR",
+      "label": "Household ID",
+      "data_type": "string",
+      "status": "closed",
+      "acceptance": {
+        "dataset": "Block31-sch10-Indebtedness-rural-labour-households-Records.dta",
+        "variable": "Key_hhold",
+        "companions": [],
+        "also_plausible": [
+          "Hhold_Slno"
+        ],
+        "certainty": "sure",
+        "evidence": "Label \u201cKey to locate Household\u201d plainly identifies a household key.",
+        "assembled_column": "Key_hhold"
+      },
+      "provisional_before": {
+        "dataset": "Block8-sch10-Females-domestic-duties-Records.dta",
+        "variable": "Key_Hhold_slno",
+        "companions": [],
+        "also_plausible": [
+          "Hhold_Slno"
+        ],
+        "certainty": "unsure",
+        "evidence": "Variable name denotes a household serial key, although its label says \"Key to locate Person\"."
+      },
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "icls_v",
+      "module": "MOD-SUR",
+      "label": "Version of the ICLS followed",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "int_month",
+      "module": "MOD-SUR",
+      "label": "Month of interview start",
+      "data_type": "numeric_integer",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "int_year",
+      "module": "MOD-SUR",
+      "label": "Year of interview start",
+      "data_type": "numeric_integer",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "isced_version",
+      "module": "MOD-SUR",
+      "label": "Version of ISCED used",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "isco_version",
+      "module": "MOD-SUR",
+      "label": "Version of ISCO used",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "isic_version",
+      "module": "MOD-SUR",
+      "label": "Verstion of ISIC used",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "panel",
+      "module": "MOD-SUR",
+      "label": "Panel the indvidual belongs to",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "pid",
+      "module": "MOD-SUR",
+      "label": "Personal ID",
+      "data_type": "string",
+      "status": "closed",
+      "acceptance": {
+        "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+        "variable": "Key_prsn",
+        "companions": [],
+        "also_plausible": [
+          "B51_q1"
+        ],
+        "certainty": "sure",
+        "evidence": "Label Key to identify person plainly identifies the person-level key.",
+        "assembled_column": "Key_prsn"
+      },
+      "provisional_before": {
+        "dataset": "Block8-sch10-Females-domestic-duties-Records.dta",
+        "variable": "Key_Prsn_slno",
+        "companions": [],
+        "also_plausible": [
+          "Prsn_Slno_B8_q1"
+        ],
+        "certainty": "unsure",
+        "evidence": "Variable name denotes a person serial key, although its label says \"Key to locate hhold\"."
+      },
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "psu",
+      "module": "MOD-SUR",
+      "label": "Primary Sampling unit",
+      "data_type": "string",
+      "status": "closed",
+      "acceptance": {
+        "dataset": "Block8-sch10-Females-domestic-duties-Records.dta",
+        "variable": "fsu_no",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "sure",
+        "evidence": "Label states \"First stage Unit no\".",
+        "assembled_column": "fsu_no"
+      },
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "ssu",
+      "module": "MOD-SUR",
+      "label": "Secondary Sampling unit",
+      "data_type": "string",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block8-sch10-Females-domestic-duties-Records.dta",
+        "variable": "Seg_no",
+        "companions": [],
+        "also_plausible": [
+          "Hhold_Slno"
+        ],
+        "certainty": "unsure",
+        "evidence": "Label states \"Segment no\"; inferred as a secondary sampling unit identifier.",
+        "assembled_column": "Seg_no"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block31-sch10-Indebtedness-rural-labour-households-Records.dta",
+          "variable": "Hhold_Slno",
+          "companions": [],
+          "also_plausible": [],
+          "certainty": "unsure",
+          "evidence": "Label \u201cSample hhold no\u201d suggests the sampled household unit following the first-stage unit."
+        },
+        {
+          "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+          "variable": "seg_no",
+          "companions": [],
+          "also_plausible": [
+            "Stg2_stratm",
+            "Hhold_Slno"
+          ],
+          "certainty": "unsure",
+          "evidence": "Label is \u201cSegment no\u201d; a segment may serve as the secondary sampling unit after the first-stage unit."
+        },
+        {
+          "dataset": "Block53-sch10-Persons-daily-activity-time-disposition-Records.dta",
+          "variable": "seg_no",
+          "companions": [],
+          "also_plausible": [
+            "Stg2_stratm",
+            "Hhold_Slno"
+          ],
+          "certainty": "unsure",
+          "evidence": "Label \u201cSegment no\u201d suggests a sampling unit below the first-stage unit."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "survey",
+      "module": "MOD-SUR",
+      "label": "Survey long name",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "survname",
+      "module": "MOD-SUR",
+      "label": "Survey acronym",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "veralt",
+      "module": "MOD-SUR",
+      "label": "Alternate (Harmonized) data version",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "vermast",
+      "module": "MOD-SUR",
+      "label": "Master (Source) data version",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "visit_no",
+      "module": "MOD-SUR",
+      "label": "Number of the visit within the panel",
+      "data_type": "numeric_integer",
+      "status": "closed",
+      "acceptance": {
+        "dataset": "Block8-sch10-Females-domestic-duties-Records.dta",
+        "variable": "Visit_no",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "sure",
+        "evidence": "Label states \"Visit no\".",
+        "assembled_column": "Visit_no"
+      },
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "wave",
+      "module": "MOD-SUR",
+      "label": "Wave of the survey (e.g., Q1 for quarter 1)",
+      "data_type": "string",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block8-sch10-Females-domestic-duties-Records.dta",
+        "variable": "Round_sch",
+        "companions": [],
+        "also_plausible": [
+          "Sub_round"
+        ],
+        "certainty": "unsure",
+        "evidence": "Label states \"Round and schedule\"; survey round is inferred to represent the wave.",
+        "assembled_column": "Round_sch"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block31-sch10-Indebtedness-rural-labour-households-Records.dta",
+          "variable": "sub_round",
+          "companions": [],
+          "also_plausible": [
+            "visit_no"
+          ],
+          "certainty": "unsure",
+          "evidence": "Label \u201cSub round\u201d suggests the survey's within-round wave."
+        },
+        {
+          "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+          "variable": "Round_sch",
+          "companions": [],
+          "also_plausible": [
+            "sub_round"
+          ],
+          "certainty": "unsure",
+          "evidence": "Label Round and schedule includes the survey round, which may represent the survey wave."
+        },
+        {
+          "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+          "variable": "Round_sch",
+          "companions": [],
+          "also_plausible": [
+            "sub_round"
+          ],
+          "certainty": "unsure",
+          "evidence": "Label is \u201cRound and schedule,\u201d which may identify the survey round or wave."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "weight",
+      "module": "MOD-SUR",
+      "label": "Survey weights",
+      "data_type": "numeric_continuous",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block8-sch10-Females-domestic-duties-Records.dta",
+        "variable": "Wgt",
+        "companions": [],
+        "also_plausible": [
+          "Wgt_SR_comb"
+        ],
+        "certainty": "unsure",
+        "evidence": "Label states \"Posted Multiplier(0.00)\", inferred to be the survey weight.",
+        "assembled_column": "Wgt"
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block31-sch10-Indebtedness-rural-labour-households-Records.dta",
+          "variable": "Wgt",
+          "companions": [],
+          "also_plausible": [
+            "Wgt_SR_comb"
+          ],
+          "certainty": "unsure",
+          "evidence": "Label \u201cMultiplier Posted(0.00)\u201d indicates a survey weighting multiplier."
+        },
+        {
+          "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+          "variable": "Wgt",
+          "companions": [],
+          "also_plausible": [
+            "Wgt_10_10_1_SR_comb"
+          ],
+          "certainty": "unsure",
+          "evidence": "Label Multiplier Posted(0.00) indicates a survey expansion multiplier."
+        },
+        {
+          "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+          "variable": "Wgt",
+          "companions": [],
+          "also_plausible": [
+            "Wgt_SR_comb"
+          ],
+          "certainty": "unsure",
+          "evidence": "Label is \u201cMultiplier Posted(o.oo),\u201d indicating the posted survey multiplier used as a sampling weight."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "weight_m",
+      "module": "MOD-SUR",
+      "label": "Survey weights for each month",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "weight_q",
+      "module": "MOD-SUR",
+      "label": "Survey weights for each quarter",
+      "data_type": "numeric_continuous",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block52-sch10-Persons-subsidiary-activity-Records.dta",
+        "variable": "Wgt",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "The posted multiplier likely applies to the recorded sub-round, interpreted as a quarterly survey weight.",
+        "out_of_assembly": true
+      },
+      "provisional_before": null,
+      "later_unsure": [
+        {
+          "dataset": "Block6-sch10-persons-unemployed-7daysweek-Records.dta",
+          "variable": "Wgt",
+          "companions": [],
+          "also_plausible": [
+            "Wgt_SR_comb"
+          ],
+          "certainty": "unsure",
+          "evidence": "Label is \u201cMultiplier(0.00)\u201d; four-valued sub_round supports inference that this is the sub-round or quarter weight."
+        }
+      ],
+      "shape_refusals": []
+    },
+    {
+      "concept": "year",
+      "module": "MOD-SUR",
+      "label": "Year of survey start",
+      "data_type": "numeric_integer",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "vocational",
+      "module": "MOD-TRN",
+      "label": "Ever received vocational training",
+      "data_type": "binary",
+      "status": "provisional",
+      "acceptance": {
+        "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+        "variable": "B4_q8",
+        "companions": [],
+        "also_plausible": [],
+        "certainty": "unsure",
+        "evidence": "Label is \u201cTechnical education\u201d, which may indicate receipt of vocational or technical training.",
+        "assembled_column": "B4_q8"
+      },
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "vocational_field_orig",
+      "module": "MOD-TRN",
+      "label": "Field of training",
+      "data_type": "string",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "vocational_financed",
+      "module": "MOD-TRN",
+      "label": "How training was financed",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "vocational_length_l",
+      "module": "MOD-TRN",
+      "label": "Length of training in months, lower limit",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "vocational_length_u",
+      "module": "MOD-TRN",
+      "label": "Length of training in months, upper limit",
+      "data_type": "numeric_continuous",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    },
+    {
+      "concept": "vocational_type",
+      "module": "MOD-TRN",
+      "label": "Type of vocational training",
+      "data_type": "categorical_unordered",
+      "status": "open",
+      "acceptance": null,
+      "provisional_before": null,
+      "later_unsure": [],
+      "shape_refusals": []
+    }
+  ],
+  "derived_skipped": [
+    {
+      "concept": "hsize",
+      "module": "MOD-DEM",
+      "label": "Household size"
+    },
+    {
+      "concept": "relationharm",
+      "module": "MOD-DEM",
+      "label": "Relationship to head of household harmonized across all regions"
+    },
+    {
+      "concept": "educat4",
+      "module": "MOD-EDU",
+      "label": "Highest education level, 4 categories"
+    },
+    {
+      "concept": "educat5",
+      "module": "MOD-EDU",
+      "label": "Level of education 5 categories"
+    },
+    {
+      "concept": "industrycat10",
+      "module": "MOD-LAB",
+      "label": "1 digit industry classification, primary job (7-day ref period)"
+    },
+    {
+      "concept": "industrycat10_2",
+      "module": "MOD-LAB",
+      "label": "1 digit industry classification, secondary job (7-day ref period)"
+    },
+    {
+      "concept": "industrycat10_2_year",
+      "module": "MOD-LAB",
+      "label": "1 digit industry classification, secondary job (12-mon ref period)"
+    },
+    {
+      "concept": "industrycat10_year",
+      "module": "MOD-LAB",
+      "label": "1 digit industry classification, primary job (12-mon ref period)"
+    },
+    {
+      "concept": "industrycat4",
+      "module": "MOD-LAB",
+      "label": "4-category industry classification, primary job (7-day ref period)"
+    },
+    {
+      "concept": "industrycat4_2",
+      "module": "MOD-LAB",
+      "label": "4-category industry classification, secondary job (7-day ref period)"
+    },
+    {
+      "concept": "industrycat4_2_year",
+      "module": "MOD-LAB",
+      "label": "4-category industry classification, secondary job (12-mon ref period)"
+    },
+    {
+      "concept": "industrycat4_year",
+      "module": "MOD-LAB",
+      "label": "4-category industry classification primary job (12-mon ref period)"
+    },
+    {
+      "concept": "industrycat_isic",
+      "module": "MOD-LAB",
+      "label": "ISIC code of the classification, primary job (7-day ref period)"
+    },
+    {
+      "concept": "laborincome",
+      "module": "MOD-LAB",
+      "label": "Total annual individual labor income in all jobs, incl. bonuses, etc."
+    },
+    {
+      "concept": "occup",
+      "module": "MOD-LAB",
+      "label": "1 digit occupational classification, primary job (7-day ref period)"
+    },
+    {
+      "concept": "occup_2",
+      "module": "MOD-LAB",
+      "label": "1 digit occupational classification, secondary job (7-day ref period)"
+    },
+    {
+      "concept": "occup_2_year",
+      "module": "MOD-LAB",
+      "label": "1 digit occupational classification, secondary job (12-mon ref period)"
+    },
+    {
+      "concept": "occup_isco",
+      "module": "MOD-LAB",
+      "label": "ISCO code of the classification, primary job (7-day ref period)"
+    },
+    {
+      "concept": "occup_isco_2",
+      "module": "MOD-LAB",
+      "label": "ISCO code of the classification, secondary job (7-day ref period)"
+    },
+    {
+      "concept": "occup_isco_2_year",
+      "module": "MOD-LAB",
+      "label": "ISCO code of the classification, secondary job (12 month ref period)"
+    },
+    {
+      "concept": "occup_isco_year",
+      "module": "MOD-LAB",
+      "label": "ISCO code of the classification, primary job (12 month ref period)"
+    },
+    {
+      "concept": "occup_skill",
+      "module": "MOD-LAB",
+      "label": "Skill level based on ISCO standard"
+    },
+    {
+      "concept": "occup_skill_2",
+      "module": "MOD-LAB",
+      "label": "Skill level based on ISCO standard"
+    },
+    {
+      "concept": "occup_skill_2_year",
+      "module": "MOD-LAB",
+      "label": "Skill level based on ISCO standard"
+    },
+    {
+      "concept": "occup_skill_year",
+      "module": "MOD-LAB",
+      "label": "Skill level based on ISCO standard"
+    },
+    {
+      "concept": "occup_year",
+      "module": "MOD-LAB",
+      "label": "1 digit occupational classification, primary job (12-mon ref period)"
+    }
+  ],
+  "conflicts": [
+    {
+      "dataset": "Block31-sch10-Indebtedness-rural-labour-households-Records.dta",
+      "variable": "District",
+      "concepts": [
+        "subnatid2",
+        "subnatidsurvey"
+      ]
+    },
+    {
+      "dataset": "Block4-sch10-and-10dot1-Records-combined.dta",
+      "variable": "B4_q7",
+      "concepts": [
+        "educat_isced",
+        "educat_orig"
+      ]
+    },
+    {
+      "dataset": "Block4-sch10-persons-demographic-migration-records.dta",
+      "variable": "B4_q7",
+      "concepts": [
+        "educat_isced",
+        "educat_orig"
+      ]
+    },
+    {
+      "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+      "variable": "B51_q12",
+      "concepts": [
+        "firmsize_l_year",
+        "firmsize_u_year"
+      ]
+    },
+    {
+      "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+      "variable": "B51_q20",
+      "concepts": [
+        "unempldur_l_year",
+        "unempldur_u_year"
+      ]
+    },
+    {
+      "dataset": "Block51-sch10-Persons-usual-principal-activity-Records.dta",
+      "variable": "District",
+      "concepts": [
+        "subnatid3",
+        "subnatidsurvey"
+      ]
+    },
+    {
+      "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+      "variable": "B51_q12",
+      "concepts": [
+        "firmsize_l_year",
+        "firmsize_u_year"
+      ]
+    },
+    {
+      "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+      "variable": "B51_q20",
+      "concepts": [
+        "unempldur_l_year",
+        "unempldur_u_year"
+      ]
+    },
+    {
+      "dataset": "Block51-sch10-and-10dot1-Records-combined.dta",
+      "variable": "District",
+      "concepts": [
+        "subnatid3",
+        "subnatidsurvey"
+      ]
+    },
+    {
+      "dataset": "Block52-sch10-Persons-subsidiary-activity-Records.dta",
+      "variable": "B52_q10",
+      "concepts": [
+        "firmsize_l_2_year",
+        "firmsize_u_2_year"
+      ]
+    },
+    {
+      "dataset": "Block6-sch10-persons-unemployed-7daysweek-Records.dta",
+      "variable": "B6_q4",
+      "concepts": [
+        "unempldur_l",
+        "unempldur_u"
+      ]
+    },
+    {
+      "dataset": "Block8-sch10-Females-domestic-duties-Records.dta",
+      "variable": "District",
+      "concepts": [
+        "subnatid3",
+        "subnatidsurvey"
+      ]
+    }
+  ],
+  "not_used": {
+    "Block8-sch10-Females-domestic-duties-Records.dta": [
+      "RecID",
+      "Sector",
+      "Sub_round",
+      "Sub_sample",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "Prsn_Slno_B8_q1",
+      "B8_q3",
+      "B8_q4",
+      "B8_q5",
+      "B8_q6",
+      "B8_q7",
+      "B8_q8",
+      "B8_q9",
+      "B8_q10",
+      "B8_q11",
+      "B8_q12",
+      "B8_q13",
+      "B8_q14",
+      "B8_q15",
+      "B8_q16",
+      "B8_q17",
+      "B8_q18",
+      "B8_q19",
+      "B8_q20",
+      "B8_q21",
+      "B8_q22",
+      "B8_q23",
+      "B8_q24",
+      "B8_q25",
+      "Nss",
+      "SS_replicate",
+      "Wgt_SR_comb"
+    ],
+    "Block31-sch10-Indebtedness-rural-labour-households-Records.dta": [
+      "RecID",
+      "Round_sch",
+      "Sector",
+      "Region",
+      "Stratum",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "B31_Q2_cd1",
+      "B31_Q2_cd2",
+      "B31_Q2_cd3",
+      "B31_Q2_cd4",
+      "B31_Q2_other",
+      "B31_Q3_cd1",
+      "B31_Q3_cd2",
+      "B31_Q3_cd3",
+      "B31_Q3_cd4",
+      "B31_Q3_cd5",
+      "B31_Q3_cd6",
+      "B31_Q3_cd7",
+      "B31_Q3_cd9",
+      "B31_Q3_oher",
+      "B31_Q4_cd1",
+      "B31_Q4_cd2",
+      "B31_Q4_cd3",
+      "B31_Q4_cd4",
+      "B31_Q4_cd5",
+      "B31_Q4_cd6",
+      "B31_Q4_cd7",
+      "B31_Q4_cd8",
+      "B31_Q4_cd9",
+      "B31_Q4_other",
+      "Nss",
+      "ss_replicate",
+      "Wgt_SR_comb"
+    ],
+    "Block51-sch10-and-10dot1-Records-combined.dta": [
+      "Key_Hhold",
+      "FileID",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "B51_q1",
+      "B51_q2",
+      "B51_q9",
+      "B51_q10",
+      "B51_q11",
+      "B51_q13",
+      "B51_q14",
+      "B51_q15",
+      "B51_q16",
+      "B51_q17",
+      "B51_q18",
+      "B51_q19",
+      "Nss",
+      "ss_replicate",
+      "Wgt_10_10_1_SR_comb"
+    ],
+    "Block51-sch10-Persons-usual-principal-activity-Records.dta": [
+      "Key_hhold",
+      "Key_prsn",
+      "FileID",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "Prsn_slno_B51_q1",
+      "B51_q2",
+      "B51_q7",
+      "B51_q9",
+      "B51_q10",
+      "B51_q11",
+      "B51_q13",
+      "B51_q14",
+      "B51_q15",
+      "B51_q16",
+      "B51_q17",
+      "B51_q18",
+      "B51_q19",
+      "Nss",
+      "ss_replicate",
+      "Wgt_SR_comb"
+    ],
+    "Block4-sch10-and-10dot1-Records-combined.dta": [
+      "Key_Hhold",
+      "Key_prsn",
+      "RecID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "B4_q1",
+      "B4_q3",
+      "B4_q5",
+      "B4_q6",
+      "B4_q10",
+      "B4_q12",
+      "B4_q13",
+      "B4_q18",
+      "B4_q19",
+      "B4_q20",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_10_10_1_SR_comb"
+    ],
+    "Block4-sch10-persons-demographic-migration-records.dta": [
+      "key_Hhold",
+      "key_prsn",
+      "RecID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "Prsn_Slno_B4_q1",
+      "B4_q3",
+      "B4_q4",
+      "B4_q5",
+      "B4_q6",
+      "B4_q8",
+      "B4_q10",
+      "B4_q12",
+      "B4_q13",
+      "B4_q17",
+      "B4_q18",
+      "B4_q19",
+      "B4_q20",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_SR_Comb"
+    ],
+    "Block52-sch10-and-10dot1-Records-combined.dta": [
+      "Key_Hhold",
+      "Key_Prsn",
+      "Key_Prsn_subacty",
+      "FileID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "samp_hholdno",
+      "B52_q1",
+      "B52_q2",
+      "B52_q3",
+      "B52_q5",
+      "B52_q6",
+      "B52_q7",
+      "B52_q8",
+      "B52_q9",
+      "B52_q10",
+      "B52_q11",
+      "B52_q12",
+      "B52_q13",
+      "B52_q14",
+      "B52_q15",
+      "B52_q16",
+      "B52_q17",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_10_10_1_SR_comb"
+    ],
+    "Block52-sch10-Persons-subsidiary-activity-Records.dta": [
+      "Key_Hhold",
+      "Key_prsn",
+      "Key_prsn_subacty",
+      "FileID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "Prsn_Slno_B52_q1",
+      "B52_q2",
+      "B52_q3",
+      "B52_q7",
+      "B52_q8",
+      "B52_q9",
+      "B52_q11",
+      "B52_q12",
+      "B52_q13",
+      "B52_q14",
+      "B52_q15",
+      "B52_q16",
+      "B52_q17",
+      "Nss",
+      "ss_replicate",
+      "Wgt_SR_comb"
+    ],
+    "Block53-sch10-Persons-daily-activity-time-disposition-Records.dta": [
+      "Key_Hhold",
+      "Key_PRSN",
+      "Key_acty_Slno",
+      "FileID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "Prsn_Slno_B53_q1",
+      "B53_q2",
+      "B53_q3",
+      "B53_q4",
+      "B53_q5",
+      "B53_q6",
+      "B53_q14",
+      "B53_q15",
+      "B53_q16",
+      "B53_q17",
+      "B53_q18",
+      "B53_q19",
+      "B53_q20",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_SR_comb"
+    ],
+    "Block72-sch10-Persons-change-of-work-Records.dta": [
+      "Key_Hhold_slno",
+      "Key_Prsn_slno",
+      "FileID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "B72_q1",
+      "B72_q2",
+      "B72_q3",
+      "B72_q4",
+      "B72_q5",
+      "B72_q7",
+      "B72_q9",
+      "B72_q10",
+      "B72_q11",
+      "B72_q12",
+      "B72_q13",
+      "B72_q14",
+      "B72_q15",
+      "B72_q16",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_SR_Comb"
+    ],
+    "Block53-sch10-and-10dot1-Records-combined.dta": [
+      "Key_Hhold_slno",
+      "Key_prsn_slno",
+      "Key_acty_slno",
+      "RecID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "Prsn_slno_B53_q1",
+      "B53_q2",
+      "B53_q3",
+      "B53_q4",
+      "B53_q5",
+      "B53_q6",
+      "B53_q14",
+      "B53_q17",
+      "B53_q18",
+      "B53_q19",
+      "B53_q20",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_10_10_1_SR_comb"
+    ],
+    "Block71-sch10-Persons-availability-for-work-Records.dta": [
+      "Key_hhold_slno",
+      "Key_prsn_slno",
+      "FileID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "Prsn_Slno_B71_q1",
+      "B71_q2",
+      "B71_q3",
+      "B71_q4",
+      "B71_q5",
+      "B71_q6",
+      "B71_q8",
+      "B71_q9",
+      "B71_q11",
+      "B71_q12",
+      "B71_q13",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_SR_comb"
+    ],
+    "Block3-sch10--Household-Characteristics-records.dta": [
+      "Key_hhold",
+      "RecID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "Sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "Visit_no",
+      "Seg_no",
+      "Stg2_stratm",
+      "Survey_code",
+      "Reasn_substn",
+      "B2_q4",
+      "Hhhold_Slno",
+      "B3_q2",
+      "B3_q3",
+      "B3_q4",
+      "B3_q5",
+      "B3_q6",
+      "B3_q7",
+      "B3_q8",
+      "B3_q9",
+      "B3_q10",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_SR_comb"
+    ],
+    "Block6-sch10-persons-unemployed-7daysweek-Records.dta": [
+      "Key_Hhold_slno",
+      "Key_Prsn_slno",
+      "RecID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhhold_Slno",
+      "Prsn_Slno_B6_q1",
+      "B6_q2",
+      "B6_q3",
+      "B6_q5",
+      "B6_q6",
+      "B6_q7",
+      "B6_q8",
+      "B6_q9",
+      "Nss",
+      "SS_replicate",
+      "Wgt_SR_comb"
+    ],
+    "India_occup_correspondences.dta": [
+      "nco_04",
+      "isco_88"
+    ]
+  },
+  "dropped": [
+    {
+      "acceptance": "subnatidsurvey <- District in Block4-sch10-and-10dot1-Records-combined.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "wave <- Round_sch in Block4-sch10-and-10dot1-Records-combined.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "weight <- Wgt in Block4-sch10-and-10dot1-Records-combined.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "subnatid3 <- District in Block4-sch10-persons-demographic-migration-records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "subnatidsurvey <- District in Block4-sch10-persons-demographic-migration-records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "wave <- Round_sch in Block4-sch10-persons-demographic-migration-records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "weight <- Wgt in Block4-sch10-persons-demographic-migration-records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "subnatid3 <- District in Block52-sch10-and-10dot1-Records-combined.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "subnatidsurvey <- District in Block52-sch10-and-10dot1-Records-combined.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "wave <- sub_round in Block52-sch10-and-10dot1-Records-combined.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "weight <- Wgt in Block52-sch10-and-10dot1-Records-combined.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "subnatid3 <- District in Block52-sch10-Persons-subsidiary-activity-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "subnatidsurvey <- District in Block52-sch10-Persons-subsidiary-activity-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "wave <- sub_round in Block52-sch10-Persons-subsidiary-activity-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "weight <- Wgt in Block52-sch10-Persons-subsidiary-activity-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "subnatid3 <- District in Block53-sch10-Persons-daily-activity-time-disposition-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "subnatidsurvey <- District in Block53-sch10-Persons-daily-activity-time-disposition-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "wave <- Round_sch in Block53-sch10-Persons-daily-activity-time-disposition-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "weight <- Wgt in Block53-sch10-Persons-daily-activity-time-disposition-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "subnatidsurvey <- District in Block72-sch10-Persons-change-of-work-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "weight <- Wgt in Block72-sch10-Persons-change-of-work-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "subnatid3 <- District in Block53-sch10-and-10dot1-Records-combined.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "subnatidsurvey <- District in Block53-sch10-and-10dot1-Records-combined.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "ssu <- seg_no in Block53-sch10-and-10dot1-Records-combined.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "wave <- Round_sch in Block53-sch10-and-10dot1-Records-combined.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "weight <- Wgt in Block53-sch10-and-10dot1-Records-combined.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "subnatid3 <- District in Block71-sch10-Persons-availability-for-work-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "subnatidsurvey <- District in Block71-sch10-Persons-availability-for-work-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "wave <- Round_sch in Block71-sch10-Persons-availability-for-work-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "weight <- Wgt in Block71-sch10-Persons-availability-for-work-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "subnatid3 <- District in Block3-sch10--Household-Characteristics-records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "subnatidsurvey <- District in Block3-sch10--Household-Characteristics-records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "ssu <- Seg_no in Block3-sch10--Household-Characteristics-records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "wave <- Sub_round in Block3-sch10--Household-Characteristics-records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "weight <- Wgt in Block3-sch10--Household-Characteristics-records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "subnatid3 <- District in Block6-sch10-persons-unemployed-7daysweek-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "subnatidsurvey <- District in Block6-sch10-persons-unemployed-7daysweek-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "ssu <- Key_Hhold_slno in Block6-sch10-persons-unemployed-7daysweek-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "wave <- Round_sch in Block6-sch10-persons-unemployed-7daysweek-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    },
+    {
+      "acceptance": "weight <- Wgt in Block6-sch10-persons-unemployed-7daysweek-Records.dta",
+      "note": "more than 3 later unsure acceptances; not recorded"
+    }
+  ],
+  "failures": [],
+  "calls_made": 15,
+  "cache_hits": 0,
+  "calls": [
+    {
+      "input_tokens": 20822,
+      "output_tokens": 2937,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    {
+      "input_tokens": 20613,
+      "output_tokens": 2957,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    {
+      "input_tokens": 19818,
+      "output_tokens": 5656,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    {
+      "input_tokens": 19704,
+      "output_tokens": 4283,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    {
+      "input_tokens": 19659,
+      "output_tokens": 4099,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    {
+      "input_tokens": 19442,
+      "output_tokens": 3708,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    {
+      "input_tokens": 19456,
+      "output_tokens": 1795,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    {
+      "input_tokens": 19435,
+      "output_tokens": 3177,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    {
+      "input_tokens": 19337,
+      "output_tokens": 4189,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    {
+      "input_tokens": 19374,
+      "output_tokens": 2472,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    {
+      "input_tokens": 19278,
+      "output_tokens": 2578,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    {
+      "input_tokens": 19254,
+      "output_tokens": 3125,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    {
+      "input_tokens": 19181,
+      "output_tokens": 1995,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    {
+      "input_tokens": 19073,
+      "output_tokens": 5527,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    {
+      "input_tokens": 17925,
+      "output_tokens": 415,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    }
+  ],
+  "counts": {
+    "concepts": 150,
+    "derived_skipped": 26,
+    "closed": 10,
+    "provisional": 32,
+    "open": 108,
+    "datasets": 15,
+    "failed_datasets": 0,
+    "not_used": 449,
+    "conflicts": 12,
+    "reopened": 0,
+    "pinned": 0
+  },
+  "dataset_variables": {
+    "Block8-sch10-Females-domestic-duties-Records.dta": [
+      "Key_Hhold_slno",
+      "Key_Prsn_slno",
+      "RecID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "Sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "Visit_no",
+      "Seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "Prsn_Slno_B8_q1",
+      "B8_q2",
+      "B8_q3",
+      "B8_q4",
+      "B8_q5",
+      "B8_q6",
+      "B8_q7",
+      "B8_q8",
+      "B8_q9",
+      "B8_q10",
+      "B8_q11",
+      "B8_q12",
+      "B8_q13",
+      "B8_q14",
+      "B8_q15",
+      "B8_q16",
+      "B8_q17",
+      "B8_q18",
+      "B8_q19",
+      "B8_q20",
+      "B8_q21",
+      "B8_q22",
+      "B8_q23",
+      "B8_q24",
+      "B8_q25",
+      "Nss",
+      "SS_replicate",
+      "Wgt",
+      "Wgt_SR_comb"
+    ],
+    "Block31-sch10-Indebtedness-rural-labour-households-Records.dta": [
+      "Key_hhold",
+      "RecID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "B31_Q2_cd1",
+      "B31_Q2_cd2",
+      "B31_Q2_cd3",
+      "B31_Q2_cd4",
+      "B31_Q2_other",
+      "B31_Q3_cd1",
+      "B31_Q3_cd2",
+      "B31_Q3_cd3",
+      "B31_Q3_cd4",
+      "B31_Q3_cd5",
+      "B31_Q3_cd6",
+      "B31_Q3_cd7",
+      "B31_Q3_cd9",
+      "B31_Q3_oher",
+      "B31_Q4_cd1",
+      "B31_Q4_cd2",
+      "B31_Q4_cd3",
+      "B31_Q4_cd4",
+      "B31_Q4_cd5",
+      "B31_Q4_cd6",
+      "B31_Q4_cd7",
+      "B31_Q4_cd8",
+      "B31_Q4_cd9",
+      "B31_Q4_other",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_SR_comb"
+    ],
+    "Block51-sch10-and-10dot1-Records-combined.dta": [
+      "Key_Hhold",
+      "Key_prsn",
+      "FileID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "B51_q1",
+      "B51_q2",
+      "B51_q3",
+      "B51_q5",
+      "B51_q6",
+      "B51_q7",
+      "B51_q8",
+      "B51_q9",
+      "B51_q10",
+      "B51_q11",
+      "B51_q12",
+      "B51_q13",
+      "B51_q14",
+      "B51_q15",
+      "B51_q16",
+      "B51_q17",
+      "B51_q18",
+      "B51_q19",
+      "B51_q20",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_10_10_1_SR_comb"
+    ],
+    "Block51-sch10-Persons-usual-principal-activity-Records.dta": [
+      "Key_hhold",
+      "Key_prsn",
+      "FileID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "Prsn_slno_B51_q1",
+      "B51_q2",
+      "B51_q3",
+      "B51_q5",
+      "B51_q6",
+      "B51_q7",
+      "B51_q8",
+      "B51_q9",
+      "B51_q10",
+      "B51_q11",
+      "B51_q12",
+      "B51_q13",
+      "B51_q14",
+      "B51_q15",
+      "B51_q16",
+      "B51_q17",
+      "B51_q18",
+      "B51_q19",
+      "B51_q20",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_SR_comb"
+    ],
+    "Block4-sch10-and-10dot1-Records-combined.dta": [
+      "Key_Hhold",
+      "Key_prsn",
+      "RecID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "B4_q1",
+      "B4_q3",
+      "B4_q4",
+      "B4_q5",
+      "B4_q6",
+      "B4_q7",
+      "B4_q8",
+      "B4_q9",
+      "B4_q10",
+      "B4_q11",
+      "B4_q12",
+      "B4_q13",
+      "B4_q14",
+      "B4_q15",
+      "B4_q17",
+      "B4_q18",
+      "B4_q19",
+      "B4_q20",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_10_10_1_SR_comb"
+    ],
+    "Block4-sch10-persons-demographic-migration-records.dta": [
+      "key_Hhold",
+      "key_prsn",
+      "RecID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "Prsn_Slno_B4_q1",
+      "B4_q3",
+      "B4_q4",
+      "B4_q5",
+      "B4_q6",
+      "B4_q7",
+      "B4_q8",
+      "B4_q9",
+      "B4_q10",
+      "B4_q11",
+      "B4_q12",
+      "B4_q13",
+      "B4_q14",
+      "B4_q15",
+      "B4_q17",
+      "B4_q18",
+      "B4_q19",
+      "B4_q20",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_SR_Comb"
+    ],
+    "Block52-sch10-and-10dot1-Records-combined.dta": [
+      "Key_Hhold",
+      "Key_Prsn",
+      "Key_Prsn_subacty",
+      "FileID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "samp_hholdno",
+      "B52_q1",
+      "B52_q2",
+      "B52_q3",
+      "B52_q5",
+      "B52_q6",
+      "B52_q7",
+      "B52_q8",
+      "B52_q9",
+      "B52_q10",
+      "B52_q11",
+      "B52_q12",
+      "B52_q13",
+      "B52_q14",
+      "B52_q15",
+      "B52_q16",
+      "B52_q17",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_10_10_1_SR_comb"
+    ],
+    "Block52-sch10-Persons-subsidiary-activity-Records.dta": [
+      "Key_Hhold",
+      "Key_prsn",
+      "Key_prsn_subacty",
+      "FileID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "Prsn_Slno_B52_q1",
+      "B52_q2",
+      "B52_q3",
+      "B52_q5",
+      "B52_q6",
+      "B52_q7",
+      "B52_q8",
+      "B52_q9",
+      "B52_q10",
+      "B52_q11",
+      "B52_q12",
+      "B52_q13",
+      "B52_q14",
+      "B52_q15",
+      "B52_q16",
+      "B52_q17",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_SR_comb"
+    ],
+    "Block53-sch10-Persons-daily-activity-time-disposition-Records.dta": [
+      "Key_Hhold",
+      "Key_PRSN",
+      "Key_acty_Slno",
+      "FileID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "Prsn_Slno_B53_q1",
+      "B53_q2",
+      "B53_q3",
+      "B53_q4",
+      "B53_q5",
+      "B53_q6",
+      "B53_q14",
+      "B53_q15",
+      "B53_q16",
+      "B53_q17",
+      "B53_q18",
+      "B53_q19",
+      "B53_q20",
+      "B53_q21",
+      "B53_q22",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_SR_comb"
+    ],
+    "Block72-sch10-Persons-change-of-work-Records.dta": [
+      "Key_Hhold_slno",
+      "Key_Prsn_slno",
+      "FileID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "B72_q1",
+      "B72_q2",
+      "B72_q3",
+      "B72_q4",
+      "B72_q5",
+      "B72_q6",
+      "B72_q7",
+      "B72_q8",
+      "B72_q9",
+      "B72_q10",
+      "B72_q11",
+      "B72_q12",
+      "B72_q13",
+      "B72_q14",
+      "B72_q15",
+      "B72_q16",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_SR_Comb"
+    ],
+    "Block53-sch10-and-10dot1-Records-combined.dta": [
+      "Key_Hhold_slno",
+      "Key_prsn_slno",
+      "Key_acty_slno",
+      "RecID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "Prsn_slno_B53_q1",
+      "B53_q2",
+      "B53_q3",
+      "B53_q4",
+      "B53_q5",
+      "B53_q6",
+      "B53_q14",
+      "B53_q17",
+      "B53_q18",
+      "B53_q19",
+      "B53_q20",
+      "B53_q21",
+      "B53_q22",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_10_10_1_SR_comb"
+    ],
+    "Block71-sch10-Persons-availability-for-work-Records.dta": [
+      "Key_hhold_slno",
+      "Key_prsn_slno",
+      "FileID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhold_Slno",
+      "Prsn_Slno_B71_q1",
+      "B71_q2",
+      "B71_q3",
+      "B71_q4",
+      "B71_q5",
+      "B71_q6",
+      "B71_q7",
+      "B71_q8",
+      "B71_q9",
+      "B71_q10",
+      "B71_q11",
+      "B71_q12",
+      "B71_q13",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_SR_comb"
+    ],
+    "Block3-sch10--Household-Characteristics-records.dta": [
+      "Key_hhold",
+      "RecID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "Sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "Visit_no",
+      "Seg_no",
+      "Stg2_stratm",
+      "Survey_code",
+      "Reasn_substn",
+      "B2_q4",
+      "Hhhold_Slno",
+      "B3_q2",
+      "B3_q3",
+      "B3_q4",
+      "B3_q5",
+      "B3_q6",
+      "B3_q7",
+      "B3_q8",
+      "B3_q9",
+      "B3_q10",
+      "Nss",
+      "ss_replicate",
+      "Wgt",
+      "Wgt_SR_comb"
+    ],
+    "Block6-sch10-persons-unemployed-7daysweek-Records.dta": [
+      "Key_Hhold_slno",
+      "Key_Prsn_slno",
+      "RecID",
+      "Round_sch",
+      "Sector",
+      "State",
+      "Region",
+      "Stratum",
+      "District",
+      "sub_round",
+      "Sub_sample",
+      "fsu_no",
+      "visit_no",
+      "seg_no",
+      "Stg2_stratm",
+      "Hhhold_Slno",
+      "Prsn_Slno_B6_q1",
+      "B6_q2",
+      "B6_q3",
+      "B6_q4",
+      "B6_q5",
+      "B6_q6",
+      "B6_q7",
+      "B6_q8",
+      "B6_q9",
+      "Nss",
+      "SS_replicate",
+      "Wgt",
+      "Wgt_SR_comb"
+    ],
+    "India_occup_correspondences.dta": [
+      "nco_68",
+      "nco_04",
+      "isco_88"
+    ]
+  },
+  "attribution": {
+    "model_id": "gpt-5.6-sol",
+    "prompt_version": "p2",
+    "max_output_tokens": 16000,
+    "thinking": "gateway-managed",
+    "effort": "not sent (gateway-managed)",
+    "structured_outputs": false,
+    "prompt_caching": false,
+    "sampling_parameters": "none sent",
+    "repair_attempts": 1,
+    "transient_total_calls": 3,
+    "usage": {
+      "input_tokens": 292371,
+      "output_tokens": 48913,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 0
+    },
+    "provider": "wb_gateway"
+  },
+  "membership": {
+    "mode": "fallback",
+    "datasets": [
+      "Block3-sch10--Household-Characteristics-records.dta",
+      "Block31-sch10-Indebtedness-rural-labour-households-Records.dta",
+      "Block4-sch10-and-10dot1-Records-combined.dta",
+      "Block51-sch10-and-10dot1-Records-combined.dta",
+      "Block52-sch10-and-10dot1-Records-combined.dta",
+      "Block53-sch10-Persons-daily-activity-time-disposition-Records.dta",
+      "Block53-sch10-and-10dot1-Records-combined.dta",
+      "Block6-sch10-persons-unemployed-7daysweek-Records.dta",
+      "Block71-sch10-Persons-availability-for-work-Records.dta",
+      "Block72-sch10-Persons-change-of-work-Records.dta",
+      "Block8-sch10-Females-domestic-duties-Records.dta",
+      "Block4-sch10-persons-demographic-migration-records.dta",
+      "Block51-sch10-Persons-usual-principal-activity-Records.dta"
+    ],
+    "dropped_datasets": [
+      "Block52-sch10-Persons-subsidiary-activity-Records.dta",
+      "India_occup_correspondences.dta"
+    ],
+    "renames": [],
+    "reopened_out_of_assembly": [],
+    "pins_applied": [],
+    "pins_dropped": []
+  },
+  "finalized_at_utc": "2026-09-17T01:24:39.088555+00:00"
+}

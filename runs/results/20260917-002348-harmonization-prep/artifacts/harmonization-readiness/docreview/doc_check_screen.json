@@ -1,0 +1,41 @@
+{
+  "what": "the doc-check screen, exactly as the person saw it; the note numbers a person quotes are THESE numbers",
+  "state": "REVIEW",
+  "reasons": [
+    "no questionnaire"
+  ],
+  "answers": [
+    {
+      "label": "questionnaire",
+      "text": "NONE",
+      "note": 1
+    },
+    {
+      "label": "ReadMe",
+      "text": "in Doc/Technical",
+      "note": null
+    },
+    {
+      "label": "folders",
+      "text": "GLD structure",
+      "note": null
+    },
+    {
+      "label": "classifier",
+      "text": "live: unknown model, prompt p2",
+      "note": null
+    },
+    {
+      "label": "history",
+      "text": "2 earlier run(s)",
+      "note": null
+    }
+  ],
+  "rows": [],
+  "notes": {
+    "1": "No questionnaire was found, and nothing on the row looks like it could stand in for one. Ask the NSO for the instrument."
+  },
+  "renames": [],
+  "tally": "31 files: 31 filed",
+  "not_looked_in": []
+}
