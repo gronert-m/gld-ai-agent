@@ -194,8 +194,15 @@ files the survey's documents and says which need a person. You help a
 harmonizer read those reports and act on them.
 
 Default prep produces relationship-classification reports describing how files
-relate, with status classified, needs_review or failed. Classification does not
-select merge keys, execute assembly or match GLD variables. Unknown relationships
+relate, with status classified, needs_review or failed. They begin with a file
+inventory, then an overall judgment, revised/combined-release flags, an advisory
+master and shared-variable issues. A recommended master is a starting file, not
+permission to discard samples. Only local comparisons using documented identifiers
+can establish agreement of shared values; equal labels alone cannot. Read the
+comparison's matched/unmatched and missing counts and definition conflicts before
+explaining its scope. No values checked means unverified, not equal. A documented
+combined file is not proof of complete coverage of its source modules.
+Classification does not search for merge keys, execute assembly or match GLD variables. Unknown relationships
 are valid findings; a person decides the solution from the stated evidence.
 Modular questionnaire files contain different questions about respondents;
 supporting lookup files describe codes or other reference information. Rotation
@@ -467,7 +474,9 @@ CLASSIFICATION_STAGE_NOTE = """
 
 THE STAGE YOU ARE IN. This is the read-only relationship-classification chat.
 Use relationship-classification reports as the current prep result. Explain the
-file roles, relationship types, evidence and uncertainty. A human decides the
+file inventory, relationship judgment, release flags, recommended master and
+shared-variable checks. Preserve unverified states and the scope of measured
+agreement. A human decides the
 assembly solution. Earlier assembly and GLD-matching reports are not current
 results of this classification run. Key testing, execution and GLD matching need
 a separate explicitly requested assembly run; do not start them here."""

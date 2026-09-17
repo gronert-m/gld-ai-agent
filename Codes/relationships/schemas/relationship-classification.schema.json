@@ -4,7 +4,7 @@
   "type": "object",
   "properties": {
     "schema_version": {
-      "const": 1
+      "const": 2
     },
     "summary": {
       "type": "string",
@@ -47,6 +47,83 @@
             "minLength": 1,
             "maxLength": 4000,
             "pattern": "\\S"
+          },
+          "role": {
+            "enum": [
+              "questionnaire_module",
+              "sample_period",
+              "supplemental_lookup",
+              "unknown"
+            ]
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "labor_force",
+                "industry",
+                "occupation",
+                "employment",
+                "unemployment",
+                "hours",
+                "earnings",
+                "demographics",
+                "household",
+                "education",
+                "migration",
+                "lookup_codes",
+                "other",
+                "unknown"
+              ]
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "period_start": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "evidence": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "type": "object",
+              "properties": {
+                "source_id": {
+                  "type": "string",
+                  "pattern": "^S[0-9]{3,}$"
+                },
+                "quote": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4000,
+                  "pattern": "\\S"
+                },
+                "explanation": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4000,
+                  "pattern": "\\S"
+                }
+              },
+              "required": [
+                "source_id",
+                "quote",
+                "explanation"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "population_scope": {
+            "enum": [
+              "all_respondents",
+              "employment_only",
+              "subsample",
+              "unknown"
+            ]
           }
         },
         "required": [
@@ -54,7 +131,12 @@
           "description",
           "unit",
           "population",
-          "period"
+          "period",
+          "role",
+          "topics",
+          "period_start",
+          "evidence",
+          "population_scope"
         ],
         "additionalProperties": false
       }
@@ -240,6 +322,78 @@
               "pattern": "\\S"
             },
             "maxItems": 40
+          },
+          "master_recommendation": {
+            "type": "object",
+            "properties": {
+              "file": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "criterion": {
+                "enum": [
+                  "most_variables",
+                  "most_observations",
+                  "earliest_period",
+                  "filename_tiebreak",
+                  "deferred"
+                ]
+              },
+              "eligible_files": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "uniqueItems": true
+              },
+              "basis": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000,
+                "pattern": "\\S"
+              },
+              "evidence": {
+                "type": "array",
+                "maxItems": 40,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "source_id": {
+                      "type": "string",
+                      "pattern": "^S[0-9]{3,}$"
+                    },
+                    "quote": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4000,
+                      "pattern": "\\S"
+                    },
+                    "explanation": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4000,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "source_id",
+                    "quote",
+                    "explanation"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "file",
+              "criterion",
+              "eligible_files",
+              "basis",
+              "evidence"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -252,6 +406,182 @@
           "basis",
           "evidence",
           "uncertainties",
+          "questions_for_human",
+          "master_recommendation"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "overall_judgment": {
+      "type": "object",
+      "properties": {
+        "classification": {
+          "enum": [
+            "modular",
+            "rotation_panel",
+            "pooled_cross_section",
+            "combination",
+            "uncertain"
+          ]
+        },
+        "basis": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "pattern": "\\S"
+        },
+        "evidence": {
+          "type": "array",
+          "maxItems": 40,
+          "items": {
+            "type": "object",
+            "properties": {
+              "source_id": {
+                "type": "string",
+                "pattern": "^S[0-9]{3,}$"
+              },
+              "quote": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000,
+                "pattern": "\\S"
+              },
+              "explanation": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000,
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "source_id",
+              "quote",
+              "explanation"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "uncertainties": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S"
+          },
+          "maxItems": 40
+        },
+        "questions_for_human": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S"
+          },
+          "maxItems": 40
+        }
+      },
+      "required": [
+        "classification",
+        "basis",
+        "evidence",
+        "uncertainties",
+        "questions_for_human"
+      ],
+      "additionalProperties": false
+    },
+    "release_relationships": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "revised_version",
+              "duplicate",
+              "precombined"
+            ]
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "minItems": 1,
+            "maxItems": 200,
+            "uniqueItems": true
+          },
+          "certainty": {
+            "enum": [
+              "documented",
+              "unverified"
+            ]
+          },
+          "preferred_file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "basis": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S"
+          },
+          "evidence": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "type": "object",
+              "properties": {
+                "source_id": {
+                  "type": "string",
+                  "pattern": "^S[0-9]{3,}$"
+                },
+                "quote": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4000,
+                  "pattern": "\\S"
+                },
+                "explanation": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4000,
+                  "pattern": "\\S"
+                }
+              },
+              "required": [
+                "source_id",
+                "quote",
+                "explanation"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "questions_for_human": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "pattern": "\\S"
+            },
+            "maxItems": 40
+          }
+        },
+        "required": [
+          "kind",
+          "files",
+          "certainty",
+          "preferred_file",
+          "basis",
+          "evidence",
           "questions_for_human"
         ],
         "additionalProperties": false
@@ -262,7 +592,9 @@
     "schema_version",
     "summary",
     "datasets",
-    "relationships"
+    "relationships",
+    "overall_judgment",
+    "release_relationships"
   ],
   "additionalProperties": false
 }

@@ -196,3 +196,33 @@ def test_profile_rebuild_retires_classification_before_changing_evidence(survey,
     prep.build_the_profiles(root, metadata.parent, fresh_workbook=True)
     assert prep._PREP_BOARD[-1][0] == ("FAIL" if failed else "ok")
     assert not any((metadata / name).exists() for name in prep.CLASSIFICATION_OUTPUTS)
+
+
+def test_file_inventory_precedes_judgment_and_keeps_unchecked_values_unverified(monkeypatch, capsys):
+    tables = []
+    def table(columns, rows, **kwargs):
+        tables.append((columns, rows, kwargs))
+        print(kwargs.get("title", "Table"))
+    monkeypatch.setattr(prep.ui, "flat_table", table)
+    value = {"classification": {
+        "datasets": [{"file": name, "description": description, "period": "1999"}
+                     for name, description in [("master.dta", "Labour module"), ("using.dta", "Geographic names")]],
+        "inventory": [{"file": "master.dta", "rows": 125, "variable_count": 80},
+                      {"file": "using.dta", "rows": None, "variable_count": None}],
+        "overall_judgment": {"classification": "modular", "basis": "Supplemental geography."},
+        "relationships": [{"name": "Survey", "classification": "modular", "files": ["master.dta", "using.dta"],
+                           "basis": "Supplemental geography.", "master_recommendation": {
+                               "file": "master.dta", "criterion": "most_variables", "basis": "Person-level labour content."}}],
+        "release_relationships": [{"kind": "precombined", "files": ["master.dta", "using.dta"],
+                                   "certainty": "unverified", "basis": "Filename suggests combined release; documentation needed."}],
+        "shared_variable_findings": [{"master": "master.dta", "using": "using.dta", "variable": "weight",
+                                      "status": "unverified", "recommendation": "unverified"}]}}
+    prep._show_classification(value)
+    screen = capsys.readouterr().out
+    assert screen.index("Dataset inventory") < screen.index("Overall judgment")
+    assert tables[0][1][0][-2:] == ["125", "80"]
+    assert tables[0][1][1][-2:] == ["-", "-"]
+    assert any("master.dta" in str(rows) for columns, rows, _ in tables if "Recommended master" in columns)
+    assert tables[-1][1][0][1:] == ["weight", "unverified", "unverified"]
+    assert "0 support keeping the master" in screen
+    assert "does not verify coverage" in screen

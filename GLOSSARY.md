@@ -35,7 +35,8 @@ report, a codebook. The document check names and files these.
 
 **Relationship classification.** A description of how named files relate,
 with evidence and questions for a human. It does not select keys or execute
-a dataset assembly. Default prep stops at this description.
+a dataset assembly. It can recommend a starting master and compare shared
+values using documented identifiers. Default prep stops at this review.
 
 - **Modular.** Files supply different parts of a questionnaire for the same
   population, or supporting lookup information such as industry-code conversions
@@ -52,6 +53,23 @@ a dataset assembly. Default prep stops at this description.
   append-type relationships without prescribing keys or an operation order.
 - **Uncertain.** Evidence is missing or conflicting. The report records what a
   person needs to establish before deciding how to combine the files.
+
+**Recommended master.** The proposed starting dataset and the reason it was
+chosen: relevant content, comparable observation unit and population, then the
+stated variable-count, observation-count or period criterion. It is advisory;
+other samples and modules remain accounted for. Insufficient evidence means the
+choice is deferred.
+
+**Release flag.** A separate warning that a file may revise, duplicate or already
+combine other files. A documented release relationship is different from a
+measured check that all component records and variables were preserved. Neither
+flag automatically removes a source dataset.
+
+**Shared-variable comparison.** A local check of same-named columns after rows
+are aligned using documented identifiers. The report contains counts, definition
+conflicts and the scope of agreement, not individual values. Missing or ambiguous
+identifiers, unsupported alignment or limits leave the comparison unverified.
+Equal column names or labels alone do not establish agreement.
 
 **Key.** A column used to connect rows across datasets.
 
@@ -80,7 +98,7 @@ they stack into one longer dataset with the source of each observation retained.
 A twin can represent either of these situations; answers help detect duplication,
 while survey documentation is needed to establish repeated interviews:
 
-- **Duplicate.** The same delivery twice. One is set aside.
+- **Duplicate.** A repeated delivery, flagged for review before deciding which to use.
 - **Panel / second wave.** The same people interviewed again. Both are
   kept.
 

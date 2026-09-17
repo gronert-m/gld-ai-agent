@@ -9,6 +9,32 @@ Rotation panels need documentation evidence; repeated IDs are not sufficient.
 Each component of a mixed classification needs an explicit basis. A person
 decides the solution; classification does not choose keys or execute assembly.
 
+The report begins with a dataset inventory and measured header counts, followed by
+the overall judgment, release/version flags, an advisory master and shared-variable
+issues. Master criteria are stated explicitly and never imply that another sample
+can be dropped. Revised releases, duplicates and precombined files are separate
+flags; documenting a combined release is not a coverage check of its components.
+
+The classifier may call `compare_shared_variables` only with identifiers cited
+from retrieved documentation. `dataset_review.py` performs the bounded local read
+and returns aggregate equality, missingness, alignment and metadata-conflict counts.
+It does not search for keys, convert values or assemble data. Shared columns remain
+unverified without a valid comparison. A recommendation to retain the master value
+requires measured agreement and no unresolved definition conflicts. The model
+cannot author successful comparison receipts or invent row/variable counts.
+The version 2 classification schema validates the model's submission. The saved
+report additionally contains locally generated inventory facts, comparison
+receipts and shared-variable findings; those fields are rejected in model input.
+
+This comparator requires complete, unique identifiers in both files. Repeated-key
+relationships such as household-to-person comparisons remain unverified, with the
+duplicate/missing-key counts shown. Reads are limited to 512 MiB per file, two
+million rows per file and twelve million selected cells across the pair. Exceeding
+a limit produces an explicit unverified result; it does not trigger sampling or a
+search for another key. Exact agreement on matched rows is separate from the
+recommendation: conflicting definitions or unmatched using records still require
+review, and entirely missing values cannot establish informative agreement.
+
 The assembly backend below is retained for explicit `--assemble-live` runs.
 It builds the full survey population before matching GLD variables. The agent
 proposes relationships; local tools prove the proposed operations against the
@@ -19,6 +45,7 @@ actual files. Raw datasets are read-only inputs.
 | Layer | Files | Responsibility |
 |---|---|---|
 | Classification | `classification_agent.py`, `prompts/relationship-classifier.md`, `schemas/relationship-classification.schema.json` | Default prep: describe dataset roles and relationships using documented evidence, record uncertainty, and leave the solution to a person. |
+| Dataset review | `dataset_review.py` | Read header counts and compare shared columns using documented identifiers; return aggregate findings without changing files. |
 | Schemas | `schemas/assembly-plan.schema.json`, `coverage-check.schema.json`, `*-input.schema.json`, `assembly-result.schema.json` | Versioned decisions, tool arguments and aggregate results. Unknown fields are rejected. |
 | Tools | `assembly_tools.py` | Test person/period keys, lossless activity reshaping and combined-file coverage. Return counts and metadata, not respondent values. |
 | Executor | `assembly_plan.py` | Validate file decisions, execute ordered merge/append/reshape groups, reconcile population, publish checked datasets and provenance. |

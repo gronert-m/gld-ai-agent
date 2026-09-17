@@ -109,13 +109,17 @@ runs it anyway, and says so.
    The result table separates proposals, no eligible gaps, nothing found,
    unreadable documents and failures. Sure/unsure counts are variable
    proposals; the later workbook write reports individual label cells.
-4. **classify dataset relationships** describes each file's role and how the
-   files relate, using profiles, workbook labels and available documentation.
+4. **classify dataset relationships** first presents each file's contents, role,
+   population, period and measured row/variable counts. It then gives an overall
+   relationship judgment, flags revised or combined releases, recommends a
+   starting master with its selection criterion, and reports shared-variable
+   issues, using workbook labels and available documentation.
    `--classify-live` authorizes this paid classification step; `--no-classify`
    skips it. Without either flag, an interactive run asks and an unattended
    run skips. Legacy `--interpret-live` and `--no-interpret` are aliases on
-   this default path. Classification does not choose a master or merge keys,
-   build datasets, or match GLD variables. Unknown relationships remain visible
+   this default path. The master is advisory: it does not remove other samples
+   or modules. Classification does not search for merge keys, build datasets,
+   or match GLD variables. Unknown relationships remain visible
    so a person can decide the solution.
 5. **chat** explains the current classification and evidence in a read-only
    session, unless `--no-chat` was given.
@@ -128,6 +132,27 @@ combination of relationships must state the basis for each component. The report
 distinguishes evidence, inference and unknowns. Documentation-based panel
 classification is part of this step; detailed rotation schedules and the human
 decision about assembly remain later work.
+
+Master recommendations use the earlier agreed criteria among comparable respondent
+files: most variables for modules, most observations for pooled samples, or the
+earliest documented period for time-separated files. Employment content and population
+coverage are explicitly reviewed; comparable observation units constrain eligibility,
+and lookups cannot become the person master. Ties use a stable filename order. If the evidence does not support a
+choice, the report defers it instead of inventing one.
+
+Revised, duplicate and already combined files are flagged separately from survey
+design. A filename hint remains unverified. Documentation may establish that a
+combined release exists, but does not prove it preserves every original record or
+GLD-relevant variable; it does not authorize discarding the component files.
+
+Shared columns are listed even when their values have not been compared. A bounded,
+read-only local comparison is available only with identifiers supported by retrieved
+documentation. It reports alignment and missingness counts, value differences and
+metadata conflicts, including weights. Equal labels do not imply equal values.
+The report recommends retaining the master's shared column only when the measured
+comparison supports it; differences require review, and missing or ambiguous
+identifiers leave the comparison unverified. No respondent values leave the local
+comparison, and no raw data or weights are overwritten.
 
 Assembly is a separate, explicit `--assemble-live` opt-in. It retains these stages:
 

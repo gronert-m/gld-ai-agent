@@ -342,7 +342,26 @@ def _classification_lines(data: dict) -> list[str]:
         relationships = classification.get("relationships")
         if isinstance(datasets, list) and isinstance(relationships, list):
             line += f" {len(datasets)} dataset(s), {len(relationships)} relationship(s) described."
-    return [line + " Classification only; a person decides the assembly approach."]
+    lines = [line + " Classification only; a person decides the assembly approach."]
+    if status in {"classified", "needs_review"} and isinstance(classification, dict):
+        judgment = classification.get("overall_judgment")
+        if isinstance(judgment, dict) and isinstance(judgment.get("classification"), str):
+            lines.append("- Overall relationship: " + judgment["classification"].replace("_", " ") + ".")
+        if classification.get("schema_version") == 2:
+            releases = classification.get("release_relationships", [])
+            groups = classification.get("relationships", [])
+            findings = classification.get("shared_variable_findings", [])
+            if all(isinstance(items, list) for items in (releases, groups, findings)):
+                masters = sum(isinstance(group.get("master_recommendation"), dict)
+                              and bool(group["master_recommendation"].get("file"))
+                              for group in groups if isinstance(group, dict))
+                differences = sum(item.get("status") == "different" for item in findings if isinstance(item, dict))
+                unverified = sum(item.get("status") == "unverified" for item in findings if isinstance(item, dict))
+                review = sum(item.get("recommendation") == "review" for item in findings if isinstance(item, dict))
+                lines.append(f"- File review: {len(releases)} release flag(s); {masters} advisory master(s). "
+                             f"Shared variables: {differences} differing, {unverified} unverified, {review} requiring review "
+                             "(counts may overlap).")
+    return lines
 
 
 def _issue_suffix(data: dict) -> str:

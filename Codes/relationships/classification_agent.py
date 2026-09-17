@@ -1,4 +1,4 @@
-"""Describe dataset relationships using retrieved metadata and documents only."""
+"""Describe dataset relationships with evidence and bounded local value checks."""
 from __future__ import annotations
 
 import copy
@@ -17,6 +17,7 @@ for folder in (HERE.parent / "readiness", HERE.parent / "varprofile"):
 
 import survey_tools
 import workbook_metadata as labels
+import dataset_review as review
 
 RESULT_JSON = "relationship-classification.json"
 REPORT_MD = "relationship-classification.md"
@@ -25,6 +26,7 @@ REQUEST_CAP = 16
 SYSTEM = (HERE / "prompts" / "relationship-classifier.md").read_text(encoding="utf-8")
 READ_TOOLS = frozenset({"list_files", "list_variable_profiles", "read_workbook_metadata",
                         "read_document", "search_document"})
+COMPARE_TOOL = "compare_shared_variables"
 SUBMIT_TOOL = "submit_relationship_classification"
 
 
@@ -55,6 +57,8 @@ def _atomic(path, value):
 
 
 def _md(value):
+    if value is None:
+        return "Not assessed"
     value = " ".join(str(value).split())
     for char in ("\\", "`", "*", "_", "[", "]", "<", ">", "|"):
         value = value.replace(char, "\\" + char)
@@ -88,30 +92,98 @@ def _markdown(result):
     report = result.get("classification")
     if not report:
         return "\n".join(lines)
-    lines += [_md(report["summary"]), "", "## Dataset descriptions", "",
-              "| Dataset | Description | Unit | Population | Period |", "|---|---|---|---|---|"]
+    sources = {s["source_id"]: s for s in result.get("sources", [])}
+    def citations(evidence):
+        return [f"- Evidence {_md(c['source_id'])}, {_md(sources.get(c['source_id'], {}).get('locator', ''))}: “{_md(c['quote'])}” — {_md(c['explanation'])}"
+                for c in evidence]
+    inventory = {d["file"]: d for d in report.get("inventory", [])}
+    lines += [_md(report["summary"]), "", "## Dataset inventory", "",
+              "| Dataset | Type / contents | Unit | Population | Period | Variables | Observations |", "|---|---|---|---|---|---:|---:|"]
+    population_warnings = []
     for dataset in report["datasets"]:
-        lines.append("| " + " | ".join(_md(dataset[k]) for k in ("file", "description", "unit", "population", "period")) + " |")
+        fact = inventory.get(dataset["file"], {})
+        lines.append("| " + " | ".join(_md(value) for value in [*(dataset[k] for k in ("file", "description", "unit", "population", "period")),
+                     fact.get("variable_count", "Not assessed"), fact.get("rows", "Not assessed")]) + " |")
+        if dataset.get("population_scope") == "employment_only":
+            population_warnings.append(f"Population warning: {_md(dataset['file'])} describes employment-only respondents. Preserve the other population files.")
+    if population_warnings:
+        lines += ["", *population_warnings]
+    overall = report.get("overall_judgment")
+    lines += ["", "## Overall relationship judgment", ""]
+    lines += [_md(_display(overall["classification"])) + ": " + _md(overall["basis"])] if overall else ["Not assessed in this historical report."]
+    if overall:
+        lines += ["", *citations(overall["evidence"])]
+        lines += ["- Uncertainty: " + _md(item) for item in overall["uncertainties"]]
+        lines += ["- Question for human: " + _md(item) for item in overall["questions_for_human"]]
+    lines += ["", "## Revised, duplicate and precombined releases", ""]
+    for release in report.get("release_relationships", []):
+        lines += [f"- {_md(release['kind'].replace('_', ' '))}, {_md(release['certainty'])}: {_md(', '.join(release['files']))}. {_md(release['basis'])}"]
+        lines.append("- Preferred release: " + _md(release.get("preferred_file") or "Not established") + ".")
+        if release["kind"] in {"duplicate", "precombined"}:
+            lines.append("- Release description only: original-component/duplicate value coverage remains unverified; preserve the originals.")
+        lines += citations(release["evidence"])
+        lines += ["- Question: " + _md(question) for question in release["questions_for_human"]]
+    if not report.get("release_relationships"):
+        lines.append("No supported special-release finding recorded; no duplicate or component coverage has been inferred.")
     lines += ["", "## Relationship groups", "", "| Group | Files | Classification | Kind | Basis |", "|---|---|---|---|---|"]
     for group in report["relationships"]:
         lines.append("| " + " | ".join(_md(x) for x in (group["name"], ", ".join(group["files"]),
                      _display(group["classification"]), _display(group["modular_kind"]), group["basis"])) + " |")
-    sources = {s["source_id"]: s for s in result.get("sources", [])}
     for group in report["relationships"]:
         lines += ["", "## " + _md(group["name"]), ""]
+        master = group.get("master_recommendation")
+        if master:
+            lines += ["Suggested starting file: " + _md(master["file"] or "Deferred") + ". Criterion: "
+                      + _md(master["criterion"].replace("_", " ")) + ". " + _md(master["basis"]), "",
+                      "This is an advisory starting file. Retain every declared sample and population.", ""]
+            lines += citations(master["evidence"])
+            if master.get("employment_topic_check"):
+                lines += ["", _md(master["employment_topic_check"]), ""]
         if _relationship_pattern(group):
             lines += [_relationship_pattern(group), ""]
         for item in [group] + group["components"]:
             if item is not group:
                 lines += ["Component: " + _md(_display(item["classification"])) + " (" + _md(", ".join(item["files"])) + ")",
                           "", _md(item["basis"]), ""]
-            for evidence in item["evidence"]:
-                source = sources.get(evidence["source_id"], {})
-                lines += [f"- Evidence {_md(evidence['source_id'])}, {_md(source.get('locator', ''))}: “{_md(evidence['quote'])}” — {_md(evidence['explanation'])}"]
+            lines += citations(item["evidence"])
         for question in group["uncertainties"]:
             lines.append("- Uncertainty: " + _md(question))
         for question in group["questions_for_human"]:
             lines.append("- Question for human: " + _md(question))
+    lines += ["", "## Shared-variable review", "", "| Master | Other file | Variable | Value check | Recommendation | Metadata differences | Weight-related |", "|---|---|---|---|---|---|---|"]
+    for finding in report.get("shared_variable_findings", []):
+        lines.append("| " + " | ".join(_md(value) for value in (finding["master"], finding["using"], finding["variable"],
+                     finding["status"], finding["recommendation"].replace("_", " "), ", ".join(finding["metadata_conflicts"]),
+                     "Possible weight: review definition" if finding["weight_related"] else "")) + " |")
+    if not report.get("shared_variable_findings"):
+        lines.append("No master-based shared-variable findings available. Observed values have not been assumed equal.")
+    scope_notes = list(dict.fromkeys(f.get("scope_note", "") for f in report.get("shared_variable_findings", []) if f.get("scope_note")))
+    lines += ["", *("- Scope: " + _md(note) for note in scope_notes)] if scope_notes else []
+    if report.get("comparisons"):
+        lines += ["", "## Scope of documented-identifier comparisons", "",
+                  "| Master | Other file | Result | Matched | Master only | Other only |", "|---|---|---|---:|---:|---:|"]
+        for comparison in report["comparisons"]:
+            counts = comparison.get("counts", {})
+            lines.append("| " + " | ".join(_md(value) for value in (comparison["master"], comparison["using"], comparison["status"],
+                         counts.get("matched"), counts.get("master_only"), counts.get("using_only"))) + " |")
+        lines += ["", "Retain-master suggestions apply only to the measured matched observations and stated metadata. They do not authorize excluding unmatched people or treating another population's weights as interchangeable.", ""]
+        for comparison in report["comparisons"]:
+            lines += ["Identifiers for " + _md(comparison["master"]) + " / " + _md(comparison["using"]) + ": "
+                      + _md(", ".join(p["master"] + " ↔ " + p["using"] for p in comparison["identifiers"])), "",
+                      *citations(comparison.get("identifier_evidence", [])), ""]
+            counts = comparison.get("counts", {})
+            lines += ["| Identifier diagnostics | Master | Other file |", "|---|---:|---:|",
+                      "| Missing identifier rows | " + _md(counts.get("master_missing_keys")) + " | " + _md(counts.get("using_missing_keys")) + " |",
+                      "| Duplicate identifier rows | " + _md(counts.get("master_duplicate_keys")) + " | " + _md(counts.get("using_duplicate_keys")) + " |", ""]
+            lines += ["- Comparison issue: " + _md(issue) for issue in comparison.get("issues", [])]
+            lines.append("")
+        checked = [finding for finding in report.get("shared_variable_findings", []) if finding["counts"]]
+        if checked:
+            lines += ["| Master / other | Variable | Equal | Different | Both missing | Master missing | Other missing | Missing-code differences |", "|---|---|---:|---:|---:|---:|---:|---:|"]
+            for finding in checked:
+                counts = finding["counts"]
+                lines.append("| " + " | ".join(_md(value) for value in [finding["master"] + " / " + finding["using"], finding["variable"],
+                             *(counts.get(key) for key in ("equal_values", "different_values", "both_missing", "master_missing", "using_missing", "different_missing_codes"))]) + " |")
     return "\n".join(lines) + "\n"
 
 
@@ -137,12 +209,17 @@ def tool_schemas():
         ("read_workbook_metadata", "Read exact workbook labels, category definitions, provenance and uncertainty from the current snapshot.", obj({"dataset": string, "variable": string}, ["dataset"])),
         ("read_document", "Read survey documentation text; use returned source_id and exact evidence_text passages as citations.", obj({"path": string, "pages": {"type": "string", "maxLength": 50}}, ["path"])),
         ("search_document", "Retrieve matching documentation passages; no dataset search or key search.", obj({"path": string, "phrase": string}, ["path", "phrase"])),
+        (COMPARE_TOOL, "Compare shared non-identifier variables locally using only identifiers explicitly documented in retrieved passages. Return aggregate differences; no key search, merge output, or data edits.",
+         obj({"master": string, "using": string, "identifiers": {"type": "array", "minItems": 1, "maxItems": 16,
+              "items": obj({"master": string, "using": string}, ["master", "using"])},
+              "evidence": _schema()["properties"]["overall_judgment"]["properties"]["evidence"]},
+             ["master", "using", "identifiers", "evidence"])),
         (SUBMIT_TOOL, "Submit only relationship descriptions, classification, retrieved evidence and questions for humans.", obj({"classification": _schema()}, ["classification"]))]
     return [{"name": name, "description": description, "input_schema": schema} for name, description, schema in tools]
 
 
 class ClassificationTools:
-    """Independent narrow dispatcher; assembly and profiling executors are not mounted."""
+    """Narrow review dispatcher; no key search, transforms or assembly executors."""
 
     def __init__(self, survey_root, stata_dir, metadata_dir, workbook_metadata=None):
         self.survey = survey_tools.SurveyTools(Path(survey_root), metadata_dir=Path(metadata_dir))
@@ -157,6 +234,12 @@ class ClassificationTools:
         self.workbook_metadata = copy.deepcopy(workbook_metadata)
         self.sources = {}
         self.source_paths = {}
+        self.inventory_receipt = review.inventory(self.datasets)
+        self.inventory = self.inventory_receipt.get("datasets", [])
+        self.comparison_receipts = []
+        self.inventory_source = self._source("inventory", "Current dataset headers",
+            {"datasets": [{key: fact.get(key) for key in ("file", "status", "rows", "variable_count")} for fact in self.inventory],
+             "issues": self.inventory_receipt.get("issues", [])})
         self.submitted = None
         self.journal = []
         self.clock = time.monotonic
@@ -181,6 +264,54 @@ class ClassificationTools:
         for source_id, (path, stamp) in self.source_paths.items():
             if not path.is_file() or self._document_stamp(path) != stamp:
                 raise ClassificationError("Retrieved documentation changed; start again.")
+
+    def _check_review_snapshots(self):
+        """Comparison hashes are checked at submission/end, not ordinary reads."""
+        try:
+            review.assert_unchanged(self.inventory_receipt)
+            for receipt in self.comparison_receipts:
+                review.assert_unchanged(receipt)
+        except Exception:
+            self.comparison_receipts.clear()
+            self.sources = {key: source for key, source in self.sources.items() if source["kind"] != "comparison"}
+            self.submitted = None
+            raise ClassificationError("Dataset metadata or compared values changed; start again.") from None
+
+    @staticmethod
+    def _public(receipt):
+        public = {key: copy.deepcopy(value) for key, value in receipt.items() if not key.startswith("_")}
+        # Local equality is evidence; only scoped final findings may advise retention.
+        for variable in public.get("variables", []):
+            variable.pop("recommendation", None)
+        return public
+
+    def _citations(self, evidence):
+        documents = []
+        for citation in evidence:
+            source = self.sources.get(citation["source_id"])
+            if source is None or citation["quote"] not in source["evidence_text"]:
+                raise ClassificationError("Evidence must quote an exact passage returned by a successful evidence read in this session.")
+            if source["kind"] == "document" and sum(c.isalpha() for c in citation["quote"]) >= 20:
+                documents.append(citation)
+        return documents
+
+    def _compare(self, args):
+        self._dataset(args["master"])
+        self._dataset(args["using"])
+        documents = self._citations(args["evidence"])
+        if not documents or any(self.sources[c["source_id"]]["kind"] != "document" for c in args["evidence"]):
+            raise ClassificationError("Value comparison requires retrieved documentation of the identifiers.")
+        passages = "\n".join(c["quote"] for c in documents)
+        names = {name for pair in args["identifiers"] for name in pair.values()}
+        if any(not re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", passages) for name in names):
+            raise ClassificationError("Retrieved documentary passages must name every proposed identifier on both sides; no key guessing is allowed.")
+        for receipt in self.comparison_receipts:
+            if {receipt.get("master"), receipt.get("using")} == {args["master"], args["using"]}:
+                review.assert_unchanged(receipt)
+        receipt = review.compare_shared_variables(self.datasets, args["master"], args["using"], args["identifiers"])
+        receipt["identifier_evidence"] = copy.deepcopy(args["evidence"])
+        self.comparison_receipts.append(receipt)
+        return self._source("comparison", args["master"] + " / " + args["using"], self._public(receipt))
 
     @staticmethod
     def _document_stamp(path):
@@ -219,7 +350,8 @@ class ClassificationTools:
         variables = [{"variable": str(column), "type": str((meta.readstat_variable_types or {}).get(column, "")),
                       "label": str((meta.column_names_to_labels or {}).get(column) or "")}
                      for column in meta.column_names]
-        return {"dataset": name, "variables": variables}
+        return {"dataset": name, "rows": getattr(meta, "number_rows", None),
+                "variable_count": len(variables), "variables": variables}
 
     def _header(self, name):
         header = self._read_header(name)
@@ -276,14 +408,7 @@ class ClassificationTools:
         return self._source("document", locator, payload, path, before)
 
     def _evidence(self, item):
-        docs = []
-        for citation in item["evidence"]:
-            source = self.sources.get(citation["source_id"])
-            if source is None or citation["quote"] not in source["evidence_text"]:
-                raise ClassificationError("Evidence must quote an exact passage returned by a successful evidence read in this session.")
-            if (source["kind"] == "document"
-                    and sum(character.isalpha() for character in citation["quote"]) >= 20):
-                docs.append(citation)
+        docs = self._citations(item["evidence"])
         if item["classification"] not in {"uncertain", "combination"} and not item["evidence"]:
             raise ClassificationError("A supported classification requires retrieved evidence; use uncertain when evidence is missing.")
         if item["classification"] == "rotation_panel" and not docs:
@@ -297,6 +422,7 @@ class ClassificationTools:
     def _submit(self, report):
         _validate(_schema(), report)
         self._check_snapshot()
+        self._check_review_snapshots()
         names = [d["file"] for d in report["datasets"]]
         if len(names) != len(set(names)) or set(names) != set(self.datasets):
             raise ClassificationError("Dataset descriptions must account for the exact inventory once each.")
@@ -306,6 +432,37 @@ class ClassificationTools:
             raise ClassificationError("Named relationship groups must account for the exact inventory once each.")
         if len({g["id"] for g in groups}) != len(groups) or len({g["name"] for g in groups}) != len(groups):
             raise ClassificationError("Relationship group IDs and names must be distinct.")
+        for dataset in report["datasets"]:
+            self._citations(dataset["evidence"])
+            if dataset["period_start"] is not None:
+                try:
+                    datetime.strptime(dataset["period_start"], "%Y-%m-%d")
+                except ValueError:
+                    raise ClassificationError("Period starts must be real calendar dates.") from None
+                if not self._citations(dataset["evidence"]):
+                    raise ClassificationError("Sortable observation periods require retrieved documentary evidence.")
+        superseded = set()
+        for release in report["release_relationships"]:
+            if len(release["files"]) < 2 or not set(release["files"]) <= set(names):
+                raise ClassificationError("Release relationships require at least two exact inventory files.")
+            docs = self._citations(release["evidence"])
+            if release["certainty"] == "documented" and not docs:
+                raise ClassificationError("Revised, duplicate and precombined claims require retrieved documentary evidence; filenames are not proof.")
+            if release["certainty"] == "unverified" and (release["preferred_file"] is not None or not release["questions_for_human"]):
+                raise ClassificationError("Unverified release relationships cannot prefer a file and must pose a human question.")
+            preferred = release["preferred_file"]
+            if preferred is not None and preferred not in release["files"]:
+                raise ClassificationError("A preferred release must belong to its exact file group.")
+            if preferred and release["kind"] == "revised_version" and release["certainty"] == "documented":
+                superseded.update(set(release["files"]) - {preferred})
+        overall = report["overall_judgment"]
+        self._citations(overall["evidence"])
+        types = {c["classification"] for group in groups for c in (group["components"] if group["classification"] == "combination" else [group])}
+        expected = "uncertain" if "uncertain" in types else next(iter(types)) if len(types) == 1 else "combination"
+        if overall["classification"] != expected:
+            raise ClassificationError("The overall judgment must reflect the recorded relationship groups and their uncertainty.")
+        if expected == "uncertain" and not (overall["uncertainties"] or overall["questions_for_human"]):
+            raise ClassificationError("An uncertain overall judgment needs a human question or uncertainty.")
         for group in groups:
             self._evidence(group)
             if group["classification"] == "combination":
@@ -321,19 +478,130 @@ class ClassificationTools:
                 raise ClassificationError("Only combination groups have components.")
             if group["classification"] == "uncertain" and not (group["uncertainties"] or group["questions_for_human"]):
                 raise ClassificationError("Uncertain relationships need an explicit uncertainty or question for a human.")
+            self._validate_master(group, report, superseded)
         self.submitted = copy.deepcopy(report)
+        for release in self.submitted["release_relationships"]:
+            release["coverage_status"] = "not_checked"
+        self.submitted["inventory"] = copy.deepcopy(self.inventory)
+        self.submitted["comparisons"] = [self._public(receipt) for receipt in self.comparison_receipts]
+        self.submitted["shared_variable_findings"] = self._shared_findings(report)
+        self.submitted["population_retention"] = {"files": names, "instruction": "Retain every declared population/sample; a master recommendation excludes no respondents."}
+        for group in self.submitted["relationships"]:
+            chosen = group["master_recommendation"]["file"]
+            dataset = next((d for d in report["datasets"] if d["file"] == chosen), {})
+            topics = dataset.get("topics", [])
+            relevant = set(topics) & {"labor_force", "employment", "unemployment", "hours", "earnings", "industry", "occupation"}
+            check = "Employment-topic coverage is not established for the suggested starting file."
+            if relevant:
+                check = "Reported employment-related topics: " + ", ".join(sorted(relevant)) + ". Confirm their adequacy for harmonization."
+                if not dataset.get("evidence"):
+                    check += " Content evidence is not cited at dataset level; suitability remains unverified."
+            group["master_recommendation"]["employment_topic_check"] = check
         return {"status": self.classification_status(), "reason": "Relationship description recorded for human review; this stage is complete."}
 
+    def _validate_master(self, group, report, superseded):
+        recommendation = group["master_recommendation"]
+        self._citations(recommendation["evidence"])
+        descriptions = {d["file"]: d for d in report["datasets"]}
+        eligible = [name for name in group["files"] if descriptions[name]["role"] not in {"supplemental_lookup", "unknown"} and name not in superseded]
+        if set(recommendation["eligible_files"]) != set(eligible):
+            raise ClassificationError("Master eligibility must include every known respondent file in the group except documented superseded releases; lookups are ineligible.")
+        if recommendation["file"] is None:
+            if recommendation["criterion"] != "deferred":
+                raise ClassificationError("An absent master recommendation must be deferred.")
+            return
+        normalize = lambda text: " ".join(text.casefold().split())
+        units = {normalize(descriptions[name]["unit"]) for name in eligible}
+        populations = {normalize(descriptions[name]["population"]) for name in eligible}
+        if (not eligible or len(units) != 1 or "unknown" in units
+                or group["classification"] in {"uncertain", "combination"}
+                or any(descriptions[name]["population_scope"] == "unknown" for name in eligible)
+                or (group["classification"] == "modular" and (len(populations) != 1 or "unknown" in populations))):
+            raise ClassificationError("Defer the master recommendation when units, population scopes or combined layouts are not comparable.")
+        facts = {d["file"]: d for d in self.inventory}
+        periods = {normalize(descriptions[name]["period"]) for name in eligible}
+        starts = {descriptions[name]["period_start"] for name in eligible}
+        temporal_pool = (group["classification"] == "pooled_cross_section" and
+                         (len(periods) > 1 or len(starts) > 1 or any(descriptions[name]["role"] == "sample_period" and normalize(descriptions[name]["period"]) == "unknown" for name in eligible)))
+        if group["classification"] == "rotation_panel" or temporal_pool:
+            scores = {name: descriptions[name]["period_start"] for name in eligible}
+            criterion, choose = "earliest_period", min
+        else:
+            column = "variable_count" if group["classification"] == "modular" else "rows"
+            scores = {name: facts.get(name, {}).get(column) for name in eligible}
+            criterion, choose = ("most_variables" if column == "variable_count" else "most_observations"), max
+        if any(value is None for value in scores.values()):
+            raise ClassificationError("Missing measured counts or documented periods require a deferred master recommendation.")
+        best = choose(scores.values())
+        tied = sorted(name for name in eligible if scores[name] == best)
+        if len(tied) > 1:
+            criterion = "filename_tiebreak"
+        if recommendation["file"] != tied[0] or recommendation["criterion"] != criterion:
+            raise ClassificationError("The recommendation must follow the measured group criterion and exact-filename tie break.")
+
+    def _shared_findings(self, report):
+        facts = {d["file"]: d for d in self.inventory}
+        descriptions = {d["file"]: d for d in report["datasets"]}
+        findings = []
+        for group in report["relationships"]:
+            master = group["master_recommendation"]["file"]
+            if not master:
+                continue
+            left = {v["name"]: v for v in facts.get(master, {}).get("variables", [])}
+            for using in group["files"]:
+                if using == master:
+                    continue
+                right = {v["name"]: v for v in facts.get(using, {}).get("variables", [])}
+                receipts = [r for r in self.comparison_receipts if r.get("master") == master and r.get("using") == using]
+                receipt = receipts[-1] if receipts else {}
+                measured = {v["name"]: v for v in receipt.get("variables", [])}
+                identifiers = {name for pair in receipt.get("identifiers", []) for name in pair.values()}
+                for name in sorted(set(left) & set(right) - identifiers):
+                    a, b = left[name], right[name]
+                    differences = [field for field in ("type", "storage_type", "label", "category_definitions", "format", "missing_handling") if a.get(field) != b.get(field)]
+                    result = measured.get(name, {})
+                    conflicts = sorted(set(differences) | set(result.get("metadata_conflicts", [])))
+                    weight = bool(re.search(r"weight|multiplier|raising factor|\bwgt\b|\bw[0-9]*\b", " ".join(str(v) for v in (name, a.get("label", ""), b.get("label", ""))), re.I))
+                    recommendation = result.get("recommendation", "unverified")
+                    normalize = lambda value: " ".join(value.casefold().split())
+                    unknown = {"", "unknown", "not established", "not assessed", "unspecified", "uncertain", "n/a", "na"}
+                    population = normalize(descriptions[master]["population"])
+                    period = normalize(descriptions[master]["period"])
+                    same_scope = (group["classification"] == "modular"
+                                  and population not in unknown and period not in unknown
+                                  and population == normalize(descriptions[using]["population"])
+                                  and period == normalize(descriptions[using]["period"])
+                                  and descriptions[master]["population_scope"] != "unknown"
+                                  and descriptions[master]["population_scope"] == descriptions[using]["population_scope"])
+                    if conflicts or not same_scope:
+                        recommendation = "review"
+                    findings.append({"master": master, "using": using, "variable": name,
+                                     "status": result.get("status", "unverified"), "recommendation": recommendation,
+                                     "metadata_conflicts": conflicts, "counts": result.get("counts", {}),
+                                     "weight_related": weight,
+                                     "scope_note": "Preserve each sample/period file's values. Matching local identifiers or equal values do not establish the same people or interchangeable weights."
+                                     if not same_scope else "Modular comparison; any retain-master suggestion is limited to measured matched rows and compatible metadata."})
+        return findings
+
     def classification_status(self):
-        return "needs_review" if any(g["classification"] == "uncertain" or g["uncertainties"] or g["questions_for_human"]
-                                     for g in self.submitted["relationships"]) else "classified"
+        report = self.submitted
+        review_needed = any(g["classification"] == "uncertain" or g["uncertainties"] or g["questions_for_human"]
+                            or g["master_recommendation"]["file"] is None for g in report["relationships"])
+        review_needed |= any(d["population_scope"] == "employment_only" for d in report["datasets"])
+        review_needed |= any(f["recommendation"] != "retain_master" for f in report.get("shared_variable_findings", []))
+        review_needed |= any(r["certainty"] == "unverified" or r["questions_for_human"] for r in report["release_relationships"])
+        review_needed |= any(r["kind"] in {"duplicate", "precombined"} for r in report["release_relationships"])
+        review_needed |= any(d["role"] == "unknown" for d in report["datasets"])
+        review_needed |= any(g["master_recommendation"]["employment_topic_check"].startswith("Employment-topic coverage is not") for g in report["relationships"])
+        review_needed |= bool(report["overall_judgment"]["uncertainties"] or report["overall_judgment"]["questions_for_human"])
+        return "needs_review" if review_needed else "classified"
 
     def dispatch(self, name, args):
         started = self.clock()
         ok = False
         try:
-            if name not in READ_TOOLS | {SUBMIT_TOOL}:
-                raise ClassificationError("Tool is not available in the description-only classification stage.")
+            if name not in READ_TOOLS | {COMPARE_TOOL, SUBMIT_TOOL}:
+                raise ClassificationError("Tool is not available in the descriptive review stage.")
             if self.submitted is not None:
                 raise ClassificationError("Classification is already submitted; end this session.")
             _validate(self.schemas[name], args)
@@ -347,6 +615,8 @@ class ClassificationTools:
                 payload = self._header(args["dataset"])
             elif name == "read_workbook_metadata":
                 payload = self._workbook(args)
+            elif name == COMPARE_TOOL:
+                payload = self._compare(args)
             else:
                 payload = self._document(name, args)
             ok = payload.get("status") not in {"missing", "unavailable"}
@@ -362,12 +632,16 @@ class ClassificationTools:
 
 
 def _unresolved(tools, reason):
-    return {"schema_version": 1, "summary": reason,
+    return {"schema_version": 2, "summary": reason,
             "datasets": [{"file": name, "description": "Not established from available evidence", "unit": "unknown",
-                          "population": "unknown", "period": "unknown"} for name in tools.datasets],
+                          "population": "unknown", "period": "unknown", "role": "unknown", "topics": ["unknown"],
+                          "population_scope": "unknown", "period_start": None, "evidence": []} for name in tools.datasets],
+            "overall_judgment": {"classification": "uncertain", "basis": reason, "evidence": [], "uncertainties": [reason], "questions_for_human": []},
+            "release_relationships": [], "inventory": copy.deepcopy(tools.inventory), "comparisons": [], "shared_variable_findings": [],
             "relationships": [{"id": "unresolved", "name": "Relationships awaiting evidence", "files": list(tools.datasets),
                                "classification": "uncertain", "modular_kind": "not_applicable", "components": [],
                                "basis": "A supported description was not submitted in this session.", "evidence": [],
+                               "master_recommendation": {"file": None, "criterion": "deferred", "eligible_files": [], "basis": reason, "evidence": []},
                                "uncertainties": [reason], "questions_for_human": ["Which documents describe the files, samples and interview design?"]}]}
 
 
@@ -395,6 +669,7 @@ def run_session(survey_root, metadata_dir, provider="company", runner_factory=No
         readiness_chat.assert_no_gated_tools(schemas)
         runner = (runner_factory or readiness_chat.build_runner)(provider, SYSTEM, schemas, tools.dispatch)
         text = (f"Survey: {Path(survey_root).name}\nExact dataset inventory:\n" + "\n".join(f"- {name}" for name in tools.datasets)
+                + "\nLocally measured inventory evidence source:\n" + json.dumps(tools.inventory_source, ensure_ascii=False)
                 + "\nRead current workbook labels and documentation. Describe and classify the named groups, then submit. Stop at questions for humans.")
         idle = 0
         for _ in range(max(0, request_cap)):
@@ -422,6 +697,10 @@ def run_session(survey_root, metadata_dir, provider="company", runner_factory=No
     finally:
         result["finished_utc"] = _now()
         if tools is not None:
+            try:
+                tools._check_review_snapshots()
+            except ClassificationError as exc:
+                result.update(status="failed", classification=None, submitted=False, reason=str(exc))
             result["sources"] = list(tools.sources.values())
             result["workbook_metadata"] = labels.metadata_reference(tools.workbook_metadata)
             result["journal"] = {"entries": len(tools.journal)}
