@@ -69,3 +69,20 @@ Yes, y or yeah all mean yes. Anything else means no, including Enter.
 
 === variable applicability ===
    --applicability-live was given; the flag is the consent.
+   15 model call(s) made, 0 answered from cache.
+   tokens: 292,371 in, 48,913 out.
+
+=== assembly agent ===
+RUN the three-phase assembly session over 15 datasets: relevance, assembly, pinning.
+
+Billable ceilings: at most 40 model requests, 40 test_merge calls, 3 assemble_and_count calls, and 30 minutes of session time.
+Every tool payload carries aggregates only: names, labels,
+counts, and format descriptors. No data cell value, minimum,
+maximum, mean or median leaves the machine.
+The agent proposes; the static measurement judges every key
+before any edge is made.
+
+Yes, y or yeah all mean yes. Anything else means no, including Enter.
+  Type yes to run the agent:    skipped: no keyboard, and --assemble-live did not arrive. No model call was made.
+
+=== dataset relationships ===
