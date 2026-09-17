@@ -87,6 +87,7 @@ sys.path.insert(0, str(HERE))
 import gld_settings  # noqa: E402
 import runlog  # noqa: E402
 import ui  # noqa: E402
+from label_summary import LabelSummary  # noqa: E402
 from short_paths import ShortPathError, short_output_path  # noqa: E402
 from survey_paths import survey_folder_of  # noqa: E402
 from run_readiness import (  # noqa: E402
@@ -576,7 +577,7 @@ def simple_gap_blocks(summary: dict) -> tuple[list[str], list[str], list[str]]:
     """The two basic questions, answered with names.
 
     Returns (variables with no label, categorical variables with codes
-    that have no labels, text-coded variables whose fix is to encode).
+    that have no labels, text-coded variables whose storage needs review).
     The two gaps are independent flags on each record, so one variable
     can appear in both lists, and each list feeds its own question.
     """
@@ -587,7 +588,7 @@ def simple_gap_blocks(summary: dict) -> tuple[list[str], list[str], list[str]]:
         name = str(record.get("variable"))
         if record.get("needs_variable_label"):
             no_label.append(name)
-        if record.get("status") == "string_coded":
+        if record.get("needs_encoding") or record.get("status") == "string_coded":
             to_encode.append(name)
         elif record.get("needs_value_labels"):
             unlabelled = record.get("unlabelled_count", 0)
@@ -2677,6 +2678,10 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
 
     # -- variable and category completeness ---------------------------------
     ui.step("variable completeness")
+    try:
+        _remove_current_outputs(metadata_dir, ("label-summary.md",))
+    except OSError as exc:
+        print(f"   Previous label summary could not be removed: {exc}")
     varcomplete = None
     varproposals = None
     varprofile_dir = str(CODES / "varprofile")
@@ -2698,6 +2703,8 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
     completeness_started = time.perf_counter()
     totals = {"variables": 0, "complete": 0, "unresolved": 0, "failed": 0}
     datasets: list[Path] = []
+    has_variable_gaps = has_category_gaps = False
+    label_view = None
     if varcomplete is None:
         board_row("FAIL", "variable completeness",
                   "not run: the module could not be imported")
@@ -2709,11 +2716,7 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
             board_row("skip", "variable completeness", "no .dta in Data/Stata yet")
         completeness_root = (metadata_dir / "variable_completeness"
                              if len(datasets) > 1 else metadata_dir)
-        rows: list[list[Any]] = []
-        notes: list[str] = []
-        var_gap_lines: list[str] = []
-        cat_gap_lines: list[str] = []
-        encode_lines: list[str] = []
+        label_view = LabelSummary(datasets, metadata_dir / "label-summary.md", survey.name)
         for dataset in datasets:
             try:
                 summary = varcomplete.check(survey, dataset)
@@ -2727,59 +2730,25 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
                 do_file = varcomplete.write_apply_labels_do(summary, dataset, target)
             except Exception as exc:
                 totals["failed"] += 1
-                notes.append(f"{dataset.name}: FAILED, {type(exc).__name__}: {exc}")
-                rows.append([(dataset.name, "bold"), "-", "-", "-", "-",
-                             ("FAILED", "bold red"), f"[{len(notes)}]"])
+                label_view.failed_check(dataset, f"{type(exc).__name__}: {exc}")
                 continue
             current_label_sources.append((dataset, target))
             counts = summary["counts"]
             totals["variables"] += counts["variables"]
             totals["complete"] += counts["complete"]
             totals["unresolved"] += counts["unresolved"]
-            mark = ""
-            if do_file:
-                notes.append(f"{dataset.name}: proposed label recovery, NOT run: "
-                             f"{do_file.name}")
-                mark = f"[{len(notes)}]"
+            label_view.checked(dataset, summary, target, do_file)
             unresolved = counts["unresolved"]
-            rows.append([
-                (dataset.name, "bold"), str(counts["variables"]),
-                str(counts["complete"]), str(counts["closed_by_exact_source"]),
-                str(counts["partially_recovered"]),
-                (str(unresolved), "bold red" if unresolved else "green"), mark,
-            ])
             if unresolved:
                 label_gaps.append((dataset, target))
-                no_label, no_cats, encode = simple_gap_blocks(summary)
-                if no_label:
-                    var_gap_lines.append(_named_line(
-                        dataset.name, "variable(s) without a label",
-                        no_label))
-                if no_cats:
-                    cat_gap_lines.append(_named_line(
-                        dataset.name,
-                        "categorical variable(s) with codes that have "
-                        "no labels", no_cats))
-                if encode:
-                    encode_lines.append(_named_line(
-                        dataset.name,
-                        "text-coded variable(s); the fix is to encode",
-                        encode))
-        if rows:
-            gapped = sum(1 for r in rows if _as_int(r[5][0]) > 0)
+                no_label, no_cats, _ = simple_gap_blocks(summary)
+                has_variable_gaps |= bool(no_label)
+                has_category_gaps |= bool(no_cats)
+        if datasets:
             print(f"{len(datasets)} datasets: {totals['variables']} variables, "
                   f"{totals['complete']} complete, {totals['unresolved']} "
-                  f"unresolved in {gapped} dataset(s)")
-            # The full accounting table lives in the report. The screen
-            # answers the two basic questions with names.
-            for line in var_gap_lines:
-                print(f"  {line}")
-            for line in cat_gap_lines:
-                print(f"  {line}")
-            for line in encode_lines:
-                print(f"  {line}")
-            if notes:
-                ui.footnotes(f"Notes ({len(notes)})", notes)
+                  f"unresolved in {len(label_gaps)} checked dataset(s)")
+        label_view.show_checks()
     if varcomplete is not None and datasets:
         mark, finding = completeness_row(totals, len(datasets))
         board_row(mark, "variable completeness", finding,
@@ -2815,11 +2784,11 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
         ui.step("label proposals")
         for line in labels_lines:
             print("   " + line)
-        if var_gap_lines:
+        if has_variable_gaps:
             fill_variables = ask_to(
                 "fill in the missing variable labels", [],
                 "billable model calls: fill the missing variable labels")
-        if cat_gap_lines:
+        if has_category_gaps:
             fill_categories = ask_to(
                 "fill in the missing category labels", [],
                 "billable model calls: fill the missing category labels")
@@ -2847,13 +2816,17 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
             adapter = None
             print(f"   label proposals FAILED to start: {type(exc).__name__}: {exc}")
             board_row("FAIL", "label proposals", f"could not start: {type(exc).__name__}")
+            for dataset, _ in label_gaps:
+                label_view.failed_proposal(dataset, f"{type(exc).__name__}: {exc}")
+            label_view.show_proposals()
         if adapter is not None:
             budget = getattr(adapter, "budget", None)
             cap = f"at most {budget.limit} calls" if budget is not None else \
                 "one or more calls per dataset"
             print(f"   (backend: {backend}; billable model calls, {cap})")
             sure = unsure = failed = unreadable = empty = 0
-            for dataset, target in label_gaps:
+            for index, (dataset, target) in enumerate(label_gaps, 1):
+                label_view.proposing(dataset, index, len(label_gaps))
                 try:
                     # A failed current model call must not leave an earlier
                     # report available for unattended label application.
@@ -2861,7 +2834,7 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
                     outcome = varproposals.run(
                         survey, target / "variable_completeness.json", target, adapter)
                 except Exception as exc:
-                    print(f"   FAILED {dataset.name}: {type(exc).__name__}: {exc}")
+                    label_view.failed_proposal(dataset, f"{type(exc).__name__}: {exc}")
                     failed += 1
                     continue
                 status = outcome.get("status")
@@ -2873,14 +2846,8 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
                     empty += 1
                 sure += len(outcome.get("proposals_sure", []))
                 unsure += len(outcome.get("proposals_unsure", []))
-                free = outcome.get("cache_hits") or 0
-                saved = f", {free} answered from cache" if free else ""
-                print(f"   {dataset.name}: {outcome['status']}, "
-                      f"{len(outcome.get('proposals_sure', []))} sure, "
-                      f"{len(outcome.get('proposals_unsure', []))} unsure{saved}")
-                if outcome.get("do_file"):
-                    print("     proposed labels from documents (NOT run): "
-                          f"{Path(outcome['do_file']).name}")
+                label_view.proposed(dataset, outcome)
+            label_view.show_proposals()
             mark, finding = proposals_row(sure, unsure, failed, len(label_gaps),
                                           unreadable, empty)
             board_row(mark, "label proposals", finding,

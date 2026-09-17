@@ -17,6 +17,29 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-17: Show label checks and proposals as compact tables
+
+**Commit:** [6eeb66e](https://github.com/gronert-m/gld-ai-agent/commit/6eeb66e)
+
+**What changed.** Prep prints one row per dataset for label gaps and a separate
+table for proposal results. Short dataset IDs connect both tables to a saved
+`label-summary.md` report with full filenames, variable details and errors.
+The mailbox returns that report too. Text-coded variables are described as
+needing a storage/mapping review, without a blanket instruction to encode them.
+
+**Why.** Repeating long filenames and variable lists across several paragraphs
+made the console difficult to scan. Missing labels, text storage and failed
+checks were hard to distinguish, and proposal counts could be mistaken for
+the number of label cells written to the workbook.
+
+**What you will see.** Compact tables show checked counts separately from
+failures, and distinguish no proposals from unreadable documents or failed
+calls. Full details stay in the summary report. Counts describe the pre-fill
+check; generating a proposal does not imply it has been applied. Raw values,
+model-call consent and workbook application rules are unchanged.
+
+---
+
 ## 2026-09-16: The doc check now sees hand-placed files inside the Doc subfolders
 
 **What changed.** The document check now looks inside Doc/Questionnaires

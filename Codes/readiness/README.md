@@ -96,12 +96,19 @@ runs it anyway, and says so.
    survey's own `Work` folder. Raw datasets are read only; there is no automatic
    retry through Stata. Refreshes preserve existing review work by default.
 2. **completeness** prints a table of which variables and which categories
-   have no label, one row per dataset.
+   have no label, one row per dataset. Short dataset IDs remain the same in
+   the proposal table. The counts are variables, not individual category
+   codes, and describe the check before label application. Text-coded
+   variables are listed separately for review; this does not require
+   converting them or changing their original codes.
 3. **label proposals** ask whether to spend, now that the table has said how
    many datasets have a gap, and then offer to write the proposals into the
    workbook. `--labels-live` authorizes the model calls; writing labels is a
    separate choice. Exact source recoveries and model proposals are applied
    before the relationship stages when `--apply-proposed-labels` is given.
+   The result table separates proposals, no eligible gaps, nothing found,
+   unreadable documents and failures. Sure/unsure counts are variable
+   proposals; the later workbook write reports individual label cells.
 4. **dataset relationships** runs free and local. Stage one
    proposes which datasets belong in the GLD at all: one GLD-shaped variable
    keeps a file, and shape (a weight's decimals, age's integers, a sex-like
@@ -124,6 +131,12 @@ runs it anyway, and says so.
 `harmonization-prep` writes into the SAME `<*_A_GLD>/Work/harmonization-readiness/`
 folder as readiness: one data log, one doc log, one metadata folder per
 survey, whichever command you happen to run.
+
+`metadata/label-summary.md` keeps the full dataset filenames, variable-level
+gaps, proposal results, errors and links to each dataset's reports. The console
+uses shortened names to avoid repeated wrapped paragraphs. The mailbox carries
+this summary back with the console. Existing detailed reports and workbook
+review fields remain available.
 
 ### Explicit rebuild and label application
 
