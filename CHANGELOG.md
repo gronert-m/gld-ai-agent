@@ -17,6 +17,64 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-17: The chat can ask what a file really is, and a data file answers with facts only
+
+**What changed.** The chat has a new tool, `inspect_file`. You can ask it
+about one file inside the survey, and it answers with the facts of that
+file: the size, the checksum, the kind of file the bytes show, whether the
+content is text or binary, and a short look at the content itself. You can
+ask for the text, for the bytes in hexadecimal, for the readable pieces
+inside a binary file, or for the facts alone. The tool only reads. It never
+writes, renames, converts or unpacks anything, and it asks no question,
+because there is nothing to approve.
+
+One rule sits on top of it. You see the content of a text file and of a
+document: a PDF, a Word, Excel or PowerPoint file, an OpenDocument file, an
+RTF file or an image. Every other binary file answers with the facts alone:
+its type, its size and its checksum, with a note that says why. The rule
+names what may show its content, and not what may not, because a list of
+data formats is never complete. `.sas7bdat`, Parquet, Feather, RDS and
+dBase files hold survey values too, and a renamed one carries no extension
+and no folder to give it away.
+
+Three more kinds of file answer with the facts alone, whatever you ask
+for, and the answer says why:
+
+1. A file under a `Data` folder, at any depth and in any spelling of the
+   name, a trailing dot or space included.
+2. A file with a survey data format in its name: `.dta`, `.sav`, `.por`,
+   `.sas7bdat`, `.xpt`, `.rds`, `.rdata`, `.parquet`, `.feather`,
+   `.nesstar`, `.nsdstat`, `.dbf`, `.tab`, `.dat`.
+3. A link that points at either of the first two. The tool reads the
+   place the link really goes, and not the name of the link.
+
+A document under `Doc` still answers in every form.
+
+**Why it changed.** A survey often holds a file that no reader in this
+pipeline opens, or a file whose name does not match its content. Until now
+the chat could only guess at such a file. The rule exists because survey
+data values stay on this computer. A dump of the bytes of a `.dta` would
+carry the answers of real people to a model, so the tool refuses to produce
+one, and the refusal is in the tool and not in the model's instructions.
+
+Points 3 and 4 of the rule are there because a name is not proof. The tool
+was built to answer a question about a file whose name may be wrong, so a
+rule that trusts the name would fail on exactly the files the tool is for.
+The tool now checks the answer it got back, after it opened the file, and
+not only the name you typed.
+
+**What you will see.** Ask the chat what a file is, and it tells you,
+with the checksum you can check by hand. Ask it about a dataset, and it
+gives you the same facts plus one sentence that says no content was
+returned because the file holds survey data. Ask it about a file that is
+really a dataset in disguise, and you get the facts, the name of the real
+format, and the same sentence. A file outside the survey, a path that
+climbs out of a folder, and a link that points out of the survey are all
+refused with a plain sentence. The two planning agents that read a survey
+without a person at the keyboard do not have this tool at all.
+
+---
+
 ## 2026-09-17: The doc check reads DDI codebooks and 16 more formats, and says why a file is unreadable
 
 **What changed.** The doc check now reads the content of these formats:

@@ -258,8 +258,8 @@ SURVEY_ADDENDUM = """
 
 This session also carries survey tools. Read-only, confined to the survey
 folder: list_files, profile_dataset, compare_datasets, tabulate_column,
-preview_rows, read_document, search_document, read_proposals, diff_reports,
-read_run_log, survey_board.
+preview_rows, read_document, search_document, inspect_file, read_proposals,
+diff_reports, read_run_log, survey_board.
 read_run_log reads the survey's own memory as plain sentences, newest
 first: every run, waiver, decline, rename and conversion, with its reason.
 Use it for questions like "what happened on the last run" and "why is this
@@ -286,6 +286,18 @@ below Data/Original or Data/Stata. A person converts that file by hand and
 moves the original to Data/Archive. split_pdf and merge_pdfs write a new
 PDF and change no source. file_hash is read-only and gives the same checksum
 Get-FileHash does.
+inspect_file says what a file really is: whether it is text or binary, the
+type its bytes show, its checksum, and a bounded look at its bytes in auto,
+text, hex, strings or metadata mode. Use it for a file no reader opens and
+for a name that may not match the content; it never writes anything. You
+see the content of a text file and of a document (PDF, Word, Excel,
+PowerPoint, OpenDocument, RTF, an image). Every other binary file comes
+back as metadata only: its type, its size and its checksum, with a note
+that says why. A file under a Data folder, a file with a survey data
+extension such as .dta or .sav, and a link that points at either of those
+give metadata only too, whatever mode you ask for and whatever the name
+says. So a .dta renamed .txt gives you the facts and no values. Survey data
+values never leave this computer.
 waive, revoke_waiver, rename_file, move_file, create_folder,
 convert_document, split_pdf
 and merge_pdfs all require the person at the keyboard to type yes, and you never call them
@@ -761,6 +773,15 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                     return survey.file_hash(
                         str(args.get("path", "")),
                         str(args.get("algorithm", "sha256")))
+                if name == "inspect_file":
+                    # Free, read-only, and mounted in both stages. It is
+                    # not in PREP_STAGE_TOOLS, because that set is the one
+                    # the readiness stage removes.
+                    return survey.inspect_file(
+                        str(args.get("path", "")),
+                        str(args.get("mode") or "auto"),
+                        args.get("max_bytes"),
+                        args.get("max_output_chars"))
                 if name == "convert_document":
                     return survey.convert_document(str(args.get("path", "")))
                 if name == "create_folder":

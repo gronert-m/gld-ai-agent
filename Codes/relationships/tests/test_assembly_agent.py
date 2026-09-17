@@ -1310,6 +1310,21 @@ class TestMountAndBrief(unittest.TestCase):
             readiness_chat.assert_no_gated_tools(doctored)
         self.assertIn("run_stata", str(caught.exception))
 
+    def test_the_file_inspector_is_not_mounted(self) -> None:
+        """inspect_file belongs to the chat, not to this agent.
+
+        This agent sends only whitelisted metadata. A hex or strings view
+        of a dataset would carry the values of real people past
+        render_payload, so the name has no schema and no payload spec."""
+        self.assertNotIn("inspect_file",
+                         {t["name"] for t in aa.tool_schemas()})
+        self.assertNotIn("inspect_file", aa.TOOL_SPECS)
+        tools = make_tools(mini())
+        output = tools.dispatch(
+            "inspect_file", {"path": "Data/Stata/household.dta"})
+        self.assertIn("no payload spec", output)
+        self.assertNotIn(SENTINEL_TEXT, output)
+
     def test_every_mounted_tool_has_a_payload_spec(self) -> None:
         for schema in aa.tool_schemas():
             self.assertIn(schema["name"], aa.TOOL_SPECS)

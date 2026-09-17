@@ -2,7 +2,8 @@
 
 These are the hands the chat gets when it is given a survey root: list the
 files, open a dataset's profile, compare two datasets, read a document's text,
-tabulate and preview values, search documents, and run the review loop.
+tabulate and preview values, search documents, inspect what a file really is,
+and run the review loop.
 
 Some tools write into the metadata folder: log_proposal appends to the
 proposals log, waive records a human-confirmed dismissal in waivers.json,
@@ -36,9 +37,11 @@ import signal
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
+import file_inspect
 import gld_settings
 import runlog
 import stata_exec
@@ -114,6 +117,76 @@ ASSESSMENT_FILENAME = "readiness_assessment.json"
 HISTORY_DIRNAME = "history"
 
 DATA_EXTENSIONS = {".dta", ".sav", ".csv", ".tsv", ".tab", ".txt", ".xlsx", ".xls"}
+
+# --- inspect_file ---------------------------------------------------------
+# The bounds this chat gives file_inspect.inspect_file. The JSON of a result
+# stays inside max_output_chars plus file_inspect.OUTPUT_ENVELOPE_CHARS, so
+# 16,000 leaves room under MAX_TEXT_CHARS for the note the data rule adds.
+INSPECT_MAX_BYTES = file_inspect.DEFAULT_MAX_BYTES
+INSPECT_MAX_OUTPUT_CHARS = file_inspect.DEFAULT_MAX_OUTPUT_CHARS
+
+# THE DATA RULE, half one: the extension. inspect_file answers a file with
+# one of these extensions in metadata mode, in whatever folder the file
+# sits, because the file holds survey data values and those values never
+# leave this computer. A hex or strings view of a .dta shows the values of
+# real people, so the rule is on the tool and not on the model's manners.
+#
+# The list holds the survey data formats this repo already knows, plus the
+# other formats a statistics office delivers: .dta and .sav from
+# datacheck/ensure_stata_inputs.SUPPORTED_EXTENSIONS, .nesstar from
+# datacheck/data_check.UNCONVERTIBLE_HINTS, and .dat and .por from the
+# KNOWN_DATA_EXTENSIONS that data_check.py records as removed.
+#
+# .csv, .tsv, .txt, .xlsx and .xls are NOT here, although a dataset arrives
+# in them too. They are document formats as well: read_document already
+# sends the text of a .csv or a .txt, and a questionnaire under Doc is
+# often an .xlsx. Under a Data folder they are gated anyway, because the
+# folder half of the rule holds whatever the extension is.
+INSPECT_DATA_EXTENSIONS = frozenset({
+    ".dta", ".sav", ".por", ".sas7bdat", ".xpt", ".rds", ".rdata",
+    ".parquet", ".feather", ".nesstar", ".nsdstat", ".dbf", ".tab", ".dat"})
+
+# THE DATA RULE, half two: the folder. A file below a folder with this
+# name, in any capitals and at any depth, holds data. The master folder and
+# the harmonized folder both keep their datasets under Data. The compare
+# runs on the NFKC form of the name, so a lookalike spelling of Data, such
+# as the fullwidth letters, does not walk past the rule.
+INSPECT_DATA_DIRNAME = "data"
+
+# THE DATA RULE, half three: the bytes. The first two halves read the path
+# the model wrote, and a path lies in two ways. A link inside Doc can point
+# at a dataset under Data, and a dataset can carry any name at all: a .dta
+# renamed .txt, a hard link, a file with no extension, a .sav named .bak.
+# This half runs on the ANSWER, after file_inspect has opened the file, so
+# it sees the real path behind a link and the type the first bytes show.
+#
+# The rule here names what MAY show its content, and not what may not. A
+# text file may, and a binary file may only when its type is a document
+# format this pipeline already reads and already sends to a model. Every
+# other binary answers in metadata mode. The reason: a list of data
+# formats is never complete. SAS7BDAT, Parquet, Feather, RDS and dBase
+# hold survey values too, and a renamed one carries no extension and no
+# folder to gate it. A document list is short, and this repository knows
+# it, because the document check reads exactly these formats.
+INSPECT_DOCUMENT_TYPES = frozenset({
+    "application/pdf",
+    "application/rtf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.oasis.opendocument.text",
+    "application/vnd.oasis.opendocument.spreadsheet",
+    "application/vnd.oasis.opendocument.presentation",
+    "image/png", "image/jpeg", "image/gif", "image/tiff", "image/bmp"})
+
+# The keys file_inspect adds to an answer when it returns content. A gated
+# answer carries none of them. The tool asks file_inspect again in metadata
+# mode, which returns none of these, and then drops them anyway, so a key
+# added to file_inspect later cannot ride out through this tool.
+# test_inspect_file_tool.py compares a content answer with a metadata answer
+# and fails when this list stops covering the difference.
+INSPECT_CONTENT_KEYS = ("text", "hex", "strings", "encoding",
+                        "encoding_basis", "strings_truncated", "warning")
 
 # --- Stata in the loop ----------------------------------------------------
 # The guard itself lives in stata_exec.run_guarded. This module is the chat
@@ -610,6 +683,97 @@ def _sha256(path: Path) -> str:
         for block in iter(lambda: handle.read(1 << 20), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def _plain(text: str) -> str:
+    """The NFKC form of a name, case-folded.
+
+    A folder called Data can be written with fullwidth letters, and a
+    name that looks the same to a person must answer the same way. NFKC
+    maps the lookalike forms onto the plain letters before the compare.
+    """
+    return unicodedata.normalize("NFKC", str(text)).casefold()
+
+
+def _data_rule_note(rel: str) -> str:
+    """Why inspect_file must answer this path in metadata mode, or "".
+
+    The answer is the reason sentence for a survey data file, and the
+    empty string for anything else. The rule has two halves here: the
+    file sits under a Data folder, or the file carries a data extension.
+    Both read the path. _answer_rule_note reads the answer and holds the
+    third half. The reason goes into the answer, so the model can say why
+    it saw no content and does not ask again in another mode.
+    """
+    parts = [part for part in str(rel).replace("\\", "/").split("/")
+             if part not in ("", ".")]
+    if any(_plain(part).rstrip(". ") == INSPECT_DATA_DIRNAME
+           for part in parts[:-1]):
+        return ("This file sits under a Data folder, so the tool answered "
+                "in metadata mode and returned no content, whatever mode "
+                "the call asked for. Survey data values stay on this "
+                "computer.")
+    # The name is normalized BEFORE the suffix is taken, and a trailing
+    # dot or space is removed. "wages.dta." and a fullwidth full stop are
+    # the same file to Windows and to a reader, so they answer the same.
+    suffix = Path(_plain(parts[-1]).rstrip(". ")).suffix if parts else ""
+    if suffix in INSPECT_DATA_EXTENSIONS:
+        return (f"The extension {suffix} is a survey data format, so the "
+                "tool answered in metadata mode and returned no content, "
+                "whatever mode the call asked for. Survey data values stay "
+                "on this computer.")
+    return ""
+
+
+def _answer_rule_note(result: dict) -> str:
+    """Why the ANSWER must carry no content, or "".
+
+    The path the model wrote does not say what the tool read. A link in
+    Doc can point at a dataset under Data, and a dataset can carry a name
+    that hides it. This check runs on the answer file_inspect gives back,
+    which already holds the real path behind a link and the type the
+    first bytes show. Nothing here reads the file again.
+
+    The link check runs first, because it names the folder the file
+    really sits in. The byte check then catches a dataset whose name and
+    whose folder both say nothing, which is the case the extension half
+    and the folder half cannot see.
+    """
+    target = result.get("link_target_full") or result.get("link_target") or ""
+    if target:
+        note = _data_rule_note(str(target))
+        if note:
+            shown = result.get("link_target") or target
+            return f"This file is a link to {shown}. {note}"
+    kind = str(result.get("content_kind") or "")
+    detected = str(result.get("detected_type") or "")
+    if kind != "text" and detected not in INSPECT_DOCUMENT_TYPES:
+        signature = result.get("signature") or detected or "an unnamed format"
+        return (f"The bytes of this file are {signature}, which is not text "
+                "and is not a document format this pipeline reads. A binary "
+                "file can hold survey data under any name, so the tool "
+                "answered in metadata mode and returned no content, whatever "
+                "mode the call asked for and whatever the name says. Survey "
+                "data values stay on this computer. The type, the size and "
+                "the checksum above still identify the file.")
+    return ""
+
+
+def _whole_number(value, default: int):
+    """A whole number from a model argument, or the value untouched.
+
+    None and an empty string mean the default. A model sends a number as
+    a string often enough to be worth converting here. Anything else goes
+    on untouched, so file_inspect gives its own refusal for it.
+    """
+    if value is None or value == "":
+        return default
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return value
+    return value
 
 
 def _write_json_atomic(path: Path, value: dict) -> None:
@@ -1356,6 +1520,112 @@ class SurveyTools:
         rel = target.relative_to(self.root)
         return (f"{algorithm.upper()} of {rel}: {digest.hexdigest()}\n"
                 f"{target.stat().st_size} bytes")
+
+    def _inspect_target(self, raw: str) -> str:
+        """The path for file_inspect, relative to the survey root.
+
+        An absolute path goes through _inside first, so a path outside the
+        survey is refused with the sentence every other tool uses. A
+        relative path goes on untouched, because file_inspect's own
+        confined walk is the authority on a ".." component and on a link
+        that leaves the survey, and it must see the path as written.
+        """
+        text = str(raw or "").strip()
+        if not Path(text).is_absolute():
+            return text
+        resolved = self._inside(text)
+        if resolved == self.root:
+            return ""
+        return resolved.relative_to(self.root).as_posix()
+
+    def inspect_file(self, path: str, mode: str = "auto",
+                     max_bytes: int = INSPECT_MAX_BYTES,
+                     max_output_chars: int = INSPECT_MAX_OUTPUT_CHARS) -> str:
+        """Say what one file in the survey really is. Read-only.
+
+        The answer is JSON: the path relative to the survey, the size, the
+        extension, the SHA-256, the type the bytes show, whether the
+        content is text or binary, how many bytes the tool read, and a
+        bounded view of the content. The modes are auto, text, hex,
+        strings and metadata. The work happens in
+        file_inspect.inspect_file, which opens the file for reading only,
+        confines every path to the survey root, and refuses a traversal
+        path, an escaping link, a FIFO and a device.
+
+        What it is for: a file no reader opens, a name that may not match
+        the content, and the question whether two files are the same.
+
+        THE DATA RULE, in three halves. Two read the path: a file under a
+        Data folder, in any capitals and at any depth, and a file with a
+        survey data extension (INSPECT_DATA_EXTENSIONS). The third reads
+        the answer, because a path lies: a link in Doc can point at a
+        dataset under Data, and a .dta can be named .txt. The third half
+        shows content only for a text file and for a binary file whose
+        type is a document format this pipeline reads
+        (INSPECT_DOCUMENT_TYPES). Every other binary is answered in
+        metadata mode.
+
+        The third half names what MAY show its content, and not what may
+        not. A list of data formats is never complete: SAS7BDAT, Parquet,
+        Feather, RDS and dBase hold survey values too, and a renamed one
+        carries no extension and no folder to gate it. A gated answer
+        gives the type, the size, the checksum and a note that says why,
+        whatever mode the call asked for. Survey data values never leave
+        this computer, and a hex or strings view of a dataset shows the
+        values of real people. A document under Doc keeps every mode,
+        because read_document already sends document text to the model.
+
+        Nothing is written, and no question is asked.
+        """
+        mode = str(mode or "auto").strip().lower()
+        if mode not in file_inspect.MODES:
+            return (f"the mode must be one of {', '.join(file_inspect.MODES)}; "
+                    f"got {mode!r}.")
+        try:
+            rel = self._inspect_target(path)
+        except PermissionError as exc:
+            return str(exc)
+        note = _data_rule_note(rel)
+        asked = mode
+        if note:
+            mode = "metadata"
+        max_bytes = _whole_number(max_bytes, INSPECT_MAX_BYTES)
+        max_output_chars = _whole_number(max_output_chars,
+                                         INSPECT_MAX_OUTPUT_CHARS)
+        if type(max_output_chars) is int:
+            # The model cannot ask for more room than this tool has.
+            max_output_chars = min(max_output_chars, INSPECT_MAX_OUTPUT_CHARS)
+        try:
+            result = file_inspect.inspect_file(
+                self.root, rel, mode=mode, max_bytes=max_bytes,
+                max_output_chars=max_output_chars)
+        except file_inspect.InspectError as exc:
+            return f"inspect_file refused {path!r}. {exc}"
+        except OSError as exc:
+            return f"inspect_file could not read {path!r}: {exc}"
+        if not note:
+            # The path the model wrote is not always the file the tool
+            # read. Ask the answer itself, and when it says data, throw
+            # this answer away and take the metadata answer instead.
+            note = _answer_rule_note(result)
+            if note:
+                try:
+                    result = file_inspect.inspect_file(
+                        self.root, rel, mode="metadata", max_bytes=max_bytes,
+                        max_output_chars=max_output_chars)
+                except file_inspect.InspectError as exc:
+                    return f"inspect_file refused {path!r}. {exc}"
+                except OSError as exc:
+                    return f"inspect_file could not read {path!r}: {exc}"
+                # A metadata answer carries no content key. This drop is
+                # the second lock: a content key that a later change adds
+                # to metadata mode still cannot leave through this tool.
+                for key in INSPECT_CONTENT_KEYS:
+                    result.pop(key, None)
+        if note:
+            result["mode_requested"] = asked
+            result.setdefault("notes", []).append(note)
+        return _capped(json.dumps(result, ensure_ascii=False, default=str))
 
     def convert_document(self, path: str, confirm=input) -> str:
         """Convert one document the pipeline cannot read, after a typed yes.
@@ -3842,6 +4112,51 @@ def tool_schemas() -> list[dict]:
                     "algorithm": {"type": "string",
                                   "enum": ["sha256", "sha1", "md5", "sha512"],
                                   "description": "default sha256"},
+                },
+                "required": ["path"],
+            },
+        },
+        {
+            "name": "inspect_file",
+            "description": "Say what one file in the survey really is: its "
+                           "size, its SHA-256, the type its bytes show, "
+                           "whether the content is text or binary, and a "
+                           "bounded view of the content. Use it for a file "
+                           "no reader opens, for a name that may not match "
+                           "the content, and to tell two files apart. It is "
+                           "read-only: it never writes, renames, converts "
+                           "or unpacks. THE DATA RULE: you see the content "
+                           "of a text file and of a document (PDF, Word, "
+                           "Excel, PowerPoint, OpenDocument, RTF, an "
+                           "image). Every other binary file gives metadata "
+                           "only: its type, its size and its checksum, with "
+                           "a note that says why. A file under a Data "
+                           "folder at any depth, a file with a survey data "
+                           "extension (" +
+                           ", ".join(sorted(INSPECT_DATA_EXTENSIONS)) +
+                           ") and a link that points at either of those "
+                           "give metadata only too, whatever mode you ask "
+                           "for and whatever the name says. So a .dta "
+                           "renamed .txt gives you the facts and no "
+                           "values. Survey data values never leave this "
+                           "computer.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string",
+                             "description": "the file, relative to the survey"},
+                    "mode": {"type": "string",
+                             "enum": list(file_inspect.MODES),
+                             "description": "auto picks text or a binary "
+                                            "view by the content; default "
+                                            "auto"},
+                    "max_bytes": {"type": "integer",
+                                  "description": "content bytes to read; "
+                                                 f"default {INSPECT_MAX_BYTES}"},
+                    "max_output_chars": {
+                        "type": "integer",
+                        "description": "size of the answer; default and "
+                                       f"ceiling {INSPECT_MAX_OUTPUT_CHARS}"},
                 },
                 "required": ["path"],
             },

@@ -99,6 +99,21 @@ def test_no_legacy_mutation_submission_or_pinning_tools(tmp_path):
     assert "There is no GLD applicability input" in ra.SYSTEM
 
 
+def test_the_file_inspector_is_not_mounted(tmp_path):
+    """inspect_file belongs to the chat, not to this agent.
+
+    This agent sends only whitelisted metadata. A hex or strings view of a
+    dataset would carry the values of real people past render_payload.
+    """
+    names = {tool["name"] for tool in ra.tool_schemas()}
+    assert "inspect_file" not in names
+    tools = make_tools(tmp_path)
+    output = tools.dispatch("inspect_file", {"path": "men.dta"})
+    assert "could not complete" in output
+    assert "synthetic fixture" not in output
+    assert "sha256" not in output
+
+
 class Runner:
     def __init__(self, dispatch, steps):
         self.dispatch = dispatch
