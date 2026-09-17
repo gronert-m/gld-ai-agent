@@ -86,3 +86,240 @@ Yes, y or yeah all mean yes. Anything else means no, including Enter.
   Type yes to run the agent:    skipped: no keyboard, and --assemble-live did not arrive. No model call was made.
 
 === dataset relationships ===
+Stage 1 of 3: which datasets belong in the GLD
+15 datasets: 13 considered, 1 superseded, 1 proposed for dismissal
+
+  dataset                                                            rows     gld-shaped  verdict     note
+  -----------------------------------------------------------------  -------  ----------  ----------  ----
+  Block3-sch10--Household-Characteristics-records.dta                120,578    15 of 31  CONSIDER     [1]
+  Block31-sch10-Indebtedness-rural-labour-households-Records.dta       5,993     9 of 43  CONSIDER     [2]
+  Block4-sch10-and-10dot1-Records-combined.dta                       819,011    26 of 38  CONSIDER     [3]
+  Block4-sch10-persons-demographic-migration-records.dta             596,686    25 of 38  CONSIDER     [4]
+  Block51-sch10-and-10dot1-Records-combined.dta                      819,011    25 of 39  CONSIDER     [5]
+  Block51-sch10-Persons-usual-principal-activity-Records.dta         596,686    24 of 39  CONSIDER     [6]
+  Block52-sch10-and-10dot1-Records-combined.dta                       26,207    21 of 37  CONSIDER     [7]
+  Block52-sch10-Persons-subsidiary-activity-Records.dta               19,228    19 of 37  SUPERSEDED   [8]
+  Block53-sch10-and-10dot1-Records-combined.dta                      960,349    16 of 34  CONSIDER     [9]
+  Block53-sch10-Persons-daily-activity-time-disposition-Records.dta  700,932    18 of 36  CONSIDER    [10]
+  Block6-sch10-persons-unemployed-7daysweek-Records.dta                9,455    17 of 29  CONSIDER    [11]
+  Block71-sch10-Persons-availability-for-work-Records.dta            227,802    19 of 33  CONSIDER    [12]
+  Block72-sch10-Persons-change-of-work-Records.dta                   227,802    18 of 36  CONSIDER    [13]
+  Block8-sch10-Females-domestic-duties-Records.dta                   289,078    15 of 45  CONSIDER    [14]
+  India_occup_correspondences.dta                                        458      0 of 3  DISMISS     [15]
+
+Stage 2 of 3: how the considered datasets fit together
+  MERGE SET A
+    Block3-sch10--Household-Characteristics-records.dta  (120,578 rows)
+    Block31-sch10-Indebtedness-rural-labour-households-Records.dta  (5,993 rows)
+    Block4-sch10-and-10dot1-Records-combined.dta  (819,011 rows)
+    Block51-sch10-and-10dot1-Records-combined.dta  (819,011 rows)
+    Block52-sch10-and-10dot1-Records-combined.dta  (26,207 rows)
+    Block53-sch10-Persons-daily-activity-time-disposition-Records.dta  (700,932 rows)
+    Block53-sch10-and-10dot1-Records-combined.dta  (960,349 rows)
+    Block6-sch10-persons-unemployed-7daysweek-Records.dta  (9,455 rows)
+    Block71-sch10-Persons-availability-for-work-Records.dta  (227,802 rows)
+    Block72-sch10-Persons-change-of-work-Records.dta  (227,802 rows)
+    Block8-sch10-Females-domestic-duties-Records.dta  (289,078 rows)
+  MERGE SET B
+    Block4-sch10-persons-demographic-migration-records.dta  (596,686 rows)
+    Block51-sch10-Persons-usual-principal-activity-Records.dta  (596,686 rows)
+
+Stage 3 of 3: what links them
+  Block3-sch10--Household-Characteristics-records.dta + Block31-sch10-Indebtedness-rural-labour-households-Records.dta  on Key_hhold  (100.0% of ids match, 1:1)
+  Block3-sch10--Household-Characteristics-records.dta + Block4-sch10-and-10dot1-Records-combined.dta  on Key_Hhold  (99.8% of ids match, 1:m)
+  Block3-sch10--Household-Characteristics-records.dta + Block51-sch10-and-10dot1-Records-combined.dta  on Key_Hhold  (99.8% of ids match, 1:m)
+  Block3-sch10--Household-Characteristics-records.dta + Block52-sch10-and-10dot1-Records-combined.dta  on Key_Hhold  (73.1% of ids match, 1:m)
+  Block3-sch10--Household-Characteristics-records.dta + Block53-sch10-Persons-daily-activity-time-disposition-Records.dta  on Key_Hhold  (99.8% of ids match, 1:m)
+  Block31-sch10-Indebtedness-rural-labour-households-Records.dta + Block4-sch10-and-10dot1-Records-combined.dta  on Key_Hhold  (100.0% of ids match, 1:m)
+  Block31-sch10-Indebtedness-rural-labour-households-Records.dta + Block51-sch10-and-10dot1-Records-combined.dta  on Key_Hhold  (100.0% of ids match, 1:m)
+  Block31-sch10-Indebtedness-rural-labour-households-Records.dta + Block53-sch10-Persons-daily-activity-time-disposition-Records.dta  on Key_Hhold  (100.0% of ids match, 1:m)
+  Block4-sch10-and-10dot1-Records-combined.dta + Block51-sch10-and-10dot1-Records-combined.dta  on Key_prsn  (99.9% of ids match, 1:1)
+  Block4-sch10-and-10dot1-Records-combined.dta + Block52-sch10-and-10dot1-Records-combined.dta  on Key_Prsn  (99.8% of ids match, 1:m)
+  Block4-sch10-and-10dot1-Records-combined.dta + Block53-sch10-Persons-daily-activity-time-disposition-Records.dta  on Key_PRSN  (99.8% of ids match, 1:m)
+  Block4-sch10-persons-demographic-migration-records.dta + Block51-sch10-Persons-usual-principal-activity-Records.dta  on Key_prsn  (100.0% of ids match, 1:1)
+  Block51-sch10-and-10dot1-Records-combined.dta + Block52-sch10-and-10dot1-Records-combined.dta  on Key_Prsn  (100.0% of ids match, 1:m)
+  Block51-sch10-and-10dot1-Records-combined.dta + Block53-sch10-Persons-daily-activity-time-disposition-Records.dta  on Key_PRSN  (100.0% of ids match, 1:m)
+  Block52-sch10-and-10dot1-Records-combined.dta + Block53-sch10-Persons-daily-activity-time-disposition-Records.dta  on Key_PRSN  (73.5% of ids match, m:m)
+  Block53-sch10-and-10dot1-Records-combined.dta + Block53-sch10-Persons-daily-activity-time-disposition-Records.dta  on Key_acty_Slno  (100.0% of ids match, 1:1)
+  Block53-sch10-and-10dot1-Records-combined.dta + Block6-sch10-persons-unemployed-7daysweek-Records.dta  on Key_Prsn_slno  (99.7% of ids match, m:m)
+  Block53-sch10-and-10dot1-Records-combined.dta + Block71-sch10-Persons-availability-for-work-Records.dta  on Key_prsn_slno  (99.8% of ids match, m:1)
+  Block53-sch10-and-10dot1-Records-combined.dta + Block72-sch10-Persons-change-of-work-Records.dta  on Key_Prsn_slno  (99.8% of ids match, m:1)
+  Block53-sch10-and-10dot1-Records-combined.dta + Block8-sch10-Females-domestic-duties-Records.dta  on Key_Prsn_slno  (99.8% of ids match, m:1)
+  Block71-sch10-Persons-availability-for-work-Records.dta + Block72-sch10-Persons-change-of-work-Records.dta  on Key_Prsn_slno  (100.0% of ids match, 1:1)
+  [16] Block3-sch10--Household-Characteristics-records.dta and Block4-sch10-and-10dot1-Records-combined.dta match on Key_Hhold for 99.8% of ids; about 193 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [17] Block3-sch10--Household-Characteristics-records.dta and Block51-sch10-and-10dot1-Records-combined.dta match on Key_Hhold for 99.8% of ids; about 193 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [18] Block3-sch10--Household-Characteristics-records.dta and Block52-sch10-and-10dot1-Records-combined.dta match on Key_Hhold for 73.1% of ids; about 4983 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [19] Block3-sch10--Household-Characteristics-records.dta and Block53-sch10-Persons-daily-activity-time-disposition-Records.dta match on Key_Hhold for 99.8% of ids; about 193 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [20] Block4-sch10-and-10dot1-Records-combined.dta and Block51-sch10-and-10dot1-Records-combined.dta match on Key_prsn for 99.9% of ids; about 1147 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [21] Block4-sch10-and-10dot1-Records-combined.dta and Block52-sch10-and-10dot1-Records-combined.dta match on Key_Prsn for 99.8% of ids; about 53 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [22] Block4-sch10-and-10dot1-Records-combined.dta and Block53-sch10-Persons-daily-activity-time-disposition-Records.dta match on Key_PRSN for 99.8% of ids; about 1134 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [23] Block52-sch10-and-10dot1-Records-combined.dta and Block53-sch10-Persons-daily-activity-time-disposition-Records.dta match on Key_PRSN for 73.5% of ids; about 6364 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [24] Block53-sch10-and-10dot1-Records-combined.dta and Block6-sch10-persons-unemployed-7daysweek-Records.dta match on Key_Prsn_slno for 99.7% of ids; about 29 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [25] Block53-sch10-and-10dot1-Records-combined.dta and Block71-sch10-Persons-availability-for-work-Records.dta match on Key_prsn_slno for 99.8% of ids; about 364 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [26] Block53-sch10-and-10dot1-Records-combined.dta and Block72-sch10-Persons-change-of-work-Records.dta match on Key_Prsn_slno for 99.8% of ids; about 364 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [27] Block53-sch10-and-10dot1-Records-combined.dta and Block8-sch10-Females-domestic-duties-Records.dta match on Key_Prsn_slno for 99.8% of ids; about 578 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [28] Block3-sch10--Household-Characteristics-records.dta and Block4-sch10-persons-demographic-migration-records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_hhold, Nss, Region, Sub_round, Sub_sample
+  [29] Block3-sch10--Household-Characteristics-records.dta and Block51-sch10-Persons-usual-principal-activity-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_hhold, Nss, Region, Sub_round, Sub_sample
+  [30] Block3-sch10--Household-Characteristics-records.dta and Block6-sch10-persons-unemployed-7daysweek-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Nss, Region, Sub_round, Sub_sample, fsu_no
+  [31] Block3-sch10--Household-Characteristics-records.dta and Block6-sch10-persons-unemployed-7daysweek-Records.dta share fsu_no with 100% of values in common, but neither side is unique on it (an m:m shape): no merge is proposed. A person decides what the pair means.
+  [32] Block31-sch10-Indebtedness-rural-labour-households-Records.dta and Block4-sch10-persons-demographic-migration-records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_hhold, Nss, Region, Sub_sample, sub_round
+  [33] Block31-sch10-Indebtedness-rural-labour-households-Records.dta and Block51-sch10-Persons-usual-principal-activity-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_hhold, Nss, Region, Sub_sample, sub_round
+  [34] Block31-sch10-Indebtedness-rural-labour-households-Records.dta and Block52-sch10-and-10dot1-Records-combined.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_hhold, Nss, Region, Sub_sample, fsu_no, sub_round
+  [35] Block31-sch10-Indebtedness-rural-labour-households-Records.dta and Block52-sch10-and-10dot1-Records-combined.dta share fsu_no with 56% of values in common, but neither side is unique on it (an m:m shape): no merge is proposed. A person decides what the pair means.
+  [36] Block31-sch10-Indebtedness-rural-labour-households-Records.dta and Block6-sch10-persons-unemployed-7daysweek-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Nss, Region, Sub_sample, fsu_no, sub_round
+  [37] Block4-sch10-and-10dot1-Records-combined.dta and Block4-sch10-persons-demographic-migration-records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: B4_q3, B4_q7, Key_Hhold, Key_prsn, Nss, Sub_sample
+  [38] Block4-sch10-and-10dot1-Records-combined.dta and Block51-sch10-Persons-usual-principal-activity-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_Hhold, Key_prsn, Nss, Region, Sub_sample, sub_round
+  [39] Block4-sch10-persons-demographic-migration-records.dta and Block51-sch10-and-10dot1-Records-combined.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Nss, Region, Sub_sample, key_Hhold, key_prsn, sub_round
+  [40] Block4-sch10-persons-demographic-migration-records.dta and Block52-sch10-and-10dot1-Records-combined.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Nss, Region, Sub_sample, key_Hhold, key_prsn, sub_round
+  [41] Block4-sch10-persons-demographic-migration-records.dta and Block53-sch10-Persons-daily-activity-time-disposition-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Nss, Region, Sub_sample, key_Hhold, key_prsn, sub_round
+  [42] Block51-sch10-and-10dot1-Records-combined.dta and Block51-sch10-Persons-usual-principal-activity-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: B51_q3, Key_Hhold, Key_prsn, Nss, Region, Sub_sample
+  [43] Block51-sch10-Persons-usual-principal-activity-Records.dta and Block52-sch10-and-10dot1-Records-combined.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_hhold, Key_prsn, Nss, Region, Sub_sample, sub_round
+  [44] Block51-sch10-Persons-usual-principal-activity-Records.dta and Block53-sch10-Persons-daily-activity-time-disposition-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_hhold, Key_prsn, Nss, Region, Sub_sample, sub_round
+  [45] Block52-sch10-and-10dot1-Records-combined.dta and Block6-sch10-persons-unemployed-7daysweek-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Nss, Region, Sub_sample, fsu_no, sub_round
+  [46] Block6-sch10-persons-unemployed-7daysweek-Records.dta and Block71-sch10-Persons-availability-for-work-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_Hhold_slno, Key_Prsn_slno, Nss, Region, Sub_sample, sub_round
+  [47] Block6-sch10-persons-unemployed-7daysweek-Records.dta and Block71-sch10-Persons-availability-for-work-Records.dta share Key_Hhold_slno with 94% of values in common, but neither side is unique on it (an m:m shape): no merge is proposed. A person decides what the pair means.
+  [48] Block6-sch10-persons-unemployed-7daysweek-Records.dta and Block72-sch10-Persons-change-of-work-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_Hhold_slno, Key_Prsn_slno, Nss, Region, Sub_sample, sub_round
+  [49] Block6-sch10-persons-unemployed-7daysweek-Records.dta and Block72-sch10-Persons-change-of-work-Records.dta share Key_Hhold_slno with 94% of values in common, but neither side is unique on it (an m:m shape): no merge is proposed. A person decides what the pair means.
+  [50] Block6-sch10-persons-unemployed-7daysweek-Records.dta and Block8-sch10-Females-domestic-duties-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_Hhold_slno, Key_Prsn_slno, Nss, Region, Sub_sample, sub_round
+  [51] Block6-sch10-persons-unemployed-7daysweek-Records.dta and Block8-sch10-Females-domestic-duties-Records.dta share Key_Hhold_slno with 98% of values in common, but neither side is unique on it (an m:m shape): no merge is proposed. A person decides what the pair means.
+  [52] Block71-sch10-Persons-availability-for-work-Records.dta and Block8-sch10-Females-domestic-duties-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_hhold_slno, Key_prsn_slno, Nss, Region, Sub_sample, sub_round
+  [53] Block71-sch10-Persons-availability-for-work-Records.dta and Block8-sch10-Females-domestic-duties-Records.dta share Key_hhold_slno with 96% of values in common, but neither side is unique on it (an m:m shape): no merge is proposed. A person decides what the pair means.
+  [54] Block72-sch10-Persons-change-of-work-Records.dta and Block8-sch10-Females-domestic-duties-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_Hhold_slno, Key_Prsn_slno, Nss, Region, Sub_sample, sub_round
+  [55] Block72-sch10-Persons-change-of-work-Records.dta and Block8-sch10-Females-domestic-duties-Records.dta share Key_Hhold_slno with 96% of values in common, but neither side is unique on it (an m:m shape): no merge is proposed. A person decides what the pair means.
+  [56] Block3-sch10--Household-Characteristics-records.dta names its id Key_hhold where Block4-sch10-and-10dot1-Records-combined.dta says Key_Hhold, and 100% of the values match. Rename Key_hhold to Key_Hhold before the merge.
+  [57] Block3-sch10--Household-Characteristics-records.dta names its id Key_hhold where Block51-sch10-and-10dot1-Records-combined.dta says Key_Hhold, and 100% of the values match. Rename Key_hhold to Key_Hhold before the merge.
+  [58] Block3-sch10--Household-Characteristics-records.dta names its id Key_hhold where Block52-sch10-and-10dot1-Records-combined.dta says Key_Hhold, and 73% of the values match. Rename Key_hhold to Key_Hhold before the merge.
+  [59] Block3-sch10--Household-Characteristics-records.dta names its id Key_hhold where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_Hhold, and 100% of the values match. Rename Key_hhold to Key_Hhold before the merge.
+  [60] Block31-sch10-Indebtedness-rural-labour-households-Records.dta names its id Key_hhold where Block4-sch10-and-10dot1-Records-combined.dta says Key_Hhold, and 100% of the values match. Rename Key_hhold to Key_Hhold before the merge.
+  [61] Block31-sch10-Indebtedness-rural-labour-households-Records.dta names its id Key_hhold where Block51-sch10-and-10dot1-Records-combined.dta says Key_Hhold, and 100% of the values match. Rename Key_hhold to Key_Hhold before the merge.
+  [62] Block31-sch10-Indebtedness-rural-labour-households-Records.dta names its id Key_hhold where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_Hhold, and 100% of the values match. Rename Key_hhold to Key_Hhold before the merge.
+  [63] Block4-sch10-and-10dot1-Records-combined.dta names its id Key_prsn where Block52-sch10-and-10dot1-Records-combined.dta says Key_Prsn, and 100% of the values match. Rename Key_prsn to Key_Prsn before the merge.
+  [64] Block4-sch10-and-10dot1-Records-combined.dta names its id Key_prsn where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_PRSN, and 100% of the values match. Rename Key_prsn to Key_PRSN before the merge.
+  [65] Block4-sch10-persons-demographic-migration-records.dta names its id key_prsn where Block51-sch10-Persons-usual-principal-activity-Records.dta says Key_prsn, and 100% of the values match. Rename key_prsn to Key_prsn before the merge.
+  [66] Block51-sch10-and-10dot1-Records-combined.dta names its id Key_prsn where Block52-sch10-and-10dot1-Records-combined.dta says Key_Prsn, and 100% of the values match. Rename Key_prsn to Key_Prsn before the merge.
+  [67] Block51-sch10-and-10dot1-Records-combined.dta names its id Key_prsn where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_PRSN, and 100% of the values match. Rename Key_prsn to Key_PRSN before the merge.
+  [68] Block52-sch10-and-10dot1-Records-combined.dta names its id Key_Prsn where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_PRSN, and 74% of the values match. Rename Key_Prsn to Key_PRSN before the merge.
+  [69] Block53-sch10-and-10dot1-Records-combined.dta names its id Key_acty_slno where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_acty_Slno, and 100% of the values match. Rename Key_acty_slno to Key_acty_Slno before the merge.
+  [70] Block53-sch10-and-10dot1-Records-combined.dta names its id Key_prsn_slno where Block6-sch10-persons-unemployed-7daysweek-Records.dta says Key_Prsn_slno, and 100% of the values match. Rename Key_prsn_slno to Key_Prsn_slno before the merge.
+  [71] Block53-sch10-and-10dot1-Records-combined.dta names its id Key_prsn_slno where Block72-sch10-Persons-change-of-work-Records.dta says Key_Prsn_slno, and 100% of the values match. Rename Key_prsn_slno to Key_Prsn_slno before the merge.
+  [72] Block53-sch10-and-10dot1-Records-combined.dta names its id Key_prsn_slno where Block8-sch10-Females-domestic-duties-Records.dta says Key_Prsn_slno, and 100% of the values match. Rename Key_prsn_slno to Key_Prsn_slno before the merge.
+  [73] Block71-sch10-Persons-availability-for-work-Records.dta names its id Key_prsn_slno where Block72-sch10-Persons-change-of-work-Records.dta says Key_Prsn_slno, and 100% of the values match. Rename Key_prsn_slno to Key_Prsn_slno before the merge.
+  [74] Assembly set A: Block52-sch10-and-10dot1-Records-combined.dta: current-frame uniqueness is not established on a measured joining key (m:m or lost after an outer merge); not merged; review the grain.
+  [75] Assembly set A: Block6-sch10-persons-unemployed-7daysweek-Records.dta: current-frame uniqueness is not established on a measured joining key (m:m or lost after an outer merge); not merged; review the grain.
+Notes (75)
+  [1] Block3-sch10--Household-Characteristics-records.dta: 15 GLD-shaped variable(s); first: Sector, two codes ['1', '2'] split 59%/41%: the shape of a GLD yes-no variable
+  [2] Block31-sch10-Indebtedness-rural-labour-households-Records.dta: 9 GLD-shaped variable(s); first: Region, 7 integer codes, every code on 5+ rows: the shape of a stratum or cluster
+  [3] Block4-sch10-and-10dot1-Records-combined.dta: 26 GLD-shaped variable(s); first: Sector, two codes ['1', '2'] split 62%/38%: the shape of a GLD yes-no variable
+  [4] Block4-sch10-persons-demographic-migration-records.dta: 25 GLD-shaped variable(s); first: Sector, two codes ['1', '2'] split 62%/38%: the shape of a GLD yes-no variable
+  [5] Block51-sch10-and-10dot1-Records-combined.dta: 25 GLD-shaped variable(s); first: Sector, two codes ['1', '2'] split 62%/38%: the shape of a GLD yes-no variable
+  [6] Block51-sch10-Persons-usual-principal-activity-Records.dta: 24 GLD-shaped variable(s); first: Sector, two codes ['1', '2'] split 62%/38%: the shape of a GLD yes-no variable
+  [7] Block52-sch10-and-10dot1-Records-combined.dta: 21 GLD-shaped variable(s); first: Region, 7 integer codes, every code on 5+ rows: the shape of a stratum or cluster
+  [8] Block52-sch10-Persons-subsidiary-activity-Records.dta: Block52-sch10-and-10dot1-Records-combined.dta holds the same people (92% of the smaller file's variables are in it) with 37 variables to 37 and 26,207 rows to 19,228, and every shared column agrees on the sampled shared ids. Keep the fuller one.
+  [9] Block53-sch10-and-10dot1-Records-combined.dta: 16 GLD-shaped variable(s); first: Sector, two codes ['1', '2'] split 63%/37%: the shape of a GLD yes-no variable
+  [10] Block53-sch10-Persons-daily-activity-time-disposition-Records.dta: 18 GLD-shaped variable(s); first: Sector, two codes ['1', '2'] split 63%/37%: the shape of a GLD yes-no variable
+  [11] Block6-sch10-persons-unemployed-7daysweek-Records.dta: 17 GLD-shaped variable(s); first: Sector, two codes ['1', '2'] split 50%/50%: the shape of a GLD yes-no variable
+  [12] Block71-sch10-Persons-availability-for-work-Records.dta: 19 GLD-shaped variable(s); first: Sector, two codes ['1', '2'] split 67%/33%: the shape of a GLD yes-no variable
+  [13] Block72-sch10-Persons-change-of-work-Records.dta: 18 GLD-shaped variable(s); first: Sector, two codes ['1', '2'] split 67%/33%: the shape of a GLD yes-no variable
+  [14] Block8-sch10-Females-domestic-duties-Records.dta: 15 GLD-shaped variable(s); first: Sector, two codes ['1', '2'] split 63%/37%: the shape of a GLD yes-no variable
+  [15] India_occup_correspondences.dta: no variable has a GLD shape (no weight, age, sex-like code or stratum) and no id links it to a considered dataset (id-shaped: nco_68). A lookup table or an extract, not a source.
+  [16] Block3-sch10--Household-Characteristics-records.dta and Block4-sch10-and-10dot1-Records-combined.dta match on Key_Hhold for 99.8% of ids; about 193 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [17] Block3-sch10--Household-Characteristics-records.dta and Block51-sch10-and-10dot1-Records-combined.dta match on Key_Hhold for 99.8% of ids; about 193 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [18] Block3-sch10--Household-Characteristics-records.dta and Block52-sch10-and-10dot1-Records-combined.dta match on Key_Hhold for 73.1% of ids; about 4983 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [19] Block3-sch10--Household-Characteristics-records.dta and Block53-sch10-Persons-daily-activity-time-disposition-Records.dta match on Key_Hhold for 99.8% of ids; about 193 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [20] Block4-sch10-and-10dot1-Records-combined.dta and Block51-sch10-and-10dot1-Records-combined.dta match on Key_prsn for 99.9% of ids; about 1147 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [21] Block4-sch10-and-10dot1-Records-combined.dta and Block52-sch10-and-10dot1-Records-combined.dta match on Key_Prsn for 99.8% of ids; about 53 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [22] Block4-sch10-and-10dot1-Records-combined.dta and Block53-sch10-Persons-daily-activity-time-disposition-Records.dta match on Key_PRSN for 99.8% of ids; about 1134 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [23] Block52-sch10-and-10dot1-Records-combined.dta and Block53-sch10-Persons-daily-activity-time-disposition-Records.dta match on Key_PRSN for 73.5% of ids; about 6364 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [24] Block53-sch10-and-10dot1-Records-combined.dta and Block6-sch10-persons-unemployed-7daysweek-Records.dta match on Key_Prsn_slno for 99.7% of ids; about 29 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [25] Block53-sch10-and-10dot1-Records-combined.dta and Block71-sch10-Persons-availability-for-work-Records.dta match on Key_prsn_slno for 99.8% of ids; about 364 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [26] Block53-sch10-and-10dot1-Records-combined.dta and Block72-sch10-Persons-change-of-work-Records.dta match on Key_Prsn_slno for 99.8% of ids; about 364 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [27] Block53-sch10-and-10dot1-Records-combined.dta and Block8-sch10-Females-domestic-duties-Records.dta match on Key_Prsn_slno for 99.8% of ids; about 578 id(s) on the smaller side match nothing. Merge and list the orphans.
+  [28] Block3-sch10--Household-Characteristics-records.dta and Block4-sch10-persons-demographic-migration-records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_hhold, Nss, Region, Sub_round, Sub_sample
+  [29] Block3-sch10--Household-Characteristics-records.dta and Block51-sch10-Persons-usual-principal-activity-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_hhold, Nss, Region, Sub_round, Sub_sample
+  [30] Block3-sch10--Household-Characteristics-records.dta and Block6-sch10-persons-unemployed-7daysweek-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Nss, Region, Sub_round, Sub_sample, fsu_no
+  [31] Block3-sch10--Household-Characteristics-records.dta and Block6-sch10-persons-unemployed-7daysweek-Records.dta share fsu_no with 100% of values in common, but neither side is unique on it (an m:m shape): no merge is proposed. A person decides what the pair means.
+  [32] Block31-sch10-Indebtedness-rural-labour-households-Records.dta and Block4-sch10-persons-demographic-migration-records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_hhold, Nss, Region, Sub_sample, sub_round
+  [33] Block31-sch10-Indebtedness-rural-labour-households-Records.dta and Block51-sch10-Persons-usual-principal-activity-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_hhold, Nss, Region, Sub_sample, sub_round
+  [34] Block31-sch10-Indebtedness-rural-labour-households-Records.dta and Block52-sch10-and-10dot1-Records-combined.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_hhold, Nss, Region, Sub_sample, fsu_no, sub_round
+  [35] Block31-sch10-Indebtedness-rural-labour-households-Records.dta and Block52-sch10-and-10dot1-Records-combined.dta share fsu_no with 56% of values in common, but neither side is unique on it (an m:m shape): no merge is proposed. A person decides what the pair means.
+  [36] Block31-sch10-Indebtedness-rural-labour-households-Records.dta and Block6-sch10-persons-unemployed-7daysweek-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Nss, Region, Sub_sample, fsu_no, sub_round
+  [37] Block4-sch10-and-10dot1-Records-combined.dta and Block4-sch10-persons-demographic-migration-records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: B4_q3, B4_q7, Key_Hhold, Key_prsn, Nss, Sub_sample
+  [38] Block4-sch10-and-10dot1-Records-combined.dta and Block51-sch10-Persons-usual-principal-activity-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_Hhold, Key_prsn, Nss, Region, Sub_sample, sub_round
+  [39] Block4-sch10-persons-demographic-migration-records.dta and Block51-sch10-and-10dot1-Records-combined.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Nss, Region, Sub_sample, key_Hhold, key_prsn, sub_round
+  [40] Block4-sch10-persons-demographic-migration-records.dta and Block52-sch10-and-10dot1-Records-combined.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Nss, Region, Sub_sample, key_Hhold, key_prsn, sub_round
+  [41] Block4-sch10-persons-demographic-migration-records.dta and Block53-sch10-Persons-daily-activity-time-disposition-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Nss, Region, Sub_sample, key_Hhold, key_prsn, sub_round
+  [42] Block51-sch10-and-10dot1-Records-combined.dta and Block51-sch10-Persons-usual-principal-activity-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: B51_q3, Key_Hhold, Key_prsn, Nss, Region, Sub_sample
+  [43] Block51-sch10-Persons-usual-principal-activity-Records.dta and Block52-sch10-and-10dot1-Records-combined.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_hhold, Key_prsn, Nss, Region, Sub_sample, sub_round
+  [44] Block51-sch10-Persons-usual-principal-activity-Records.dta and Block53-sch10-Persons-daily-activity-time-disposition-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_hhold, Key_prsn, Nss, Region, Sub_sample, sub_round
+  [45] Block52-sch10-and-10dot1-Records-combined.dta and Block6-sch10-persons-unemployed-7daysweek-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Nss, Region, Sub_sample, fsu_no, sub_round
+  [46] Block6-sch10-persons-unemployed-7daysweek-Records.dta and Block71-sch10-Persons-availability-for-work-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_Hhold_slno, Key_Prsn_slno, Nss, Region, Sub_sample, sub_round
+  [47] Block6-sch10-persons-unemployed-7daysweek-Records.dta and Block71-sch10-Persons-availability-for-work-Records.dta share Key_Hhold_slno with 94% of values in common, but neither side is unique on it (an m:m shape): no merge is proposed. A person decides what the pair means.
+  [48] Block6-sch10-persons-unemployed-7daysweek-Records.dta and Block72-sch10-Persons-change-of-work-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_Hhold_slno, Key_Prsn_slno, Nss, Region, Sub_sample, sub_round
+  [49] Block6-sch10-persons-unemployed-7daysweek-Records.dta and Block72-sch10-Persons-change-of-work-Records.dta share Key_Hhold_slno with 94% of values in common, but neither side is unique on it (an m:m shape): no merge is proposed. A person decides what the pair means.
+  [50] Block6-sch10-persons-unemployed-7daysweek-Records.dta and Block8-sch10-Females-domestic-duties-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_Hhold_slno, Key_Prsn_slno, Nss, Region, Sub_sample, sub_round
+  [51] Block6-sch10-persons-unemployed-7daysweek-Records.dta and Block8-sch10-Females-domestic-duties-Records.dta share Key_Hhold_slno with 98% of values in common, but neither side is unique on it (an m:m shape): no merge is proposed. A person decides what the pair means.
+  [52] Block71-sch10-Persons-availability-for-work-Records.dta and Block8-sch10-Females-domestic-duties-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_hhold_slno, Key_prsn_slno, Nss, Region, Sub_sample, sub_round
+  [53] Block71-sch10-Persons-availability-for-work-Records.dta and Block8-sch10-Females-domestic-duties-Records.dta share Key_hhold_slno with 96% of values in common, but neither side is unique on it (an m:m shape): no merge is proposed. A person decides what the pair means.
+  [54] Block72-sch10-Persons-change-of-work-Records.dta and Block8-sch10-Females-domestic-duties-Records.dta: single columns and pairs of columns were searched and no key links them; a key of three or more columns may exist among: Key_Hhold_slno, Key_Prsn_slno, Nss, Region, Sub_sample, sub_round
+  [55] Block72-sch10-Persons-change-of-work-Records.dta and Block8-sch10-Females-domestic-duties-Records.dta share Key_Hhold_slno with 96% of values in common, but neither side is unique on it (an m:m shape): no merge is proposed. A person decides what the pair means.
+  [56] Block3-sch10--Household-Characteristics-records.dta names its id Key_hhold where Block4-sch10-and-10dot1-Records-combined.dta says Key_Hhold, and 100% of the values match. Rename Key_hhold to Key_Hhold before the merge.
+  [57] Block3-sch10--Household-Characteristics-records.dta names its id Key_hhold where Block51-sch10-and-10dot1-Records-combined.dta says Key_Hhold, and 100% of the values match. Rename Key_hhold to Key_Hhold before the merge.
+  [58] Block3-sch10--Household-Characteristics-records.dta names its id Key_hhold where Block52-sch10-and-10dot1-Records-combined.dta says Key_Hhold, and 73% of the values match. Rename Key_hhold to Key_Hhold before the merge.
+  [59] Block3-sch10--Household-Characteristics-records.dta names its id Key_hhold where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_Hhold, and 100% of the values match. Rename Key_hhold to Key_Hhold before the merge.
+  [60] Block31-sch10-Indebtedness-rural-labour-households-Records.dta names its id Key_hhold where Block4-sch10-and-10dot1-Records-combined.dta says Key_Hhold, and 100% of the values match. Rename Key_hhold to Key_Hhold before the merge.
+  [61] Block31-sch10-Indebtedness-rural-labour-households-Records.dta names its id Key_hhold where Block51-sch10-and-10dot1-Records-combined.dta says Key_Hhold, and 100% of the values match. Rename Key_hhold to Key_Hhold before the merge.
+  [62] Block31-sch10-Indebtedness-rural-labour-households-Records.dta names its id Key_hhold where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_Hhold, and 100% of the values match. Rename Key_hhold to Key_Hhold before the merge.
+  [63] Block4-sch10-and-10dot1-Records-combined.dta names its id Key_prsn where Block52-sch10-and-10dot1-Records-combined.dta says Key_Prsn, and 100% of the values match. Rename Key_prsn to Key_Prsn before the merge.
+  [64] Block4-sch10-and-10dot1-Records-combined.dta names its id Key_prsn where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_PRSN, and 100% of the values match. Rename Key_prsn to Key_PRSN before the merge.
+  [65] Block4-sch10-persons-demographic-migration-records.dta names its id key_prsn where Block51-sch10-Persons-usual-principal-activity-Records.dta says Key_prsn, and 100% of the values match. Rename key_prsn to Key_prsn before the merge.
+  [66] Block51-sch10-and-10dot1-Records-combined.dta names its id Key_prsn where Block52-sch10-and-10dot1-Records-combined.dta says Key_Prsn, and 100% of the values match. Rename Key_prsn to Key_Prsn before the merge.
+  [67] Block51-sch10-and-10dot1-Records-combined.dta names its id Key_prsn where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_PRSN, and 100% of the values match. Rename Key_prsn to Key_PRSN before the merge.
+  [68] Block52-sch10-and-10dot1-Records-combined.dta names its id Key_Prsn where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_PRSN, and 74% of the values match. Rename Key_Prsn to Key_PRSN before the merge.
+  [69] Block53-sch10-and-10dot1-Records-combined.dta names its id Key_acty_slno where Block53-sch10-Persons-daily-activity-time-disposition-Records.dta says Key_acty_Slno, and 100% of the values match. Rename Key_acty_slno to Key_acty_Slno before the merge.
+  [70] Block53-sch10-and-10dot1-Records-combined.dta names its id Key_prsn_slno where Block6-sch10-persons-unemployed-7daysweek-Records.dta says Key_Prsn_slno, and 100% of the values match. Rename Key_prsn_slno to Key_Prsn_slno before the merge.
+  [71] Block53-sch10-and-10dot1-Records-combined.dta names its id Key_prsn_slno where Block72-sch10-Persons-change-of-work-Records.dta says Key_Prsn_slno, and 100% of the values match. Rename Key_prsn_slno to Key_Prsn_slno before the merge.
+  [72] Block53-sch10-and-10dot1-Records-combined.dta names its id Key_prsn_slno where Block8-sch10-Females-domestic-duties-Records.dta says Key_Prsn_slno, and 100% of the values match. Rename Key_prsn_slno to Key_Prsn_slno before the merge.
+  [73] Block71-sch10-Persons-availability-for-work-Records.dta names its id Key_prsn_slno where Block72-sch10-Persons-change-of-work-Records.dta says Key_Prsn_slno, and 100% of the values match. Rename Key_prsn_slno to Key_Prsn_slno before the merge.
+  [74] Assembly set A: Block52-sch10-and-10dot1-Records-combined.dta: current-frame uniqueness is not established on a measured joining key (m:m or lost after an outer merge); not merged; review the grain.
+  [75] Assembly set A: Block6-sch10-persons-unemployed-7daysweek-Records.dta: current-frame uniqueness is not established on a measured joining key (m:m or lost after an outer merge); not merged; review the grain.
+
+See Y:\metadata\dataset_relationships.md
+Proposed assembly: Y:\metadata\DatasetAssembly_PROPOSED.do (a proposal; its save is commented out)
+Verification twin: Y:\metadata\DatasetAssembly_VERIFY.do (the same assembly, emitted to measure; its save is commented out)
+
+=== dataset interpretation ===
+The shape check left 2 groups of datasets unconnected. Ask the model to read the documents and interpret each dataset and the relationships between them? This is a billable call: at most one model call for the whole survey, plus the adapter's own retry budget.
+
+Yes, y or yeah all mean yes. Anything else means no, including Enter.
+  Type yes to ask the model:    skipped: no keyboard, and --interpret-live did not arrive. No model call was made.
+
+=== applicability finalize ===
+   membership: 13 dataset(s) in the assembly, 2 outside it; 0 pin(s) applied.
+   ind_1999_eus_raw_harmonizer_workbook.xlsx: 36 row(s) filled, 0 human decision(s) kept.
+
+=== assembly verification ===
+RUN DatasetAssembly_VERIFY.do in Stata against the real data.
+
+Free and local: no model call is made.
+The twin reads the raw datasets and saves nothing real;
+every save in it targets a tempfile, and the final save
+is a comment.
+The run is killed after 20m00s and the pipeline goes on.
+
+Yes, y or yeah all mean yes. Anything else means no, including Enter.
+  Type yes to verify the proposed assembly by running it:    skipped: not confirmed. Nothing was run.
+
+=== summary ===
+
+  state   step                             what it found                                                                                     time
+  ------  -------------------------------  ------------------------------------------------------------------------------------------------  ------
+  ok      variable and categories profile  15 dataset(s) profiled                                                                             7m37s
+  review  variable completeness            15 dataset(s), 243 unresolved                                                                      6m36s
+  skip    label proposals                  not confirmed
+  review  variable applicability           10 closed, 32 provisional, 108 open of 150 concept(s), 12 conflict(s); 36 workbook row(s) filled  10m28s
+  skip    assembly agent                   no keyboard and no flag
+  review  dataset relationships            15 datasets, 1 to dismiss, 1 superseded, 60 issue(s)                                              35m43s
+  skip    dataset interpretation           no keyboard and no flag
+  skip    assembly verification            not confirmed
+
+Preparation checks completed. 3 step(s) need review; 4 skipped. Reports are under C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\IND\IND_1999_EUS\IND_1999_EUS_V01_M_V06_A_GLD\Work\harmonization-readiness
