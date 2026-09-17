@@ -821,7 +821,7 @@ def _model_bound_files(doc_dir: Path | str, contracts: Any) -> list[Any]:
     gate's count and the re-read's cost never disagree. The records
     carry name and sha256, which is what ``provider.misses`` keys on.
     """
-    manifest = intake_mod.scan(doc_dir, contracts.readme_filename())
+    manifest = intake_mod.scan(doc_dir, contracts.readme_filename(), contracts)
     return [rec for rec in manifest.files
             if run_read_path.needs_the_model(
                 rec.name, readability_mod.rate(rec.path), contracts)]

@@ -257,8 +257,13 @@ def questionnaire_answer(rows: list[dict[str, Any]], manifest: IntakeManifest,
     report that may hold the instrument as an annex. That is a suggestion for
     a person to check, never a claim that the document contains it.
     """
+    # A subfolder file taken into intake is treated as unfiled until it is
+    # settled, so it must not also count as filed here: its row below is
+    # the one place it counts.
+    located = {rec.name for rec in manifest.files
+               if getattr(rec, "location", "Doc") == QUESTIONNAIRES}
     filed = [n for n in manifest.subfolder_files.get(QUESTIONNAIRES, [])
-             if "_Q-" in n]
+             if "_Q-" in n and n not in located]
     classified = [r for r in rows if r.get("type") == "questionnaire"]
     usable = [r for r in classified if actions.get(r["original_filename"]) == "AF"]
     pending = [r for r in classified if actions.get(r["original_filename"]) != "AF"]
@@ -858,6 +863,23 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
             "destination": dest,
             "sentence": f"Rename {current} to {proposed} and file it into {dest}.",
         }
+        location = str(row.get("location") or "Doc")
+        if location != "Doc":
+            # A file intake took from a Doc subfolder because its name
+            # does not follow the naming convention. The kind stays
+            # "rename" so every consumer keeps routing the step; the
+            # location rides along so the stale check and the chat look
+            # in the right folder, and the sentence says what really
+            # happens: a rename in place, or a move to the other folder.
+            step["location"] = location
+            if Path(dest).name == Path(location).name:
+                step["sentence"] = (f"Rename {location}/{current} to "
+                                    f"{proposed} in place: the name does "
+                                    "not follow the naming convention.")
+            else:
+                step["sentence"] = (f"Move {location}/{current} to {dest} "
+                                    f"as {proposed}: it is filed in the "
+                                    "wrong folder.")
         if row.get("name_already_aligned"):
             # The kind stays "rename" so the stale checks, the consent
             # loop, the executor, and the suppression logic keep
@@ -985,8 +1007,17 @@ def step_stale(step: dict[str, Any], doc_dir: Path | str) -> str:
                 doc_dir / Path(QUESTIONNAIRES).name / name).is_file():
             return f"{name} is not there any more"
     elif kind == "rename":
-        if not (doc_dir / name).is_file():
-            return f"{name} is not at the top of Doc any more"
+        location = str(step.get("location") or "")
+        if not location:
+            if not (doc_dir / name).is_file():
+                return f"{name} is not at the top of Doc any more"
+        elif location not in (QUESTIONNAIRES, TECHNICAL):
+            # The step can arrive from a JSON file a person edited, and a
+            # location must never be joined under Doc unchecked.
+            return ("the step does not name a Doc subfolder; run doc-check "
+                    "again for a fresh list")
+        elif not (doc_dir / Path(location).name / name).is_file():
+            return f"{name} is not in {location} any more"
     return ""
 
 
@@ -1256,9 +1287,18 @@ def state_of(folders: FolderReport, manifest: IntakeManifest, rows: list[dict[st
     """
     if summary.get("classifier_mode") is None:
         why = "the classifier did not run, so no file was typed and no table was built"
-        waiting = len(manifest.files)
-        if waiting:
-            why += f"; {waiting} file(s) at the top of Doc are still unfiled"
+        located = sum(1 for rec in manifest.files
+                      if getattr(rec, "location", "Doc") != "Doc")
+        top = len(manifest.files) - located
+        # "At the top of Doc" stays true only for the files intake found
+        # there; a swept subfolder file gets its own honest count.
+        if top and located:
+            why += (f"; {top} file(s) at the top of Doc and {located} in "
+                    "Doc subfolders are still unfiled")
+        elif located:
+            why += f"; {located} file(s) in Doc subfolders are still unfiled"
+        elif top:
+            why += f"; {top} file(s) at the top of Doc are still unfiled"
         return "NOT RUN", [why]
 
     batch = list(summary.get("batch_conditions") or [])
@@ -1278,6 +1318,12 @@ def state_of(folders: FolderReport, manifest: IntakeManifest, rows: list[dict[st
         reasons.append("the questionnaire needs a look")
     if folders.unread_subfolders:
         reasons.append(f"{len(folders.unread_subfolders)} Doc subfolder(s) were not read")
+    conflicts = getattr(manifest, "location_conflicts", None) or []
+    if conflicts:
+        # A non-conforming subfolder file that could not be classified is
+        # still unsettled, and PROCEED must not say otherwise.
+        reasons.append(f"{len(conflicts)} subfolder file(s) share a name "
+                       "with a top-of-Doc file and were not classified")
     return ("REVIEW", reasons) if reasons else ("PROCEED", [])
 
 
@@ -1304,12 +1350,33 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
     waivers = load_waivers(waivers_path, doc_dir)
     voided = voided_waivers(waivers_path, doc_dir)
     actions = actions_of(rows, contracts, waivers)
+    # The files intake took from a Doc subfolder because their names do
+    # not follow the naming convention. They are rows now, not filed
+    # files, and the folders answer says so in as many words, so the
+    # questionnaire flag can never read NONE while a questionnaire sits
+    # in the folder unclassified and unnamed.
+    located = [rec for rec in manifest.files
+               if getattr(rec, "location", "Doc") != "Doc"]
+    readme_name = contracts.readme_filename()
+    treated_notes: list[str] = []
+    for rel in (QUESTIONNAIRES, TECHNICAL):
+        count = sum(1 for rec in located
+                    if rec.location == rel and rec.name != readme_name)
+        if count:
+            treated_notes.append(
+                f"{count} file(s) in {rel} do not follow the naming "
+                "convention; treated as unfiled.")
+    for shown in getattr(manifest, "location_conflicts", None) or []:
+        treated_notes.append(
+            f"{shown} does not follow the naming convention and was not "
+            "classified: a file of the same name sits at the top of Doc. "
+            "Settle the top-of-Doc file first.")
     answers = [
         questionnaire_answer(rows, manifest, actions),
         readme_answer(manifest, contracts),
         Answer("folders", "GLD structure" if folders.ok else "NOT the GLD structure",
                "green" if folders.ok else "bold red",
-               " ".join(folders.notes)),
+               " ".join(folders.notes + treated_notes)),
         classifier_answer(summary),
         history_answer(history, rows, Path(doc_dir).parent, waivers),
     ]
@@ -1378,8 +1445,11 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
             print(f"  {label.ljust(width)}  {cell[0]}")
 
     # --- the tally and the table ------------------------------------------
+    # A subfolder file taken into intake is a row, not a filed file, so it
+    # comes off the filed count. Counting it in both places would report
+    # one document as two.
     filed = len(manifest.subfolder_files.get(QUESTIONNAIRES, [])) + \
-        len(manifest.subfolder_files.get(TECHNICAL, []))
+        len(manifest.subfolder_files.get(TECHNICAL, [])) - len(located)
     counts = {code: sum(1 for a in actions.values() if a == code)
               for code in ("BL", "HR", "WA", "AF")}
     # When the classifier never ran there are no rows, and the files at the
@@ -1401,6 +1471,12 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
         for row in listed:
             name = row["original_filename"]
             action = actions[name]
+            # A row for a file intake took from a Doc subfolder shows
+            # where the file sits, so nobody hunts for it at the top of
+            # Doc. The bare name stays the key everywhere else.
+            location = str(row.get("location") or "Doc")
+            shown = name if location == "Doc" \
+                else f"{Path(location).name}/{name}"
             reason = _reason_of(row, action)
             if action == "WA":
                 # The waiver's own words, because "waived" without the
@@ -1409,11 +1485,12 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
             mark = ""
             number = None
             if reason:
-                notes.append(f"{name}: {reason}")
+                notes.append(f"{shown}: {reason}")
                 number = len(notes)
                 mark = f"[{number}]"
             screen["rows"].append({
                 "file": name,
+                **({"location": location} if location != "Doc" else {}),
                 "type": type_code(row.get("type"), contracts),
                 "dest": dest_code(row.get("destination")),
                 "read": read_code(row.get("readability_status")),
@@ -1421,7 +1498,7 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
                 "note": number,
             })
             cells.append([
-                (name, "bold"),
+                (shown, "bold"),
                 type_code(row.get("type"), contracts),
                 dest_code(row.get("destination")),
                 (read_code(row.get("readability_status")),
@@ -2194,7 +2271,7 @@ def local_report(doc_dir: Path | str, contracts: Any, reason: str) -> str:
     There is no table and no rename list, because nothing was typed.
     """
     doc_dir = Path(doc_dir)
-    manifest = intake_scan(doc_dir, contracts.readme_filename())
+    manifest = intake_scan(doc_dir, contracts.readme_filename(), contracts)
     summary = {"classifier_mode": None, "attribution": {}, "halted": False,
                "batch_conditions": [], "not_run_reason": reason}
     return terminal_report(manifest, [], summary, contracts, doc_dir, None)

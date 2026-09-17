@@ -5,6 +5,14 @@ Scans one survey's ``Doc`` folder, lists the files that sit DIRECTLY in ``Doc/``
 a NEW master-aware parser (the vendored GLD_ROOT_RE only matches harmonized
 names, so it is not reused here).
 
+When the caller passes the contracts, the intake set also takes the files
+inside ``Doc/Questionnaires`` and ``Doc/Technical`` whose names do NOT follow
+the filing convention (``unfile.is_gffs_aligned``, the same rule filing builds
+names by). Such a file was placed by hand and cannot be trusted as filed: it
+joins the intake set with its ``location`` recorded, so the classifier types
+it and the run can propose a rename in place or a move. A file whose name
+already follows the convention counts as filed and is never classified.
+
 Read-only: nothing is written, moved, renamed, or deleted.
 """
 from __future__ import annotations
@@ -38,6 +46,9 @@ class FileRecord:
     sha256: str
     size: int
     ext: str
+    # Where intake found the file: "Doc" for the top of Doc, or
+    # QUESTIONNAIRES / TECHNICAL for a subfolder file taken into intake.
+    location: str = "Doc"
 
 
 @dataclass
@@ -50,6 +61,11 @@ class IntakeManifest:
     readme_present: bool = False
     # TECHNICAL, QUESTIONNAIRES, "Doc", or None when it is nowhere in Doc.
     readme_location: str | None = None
+    # "Doc/<sub>/<name>" for each non-conforming subfolder file NOT taken
+    # into intake because a file of the same name sits at the top of Doc.
+    # Every map downstream keys rows by file name, so the pair cannot both
+    # be rows; the screen names the held one instead of going quiet.
+    location_conflicts: list[str] = field(default_factory=list)
 
 
 def parse_folder_name(name: str) -> tuple[str | None, str | None]:
@@ -67,12 +83,19 @@ def parse_folder_name(name: str) -> tuple[str | None, str | None]:
     return survey_id, context
 
 
-def scan(doc_dir: Path | str, readme_filename: str) -> IntakeManifest:
+def scan(doc_dir: Path | str, readme_filename: str,
+         contracts: object | None = None) -> IntakeManifest:
     """Scan a survey ``Doc`` folder into an IntakeManifest.
 
     ``doc_dir`` is the path to the ``Doc`` folder itself. The survey identity is
     read from ``doc_dir``'s PARENT folder name. ``readme_filename`` comes from
     the provenance_readme contract.
+
+    ``contracts`` turns on the subfolder sweep: a file inside one of the two
+    Doc subfolders whose name does not follow the filing convention joins the
+    intake set with its ``location`` recorded. Without ``contracts`` the
+    convention cannot be judged, so the intake set stays the top of Doc only,
+    exactly as before.
     """
     doc_dir = Path(doc_dir)
     if not doc_dir.is_dir():
@@ -128,11 +151,62 @@ def scan(doc_dir: Path | str, readme_filename: str) -> IntakeManifest:
                     sha256=sha256_file(stray),
                     size=stray.stat().st_size,
                     ext=stray.suffix.lower(),
+                    location=QUESTIONNAIRES,
                 )
             )
             files.sort(key=lambda f: f.name)
     else:
         readme_location = None
+
+    # The subfolder sweep: a hand-placed file whose name does not follow
+    # the filing convention is treated as UNFILED. It joins the intake set
+    # so the classifier types it and the run can propose a rename in place
+    # or a move. Alignment is judged by unfile.is_gffs_aligned, the same
+    # rule filing builds names by, never by a new pattern. The sweep needs
+    # a parsed survey id: with none, no name can be judged or built, and
+    # the folder answer already tells the person to rename the folder.
+    location_conflicts: list[str] = []
+    if contracts is not None and survey_id is not None:
+        # Imported late: unfile imports this module, and a top-level
+        # import here would make the cycle real.
+        import unfile  # noqa: PLC0415
+
+        taken = {f.name for f in files}
+        for rel in (QUESTIONNAIRES, TECHNICAL):
+            sub = doc_dir / Path(rel).name
+            if not sub.is_dir():
+                continue
+            for child in sorted(sub.iterdir(), key=lambda p: p.name):
+                if child.is_symlink():
+                    # A symlink can pull in bytes from outside the
+                    # reviewed tree, so it is never read or classified
+                    # here. The promotion holds and reports it by name.
+                    continue
+                if not child.is_file() or child.name == readme_filename:
+                    # The ReadMe is settled by its own contract rules
+                    # above; it never enters the sweep.
+                    continue
+                if unfile.is_gffs_aligned(child.name, survey_id, contracts):
+                    continue
+                if child.name in taken:
+                    # Every map downstream keys rows by file name, so a
+                    # subfolder file that shares a name with an intake
+                    # file cannot become a row. It is named for the
+                    # screen instead of being silently skipped.
+                    location_conflicts.append(f"{rel}/{child.name}")
+                    continue
+                taken.add(child.name)
+                files.append(
+                    FileRecord(
+                        path=str(child.resolve()),
+                        name=child.name,
+                        sha256=sha256_file(child),
+                        size=child.stat().st_size,
+                        ext=child.suffix.lower(),
+                        location=rel,
+                    )
+                )
+        files.sort(key=lambda f: f.name)
 
     return IntakeManifest(
         survey_id=survey_id,
@@ -142,4 +216,5 @@ def scan(doc_dir: Path | str, readme_filename: str) -> IntakeManifest:
         subfolder_files=subfolder_files,
         readme_present=readme_present,
         readme_location=readme_location,
+        location_conflicts=location_conflicts,
     )

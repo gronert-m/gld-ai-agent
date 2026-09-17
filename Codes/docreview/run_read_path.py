@@ -192,7 +192,7 @@ def run_read_path(
     shared CallBudget. 0 is legal and enforces cached-only at the adapter:
     a surprise send raises. It must reach the provider before its first call.
     """
-    manifest = intake_mod.scan(doc_dir, contracts.readme_filename())
+    manifest = intake_mod.scan(doc_dir, contracts.readme_filename(), contracts)
     if config is None:
         config = classifier_config_mod.default_config()
     if provider is None:
@@ -414,6 +414,11 @@ def run_read_path(
             "folder_context": manifest.folder_context,
             "original_path": rec.path,
             "file_hash": rec.sha256,
+            # Where intake found the file: "Doc", or the subfolder a
+            # non-conforming file was taken from. The screen and the
+            # action plan read it; the review table and the audit ignore
+            # unknown keys, so existing outputs are untouched.
+            "location": rec.location,
             # seam fields, never rendered into the review table or the audit:
             # the deterministic check result (decide.apply_waiver_coverage
             # re-runs the decision from it), the kept-name flag, and any

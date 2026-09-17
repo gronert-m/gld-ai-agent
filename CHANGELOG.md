@@ -17,6 +17,59 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-16: The doc check now sees hand-placed files inside the Doc subfolders
+
+**What changed.** The document check now looks inside Doc/Questionnaires
+and Doc/Technical. A file there whose name already follows the filing
+convention counts as filed, exactly as before, and is never classified.
+A file there whose name does not follow the convention is treated as
+unfiled: it joins the classifier intake with its location recorded, it
+gets typed like a top-of-Doc file, and it gets a filing proposal. A
+questionnaire found in Doc/Questionnaires is offered a rename in place;
+a file that belongs in the other folder is offered the move. Every
+action still runs through the existing consent flow, and nothing is
+moved or deleted without a yes. The convention is judged by the same
+rule the unfile tool uses, with one fix: the ISIC-R3.1- token now
+counts as a valid prefix, so a correctly named R3.1 file stays filed.
+
+**Why.** A real questionnaire placed by hand into Doc/Questionnaires
+under its original name was invisible to the batch check. It was never
+classified and never counted, so the screen said "No questionnaire was
+found" while the questionnaire sat in the folder. The chat agent saw
+the file because its tools read folders; the batch check never looked.
+
+**What you will see.** The folders answer says, for example: "1 file(s)
+in Doc/Questionnaires do not follow the naming convention; treated as
+unfiled". The file appears in the table with its folder shown, the
+proposed action names the rename in place or the move, and the
+questionnaire flag counts the file once it is settled. A survey whose
+subfolder files all follow the convention shows no change at all.
+
+---
+
+## 2026-09-16: A run started at the master folder climbs to the survey folder
+
+**What changed.** Every entry that expects a survey folder now accepts
+the master or harmonized folder itself. When the given folder's own
+name is the master or harmonized pattern, the tool uses its parent, the
+survey folder, and prints one line to say so. This applies to
+data_check.py, run_readiness.py, run_harmonization_prep.py, and the
+chat's rerun_check. The shared rule lives in survey_paths.py as
+survey_folder_of. A folder with a different name is used as given.
+
+**Why.** A readiness chat rooted at a master folder passed that folder
+to the data check. The data check searches for the master folder BELOW
+its root, found nothing, and failed with a confusing message. The same
+mistake could also create a Work folder inside the master folder.
+
+**What you will see.** A run started one level too deep now works and
+says, for example: "the given folder is the master folder; using its
+parent IND_1999_EUS as the survey folder". A run started at the survey
+folder behaves exactly as before. The chat itself still stays confined
+to the folder it was opened on.
+
+---
+
 ## 2026-09-16: The session rules relevance first, assembles second, pins last
 
 **What changed.** The prep run follows one order now. The cheap

@@ -58,6 +58,13 @@ def known_prefixes(contracts: Any) -> tuple[re.Pattern, ...]:
     file says ``ISIC-R4-``, and ``ISCO-####-`` means ``ISCO-2008-``. Each
     ``#`` stands for one digit, so the prefixes compile to regexes rather
     than being compared with startswith.
+
+    The classification tokens themselves are added as literal prefixes,
+    because ``assemble._prefix_for`` builds those names from the token,
+    not from the template. ``ISIC-R3.1-`` is the case the template
+    misses: ``#`` stands for one digit, and ``3.1`` is not one digit, so
+    without the tokens a correctly named R3.1 file would be judged
+    unaligned.
     """
     taxonomy = contracts.raw.get("document_taxonomy", {})
     entries = list(taxonomy.get("types", []) or [])
@@ -69,6 +76,8 @@ def known_prefixes(contracts: Any) -> tuple[re.Pattern, ...]:
             continue
         escaped = re.escape(str(prefix)).replace(r"\#", r"\d")
         patterns.append(re.compile("^" + escaped))
+    for token in sorted(contracts.classification_tokens()):
+        patterns.append(re.compile("^" + re.escape(str(token))))
     return tuple(patterns)
 
 
