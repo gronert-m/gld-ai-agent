@@ -143,7 +143,7 @@ class TestDeterministicDisambiguation(unittest.TestCase):
     def test_a_confirmed_plan_archives_the_copy_and_files_the_keeper(self):
         """The whole journey, one question per step now: a batch halted
         ONLY by a byte-identical duplicate shows a numbered plan, the
-        agent is declined, a yes moves the copy to Doc/archive, the
+        agent is declined, a yes moves the copy to Doc/Archive, the
         survey is read again, the halt is gone, a second yes renames and
         files the keeper, and every disk action is in the log."""
         import json  # noqa: PLC0415
@@ -186,7 +186,7 @@ class TestDeterministicDisambiguation(unittest.TestCase):
             self.assertIn("Rename q_a.pdf", text)
             # The copy is in the archive; the keeper is filed under its
             # proposed name; the top of Doc holds neither.
-            self.assertTrue((doc / "archive" / "q_b.pdf").is_file())
+            self.assertTrue((doc / "Archive" / "q_b.pdf").is_file())
             filed = doc / "Questionnaires" / "GEO_2024_LFS_Q-Household.pdf"
             self.assertTrue(filed.is_file(), text)
             self.assertFalse((doc / "q_a.pdf").exists())

@@ -1337,7 +1337,7 @@ class TestConvertDocument(unittest.TestCase):
     """Converting a document the pipeline cannot read.
 
     The whole point is that the ORIGINAL survives: it moves into
-    Doc/archive rather than being deleted, and a converted file left at
+    Doc/Archive rather than being deleted, and a converted file left at
     the top of Doc would be reported unreadable again next run.
     """
 
@@ -1388,7 +1388,7 @@ class TestConvertDocument(unittest.TestCase):
         self.assertIn("did not confirm", out)
         self.assertTrue(self.source.is_file())
         self.assertFalse((self.doc / "report.docx").exists())
-        self.assertFalse((self.doc / "archive").exists())
+        self.assertFalse((self.doc / "Archive").exists())
 
     # -- the real thing, when a converter is installed --------------------
 
@@ -1399,7 +1399,7 @@ class TestConvertDocument(unittest.TestCase):
         self.assertIn("converted", out)
         self.assertTrue((self.doc / "report.docx").is_file())
         self.assertFalse(self.source.exists(), "the original stayed in Doc")
-        self.assertTrue((self.doc / "archive" / "report.rtf").is_file())
+        self.assertTrue((self.doc / "Archive" / "report.rtf").is_file())
 
     def test_both_changes_are_recorded(self) -> None:
         if not self.converter_present():
@@ -1412,7 +1412,7 @@ class TestConvertDocument(unittest.TestCase):
 
     def test_it_refuses_when_the_archive_name_is_taken(self) -> None:
         """Deciding which of two copies to keep is a person's job."""
-        archive = self.doc / "archive"
+        archive = self.doc / "Archive"
         archive.mkdir()
         (archive / "report.rtf").write_text("an older one")
         out = self.tools.convert_document("Doc/report.rtf", confirm=self.yes)
@@ -1447,7 +1447,7 @@ class TestTheFolderListMatchesTheContract(unittest.TestCase):
     def test_the_archive_folder_is_in_the_contract(self) -> None:
         """It started as a deviation. It is part of the standard now, and
         the schema is where that is recorded."""
-        self.assertIn("Doc/archive", self.schema()["fixed_folder_names"])
+        self.assertIn("Doc/Archive", self.schema()["fixed_folder_names"])
 
     def test_the_archive_is_not_a_filing_destination(self) -> None:
         """The rule that keeps it from becoming a third home for

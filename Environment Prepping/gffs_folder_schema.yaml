@@ -66,14 +66,16 @@ folder_tree:
         contents: The questionnaire and documents needed to understand questionnaire design and survey flow.
       - path: Doc/Technical
         contents: All other supporting documentation, including the mandatory ReadMe file.
-      - path: Doc/archive
+      - path: Doc/Archive
         contents: >-
           Originals of documents that were converted into a readable format, for
           example the .doc kept after a .docx was made from it. Created ON DEMAND
           and only after a person agrees, so a survey that never needed one does
           not have one. Nothing is ever FILED here: it is not a filing
           destination, and a document that belongs to the survey belongs in
-          Questionnaires or Technical. Nothing is deleted from it either.
+          Questionnaires or Technical. Nothing is deleted from it either. A
+          lowercase archive folder made before the name took its capital A is
+          still this folder; the doc check asks for a rename in a note.
         created: on demand
       - path: Programs
         contents: Any code that operates on the raw data.
@@ -95,7 +97,7 @@ folder_tree:
         contents: A copy of the master Doc/Questionnaires folder.
       - path: Doc/Technical
         contents: A copy of the master Doc/Technical folder.
-      - path: Doc/archive
+      - path: Doc/Archive
         contents: >-
           As in the master folder. Created on demand, holds the originals of
           converted documents, and is never a filing destination.
@@ -121,14 +123,14 @@ fixed_folder_names:
   # Created on demand, never a filing destination. See doc_filing_destinations
   # below, which stays at exactly two entries: a document is filed into
   # Questionnaires or Technical and nowhere else.
-  - Doc/archive
+  - Doc/Archive
   - Programs
   - Work
 
 # The only folders the document review files into. The review places documents
 # in one of these two Doc subfolders and nowhere else. Both exist in the master
 # folder and in the harmonized folder, and the same rules apply to each.
-# The two folders a document may be FILED into. Doc/archive is deliberately
+# The two folders a document may be FILED into. Doc/Archive is deliberately
 # absent: it holds the originals of converted files, which are not filed, and
 # adding it here would make it a destination the classifier could choose.
 doc_filing_destinations:

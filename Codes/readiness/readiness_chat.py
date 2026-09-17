@@ -212,7 +212,7 @@ detail around them:
 
 - A document is filed into Doc/Questionnaires or Doc/Technical and nowhere
   else. Those two are the only filing destinations.
-- Doc/archive is a real folder in the contract, created on demand, holding
+- Doc/Archive is a real folder in the contract, created on demand, holding
   the originals of documents that were converted into a readable format. It
   is NOT a filing destination and nothing is deleted from it.
 - The provenance ReadMe has one fixed name, is never renamed, never prefixed,
@@ -251,7 +251,7 @@ removes every recorded entry for the file; rename_file and move_file
 change real files inside the survey; create_folder makes a missing GLD
 folder; convert_document turns a .doc, .rtf or .odt into .docx, a
 corrupted .xls into .xlsx, and a .ppt into a PDF, and moves the
-original into Doc/archive; split_pdf and merge_pdfs write a new PDF and
+original into Doc/Archive; split_pdf and merge_pdfs write a new PDF and
 change no source. file_hash is read-only and gives the same checksum
 Get-FileHash does.
 waive, revoke_waiver, rename_file, move_file, create_folder,

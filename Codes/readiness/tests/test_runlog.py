@@ -225,16 +225,16 @@ class TestMarkdown(LogTestCase):
         log = self.log()
         log.record("converted", **{"from": "codes.doc", "to": "codes.docx",
                                    "converter": "textutil"})
-        log.record("archived", **{"file": "codes.doc", "to": "Doc/archive",
+        log.record("archived", **{"file": "codes.doc", "to": "Doc/Archive",
                                   "why": "converted to a readable format"})
         rows = [line for line in self.render().splitlines()
                 if line.startswith("| codes.doc ")]
         self.assertEqual(1, len(rows), self.render())
-        self.assertIn("the original is in Doc/archive", rows[0])
+        self.assertIn("the original is in Doc/Archive", rows[0])
 
     def test_an_archived_file_nobody_converted_gets_its_own_row(self) -> None:
         self.log().record("archived", **{"file": "stray.doc",
-                                         "to": "Doc/archive"})
+                                         "to": "Doc/Archive"})
         self.assertIn("moved out of the way", self.render())
 
     def test_a_conversion_that_was_never_filed_still_shows(self) -> None:

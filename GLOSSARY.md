@@ -264,7 +264,7 @@ with a push.
 **Upgrade.** Turning a file the pipeline cannot read into one it can:
 old Word files into `.docx`, a broken `.xls` into `.xlsx`, slides into
 a PDF, a Nesstar container into Stata datasets. The original is always
-kept (moved into `Doc/archive`), nothing is ever overwritten, and
+kept (moved into `Doc/Archive`), nothing is ever overwritten, and
 document macros are switched off during the conversion.
 
 ## Stata in the loop

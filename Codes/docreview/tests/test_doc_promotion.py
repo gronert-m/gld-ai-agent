@@ -15,7 +15,7 @@ The contracts under test, both directions:
     --no-ask both set it) never becomes interactive for the promotion,
     so it never reaches the offer.
   * A different file at the target is held and reported while the rest
-    still copy. A nested folder and a symlink never copy. Doc/archive
+    still copy. A nested folder and a symlink never copy. Doc/Archive
     never copies. A target-only file survives byte-identical.
   * Missing and ambiguous _A_GLD siblings are refused with one plain
     sentence; --gld-dir chooses among several candidates.
@@ -255,7 +255,7 @@ class TestWhatCopiesAndWhatHolds(PromotionCase):
         self.assertEqual(1, summary["held"])
 
     def test_archive_nested_folders_and_symlinks_never_copy(self):
-        archive = self.doc / "archive"
+        archive = self.doc / "Archive"
         archive.mkdir()
         (archive / "old.pdf").write_bytes(b"superseded")
         nested = self.doc / "Questionnaires" / "nested"

@@ -98,7 +98,7 @@ GFFS_FOLDERS = (
     "Data/Additional Data", "Doc", "Doc/Questionnaires", "Doc/Technical",
     # Created on demand for the originals of converted documents. Never a
     # filing destination: doc_filing_destinations stays at two entries.
-    "Doc/archive",
+    "Doc/Archive",
     "Programs", "Work",
 )
 ASSESSMENT_FILENAME = "readiness_assessment.json"
@@ -1101,7 +1101,7 @@ class SurveyTools:
         and nobody can act on it. This makes the readable copy without
         leaving the chat.
 
-        The original is KEPT and moved into Doc/archive, which the GFFS
+        The original is KEPT and moved into Doc/Archive, which the GFFS
         contract names for exactly this. Nothing is deleted and nothing is
         overwritten: a target that already exists is refused, and so is an
         archive name already taken.
@@ -1144,7 +1144,7 @@ class SurveyTools:
                 break
             if ancestor == self.root:
                 break
-        archive = doc_dir / doc_check.ARCHIVE_DIRNAME
+        archive = doc_check.archive_dir(doc_dir)
         archived = archive / source.name
         rel = source.relative_to(self.root)
         if self.metadata_dir is None:
@@ -1243,6 +1243,14 @@ class SurveyTools:
             allowed = ", ".join(GFFS_FOLDERS)
             return (f"refusing: {inner!r} is not a folder the GLD structure "
                     f"names. This tool creates only: {allowed}.")
+        if inner == "Doc/Archive":
+            # A survey archived before the name took its capital A holds a
+            # lowercase archive folder. On a case-sensitive disk a new
+            # Doc/Archive would sit beside it, so the old one answers.
+            doc_check = _load_doc_check()
+            if doc_check is not None:
+                target = doc_check.archive_dir(target.parent)
+                rel = target.relative_to(self.root)
         if target.is_dir():
             return f"{str(rel)!r} already exists; nothing to do."
         if target.exists():
@@ -3478,7 +3486,7 @@ def tool_schemas() -> list[dict]:
                            "become .docx, a corrupted .xls becomes .xlsx, "
                            "and a .ppt becomes a PDF. Use it when a check "
                            "reports a document as unreadable. The "
-                           "original is kept and moved into Doc/archive, "
+                           "original is kept and moved into Doc/Archive, "
                            "nothing is deleted, nothing is overwritten, and "
                            "the person at the keyboard must type yes first. "
                            "Both changes are recorded.",

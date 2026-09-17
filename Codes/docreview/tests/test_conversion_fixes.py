@@ -20,7 +20,7 @@ The contracts under test:
     sits beside it gets an archive offer in the plan, so a stranded
     original has a path back on the next run. The offer's marker is
     re-proven at act time.
-  * C12: the to_archive move that creates Doc/archive records
+  * C12: the to_archive move that creates Doc/Archive records
     folder_created, and a move into an existing folder does not.
 """
 from __future__ import annotations
@@ -178,7 +178,7 @@ class TestTheFinalMoveIsGuarded(ConvertCase):
         self.assertEqual(["report.doc"], outcome["converted"])
         self.assertEqual(PK_PAYLOAD,
                          (self.doc / "report.docx").read_bytes())
-        self.assertTrue((self.doc / "archive" / "report.doc").is_file())
+        self.assertTrue((self.doc / "Archive" / "report.doc").is_file())
 
 
 class TestTheOutputSignature(ConvertCase):
@@ -292,7 +292,7 @@ class TestTheStrandedOriginalOffer(ConvertCase):
         outcome = doc_check.execute_plan([step], self.doc, self.log)
         self.assertEqual([], outcome["failed"])
         self.assertEqual(["report.doc"], outcome["archived"])
-        self.assertTrue((self.doc / "archive" / "report.doc").is_file())
+        self.assertTrue((self.doc / "Archive" / "report.doc").is_file())
         self.assertTrue((self.doc / "report.docx").is_file(),
                         "the readable product stays at the top of Doc")
 
@@ -330,7 +330,7 @@ class TestTheStrandedOriginalOffer(ConvertCase):
 
 
 class TestTheArchiveFolderRecord(ConvertCase):
-    """C12: the move that creates Doc/archive records the folder."""
+    """C12: the move that creates Doc/Archive records the folder."""
 
     def test_the_first_move_records_folder_created(self):
         (self.doc / "notes.pdf").write_bytes(b"%PDF-1.4 old year")

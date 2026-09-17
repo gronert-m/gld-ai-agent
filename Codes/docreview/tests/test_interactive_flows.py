@@ -188,7 +188,7 @@ class TestArchiveExecution(FlowCase):
                 "sentence": "x"}
         outcome = doc_check.execute_plan([step], self.doc, self.log)
         self.assertEqual([], outcome["failed"])
-        self.assertTrue((self.doc / "archive" / dup.name).is_file())
+        self.assertTrue((self.doc / "Archive" / dup.name).is_file())
         self.assertTrue((self.doc / "Questionnaires"
                          / "Q-LFS-2003.pdf").is_file(), "the keep stays")
         self.assertEqual(1, len(self.log.of_kind("archived")))
@@ -221,7 +221,7 @@ class TestArchiveExecution(FlowCase):
                 "why": "the year does not match", "sentence": "x"}
         outcome = doc_check.execute_plan([step], self.doc, self.log)
         self.assertEqual([], outcome["failed"])
-        self.assertTrue((self.doc / "archive" / target.name).is_file())
+        self.assertTrue((self.doc / "Archive" / target.name).is_file())
         entry = self.log.of_kind("archived")[0]
         self.assertEqual("the year does not match", entry["why"])
 
@@ -323,7 +323,7 @@ class TestChatActionGuard(FlowCase):
                              "sentence": "x"})
         answer = tools.apply_proposed_action(1, confirm=lambda p: "yes")
         self.assertIn("done", answer)
-        self.assertTrue((self.doc / "archive" / dup.name).is_file())
+        self.assertTrue((self.doc / "Archive" / dup.name).is_file())
 
 
 class TestResolvableHalt(FlowCase):
@@ -487,7 +487,7 @@ class TestYearConversation(FlowCase):
         self.assertTrue(changed)
         self.assertEqual([True], spawned)
         self.assertEqual([], left)
-        self.assertTrue((self.doc / "archive" / target.name).is_file())
+        self.assertTrue((self.doc / "Archive" / target.name).is_file())
         entry = self.log.of_kind("archived")[0]
         self.assertIn("does not match the survey", entry["why"])
 
@@ -539,7 +539,7 @@ class TestYearConversation(FlowCase):
                            spawn=lambda: None)
         self.assertTrue(changed)
         self.assertEqual([], left)
-        self.assertTrue((self.doc / "archive" / target.name).is_file(),
+        self.assertTrue((self.doc / "Archive" / target.name).is_file(),
                         "back to the closing question, then archive")
 
     def test_a_waived_row_is_not_asked_again(self):

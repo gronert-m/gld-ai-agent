@@ -223,7 +223,7 @@ code calls; `MAIFACTORY_API=chat` switches to chat-completions if ever needed.
 
 `convert_document` turns a `.doc`, `.rtf` or `.odt` into `.docx` from inside
 the chat, so a document reported unreadable **because of its format** can be
-fixed without leaving. The original is kept and moved into `Doc/archive`.
+fixed without leaving. The original is kept and moved into `Doc/Archive`.
 Nothing is deleted, nothing is overwritten, and a target or archive name
 already taken is refused rather than resolved by guessing.
 
@@ -246,7 +246,7 @@ confidently reads exactly like a correct one.
 
 Three rules it carries in the prompt itself, because they come up in almost
 every session: documents are filed into `Doc/Questionnaires` or `Doc/Technical`
-and nowhere else; `Doc/archive` is a real folder that holds the originals of
+and nowhere else; `Doc/Archive` is a real folder that holds the originals of
 converted documents and is never a filing destination; the provenance ReadMe
 has one fixed name and is never renamed or prefixed.
 

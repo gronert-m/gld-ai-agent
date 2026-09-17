@@ -66,7 +66,7 @@ Programs/
 | `Data/Stata` | The survey microdata in Stata `.dta` format. |
 | `Doc/Questionnaires` | The questionnaire and all documents needed to understand questionnaire design and survey flow. See the [Doc folder](#the-doc-folder) section below for the full naming convention. |
 | `Doc/Technical` | All other supporting documentation: reports, classification schemes, and the mandatory `Where is this data from - ReadMe.txt` file. See the [Doc folder](#the-doc-folder) section below for the full naming convention. |
-| `Doc/archive` | Originals of documents that were converted into a readable format. Created on demand, never a filing destination. See the [archive folder](#the-archive-folder) section below. |
+| `Doc/Archive` | Originals of documents that were converted into a readable format. Created on demand, never a filing destination. See the [archive folder](#the-archive-folder) section below. |
 | `Programs` | Any code that operates on the raw data — for example, code that reads from `Data/Original`, converts the files, and writes to `Data/Stata`. |
 
 ---
@@ -102,7 +102,7 @@ Work/
 | `Data/Additional Data` | Any auxiliary data files used during harmonization that are not part of the raw microdata. See note below. |
 | `Doc/Questionnaires` | A copy of the master `Doc/Questionnaires` folder. See note below. |
 | `Doc/Technical` | A copy of the master `Doc/Technical` folder. See note below. |
-| `Doc/archive` | As in the master folder. Created on demand. See the [archive folder](#the-archive-folder) section below. |
+| `Doc/Archive` | As in the master folder. Created on demand. See the [archive folder](#the-archive-folder) section below. |
 | `Programs` | The harmonization code (`.do` file) that reads from the master `Data/Stata` folder and writes to `Data/Harmonized`. |
 | `Work` | Intermediate or exploratory outputs produced during harmonization. Only finalised files belong in `Data/Harmonized`; everything else goes here. |
 
@@ -237,7 +237,7 @@ The `[Further-Details]` segment must begin with one of the standardised short-co
 
 ### The archive folder
 
-`Doc/archive` holds the originals of documents that were converted into a
+`Doc/Archive` holds the originals of documents that were converted into a
 readable format. A `.doc` cannot be read by the pipeline, so a `.docx` is made
 from it; the `.doc` itself is then moved here rather than left at the top of
 `Doc`, where every later run would report it as unreadable again.
@@ -252,14 +252,20 @@ no to the second leaves the originals where they are.
 **It is never a filing destination.** A document that belongs to the survey
 belongs in `Questionnaires` or `Technical`. `doc_filing_destinations` in
 `gffs_folder_schema.yaml` deliberately lists only those two, so the classifier
-can never choose `archive` as a home for a document.
+can never choose `Archive` as a home for a document.
 
 **Nothing in it is deleted, and nothing in it is overwritten.** An original whose
 name is already taken here stays where it was and is reported instead, because
 deciding which of two copies to keep is a person's job.
 
 **The review does not read it.** A document that has been archived is out of the
-run, and the folder check names it as a place the run did not look.
+run. The folder check counts the files in the folder on a line of its own, and
+the folder does not put the survey in review.
+
+A survey archived before the name took its capital A holds a lowercase
+`Doc/archive` folder. The pipeline uses that folder and never makes a second one
+beside it. The folder check adds a note that asks a person to rename it to
+`Doc/Archive`, and the note does not put the survey in review.
 
 ### Agent Guidance: Auto-Classification of Unassigned Doc Files
 

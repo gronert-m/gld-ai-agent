@@ -6,7 +6,7 @@ in the log, so the step itself must leave the record. When the act-time
 pre-check fails, execute_plan writes exactly one not_archived entry
 with the outcome, the file, and the reason. When the step succeeds, it
 writes exactly one archived entry, plus one folder_created entry when
-the move itself creates Doc/archive (finding C12). When to_archive
+the move itself creates Doc/Archive (finding C12). When to_archive
 itself fails, the log holds one not_archived entry, never two.
 """
 from __future__ import annotations
@@ -114,7 +114,7 @@ class TestSuccessStillWritesOneEntry(YesAuditCase):
     """The success path writes exactly one archived entry for the move.
 
     ASSERTIONS CHANGED (finding C12). to_archive now records
-    folder_created when the move itself creates Doc/archive, the same
+    folder_created when the move itself creates Doc/Archive, the same
     row every other folder-creating path writes. These two tests run
     with no archive folder, so the log now holds exactly two entries:
     folder_created, then archived. The archived entry itself is pinned

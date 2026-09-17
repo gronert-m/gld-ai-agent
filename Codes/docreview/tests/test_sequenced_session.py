@@ -260,8 +260,8 @@ class TestTheFullLadder(SessionCase):
         self.assertEqual("done", gate[0].get("outcome", "done"))
 
         # The disk: converted, archived, waived, filed.
-        self.assertTrue((doc / "archive" / SRC).is_file())
-        self.assertTrue((doc / "archive" / AR).is_file())
+        self.assertTrue((doc / "Archive" / SRC).is_file())
+        self.assertTrue((doc / "Archive" / AR).is_file())
         self.assertTrue((doc / "Questionnaires" / Q_FILED).is_file())
         self.assertTrue((doc / "Questionnaires" / NOTES_FILED).is_file())
         # The waiver record: read raw, because load_waivers only lists
@@ -331,7 +331,7 @@ class TestTheLadderOfNoes(SessionCase):
         # Nothing moved and nothing was recorded as done.
         self.assertTrue((doc / SRC).is_file())
         self.assertTrue((doc / AR).is_file())
-        self.assertFalse((doc / "archive").exists())
+        self.assertFalse((doc / "Archive").exists())
         self.assertEqual([], bundle["filing"].records)
 
         declines = [e for e in self.log_entries()

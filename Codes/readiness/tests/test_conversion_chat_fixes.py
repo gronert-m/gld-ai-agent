@@ -74,7 +74,7 @@ class ConversionCase(unittest.TestCase):
                 "n": 1, "kind": "convert", "file": "report.rtf",
                 "target": "report.docx",
                 "sentence": "Convert report.rtf into report.docx. The "
-                            "original moves to Doc/archive."}]}))
+                            "original moves to Doc/Archive."}]}))
 
     def entries(self):
         path = self.meta / "doc_log.jsonl"
@@ -86,18 +86,18 @@ class ConversionCase(unittest.TestCase):
 
 class TestApplyActionSaysThePartialOutcome(ConversionCase):
     """C2 and C7: when the convert lands but the original cannot move to
-    Doc/archive, the done line must say so and say why. run_full already
+    Doc/Archive, the done line must say so and say why. run_full already
     reports this partial outcome; the chat must not hide it."""
 
     def test_the_done_line_says_the_archive_failure(self) -> None:
         self.write_convert_plan()
-        archive = self.doc / "archive"
+        archive = self.doc / "Archive"
         archive.mkdir()
         (archive / "report.rtf").write_text("an older one")
         with stubbed_converter():
             out = self.tools.apply_proposed_action(1, confirm=lambda _: "yes")
         self.assertIn("done: report.rtf", out)
-        self.assertIn("could not move to Doc/archive", out)
+        self.assertIn("could not move to Doc/Archive", out)
         self.assertIn("already exists", out)
         self.assertTrue((self.doc / "report.docx").is_file(),
                         "the conversion itself landed")
@@ -114,13 +114,13 @@ class TestApplyActionSaysThePartialOutcome(ConversionCase):
         self.assertIn("done: report.rtf", out)
         self.assertIn("Run doc-check again", out)
         self.assertNotIn("could not move", out)
-        self.assertTrue((self.doc / "archive" / "report.rtf").is_file())
+        self.assertTrue((self.doc / "Archive" / "report.rtf").is_file())
         self.assertTrue((self.doc / "report.docx").is_file())
 
     def test_convert_document_says_its_own_archive_failure(self) -> None:
         """The direct verb also says the partial outcome. A plain file
-        named archive makes the mkdir fail after the conversion."""
-        (self.doc / "archive").write_text("a file, not a folder")
+        named Archive makes the mkdir fail after the conversion."""
+        (self.doc / "Archive").write_text("a file, not a folder")
         with stubbed_converter():
             out = self.tools.convert_document("Doc/report.rtf",
                                               confirm=lambda _: "yes")
@@ -144,7 +144,7 @@ class TestAClosedStdinIsARecordedNo(ConversionCase):
         self.assertIn("did not confirm", out)
         self.assertTrue(self.source.is_file())
         self.assertFalse((self.doc / "report.docx").exists())
-        self.assertFalse((self.doc / "archive").exists())
+        self.assertFalse((self.doc / "Archive").exists())
         declines = [e for e in self.entries() if e["kind"] == "consent"]
         self.assertEqual(1, len(declines))
         self.assertEqual("declined", declines[0]["outcome"])
@@ -157,7 +157,7 @@ class TestAClosedStdinIsARecordedNo(ConversionCase):
                                               confirm=lambda _: "yes")
         self.assertIn("converted", out)
         self.assertTrue((self.doc / "report.docx").is_file())
-        self.assertTrue((self.doc / "archive" / "report.rtf").is_file())
+        self.assertTrue((self.doc / "Archive" / "report.rtf").is_file())
 
 
 class TestThePromptSentenceNamesEveryFormat(unittest.TestCase):
@@ -178,7 +178,7 @@ class TestThePromptSentenceNamesEveryFormat(unittest.TestCase):
     def test_the_addendum_still_promises_the_archive_move(self) -> None:
         """The other direction: the wider sentence drops nothing."""
         self.assertIn("convert_document", rc.SURVEY_ADDENDUM)
-        self.assertIn("original into Doc/archive", rc.SURVEY_ADDENDUM)
+        self.assertIn("original into Doc/Archive", rc.SURVEY_ADDENDUM)
 
 
 class TestTheArchiveIsTheDocRootsArchive(ConversionCase):
@@ -197,37 +197,37 @@ class TestTheArchiveIsTheDocRootsArchive(ConversionCase):
 
     def test_a_questionnaires_source_archives_at_the_doc_root(self) -> None:
         out = self.convert_inside("Questionnaires")
-        self.assertIn("Doc/archive/q.rtf", out)
-        self.assertTrue((self.doc / "archive" / "q.rtf").is_file())
-        self.assertFalse((self.doc / "Questionnaires" / "archive").exists(),
+        self.assertIn("Doc/Archive/q.rtf", out)
+        self.assertTrue((self.doc / "Archive" / "q.rtf").is_file())
+        self.assertFalse((self.doc / "Questionnaires" / "Archive").exists(),
                          "a nested archive must never be created")
         self.assertTrue((self.doc / "Questionnaires" / "q.docx").is_file(),
                         "the readable copy stays beside the source")
 
     def test_a_technical_source_archives_at_the_doc_root(self) -> None:
         out = self.convert_inside("Technical")
-        self.assertIn("Doc/archive/q.rtf", out)
-        self.assertTrue((self.doc / "archive" / "q.rtf").is_file())
-        self.assertFalse((self.doc / "Technical" / "archive").exists())
+        self.assertIn("Doc/Archive/q.rtf", out)
+        self.assertTrue((self.doc / "Archive" / "q.rtf").is_file())
+        self.assertFalse((self.doc / "Technical" / "Archive").exists())
 
     def test_a_top_of_doc_source_archives_as_before(self) -> None:
         """The other direction: the walk changes nothing at the top."""
         with stubbed_converter():
             out = self.tools.convert_document("Doc/report.rtf",
                                               confirm=lambda _: "yes")
-        self.assertIn("Doc/archive/report.rtf", out)
-        self.assertTrue((self.doc / "archive" / "report.rtf").is_file())
+        self.assertIn("Doc/Archive/report.rtf", out)
+        self.assertTrue((self.doc / "Archive" / "report.rtf").is_file())
 
     def test_a_nested_source_hits_the_doc_root_collision(self) -> None:
         """The name check runs against the Doc root's archive too."""
-        archive = self.doc / "archive"
+        archive = self.doc / "Archive"
         archive.mkdir()
         (archive / "q.rtf").write_text("an older one")
         out = self.convert_inside("Questionnaires")
         self.assertIn("refusing", out)
         self.assertIn("already exists", out)
         self.assertTrue((self.doc / "Questionnaires" / "q.rtf").is_file())
-        self.assertFalse((self.doc / "Questionnaires" / "archive").exists())
+        self.assertFalse((self.doc / "Questionnaires" / "Archive").exists())
 
 
 class TestTheNameTakenRefusalComesBeforeTheYes(ConversionCase):
@@ -237,7 +237,7 @@ class TestTheNameTakenRefusalComesBeforeTheYes(ConversionCase):
 
     def setUp(self) -> None:
         super().setUp()
-        archive = self.doc / "archive"
+        archive = self.doc / "Archive"
         archive.mkdir()
         (archive / "report.rtf").write_text("an older one")
 
@@ -270,7 +270,7 @@ class TestTheNameTakenRefusalComesBeforeTheYes(ConversionCase):
     def test_a_free_name_still_asks_and_converts(self) -> None:
         """The other direction: the moved check refuses only the
         collision, never a clean conversion."""
-        (self.doc / "archive" / "report.rtf").unlink()
+        (self.doc / "Archive" / "report.rtf").unlink()
         asked = []
 
         def yes(prompt: str) -> str:
@@ -281,7 +281,7 @@ class TestTheNameTakenRefusalComesBeforeTheYes(ConversionCase):
             out = self.tools.convert_document("Doc/report.rtf", confirm=yes)
         self.assertIn("converted", out)
         self.assertEqual(1, len(asked))
-        self.assertTrue((self.doc / "archive" / "report.rtf").is_file())
+        self.assertTrue((self.doc / "Archive" / "report.rtf").is_file())
 
 
 if __name__ == "__main__":

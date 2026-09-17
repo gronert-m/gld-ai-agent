@@ -17,6 +17,24 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-17: The Doc archive folder is now named Archive
+
+**What changed.** The folder that holds the originals of converted
+documents is now `Doc/Archive`, with a capital A. The pipeline creates
+it under that name, and the screens, the chat, the READMEs, and the
+folder convention all name it that way. A survey that already has a
+lowercase `Doc/archive` folder keeps it. The pipeline moves files into
+that folder and never makes a second folder beside it.
+
+**Why.** The other two Doc subfolders, Questionnaires and Technical,
+start with a capital letter. The archive folder now matches them.
+
+**What you will see.** A new archive folder appears as `Doc/Archive`.
+If a survey has a lowercase folder, the doc check counts its files as
+before and adds one note: "Doc/archive is named in lowercase; the
+convention is Doc/Archive. Rename the folder when convenient." The
+note does not put the survey in REVIEW.
+
 ## 2026-09-17: A Stata run no longer waits for a click to finish
 
 **What changed.** The data conversion in harmonization-readiness and the
