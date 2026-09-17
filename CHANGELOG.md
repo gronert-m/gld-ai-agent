@@ -19,6 +19,8 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-17: Describe dataset relationships before deciding how to assemble them
 
+**Commit:** [f7d5933](https://github.com/gronert-m/gld-ai-agent/commit/f7d5933)
+
 **What changed.** After label completion, default prep now classifies named groups
 as modular, rotation panel, pooled cross-section, a combination, or uncertain.
 It distinguishes questionnaire modules from supporting code and name lookup
