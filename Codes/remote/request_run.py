@@ -46,19 +46,19 @@ def main(argv: list[str] | None = None) -> int:
                         choices=COMMANDS)
     parser.add_argument("--arg", action="append", default=[],
                         help="Extra flag for the command (repeatable), "
-                             "e.g. --arg --no-docs, or --arg "
-                             "--verify-assembly for harmonization-prep "
-                             "(free; it runs the proposed assembly's "
-                             "VERIFY twin in Stata there)")
+                             "e.g. --arg=--no-docs or --arg=--classify-live. "
+                             "Prep verification and GLD matching require "
+                             "a separate explicit --arg=--assemble-live.")
     parser.add_argument("--note", default="", help="Why this run, in words.")
     parser.add_argument("--allow-billable", action="append", default=[],
-                        choices=["labels", "interpretation", "applicability",
+                        choices=["labels", "classification", "interpretation", "applicability",
                                  "assembly"],
                         help="Record YOUR consent for a billable step in "
                              "the request itself (repeatable). The watcher "
                              "then accepts the matching flag; without this "
                              "the flag is refused there. 'labels' admits "
-                             "--labels-live, 'interpretation' admits "
+                             "--labels-live, 'classification' admits "
+                             "--classify-live, 'interpretation' admits "
                              "--interpret-live, 'applicability' admits "
                              "--applicability-live, 'assembly' admits "
                              "--assemble-live.")

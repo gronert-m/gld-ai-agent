@@ -96,7 +96,7 @@ class VerifyFlagCase(unittest.TestCase):
         (metadata / "DatasetAssembly_VERIFY.do").write_text("* twin\n")
 
         status = watcher.run_request(
-            self.write_request(),
+            self.write_request(args=["--assemble-live"], billable_ok=["assembly"]),
             runner=lambda *a, **k: mock.Mock(returncode=0, stdout="",
                                              stderr=""))
         self.assertEqual(0, status["exit_code"])
@@ -113,7 +113,7 @@ class VerifyFlagCase(unittest.TestCase):
         (metadata / "assembly_verification.md").write_text("# ok\n")
 
         status = watcher.run_request(
-            self.write_request(args=["--verify-assembly"]),
+            self.write_request(args=["--assemble-live", "--verify-assembly"], billable_ok=["assembly"]),
             runner=lambda *a, **k: mock.Mock(returncode=0, stdout="",
                                              stderr=""))
         self.assertEqual(0, status["exit_code"])

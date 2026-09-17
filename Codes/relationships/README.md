@@ -1,6 +1,16 @@
-# Person-level dataset assembly
+# Dataset relationships and optional assembly
 
-Prep builds the full survey population before matching GLD variables. The agent
+Default prep classifies the datasets and their relationships after label work.
+`--classify-live` authorizes classification; `--no-classify` skips it. Reports are
+`metadata/relationship-classification.json`, `.md` and a separate journal. They
+describe questionnaire modules, supporting lookups, panel evidence, separate
+person samples (including sex, age or month splits), mixtures and unknowns.
+Rotation panels need documentation evidence; repeated IDs are not sufficient.
+Each component of a mixed classification needs an explicit basis. A person
+decides the solution; classification does not choose keys or execute assembly.
+
+The assembly backend below is retained for explicit `--assemble-live` runs.
+It builds the full survey population before matching GLD variables. The agent
 proposes relationships; local tools prove the proposed operations against the
 actual files. Raw datasets are read-only inputs.
 
@@ -8,6 +18,7 @@ actual files. Raw datasets are read-only inputs.
 
 | Layer | Files | Responsibility |
 |---|---|---|
+| Classification | `classification_agent.py`, `prompts/relationship-classifier.md`, `schemas/relationship-classification.schema.json` | Default prep: describe dataset roles and relationships using documented evidence, record uncertainty, and leave the solution to a person. |
 | Schemas | `schemas/assembly-plan.schema.json`, `coverage-check.schema.json`, `*-input.schema.json`, `assembly-result.schema.json` | Versioned decisions, tool arguments and aggregate results. Unknown fields are rejected. |
 | Tools | `assembly_tools.py` | Test person/period keys, lossless activity reshaping and combined-file coverage. Return counts and metadata, not respondent values. |
 | Executor | `assembly_plan.py` | Validate file decisions, execute ordered merge/append/reshape groups, reconcile population, publish checked datasets and provenance. |

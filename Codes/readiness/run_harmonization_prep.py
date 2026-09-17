@@ -18,29 +18,23 @@ refuses and says which one is not, because there is no point profiling
 variables in a dataset that is still going to be converted, or labelling
 a survey whose documents nobody has filed. Pass --force to override.
 
-The workflow is relationship-first:
+The default workflow stops at relationship classification:
 
   1. Build raw variable/category profiles in Python, check labels and offer
      document-based label proposals. Raw data are never overwritten.
-  2. The paid relationship agent describes each file's module, observation
-     unit, population and period. It proposes named groups with explicit
-     merge/append/reshape operations; every source has a recorded disposition.
-  3. Local Python tools test the complete plan, then build and read back
-     actual assembled datasets under Work. Unsafe or unresolved plans are
-     reported as blocked and cannot feed later GLD matching.
-  4. Generate a reproducible Stata do-file. --verify-assembly runs it and
-     compares its actual outputs with the Python assembly.
-  5. Only after successful assembly, a separate paid step searches each final
-     output for GLD variables. Its report keeps all contributing source
-     columns, and proposals go into a separate assembled-data workbook.
+  2. A paid, read-only agent uses the current workbook and survey documents
+     to classify groups as modular, rotation panel, pooled cross-section,
+     a combination, or uncertain. Supporting lookup files are distinguished
+     from questionnaire modules. Repeated IDs alone do not establish a panel.
+  3. Save a table with the evidence, uncertainties and questions for a human.
+     No merge keys are searched, no assembly is executed, and no GLD matching
+     follows automatically. A classification is not an assembly solution.
 
---assemble-live authorizes the paid planning session and safe local assembly.
---applicability-live authorizes matching after assembly. Without these flags,
-the interactive command asks. There is no GLD-variable preselection of files.
-If the planner is declined, the older local relationships report remains
-available, with its separate interpretation and Stata-verification offers.
-A proposed or verified legacy script is not a published assembled dataset,
-so that fallback does not run variable matching on raw files.
+--classify-live authorizes paid classification without a keyboard prompt.
+--interpret-live is a compatibility alias on this default path.
+--assemble-live explicitly selects a separate follow-up assembly workflow.
+Only that workflow may build datasets, generate/verify Stata assembly code,
+and offer GLD matching. Review the classification before choosing that work.
 
 It writes into the SAME metadata folder harmonization-readiness uses, so
 both commands share one data log and one doc log per survey.
@@ -136,6 +130,14 @@ def build_the_profiles(survey: Path, out_root: Path,
     """
     ui.step("variable and categories profile")
     started = time.perf_counter()
+    try:
+        # Even a profiles-only run replaces evidence used by classification.
+        # Retire the old report before a rebuild can change that evidence.
+        _remove_current_outputs(out_root / "metadata", CLASSIFICATION_OUTPUTS)
+    except OSError as exc:
+        print(f"   not built: previous relationship classification could not be retired ({exc})")
+        board_row("FAIL", "variable and categories profile", "old classification could not be retired")
+        return
     try:
         sys.path.insert(0, str(CODES / "varprofile"))
         import build_profiles  # noqa: PLC0415
@@ -609,14 +611,14 @@ def proposals_row(sure: int, unsure: int, failed: int, datasets: int,
 
 
 def build_chat_command(metadata_dir: Path, docreview_dir: Path, survey: Path,
-                       provider: str) -> list[str]:
+                       provider: str, *, stage: str = "prep") -> list[str]:
     if (provider == "company" and not gld_settings.get("WB_TEAM_NAME")
             and __import__("os").environ.get("ANTHROPIC_API_KEY")):
         print("(WB_TEAM_NAME is not set; the agent uses the anthropic provider)")
         provider = "anthropic"
     command = [sys.executable, str(HERE / "readiness_chat.py"),
                "--data", str(metadata_dir), "--survey", str(survey),
-               "--provider", provider]
+               "--provider", provider, "--stage", stage]
     if docreview_dir.is_dir():
         command += ["--docs", str(docreview_dir)]
     return command
@@ -2487,6 +2489,10 @@ def assembly_agent_pass(survey: Path, metadata_dir: Path,
     return True, result
 
 
+CLASSIFICATION_STEP = "classify dataset relationships"
+CLASSIFICATION_OUTPUTS = ("relationship-classification.json", "relationship-classification.md",
+                          "relationship-classification-journal.json")
+CLASSIFICATION_SECONDS = 10 * 60
 RELATIONSHIP_PLAN_STEP = "understand and group datasets"
 ASSEMBLY_EXECUTE_STEP = "build dataset assembly"
 ASSEMBLED_MAPPING_STEP = "find GLD variables in assembled data"
@@ -2503,6 +2509,152 @@ def _assembly_issues(result: dict) -> None:
             print(f"   {issue}", flush=True)
     if len(issues) > 8:
         print(f"   {len(issues) - 8} more issue(s); see the saved plan and assembly reports.", flush=True)
+
+
+def _retire_assembly_for_classification(metadata_dir: Path) -> None:
+    """Keep previous data files, but retire success from a different workflow."""
+    assembly_dir = metadata_dir.parent / "assembly"
+    errors = []
+    for name, method, markers in (
+        ("assembly_plan", "invalidate_outputs", ("assembly-manifest.json",)),
+        ("assembly_artifacts", "invalidate", ("assembly-stata.json", "DatasetAssembly.do", "assembly-stata.md")),
+    ):
+        if not any((assembly_dir / marker).exists() or (assembly_dir / marker).is_symlink()
+                   for marker in markers):
+            continue
+        module, reason = _load_step_module(name, "relationships")
+        try:
+            if module is None:
+                raise ValueError(reason)
+            options = {"preserve_script": True} if name == "assembly_artifacts" else {}
+            getattr(module, method)(assembly_dir, **options)
+        except (OSError, ValueError) as exc:
+            errors.append(f"{name}: {exc}")
+    if errors:
+        raise ValueError("; ".join(errors))
+    _remove_current_outputs(metadata_dir, (
+        "relationship-plan.json", "relationship-plan.md", "relationship-agent.json",
+        "relationship-agent-journal.json", "assembled-applicability.json",
+        "assembled-applicability.md", "merge_investigations.json",
+        *APPLICABILITY_OUTPUTS, *AGENT_OUTPUTS, *RELATIONSHIP_OUTPUTS))
+    _remove_stale_interpretation(metadata_dir)
+    scoped = metadata_dir / "assembled-applicability"
+    for filename in ("variable_applicability.json", "variable_applicability.md",
+                     "assembly_lineage.md", "variable_completeness.json",
+                     "variable_completeness.csv", "variable_completeness.md"):
+        for previous in scoped.rglob(filename):
+            previous.unlink()
+
+
+def classification_pass(survey: Path, metadata_dir: Path, backend: str | None,
+                        *, live_flag: bool | None, run_started: float,
+                        durable_out_root: Path | None = None,
+                        workbook_path: Path | str | None = None,
+                        profiles_ready: bool = True,
+                        consent_source: str = "--classify-live") -> dict | None:
+    """Describe relationships and evidence; leave assembly decisions to a human."""
+    ui.step(CLASSIFICATION_STEP)
+    try:
+        _remove_current_outputs(metadata_dir, CLASSIFICATION_OUTPUTS)
+        _retire_assembly_for_classification(metadata_dir)
+    except (OSError, ValueError) as exc:
+        board_row("FAIL", CLASSIFICATION_STEP, f"could not retire previous reports: {exc}")
+        return {"status": "failed", "classification": None}
+    if not profiles_ready:
+        board_row("skip", CLASSIFICATION_STEP, "the current profile build failed; rebuild it before classifying")
+        return None
+    if live_flag is False:
+        board_row("skip", CLASSIFICATION_STEP, "relationship classification was disabled")
+        return None
+    stata_dir = _find_stata_dir(survey)
+    datasets = sorted(stata_dir.glob("*.dta")) if stata_dir else []
+    reason = "no raw Stata datasets found" if not datasets else "no model backend" if backend is None else ""
+    if reason:
+        board_row("FAIL" if live_flag else "skip", CLASSIFICATION_STEP, reason)
+        return {"status": "failed", "classification": None} if live_flag else None
+    module, why_not = _load_step_module("classification_agent", "relationships")
+    if module is None:
+        board_row("FAIL", CLASSIFICATION_STEP, f"module unavailable: {why_not}")
+        return {"status": "failed", "classification": None}
+    refusal = stage_budget_refusal(run_started, CLASSIFICATION_SECONDS)
+    if refusal:
+        board_row("FAIL" if live_flag else "skip", CLASSIFICATION_STEP, refusal)
+        return {"status": "failed", "classification": None} if live_flag else None
+    question = (
+        f"Use AI to describe how these {len(datasets)} datasets relate?\n\n"
+        "It reads variable labels and survey documents, then classifies groups "
+        "as modular, rotation panel, pooled cross-section, a combination, or uncertain. "
+        "Questionnaire modules and supporting code/name lookup files are distinguished.\n\n"
+        "You receive a table explaining the basis, evidence and questions for review. "
+        "This step does not find merge keys or combine datasets. A human decides "
+        "how to proceed; assembly can be requested separately.\n\n"
+        "This uses paid model requests, with checkpoints at 16 requests or 10 minutes. "
+        "An active request may finish after a checkpoint. The model sees metadata, "
+        "workbook label sources and document text; individual responses stay local."
+    )
+    record = _consent_recorder(metadata_dir, survey.name)
+    if live_flag is True:
+        record(question, True, consent_source=consent_source)
+    else:
+        if not _keyboard_available():
+            board_row("skip", CLASSIFICATION_STEP, "no keyboard and no --classify-live")
+            return None
+        ui.confirm_panel("paid AI check: classify dataset relationships",
+                         [*question.splitlines(), "", CONSENT_CONTRACT])
+        try:
+            approved = ui.is_yes(ui.ask("  Type yes to classify the relationships: "))
+        except (EOFError, OSError):
+            approved = False
+        record(question, approved)
+        if not approved:
+            board_row("skip", CLASSIFICATION_STEP, "not confirmed")
+            return None
+    started = time.perf_counter()
+    try:
+        labels, why_not = _load_step_module("workbook_metadata", "varprofile")
+        if labels is None:
+            raise ValueError(f"Workbook metadata reader unavailable: {why_not}")
+        snapshot = labels.load_metadata(survey, workbook_path=workbook_path,
+            output_roots=(durable_out_root or metadata_dir.parent, metadata_dir.parent))
+        labels.assert_unchanged(snapshot)
+        result = module.run_session(survey, metadata_dir, stata_dir=stata_dir,
+            provider="company" if backend == "wb_gateway" else "anthropic",
+            workbook_metadata=snapshot, budget_seconds=CLASSIFICATION_SECONDS)
+        labels.assert_unchanged(snapshot)
+    except Exception as exc:
+        # A changed workbook cannot leave a classification marked current.
+        try:
+            module.invalidate(metadata_dir)
+        except (OSError, ValueError):
+            board_row("FAIL", CLASSIFICATION_STEP,
+                      "could not invalidate the classification report; its result must not be used")
+        board_row("FAIL", CLASSIFICATION_STEP, f"{type(exc).__name__}: classification did not complete",
+                  format_elapsed(time.perf_counter() - started))
+        return {"status": "failed", "classification": None}
+    report = result.get("classification") if isinstance(result, dict) else None
+    if (not isinstance(result, dict) or result.get("status") not in {"classified", "needs_review"}
+            or not isinstance(report, dict) or not report.get("relationships")):
+        board_row("FAIL", CLASSIFICATION_STEP, "no current classification; see relationship-classification.md",
+                  format_elapsed(time.perf_counter() - started))
+        return {"status": "failed", "classification": None}
+    rows = []
+    for group in report["relationships"]:
+        kind = str(group.get("classification", "uncertain")).replace("_", " ")
+        if kind == "combination":
+            components = dict.fromkeys(str(part["classification"]).replace("_", " ")
+                                       for part in group.get("components", []))
+            kind += ": " + " + ".join(components)
+        basis = " ".join(str(group.get("basis", "")).split())
+        rows.append([str(group.get("name", "")), kind,
+                     str(len(group.get("files") or [])),
+                     basis if len(basis) <= 160 else basis[:157] + "..."])
+    ui.flat_table(["Group", "Relationship", "Files", "Basis"], rows)
+    print("   Evidence and questions for review: relationship-classification.md")
+    print("   Assembly is a separate follow-up decision.")
+    board_row("review" if result["status"] == "needs_review" else "ok", CLASSIFICATION_STEP,
+              f"{len(rows)} group(s) described; assembly was not requested",
+              format_elapsed(time.perf_counter() - started))
+    return result
 
 
 def relationship_first_pass(survey: Path, metadata_dir: Path, backend: str | None,
@@ -2777,30 +2929,29 @@ def assembled_applicability_pass(survey: Path, metadata_dir: Path,
 
 def run_relationship_workflow(args, survey: Path, metadata_dir: Path,
                               backend: str | None, run_started: float,
-                              durable_out_root: Path | None = None) -> None:
+                              durable_out_root: Path | None = None,
+                              *, profiles_ready: bool = True) -> None:
+    if args.assemble_live is not True:
+        live = getattr(args, "classify_live", None)
+        source = "--classify-live"
+        if live is None:
+            live = args.interpret_live
+            source = "--interpret-live"
+        classification_pass(survey, metadata_dir, backend, live_flag=live,
+                            run_started=run_started, durable_out_root=durable_out_root,
+                            workbook_path=getattr(args, "workbook", None),
+                            profiles_ready=profiles_ready, consent_source=source)
+        return
+    # This solver is available only when the user explicitly requests a follow-up.
+    _remove_current_outputs(metadata_dir, CLASSIFICATION_OUTPUTS)
     assembly = relationship_first_pass(survey, metadata_dir, backend,
                                        live_flag=args.assemble_live,
                                        run_started=run_started,
                                        durable_out_root=durable_out_root,
                                        workbook_path=getattr(args, "workbook", None))
     if assembly is None:
-        # A declined planner still permits the existing read-only local report.
-        # Its proposed script is not an executed assembly and cannot feed GLD matching.
-        started = time.perf_counter()
-        _remove_stale_interpretation(metadata_dir)
-        code, report = _run_relationships(survey, metadata_dir)
-        relationships_screen(code, report, "dataset relationships",
-                             format_elapsed(time.perf_counter() - started))
-        if code == 0:
-            interpretation_pass(survey, metadata_dir, backend, report,
-                                live_flag=args.interpret_live)
-            verify_assembly_pass(survey, metadata_dir,
-                                 consented_by_flag=args.verify_assembly,
-                                 run_started=run_started,
-                                 write_assembly=args.write_assembly)
-        else:
-            board_row("skip", INTERPRET_STEP, "the current relationships check failed")
-            board_row("skip", VERIFY_STEP, "the current relationships check failed")
+        board_row("FAIL", ASSEMBLY_EXECUTE_STEP,
+                  "the requested assembly did not run; no fallback solution was generated")
     elif assembly.get("status") == "assembled":
         board_row("skip", INTERPRET_STEP, "relationships were tested in the explicit plan")
         module, why_not = _load_step_module("assembly_artifacts", "relationships")
@@ -2869,17 +3020,18 @@ def main(argv: list[str] | None = None) -> int:
                              "consent, so it does not ask")
     parser.add_argument("--no-labels", dest="labels_live", action="store_false",
                         help="skip the label proposals; makes no model call")
+    parser.add_argument("--classify-live", dest="classify_live", action="store_true",
+                        help="authorize paid relationship classification from workbook labels "
+                             "and documentation; save evidence and questions for human review, "
+                             "without finding keys or assembling datasets")
+    parser.add_argument("--no-classify", dest="classify_live", action="store_false",
+                        help="skip relationship classification; no assembly runs automatically")
     parser.add_argument("--interpret-live", dest="interpret_live",
                         action="store_true",
-                        help="ask the model to read the documents and "
-                             "interpret the datasets and their "
-                             "relationships. It asks first because the "
-                             "call is billable. Passing this flag IS "
-                             "the consent, so it does not ask")
+                        help="compatibility alias for --classify-live in the default workflow")
     parser.add_argument("--no-interpret", dest="interpret_live",
                         action="store_false",
-                        help="skip the dataset interpretation; makes no "
-                             "model call")
+                        help="compatibility alias for --no-classify in the default workflow")
     parser.add_argument("--applicability-live", dest="applicability_live",
                         action="store_true",
                         help="after successful assembly, use AI to suggest "
@@ -2893,22 +3045,19 @@ def main(argv: list[str] | None = None) -> int:
                              "that match GLD fields; makes no model call")
     parser.add_argument("--assemble-live", dest="assemble_live",
                         action="store_true",
-                        help="authorize the paid agent to identify modules, "
+                        help="explicitly select the separate assembly follow-up: "
+                             "authorize the paid agent to identify modules, "
                              "samples and periods, test a named merge/append "
                              "plan, and build its outputs locally under Work. "
                              "Raw files stay unchanged")
     parser.add_argument("--no-assemble", dest="assemble_live",
                         action="store_false",
-                        help="skip the assembly agent and keep the local "
-                             "relationship report; GLD matching waits until "
-                             "a current assembly has been built")
+                        help="use the default classification-only workflow; "
+                             "assembly and GLD matching require a separate request")
     parser.add_argument("--write-assembly", dest="write_assembly",
                         action="store_true",
-                        help="for the legacy fallback script, after verification put the real "
-                             "save line into the proposed and verification "
-                             "do-files; the save targets Work/"
-                             "harmonization-readiness/assembly/. Passing "
-                             "this flag IS the consent, so it does not ask")
+                        help="compatibility flag requiring --assemble-live; "
+                             "the explicit assembly workflow already publishes its outputs")
     parser.add_argument("--workbook", default=None,
                         help="the harmonizer workbook to write the proposed "
                              "labels into. Only needed when the survey holds "
@@ -2928,15 +3077,24 @@ def main(argv: list[str] | None = None) -> int:
                         help="disable the temporary Windows output-folder drive alias")
     parser.add_argument("--provider", choices=("company", "anthropic"),
                         default="company", help="which model answers the agent")
-    parser.set_defaults(labels_live=None, interpret_live=None,
+    parser.set_defaults(labels_live=None, interpret_live=None, classify_live=None,
                         applicability_live=None, assemble_live=None)
     args = parser.parse_args(argv)
     if args.profiles_only and (args.labels_live or args.interpret_live or args.verify_assembly
                               or args.apply_proposed_labels or args.applicability_live
-                              or args.assemble_live or args.write_assembly):
+                              or args.assemble_live or args.write_assembly or args.classify_live):
         parser.error("--profiles-only cannot be combined with --labels-live, "
                      "--interpret-live, --verify-assembly, --apply-proposed-labels, "
-                     "--applicability-live, --assemble-live, or --write-assembly")
+                     "--applicability-live, --assemble-live, --classify-live, or --write-assembly")
+    if (args.verify_assembly or args.write_assembly or args.applicability_live) and args.assemble_live is not True:
+        parser.error("--verify-assembly, --write-assembly and --applicability-live require "
+                     "--assemble-live; default prep stops after relationship classification")
+    if args.classify_live is True and args.assemble_live is True:
+        parser.error("--classify-live and --assemble-live are separate workflows; "
+                     "review the classification before requesting assembly")
+    if (args.classify_live is not None and args.interpret_live is not None
+            and args.classify_live != args.interpret_live):
+        parser.error("classification and legacy interpretation flags conflict")
     if args.fresh_workbook and args.workbook:
         parser.error("--fresh-workbook cannot be combined with --workbook; "
                      "label completion must target the newly built workbook")
@@ -3210,9 +3368,9 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
                                  if durable_out_root != out_root else None,
                                  **write_options)
 
-    # Dataset relationships determine the outputs before any GLD matching.
+    # The default path ends with a description; solving needs an explicit request.
     run_relationship_workflow(args, survey, metadata_dir, backend, run_started,
-                              durable_out_root)
+                              durable_out_root, profiles_ready=not profile_failed)
 
     ui.step("summary")
     print_board()
@@ -3231,7 +3389,8 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
         return status
     print("\n=== harmonization-prep agent ===")
     chat_code = subprocess.run(build_chat_command(
-        metadata_dir, docreview_dir, survey, args.provider)).returncode
+        metadata_dir, docreview_dir, survey, args.provider,
+        stage="prep" if args.assemble_live is True else "prep-classification")).returncode
     return status or chat_code
 
 

@@ -180,7 +180,7 @@ class TestTheCLIRefuses(unittest.TestCase):
         self.assertTrue((out_root / "metadata").is_dir())
 
 
-class TestDatasetRelationshipsRanAsPartOfPrep(unittest.TestCase):
+class TestDefaultPrepDoesNotRunStaticAssembly(unittest.TestCase):
     """The last step: a real 12-line survey, one dataset, so the whole
     chain (profiles with whichever engine the machine has, completeness,
     relationships) runs for real and lands in the board."""
@@ -206,24 +206,28 @@ class TestDatasetRelationshipsRanAsPartOfPrep(unittest.TestCase):
             "run", check="Doc check", state="PROCEED")
         self.metadata = metadata
 
-    def test_dataset_relationships_actually_ran_and_wrote_its_files(self) -> None:
+    def test_default_prep_does_not_run_or_write_static_assembly(self) -> None:
         buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
+        with mock.patch.object(prep, "detect_model_backend", return_value=None), \
+                mock.patch.object(prep, "_run_relationships", side_effect=AssertionError("no static assembly")) as static, \
+                contextlib.redirect_stdout(buf):
             code = prep.main([str(self.survey), "--no-chat", "--no-labels",
                               "--no-install"])
         self.assertEqual(0, code)
         text = buf.getvalue()
         self.assertIn("dataset relationships", text)
-        self.assertTrue((self.metadata / "dataset_relationships.json").is_file())
-        self.assertTrue((self.metadata / "dataset_relationships.md").is_file())
+        static.assert_not_called()
+        self.assertFalse((self.metadata / "dataset_relationships.json").exists())
+        self.assertFalse((self.metadata / "dataset_relationships.md").exists())
 
-    def test_the_run_is_logged_into_the_shared_data_log(self) -> None:
-        with contextlib.redirect_stdout(io.StringIO()):
+    def test_no_static_assembly_success_is_added_to_the_shared_data_log(self) -> None:
+        with mock.patch.object(prep, "detect_model_backend", return_value=None), \
+                contextlib.redirect_stdout(io.StringIO()):
             prep.main([str(self.survey), "--no-chat", "--no-labels", "--no-install"])
         history = runlog.History(self.metadata, "data")
         checks = [e.get("check") for e in history.runs()]
         self.assertIn("Data check", checks)
-        self.assertIn("Dataset relationships", checks)
+        self.assertNotIn("Dataset relationships", checks)
 
 
 class TestProfilesOnly(unittest.TestCase):
@@ -407,8 +411,9 @@ class TestFullLabelCompletion(unittest.TestCase):
             finally:
                 book.close()
 
-        def relationships(survey, metadata):
-            self.events.append("relationships")
+        def classify(survey, metadata, backend, **kwargs):
+            self.events.append("classification")
+            self.assertTrue(kwargs["live_flag"])
             labels = current_labels()
             self.assertEqual("Age from import script", labels["exact.dta"]["variable_label"])
             self.assertEqual("recovered (exact)", labels["exact.dta"]["label_source"])
@@ -432,7 +437,8 @@ class TestFullLabelCompletion(unittest.TestCase):
                 mock.patch.object(propose_from_documents, "build_adapter", side_effect=new_adapter), \
                 mock.patch.object(propose_from_documents, "run", side_effect=propose) as model, \
                 mock.patch.object(prep, "write_labels_to_workbook", wraps=prep.write_labels_to_workbook) as writer, \
-                mock.patch.object(prep, "_run_relationships", side_effect=relationships), \
+                mock.patch.object(prep, "classification_pass", side_effect=classify), \
+                mock.patch.object(prep, "_run_relationships", side_effect=AssertionError("no static assembly")), \
                 mock.patch.object(prep, "interpretation_pass") as interpretation, \
                 mock.patch.object(prep, "verify_assembly_pass") as verify, \
                 mock.patch.object(prep, "find_stata", side_effect=AssertionError("no Stata launch")), \
@@ -440,19 +446,19 @@ class TestFullLabelCompletion(unittest.TestCase):
                 mock.patch.object(prep.ui, "ask", side_effect=AssertionError("no keyboard")), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             code = prep.main([str(self.survey), "--fresh-workbook", "--labels-live",
-                              "--apply-proposed-labels", "--interpret-live", "--verify-assembly",
+                              "--apply-proposed-labels", "--classify-live",
                               "--no-install", "--no-chat", "--no-short-paths"])
 
-        self.assertEqual(["profile", "relationships"] if adapter_fails else
-                         ["profile", "model", "relationships"], self.events)
+        self.assertEqual(["profile", "classification"] if adapter_fails else
+                         ["profile", "model", "classification"], self.events)
         self.assertEqual(0 if adapter_fails else 1, model.call_count)
         writer.assert_called_once()
         self.assertTrue(writer.call_args.kwargs["apply_proposals"])
         self.assertEqual(frozenset({"variables", "values"}), writer.call_args.kwargs["kinds"])
         self.assertEqual([(self.stata / f"{name}.dta", self.targets[name])
                           for name in ("exact", "gapped")], writer.call_args.args[1])
-        self.assertTrue(interpretation.call_args.kwargs["live_flag"])
-        self.assertTrue(verify.call_args.kwargs["consented_by_flag"])
+        interpretation.assert_not_called()
+        verify.assert_not_called()
         self.assertEqual(b"synthetic fixture; never read", (self.stata / "exact.dta").read_bytes())
         return code, output.getvalue(), old_report
 
@@ -540,62 +546,83 @@ class TestCurrentRunResults(unittest.TestCase):
         (self.survey / "Data" / "Stata").mkdir(parents=True)
         self.metadata = self.survey / "Work" / prep.OUT_DIRNAME / "metadata"
         self.metadata.mkdir(parents=True)
+        import pandas as pd
+        pd.DataFrame({"id": [1]}).to_stata(self.survey / "Data" / "Stata" / "persons.dta", write_index=False)
 
     def seed_old_results(self):
         for name in (*prep.RELATIONSHIP_OUTPUTS, prep.INTERPRETATION_JSON,
-                     prep.INTERPRETATION_MD, prep.HYPOTHESES_JSON):
+                     prep.INTERPRETATION_MD, prep.HYPOTHESES_JSON, *prep.CLASSIFICATION_OUTPUTS):
             (self.metadata / name).write_text("old result")
         (self.metadata / "data_log.jsonl").write_text("history\n")
         (self.metadata / "interpretation_answers.json").write_text("cache")
 
-    def run_main(self, stepper, *, profile_mark="ok", chat=False,
-                 interpretation=None):
+    def run_main(self, classify, *, profile_mark="ok", chat=False):
         output = io.StringIO()
-        interpreter = interpretation or mock.Mock()
+        interpreter = mock.Mock()
         verifier = mock.Mock()
         self.workbook_writer = mock.Mock()
+        self.classifier = mock.Mock()
+        self.classifier.run_session.side_effect = classify
+        self.classifier.invalidate.side_effect = lambda metadata: [
+            (metadata / name).unlink(missing_ok=True) for name in prep.CLASSIFICATION_OUTPUTS]
+        labels = mock.Mock(spec=["load_metadata", "assert_unchanged"])
+        original_loader = prep._load_step_module
+        def load(name, folder):
+            if name == "classification_agent":
+                return self.classifier, ""
+            if name == "workbook_metadata":
+                return labels, ""
+            return original_loader(name, folder)
         with mock.patch.object(prep, "ensure_dependencies"), \
                 mock.patch.object(prep, "last_check_state", side_effect=lambda m, w: prep.CLEAN_STATE[w]), \
                 mock.patch.object(prep, "detect_model_backend", return_value="anthropic"), \
                 mock.patch.object(prep, "build_the_profiles", side_effect=lambda *a: prep.board_row(profile_mark, "variable and categories profile", "fixture")), \
-                mock.patch.object(prep, "run_step", side_effect=stepper), \
+                mock.patch.object(prep, "_load_step_module", side_effect=load), \
+                mock.patch.object(prep, "_run_relationships", side_effect=AssertionError("no static assembly")), \
                 mock.patch.object(prep, "interpretation_pass", interpreter), \
                 mock.patch.object(prep, "verify_assembly_pass", verifier), \
                 mock.patch.object(prep, "write_labels_to_workbook", self.workbook_writer), \
                 mock.patch.object(prep.subprocess, "run", return_value=mock.Mock(returncode=0)), \
                 contextlib.redirect_stdout(output):
-            args = [str(self.survey), "--no-labels", "--interpret-live", "--no-install"]
+            args = [str(self.survey), "--no-labels", "--classify-live", "--no-install"]
             code = prep.main(args + ([] if chat else ["--no-chat"]))
         return code, output.getvalue(), interpreter, verifier
 
-    def empty_success(self, *args):
-        (self.metadata / "dataset_relationships.json").write_text(
-            json.dumps({"datasets": [], "merge_sets": []}))
-        return 0
+    def empty_success(self, *args, **kwargs):
+        result = {"status": "classified", "classification": {
+            "datasets": [{"file": "persons.dta"}], "relationships": [{
+                "name": "Persons", "classification": "uncertain", "files": ["persons.dta"],
+                "basis": "Single person file"}], "summary": "One survey file"}}
+        (self.metadata / "relationship-classification.json").write_text(json.dumps(result))
+        return result
 
-    def test_failed_relationships_remove_stale_and_partial_outputs_and_block_dependents(self):
+    def test_failed_classification_removes_stale_and_partial_outputs_and_blocks_dependents(self):
         self.seed_old_results()
 
-        def fail(*args):
-            (self.metadata / prep.VERIFY_DO_NAME).write_text("partial new output")
-            return 7
+        def fail(*args, **kwargs):
+            (self.metadata / "relationship-classification.json").write_text("partial new output")
+            raise RuntimeError("synthetic classification failure")
 
         code, screen, interpreter, verifier = self.run_main(fail)
         self.assertEqual(1, code)
+        self.classifier.run_session.assert_called_once()
+        self.classifier.invalidate.assert_called_once()
         interpreter.assert_not_called()
         verifier.assert_not_called()
         for name in (*prep.RELATIONSHIP_OUTPUTS, prep.INTERPRETATION_JSON,
-                     prep.INTERPRETATION_MD, prep.HYPOTHESES_JSON):
+                     prep.INTERPRETATION_MD, prep.HYPOTHESES_JSON, *prep.CLASSIFICATION_OUTPUTS):
             self.assertFalse((self.metadata / name).exists(), name)
-        self.assertEqual("history\n", (self.metadata / "data_log.jsonl").read_text())
+        self.assertTrue((self.metadata / "data_log.jsonl").read_text().startswith("history\n"))
         self.assertEqual("cache", (self.metadata / "interpretation_answers.json").read_text())
         self.assertIn("failed step", screen)
         self.assertNotIn("Done.", screen)
 
-    def test_exit_zero_without_a_fresh_report_is_a_failure(self):
+    def test_service_without_a_current_classification_is_a_failure(self):
         self.seed_old_results()
-        code, _, interpreter, verifier = self.run_main(lambda *a: 0)
+        code, _, interpreter, verifier = self.run_main(lambda *a, **k: {})
         self.assertEqual(1, code)
+        self.classifier.run_session.assert_called_once()
+        self.assertFalse((self.metadata / "relationship-classification.json").exists())
         interpreter.assert_not_called()
         verifier.assert_not_called()
 
@@ -621,10 +648,13 @@ class TestCurrentRunResults(unittest.TestCase):
         self.run_main(self.empty_success, profile_mark="FAIL")
 
         def review(*args, **kwargs):
-            prep.board_row("review", prep.INTERPRET_STEP, "a hypothesis was rejected")
             prep.board_row("skip", "optional step", "not confirmed")
+            result = self.empty_success()
+            result["status"] = "needs_review"
+            (self.metadata / "relationship-classification.json").write_text(json.dumps(result))
+            return result
 
-        code, screen, _, _ = self.run_main(self.empty_success, interpretation=review)
+        code, screen, _, _ = self.run_main(review)
         self.assertEqual(0, code)
         self.assertNotIn("failed step", screen)
         self.assertIn("need review", screen)
@@ -1737,6 +1767,7 @@ class TestPrepSeamWiring(unittest.TestCase):
                 mock.patch.object(prep, "last_check_state", side_effect=lambda m, w: prep.CLEAN_STATE[w]), \
                 mock.patch.object(prep, "detect_model_backend", return_value="anthropic"), \
                 mock.patch.object(prep, "build_the_profiles"), \
+                mock.patch.object(prep, "classification_pass", side_effect=note("classification")), \
                 mock.patch.object(prep, "relationship_first_pass", side_effect=note("assembly", assembly)), \
                 mock.patch.object(prep, "assembled_applicability_pass", side_effect=note("matching")), \
                 mock.patch.object(prep, "applicability_sweep_pass", side_effect=AssertionError("raw matching forbidden")), \
@@ -1763,34 +1794,32 @@ class TestPrepSeamWiring(unittest.TestCase):
     def test_blocked_plan_does_not_fall_back_to_heuristic_file_selection(self):
         for status in ("blocked", "failed"):
             with self.subTest(status=status):
-                code, events = self.run_seam({"status": status, "outputs": []})
+                code, events = self.run_seam({"status": status, "outputs": []}, extra=("--assemble-live",))
                 self.assertEqual(1, code)
                 self.assertEqual(["assembly", "matching"], [e[0] for e in events])
                 self.assertEqual(status, events[1][1][3]["status"])
 
-    def test_skipping_the_agent_keeps_local_report_but_no_assembly_for_matching(self):
-        code, events = self.run_seam(None, extra=("--no-assemble", "--write-assembly"))
+    def test_default_path_classifies_without_static_assembly_or_matching(self):
+        code, events = self.run_seam(None, extra=("--no-assemble",))
         self.assertEqual(0, code)
-        self.assertEqual(["assembly", "static", "interpret", "verify", "matching"],
-                         [e[0] for e in events])
-        self.assertIsNone(events[-1][1][3])
-        self.assertTrue(events[-2][2]["write_assembly"])
+        self.assertEqual(["classification"], [e[0] for e in events])
 
-    def test_failed_local_report_does_not_verify_stale_script(self):
-        code, events = self.run_seam(None, static_code=7)
+    def test_unavailable_explicit_assembly_does_not_fall_back_to_static_scan(self):
+        code, events = self.run_seam(None, extra=("--assemble-live",), static_code=7)
         self.assertEqual(1, code)
-        self.assertEqual(["assembly", "static", "matching"], [e[0] for e in events])
+        self.assertEqual(["assembly", "matching"], [e[0] for e in events])
+        self.assertIsNone(events[-1][1][3])
 
     def test_new_assembly_does_not_invoke_legacy_stata_verification(self):
         code, events = self.run_seam({"status": "assembled", "outputs": [{}]},
-                                     extra=("--write-assembly", "--verify-assembly"))
+                                     extra=("--assemble-live", "--write-assembly", "--verify-assembly"))
         self.assertEqual(0, code)
         self.assertEqual(["assembly", "reproduce", "matching"], [e[0] for e in events])
         self.assertIs(True, events[1][2]["verify"])
 
     def test_failed_stata_reproduction_blocks_matching_input(self):
         code, events = self.run_seam({"status": "assembled", "outputs": [{}]},
-                                     extra=("--verify-assembly", "--applicability-live"),
+                                     extra=("--assemble-live", "--verify-assembly", "--applicability-live"),
                                      reproduction_status="failed")
         self.assertEqual(1, code)
         self.assertEqual("failed", events[-1][1][3]["status"])
@@ -1914,9 +1943,7 @@ class TestMatchingRequiresAssembly(unittest.TestCase):
 
 
 class TestFlagsOffByteIdentity(unittest.TestCase):
-    """A flags-off run on the mini fixture leaves the relationships
-    report byte-identical: against a direct static run, and against the
-    pristine 309d473 pipeline when git history is available."""
+    """Default prep retires old solution reports while preserving raw bytes."""
 
     def build_fixture(self, root: Path):
         from prep_fixtures import make_mini_survey  # noqa: PLC0415
@@ -1941,31 +1968,27 @@ class TestFlagsOffByteIdentity(unittest.TestCase):
                                 "--no-install", "--no-short-paths"])
         return code, output.getvalue()
 
-    def test_flags_off_matches_the_direct_static_run_byte_for_byte(self):
+    def test_flags_off_retire_prior_reports_without_running_static_assembly(self):
         with tempfile.TemporaryDirectory() as tmp:
             survey, metadata = self.build_fixture(Path(tmp))
             for name in (*prep.APPLICABILITY_OUTPUTS, prep.AGENT_JSON,
                          prep.AGENT_JOURNAL_JSON,
                          prep.AGENT_HYPOTHESES_JSON):
                 (metadata / name).write_text("stale", encoding="utf-8")
-            code, _ = self.run_main(prep, survey)
+            raw_before = {path: path.read_bytes() for path in survey.rglob("*.dta")}
+            with mock.patch.object(prep, "_run_relationships", side_effect=AssertionError("no static assembly")):
+                code, _ = self.run_main(prep, survey)
             self.assertEqual(0, code)
             report = metadata / "dataset_relationships.json"
-            self.assertTrue(report.is_file())
-            from_main = report.read_bytes()
-            proposed = (metadata / prep.PROPOSED_DO_NAME).read_bytes()
-            self.assertIn(b'* save "assembled_survey.dta", replace',
-                          proposed)
+            self.assertFalse(report.exists())
+            self.assertFalse((metadata / prep.PROPOSED_DO_NAME).exists())
             for name in (*prep.APPLICABILITY_OUTPUTS, prep.AGENT_JSON,
                          prep.AGENT_JOURNAL_JSON,
                          prep.AGENT_HYPOTHESES_JSON):
                 self.assertFalse((metadata / name).exists(), name)
-            with contextlib.redirect_stdout(io.StringIO()):
-                code, _ = prep._run_relationships(survey, metadata)
-            self.assertEqual(0, code)
-            self.assertEqual(from_main, report.read_bytes())
+            self.assertEqual(raw_before, {path: path.read_bytes() for path in survey.rglob("*.dta")})
 
-    def test_flags_off_matches_the_pristine_pipeline_byte_for_byte(self):
+    def test_flags_off_retire_pristine_pipeline_reports_without_changing_raw_inputs(self):
         probe = subprocess.run(
             ["git", "-C", str(REPO_ROOT), "show",
              f"{BASE_COMMIT}:Codes/readiness/run_harmonization_prep.py"],
@@ -1984,13 +2007,14 @@ class TestFlagsOffByteIdentity(unittest.TestCase):
             code, _ = self.run_main(old, survey)
             self.assertEqual(0, code)
             report = metadata / "dataset_relationships.json"
-            before = report.read_bytes()
-            before_do = (metadata / prep.PROPOSED_DO_NAME).read_bytes()
+            self.assertTrue(report.is_file())
+            self.assertTrue((metadata / prep.PROPOSED_DO_NAME).is_file())
+            raw_before = {path: path.read_bytes() for path in survey.rglob("*.dta")}
             code, _ = self.run_main(prep, survey)
             self.assertEqual(0, code)
-            self.assertEqual(before, report.read_bytes())
-            self.assertEqual(before_do,
-                             (metadata / prep.PROPOSED_DO_NAME).read_bytes())
+            self.assertFalse(report.exists())
+            self.assertFalse((metadata / prep.PROPOSED_DO_NAME).exists())
+            self.assertEqual(raw_before, {path: path.read_bytes() for path in survey.rglob("*.dta")})
 
 
 class TestMasterRootedEntry(unittest.TestCase):
