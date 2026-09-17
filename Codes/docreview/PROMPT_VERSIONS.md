@@ -18,6 +18,7 @@ shasum -a 256 classifier_prompt.txt
 
 | Label | Date | sha256 of `classifier_prompt.txt` | What changed |
 | --- | --- | --- | --- |
+| p4 | 2026-09-17 | `793d0638348aef41e75828a2971ef67ede628bdca7459df043d3c50f0f137170` | The crosswalk rule in section 5.2 now follows the GFFS naming convention. A correspondence, concordance or conversion table between classifications is `occupation_classification_other` (`Occ-Class-`) when it maps occupation codes and `industry_classification_other` (`Ind-Class-`) when it maps industry codes, even when one side is ISCO or ISIC. It was `other`, and that rule renamed India's NCO 1968 to NCO 2004 conversion table to `IND_1999_EUS_Other-01.pdf`. The table still never takes a versioned ISIC or ISCO type, because it names no single version, and `classification_version` stays null. The descriptor names both sides, for example `NCO1968-NCO2004`. A table between different kinds of classification, such as occupation codes to industry codes, stays `other`. The header line now says `p4`. It said `p1`, which was stale. Lineage: p4 follows p2 on this line. The label p3 is taken on the doc-check branch by the candidate-first rewrite, and that rewrite does not carry this rule. If that rewrite replaces this prompt, carry the crosswalk guidance over. Everything else is unchanged from p2. |
 | p2 | 2026-08-21 | `3ffcc8fef9d776fa22198d98f364ffc0b162f334f80f83617163a256c01053e8` | Three-value certainty. `sure`, `review` and `not_applicable` replace binary `sure`/`unsure`. Section 11 rewritten: each value defined on its own, `review` named as a perfectly good answer that is often filed anyway, `not_applicable` reserved for a file that could not be judged at all. Unreadable now sets `not_applicable` (it was `unsure`). Unknown is never `sure`: `review` when the model read the file and could not choose, `not_applicable` when there was nothing to judge. Everything else unchanged from p1. |
 | p1 | 2026-08-21 | `00ccd566b8db908561f154af078f2d2d9cc03151deb7e8642ccbc8bb53e7e925` | First version. Propose the naming parts, never a filename. Echo the survey identifier and the current file name. Binary sure/unsure with `uncertain_fields`. Honest abstention (`unknown` for a genuine tie, `other` for readable-and-relevant-but-no-type). Primary-purpose classification plus the bundling rule for compound documents. `document_year_stated` read from the document itself. Evidence must name a concrete signal. The five model-raisable blocking flags. All reference lists injected, none retyped. |
 
@@ -171,3 +172,24 @@ parameter, any numeric confidence or threshold, any filename prefix, any
 example of an assembled filename, any restatement of the taxonomy, the language
 list, the token list or the schema, and any instruction about how the document
 bytes are delivered beyond "read what you are given, including scanned pages".
+
+## Version 4, what changed and why
+
+**The convention decides where a crosswalk goes.**
+`GFFS_Structure_and_Naming_Convention.md` defines `Occ-Class-` as any other
+occupation classification not based on ISCO, and `Ind-Class-` as any other
+industry classification not based on ISIC. It has no `Other-` prefix, and no
+rule in it sends a conversion table anywhere else. The p2 prompt told the model
+that such a table "is other", so the pipeline gave a real conversion table a
+numbered `Other-` name. The owner confirmed that the prompt must follow the
+convention.
+
+**The part of the old rule that stays.** A table that maps between versions or
+schemes has no single version. A versioned `ISIC-R#-` or `ISCO-####-` name
+would state a revision that the document does not have, so the prompt still
+forbids the two versioned types for such a table.
+
+**The descriptor example has two words.** Section 7.2 keeps a descriptor
+to one or two words, so the example is `NCO1968-NCO2004`. The years in it name
+the classification editions. They are not the survey year that section 7.4
+keeps out of the descriptor, and the prompt says so.
