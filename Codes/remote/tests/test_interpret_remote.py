@@ -102,8 +102,8 @@ class InterpretFlagCase(unittest.TestCase):
     def test_the_sidecars_ride_back_with_the_result(self):
         metadata = self.survey / "Work" / "gld_readiness" / "metadata"
         metadata.mkdir(parents=True)
-        (metadata / "dataset_interpretation.json").write_text("{}")
-        (metadata / "dataset_interpretation.md").write_text("# roles\n")
+        (metadata / "relationship-classification.json").write_text("{}")
+        (metadata / "relationship-classification.md").write_text("# roles\n")
 
         status = watcher.run_request(
             self.write_request(args=["--interpret-live"],
@@ -113,8 +113,8 @@ class InterpretFlagCase(unittest.TestCase):
         self.assertEqual(0, status["exit_code"])
         artifacts = self.results / "r1" / "artifacts"
         names = [p.name for p in artifacts.rglob("*") if p.is_file()]
-        self.assertIn("dataset_interpretation.json", names)
-        self.assertIn("dataset_interpretation.md", names)
+        self.assertIn("relationship-classification.json", names)
+        self.assertIn("relationship-classification.md", names)
 
 
 class RequestConsentCase(unittest.TestCase):

@@ -109,45 +109,61 @@ runs it anyway, and says so.
    The result table separates proposals, no eligible gaps, nothing found,
    unreadable documents and failures. Sure/unsure counts are variable
    proposals; the later workbook write reports individual label cells.
-4. **understand and group datasets** asks an agent to identify each file's
-   module, observation unit, population and period using profiles, documents
-   and local relationship tests. Every file gets an explicit decision and
-   supporting evidence. Similar columns, fewer variables or a GLD match in
-   another file never justify dropping a sample or wave. The plan names
-   groups and their merge keys or append steps, including groups built from
-   earlier groups. `--assemble-live` authorizes paid planning and local
-   output writing; otherwise the command asks.
-5. **build dataset assembly** tests the complete plan locally, creates its
+4. **classify dataset relationships** describes each file's role and how the
+   files relate, using profiles, workbook labels and available documentation.
+   `--classify-live` authorizes this paid classification step; `--no-classify`
+   skips it. Without either flag, an interactive run asks and an unattended
+   run skips. Legacy `--interpret-live` and `--no-interpret` are aliases on
+   this default path. Classification does not choose a master or merge keys,
+   build datasets, or match GLD variables. Unknown relationships remain visible
+   so a person can decide the solution.
+5. **chat** explains the current classification and evidence in a read-only
+   session, unless `--no-chat` was given.
+
+Questionnaire modules contain different questions about respondents; supporting
+lookup files describe codes or other reference information. Rotation panels need
+documentation evidence: repeated identifiers alone do not establish repeated
+people. Distinct-person cross sections can be split by sex, age or month. A
+combination of relationships must state the basis for each component. The report
+distinguishes evidence, inference and unknowns. Documentation-based panel
+classification is part of this step; detailed rotation schedules and the human
+decision about assembly remain later work.
+
+Assembly is a separate, explicit `--assemble-live` opt-in. It retains these stages:
+
+1. **understand and group datasets** proposes an ordered plan with file roles,
+   named groups, keys and evidence, then tests the complete plan locally.
+2. **build dataset assembly** tests the complete plan locally, creates its
    final datasets in Python, and reads them back to check values, labels,
    formats, names and row counts. Raw files stay unchanged. An unresolved
    file, unsafe join or conflicting category definitions blocks publication
    and is reported for review. Separate valid groups can remain separate
    outputs; the agent does not force an unsupported join between them.
-6. **reproduce assembly in Stata** writes a do-file. With `--verify-assembly`,
+3. **reproduce assembly in Stata** writes a do-file. With `--verify-assembly`,
    it runs Stata and compares every output value and its metadata.
-7. **find GLD variables in assembled data** searches each successfully built
+4. **find GLD variables in assembled data** searches each successfully built
    output independently for fields such as age, sex and wages. Matching one
    output never closes the search in another. Suggestions go into a separate
    assembled-data workbook, with a record of every contributing raw file and
    column. They remain suggestions for review. `--applicability-live`
    authorizes this paid step; `--no-applicability` skips it.
-8. **chat** can explain the current plan, assembly checks and variable matches,
+5. **chat** can explain the current plan, assembly checks and variable matches,
    unless `--no-chat` was given.
 
-The relationship agent can read survey documents and receives profile metadata
+The assembly agent can read survey documents and receives profile metadata
 and aggregate test results. Respondent rows are processed locally. The session
 checks its 30-minute and 40-request budgets between turns and has bounded
 retries; an active model request or local operation can finish after a budget.
 Full-plan previews are limited to three. GLD matching allows one request per
 output, plus any retries; matching saved answers may avoid a new request.
 
-Every output must have one row per person, or person per period for a panel.
+Every assembled output must have one row per person, or person per period for a panel.
 Activity records are reshaped into wide columns while retaining all activities.
 The complete declared population is reconciled against the output, including
 employed and non-employed respondents. Combined-file shortcuts require a measured
 coverage check for every component. Weights are preserved and pooling is flagged.
 
-Prep also writes `assembly/DatasetAssembly.do`, using folder macros and temporary
+An explicit assembly run also writes `assembly/DatasetAssembly.do`, using folder macros and temporary
 intermediates. `--verify-assembly` runs it in Stata and compares actual outputs with
 the Python assembly. `assembly-stata.json` distinguishes a generated script from
 successful verification. A requested verification failure blocks GLD matching.
@@ -159,16 +175,15 @@ written into raw or assembled DTA files. A changed or ambiguous workbook blocks 
 step; `--workbook` selects an explicit raw profile workbook.
 
 The [assembly contracts and tools](../relationships/README.md) describe the schemas,
-local checks, prompts and output fields. Dedicated survey-design/rotation analysis
-is deferred.
+local checks, prompts and output fields. Detailed rotation schedules and assembly
+design remain later work.
 
-If the agent is declined, `--no-assemble` is given, or no model is configured,
-the previous free local relationship report remains available. Its optional
-`--interpret-live` and `--write-assembly` flags apply only to that legacy script
-workflow. `--verify-assembly` verifies whichever assembly route was used. That report can suggest omissions and does not
-publish the new verified outputs, so it cannot feed GLD matching. An attempted
-but blocked agent plan never falls back to heuristic file selection. Requesting
-`--applicability-live` without a completed assembly reports a failed step.
+`--applicability-live`, `--verify-assembly` and `--write-assembly` require
+`--assemble-live`. Classification and assembly run separately; `--classify-live`
+cannot be combined with `--assemble-live`. Assembly permission does not authorize
+paid classification. A default classification run does not run the earlier static
+assembly scan or present old assembly and matching reports as current results.
+An attempted but blocked assembly plan never falls back to heuristic file selection.
 
 `harmonization-prep` writes into the SAME `<*_A_GLD>/Work/harmonization-readiness/`
 folder as readiness: one data log, one doc log, one metadata folder per
@@ -188,7 +203,7 @@ steps without keyboard prompts:
 
 ```sh
 harmonization-prep /path/to/GEO_2024_LFS --fresh-workbook --labels-live \
-  --apply-proposed-labels --assemble-live --applicability-live --no-chat
+  --apply-proposed-labels --classify-live --no-chat
 ```
 
 `--fresh-workbook` replaces the old workbook only after the new build validates.
@@ -247,6 +262,8 @@ The survey's `Work/harmonization-readiness/` contains:
 
 | Location | What to review |
 | --- | --- |
+| `metadata/relationship-classification.json` and `.md` | Default prep: dataset roles, relationship descriptions, evidence and uncertainty |
+| `metadata/relationship-classification-journal.json` | Classification tool/request record |
 | `metadata/relationship-plan.md` | File roles, named groups, operations, evidence and unresolved issues |
 | `metadata/relationship-agent.json` | Planning outcome and request count |
 | `assembly/assembly-plan.json` | The explicit ordered plan |
@@ -258,8 +275,9 @@ The survey's `Work/harmonization-readiness/` contains:
 | `metadata/assembled-applicability/` | Per-output profiles, proposed mappings and source-column history |
 | `assembled-varprofile/` | Separate workbook for reviewing assembled-variable suggestions |
 
-The mailbox returns the plan, manifest and matching reports, but never the
-assembled datasets. Saved paths use the permanent output folder even when a
+The default mailbox run returns classification reports and its journal, excluding
+earlier assembly and matching reports. Explicit assembly runs return the plan,
+manifest and matching reports, but never the assembled datasets. Saved paths use the permanent output folder even when a
 short Windows drive alias was used during the run.
 
 ## Shared across both commands
@@ -294,7 +312,7 @@ The survey, the time and the output folder are said once, in a header at
 the top. The full command of a step prints only when that step fails, next
 to its exit code, which is the one moment a reader wants to run it by hand.
 
-Every step is on by default. The conversion asks for a typed yes before it
+Readiness offers each of its steps by default. The conversion asks for a typed yes before it
 runs Stata, and the two steps that call a model ask once before they spend.
 `--no-convert` and `--no-docs` turn those off. `--docs-live` is consent given
 up front, so it runs the model steps without asking, which is what a script

@@ -187,7 +187,8 @@ NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board", "verify-fol
 ALLOWED_REQUEST_FLAGS = {
     "harmonization-readiness": frozenset({"--no-chat", "--no-docs"}),
     "harmonization-prep": frozenset({"--no-chat", "--force",
-                                     "--verify-assembly", "--profiles-only"}),
+                                     "--verify-assembly", "--profiles-only",
+                                     "--no-classify", "--no-interpret"}),
     "dataset-relationships": frozenset(),
     "survey-board": frozenset(),
     "setup-shortcuts": frozenset(),
@@ -212,6 +213,7 @@ def _identity_args_error(request: dict, extra: list[str]) -> str | None:
 # never join ALLOWED_REQUEST_FLAGS; the recorded consent is the only
 # door.
 BILLABLE_FLAGS = {"--labels-live": "labels",
+                  "--classify-live": "classification",
                   "--interpret-live": "interpretation",
                   "--applicability-live": "applicability",
                   "--assemble-live": "assembly"}
@@ -231,6 +233,8 @@ def _allowed_flags(request: dict) -> frozenset:
     consented = _recorded_consents(request, "billable_ok")
     extra = {flag for flag, kind in BILLABLE_FLAGS.items()
              if kind in consented}
+    if request.get("command") != "harmonization-prep":
+        extra.discard("--classify-live")
     if request.get("command") == "harmonization-prep":
         changes = _recorded_consents(request, "file_changes_ok")
         extra.update(flag for flag, kind in WORKBOOK_CHANGE_FLAGS.items() if kind in changes)
@@ -260,6 +264,8 @@ ARTIFACT_NAMES = ("data_log.md", "doc_log.md", "data_check.md",
                   "dataset_interpretation.md",
                   "variable_applicability.json",
                   "variable_applicability.md",
+                  "relationship-classification.json", "relationship-classification.md",
+                  "relationship-classification-journal.json",
                   "relationship-plan.json", "relationship-plan.md",
                   "relationship-agent.json", "relationship-agent-journal.json",
                   "assembly-plan.json", "assembly-plan.md", "assembly-manifest.json", "DatasetAssembly.do", "assembly-stata.json", "assembly-stata.md",
@@ -268,6 +274,24 @@ ARTIFACT_NAMES = ("data_log.md", "doc_log.md", "data_check.md",
                   "assembly_agent.json",
                   "assembly_agent.md",
                   "agent_hypotheses.json")
+
+# Default prep classifies relationships only. A prior assembly may remain in
+# the survey folder, but its reports must not travel as this request's work.
+ASSEMBLY_ARTIFACT_NAMES = frozenset({
+    "dataset_relationships.json", "dataset_relationships.md",
+    "DatasetAssembly_PROPOSED.do", "DatasetAssembly_VERIFY.do",
+    "assembly_verification.json", "assembly_verification.md",
+    "merge_investigations.json", "merge_investigations.md",
+    "dataset_interpretation.json", "dataset_interpretation.md",
+    "variable_applicability.json", "variable_applicability.md",
+    "relationship-plan.json", "relationship-plan.md",
+    "relationship-agent.json", "relationship-agent-journal.json",
+    "assembly-plan.json", "assembly-plan.md", "assembly-manifest.json",
+    "DatasetAssembly.do", "assembly-stata.json", "assembly-stata.md",
+    "assembled-applicability.json", "assembled-applicability.md",
+    "assembly_lineage.md", "assembly_agent.json", "assembly_agent.md",
+    "agent_hypotheses.json",
+})
 
 
 # ---------------------------------------------------------------------
@@ -1179,6 +1203,8 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
     launcher = _launchers().get(str(request.get("command") or ""))
     survey = Path(str(request.get("survey") or ""))
     extra = [str(a) for a in (request.get("args") or [])]
+    if request.get("command") == "harmonization-prep":
+        status["prep_mode"] = "assembly" if "--assemble-live" in extra else "classification"
     if launcher is None:
         status["exit_code"] = None
         status["refused"] = (f"{request.get('command')!r} is not a command "
@@ -1268,14 +1294,16 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
                         observer({"stage": "collecting reports",
                                   "elapsed_seconds": time.monotonic() - capture_started})
                     collecting()
-                    _copy_artifacts(survey, out_dir, on_progress=collecting)
+                    _copy_artifacts(survey, out_dir, on_progress=collecting,
+                                    classification_only=status.get("prep_mode") == "classification")
                 else:
                     try:
                         write_status(out_dir, status)
                     except OSError as exc:
                         _say(f"{status['id']}: report-collection status could not be saved: "
                              f"{type(exc).__name__}: {exc}; keeping the observed child exit.", err=True)
-                    _copy_artifacts(survey, out_dir)
+                    _copy_artifacts(survey, out_dir,
+                                    classification_only=status.get("prep_mode") == "classification")
         else:
             local = out_dir / "console.local.log"
             if not streamed:
@@ -1287,21 +1315,27 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
                                    + str(reports))
 
 
-def _copy_artifacts(survey: Path, out_dir: Path, on_progress=None) -> None:
+def _copy_artifacts(survey: Path, out_dir: Path, on_progress=None, *,
+                    classification_only: bool = False) -> None:
     """Copy the run's own reports beside the console output."""
     # Prep has already released its temporary drive. Use a fresh mapping
     # so reports it wrote through short paths can still be read here.
     with short_output_path(survey) as source:
-        _copy_artifacts_from(source, out_dir, on_progress)
+        _copy_artifacts_from(source, out_dir, on_progress,
+                             classification_only=classification_only)
 
 
-def _copy_artifacts_from(survey: Path, out_dir: Path, on_progress=None) -> None:
+def _copy_artifacts_from(survey: Path, out_dir: Path, on_progress=None, *,
+                         classification_only: bool = False) -> None:
     artifacts = out_dir / "artifacts"
     copied: dict[Path, Path] = {}
     last_progress = time.monotonic()
     # Yield files as they are found; sorting first hides all progress until
     # the entire (possibly cloud-backed) survey has been traversed.
     for path in survey.rglob("*"):
+        if classification_only and (path.name in ASSEMBLY_ARTIFACT_NAMES
+                                    or "assembled-applicability" in path.relative_to(survey).parts):
+            continue
         if on_progress and time.monotonic() - last_progress >= 1:
             on_progress()
             last_progress = time.monotonic()

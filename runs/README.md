@@ -12,7 +12,7 @@ This folder is the mailbox between machines.
   and copies of the run's own reports under `artifacts/`.
 
 A requested run has no keyboard. Interactive questions receive no
-answer. Billable label or interpretation steps run only when the
+answer. Billable label or relationship-classification steps run only when the
 request explicitly records that consent with `--allow-billable`.
 Workbook changes require a separate `--allow-file-change` entry matching each
 requested change; paid-step consent alone does not authorize them.
@@ -43,21 +43,37 @@ python3 Codes/remote/request_run.py 'C:\path\to\GEO_2024_LFS' \
   --arg=--fresh-workbook --allow-file-change fresh-workbook \
   --arg=--labels-live --allow-billable labels \
   --arg=--apply-proposed-labels --allow-file-change apply-proposed-labels \
-  --arg=--interpret-live --allow-billable interpretation \
-  --arg=--verify-assembly --arg=--no-chat
+  --arg=--classify-live --allow-billable classification \
+  --arg=--no-chat
 ```
 
 The request stores `file_changes_ok: ["fresh-workbook", "apply-proposed-labels"]`
-separately from `billable_ok: ["labels", "interpretation"]`. Each flag needs its
+separately from `billable_ok: ["labels", "classification"]`. Each flag needs its
 own matching entry, and workbook-change consent is accepted only for
 `harmonization-prep`. The watcher copies this consent into the returned status.
 `--force` only overrides the readiness gate; it supplies none of these consents.
 
+Default prep classifies the relationships and stops for a human decision about
+assembly. The returned artifacts include `relationship-classification.json`,
+`.md` and `relationship-classification-journal.json`; earlier assembly and matching
+reports are excluded. `classified` and `needs_review` describe classification
+outcomes, not saved datasets or approved GLD mappings. The brief counts datasets
+and relationships only for valid classification outcomes.
+
+`--arg=--no-classify` skips classification without paid permission. The older
+`--arg=--interpret-live --allow-billable interpretation` request remains accepted
+and reaches the classification CLI alias; `--no-interpret` also skips it.
+Assembly is separate: explicitly request `--arg=--assemble-live` with
+`--allow-billable assembly`. This does not authorize classification. Flags for
+GLD matching, Stata verification or saving assembly require `--assemble-live`,
+plus their own existing paid or file-change consent where applicable. The
+watcher never adds `--assemble-live` from another permission.
+
 Fresh mode rereads the existing raw datasets and rebuilds the profiles and
 workbook without carrying forward old labels, notes, approvals or custom sheets.
 The old workbook remains until the replacement validates. Raw data are never
-overwritten. Label application fills only empty cells, before relationship and
-assembly stages. Exact recoveries retain `recovered (exact)` provenance; model
+overwritten. Label application fills only empty cells, before relationship
+classification (or the separately requested assembly). Exact recoveries retain `recovered (exact)` provenance; model
 proposals retain `proposed (sure)` or `proposed (unsure)`, without being promoted
 to human approval. `--apply-proposed-labels` requires `--labels-live`.
 

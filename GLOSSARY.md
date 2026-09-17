@@ -33,6 +33,26 @@ report, a codebook. The document check names and files these.
 
 ## Keys and how datasets connect
 
+**Relationship classification.** A description of how named files relate,
+with evidence and questions for a human. It does not select keys or execute
+a dataset assembly. Default prep stops at this description.
+
+- **Modular.** Files supply different parts of a questionnaire for the same
+  population, or supporting lookup information such as industry-code conversions
+  and geographic names. The report distinguishes these two kinds. This describes
+  a merge-type relationship without deciding how to perform the merge.
+- **Rotation panel.** Prep's repeat-interview category: documentation establishes
+  that the same people are interviewed more than once. The report must say when
+  an actual rotation schedule is unknown; repeated identifiers alone are not proof.
+- **Pooled cross-section.** Files contain distinct-person samples, such as separate
+  sex, age or interview-month samples. The split and its evidence must be stated;
+  different months alone do not prove that respondents differ.
+- **Combination.** More than one relationship type applies, with the member files
+  and evidence stated for each component. This can describe both merge-type and
+  append-type relationships without prescribing keys or an operation order.
+- **Uncertain.** Evidence is missing or conflicting. The report records what a
+  person needs to establish before deciding how to combine the files.
+
 **Key.** A column used to connect rows across datasets.
 
 - **Person id.** A key that is unique: one row per value. Example:
@@ -52,13 +72,13 @@ VALUES actually overlap. Every link carries its direction:
 **Merge set.** A group of datasets connected by links. They join
 side-by-side into one wider dataset.
 
-**Append group.** Datasets with the same columns and different people
-(four quarters, ten provinces). They stack on top of each other into
-one longer dataset, with a source column saying which part each row
-came from.
+**Append group.** Datasets contributing additional observations, such as separate
+samples or interview periods. Their columns can differ. When assembly is requested,
+they stack into one longer dataset with the source of each observation retained.
 
 **Twin.** Two datasets with the same columns and the same people.
-A twin is one of two things, and only the ANSWERS can tell:
+A twin can represent either of these situations; answers help detect duplication,
+while survey documentation is needed to establish repeated interviews:
 
 - **Duplicate.** The same delivery twice. One is set aside.
 - **Panel / second wave.** The same people interviewed again. Both are
@@ -71,7 +91,8 @@ the yes-no codes of a household's members, taken as one picture.
 The warning never changes a verdict or a proposal. It adds one
 sentence, and a person decides.
 
-**Verdict.** What the relationships check proposes for each dataset:
+**Verdict.** What the legacy relationship scan proposes for each dataset.
+These are not the default classification categories:
 
 - **CONSIDER** — real survey content; keep it.
 - **SUPERSEDED** — a duplicate of a fuller file; set it aside.
@@ -277,8 +298,8 @@ into real folders, and do-file chains are refused; the run is
 confined to a scratch folder under `Work`; the whole survey tree is
 inventoried before and after; and the log records everything.
 
-**Verification pass.** The free pipeline step after the relationship
-check: a twin do-file (`DatasetAssembly_VERIFY.do`) runs the proposed
+**Verification pass (legacy).** The earlier free step after the static
+relationship check: a twin do-file (`DatasetAssembly_VERIFY.do`) runs the proposed
 merges against the real data with all saves off and prints one
 `VERIFY` line per step. The pass reads those lines back and reports
 "verified: N matched, M master-only, K using-only", or the exact
@@ -300,11 +321,12 @@ when to stop.
 
 ## Dataset interpretation
 
-**Interpretation step.** One billable model call per survey: the
+**Interpretation step (legacy).** One billable model call per survey: the
 model reads the survey's documents and the datasets' metadata (never
 a data value) and proposes what each dataset is and how the datasets
-relate. Offered on every survey with two or more datasets, behind a
-typed yes. Recorded in `dataset_interpretation.json` and `.md`.
+relate. Recorded in `dataset_interpretation.json` and `.md`. Default prep now
+uses relationship classification instead; `--interpret-live` is a compatibility
+alias for that new step.
 
 **Hypothesis measurement.** The code's check of a proposed key: it
 reads only the named key columns, canonicalizes them, and applies
@@ -320,14 +342,16 @@ confirmed by measurement). The do-file comments carry the same words.
 
 ## Dataset assembly and GLD variable matching
 
-**Relationship agent.** A model session that identifies each dataset's module,
+**Relationship agent (assembly).** The separately requested model session that identifies each dataset's module,
 observation unit, population and period, then proposes how the files fit
 together. It can inspect profiles and documents and request local tests. It
 receives descriptions and aggregate results rather than respondent rows. Its
 plan and issues are recorded in `relationship-plan.json` and `.md`, and its
 session outcome is in `relationship-agent.json`.
 
-**Named group.** A merge, append or activity-reshape step with a descriptive name. Its inputs
+**Named group.** In classification, related files with a descriptive name,
+relationship type and evidence. In an explicit assembly plan, a named group is
+a merge, append or activity-reshape step. Its inputs
 can be raw files or earlier groups, so a plan can merge the modules for each
 month before appending the monthly results.
 
@@ -358,9 +382,10 @@ a complete plan successfully before submitting the unchanged plan. Unresolved
 or blocked plans remain visible and cannot feed GLD matching.
 
 The earlier `assembly_agent.json`, `assembly_agent_journal.json` and top-level
-`variable_applicability.json` belong to the legacy workflow. Existing local
-relationship reports and Stata scripts remain available when the new planner
-is skipped; they do not establish a current published assembly.
+`variable_applicability.json` belong to the legacy workflow. Default classification
+retires previous assembly success and excludes those reports from the current
+mailbox result and chat. It preserves existing assembled datasets and the
+assembly do-file; it does not run a fallback assembly scan.
 
 
 **Person-period identity.** The person identifier together with the actual month,

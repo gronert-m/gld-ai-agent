@@ -561,8 +561,7 @@ class TestTheConfirmedPath(PassCase):
 
 
 class TestTheFlagRoutes(unittest.TestCase):
-    """--interpret-live parses and routes, mirroring --labels-live: the
-    flag is True, --no-interpret is False, and the default is None."""
+    """Legacy interpretation flags now route to descriptive classification."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -574,10 +573,11 @@ class TestTheFlagRoutes(unittest.TestCase):
     def route(self, extra: list[str]) -> bool | None:
         seen: dict = {}
 
-        def fake_pass(survey, metadata_dir, backend, report, *, live_flag):
+        def fake_pass(survey, metadata_dir, backend, *, live_flag, **kwargs):
             seen["live_flag"] = live_flag
 
-        with mock.patch.object(prep, "interpretation_pass", fake_pass), \
+        with mock.patch.object(prep, "classification_pass", fake_pass), \
+                mock.patch.object(prep, "interpretation_pass", side_effect=AssertionError("must not solve")), \
                 contextlib.redirect_stdout(io.StringIO()):
             code = prep.main([str(self.survey), "--no-chat", "--no-labels",
                               "--no-install", "--force", *extra])

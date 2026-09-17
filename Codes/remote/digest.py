@@ -24,7 +24,9 @@ The brief reads its facts in this order:
      status; a three-phase session summary adds files kept, links
      proven, and concepts pinned, the older shape the hypothesis
      count).
-     Relationship-first runs instead use relationship-agent.json for
+     Default prep uses relationship-classification.json for dataset and
+     relationship counts. It does not summarize prior assembly or matches.
+     Explicit assembly runs use relationship-agent.json for
      planning, assembly-manifest.json for published output counts, and
      assembled-applicability.json for each output's matching status.
      Intermediate and legacy mappings cannot replace a failed current pass.
@@ -78,6 +80,7 @@ HEADLINE_JSON_NAMES = ("doc_check_screen.json", "proposed_actions.json",
                        "dataset_interpretation.json",
                        "variable_applicability.json",
                        "assembly_agent.json",
+                       "relationship-classification.json",
                        "relationship-agent.json",
                        "assembly-manifest.json", "assembly-stata.json",
                        "assembled-applicability.json")
@@ -246,13 +249,22 @@ def _unresolved_count(data: dict):
 
 
 def _headline_lines(fresh_reports: list[tuple[Path, dict]], *,
-                    relationship_first: bool = False) -> list[str]:
+                    relationship_first: bool = False,
+                    classification_only: bool = False) -> list[str]:
     """One sentence per headline number, from this run's files only."""
     lines: list[str] = []
     unresolved_total = 0
     unresolved_files = 0
     relationship_first = relationship_first or any(
         path.name in RELATIONSHIP_REPORTS for path, _ in fresh_reports)
+    classification_only = classification_only or any(
+        path.name == "relationship-classification.json" for path, _ in fresh_reports)
+    if classification_only:
+        fresh_reports = [(path, data) for path, data in fresh_reports if path.name not in {
+                "dataset_relationships.json", "assembly_verification.json",
+                "merge_investigations.json", "dataset_interpretation.json",
+                "variable_applicability.json", "assembly_agent.json",
+                *RELATIONSHIP_REPORTS}]
     for path, data in fresh_reports:
         if path.name != "variable_completeness.json":
             continue
@@ -303,6 +315,8 @@ def _headline_lines(fresh_reports: list[tuple[Path, dict]], *,
             phrase = _agent_phrase(data)
             if phrase:
                 lines.append("- " + phrase)
+        elif path.name == "relationship-classification.json":
+            lines.extend(_classification_lines(data))
         elif path.name == "relationship-agent.json":
             lines.extend(_relationship_lines(data))
         elif path.name == "assembly-stata.json":
@@ -317,6 +331,18 @@ def _headline_lines(fresh_reports: list[tuple[Path, dict]], *,
         elif path.name == "assembled-applicability.json":
             lines.extend(_assembled_applicability_lines(data))
     return lines
+
+
+def _classification_lines(data: dict) -> list[str]:
+    status = data.get("status", "unknown")
+    line = f"- Relationship classification: {status}."
+    classification = data.get("classification")
+    if status in {"classified", "needs_review"} and isinstance(classification, dict):
+        datasets = classification.get("datasets")
+        relationships = classification.get("relationships")
+        if isinstance(datasets, list) and isinstance(relationships, list):
+            line += f" {len(datasets)} dataset(s), {len(relationships)} relationship(s) described."
+    return [line + " Classification only; a person decides the assembly approach."]
 
 
 def _issue_suffix(data: dict) -> str:
@@ -742,9 +768,12 @@ def build_brief(result_dir: Path) -> str:
         lines += [f"- {text}" for text in state_lines]
         lines.append("")
 
-    headline = _headline_lines(fresh_reports, relationship_first=any(
-        path.name in RELATIONSHIP_REPORTS | {"relationship-plan.json"}
-        for path in files["this run"]))
+    current_names = {path.name for path in files["this run"]}
+    headline = _headline_lines(
+        fresh_reports,
+        classification_only=(status.get("prep_mode") == "classification"
+                             or "relationship-classification.json" in current_names),
+        relationship_first=bool(current_names & (RELATIONSHIP_REPORTS | {"relationship-plan.json"})))
     if headline:
         lines.append("## Headline numbers")
         lines.append("The numbers come only from files this run wrote.")

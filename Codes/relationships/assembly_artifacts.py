@@ -37,13 +37,17 @@ def _write(root: Path, result: dict) -> None:
     (root / REPORT).write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
-def invalidate(output_dir: Path) -> None:
-    """Retire only an unchanged generated script; preserve manual edits."""
+def invalidate(output_dir: Path, *, preserve_script: bool = False) -> None:
+    """Retire verification; classification-only runs keep the existing script."""
     root = Path(output_dir)
     receipt, script = root / RECEIPT, root / SCRIPT
     if root.is_symlink() or receipt.is_symlink():
         raise ValueError('Assembly directory and receipt must not be symlinks')
     if not receipt.exists():
+        if preserve_script:
+            # Describing relationships neither replaces nor verifies an
+            # existing handwritten script, so it needs no ownership receipt.
+            return
         if script.exists() or (root / REPORT).exists():
             raise ValueError('An unowned assembly do-file/report exists; move it before rebuilding')
         return
@@ -56,6 +60,9 @@ def invalidate(output_dir: Path) -> None:
     # or report must not leave an old successful verification marked current.
     _atomic_json(receipt, previous)
     _safe(root)
+    if preserve_script:
+        _write(root, previous)
+        return
     changed = script.exists() and _sha(script) != previous.get('script_sha256')
     _write(root, previous)
     if changed:

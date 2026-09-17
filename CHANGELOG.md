@@ -17,6 +17,31 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-17: Describe dataset relationships before deciding how to assemble them
+
+**Commit:** [f7d5933](https://github.com/gronert-m/gld-ai-agent/commit/f7d5933)
+
+**What changed.** After label completion, default prep now classifies named groups
+as modular, rotation panel, pooled cross-section, a combination, or uncertain.
+It distinguishes questionnaire modules from supporting code and name lookup
+files. The agent reads workbook labels and documents, cites the evidence it
+actually retrieved, and records questions for a human. It has no tools for
+finding merge keys, testing joins, reshaping records or building an assembly.
+
+**Why.** Understanding how files relate should not require solving every assembly
+problem. Repeated identifiers do not establish a panel; that classification
+requires documentation evidence. Unclear relationships can remain uncertain and
+still provide a useful review report.
+
+**What you will see.** A compact relationship table and a saved explanation of
+each group's basis, sources and open questions. A combination names its component
+relationships. The mailbox and follow-up chat show classification results without
+presenting old assembly outputs as current. `--classify-live` authorizes this paid
+step; assembly remains a separate explicit `--assemble-live` request. A session
+that fails or stops before submitting a report is not reported as completed.
+
+---
+
 ## 2026-09-17: Check complete person records and produce a reproducible assembly do-file
 
 **Commits:** [9915351](https://github.com/gronert-m/gld-ai-agent/commit/9915351), [e0a8a19](https://github.com/gronert-m/gld-ai-agent/commit/e0a8a19)
