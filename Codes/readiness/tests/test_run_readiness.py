@@ -842,5 +842,50 @@ class TestMasterRootedEntry(unittest.TestCase):
         self.assertFalse((self.master / "Work").exists())
 
 
+class TestNothingToConvertNeverCallsTheDataReady(unittest.TestCase):
+    """The conversion line spoke for data-check and contradicted it.
+
+    A run with nothing left to convert printed "the data is ready" from the
+    conversion plan alone, while data-check had just counted unreadable
+    formats. The verdict at the end then said a person was needed, from the
+    same report. The line now speaks for the conversion only, and names the
+    board's own finding whenever data-check flagged something.
+    """
+
+    CLEAN = {"status": "success", "harmonization_can_begin": True,
+             "counts": {"names_total": 15}}
+    FLAGGED = {"status": "completed_with_findings",
+               "harmonization_can_begin": True,
+               "counts": {"names_total": 15, "formats_not_read": 3}}
+
+    def test_a_clean_report_gets_one_line_and_no_verdict(self) -> None:
+        lines = run_readiness.nothing_to_convert_lines(self.CLEAN, 0)
+        self.assertEqual(["every source file already has its .dta."], lines)
+
+    def test_open_findings_are_named_with_the_boards_own_words(self) -> None:
+        lines = run_readiness.nothing_to_convert_lines(self.FLAGGED, 1)
+        self.assertEqual(2, len(lines))
+        _, finding = run_readiness.data_check_row(self.FLAGGED, 1)
+        self.assertIn(finding, lines[1])
+        self.assertIn("3 formats not read", lines[1])
+
+    def test_a_failed_check_is_said_plainly(self) -> None:
+        lines = run_readiness.nothing_to_convert_lines(None, 2)
+        self.assertIn("did not finish", lines[1])
+
+    def test_the_run_prints_through_the_helper(self) -> None:
+        """A static guard: the conversion step has no runtime test, so the
+        source must route the nothing-to-convert line through the helper."""
+        source = Path(run_readiness.__file__).read_text(encoding="utf-8")
+        self.assertIn('nothing_to_convert_lines(accepted["report"], code)',
+                      source)
+        self.assertNotIn('"the data is ready."', source)
+
+    def test_no_case_ever_says_ready(self) -> None:
+        for report, code in ((self.CLEAN, 0), (self.FLAGGED, 1), (None, 2)):
+            text = " ".join(run_readiness.nothing_to_convert_lines(report, code))
+            self.assertNotRegex(text.lower(), r"\bis ready\b|\bready\.", text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -17,6 +17,23 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-17: The conversion step no longer calls the data ready
+
+**What changed.** When nothing is left to convert, the readiness run now
+says "every source file already has its .dta." It used to say "the data
+is ready." When data-check has already flagged something, the next line
+names that finding in the same words the summary board uses.
+
+**Why.** The old line came from the conversion plan alone. It did not
+read the data-check findings. A survey with unreadable files was told
+the data was ready, and the verdict at the end of the same run said a
+person was needed. Both screens read the same report, so one of them
+was wrong.
+
+**What you will see.** No readiness claim at the conversion step. Open
+data-check findings appear there in yellow, and the verdict at the end
+of the run stays the only place that calls the data ready.
+
 ## 2026-09-17: A Stata run no longer waits for a click to finish
 
 **What changed.** The data conversion in harmonization-readiness and the

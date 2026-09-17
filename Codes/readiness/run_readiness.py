@@ -737,6 +737,27 @@ def data_check_row(summary: Any, code: int) -> tuple[str, str]:
     return ("review" if flagged else "ok"), finding
 
 
+
+def nothing_to_convert_lines(report: Any, code: int) -> list[str]:
+    """What the conversion step says when no conversion is left.
+
+    It speaks for the conversion alone and never calls the data ready.
+    Data-check judges readiness, and the verdict at the end of the run says
+    it. This line once printed "the data is ready" from the conversion plan
+    alone, so a person read ready here and then "needs a person" at the end,
+    from the same report. When data-check flagged anything, the finding the
+    board carries is named here too, from the same function.
+    """
+    lines = ["every source file already has its .dta."]
+    mark, finding = data_check_row(report, code)
+    if mark == "FAIL":
+        lines.append(f"data-check did not finish: {finding}. Nothing about the "
+                     "data can be called ready until it runs.")
+    elif mark != "ok":
+        lines.append(f"data-check still has open findings: {finding}. The "
+                     "verdict at the end of the run says what needs a person.")
+    return lines
+
 def completeness_row(totals: dict, datasets: int) -> tuple[str, str]:
     """(mark, finding) for the variable completeness step over every dataset."""
     checked = datasets - totals.get("failed", 0)
@@ -1337,7 +1358,10 @@ def main() -> None:
             # and two questions in a row, the first of them empty, is how
             # people learn to stop reading them. Only the next step is
             # named, and only when the agent will really be offered.
-            ui.styled_pair("Nothing to convert", "the data is ready.", "")
+            first, *rest = nothing_to_convert_lines(accepted["report"], code)
+            ui.styled_pair("Nothing to convert", first, "")
+            for line in rest:
+                ui.styled("   " + line, "yellow")
             if not agent_offer_reason(args.no_chat, detect_model_backend()):
                 ui.styled("Would you like to spawn the data-check agent? "
                           "If not, we go on to doc-check.", "dim")
