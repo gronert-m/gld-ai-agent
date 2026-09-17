@@ -62,6 +62,17 @@ folder_tree:
         contents: Files as received from the data sharer, if not already Stata .dta format.
       - path: Data/Stata
         contents: The survey microdata in Stata .dta format.
+      - path: Data/Archive
+        contents: >-
+          Data files retired from the survey's current delivery, for example an
+          earlier delivery or a previous year's .dta. Created ON DEMAND by a
+          person, so a survey that never needed one does not have one. The
+          pipeline files nothing here, and no check reads the files in it. The
+          data check reports its file count on a line of its own. A folder
+          spelled with other capitals, such as archive, is still this folder;
+          the data check asks for a rename in a note. Master folder only: the
+          harmonized folder's Data holds outputs, not deliveries.
+        created: on demand
       - path: Doc/Questionnaires
         contents: The questionnaire and documents needed to understand questionnaire design and survey flow.
       - path: Doc/Technical
@@ -117,6 +128,9 @@ fixed_folder_names:
   - Data/Stata
   - Data/Harmonized
   - Data/Additional Data
+  # Created on demand, in the master folder only, for data files retired from
+  # the current delivery. The pipeline files nothing into it.
+  - Data/Archive
   - Doc
   - Doc/Questionnaires
   - Doc/Technical

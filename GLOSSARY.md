@@ -31,6 +31,22 @@ A variable can carry two kinds of description:
 **Document.** A file in the survey's `Doc` folder: a questionnaire, a
 report, a codebook. The document check names and files these.
 
+**Archive folder.** A folder that keeps files taken out of use. A
+survey can have two. No check reads the files in either one, and the
+pipeline deletes nothing in them.
+
+- **`Doc/Archive`.** The originals of upgraded documents (see
+  Upgrade). The pipeline moves them there after a typed yes. The doc
+  check counts its files on a line of its own.
+- **`Data/Archive`.** Data files retired from the current delivery,
+  such as an earlier delivery or last year's `.dta`. A person creates
+  the folder and puts the files there. It belongs to the master folder
+  only. The data check counts its files on a line of its own.
+
+A folder with the same name in other capitals, such as `archive`, is
+the same folder. The check adds a note that asks for a rename, and
+the note never puts the survey in REVIEW.
+
 ## Keys and how datasets connect
 
 **Key.** A column used to connect rows across datasets.

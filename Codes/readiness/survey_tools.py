@@ -86,6 +86,8 @@ _NO_LOG_HOME = ("no metadata folder was given, so this change could not be "
 # container that holds them and on one of them directly.
 _MASTER_OR_HARMONIZED = re.compile(
     r"[A-Za-z]{3}_\d{4}_[A-Za-z0-9-]+_V\d+_M(?:_V\d+_A_GLD)?")
+# The part a harmonized folder adds to its master folder's name.
+_HARMONIZED_SUFFIX = re.compile(r"_V\d+_A_GLD$")
 
 # The folders GFFS names, relative to a master or harmonized folder.
 # create_folder makes these and refuses everything else: a survey folder
@@ -95,7 +97,12 @@ _MASTER_OR_HARMONIZED = re.compile(
 # as invalid.
 GFFS_FOLDERS = (
     "Data", "Data/Original", "Data/Stata", "Data/Harmonized",
-    "Data/Additional Data", "Doc", "Doc/Questionnaires", "Doc/Technical",
+    "Data/Additional Data",
+    # Created on demand by a person, for data files retired from the current
+    # delivery. The pipeline files nothing there, and data-check only counts
+    # its files.
+    "Data/Archive",
+    "Doc", "Doc/Questionnaires", "Doc/Technical",
     # Created on demand for the originals of converted documents. Never a
     # filing destination: doc_filing_destinations stays at two entries.
     "Doc/Archive",
@@ -154,6 +161,27 @@ def _load_doc_check():
         return doc_check
     except Exception:
         return None
+
+
+def _existing_archive_folder(parent: Path) -> Path | None:
+    """An existing child folder of ``parent`` named Archive in any case.
+
+    The exact name Archive wins when two exist; otherwise the first in
+    sorted order answers. None means no such folder exists. It makes the
+    same lookup as find_data_archive in datacheck/data_check.py, done here
+    without importing data_check, which needs pandas. Change the two
+    together.
+    """
+    try:
+        matches = sorted(child for child in parent.iterdir()
+                         if child.name.casefold() == "archive"
+                         and child.is_dir())
+    except OSError:
+        return None
+    for child in matches:
+        if child.name == "Archive":
+            return child
+    return matches[0] if matches else None
 
 
 def _load_docreview():
@@ -1222,6 +1250,11 @@ class SurveyTools:
         A folder the contract does not name is refused. Creating one would
         make a place documents could be filed into that no check looks at,
         which is the drift the contract exists to stop.
+
+        Data/Archive is refused inside a harmonized (_A_GLD) folder. The
+        convention puts it in the master folder only, because the harmonized
+        folder's Data holds outputs, not deliveries. Doc/Archive is allowed
+        in both folders.
         """
         target = self._inside(path)
         rel = target.relative_to(self.root)
@@ -1243,6 +1276,18 @@ class SurveyTools:
             allowed = ", ".join(GFFS_FOLDERS)
             return (f"refusing: {inner!r} is not a folder the GLD structure "
                     f"names. This tool creates only: {allowed}.")
+        if inner == "Data/Archive":
+            # The name that decides is the folder the contract path sits
+            # under. With no master or harmonized name in the path, the root
+            # itself is that folder.
+            base = parts[cut - 1] if cut else self.root.name
+            harmonized = _HARMONIZED_SUFFIX.search(base)
+            if _MASTER_OR_HARMONIZED.fullmatch(base) and harmonized:
+                master = base[:harmonized.start()]
+                return ("refusing: Data/Archive belongs in the master folder "
+                        "only, because the harmonized folder's Data holds "
+                        "outputs, not deliveries. The convention place is "
+                        f"{master}/Data/Archive.")
         if inner == "Doc/Archive":
             # A survey archived before the name took its capital A holds a
             # lowercase archive folder. On a case-sensitive disk a new
@@ -1250,6 +1295,14 @@ class SurveyTools:
             doc_check = _load_doc_check()
             if doc_check is not None:
                 target = doc_check.archive_dir(target.parent)
+                rel = target.relative_to(self.root)
+        if inner == "Data/Archive":
+            # A person makes Data/Archive by hand, often in lowercase. On a
+            # case-sensitive disk a new Data/Archive would sit beside it, so
+            # the existing folder answers, as for Doc/Archive above.
+            existing = _existing_archive_folder(target.parent)
+            if existing is not None:
+                target = existing
                 rel = target.relative_to(self.root)
         if target.is_dir():
             return f"{str(rel)!r} already exists; nothing to do."

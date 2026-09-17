@@ -46,6 +46,7 @@ sys.path.insert(0, str(CODES / "varprofile"))
 sys.path.insert(0, str(CODES / "readiness"))
 
 import completeness  # noqa: E402
+import label_sources  # noqa: E402
 import propose_from_documents as label_step  # noqa: E402
 
 SYSTEM_SENTENCE = (
@@ -270,7 +271,9 @@ def find_documents(doc_root: Path,
     root_is_doc = doc_root.name.lower() == "doc"
     found: list[dict] = []
     refused: list[dict] = []
-    for path in sorted(doc_root.rglob("*")):
+    # An archived document is out of the run. The walk removes Data/Archive
+    # and Doc/Archive before it lists them, so no archived file is a candidate.
+    for path in label_sources.walk_unarchived(doc_root):
         if not path.is_file() or path.suffix.lower() not in DOC_EXTENSIONS:
             continue
         rel = path.relative_to(doc_root)

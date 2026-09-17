@@ -18,6 +18,11 @@ The output is a completeness record per variable plus a summary, written as
 JSON, CSV and Markdown. Nothing in the survey's data or programs is
 modified: this check reads.
 
+No source is taken from Data/Archive or Doc/Archive. GFFS keeps retired
+data and the originals of converted documents there, so they do not
+describe the current delivery. Every walk of the survey below uses
+label_sources.walk_unarchived, which leaves those folders out.
+
     python3 completeness.py <survey folder> [--dataset Data/Stata/x.dta]
 """
 from __future__ import annotations
@@ -25,10 +30,12 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import re
 import sys
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
 
@@ -405,10 +412,14 @@ def apply_exact_sources(records: list[VariableRecord],
 
 
 def find_document_sources(survey_root: Path) -> list[dict]:
-    """Documents that could explain what remains, best candidates first."""
+    """Documents that could explain what remains, best candidates first.
+
+    Doc/Archive and Data/Archive are not searched (see
+    label_sources.is_archived).
+    """
     survey_root = Path(survey_root)
     found: list[dict] = []
-    for path in sorted(survey_root.rglob("*")):
+    for path in label_sources.walk_unarchived(survey_root):
         if not path.is_file() or path.suffix.lower() not in DOC_EXTENSIONS:
             continue
         rel = path.relative_to(survey_root)
@@ -574,10 +585,14 @@ def find_siblings(survey_root: Path, dataset: Path) -> list[Path]:
     in the file the .dta was made from. A .sav ranks before a .dta, and a
     shallower path before a deeper one; the caller still checks each
     candidate for labels before trusting it.
+
+    A file in Data/Archive or Doc/Archive is never a candidate (see
+    label_sources.is_archived). An earlier delivery of the same dataset
+    can carry labels that the current delivery does not have.
     """
     stem = dataset.stem.lower()
     candidates = [
-        path for path in sorted(Path(survey_root).rglob("*"))
+        path for path in label_sources.walk_unarchived(survey_root)
         if path.is_file() and path != dataset
         and path.suffix.lower() in SIBLING_EXTENSIONS
         and path.stem.lower() == stem
@@ -591,10 +606,14 @@ def apply_sps_sources(records: list[VariableRecord],
                       survey_root: Path) -> tuple[list[str], int]:
     """Apply every readable .sps. Returns (files read, statements
     skipped across them). Skipped statements are counted, because a
-    silent skip is indistinguishable from an absent source."""
+    silent skip is indistinguishable from an absent source. A .sps in
+    Data/Archive or Doc/Archive is not read (see
+    label_sources.is_archived)."""
     read: list[str] = []
     skipped = 0
-    for candidate in sorted(Path(survey_root).rglob("*.sps")):
+    for candidate in label_sources.walk_unarchived(survey_root):
+        if not fnmatch(candidate.name, "*.sps"):
+            continue
         if all(r.status == STATUS_COMPLETE for r in records):
             break
         rel_parts = candidate.relative_to(survey_root).parts
@@ -626,10 +645,11 @@ def apply_sps_sources(records: list[VariableRecord],
 
 def find_ddi_candidates(survey_root: Path) -> list[Path]:
     """Every .xml worth sniffing, under the same exclusions the command
-    harvest applies: no dotted paths, never this check's own output."""
+    harvest applies: no dotted paths, never this check's own output, and
+    nothing in Data/Archive or Doc/Archive."""
     out: list[Path] = []
-    for path in sorted(Path(survey_root).rglob("*.xml")):
-        if not path.is_file():
+    for path in label_sources.walk_unarchived(survey_root):
+        if not fnmatch(path.name, "*.xml") or not path.is_file():
             continue
         rel_parts = path.relative_to(survey_root).parts
         if any(part.startswith(".") for part in rel_parts):
@@ -979,6 +999,22 @@ def write_reports(summary: dict, out_dir: Path) -> dict[str, Path]:
     return written
 
 
+def find_stata_datasets(survey_root: Path) -> list[Path]:
+    """Every .dta directly inside a Data/Stata folder of the survey, sorted.
+
+    The result is sorted(survey_root.rglob("Data/Stata/*.dta")) without the
+    archived paths. An earlier delivery copied to
+    Data/Archive/<name>/Data/Stata is therefore not checked.
+    """
+    root = Path(survey_root)
+    same = os.path.normcase
+    return [path for path in label_sources.walk_unarchived(root)
+            if fnmatch(path.name, "*.dta")
+            and same(path.parent.name) == same("Stata")
+            and same(path.parent.parent.name) == same("Data")
+            and len(path.relative_to(root).parts) >= 3]
+
+
 def output_dir_for(dataset: Path, survey: Path, out_root: Path,
                    several: bool) -> Path:
     """One report folder per dataset, mirroring the dataset's folder path so
@@ -1012,7 +1048,7 @@ def main() -> None:
     if args.dataset:
         datasets = [args.dataset.resolve()]
     else:
-        datasets = sorted(survey.rglob("Data/Stata/*.dta"))
+        datasets = find_stata_datasets(survey)
     if not datasets:
         sys.exit("no .dta found; give --dataset explicitly")
 

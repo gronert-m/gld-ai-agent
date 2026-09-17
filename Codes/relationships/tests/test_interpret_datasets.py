@@ -321,6 +321,26 @@ class TestValidAnswer(InterpretCase):
         self.assertNotIn(str(Path("Doc") / "codebook.csv"),
                          refused_files)
 
+    def test_an_archived_document_is_never_a_candidate(self) -> None:
+        """An archived document is out of the run. The same file under
+        Doc/Technical stays a candidate, so the rule blocks only the
+        archive. The lowercase folder name counts too."""
+        text = "fsu_p First stage unit\n"
+        for folder in ("Archive", "archive"):
+            archived = self.root / "Doc" / folder / "codebook_2022.txt"
+            archived.parent.mkdir(parents=True, exist_ok=True)
+            archived.write_text(text, encoding="utf-8")
+        filed = self.root / "Doc" / "Technical" / "codebook_2022.txt"
+        filed.parent.mkdir(parents=True, exist_ok=True)
+        filed.write_text(text, encoding="utf-8")
+        for root in (self.root, self.root / "Doc"):
+            candidates, refused = interp.find_documents(root, self.metadata)
+            listed = [entry["file"] for entry in candidates + refused]
+            self.assertEqual([], [name for name in listed
+                                  if "archive" in name.lower()])
+            self.assertIn(str(filed.relative_to(root)),
+                          [entry["file"] for entry in candidates])
+
     def test_no_data_value_enters_the_packet(self) -> None:
         adapter = FakeAdapter([FakeOutcome(good_answer())])
         self.run_step(adapter)

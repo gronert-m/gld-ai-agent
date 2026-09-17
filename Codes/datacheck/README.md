@@ -202,6 +202,15 @@ the widest column is cut with an ellipsis and no row wraps. On a terminal
 the table is drawn with rich and coloured. When the output is captured, or
 `GLD_PLAIN` is set, the same words print plainly.
 
+The report also says what it did not read. Each subfolder of `Data/Original`
+or `Data/Stata` gets a "Not looked in" line with its file count. A subfolder
+named archive, in any capitals, adds a sentence that points to `Data/Archive`.
+When the master folder has `Data/Archive`, one line gives its file count and
+says that the check does not read those files. A folder spelled with other
+capitals gets a rename note on the same line. `data_check.json` records the
+folder under `archived_data`, or null when it is absent. None of these lines
+changes the status or the counts.
+
 ## A decision still open
 
 As written, the check does **not** stop and wait for a person when two versions

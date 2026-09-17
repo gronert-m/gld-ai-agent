@@ -64,10 +64,35 @@ Programs/
 |-----------|----------|
 | `Data/Original` | Files as received from the data sharer, if not already in Stata `.dta` format. |
 | `Data/Stata` | The survey microdata in Stata `.dta` format. |
+| `Data/Archive` | Data files retired from the survey's current delivery. Created on demand by a person. The pipeline files nothing there. See the [data archive folder](#the-data-archive-folder) section below. |
 | `Doc/Questionnaires` | The questionnaire and all documents needed to understand questionnaire design and survey flow. See the [Doc folder](#the-doc-folder) section below for the full naming convention. |
 | `Doc/Technical` | All other supporting documentation: reports, classification schemes, and the mandatory `Where is this data from - ReadMe.txt` file. See the [Doc folder](#the-doc-folder) section below for the full naming convention. |
 | `Doc/Archive` | Originals of documents that were converted into a readable format. Created on demand, never a filing destination. See the [archive folder](#the-archive-folder) section below. |
 | `Programs` | Any code that operates on the raw data — for example, code that reads from `Data/Original`, converts the files, and writes to `Data/Stata`. |
+
+### The data archive folder
+
+`Data/Archive` holds data files retired from the survey's current delivery, such
+as an earlier delivery or a previous year's `.dta`. A person creates it when it is
+needed. The pipeline never files anything there.
+
+**The checks never read it.** Nothing in it is inventoried, profiled, or
+compared. The label, profile, relationship, and interpretation steps skip it,
+and `Doc/Archive` too. The data check reports its file count on a line of its
+own, and the folder does not put the survey in review.
+
+**Only `Data/Archive` is out of the run.** A folder named `archive`, in any
+capitals, inside `Data/Original` or `Data/Stata` is an ordinary folder for the
+label steps, and they can read its files. The data check does not look in it, and
+its line says that the convention place is `Data/Archive`. Move the files there to
+take them out of the run.
+
+**A folder spelled with other capitals still counts.** A `Data/archive` folder is
+this folder. The data check counts its files and adds a note that asks a person
+to rename it to `Data/Archive`. The note does not put the survey in review.
+
+The folder belongs to the master folder only, because the harmonized folder's
+`Data` holds outputs, not deliveries.
 
 ---
 
