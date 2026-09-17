@@ -65,7 +65,8 @@ def invalidate(output_dir: Path) -> None:
 
 def publish(plan: dict, assembly: dict, stata_dir: Path, output_dir: Path, *,
             durable_output_dir: Path | None = None, stata_executable=None,
-            verify: bool = False, timeout: int = 300, workbook_reference: dict | None = None) -> dict:
+            verify: bool = False, timeout: int = 300, workbook_reference: dict | None = None,
+            verification_refusal: str = "") -> dict:
     """Generate first, then optionally run a fresh, isolated Stata reproduction."""
     root = Path(output_dir)
     invalidate(root)
@@ -88,6 +89,11 @@ def publish(plan: dict, assembly: dict, stata_dir: Path, output_dir: Path, *,
         result.update(status='generated', script_sha256=_sha(root / SCRIPT))
         _write(root, result)
         if verify:
+            if verification_refusal:
+                result.update(status='failed', outputs=[])
+                result['issues'].append({'severity': 'blocking', 'message': verification_refusal})
+                _write(root, result)
+                return result
             if not stata_executable:
                 result.update(status='failed', outputs=[])
                 result['issues'].append({'severity': 'blocking', 'message':

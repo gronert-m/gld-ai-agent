@@ -2816,6 +2816,7 @@ def run_relationship_workflow(args, survey: Path, metadata_dir: Path,
                 durable_output_dir=(durable_out_root or metadata_dir.parent) / "assembly",
                 stata_executable=executable, verify=args.verify_assembly,
                 timeout=VERIFY_TIMEOUT_SECONDS,
+                verification_refusal=watcher_budget_refusal(run_started) if args.verify_assembly else "",
                 workbook_reference=labels.metadata_reference(assembly["_workbook_metadata"]))
             labels.assert_unchanged(assembly["_workbook_metadata"])
             _assembly_issues(reproduced)

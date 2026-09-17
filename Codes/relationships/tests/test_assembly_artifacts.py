@@ -216,3 +216,13 @@ def test_result_schema_rejects_false_success_and_unstructured_payloads(checked, 
     change(result)
     with pytest.raises(ValueError):
         contract.validate("assembly-result", result)
+
+
+def test_requested_verification_respects_remote_time_budget(checked, compiler):
+    result = artifacts.publish(*checked, verify=True, stata_executable='fixture',
+                               verification_refusal='Too little time remains in the watcher run.')
+    assert result['status'] == 'failed'
+    assert result['issues'][0]['message'] == 'Too little time remains in the watcher run.'
+    assert (checked[-1] / artifacts.SCRIPT).is_file()
+    assert read_receipt(checked[-1])['status'] == 'failed'
+    compiler[1].assert_not_called()
