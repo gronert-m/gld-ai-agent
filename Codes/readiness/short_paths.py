@@ -18,6 +18,7 @@ from ctypes import wintypes
 import ntpath
 import os
 from pathlib import Path
+import re
 import threading
 
 IS_WINDOWS = os.name == "nt"
@@ -31,6 +32,28 @@ _NO_BROADCAST = 0x8
 
 class ShortPathError(RuntimeError):
     """A short drive alias could not be acquired, verified, or safely removed."""
+
+
+def display_path_text(value: object, active_root, durable_root) -> str:
+    """Show owned alias paths durably in logs/errors without resolving I/O paths.
+
+    Child tools may print native paths, forward slashes, or escaped repr strings.
+    Only a complete root prefix is replaced; similarly named folders stay intact.
+    """
+    text = str(value)
+    active, durable = str(active_root), str(durable_root).rstrip("/\\")
+    if active.endswith(("/", "\\")):
+        durable += active[-1]
+    if active == durable:
+        return text
+    variants = {active: durable, active.replace("\\", "/"): durable.replace("\\", "/"),
+                active.replace("\\", "\\\\"): durable.replace("\\", "\\\\")}
+    flags = re.IGNORECASE if re.match(r"^[A-Za-z]:", active) else 0
+    for alias in sorted(variants, key=len, reverse=True):
+        boundary = "" if alias.endswith(("/", "\\")) else r"(?=$|[/\\\s\"'<>),;:])"
+        text = re.sub(r"(?<![\w:/\\])" + re.escape(alias) + boundary,
+                      lambda match: variants[alias], text, flags=flags)
+    return text
 
 
 def _extended(path: Path) -> str:

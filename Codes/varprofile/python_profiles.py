@@ -21,7 +21,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 # ---------------------------------------------------------------------------
 # intentional differences from the historical Stata profiles
@@ -507,13 +507,16 @@ def _publication_lock(output: Path):
 def build_from_datasets(project_root: Path, stata_dir: Path, stub: str,
                         workbook: Path, files: list[str], log_path: Path,
                         *, build_id: str | None = None,
-                        fresh_workbook: bool = False) -> str:
+                        fresh_workbook: bool = False,
+                        public_text: Callable[[str], str] = str) -> str:
     """Stage a complete build, preserving the previous workbook on failure.
 
     A receipt binds the final workbook and intermediates to this invocation and
     these input bytes. Failed intermediates remain in their own build directory.
     Fresh mode discards prior review content only when the newly built workbook
     is validated and ready to replace the existing file.
+    public_text translates temporary aliases only in saved log/error text; all
+    dataset, workbook, script and receipt I/O retains the supplied active paths.
     """
     project_root, stata_dir, workbook = map(Path, (project_root, stata_dir, workbook))
     build_id = build_id or uuid.uuid4().hex
@@ -529,11 +532,11 @@ def build_from_datasets(project_root: Path, stata_dir: Path, stub: str,
         log_lines.append(f"FAILED: {reason}" if reason else f"Done. Workbook: {workbook}")
         try:
             log_path.parent.mkdir(parents=True, exist_ok=True)
-            log_path.write_text("\n".join(log_lines) + "\n", encoding="utf-8")
+            log_path.write_text(public_text("\n".join(log_lines) + "\n"), encoding="utf-8")
         except OSError as exc:
             # Publication success is independent of writing a second log copy.
-            print(f"Profile log could not be saved: {exc}", file=sys.stderr)
-        return reason
+            print(public_text(f"Profile log could not be saved: {exc}"), file=sys.stderr)
+        return public_text(reason)
 
     try:
         with _publication_lock(output):
