@@ -9,3 +9,18 @@
 2026-09-16T20:24:08-04:00 git pull:    2232b10..45e264c  harmonization-prep -> origin/harmonization-prep
 2026-09-16T20:24:08-04:00 git pull:    2232b10..45e264c  harmonization      -> origin/harmonization
 2026-09-16T20:24:09-04:00 running 20260917-002348-harmonization-prep ...
+2026-09-16T20:24:10-04:00 git rev-list: 0
+2026-09-16T20:24:11-04:00 git commit: [harmonization-prep c7eaf43] Run progress: 20260917-002348-harmonization-prep
+2026-09-16T20:24:11-04:00 git commit:  3 files changed, 46 insertions(+)
+2026-09-16T20:24:11-04:00 git commit:  create mode 100644 runs/results/20260917-002348-harmonization-prep/console.log
+2026-09-16T20:24:11-04:00 git commit:  create mode 100644 runs/results/20260917-002348-harmonization-prep/status.json
+2026-09-16T20:24:11-04:00 git commit:  create mode 100644 runs/results/20260917-002348-harmonization-prep/watcher.log
+2026-09-16T20:24:11-04:00 git commit: warning: in the working copy of 'runs/results/20260917-002348-harmonization-prep/console.log', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T20:24:11-04:00 git commit: warning: in the working copy of 'runs/results/20260917-002348-harmonization-prep/console.log', CRLF will be replaced by LF the next time Git touches it
+2026-09-16T20:24:17-04:00 git push: git exceeded 5s; delivery is pending
+2026-09-16T20:24:17-04:00 git push exited 124
+2026-09-16T20:24:17-04:00 git symbolic-ref: refs/heads/harmonization-prep
+2026-09-16T20:24:23-04:00 git fetch: git exceeded 5s; delivery is pending
+2026-09-16T20:24:23-04:00 git fetch exited 124
+2026-09-16T20:24:23-04:00 progress is saved locally; upload will be retried.
+2026-09-16T20:24:24-04:00 20260917-002348-harmonization-prep: stage variable and categories profile
