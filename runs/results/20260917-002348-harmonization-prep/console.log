@@ -26,3 +26,46 @@ reports: C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\IND\IND_1999
    15 dataset(s) profiled. Compiled in Y:\varprofile\output\ind_1999_eus_raw_harmonizer_workbook.xlsx
 
 === variable completeness ===
+15 datasets: 518 variables, 275 complete, 243 unresolved in 15 dataset(s)
+  India_occup_correspondences.dta: 3 variable(s) without a label: nco_68, nco_04, isco_88
+  Block3-sch10--Household-Characteristics-records.dta: 2 categorical variable(s) with codes that have no labels: Nss (11 of 11 codes), ss_replicate (3 of 3 codes)
+  Block31-sch10-Indebtedness-rural-labour-households-Records.dta: 2 categorical variable(s) with codes that have no labels: Nss (5 of 5 codes), ss_replicate (3 of 3 codes)
+  Block4-sch10-and-10dot1-Records-combined.dta: 2 categorical variable(s) with codes that have no labels: Nss (11 of 11 codes), ss_replicate (3 of 3 codes)
+  Block4-sch10-persons-demographic-migration-records.dta: 2 categorical variable(s) with codes that have no labels: Nss (11 of 11 codes), ss_replicate (3 of 3 codes)
+  Block51-sch10-and-10dot1-Records-combined.dta: 2 categorical variable(s) with codes that have no labels: Nss (11 of 11 codes), ss_replicate (3 of 3 codes)
+  Block51-sch10-Persons-usual-principal-activity-Records.dta: 2 categorical variable(s) with codes that have no labels: Nss (11 of 11 codes), ss_replicate (3 of 3 codes)
+  Block52-sch10-and-10dot1-Records-combined.dta: 2 categorical variable(s) with codes that have no labels: Nss (10 of 10 codes), ss_replicate (3 of 3 codes)
+  Block52-sch10-Persons-subsidiary-activity-Records.dta: 2 categorical variable(s) with codes that have no labels: Nss (10 of 10 codes), ss_replicate (3 of 3 codes)
+  Block53-sch10-and-10dot1-Records-combined.dta: 2 categorical variable(s) with codes that have no labels: Nss (12 of 12 codes), ss_replicate (4 of 4 codes)
+  Block53-sch10-Persons-daily-activity-time-disposition-Records.dta: 3 categorical variable(s) with codes that have no labels: B53_q19 (8 of 8 codes), Nss (11 of 11 codes), ss_replicate (3 of 3 codes)
+  Block6-sch10-persons-unemployed-7daysweek-Records.dta: 2 categorical variable(s) with codes that have no labels: Nss (10 of 10 codes), SS_replicate (3 of 3 codes)
+  Block71-sch10-Persons-availability-for-work-Records.dta: 2 categorical variable(s) with codes that have no labels: Nss (11 of 11 codes), ss_replicate (3 of 3 codes)
+  Block72-sch10-Persons-change-of-work-Records.dta: 2 categorical variable(s) with codes that have no labels: Nss (11 of 11 codes), ss_replicate (3 of 3 codes)
+  Block8-sch10-Females-domestic-duties-Records.dta: 2 categorical variable(s) with codes that have no labels: Nss (11 of 11 codes), SS_replicate (3 of 3 codes)
+  Block3-sch10--Household-Characteristics-records.dta: 11 text-coded variable(s); the fix is to encode: Sector, Region, Sub_round, Sub_sample, Seg_no, Stg2_stratm, Survey_code, Reasn_substn, and 3 more in the report
+  Block31-sch10-Indebtedness-rural-labour-households-Records.dta: 5 text-coded variable(s); the fix is to encode: Region, sub_round, Sub_sample, seg_no, Stg2_stratm
+  Block4-sch10-and-10dot1-Records-combined.dta: 17 text-coded variable(s); the fix is to encode: Round_sch, Sector, Region, sub_round, Sub_sample, visit_no, seg_no, Stg2_stratm, and 9 more in the report
+  Block4-sch10-persons-demographic-migration-records.dta: 15 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B4_q3, B4_q4, and 7 more in the report
+  Block51-sch10-and-10dot1-Records-combined.dta: 20 text-coded variable(s); the fix is to encode: Round_sch, Sector, Region, sub_round, Sub_sample, visit_no, seg_no, Stg2_stratm, and 12 more in the report
+  Block51-sch10-Persons-usual-principal-activity-Records.dta: 18 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B51_q7, B51_q8, and 10 more in the report
+  Block52-sch10-and-10dot1-Records-combined.dta: 19 text-coded variable(s); the fix is to encode: Round_sch, Sector, Region, sub_round, Sub_sample, visit_no, seg_no, Stg2_stratm, and 11 more in the report
+  Block52-sch10-Persons-subsidiary-activity-Records.dta: 17 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B52_q3, B52_q8, and 9 more in the report
+  Block53-sch10-and-10dot1-Records-combined.dta: 10 text-coded variable(s); the fix is to encode: Round_sch, Sector, Region, sub_round, Sub_sample, visit_no, seg_no, Stg2_stratm, and 2 more in the report
+  Block53-sch10-Persons-daily-activity-time-disposition-Records.dta: 7 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B53_q3
+  Block6-sch10-persons-unemployed-7daysweek-Records.dta: 11 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B6_q3, B6_q4, and 3 more in the report
+  Block71-sch10-Persons-availability-for-work-Records.dta: 16 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B71_q4, B71_q5, and 8 more in the report
+  Block72-sch10-Persons-change-of-work-Records.dta: 17 text-coded variable(s); the fix is to encode: Sector, Region, sub_round, Sub_sample, seg_no, Stg2_stratm, B72_q4, B72_q5, and 9 more in the report
+  Block8-sch10-Females-domestic-duties-Records.dta: 28 text-coded variable(s); the fix is to encode: Sector, Region, Sub_round, Sub_sample, Seg_no, Stg2_stratm, B8_q3, B8_q4, and 20 more in the report
+
+=== label proposals ===
+   This step sends data to wb_gateway and the calls are BILLABLE.
+   
+     1. Propose labels for the variables no exact source explains, in 15 dataset(s). One or more calls each.
+
+Yes, y or yeah all mean yes. Anything else means no, including Enter.
+  Type yes to fill in the missing variable labels: 
+Yes, y or yeah all mean yes. Anything else means no, including Enter.
+  Type yes to fill in the missing category labels:    skipped: not confirmed. No model call was made.
+
+=== variable applicability ===
+   --applicability-live was given; the flag is the consent.
