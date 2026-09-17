@@ -17,6 +17,31 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-17: Assemble survey samples and modules before finding GLD variables
+
+**Commit:** included in this change; hash recorded in the next push.
+
+**What changed.** Prep first asks an agent to describe every dataset's module,
+population, period and observation unit, then propose named merge and append
+steps. Local tools check and execute the complete plan. GLD variables are
+suggested only in the resulting datasets, independently for each output, and
+saved to a separate workbook with the contributing raw columns recorded.
+
+**Why.** Choosing datasets from their GLD variables could favor a wider file
+and overlook a complementary sample or period with similar columns. A proposed
+relationship or successful script check also did not prove that all intended
+records were actually assembled.
+
+**What you will see.** A table of dataset roles and named groups, explicit
+issues when a safe assembly cannot be established, actual output datasets under
+Work, and GLD suggestions linked to those outputs. Men and women or separate
+months can be appended even with different columns. Unsafe joins and ambiguous
+records stop publication; failed reruns cannot present an older assembly as
+current. The mailbox returns the reports without uploading assembled data.
+Raw files stay unchanged.
+
+---
+
 ## 2026-09-17: Explain the GLD variable search in plain language
 
 **Commit:** [70cd7fd](https://github.com/gronert-m/gld-ai-agent/commit/70cd7fd)

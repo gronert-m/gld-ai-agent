@@ -700,7 +700,8 @@ def _fresh_state() -> dict[str, Any]:
 
 
 def run_applicability(stata_dir: Path, metadata_dir: Path, adapter: Any,
-                      schema_root: Path | None = None) -> dict[str, Any]:
+                      schema_root: Path | None = None, *,
+                      dataset_names: list[str] | None = None) -> dict[str, Any]:
     """The whole applicability pass for one survey, in one shot.
 
     The adapter is any object with ``classify(packet) -> outcome``
@@ -714,13 +715,15 @@ def run_applicability(stata_dir: Path, metadata_dir: Path, adapter: Any,
     """
     metadata_dir = Path(metadata_dir)
     remove_stale_outputs(metadata_dir)
-    result = _sweep(stata_dir, metadata_dir, adapter, schema_root)
+    result = _sweep(stata_dir, metadata_dir, adapter, schema_root,
+                    dataset_names=dataset_names)
     _finish(result, metadata_dir)
     return result
 
 
 def _sweep(stata_dir: Path, metadata_dir: Path, adapter: Any,
-           schema_root: Path | None = None) -> dict[str, Any]:
+           schema_root: Path | None = None, *,
+           dataset_names: list[str] | None = None) -> dict[str, Any]:
     """The sweep engine both modes share: the scan, the cache, the
     greedy first-accept rule, and the shape check. It writes nothing;
     the callers own the writes."""
@@ -756,6 +759,19 @@ def _sweep(stata_dir: Path, metadata_dir: Path, adapter: Any,
         return result
 
     datasets, skipped = discover_datasets(stata_dir, metadata_dir)
+    if dataset_names is not None:
+        # An assembled output is its own matching scope. Other files in
+        # the same publication directory must not close its concepts.
+        wanted = set(dataset_names)
+        if any(not isinstance(name, str) or not name
+               or Path(name).name != name or "\\" in name for name in wanted):
+            raise ValueError("dataset_names must contain exact dataset basenames")
+        datasets = [entry for entry in datasets if entry["name"] in wanted]
+        skipped = [entry for entry in skipped if entry["dataset"] in wanted]
+        present = {entry["name"] for entry in datasets}
+        reported = {entry["dataset"] for entry in skipped}
+        skipped.extend({"dataset": name, "kind": "no_dataset_file"}
+                       for name in sorted(wanted - present - reported))
     result["skipped_datasets"] = skipped
     if not datasets:
         result["status"] = "no_datasets"

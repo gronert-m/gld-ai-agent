@@ -944,6 +944,96 @@ class TestNewDataReports(unittest.TestCase):
             self.assertIn("was not produced", absent)
 
 
+class TestRelationshipReports(unittest.TestCase):
+    def test_current_plan_assembly_and_output_reports_are_readable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = make_metadata(Path(tmp))
+            expected = {
+                **{name: meta / name for name in (
+                    "relationship-plan.json", "relationship-plan.md",
+                    "relationship-agent.json", "relationship-agent-journal.json",
+                    "assembled-applicability.json")},
+                **{f"assembly/{name}": meta.parent / "assembly" / name
+                   for name in rc.ASSEMBLY_REPORTS},
+                **{f"assembled-applicability/person_month/{name}":
+                   meta / "assembled-applicability" / "person_month" / name
+                   for name in rc.ASSEMBLED_OUTPUT_REPORTS},
+            }
+            for name, path in expected.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps({"report": name, "status": "blocked"}))
+            _, dispatch = rc.build_tools(meta, None)
+            available = json.loads(dispatch("list_problems", {}))["reports_available"]
+            for name in expected:
+                self.assertIn(name, available)
+                text = dispatch("read_report", {"name": name})
+                self.assertTrue(text.startswith(f'<report name="{name}">'))
+                self.assertIn('"status": "blocked"', text)
+
+    def test_raw_outputs_and_cache_are_not_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = make_metadata(Path(tmp))
+            raw = meta.parent / "assembly" / "datasets" / "people.dta"
+            cache = meta / "assembled-applicability" / "people" / "cache.json"
+            for path in (raw, cache):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("PRIVATE_RAW_SENTINEL")
+            _, dispatch = rc.build_tools(meta, None)
+            available = dispatch("list_problems", {})
+            for name in ("assembly/datasets/people.dta",
+                         "assembled-applicability/people/cache.json",
+                         "../assembly/datasets/people.dta"):
+                self.assertNotIn(name, available)
+                result = dispatch("read_report", {"name": name})
+                self.assertIn("is not a readiness report", result)
+                self.assertNotIn("PRIVATE_RAW_SENTINEL", result)
+
+    def test_assembly_and_nested_directory_symlinks_cannot_escape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            meta = make_metadata(root)
+            outside = root / "outside"
+            outside.mkdir()
+            for name in ("assembly-manifest.json", "variable_applicability.json"):
+                (outside / name).write_text("PRIVATE_RAW_SENTINEL")
+            (meta.parent / "assembly").symlink_to(outside, target_is_directory=True)
+            (meta / "assembled-applicability").mkdir()
+            (meta / "assembled-applicability" / "people").symlink_to(
+                outside, target_is_directory=True)
+            _, dispatch = rc.build_tools(meta, None)
+            available = json.loads(dispatch("list_problems", {}))["reports_available"]
+            for name in ("assembly/assembly-manifest.json",
+                         "assembled-applicability/people/variable_applicability.json"):
+                self.assertNotIn(name, available)
+                self.assertNotIn("PRIVATE_RAW_SENTINEL",
+                                 dispatch("read_report", {"name": name}))
+
+    def test_report_swapped_for_raw_symlink_after_mount_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = make_metadata(Path(tmp))
+            report = meta / "assembled-applicability" / "people" / "variable_applicability.json"
+            report.parent.mkdir(parents=True)
+            report.write_text('{"status": "complete"}')
+            _, dispatch = rc.build_tools(meta, None)
+            raw = meta / "raw.dta"
+            raw.write_text("PRIVATE_RAW_SENTINEL")
+            report.unlink()
+            report.symlink_to(raw)
+            name = "assembled-applicability/people/variable_applicability.json"
+            result = dispatch("read_report", {"name": name})
+            self.assertIn("expected report location", result)
+            self.assertNotIn("PRIVATE_RAW_SENTINEL", result)
+            self.assertNotIn(name, json.loads(dispatch("list_problems", {}))["reports_available"])
+
+    def test_missing_assembly_does_not_claim_completion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = make_metadata(Path(tmp))
+            _, dispatch = rc.build_tools(meta, None)
+            result = dispatch("read_report", {"name": "assembly/assembly-manifest.json"})
+            self.assertIn("was not produced", result)
+            self.assertIn("plan_ready means a measured proposal", rc.SYSTEM)
+
+
 class TestTheStageScope(unittest.TestCase):
     """A readiness-stage chat never starts harmonization-prep's work."""
 

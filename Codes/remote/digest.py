@@ -24,6 +24,10 @@ The brief reads its facts in this order:
      status; a three-phase session summary adds files kept, links
      proven, and concepts pinned, the older shape the hypothesis
      count).
+     Relationship-first runs instead use relationship-agent.json for
+     planning, assembly-manifest.json for published output counts, and
+     assembled-applicability.json for each output's matching status.
+     Intermediate and legacy mappings cannot replace a failed current pass.
   3. console.log, only for the stable lines the reports do not carry:
      "Data check for <survey>: <STATE>", "Doc check for <survey>:
      <STATE>", "readiness: <verdict>", and the first error line after
@@ -73,7 +77,13 @@ HEADLINE_JSON_NAMES = ("doc_check_screen.json", "proposed_actions.json",
                        "merge_investigations.json",
                        "dataset_interpretation.json",
                        "variable_applicability.json",
-                       "assembly_agent.json")
+                       "assembly_agent.json",
+                       "relationship-agent.json",
+                       "assembly-manifest.json",
+                       "assembled-applicability.json")
+RELATIONSHIP_REPORTS = frozenset({"relationship-agent.json",
+                                 "assembly-manifest.json",
+                                 "assembled-applicability.json"})
 
 # The digest's own outputs and the watcher's bookkeeping files. They
 # are not "files that rode back" and stay out of the file lists.
@@ -235,14 +245,19 @@ def _unresolved_count(data: dict):
     return None
 
 
-def _headline_lines(fresh_reports: list[tuple[Path, dict]]) -> list[str]:
+def _headline_lines(fresh_reports: list[tuple[Path, dict]], *,
+                    relationship_first: bool = False) -> list[str]:
     """One sentence per headline number, from this run's files only."""
     lines: list[str] = []
     unresolved_total = 0
     unresolved_files = 0
+    relationship_first = relationship_first or any(
+        path.name in RELATIONSHIP_REPORTS for path, _ in fresh_reports)
     for path, data in fresh_reports:
         if path.name != "variable_completeness.json":
             continue
+        if "assembled-applicability" in path.parts:
+            continue  # These describe outputs, not another set of raw label gaps.
         count = _unresolved_count(data)
         if isinstance(count, int):
             unresolved_total += count
@@ -251,6 +266,13 @@ def _headline_lines(fresh_reports: list[tuple[Path, dict]]) -> list[str]:
         lines.append(f"- {unresolved_total} unresolved label(s) across "
                      f"{unresolved_files} dataset file(s).")
     for path, data in fresh_reports:
+        if relationship_first and path.name in {
+                "variable_applicability.json", "assembly_agent.json",
+                "dataset_interpretation.json"}:
+            # The aggregate below records the current per-output result, even
+            # when failed. Old raw mappings and intermediate matches cannot
+            # substitute for a failed or invalidated final matching pass.
+            continue
         if path.name == "doc_check_screen.json" and data.get("state"):
             lines.append(f"- Doc check screen state: {data['state']}.")
         elif path.name == "proposed_actions.json":
@@ -281,6 +303,99 @@ def _headline_lines(fresh_reports: list[tuple[Path, dict]]) -> list[str]:
             phrase = _agent_phrase(data)
             if phrase:
                 lines.append("- " + phrase)
+        elif path.name == "relationship-agent.json":
+            lines.extend(_relationship_lines(data))
+        elif path.name == "assembly-manifest.json":
+            lines.extend(_assembly_lines(data))
+        elif path.name == "assembled-applicability.json":
+            lines.extend(_assembled_applicability_lines(data))
+    return lines
+
+
+def _issue_suffix(data: dict) -> str:
+    issues = data.get("issues")
+    if not isinstance(issues, list) or not issues:
+        return ""
+    return f" {len(issues)} issue(s) recorded."
+
+
+def _relationship_lines(data: dict) -> list[str]:
+    status = data.get("status")
+    if not status:
+        return []
+    line = f"- Relationship planner: {status}."
+    if status == "plan_ready":
+        line += " Plan measured; assembly is a separate step."
+    lines = [line + _issue_suffix(data)]
+    plan = data.get("plan")
+    if isinstance(plan, dict) and isinstance(plan.get("files"), list):
+        files = plan["files"]
+        counts = {decision: sum(isinstance(f, dict) and f.get("disposition") == decision
+                                for f in files)
+                  for decision in ("include", "exclude", "unresolved")}
+        lines.append(f"- File decisions: {counts['include']} included, "
+                     f"{counts['exclude']} excluded, {counts['unresolved']} unresolved.")
+    if isinstance(plan, dict) and isinstance(plan.get("groups"), list):
+        lines.append(f"- {len(plan['groups'])} named assembly group(s) proposed.")
+    return lines
+
+
+def _assembly_lines(data: dict) -> list[str]:
+    status = data.get("status")
+    if not status:
+        return []
+    outputs = data.get("outputs")
+    if status != "assembled" or not isinstance(outputs, list):
+        return [f"- Assembly: {status}; no completed publication confirmed."
+                + _issue_suffix(data)]
+    lines = [f"- Assembly: assembled, {len(outputs)} output dataset(s) published."]
+    for output in outputs:
+        if not isinstance(output, dict):
+            continue
+        rows, columns = output.get("rows"), output.get("columns")
+        details = []
+        if type(rows) is int:
+            details.append(f"{rows:,} rows")
+        if isinstance(columns, list):
+            details.append(f"{len(columns)} columns")
+        if details:
+            lines.append(f"- Assembled output {output.get('id', '(unnamed)')}: "
+                         + ", ".join(details) + ".")
+    return lines
+
+
+def _assembled_applicability_lines(data: dict) -> list[str]:
+    status = data.get("status")
+    if not status:
+        return []
+    outputs = data.get("outputs")
+    outputs = outputs if isinstance(outputs, list) else []
+    complete = (sum(isinstance(o, dict) and o.get("status") == "complete" for o in outputs)
+                if status in {"complete", "partial"} else 0)
+    line = f"- Matching assembled outputs: {status}"
+    if outputs:
+        line += f", {complete}/{len(outputs)} output(s) completed"
+    lines = [line + "." + _issue_suffix(data)]
+    for output in outputs:
+        if not isinstance(output, dict):
+            continue
+        state = output.get("status") or "unknown"
+        display_state = (f"not current (aggregate {status})"
+                         if state == "complete" and status not in {"complete", "partial"}
+                         else state)
+        line = f"- Output matching {output.get('id', '(unnamed)')}: {display_state}"
+        # Counts left in an invalidated output are historical, not usable matches.
+        if status in {"complete", "partial"} and state == "complete":
+            counts = output.get("counts")
+            if isinstance(counts, dict):
+                details = [f"{counts[key]} {label}" for key, label in
+                           (("closed", "matched"), ("provisional", "uncertain"),
+                            ("open", "without a match")) if type(counts.get(key)) is int]
+                if details:
+                    line += "; " + ", ".join(details) + " GLD concept(s)"
+        lines.append(line + ".")
+    if status in {"complete", "partial"} and complete:
+        lines.append("- GLD matches are proposals for review, not completed harmonization.")
     return lines
 
 
@@ -620,7 +735,9 @@ def build_brief(result_dir: Path) -> str:
         lines += [f"- {text}" for text in state_lines]
         lines.append("")
 
-    headline = _headline_lines(fresh_reports)
+    headline = _headline_lines(fresh_reports, relationship_first=any(
+        path.name in RELATIONSHIP_REPORTS | {"relationship-plan.json"}
+        for path in files["this run"]))
     if headline:
         lines.append("## Headline numbers")
         lines.append("The numbers come only from files this run wrote.")

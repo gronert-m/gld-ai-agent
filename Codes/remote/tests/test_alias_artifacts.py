@@ -126,3 +126,42 @@ def test_summary_links_to_uncopied_and_absolute_files_remain_untouched(tmp_path,
     copied_summary = out / "artifacts" / "harmonization-readiness" / "metadata" / summary.name
     assert copied_summary.read_text() == content
     assert summary.read_text() == content
+
+
+def test_relationship_reports_ride_back_but_assembled_data_stays_local(tmp_path):
+    survey = tmp_path / "survey"
+    work = survey / "MASTER_A_GLD" / "Work" / "harmonization-readiness"
+    metadata = work / "metadata"
+    assembly = work / "assembly"
+    expected = [
+        *(metadata / name for name in (
+            "relationship-plan.json", "relationship-plan.md",
+            "relationship-agent.json", "relationship-agent-journal.json",
+            "assembled-applicability.json")),
+        *(assembly / name for name in (
+            "assembly-plan.json", "assembly-plan.md", "assembly-manifest.json")),
+        *(metadata / "assembled-applicability" / output / name
+          for output in ("men", "women")
+          for name in ("variable_applicability.json", "variable_applicability.md",
+                       "variable_completeness.json", "assembly_lineage.md")),
+    ]
+    for path in expected:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(path.relative_to(work).as_posix())
+    raw = assembly / "datasets" / "001_people.dta"
+    raw.parent.mkdir()
+    raw.write_bytes(b"respondent data stays local")
+    workbook = work / "assembled-variable-profile.xlsx"
+    workbook.write_bytes(b"review workbook stays local")
+    cache = metadata / "assembled-applicability" / "men" / "cache.json"
+    cache.write_text("model cache stays local")
+    out = tmp_path / "result"
+
+    watcher._copy_artifacts_from(survey, out)
+
+    actual = [p for p in (out / "artifacts").rglob("*") if p.is_file()]
+    assert len(actual) == len(expected)
+    for source in expected:
+        target = out / "artifacts" / Path(*source.relative_to(survey).parts[-3:])
+        assert target.read_text() == source.read_text()
+    assert not any(p.suffix in {".dta", ".xlsx"} or p.name == "cache.json" for p in actual)
