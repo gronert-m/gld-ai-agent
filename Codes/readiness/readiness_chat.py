@@ -791,9 +791,207 @@ def _tool_limit_reply() -> str:
             "review the tool results and keep going.)")
 
 
+# The tool protocol. Every provider rejects the next request with a 400
+# when a tool call the model made has no answer. So every call gets an
+# answer before any later request: the turn functions build each output
+# inside a guard, and the repair functions below answer any call that an
+# exception left open. The repair runs at the start of every turn, before
+# the new user message is sent.
+INTERRUPTED_OUTPUT = ("this tool call was interrupted before it could "
+                      "answer; make it again if you still need it")
+
+
+def _field(obj, name: str):
+    """One field of an SDK object or of a plain dict."""
+    if isinstance(obj, dict):
+        return obj.get(name)
+    return getattr(obj, name, None)
+
+
+def _guarded_output(dispatch, name, args) -> str:
+    """The dispatch answer, or the failure sentence. It never raises."""
+    try:
+        output = dispatch(name, args)
+    except Exception as exc:  # noqa: BLE001 - the model gets the failure
+        return f"tool {name} failed: {type(exc).__name__}: {exc}"
+    return output if isinstance(output, str) else str(output)
+
+
+def _anthropic_result(tool_use_id, content: str) -> dict:
+    return {"type": "tool_result", "tool_use_id": tool_use_id,
+            "content": content}
+
+
+def _as_blocks(content) -> list:
+    """User message content as a list of blocks."""
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}]
+    return list(content or [])
+
+
+def repair_anthropic(messages: list) -> int:
+    """Answer every tool_use block that has no tool_result.
+
+    Anthropic needs the results in the user message right after the
+    assistant message, before any other block. A missing result is
+    added there with INTERRUPTED_OUTPUT. Two user messages in a row are
+    then merged into one, with the tool_result blocks first, because the
+    protocol wants the roles to alternate. Returns the number of calls
+    answered. Mutates ``messages`` in place.
+    """
+    repaired = 0
+    index = 0
+    while index < len(messages):
+        message = messages[index]
+        content = message.get("content") if isinstance(message, dict) else None
+        if (not isinstance(message, dict) or message.get("role") != "assistant"
+                or isinstance(content, str)):
+            index += 1
+            continue
+        ids = [_field(block, "id") for block in content or []
+               if _field(block, "type") == "tool_use"]
+        if not ids:
+            index += 1
+            continue
+        following = messages[index + 1] if index + 1 < len(messages) else None
+        if following is None or following.get("role") != "user":
+            messages.insert(index + 1, {
+                "role": "user",
+                "content": [_anthropic_result(i, INTERRUPTED_OUTPUT)
+                            for i in ids]})
+            repaired += len(ids)
+        else:
+            blocks = _as_blocks(following.get("content"))
+            answered = {_field(b, "tool_use_id") for b in blocks
+                        if _field(b, "type") == "tool_result"}
+            missing = [i for i in ids if i not in answered]
+            if missing:
+                lead = 0
+                while (lead < len(blocks)
+                       and _field(blocks[lead], "type") == "tool_result"):
+                    lead += 1
+                blocks[lead:lead] = [_anthropic_result(i, INTERRUPTED_OUTPUT)
+                                     for i in missing]
+                messages[index + 1] = {**following, "content": blocks}
+                repaired += len(missing)
+        index += 1
+    _merge_user_runs(messages)
+    return repaired
+
+
+def _merge_user_runs(messages: list) -> None:
+    """Merge two user messages in a row into one, tool results first.
+
+    Three paths end the history with a user message: a round-cap pause
+    and a repair end it with tool results, and a request that failed
+    before a reply ends it with the user text. The next user message
+    then follows it directly.
+    """
+    index = 0
+    while index + 1 < len(messages):
+        first, second = messages[index], messages[index + 1]
+        if (isinstance(first, dict) and isinstance(second, dict)
+                and first.get("role") == "user"
+                and second.get("role") == "user"):
+            blocks = _as_blocks(first.get("content")) \
+                + _as_blocks(second.get("content"))
+            results = [b for b in blocks if _field(b, "type") == "tool_result"]
+            others = [b for b in blocks if _field(b, "type") != "tool_result"]
+            messages[index] = {**first, "content": results + others}
+            del messages[index + 1]
+            continue
+        index += 1
+
+
+def repair_openai(messages: list) -> int:
+    """Answer every chat-completions tool call that has no tool message.
+
+    The protocol needs one role "tool" message per tool_call_id right
+    after the assistant message, before any other message. A missing one
+    is added after the answers already there. Returns the number of calls
+    answered. Mutates ``messages`` in place.
+    """
+    repaired = 0
+    index = 0
+    while index < len(messages):
+        message = messages[index]
+        calls = (message.get("tool_calls")
+                 if isinstance(message, dict)
+                 and message.get("role") == "assistant" else None)
+        if not calls:
+            index += 1
+            continue
+        ids = [_field(call, "id") for call in calls]
+        end = index + 1
+        answered = set()
+        while (end < len(messages) and isinstance(messages[end], dict)
+               and messages[end].get("role") == "tool"):
+            answered.add(messages[end].get("tool_call_id"))
+            end += 1
+        missing = [i for i in ids if i not in answered]
+        messages[end:end] = [{"role": "tool", "tool_call_id": i,
+                              "content": INTERRUPTED_OUTPUT}
+                             for i in missing]
+        repaired += len(missing)
+        index = end + len(missing)
+    return repaired
+
+
+def _is_function_item(item, kind: str) -> bool:
+    return isinstance(item, dict) and item.get("type") == kind
+
+
+def repair_responses(state: dict) -> int:
+    """Answer every Responses function call that has no output.
+
+    ``state["pending_calls"]`` holds the calls of the last response the
+    server accepted. In client state the input also carries the calls
+    themselves, so a call found there without an output counts too. A
+    missing output goes after the outputs already queued and before any
+    user message that waits to be sent. Returns the number of calls
+    answered. Mutates ``state["input"]`` in place.
+    """
+    items = state.setdefault("input", [])
+    wanted: list[str] = []
+    for call in state.get("pending_calls") or []:
+        call_id = _field(call, "call_id")
+        if call_id and call_id not in wanted:
+            wanted.append(call_id)
+    for item in items:
+        call_id = item.get("call_id") if _is_function_item(
+            item, "function_call") else None
+        if call_id and call_id not in wanted:
+            wanted.append(call_id)
+    answered = {item.get("call_id") for item in items
+                if _is_function_item(item, "function_call_output")}
+    missing = [call_id for call_id in wanted if call_id not in answered]
+    for call_id in missing:
+        position = None
+        for number, item in enumerate(items):
+            if (_is_function_item(item, "function_call")
+                    and item.get("call_id") == call_id):
+                position = number + 1
+                while position < len(items) and (
+                        _is_function_item(items[position], "function_call")
+                        or _is_function_item(items[position],
+                                             "function_call_output")):
+                    position += 1
+                break
+        if position is None:
+            position = len(items)
+            while (position > 0 and isinstance(items[position - 1], dict)
+                   and items[position - 1].get("role") == "user"):
+                position -= 1
+        items.insert(position, {"type": "function_call_output",
+                                "call_id": call_id,
+                                "output": INTERRUPTED_OUTPUT})
+    return len(missing)
+
+
 def turn_anthropic(client, model, messages, tools, dispatch,
                    system: str = SYSTEM) -> str:
     """One user turn against the Anthropic protocol. Mutates ``messages``."""
+    repair_anthropic(messages)
     for _ in range(MAX_TOOL_ROUNDS):
         resp = client.messages.create(
             model=model,
@@ -803,8 +1001,10 @@ def turn_anthropic(client, model, messages, tools, dispatch,
             thinking={"type": "adaptive"},
             messages=messages,
         )
-        _tally(getattr(resp, "usage", None))
+        # The reply goes into the history before anything else runs, so an
+        # exception after this line leaves a tool_use the repair can see.
         messages.append({"role": "assistant", "content": resp.content})
+        _tally(getattr(resp, "usage", None))
         # Key on the presence of tool_use blocks, not on stop_reason. A turn
         # cut off by max_tokens can still end in a tool_use block, and every
         # appended tool_use must get a tool_result in the next user message or
@@ -818,19 +1018,15 @@ def turn_anthropic(client, model, messages, tools, dispatch,
         if not tool_uses:
             return "".join(b.text for b in resp.content if b.type == "text")
         truncated = resp.stop_reason == "max_tokens"
-        results = [
-            {
-                "type": "tool_result",
-                "tool_use_id": block.id,
-                "content": (
-                    "this tool call was cut off before it finished and was "
-                    "not executed; make the call again"
-                    if truncated
-                    else dispatch(block.name, block.input or {})
-                ),
-            }
-            for block in tool_uses
-        ]
+        results = []
+        for block in tool_uses:
+            if truncated:
+                content = ("this tool call was cut off before it finished "
+                           "and was not executed; make the call again")
+            else:
+                content = _guarded_output(dispatch, block.name,
+                                          block.input or {})
+            results.append(_anthropic_result(block.id, content))
         messages.append({"role": "user", "content": results})
     return _tool_limit_reply()
 
@@ -857,15 +1053,17 @@ def turn_openai(client, model, messages, tools, dispatch) -> str:
     tool results are role "tool" entries keyed by tool_call_id.
     """
     oa_tools = to_openai_tools(tools)
+    repair_openai(messages)
     for _ in range(MAX_TOOL_ROUNDS):
         resp = client.chat.completions.create(
             model=model,
             messages=messages,
             tools=oa_tools,
         )
-        _tally(getattr(resp, "usage", None))
         choice = resp.choices[0]
         msg = choice.message
+        # The reply goes into the history before anything else runs, so an
+        # exception after this append leaves tool calls the repair can see.
         messages.append(
             {
                 # "or \"\"": the gateway's content filter can return content
@@ -881,19 +1079,26 @@ def turn_openai(client, model, messages, tools, dispatch) -> str:
                 ),
             }
         )
+        _tally(getattr(resp, "usage", None))
         if not msg.tool_calls:
             return msg.content or "(the gateway returned an empty reply)"
         for call in msg.tool_calls:
+            name = getattr(getattr(call, "function", None), "name", None)
             try:
-                args = json.loads(call.function.arguments or "{}")
-            except ValueError:
-                # Malformed or cut-off arguments must never reach a tool -
-                # the set includes writes, and running a half-built call
-                # would act on arguments the model never finished stating.
-                output = ("the tool call arguments were malformed or cut "
-                          "off; the call was not executed. Make it again.")
-            else:
-                output = dispatch(call.function.name, args)
+                try:
+                    args = json.loads(call.function.arguments or "{}")
+                except ValueError:
+                    # Malformed or cut-off arguments must never reach a
+                    # tool - the set includes writes, and running a
+                    # half-built call would act on arguments the model
+                    # never finished stating.
+                    output = ("the tool call arguments were malformed or "
+                              "cut off; the call was not executed. Make it "
+                              "again.")
+                else:
+                    output = _guarded_output(dispatch, name, args)
+            except Exception as exc:  # noqa: BLE001 - the call still answers
+                output = f"tool {name} failed: {type(exc).__name__}: {exc}"
             messages.append(
                 {
                     "role": "tool",
@@ -962,6 +1167,7 @@ def turn_responses(client, model, state, tools, dispatch) -> str:
     """
     oa_tools = to_responses_tools(tools)
     server_state = state.get("mode", "server") != "client"
+    repair_responses(state)
     for _ in range(MAX_TOOL_ROUNDS):
         kwargs = dict(
             model=model,
@@ -972,15 +1178,23 @@ def turn_responses(client, model, state, tools, dispatch) -> str:
         if server_state and state.get("previous_id"):
             kwargs["previous_response_id"] = state["previous_id"]
         resp = client.responses.create(**kwargs)
-        _tally(getattr(resp, "usage", None))
         items = list(getattr(resp, "output", None) or [])
+        calls = [i for i in items if getattr(i, "type", None) == "function_call"]
+        replay = [] if server_state else _sanitized_replay(items)
+        # The new history and its open calls are recorded together, with
+        # nothing between them that can raise. From here on, an exception
+        # leaves pending_calls that the next turn's repair answers.
         if server_state:
             state["previous_id"] = getattr(resp, "id", None) or state.get("previous_id")
             state["input"][:] = []  # the server holds the history now
         else:
-            state["input"].extend(_sanitized_replay(items))
+            state["input"].extend(replay)
+        state["pending_calls"] = [
+            {"call_id": getattr(call, "call_id", None),
+             "name": getattr(call, "name", None)}
+            for call in calls]
+        _tally(getattr(resp, "usage", None))
 
-        calls = [i for i in items if getattr(i, "type", None) == "function_call"]
         if not calls:
             text = getattr(resp, "output_text", None)
             if not text:
@@ -997,17 +1211,21 @@ def turn_responses(client, model, state, tools, dispatch) -> str:
         truncated = getattr(resp, "status", None) == "incomplete"
         for call in calls:
             output = None
-            if truncated:
-                output = ("this tool call was cut off before the turn "
-                          "finished and was not executed; make it again")
-            else:
-                try:
-                    args = json.loads(call.arguments or "{}")
-                except ValueError:
-                    output = ("the tool call arguments were malformed; the "
-                              "call was not executed. Make it again.")
+            name = getattr(call, "name", None)
+            try:
+                if truncated:
+                    output = ("this tool call was cut off before the turn "
+                              "finished and was not executed; make it again")
                 else:
-                    output = dispatch(call.name, args)
+                    try:
+                        args = json.loads(call.arguments or "{}")
+                    except ValueError:
+                        output = ("the tool call arguments were malformed; "
+                                  "the call was not executed. Make it again.")
+                    else:
+                        output = _guarded_output(dispatch, name, args)
+            except Exception as exc:  # noqa: BLE001 - the call still answers
+                output = f"tool {name} failed: {type(exc).__name__}: {exc}"
             state["input"].append({
                 "type": "function_call_output",
                 "call_id": call.call_id,
@@ -1056,16 +1274,26 @@ class ChatRunner:
     runner, measured as the growth of SESSION_USAGE since construction.
     The figures are per-stage in a single-threaded run, which is the only
     way this module runs.
+
+    ``repair`` answers the tool calls that an interrupted earlier turn
+    left open. run_turn calls it before it appends the user message, so
+    the repair outputs come before that message in the history.
+    ``repaired`` counts the calls it answered.
     """
 
-    def __init__(self, provider: str, model: str, history: list, turn) -> None:
+    def __init__(self, provider: str, model: str, history: list, turn,
+                 repair=None) -> None:
         self.provider = provider
         self.model = model
         self._history = history
         self._turn = turn
+        self._repair = repair
+        self.repaired = 0
         self._baseline = dict(SESSION_USAGE)
 
     def run_turn(self, text: str) -> str:
+        if self._repair is not None:
+            self.repaired += int(self._repair() or 0)
         self._history.append({"role": "user", "content": text})
         return self._turn(text)
 
@@ -1100,18 +1328,21 @@ def build_runner(provider: str, system_text: str, tools, dispatch) -> ChatRunner
                 client, model, messages, tools, dispatch
             )
             history = messages
+            repair = lambda: repair_openai(messages)
         else:
             state = {
                 "instructions": system_text,
                 "input": [],
                 "previous_id": None,
+                "pending_calls": [],
                 "mode": gld_settings.get("MAIFACTORY_STATE", "server").lower(),
             }
             history = state["input"]  # user turns are appended here
             run_turn = lambda text: turn_responses(
                 client, model, state, tools, dispatch
             )
-        return ChatRunner(provider, model, history, run_turn)
+            repair = lambda: repair_responses(state)
+        return ChatRunner(provider, model, history, run_turn, repair)
     if provider == "anthropic":
         import anthropic  # noqa: PLC0415
 
@@ -1121,7 +1352,8 @@ def build_runner(provider: str, system_text: str, tools, dispatch) -> ChatRunner
         run_turn = lambda text: turn_anthropic(
             client, model, messages, tools, dispatch, system=system_text
         )
-        return ChatRunner(provider, model, messages, run_turn)
+        return ChatRunner(provider, model, messages, run_turn,
+                          lambda: repair_anthropic(messages))
     raise ValueError(f"unknown provider: {provider}")
 
 
