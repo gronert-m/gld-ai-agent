@@ -390,6 +390,59 @@ class TestReviewLoopTools(unittest.TestCase):
             self.assertEqual(diff["findings_new"], [])
 
 
+class TestRerunCheckRoot(unittest.TestCase):
+    """rerun_check hands data_check.py the survey folder, whichever root
+    the chat was mounted on. The chat's own root and confinement stay as
+    they are; only the child's argument climbs."""
+
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        # resolve() so the argv strings compare equal to SurveyTools' own
+        # resolved root on macOS, where /var is a link to /private/var.
+        tmp = Path(holder.name).resolve()
+        self.container = tmp / "IND_1999_EUS"
+        self.master = self.container / "IND_1999_EUS_V01_M"
+        (self.master / "Data" / "Stata").mkdir(parents=True)
+        self.meta = tmp / "metadata"
+        self.meta.mkdir()
+
+    def fake_run(self, calls):
+        def runner(cmd, **kwargs):
+            calls.append([str(part) for part in cmd])
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout="Data check for IND_1999_EUS: OK\n",
+                stderr="")
+        return runner
+
+    def expected_argv(self):
+        script = survey_tools._DATACHECK_DIR / "data_check.py"
+        return [sys.executable, str(script), str(self.container),
+                "--metadata-dir", str(self.meta)]
+
+    def test_a_master_rooted_chat_invokes_data_check_with_the_parent(self):
+        tools = SurveyTools(self.master, metadata_dir=self.meta)
+        calls: list = []
+        with mock.patch.object(survey_tools.subprocess, "run",
+                               self.fake_run(calls)):
+            out = tools.rerun_check()
+        self.assertEqual([self.expected_argv()], calls)
+        self.assertEqual(self.master, tools.root)  # confinement unchanged
+        self.assertIn("this chat is rooted at the IND_1999_EUS_V01_M "
+                      "folder", out)
+        self.assertIn("data-check ran on its parent IND_1999_EUS", out)
+
+    def test_a_survey_rooted_chat_is_unchanged(self):
+        tools = SurveyTools(self.container, metadata_dir=self.meta)
+        calls: list = []
+        with mock.patch.object(survey_tools.subprocess, "run",
+                               self.fake_run(calls)):
+            out = tools.rerun_check()
+        self.assertEqual([self.expected_argv()], calls)
+        self.assertNotIn("its parent", out)
+        self.assertTrue(out.startswith("data-check reran."), out[:80])
+
+
 class TestSummaryExcerpt(unittest.TestCase):
     HEAD = ("Data check for X: completed_with_findings\ngate sentence\n"
             "200 names: 199 agreed, 1 disagreed, 0 not checked, 0 to convert\n")

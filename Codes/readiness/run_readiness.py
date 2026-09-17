@@ -88,6 +88,7 @@ CODES = HERE.parent
 sys.path.insert(0, str(HERE))
 import gld_settings  # noqa: E402 - needs HERE on the path first
 import ui  # noqa: E402
+from survey_paths import survey_folder_of  # noqa: E402
 OUT_DIRNAME = "harmonization-readiness"
 
 # import name -> pip name, for the self-install preflight. itsai is absent on
@@ -1199,6 +1200,15 @@ def main() -> None:
     survey = args.survey_dir.resolve()
     if not survey.is_dir():
         sys.exit(f"not a folder: {survey}")
+    # A run started at the master or harmonized folder must climb to the
+    # survey folder BEFORE find_work_folder runs, or Work would be created
+    # inside the master folder.
+    normalized = survey_folder_of(survey)
+    if normalized != survey:
+        kind = "harmonized" if survey.name.endswith("_A_GLD") else "master"
+        print(f"the given folder is the {kind} folder; using its parent "
+              f"{normalized.name} as the survey folder")
+        survey = normalized
 
     ensure_dependencies(auto_install=not args.no_install)
 
@@ -1455,7 +1465,11 @@ def main() -> None:
             provider = "anthropic"
         command = [sys.executable, str(HERE / "readiness_chat.py"),
                    "--data", str(metadata_dir), "--survey", str(survey),
-                   "--provider", provider]
+                   "--provider", provider,
+                   # This chat belongs to the readiness stage: the
+                   # merge-investigation verbs answer with a pointer to
+                   # harmonization-prep instead of starting prep's work.
+                   "--stage", "readiness"]
         if with_docs and ran_docs:
             command += ["--docs", str(docreview_dir),
                         "--doc-dir", str(doc_dir)]

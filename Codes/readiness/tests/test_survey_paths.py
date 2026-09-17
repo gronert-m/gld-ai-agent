@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from survey_paths import find_stata_dir
+from survey_paths import find_stata_dir, survey_folder_of
 
 
 class SurveyPathsCase(unittest.TestCase):
@@ -63,6 +63,36 @@ class SurveyPathsCase(unittest.TestCase):
 
     def test_no_datasets_returns_none(self):
         self.assertIsNone(find_stata_dir(self.root))
+
+
+class SurveyFolderOfCase(unittest.TestCase):
+    """A path whose NAME is the master or harmonized folder climbs one
+    level to the survey folder; every other path is left alone."""
+
+    def test_a_master_name_climbs_to_the_parent(self):
+        given = Path("/x/IND_1999_EUS/IND_1999_EUS_V01_M")
+        self.assertEqual(Path("/x/IND_1999_EUS"), survey_folder_of(given))
+
+    def test_a_harmonized_name_climbs_to_the_parent(self):
+        given = Path("/x/IND_1999_EUS/IND_1999_EUS_V01_M_V01_A_GLD")
+        self.assertEqual(Path("/x/IND_1999_EUS"), survey_folder_of(given))
+
+    def test_a_plain_survey_name_is_unchanged(self):
+        given = Path("/x/IND_1999_EUS")
+        self.assertEqual(given, survey_folder_of(given))
+
+    def test_a_name_that_merely_contains_M_is_unchanged(self):
+        given = Path("/x/SOME_Model")
+        self.assertEqual(given, survey_folder_of(given))
+
+    def test_a_name_with_extra_text_after_the_pattern_is_unchanged(self):
+        # fullmatch, not search: "..._V01_M_backup" is not the master folder.
+        given = Path("/x/IND_1999_EUS/IND_1999_EUS_V01_M_backup")
+        self.assertEqual(given, survey_folder_of(given))
+
+    def test_a_string_input_is_accepted(self):
+        self.assertEqual(Path("/x/IND_1999_EUS"),
+                         survey_folder_of("/x/IND_1999_EUS/IND_1999_EUS_V01_M"))
 
 
 if __name__ == "__main__":

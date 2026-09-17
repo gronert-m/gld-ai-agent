@@ -88,6 +88,7 @@ import gld_settings  # noqa: E402
 import runlog  # noqa: E402
 import ui  # noqa: E402
 from short_paths import ShortPathError, short_output_path  # noqa: E402
+from survey_paths import survey_folder_of  # noqa: E402
 from run_readiness import (  # noqa: E402
     CONSENT_CONTRACT, OUT_DIRNAME, ask_to, detect_model_backend,
     ensure_dependencies, find_stata, find_work_folder, format_elapsed,
@@ -2602,6 +2603,14 @@ def main(argv: list[str] | None = None) -> int:
     survey = args.survey_dir.resolve()
     if not survey.is_dir():
         sys.exit(f"not a folder: {survey}")
+    # A run started at the master or harmonized folder must climb to the
+    # survey folder before find_work_folder picks the reports home.
+    normalized = survey_folder_of(survey)
+    if normalized != survey:
+        kind = "harmonized" if survey.name.endswith("_A_GLD") else "master"
+        print(f"the given folder is the {kind} folder; using its parent "
+              f"{normalized.name} as the survey folder")
+        survey = normalized
 
     ensure_dependencies(auto_install=not args.no_install)
 

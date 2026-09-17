@@ -13,6 +13,7 @@ are skipped without them.
 from __future__ import annotations
 
 import io
+import json
 import shutil
 import sys
 import tempfile
@@ -286,6 +287,67 @@ class TestFixtures(unittest.TestCase):
             data_check.main()  # no SystemExit: the run delivered its reports
         self.assertTrue((meta / "data_check.json").exists())
         self.assertIn("The screen summary failed: RuntimeError: boom", err.getvalue())
+
+
+class TestSurveyRootNormalization(unittest.TestCase):
+    """main() accepts the master folder itself as the root.
+
+    The check searches for the *_M folder BELOW its root, so a caller who
+    hands over the master folder used to fail. main() now climbs to the
+    parent, which is the survey folder, and says so. A survey-rooted call
+    and an unrelated folder behave exactly as before.
+    """
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        ui.force_plain()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        ui.force_plain()
+
+    def run_main(self, root: Path, meta: Path) -> str:
+        argv = ["data_check.py", str(root), "--metadata-dir", str(meta)]
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), \
+                redirect_stdout(out), redirect_stderr(io.StringIO()):
+            data_check.main()
+        return out.getvalue()
+
+    def summary(self, meta: Path) -> dict:
+        data = json.loads((meta / "data_check.json").read_text(encoding="utf-8"))
+        # The stamp is the run's own moment and differs between two runs
+        # of the same check. Everything else must be equal.
+        data.pop("created_at_utc")
+        return data
+
+    def test_a_master_rooted_call_matches_the_survey_rooted_call(self):
+        container = fixture_survey("S7_clean_stata_only", self.tmp)
+        raw = raw_folder(container)
+        text_master = self.run_main(raw, self.tmp / "meta_master")
+        text_survey = self.run_main(container, self.tmp / "meta_survey")
+        self.assertIn("The given folder is the master folder; using its "
+                      "parent GEO_2024_LFS as the survey folder.", text_master)
+        self.assertEqual(self.summary(self.tmp / "meta_master"),
+                         self.summary(self.tmp / "meta_survey"))
+        self.assertIn("Data check for GEO_2024_LFS", text_master)
+        self.assertIn("Data check for GEO_2024_LFS", text_survey)
+
+    def test_a_survey_rooted_call_is_left_alone(self):
+        container = fixture_survey("S7_clean_stata_only", self.tmp)
+        text = self.run_main(container, self.tmp / "meta")
+        self.assertNotIn("as the survey folder", text)
+        self.assertIn("Data check for GEO_2024_LFS", text)
+
+    def test_an_unrelated_folder_still_gets_the_honest_error(self):
+        unrelated = self.tmp / "Unrelated"
+        unrelated.mkdir()
+        argv = ["data_check.py", str(unrelated)]
+        with mock.patch.object(sys, "argv", argv), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit) as caught:
+            data_check.main()
+        self.assertIn("No raw *_M folder found", str(caught.exception))
 
 
 @unittest.skipUnless(CAN_WRITE_DTA, "pandas and pyreadstat are needed to write a .dta")

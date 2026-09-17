@@ -3,7 +3,9 @@
 
 Both are pure functions, one over the conversion plan and history and one
 over the state of the billable steps, so no survey folder, no subprocess,
-and no terminal is needed here.
+and no terminal is needed here. The entry-normalization tests at the end
+are the one exception: they build a small survey folder in a temporary
+directory, because the thing under test is where main() puts Work.
 """
 from __future__ import annotations
 
@@ -16,10 +18,12 @@ import shutil
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import run_readiness
+import ui
 
 
 def days_ago(days: int) -> str:
@@ -773,6 +777,70 @@ class TestTheReadinessBoardScope(unittest.TestCase):
         run_readiness.board_replace("ok", "doc-review", "y", "")
         self.assertEqual(["data-check", "doc-review"],
                          [row[1] for row in run_readiness._BOARD])
+
+
+class TestMasterRootedEntry(unittest.TestCase):
+    """main() climbs from the master folder to the survey folder.
+
+    The climb must happen BEFORE find_work_folder runs, or Work is
+    created inside the master folder. The run is stopped at the first
+    subprocess step, because everything under test has happened by then.
+    """
+
+    class Stop(Exception):
+        pass
+
+    def setUp(self) -> None:
+        # resolve() so the paths compare equal to main's own resolved
+        # survey path on macOS, where /var is a link to /private/var.
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.container = self.tmp / "IND_1999_EUS"
+        self.master = self.container / "IND_1999_EUS_V01_M"
+        (self.master / "Data" / "Stata").mkdir(parents=True)
+        self.harm = self.container / "IND_1999_EUS_V01_M_V01_A_GLD"
+        self.harm.mkdir()
+        ui.force_plain()
+
+    def start(self, root: Path) -> tuple[list, str]:
+        calls: list = []
+
+        def fake_run_step(name, cmd, **kwargs):
+            calls.append((name, [str(part) for part in cmd]))
+            raise self.Stop()
+
+        out = io.StringIO()
+        argv = ["run_readiness.py", str(root)]
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(run_readiness, "ensure_dependencies"), \
+                mock.patch.object(run_readiness, "detect_model_backend",
+                                  return_value="wb_gateway"), \
+                mock.patch.object(run_readiness, "run_step",
+                                  side_effect=fake_run_step), \
+                contextlib.redirect_stdout(out):
+            with self.assertRaises(self.Stop):
+                run_readiness.main()
+        return calls, out.getvalue()
+
+    def test_a_master_rooted_start_never_creates_work_in_the_master(self):
+        calls, text = self.start(self.master)
+        self.assertIn("the given folder is the master folder; using its "
+                      "parent IND_1999_EUS as the survey folder", text)
+        self.assertEqual(str(self.container), calls[0][1][1])
+        expected = (self.harm / "Work" / run_readiness.OUT_DIRNAME
+                    / "metadata")
+        self.assertTrue(expected.is_dir())
+        self.assertFalse((self.master / "Work").exists())
+
+    def test_a_survey_rooted_start_is_unchanged(self):
+        calls, text = self.start(self.container)
+        self.assertNotIn("as the survey folder", text)
+        self.assertEqual(str(self.container), calls[0][1][1])
+        expected = (self.harm / "Work" / run_readiness.OUT_DIRNAME
+                    / "metadata")
+        self.assertTrue(expected.is_dir())
+        self.assertFalse((self.master / "Work").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

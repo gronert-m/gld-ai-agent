@@ -101,6 +101,15 @@ from ensure_stata_inputs import (  # noqa: E402
 )
 
 
+# A master folder is CCC_YYYY_Survey_V##_M and a harmonized one adds
+# _V##_A_GLD. main() uses this to notice a caller who handed over the master
+# or harmonized folder itself instead of the survey folder that holds it.
+# The pattern is a deliberate copy of _MASTER_OR_HARMONIZED in
+# readiness/survey_tools.py, kept local because this script stays standalone;
+# change the two together.
+_MASTER_OR_HARMONIZED = re.compile(
+    r"[A-Za-z]{3}_\d{4}_[A-Za-z0-9-]+_V\d+_M(?:_V\d+_A_GLD)?")
+
 # Extensions the Stata conversion step in ensure_stata_inputs.py can hand to
 # Stata. A file with one of these can be converted later even if our own readers
 # cannot open it, which is the difference between a conversion somebody can
@@ -2511,6 +2520,16 @@ def main() -> None:
             pass
 
     survey_dir = args.survey_dir.resolve()
+    # A caller sometimes hands over the master or harmonized folder itself.
+    # The check searches for the *_M folder BELOW its root, so that root
+    # would fail with a misleading "no raw folder" message. The parent is
+    # the survey folder, so use it and say so.
+    if _MASTER_OR_HARMONIZED.fullmatch(survey_dir.name):
+        kind = ("harmonized" if survey_dir.name.endswith("_A_GLD")
+                else "master")
+        survey_dir = survey_dir.parent
+        print(f"The given folder is the {kind} folder; using its parent "
+              f"{survey_dir.name} as the survey folder.")
     _, harm_folder = infer_folders(survey_dir)
     override = args.metadata_dir.resolve() if args.metadata_dir else None
     metadata_dir = override or harm_folder / "Work" / "ai_run" / "metadata"

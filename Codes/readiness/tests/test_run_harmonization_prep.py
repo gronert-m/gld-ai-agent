@@ -2125,5 +2125,59 @@ class TestFlagsOffByteIdentity(unittest.TestCase):
                              (metadata / prep.PROPOSED_DO_NAME).read_bytes())
 
 
+class TestMasterRootedEntry(unittest.TestCase):
+    """main() climbs from the master folder to the survey folder.
+
+    Only the normalization point is under test, so _run_prep is replaced
+    and the run stops right after find_work_folder picked the reports
+    home. A full prep run is test_prep_e2e_sim's job.
+    """
+
+    def setUp(self) -> None:
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        # resolve() so the paths compare equal to main's own resolved
+        # survey path on macOS, where /var is a link to /private/var.
+        self.tmp = Path(holder.name).resolve()
+        self.container = self.tmp / "IND_1999_EUS"
+        self.master = self.container / "IND_1999_EUS_V01_M"
+        (self.master / "Data" / "Stata").mkdir(parents=True)
+        self.harm = self.container / "IND_1999_EUS_V01_M_V01_A_GLD"
+        self.harm.mkdir()
+
+    def start(self, root: Path) -> tuple[dict, str]:
+        seen: dict = {}
+
+        def fake_run_prep(args, survey, out_root, durable_out_root):
+            seen["survey"] = survey
+            seen["durable"] = durable_out_root
+            return 0
+
+        out = io.StringIO()
+        with mock.patch.object(prep, "ensure_dependencies"), \
+                mock.patch.object(prep, "_run_prep",
+                                  side_effect=fake_run_prep), \
+                contextlib.redirect_stdout(out):
+            code = prep.main([str(root), "--no-short-paths"])
+        self.assertEqual(0, code)
+        return seen, out.getvalue()
+
+    def test_master_rooted_resolves_the_same_reports_folder(self):
+        from_master, text = self.start(self.master)
+        from_survey, _ = self.start(self.container)
+        self.assertIn("the given folder is the master folder; using its "
+                      "parent IND_1999_EUS as the survey folder", text)
+        self.assertEqual(from_survey["durable"], from_master["durable"])
+        self.assertEqual(self.container, from_master["survey"])
+        self.assertFalse((self.master / "Work").exists())
+
+    def test_survey_rooted_start_is_unchanged(self):
+        seen, text = self.start(self.container)
+        self.assertNotIn("as the survey folder", text)
+        self.assertEqual(self.container, seen["survey"])
+        self.assertEqual(self.harm / "Work" / prep.OUT_DIRNAME,
+                         seen["durable"])
+
+
 if __name__ == "__main__":
     unittest.main()

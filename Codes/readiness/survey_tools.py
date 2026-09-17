@@ -41,7 +41,7 @@ import gld_settings
 import runlog
 import stata_exec
 import ui
-from survey_paths import find_stata_dir
+from survey_paths import find_stata_dir, survey_folder_of
 
 # The comparison engine is datacheck's, imported rather than rewritten, so the
 # chat and the pipeline can never disagree about what "the same data" means.
@@ -1750,11 +1750,23 @@ class SurveyTools:
                 return ("the provenance ReadMe is protected and is never "
                         "renamed or moved.")
             dest = Path(str(step.get("destination") or "Doc")).name
-            source = doc_dir / name
+            location = str(step.get("location") or "")
+            if location:
+                # A file intake took from a Doc subfolder. Only the two
+                # known subfolders are ever joined under Doc; anything
+                # else in the field is refused out loud.
+                if location not in ("Doc/Questionnaires", "Doc/Technical"):
+                    return (f"refusing: action {number} names {location!r}, "
+                            "which is not a Doc subfolder this tool "
+                            "touches.")
+                source = doc_dir / Path(location).name / name
+                gone = f"{name} is not in {location} any more"
+            else:
+                source = doc_dir / name
+                gone = f"{name} is not at the top of Doc any more"
             folder = doc_dir / dest
             if not source.is_file():
-                return (f"{name} is not at the top of Doc any more; "
-                        "run doc-check again for a fresh list.")
+                return f"{gone}; run doc-check again for a fresh list."
             if folder.name not in ("Questionnaires", "Technical"):
                 return (f"action {number} wants to file into {dest!r}, "
                         "which is not a Doc subfolder this tool touches.")
@@ -1767,13 +1779,14 @@ class SurveyTools:
                 log.record("folder_created", path=f"Doc/{dest}",
                            actor="person via chat")
             shutil.move(str(source), str(folder / proposed))
+            from_shown = f"{location}/{name}" if location else f"Doc/{name}"
             if log is not None:
                 log.record("filed", actor="person via chat", verified=False,
                            **{"from": name, "to": f"Doc/{dest}/{proposed}"})
             # The filed entry above is the one run-log record for this
             # action. A second run-log row would count one decision as
             # two actions, so only the chat receipt is written here.
-            self._record_receipt("move", f"Doc/{name}",
+            self._record_receipt("move", from_shown,
                                  f"Doc/{dest}/{proposed}")
             return (f"filed: {name} -> {dest}/{proposed}. Run doc-check "
                     "again to refresh the screen and the list.")
@@ -1887,15 +1900,25 @@ class SurveyTools:
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             shutil.copy2(current, history / f"data_check_{stamp}.json")
         script = _DATACHECK_DIR / "data_check.py"
+        # A chat rooted at the master folder is a supported design, but
+        # data-check expects the survey folder that HOLDS the master. Only
+        # the argument handed to the child climbs; self.root and the
+        # confinement stay exactly as they are.
+        check_root = survey_folder_of(self.root)
+        note = ""
+        if check_root != self.root:
+            note = (f"this chat is rooted at the {self.root.name} folder; "
+                    f"data-check ran on its parent {check_root.name}, the "
+                    "survey folder.\n")
         result = subprocess.run(
-            [sys.executable, str(script), str(self.root),
+            [sys.executable, str(script), str(check_root),
              "--metadata-dir", str(self.metadata_dir)],
             capture_output=True, text=True, timeout=RERUN_TIMEOUT_SECONDS,
         )
         text = _summary_excerpt((result.stdout + result.stderr).strip())
         if result.returncode != 0:
-            return f"data-check failed (exit {result.returncode}):\n{text}"
-        return f"data-check reran. Its summary:\n{text}"
+            return f"{note}data-check failed (exit {result.returncode}):\n{text}"
+        return f"{note}data-check reran. Its summary:\n{text}"
 
     def run_doc_check(self, confirm=input) -> str:
         """Re-run the document check, with the model-call spend gated.
@@ -1937,7 +1960,8 @@ class SurveyTools:
         # will: intake, then readability, then the one model-bound test.
         try:
             manifest = mods["intake"].scan(self.doc_dir,
-                                           contracts.readme_filename())
+                                           contracts.readme_filename(),
+                                           contracts)
             bound = []
             for record in manifest.files:
                 status = mods["readability"].rate(Path(record.path))
