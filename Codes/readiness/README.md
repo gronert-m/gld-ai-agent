@@ -225,7 +225,11 @@ code calls; `MAIFACTORY_API=chat` switches to chat-completions if ever needed.
 the chat, so a document reported unreadable **because of its format** can be
 fixed without leaving. The original is kept and moved into `Doc/Archive`.
 Nothing is deleted, nothing is overwritten, and a target or archive name
-already taken is refused rather than resolved by guessing.
+already taken is refused rather than resolved by guessing. A file outside
+`Doc` keeps its original in an `Archive` folder beside it. So the tool refuses
+a file at any depth below `Data/Original` or `Data/Stata`, because archive
+folders belong directly in `Data`. A person converts that file by hand and
+moves the original to `Data/Archive`.
 
 `file_hash` gives the checksum of one file, the same answer PowerShell's
 `Get-FileHash` gives, so you can check it by hand. Use it to decide whether
@@ -244,11 +248,14 @@ unreadable. It used to answer those from memory, which is exactly where a
 plausible wrong answer comes from, and a half-remembered rule stated
 confidently reads exactly like a correct one.
 
-Three rules it carries in the prompt itself, because they come up in almost
+Four rules it carries in the prompt itself, because they come up in almost
 every session: documents are filed into `Doc/Questionnaires` or `Doc/Technical`
 and nowhere else; `Doc/Archive` is a real folder that holds the originals of
 converted documents and is never a filing destination; the provenance ReadMe
-has one fixed name and is never renamed or prefixed.
+has one fixed name and is never renamed or prefixed; `Data/Archive` sits
+directly inside `Data` of the master folder and is the only data archive, so
+the agent tells a person to move the files of an archive folder inside
+`Data/Original` or `Data/Stata`, at any depth, to `Data/Archive`.
 
 ## The chat
 
@@ -274,7 +281,12 @@ confined to the survey folder and size-capped:
 - **act**: `rename_file` and `move_file` change real files inside the survey.
   Each one prints exactly what will happen and waits for a typed yes; nothing
   is ever overwritten or deleted, the provenance ReadMe can never be touched,
-  and every change lands in `chat_changes.json`
+  and every change lands in `chat_changes.json`. Both refuse a destination
+  inside an archive folder in `Data/Original` or `Data/Stata`, at any depth,
+  with no question asked, because archive folders belong directly in `Data`.
+  `create_folder`, `convert_document`, `split_pdf`, `merge_pdfs` and
+  `convert_nesstar_to_dta` refuse the same places. `create_folder` also
+  refuses a master or harmonized folder inside a `Data` or `Doc` folder
 
 Ask things like:
 

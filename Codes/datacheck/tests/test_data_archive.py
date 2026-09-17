@@ -10,8 +10,11 @@ the current delivery. The contract under test has four parts:
 2. Nothing in the folder is inventoried, profiled, or compared, and the
    folder never changes the counts or the status.
 3. A folder spelled with other capitals still counts, with a rename note.
-4. A folder named archive inside Data/Original or Data/Stata stays skipped
-   and counted, and its line points to Data/Archive.
+4. A folder named archive inside Data/Original or Data/Stata is a misplaced
+   archive, at any depth. It stays skipped and counted, and its line tells
+   the person to move the files to Data/Archive. A skipped folder with
+   another name that holds one names it on its line. The survey does not go
+   into REVIEW.
 
 Each part is tested in both directions: the line appears when it must,
 and a survey without the folder gets the report it got before the change.
@@ -60,7 +63,11 @@ except Exception:  # pragma: no cover - depends on the machine
 
 LINE_THREE = ("Data/Archive holds 3 archived file(s). "
               "This check does not read them.")
-POINTER = "It looks like an archive; the convention place is Data/Archive."
+# The instruction on the line of a misplaced archive. Until this change the
+# line said "It looks like an archive; the convention place is Data/Archive."
+# Angelo's rule makes the only data archive Data/Archive, so the line now
+# tells the person to move the files.
+POINTER = "Archive folders belong directly in Data. Move these files to Data/Archive."
 
 
 def make_survey(tmp: Path, scenario: str = "S1_clean_pair") -> tuple[Path, Path]:
@@ -323,7 +330,7 @@ class TestNothingDelivered(ArchiveCase):
 
 
 class TestArchiveFoldersInsideOriginalAndStata(ArchiveCase):
-    """A skipped subfolder named archive gets the pointer. Others do not."""
+    """A skipped subfolder named archive gets the instruction. Others do not."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -371,6 +378,164 @@ class TestArchiveFoldersInsideOriginalAndStata(ArchiveCase):
             with self.subTest(name=name):
                 pointer = data_check.skipped_pointer({"name": name})
                 self.assertEqual(expected, POINTER in pointer)
+
+
+class TestAMisplacedArchiveGetsAnInstruction(ArchiveCase):
+    """Data/Original/Archive is misplaced. Its line is an instruction.
+
+    Folders with similar names are ordinary subfolders and keep the plain
+    line. The instruction is not a finding, so the verdict is the same as
+    for the survey without these folders.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.plain_container, _, self.plain_meta = self.survey("plain")
+        self.container, self.master, self.meta = self.survey("misplaced")
+        original = self.master / "Data" / "Original"
+        stata = self.master / "Data" / "Stata"
+        for folder, files in ((original / "Archive", ("LFS_2022.sav", "LFS_2021.sav")),
+                              (original / "Archive_2022", ("hh_2022.sav",)),
+                              (stata / "archives", ("hh_2021.dta",))):
+            folder.mkdir()
+            for name in files:
+                (folder / name).write_bytes(b"not read")
+        self.without = run(self.plain_container, self.plain_meta)
+        self.summary = run(self.container, self.meta)
+        self.skipped = {Path(e["folder"]).name: e
+                        for e in self.summary["skipped_subdirectories"]}
+
+    def test_the_pointer_is_the_instruction(self) -> None:
+        self.assertEqual("Archive folders belong directly in Data. "
+                         "Move these files to Data/Archive.",
+                         data_check.ARCHIVE_POINTER)
+        self.assertEqual(". Archive folders belong directly in Data. "
+                         "Move these files to Data/Archive.",
+                         data_check.skipped_pointer({"name": "Archive"}))
+
+    def test_the_screen_line_is_the_instruction(self) -> None:
+        lines = screen(self.summary, self.meta).splitlines()
+        self.assertIn(f"Not looked in: {self.skipped['Archive']['folder']} "
+                      "(2 file(s) inside). Archive folders belong directly in "
+                      "Data. Move these files to Data/Archive.", lines)
+
+    def test_the_markdown_row_is_the_instruction(self) -> None:
+        text = markdown(self.summary, self.meta / "data_check.md")
+        self.assertIn(f"| `{self.skipped['Archive']['folder']}`. Archive folders "
+                      "belong directly in Data. Move these files to "
+                      "Data/Archive. | 2 |", text)
+
+    def test_similar_names_keep_the_plain_line(self) -> None:
+        lines = screen(self.summary, self.meta).splitlines()
+        self.assertIn(f"Not looked in: {self.skipped['Archive_2022']['folder']} "
+                      "(1 file(s) inside)", lines)
+        self.assertIn(f"Not looked in: {self.skipped['archives']['folder']} "
+                      "(1 file(s) inside)", lines)
+        self.assertEqual(1, sum(POINTER in line for line in lines))
+        text = markdown(self.summary, self.meta / "data_check.md")
+        self.assertIn(f"| `{self.skipped['Archive_2022']['folder']}` | 1 |", text)
+        self.assertIn(f"| `{self.skipped['archives']['folder']}` | 1 |", text)
+        self.assertEqual(1, text.count(POINTER))
+
+    def test_the_folder_stays_skipped_and_the_survey_stays_ok(self) -> None:
+        self.assertEqual({"Archive": 2, "Archive_2022": 1, "archives": 1},
+                         {name: e["file_count"] for name, e in self.skipped.items()})
+        files = [f["name"] for entry in self.summary["names"] for f in entry["files"]]
+        self.assertEqual(["hh_roster.dta", "hh_roster.sav"], sorted(files))
+        self.assertEqual("success", self.summary["status"])
+        self.assertEqual(verdict_parts(self.without), verdict_parts(self.summary))
+        self.assertIsNone(self.summary["archived_data"])
+        first = screen(self.summary, self.meta).splitlines()[0]
+        self.assertTrue(first.endswith(": OK"), first)
+
+
+class TestANestedMisplacedArchiveIsNamed(ArchiveCase):
+    """A folder named archive deeper below Data/Original or Data/Stata.
+
+    The skipped folder that holds it names it on its line and in its row.
+    A skipped folder without one keeps the plain line, and the Markdown
+    table adds its archive sentence only when a row carries an instruction.
+    """
+
+    ONE = ("It holds the archive folder 2022/q1/archive. Archive folders belong "
+           "directly in Data. Move the files of that folder to Data/Archive.")
+    TWO = ("It holds the archive folders 2024_delivery/old/Archive, "
+           "2024_delivery/sub/ARCHIVE. Archive folders belong directly in Data. "
+           "Move the files of those folders to Data/Archive.")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.plain_container, _, self.plain_meta = self.survey("plain")
+        self.container, self.master, self.meta = self.survey("nested")
+        original = self.master / "Data" / "Original"
+        stata = self.master / "Data" / "Stata"
+        for folder, name in ((stata / "2022" / "q1" / "archive", "LFS_2022.dta"),
+                             (stata / "2022" / "q1" / "archive" / "old" / "Archive",
+                              "LFS_2021.dta"),
+                             (stata / "2022", "notes.txt"),
+                             (original / "2024_delivery" / "old" / "Archive", "a.sav"),
+                             (original / "2024_delivery" / "sub" / "ARCHIVE", "b.sav"),
+                             (stata / "Archive_2022" / "archives", "c.dta"),
+                             (stata / "archive" / "x" / "archive", "d.dta")):
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(b"not read")
+        self.without = run(self.plain_container, self.plain_meta)
+        self.summary = run(self.container, self.meta)
+        self.skipped = {Path(e["folder"]).name: e
+                        for e in self.summary["skipped_subdirectories"]}
+
+    def test_the_json_names_the_outermost_archive_folders(self) -> None:
+        self.assertEqual(["2022/q1/archive"], self.skipped["2022"]["archives_inside"])
+        self.assertEqual(["2024_delivery/old/Archive", "2024_delivery/sub/ARCHIVE"],
+                         self.skipped["2024_delivery"]["archives_inside"])
+        # No folder named archive below it: the entry has no new key.
+        self.assertNotIn("archives_inside", self.skipped["Archive_2022"])
+        # Named archive itself: its own line carries the instruction.
+        self.assertNotIn("archives_inside", self.skipped["archive"])
+        self.assertEqual({"2022": 3, "2024_delivery": 2, "Archive_2022": 1, "archive": 1},
+                         {name: e["file_count"] for name, e in self.skipped.items()})
+
+    def test_the_screen_lines_name_the_folders(self) -> None:
+        lines = screen(self.summary, self.meta).splitlines()
+        self.assertIn(f"Not looked in: {self.skipped['2022']['folder']} "
+                      f"(3 file(s) inside). {self.ONE}", lines)
+        self.assertIn(f"Not looked in: {self.skipped['2024_delivery']['folder']} "
+                      f"(2 file(s) inside). {self.TWO}", lines)
+        self.assertIn(f"Not looked in: {self.skipped['Archive_2022']['folder']} "
+                      "(1 file(s) inside)", lines)
+        self.assertIn(f"Not looked in: {self.skipped['archive']['folder']} "
+                      f"(1 file(s) inside). {POINTER}", lines)
+
+    def test_the_markdown_rows_name_the_folders_and_the_intro_says_where(self) -> None:
+        text = markdown(self.summary, self.meta / "data_check.md")
+        self.assertIn(f"| `{self.skipped['2022']['folder']}`. {self.ONE} | 3 |", text)
+        self.assertIn(f"| `{self.skipped['2024_delivery']['folder']}`. {self.TWO} | 2 |",
+                      text)
+        self.assertIn(f"| `{self.skipped['Archive_2022']['folder']}` | 1 |", text)
+        self.assertIn("If real datasets are in one of these, move them up a level. "
+                      "Move the files of a folder named archive to Data/Archive "
+                      "instead.\n", text)
+
+    def test_the_verdict_is_the_same_as_without_the_folders(self) -> None:
+        self.assertEqual("success", self.summary["status"])
+        self.assertEqual(verdict_parts(self.without), verdict_parts(self.summary))
+        self.assertIsNone(self.summary["archived_data"])
+
+    def test_an_ordinary_subfolder_gets_no_archive_sentence(self) -> None:
+        container, master, meta = self.survey("ordinary")
+        delivery = master / "Data" / "Original" / "2024_delivery" / "archives_2022"
+        delivery.mkdir(parents=True)
+        (delivery / "extra.sav").write_bytes(b"x")
+        summary = run(container, meta)
+        self.assertEqual(["2024_delivery"],
+                         [e["name"] for e in summary["skipped_subdirectories"]])
+        self.assertNotIn("archives_inside", summary["skipped_subdirectories"][0])
+        text = markdown(summary, meta / "data_check.md")
+        self.assertIn("If real datasets are in one of these, move them up a level.\n",
+                      text)
+        self.assertNotIn(data_check.ARCHIVE_TABLE_NOTE, text)
+        self.assertNotIn(data_check.ARCHIVE_RULE, text)
+        self.assertNotIn(data_check.ARCHIVE_RULE, screen(summary, meta))
 
 
 class TestWithoutTheFolderNoLineAppears(ArchiveCase):

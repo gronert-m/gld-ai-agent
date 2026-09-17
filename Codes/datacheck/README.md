@@ -203,8 +203,27 @@ the table is drawn with rich and coloured. When the output is captured, or
 `GLD_PLAIN` is set, the same words print plainly.
 
 The report also says what it did not read. Each subfolder of `Data/Original`
-or `Data/Stata` gets a "Not looked in" line with its file count. A subfolder
-named archive, in any capitals, adds a sentence that points to `Data/Archive`.
+or `Data/Stata` gets a "Not looked in" line with its file count. The only data
+archive is `Data/Archive`, directly inside `Data`. Do not create an archive
+folder inside `Data/Original` or `Data/Stata`. A subfolder named archive, in
+any capitals, is a misplaced archive. It stays skipped and counted, and its line
+adds an instruction: "Archive folders belong directly in Data. Move these files
+to Data/Archive." A folder named archive deeper down is a misplaced archive too.
+The skipped folder that holds it names it on its line, for example "It holds the
+archive folder 2022/archive. Archive folders belong directly in Data. Move the
+files of that folder to Data/Archive." `data_check.json` lists such folders
+under `archives_inside` in the entry of the skipped folder. The key is absent
+when there is none. When a row carries one of these instructions, the table
+introduction in `data_check.md` adds "Move the files of a folder named archive
+to Data/Archive instead." A subfolder with no folder named archive in it, such
+as `Archive_2022`, keeps the plain line. The chat refuses to put a file or a
+folder into a misplaced archive with `rename_file`, `move_file`,
+`create_folder`, `convert_document`, `split_pdf`, `merge_pdfs`, or
+`convert_nesstar_to_dta`. Until the files move, the label steps treat it as an
+ordinary folder and can read its files. One exception applies. The label steps
+skip a `Data/Archive` inside a survey copy below those folders, because their
+skip rule matches any `Archive` folder directly inside a folder named `Data`.
+
 When the master folder has `Data/Archive`, one line gives its file count and
 says that the check does not read those files. A folder spelled with other
 capitals gets a rename note on the same line. `data_check.json` records the

@@ -64,7 +64,7 @@ Programs/
 |-----------|----------|
 | `Data/Original` | Files as received from the data sharer, if not already in Stata `.dta` format. |
 | `Data/Stata` | The survey microdata in Stata `.dta` format. |
-| `Data/Archive` | Data files retired from the survey's current delivery. Created on demand by a person. The pipeline files nothing there. See the [data archive folder](#the-data-archive-folder) section below. |
+| `Data/Archive` | Data files retired from the survey's current delivery. It sits directly inside `Data`. Created on demand by a person. The pipeline files nothing there. Do not create an archive folder inside `Data/Original` or `Data/Stata`. See the [data archive folder](#the-data-archive-folder) section below. |
 | `Doc/Questionnaires` | The questionnaire and all documents needed to understand questionnaire design and survey flow. See the [Doc folder](#the-doc-folder) section below for the full naming convention. |
 | `Doc/Technical` | All other supporting documentation: reports, classification schemes, and the mandatory `Where is this data from - ReadMe.txt` file. See the [Doc folder](#the-doc-folder) section below for the full naming convention. |
 | `Doc/Archive` | Originals of documents that were converted into a readable format. Created on demand, never a filing destination. See the [archive folder](#the-archive-folder) section below. |
@@ -73,19 +73,48 @@ Programs/
 ### The data archive folder
 
 `Data/Archive` holds data files retired from the survey's current delivery, such
-as an earlier delivery or a previous year's `.dta`. A person creates it when it is
-needed. The pipeline never files anything there.
+as an earlier delivery or a previous year's `.dta`. It sits directly inside
+`Data` of the master folder, beside `Data/Original` and `Data/Stata`. A person
+creates it when it is needed. The pipeline never files anything there.
 
 **The checks never read it.** Nothing in it is inventoried, profiled, or
 compared. The label, profile, relationship, and interpretation steps skip it,
 and `Doc/Archive` too. The data check reports its file count on a line of its
 own, and the folder does not put the survey in review.
 
-**Only `Data/Archive` is out of the run.** A folder named `archive`, in any
-capitals, inside `Data/Original` or `Data/Stata` is an ordinary folder for the
-label steps, and they can read its files. The data check does not look in it, and
-its line says that the convention place is `Data/Archive`. Move the files there to
-take them out of the run.
+**`Data/Archive` is the only data archive.** Do not create an archive folder
+inside `Data/Original` or `Data/Stata`. A folder named `archive`, in any
+capitals, inside one of those two folders, at any depth, is a misplaced archive.
+`Data/Stata/archive` and `Data/Stata/2022/archive` are both misplaced. Its
+subfolders are part of it. A `Data/Archive` inside a copy of a survey folder
+below `Data/Original` or `Data/Stata` is misplaced too. The rule applies in the
+harmonized folder too.
+
+- The data check does not look in a misplaced archive. It counts the files, and
+  the line of the folder tells the person to move them: "Archive folders belong
+  directly in Data. Move these files to Data/Archive." A skipped folder with
+  another name that holds a misplaced archive deeper down names that folder on
+  its line. The line does not put the survey in review.
+- The chat refuses to move a file into a misplaced archive or rename a file
+  inside one. It also refuses to create one, to convert, split, or merge a file
+  into one, and to convert a Nesstar container into one. For a Nesstar
+  conversion without an output folder, the chat judges the default folder,
+  `Data/Stata` beside the source. The refusal asks no
+  question and changes nothing. A move refusal names the file and says:
+  "Archive folders belong directly in Data. The convention place is
+  `<master>/Data/Archive`." The chat does not
+  convert a document at any depth below `Data/Original` or `Data/Stata`,
+  because it keeps the original in an archive folder beside the file. A person
+  converts that file by hand and moves the original to `Data/Archive`.
+- A Stata run from the chat cannot be refused by folder before it runs. If the
+  run adds a file inside a misplaced archive, the answer names the file and
+  says where it belongs.
+- The label steps do not skip a misplaced archive. Until its files move, it is
+  an ordinary folder for them, and they can read its files. One exception applies. They skip a `Data/Archive` inside a survey copy below
+  those folders, because their skip rule matches any `Archive` folder directly
+  inside a folder named `Data`. Move the files to
+  `Data/Archive` to take them out of the run. The chat can move them after a
+  typed yes.
 
 **A folder spelled with other capitals still counts.** A `Data/archive` folder is
 this folder. The data check counts its files and adds a note that asks a person

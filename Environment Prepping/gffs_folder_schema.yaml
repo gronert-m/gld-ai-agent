@@ -65,13 +65,22 @@ folder_tree:
       - path: Data/Archive
         contents: >-
           Data files retired from the survey's current delivery, for example an
-          earlier delivery or a previous year's .dta. Created ON DEMAND by a
-          person, so a survey that never needed one does not have one. The
-          pipeline files nothing here, and no check reads the files in it. The
-          data check reports its file count on a line of its own. A folder
-          spelled with other capitals, such as archive, is still this folder;
-          the data check asks for a rename in a note. Master folder only: the
-          harmonized folder's Data holds outputs, not deliveries.
+          earlier delivery or a previous year's .dta. It sits directly inside
+          Data. Created ON DEMAND by a person, so a survey that never needed one
+          does not have one. The pipeline files nothing here, and no check reads
+          the files in it. The data check reports its file count on a line of
+          its own. A folder spelled with other capitals, such as archive, is
+          still this folder; the data check asks for a rename in a note. Master
+          folder only: the harmonized folder's Data holds outputs, not
+          deliveries. This is the ONLY data archive. Do not create an archive
+          folder inside Data/Original or Data/Stata. A folder named archive in
+          any capitals inside either one, at any depth, is a misplaced archive.
+          The data check tells the person to move its files here, and the chat
+          refuses to move files into it. Until its files move, it is an
+          ordinary folder for the label steps, and they can read its files.
+          One exception applies: the label steps skip a Data/Archive inside a
+          survey copy below those folders, because their skip rule matches any
+          Archive folder directly inside a folder named Data.
         created: on demand
       - path: Doc/Questionnaires
         contents: The questionnaire and documents needed to understand questionnaire design and survey flow.
@@ -128,8 +137,10 @@ fixed_folder_names:
   - Data/Stata
   - Data/Harmonized
   - Data/Additional Data
-  # Created on demand, in the master folder only, for data files retired from
-  # the current delivery. The pipeline files nothing into it.
+  # Created on demand, directly inside Data of the master folder only, for data
+  # files retired from the current delivery. The pipeline files nothing into
+  # it. It is the only data archive: Data/Original/Archive and
+  # Data/Stata/Archive are not folder names in this list.
   - Data/Archive
   - Doc
   - Doc/Questionnaires

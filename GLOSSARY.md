@@ -40,12 +40,27 @@ pipeline deletes nothing in them.
   check counts its files on a line of its own.
 - **`Data/Archive`.** Data files retired from the current delivery,
   such as an earlier delivery or last year's `.dta`. A person creates
-  the folder and puts the files there. It belongs to the master folder
-  only. The data check counts its files on a line of its own.
+  the folder and puts the files there. It sits directly inside `Data`
+  of the master folder, and it is the only data archive. The data
+  check counts its files on a line of its own.
 
 A folder with the same name in other capitals, such as `archive`, is
 the same folder. The check adds a note that asks for a rename, and
 the note never puts the survey in REVIEW.
+
+**Misplaced archive.** A folder named `archive`, in any capitals,
+inside `Data/Original` or `Data/Stata`, at any depth. It is not an
+archive folder, so do not create one. The data check does not look in
+it, and its line tells the person to move the files to `Data/Archive`.
+The chat refuses to put a file or a folder into it with
+`rename_file`, `move_file`, `create_folder`, `convert_document`,
+`split_pdf`, `merge_pdfs`, or `convert_nesstar_to_dta`. A Stata run
+from the chat cannot be refused before it runs, so the answer names
+any file the run added there. Until the files move, it is an ordinary
+folder for the label steps, and they can read its files. One exception
+applies. The label steps skip a `Data/Archive` inside a survey copy
+below those folders, because their skip rule matches any `Archive`
+folder directly inside a folder named `Data`.
 
 ## Keys and how datasets connect
 

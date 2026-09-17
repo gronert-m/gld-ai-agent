@@ -9,9 +9,11 @@ proposals log, waive records a human-confirmed dismissal in waivers.json,
 assess_readiness writes readiness_assessment.json, and rerun_check snapshots
 the old report into history/ before refreshing it. The gated file verbs
 (rename, move, convert, create a folder, split, merge) change survey files,
-each behind its own typed yes; nothing is ever deleted or overwritten. Every
-change and every decline lands in the run log (doc_log or data_log, by the
-path it touches), so the survey's memory holds what the chat did. A chat
+each behind its own typed yes; nothing is ever deleted or overwritten. No file
+verb puts a file or a folder inside an archive folder at any depth in
+Data/Original or Data/Stata; see _misplaced_data_archive. Every change and
+every decline lands in the run log (doc_log or data_log, by the path it
+touches), so the survey's memory holds what the chat did. A chat
 opened without a metadata folder refuses the file verbs: a change with no
 place to record it is a change the next reader cannot explain.
 
@@ -182,6 +184,106 @@ def _existing_archive_folder(parent: Path) -> Path | None:
         if child.name == "Archive":
             return child
     return matches[0] if matches else None
+
+
+# The two Data subfolders that must never hold an archive folder, compared
+# in any capitals.
+_NO_ARCHIVE_INSIDE = ("original", "stata")
+# The first sentence of every refusal and notice about a misplaced archive.
+ARCHIVE_RULE = "Archive folders belong directly in Data."
+
+
+def _find_misplaced_archive(root: Path,
+                            folder: Path) -> tuple[Path, Path] | None:
+    """The misplaced archive that holds ``folder`` and its Data folder.
+
+    The answer is None, or the pair (archive, data). ``archive`` is the
+    misplaced archive folder, and ``data`` is the Data folder whose
+    Original or Stata folder holds it. _misplaced_data_archive states the
+    rule. The path is read from left to right, and the first Data folder
+    that is followed by Archive, Original or Stata decides.
+    """
+    root = Path(root)
+    try:
+        rel = Path(folder).relative_to(root)
+    except ValueError:
+        return None
+    names = [root.name, *rel.parts]
+    for i in range(len(names) - 1):
+        if names[i].casefold() != "data":
+            continue
+        below = names[i + 1].casefold()
+        if below == "archive":
+            return None
+        if below not in _NO_ARCHIVE_INSIDE:
+            continue
+        for j in range(i + 2, len(names)):
+            if names[j].casefold() == "archive":
+                data = root if i == 0 else root.joinpath(*names[1:i + 1])
+                return root.joinpath(*names[1:j + 1]), data
+        return None
+    return None
+
+
+def _misplaced_data_archive(root: Path, folder: Path) -> Path | None:
+    """The misplaced data archive that holds ``folder``, or None.
+
+    The rule: the only data archive is Data/Archive, directly inside Data
+    of the master folder. A folder named archive in any capitals at any
+    depth below Data/Original or Data/Stata is misplaced, in the master
+    folder and in the harmonized folder. Data/Stata/archive and
+    Data/Stata/2022/archive are both misplaced. ``folder`` counts when it
+    is such a folder or lies at any depth below one. The answer is the
+    outermost such archive folder, below ``root``. The folder names decide,
+    wherever the Data folder sits below ``root``, because the chat can be
+    rooted at a master folder, at the survey folder, or at a folder of many
+    surveys.
+
+    The reason: a misplaced archive is not treated as an archive. The
+    label steps read its files as part of the current delivery, except a
+    Data/Archive nested below Data/Original or Data/Stata, which
+    label_sources.is_archived already skips. The
+    data check skips it only because it skips every subfolder. A file that
+    a tool puts there stays in the run. So the file verbs of the chat
+    refuse a place inside one: rename_file, move_file, create_folder,
+    convert_document, split_pdf, merge_pdfs, and convert_nesstar_to_dta
+    through the chat dispatch. run_stata cannot be refused by path before
+    it runs, so it only names such files after the run. The person moves
+    such files to Data/Archive. Only the place that receives the file is
+    tested, so a move OUT of a misplaced archive is allowed.
+
+    Pass the folder that receives a file, or the folder to create. Do not
+    pass the file itself, because a file named archive is not a folder.
+    Names are compared in any capitals, because Windows NTFS and default
+    macOS APFS treat Stata and stata as one folder. ``root`` itself can be
+    the Data folder. A place below a real Data/Archive is never misplaced,
+    because a retired delivery copied there keeps its own layout. That
+    exemption holds only when the Data/Archive comes first in the path. A
+    Data/Archive below Data/Original or Data/Stata, such as
+    Data/Stata/<master>/Data/Archive, is itself misplaced. A place outside
+    ``root`` is never misplaced; _inside refuses it first.
+    """
+    found = _find_misplaced_archive(root, folder)
+    return found[0] if found else None
+
+
+def _data_archive_home(misplaced: Path, data: Path | None = None) -> str:
+    """The convention place for the files of a misplaced archive.
+
+    The answer is <master>/Data/Archive, where <master> is the folder that
+    holds ``data``, the Data folder above ``misplaced``. Pass ``data`` from
+    _find_misplaced_archive. Without it, ``misplaced`` must sit directly in
+    Data/Original or Data/Stata. A harmonized folder answers with its
+    master folder's name, because Data/Archive belongs to the master
+    folder only.
+    """
+    if data is None:
+        data = misplaced.parent.parent
+    holder = data.parent.name
+    harmonized = _HARMONIZED_SUFFIX.search(holder)
+    if harmonized and _MASTER_OR_HARMONIZED.fullmatch(holder):
+        holder = holder[:harmonized.start()]
+    return f"{holder}/Data/Archive" if holder else "Data/Archive"
 
 
 def _load_docreview():
@@ -1005,6 +1107,28 @@ class SurveyTools:
                            **{"from": source, "to": target})
         self._record_receipt(action, source, target)
 
+    def _archive_refusal(self, subject: str, folder: Path,
+                         advice: str = "") -> str | None:
+        """The refusal for a place inside a misplaced archive, or None.
+
+        ``subject`` names the file or folder, and ``folder`` is the place
+        that would receive it. _misplaced_data_archive holds the rule. The
+        refusal comes before any question, so nothing is asked and nothing
+        changes. ``advice`` replaces the sentence that names the convention
+        place. It is a format string, and {home} in it becomes that place.
+        """
+        found = _find_misplaced_archive(self.root, folder)
+        if found is None:
+            return None
+        misplaced, data = found
+        home = _data_archive_home(misplaced, data)
+        where = misplaced.relative_to(self.root).as_posix()
+        shown = "".join(ch for ch in f"{subject} would land in {where}"
+                        if ch.isprintable())
+        tail = (advice.format(home=home) if advice
+                else f"The convention place is {home}.")
+        return f"refusing: {shown}. {ARCHIVE_RULE} {tail} Nothing changed."
+
     def _record_receipt(self, action: str, source: str, target: str) -> None:
         """Append one change to chat_changes.json, the chat's own receipt.
 
@@ -1033,12 +1157,22 @@ class SurveyTools:
 
         Refuses the protected ReadMe, refuses to overwrite anything, prints
         exactly what will happen (control characters stripped), and acts only
-        after the person at the keyboard types yes.
+        after the person at the keyboard types yes. It also refuses a
+        destination inside a misplaced archive (see _misplaced_data_archive).
+        Only the destination is tested, so a file can leave such a folder.
+        A rename keeps the file in its folder, so a rename inside a
+        misplaced archive is refused too.
         """
         source = self._inside(source_raw)
         target = self._inside(target_raw)
         if not source.is_file():
             return f"{source_raw!r} is not a file in this survey."
+        subject = source.relative_to(self.root).as_posix()
+        if action == "rename":
+            subject += f", renamed to {target.name},"
+        refusal = self._archive_refusal(subject, target.parent)
+        if refusal:
+            return refusal
         if source.name == PROTECTED_FILENAME or target.name == PROTECTED_FILENAME:
             return ("the provenance ReadMe is protected and is never renamed "
                     "or moved.")
@@ -1151,14 +1285,6 @@ class SurveyTools:
             return (f"refusing: {source.suffix or 'that'} is not a format this "
                     f"converts. It converts {readable}.")
         target = source.with_suffix(target_ext)
-        if target.exists():
-            return (f"refusing: {target.name} already exists. Nothing is "
-                    "overwritten; a person settles which copy to keep.")
-        converter = doc_check.converter_for(source.suffix)
-        if converter is None:
-            return ("refusing: no converter for this format is installed "
-                    "on this machine. Install LibreOffice, or save the "
-                    f"file as {target_ext} by hand.")
 
         # The original archives into the Doc folder's own archive, the
         # one folder the GFFS contract names for this. A source inside
@@ -1175,6 +1301,30 @@ class SurveyTools:
         archive = doc_check.archive_dir(doc_dir)
         archived = archive / source.name
         rel = source.relative_to(self.root)
+        # A source outside Doc archives beside itself. For a file at any
+        # depth below Data/Original or Data/Stata, such as a corrupted .xls
+        # in Data/Original/2024_delivery, that place is a misplaced archive.
+        # A source already inside one would put the new copy there too.
+        # Both are refused before anything else. This tool cannot put the
+        # original into Data/Archive, so the refusal tells the person to do
+        # the work by hand.
+        refusal = (self._archive_refusal(
+                       target.relative_to(self.root).as_posix(), target.parent)
+                   or self._archive_refusal(
+                       f"the original {rel.as_posix()}", archive,
+                       advice=("This tool cannot keep the original there. "
+                               "Save a readable copy by hand, and move the "
+                               "original to {home}.")))
+        if refusal:
+            return refusal
+        if target.exists():
+            return (f"refusing: {target.name} already exists. Nothing is "
+                    "overwritten; a person settles which copy to keep.")
+        converter = doc_check.converter_for(source.suffix)
+        if converter is None:
+            return ("refusing: no converter for this format is installed "
+                    "on this machine. Install LibreOffice, or save the "
+                    f"file as {target_ext} by hand.")
         if self.metadata_dir is None:
             return _NO_LOG_HOME
         if archived.exists():
@@ -1254,10 +1404,22 @@ class SurveyTools:
         Data/Archive is refused inside a harmonized (_A_GLD) folder. The
         convention puts it in the master folder only, because the harmonized
         folder's Data holds outputs, not deliveries. Doc/Archive is allowed
-        in both folders.
+        in both folders. A folder inside a misplaced archive, or the
+        misplaced archive itself, is refused (see _misplaced_data_archive).
+        A path that puts a master or harmonized folder inside a Data or Doc
+        folder is refused too, because the contract check reads only the
+        part after that name.
         """
         target = self._inside(path)
         rel = target.relative_to(self.root)
+        # Data/Stata/Archive is not a contract folder, and the check below
+        # refuses it too. This refusal comes first because it says where the
+        # archive belongs. It also stops a contract path nested below a
+        # misplaced archive, such as Data/Stata/Archive/<master>/Data/Archive,
+        # whose parents the mkdir would make.
+        refusal = self._archive_refusal(f"the folder {rel.as_posix()}", target)
+        if refusal:
+            return refusal
         # What the contract names is the path UNDER the master or harmonized
         # folder. The root may be either the container that holds them or one
         # of them, so the folder is found by its name rather than by counting
@@ -1268,6 +1430,20 @@ class SurveyTools:
             if _MASTER_OR_HARMONIZED.fullmatch(part):
                 cut = i + 1
                 break
+        # A master or harmonized name below a Data or Doc folder is a copy
+        # nested inside a survey folder, such as Data/Stata/<master>/Doc in
+        # a chat rooted at the master folder. The contract check below reads
+        # only the path after that name, so it would allow the copy.
+        nested_in = [part for part in parts[:max(cut - 1, 0)]
+                     if part.casefold() in ("data", "doc")]
+        if nested_in:
+            shown = "".join(
+                ch for ch in (f"the folder {rel.as_posix()} puts "
+                              f"{parts[cut - 1]} inside a {nested_in[0]} "
+                              "folder")
+                if ch.isprintable())
+            return (f"refusing: {shown}. A master or harmonized folder never "
+                    "sits inside Data or Doc. Nothing changed.")
         inner = "/".join(parts[cut:])
         if not inner:
             return ("give a folder inside the master or harmonized folder, "
@@ -1356,6 +1532,10 @@ class SurveyTools:
         if not name.lower().endswith(".pdf"):
             return "the new name must end in .pdf."
         target = source.parent / name
+        refusal = self._archive_refusal(
+            target.relative_to(self.root).as_posix(), target.parent)
+        if refusal:
+            return refusal
         if target.exists():
             return (f"refusing: {str(target.relative_to(self.root))!r} already "
                     "exists, and nothing is ever overwritten.")
@@ -1431,6 +1611,10 @@ class SurveyTools:
         if not name.lower().endswith(".pdf"):
             return "the new name must end in .pdf."
         target = sources[0].parent / name
+        refusal = self._archive_refusal(
+            target.relative_to(self.root).as_posix(), target.parent)
+        if refusal:
+            return refusal
         if target.exists():
             return (f"refusing: {str(target.relative_to(self.root))!r} already "
                     "exists, and a merge never overwrites.")
@@ -2506,7 +2690,9 @@ class SurveyTools:
         no keyboard (EOF at the prompt) is a recorded no. What the run
         did lands in the data log as a stata_run entry: the code hash,
         the informational exit code, the r() codes, the files created in
-        the scratch, and the before/after inventories.
+        the scratch, and the before/after inventories. A file the run added
+        inside a misplaced archive is named in the reply, with the place it
+        belongs (see _misplaced_data_archive).
         """
         if self.metadata_dir is None:
             return _NO_LOG_HOME
@@ -2660,6 +2846,20 @@ class SurveyTools:
                      + (", ".join(created) if created else "nothing"))
         parts.append("the survey tree outside Work is unchanged" if not outside
                      else "CHANGED OUTSIDE WORK: " + ", ".join(outside))
+        # Stata code can write through commands the lint does not flag,
+        # such as export or log using, so a path check cannot refuse the run
+        # before it starts. The inventory shows every file the run added,
+        # and a file that landed in a misplaced archive is named here.
+        landed: dict[str, list[str]] = {}
+        for added in sorted(diff.get("added", [])):
+            folder = (self.root / str(added)).parent
+            found = _find_misplaced_archive(self.root, folder)
+            if found is not None:
+                landed.setdefault(_data_archive_home(*found),
+                                  []).append(str(added).replace("\\", "/"))
+        for home, files in landed.items():
+            parts.append("IN A MISPLACED ARCHIVE: " + ", ".join(files) + ". "
+                         f"{ARCHIVE_RULE} Move these files to {home}.")
         tail = result.get("log_tail") or ""
         reply = "\n".join(parts)
         if tail:
@@ -3482,8 +3682,10 @@ def tool_schemas() -> list[dict]:
             "description": "Rename one file inside the survey, in place. The "
                            "person at the keyboard must type yes first, "
                            "nothing is ever overwritten, and the change is "
-                           "recorded. Use only when the user explicitly asked "
-                           "for the rename.",
+                           "recorded. It refuses a file inside an archive "
+                           "folder in Data/Original or Data/Stata, because "
+                           "archive folders belong directly in Data. Use only "
+                           "when the user explicitly asked for the rename.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -3499,8 +3701,12 @@ def tool_schemas() -> list[dict]:
             "description": "Move one file into an existing folder inside the "
                            "survey, for example Doc/Questionnaires. The person "
                            "at the keyboard must type yes first, nothing is "
-                           "ever overwritten, and the change is recorded. Use "
-                           "only when the user explicitly asked for the move.",
+                           "ever overwritten, and the change is recorded. It "
+                           "refuses a destination inside an archive folder in "
+                           "Data/Original or Data/Stata, because archive "
+                           "folders belong directly in Data. The place for "
+                           "retired data files is Data/Archive. Use only when "
+                           "the user explicitly asked for the move.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -3542,7 +3748,13 @@ def tool_schemas() -> list[dict]:
                            "original is kept and moved into Doc/Archive, "
                            "nothing is deleted, nothing is overwritten, and "
                            "the person at the keyboard must type yes first. "
-                           "Both changes are recorded.",
+                           "Both changes are recorded. A file outside Doc "
+                           "keeps its original in an Archive folder beside "
+                           "it. So it refuses a file at any depth below "
+                           "Data/Original or Data/Stata, because archive "
+                           "folders belong directly in Data. A person "
+                           "converts that file by hand and moves the "
+                           "original to Data/Archive.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -3561,7 +3773,10 @@ def tool_schemas() -> list[dict]:
                            "a check reports a required folder is missing. Only "
                            "the contract's folders are allowed, the person at "
                            "the keyboard must type yes first, nothing is "
-                           "written into it, and the change is recorded.",
+                           "written into it, and the change is recorded. It "
+                           "refuses a folder inside an archive folder in "
+                           "Data/Original or Data/Stata, and a master or "
+                           "harmonized folder inside a Data or Doc folder.",
             "input_schema": {
                 "type": "object",
                 "properties": {

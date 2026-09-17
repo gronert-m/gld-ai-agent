@@ -37,7 +37,10 @@ are present and which of them agree with each other.
 DATA/ARCHIVE IS COUNTED AND NEVER READ. GFFS keeps data files retired from the
 current delivery in Data/Archive, beside Data/Original and Data/Stata. The
 report gives its file count on one line, and nothing in it is inventoried,
-profiled or compared. See archived_data.
+profiled or compared. See archived_data. A folder named archive at any depth
+inside Data/Original or Data/Stata is misplaced. It stays skipped and counted
+like any subfolder, and its line tells the person to move the files to
+Data/Archive. See skipped_pointer.
 
 THIS VERSION IS REPORT ONLY. It converts nothing. It never writes into Data/,
 never creates or touches a .dta, and never modifies anything inside the raw _M
@@ -365,13 +368,32 @@ def skipped_subdirectories(folder: Path) -> list[dict[str, Any]]:
     The count is every file underneath, of any type, because the point is to
     tell a reader there is something in there worth looking at, and filtering
     the count would understate a folder full of formats we do not recognise.
+
+    A folder named archive at any depth below a skipped folder is a misplaced
+    archive too. When the skipped folder has another name and holds one, the
+    entry gains "archives_inside": the paths of the outermost such folders,
+    relative to the Original or Stata folder, such as 2022/archive. The key
+    is absent when there is none, so the entry of an ordinary folder is the
+    same as before.
     """
     if not folder.exists():
         return []
     skipped: list[dict[str, Any]] = []
     for sub in sorted(p for p in folder.iterdir() if p.is_dir()):
-        n_files = sum(1 for p in sub.rglob("*") if p.is_file())
-        skipped.append({"folder": str(sub), "name": sub.name, "file_count": n_files})
+        n_files = 0
+        inside: list[str] = []
+        for p in sub.rglob("*"):
+            if p.is_file():
+                n_files += 1
+            elif p.is_dir() and looks_like_archive(p.name):
+                parts = p.relative_to(sub).parts
+                if not any(looks_like_archive(part) for part in parts[:-1]):
+                    inside.append("/".join((sub.name, *parts)))
+        entry: dict[str, Any] = {"folder": str(sub), "name": sub.name,
+                                 "file_count": n_files}
+        if inside and not looks_like_archive(sub.name):
+            entry["archives_inside"] = sorted(inside)
+        skipped.append(entry)
     return skipped
 
 
@@ -383,8 +405,17 @@ DATA_ARCHIVE_DIRNAME = "Archive"
 
 # Added to the line of a skipped subfolder of Data/Original or Data/Stata that
 # is named archive in any capitals, such as the GEO_2023_LFS Data/Stata/archive
-# described in list_top_level.
-ARCHIVE_POINTER = "It looks like an archive; the convention place is Data/Archive."
+# described in list_top_level. The only data archive is Data/Archive, directly
+# inside Data. A folder named archive at any depth below Data/Original or
+# Data/Stata is misplaced, so the line tells the person to move its files. It
+# is not a finding: the folder stays skipped and counted, and the status does
+# not change.
+ARCHIVE_RULE = "Archive folders belong directly in Data."
+ARCHIVE_POINTER = f"{ARCHIVE_RULE} Move these files to Data/Archive."
+# The sentence the Markdown table adds to its introduction when a row carries
+# one of the archive instructions. The introduction says "move them up a
+# level", and a misplaced archive moves to Data/Archive instead.
+ARCHIVE_TABLE_NOTE = "Move the files of a folder named archive to Data/Archive instead."
 
 
 def looks_like_archive(name: str) -> bool:
@@ -1867,12 +1898,25 @@ def situation_text(summary: dict[str, Any]) -> str:
 
 
 def skipped_pointer(entry: dict[str, Any]) -> str:
-    """". It looks like an archive; ..." for a skipped folder named archive.
+    """". Archive folders belong ..." for a skipped folder named archive.
 
-    The folder stays skipped and counted. The sentence only tells a reader
-    where GFFS keeps retired data. Any other folder name gets "".
+    Such a folder inside Data/Original or Data/Stata is a misplaced archive.
+    The instruction tells the person to move its files to Data/Archive. A
+    skipped folder with another name that holds a folder named archive at
+    any depth gets an instruction that names those folders. The folder
+    stays skipped and counted, and the status does not change. Any other
+    folder gets "".
     """
-    return f". {ARCHIVE_POINTER}" if looks_like_archive(str(entry.get("name", ""))) else ""
+    if looks_like_archive(str(entry.get("name", ""))):
+        return f". {ARCHIVE_POINTER}"
+    inside = [str(path) for path in entry.get("archives_inside") or []]
+    if not inside:
+        return ""
+    if len(inside) == 1:
+        return (f". It holds the archive folder {inside[0]}. {ARCHIVE_RULE} "
+                "Move the files of that folder to Data/Archive.")
+    return (f". It holds the archive folders {', '.join(inside)}. {ARCHIVE_RULE} "
+            "Move the files of those folders to Data/Archive.")
 
 
 def _escape_cell(value: Any) -> str:
@@ -1942,7 +1986,9 @@ def write_markdown(path: Path, summary: dict[str, Any]) -> None:
                 "",
                 "This check reads the top level of Data/Original and Data/Stata and does not "
                 "recurse, so a subfolder's contents are not in the inventory below. If real "
-                "datasets are in one of these, move them up a level.",
+                "datasets are in one of these, move them up a level."
+                + (f" {ARCHIVE_TABLE_NOTE}" if any(skipped_pointer(s) for s in skipped)
+                   else ""),
                 "",
                 "| Subfolder | Files inside |",
                 "|---|---:|",

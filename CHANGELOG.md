@@ -20,18 +20,33 @@ written for a person, not for a programmer. The rules:
 ## 2026-09-17: Data/Archive is the place for retired data files
 
 **What changed.** The folder convention now names `Data/Archive` in the
-master folder, beside `Data/Original` and `Data/Stata`. It matches
-`Doc/Archive`. It holds data files retired from the current delivery,
-such as an earlier delivery or last year's `.dta`. A person creates it
-when it is needed, and the chat can create it after a typed yes. The
-pipeline files nothing into it. The data check never reads its files.
-It counts them and writes the count on one line. A folder spelled with
-other capitals, such as `Data/archive`, still counts.
+master folder, directly inside `Data`, beside `Data/Original` and
+`Data/Stata`. It matches `Doc/Archive`. It holds data files retired
+from the current delivery, such as an earlier delivery or last year's
+`.dta`. A person creates it when it is needed, and the chat can create
+it after a typed yes. The pipeline files nothing into it. The data
+check never reads its files. It counts them and writes the count on
+one line. A folder spelled with other capitals, such as `Data/archive`,
+still counts.
+
+`Data/Archive` is the only data archive. A folder named archive, in
+any capitals, inside `Data/Original` or `Data/Stata`, at any depth, is
+a misplaced archive. `Data/Stata/archive` and `Data/Stata/2022/archive`
+are both misplaced. The data check now tells the person to move its
+files to `Data/Archive`. The chat refuses to move a file into such a
+folder or rename a file inside one. It also refuses to create one, to
+convert, split, or merge a file into one, and to convert a Nesstar
+container into one. For a Nesstar conversion without an output folder,
+the chat judges the default folder, `Data/Stata` beside the source.
 
 **Why.** Retired data had no agreed place, so people made folders such
 as `Data/Stata/archive` by hand. The data check did not see a folder
 beside `Data/Original` and `Data/Stata` at all, so a reader could not
-tell that one was there.
+tell that one was there. Angelo decided that the archive folder belongs
+directly inside `Data`, and not inside `Data/Original` or `Data/Stata`.
+The steps do not skip a folder named archive inside `Data/Original` or
+`Data/Stata`, so its files stay in the run until a person moves them. One place for retired data keeps every step
+and every person in agreement about what is retired.
 
 **What you will see.** When the folder exists, the data check screen
 and `data_check.md` show one line: "Data/Archive holds 3 archived
@@ -40,10 +55,40 @@ A folder with other capitals adds "Data/archive should be named
 Data/Archive. Rename the folder when convenient." `data_check.json`
 gains `archived_data`, with the folder name and the file count, or
 null when there is no folder. A folder named archive inside
-`Data/Original` or `Data/Stata` is still not looked in, and its line
-now ends with "It looks like an archive; the convention place is
-Data/Archive." None of these lines puts the survey in REVIEW. A survey
-without the folder gets the same report as before.
+`Data/Original` or `Data/Stata` is still not looked in and still
+counted, and its line now ends with "Archive folders belong directly
+in Data. Move these files to Data/Archive." A subfolder with another
+name, such as `Archive_2022`, keeps the plain line. A skipped folder
+with a folder named archive deeper inside names it on its line, for
+example "It holds the archive folder 2022/archive. Archive folders
+belong directly in Data. Move the files of that folder to
+Data/Archive." `data_check.json` lists those folders under
+`archives_inside`. When a row carries an archive instruction, the table
+introduction in `data_check.md` adds "Move the files of a folder named
+archive to Data/Archive instead." None of these lines puts the survey
+in REVIEW. A survey without the folder gets the same report as before.
+
+When a person asks the chat to move a file into a misplaced archive,
+the chat asks no question and changes nothing. It answers, for
+example: "refusing: GEO_2024_LFS_V01_M/Data/Stata/hh.dta would land in
+GEO_2024_LFS_V01_M/Data/Stata/archive. Archive folders belong directly
+in Data. The convention place is GEO_2024_LFS_V01_M/Data/Archive.
+Nothing changed." (The survey name is an example.) A move into
+`Data/Archive` works after a typed yes, and so does a move out of a
+misplaced archive into `Data/Archive`. The chat no longer converts a
+document at any depth below `Data/Original` or `Data/Stata`, such as a
+corrupted `.xls` at the top of `Data/Original`, because it would keep
+the original in an archive folder beside the file. A person saves a
+readable copy by hand and moves the original to `Data/Archive`. The
+chat also refuses to create a folder path that puts a master or
+harmonized folder inside a `Data` or `Doc` folder, such as
+`Data/Stata/GEO_2024_LFS_V01_M/Data/Archive` in a chat opened on the
+master folder. A Stata run from the chat cannot be refused by folder
+before it runs. If the run adds a file inside a
+misplaced archive, the answer names the file and says where it
+belongs. The chat instructions now carry the rule, so the chat tells
+the person to move such files and never proposes an archive folder for
+data anywhere else.
 
 The other steps skip the archives too. The label search, the
 completeness check, the profiles, the relationship step, and the
@@ -51,8 +96,11 @@ interpretation step never read or list `Data/Archive` or
 `Doc/Archive`. When the survey has more than one `Data/Stata` folder,
 the steps use the one nearest the master folder, and never one inside
 an archive. A folder named archive inside `Data/Original` or
-`Data/Stata` is not skipped by these steps. Move its files to
-`Data/Archive` to take them out of the run. The chat refuses to create
+`Data/Stata` is not skipped by these steps. Until its files move, it is
+an ordinary folder for the label steps. The steps skip a `Data/Archive`
+inside a survey copy below those folders, because their skip rule
+matches any `Archive` folder directly inside a folder named `Data`.
+Move its files to `Data/Archive` to take them out of the run. The chat refuses to create
 `Data/Archive` inside the harmonized folder, because that folder holds
 outputs.
 
