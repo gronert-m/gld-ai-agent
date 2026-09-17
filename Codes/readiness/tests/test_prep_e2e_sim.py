@@ -605,7 +605,7 @@ class TestFreeEndToEndSim(unittest.TestCase):
         # on the fake: one per dataset, none anywhere else.
         self.assertEqual(1, run.adapter_builder.call_count)
         self.assertEqual(3, run.adapter.calls)
-        self.assertIn("3 model call(s) made, 0 answered from cache",
+        self.assertIn("3 dataset request(s) attempted; 0 saved answer(s) reused",
                       run.screen)
         # One scripted runner took every session request: the three
         # briefs plus one nudge in phase 2.
@@ -724,7 +724,7 @@ class TestFreeEndToEndSim(unittest.TestCase):
         applicability = _rows(board, prep.APPLICABILITY_STEP)
         self.assertEqual(1, len(applicability))
         self.assertEqual("review", applicability[0][0])
-        self.assertIn("4 closed, 1 provisional, 0 open of 5 concept(s)",
+        self.assertIn("4 matched, 1 uncertain, 0 without a match (5 checked)",
                       applicability[0][2])
         # The workbook write happens after the finalize and lands on
         # the sweep row when nothing was reopened.
@@ -902,7 +902,7 @@ class TestReopenedPathSim(unittest.TestCase):
         self.assertEqual([], [row for row in run.board
                               if row[0] == "FAIL"], run.screen)
         self.assertEqual(3, run.adapter.calls)
-        self.assertIn("3 model call(s) made, 0 answered from cache",
+        self.assertIn("3 dataset request(s) attempted; 0 saved answer(s) reused",
                       run.screen)
         self.assertEqual(4, run.runner.request_count())
         self.assertIn("4 model request(s) made", run.screen)

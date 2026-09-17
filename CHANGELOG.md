@@ -17,6 +17,30 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-17: Explain the GLD variable search in plain language
+
+**Commit:** [70cd7fd](https://github.com/gronert-m/gld-ai-agent/commit/70cd7fd)
+
+**What changed.** The variable applicability prompt now asks whether to use
+AI to suggest survey variables for GLD fields, with age, sex and wages as
+examples. Short paragraphs explain the result, paid requests, saved answers,
+retries and information sent. The result summary says matched, uncertain and
+without a match. The command help uses the same plain language.
+
+**Why.** Words such as "open concepts", "sweep", "triage" and "repair budget"
+did not explain the choice. The label-check review count includes text-code
+review and comes from before label filling, so describing all those datasets
+as still having missing labels was misleading.
+
+**What you will see.** The prompt explains that matches are suggestions for
+review and help choose datasets to use and combine. It states that proposed
+variable labels may be used even when they have not been written to the
+workbook, and that individual survey responses stay on the computer. This
+changes the explanation only; matching rules, paid-call consent and saved
+model answers remain unchanged.
+
+---
+
 ## 2026-09-17: Show label checks and proposals as compact tables
 
 **Commit:** [6eeb66e](https://github.com/gronert-m/gld-ai-agent/commit/6eeb66e)
