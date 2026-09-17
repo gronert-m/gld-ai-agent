@@ -19,6 +19,8 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-17: Show label checks and proposals as compact tables
 
+**Commit:** [6eeb66e](https://github.com/gronert-m/gld-ai-agent/commit/6eeb66e)
+
 **What changed.** Prep prints one row per dataset for label gaps and a separate
 table for proposal results. Short dataset IDs connect both tables to a saved
 `label-summary.md` report with full filenames, variable details and errors.
