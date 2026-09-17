@@ -17,6 +17,32 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-17: Check complete person records and produce a reproducible assembly do-file
+
+**Commits:** [9915351](https://github.com/gronert-m/gld-ai-agent/commit/9915351), [e0a8a19](https://github.com/gronert-m/gld-ai-agent/commit/e0a8a19)
+
+**What changed.** Assembly plans now state the person and time identifiers, all
+population sources, weights and sampling fields. Local tools test identities,
+reshape multiple activities without losing them, and compare a combined file with
+each source it replaces. Labels are read from the profile workbook with their
+source and uncertainty. Schemas, local tools and model instructions are separate
+files. Prep also generates a Stata do-file and can run it to check the result.
+
+**Why.** A wide file may omit people or questions. Repeated records can represent
+activities or panel periods, not duplicates. Proposed workbook labels must remain
+available without overwriting raw data or being mistaken for confirmed labels.
+
+**What you will see.** Person or person-period outputs, source flags, population
+counts, explicit reasons for exclusions, and weight-review warnings. The do-file
+uses folder macros. Its receipt distinguishes generation from actual successful
+Stata verification. GLD matching follows assembly and retains uncertain labels.
+A failed rerun cannot reuse a previous success. Requested Stata verification
+reports a failure if the watcher's remaining time cannot accommodate it, while
+keeping the generated do-file. Rotation-design documentation analysis remains
+a later step.
+
+---
+
 ## 2026-09-17: Assemble survey samples and modules before finding GLD variables
 
 **Commit:** [27bb3aa](https://github.com/gronert-m/gld-ai-agent/commit/27bb3aa)

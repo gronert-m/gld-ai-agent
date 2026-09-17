@@ -147,7 +147,7 @@ DATA_REPORTS = {
     "assembled-applicability.md",
 }
 ASSEMBLY_REPORTS = frozenset({
-    "assembly-manifest.json", "assembly-plan.json", "assembly-plan.md",
+    "assembly-manifest.json", "DatasetAssembly.do", "assembly-stata.json", "assembly-stata.md", "assembly-plan.json", "assembly-plan.md",
 })
 ASSEMBLED_OUTPUT_REPORTS = frozenset({
     "variable_applicability.json", "variable_applicability.md",

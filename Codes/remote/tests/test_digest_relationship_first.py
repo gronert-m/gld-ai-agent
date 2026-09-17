@@ -108,3 +108,23 @@ def test_failed_aggregate_never_confirms_leftover_complete_entry():
     assert "failed, 0/1 output(s) completed" in text
     assert "999" not in text
     assert "proposals for review" not in text
+
+
+def test_stata_receipt_never_equates_generation_with_verification():
+    for status, phrase in (("generated", "Stata has not verified it"),
+                           ("verified", "ran in Stata and matched the Python outputs"),
+                           ("failed", "generation or verification failed"),
+                           ("not_run", "no current Stata verification")):
+        text = "\n".join(digest._headline_lines([
+            (Path("assembly/assembly-stata.json"), {"status": status})]))
+        assert phrase in text
+        if status != "verified":
+            assert "ran in Stata and matched" not in text
+
+
+def test_stale_stata_receipt_is_not_a_current_success(tmp_path):
+    write = _result(tmp_path)
+    write("assembly-stata.json", {"status": "verified"}, stale=True)
+    brief = digest.build_brief(tmp_path)
+    assert "From an earlier run" in brief
+    assert "ran in Stata and matched" not in brief

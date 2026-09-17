@@ -1,0 +1,53 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "acceptances"
+  ],
+  "properties": {
+    "acceptances": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "concept",
+          "variable",
+          "certainty",
+          "evidence"
+        ],
+        "properties": {
+          "concept": {
+            "type": "string"
+          },
+          "variable": {
+            "type": "string"
+          },
+          "companions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 3
+          },
+          "also_plausible": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 3
+          },
+          "certainty": {
+            "enum": [
+              "sure",
+              "unsure"
+            ]
+          },
+          "evidence": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

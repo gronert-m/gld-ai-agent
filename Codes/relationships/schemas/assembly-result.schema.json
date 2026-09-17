@@ -1,0 +1,1126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "assembly-result",
+  "type": "object",
+  "properties": {
+    "status": {
+      "enum": [
+        "ready",
+        "assembled",
+        "blocked",
+        "failed",
+        "not_run"
+      ]
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "rows": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "lineage": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "dataset": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "variable": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "reshape_slot": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "dataset",
+                  "variable",
+                  "label"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0
+            }
+          },
+          "reusable_sources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0
+          },
+          "unit": {
+            "enum": [
+              "person",
+              "person_period"
+            ]
+          },
+          "person_key": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          },
+          "time_key": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0
+          },
+          "row_key": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          },
+          "weight_columns": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0
+          },
+          "design_columns": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0
+          },
+          "row_provenance": {
+            "type": "object",
+            "patternProperties": {
+              "^gld_src[0-9]{3}$": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          "file": {
+            "type": "string",
+            "pattern": "^datasets/[^/\\\\]+\\.dta$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "durable_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "metadata_sources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "id",
+          "rows",
+          "columns",
+          "sources",
+          "lineage",
+          "reusable_sources"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "operation": {
+                "const": "merge"
+              },
+              "cardinality": {
+                "enum": [
+                  "1:1",
+                  "m:1",
+                  "1:m"
+                ]
+              },
+              "left_unique": {
+                "type": "boolean"
+              },
+              "right_unique": {
+                "type": "boolean"
+              },
+              "matched": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "left_only": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "right_only": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unmatched_policy": {
+                "enum": [
+                  "all",
+                  "master"
+                ]
+              },
+              "excluded_right_only": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unmatched_reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "id",
+              "operation",
+              "cardinality",
+              "left_unique",
+              "right_unique",
+              "matched",
+              "left_only",
+              "right_only",
+              "rows",
+              "unmatched_policy"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "operation": {
+                "const": "append"
+              },
+              "input_rows": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minItems": 2
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "row_key": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              },
+              "row_key_unique": {
+                "const": true
+              }
+            },
+            "required": [
+              "id",
+              "operation",
+              "input_rows",
+              "rows",
+              "row_key",
+              "row_key_unique"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "operation": {
+                "const": "reshape"
+              },
+              "input_rows": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "slot_count": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "id_keys": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              },
+              "activity_key": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              },
+              "preserved_cells": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "row_key_unique": {
+                "const": true
+              }
+            },
+            "required": [
+              "id",
+              "operation",
+              "input_rows",
+              "rows",
+              "slot_count",
+              "id_keys",
+              "activity_key",
+              "values",
+              "preserved_cells",
+              "row_key_unique"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "minItems": 0
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "enum": [
+              "blocking",
+              "review"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "minItems": 0
+          }
+        },
+        "required": [
+          "severity",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "source_fingerprints": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "sha256",
+          "size"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "plan_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "schema_version": {
+      "const": 2
+    },
+    "population_reconciliation": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "output": {
+            "type": "string",
+            "minLength": 1
+          },
+          "unit": {
+            "enum": [
+              "person",
+              "person_period"
+            ]
+          },
+          "row_key": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          },
+          "expected": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "actual": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "missing": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "extra": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "matched": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "source_rows": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "distinct_person_periods": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "file",
+                "source_rows",
+                "distinct_person_periods"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "status": {
+            "enum": [
+              "passed",
+              "blocked"
+            ]
+          }
+        },
+        "required": [
+          "output",
+          "unit",
+          "row_key",
+          "expected",
+          "actual",
+          "missing",
+          "extra",
+          "matched",
+          "sources",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "coverage_checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "component": {
+            "type": "string",
+            "minLength": 1
+          },
+          "combined": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "enum": [
+              "covered",
+              "blocked"
+            ]
+          },
+          "component_rows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "combined_rows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "matched_rows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "missing_rows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "component_variable": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "combined_variable": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "status": {
+                  "enum": [
+                    "covered",
+                    "blocked"
+                  ]
+                },
+                "mismatched_values": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "reasons": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 0
+                }
+              },
+              "required": [
+                "component_variable",
+                "combined_variable",
+                "status",
+                "mismatched_values",
+                "reasons"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 0
+          },
+          "not_required": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "variable": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,31}$"
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4000,
+                  "pattern": "\\S"
+                }
+              },
+              "required": [
+                "variable",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 0
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "severity": {
+                  "enum": [
+                    "blocking",
+                    "review"
+                  ]
+                },
+                "message": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4000
+                },
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "minItems": 0
+                }
+              },
+              "required": [
+                "severity",
+                "message"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 0
+          },
+          "source_fingerprints": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "sha256",
+                "size"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "status",
+          "issues"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "row_provenance": {
+      "type": "object",
+      "patternProperties": {
+        "^gld_src[0-9]{3}$": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "output_specs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "output": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "unit": {
+            "enum": [
+              "person",
+              "person_period"
+            ]
+          },
+          "person_key": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,31}$"
+            },
+            "minItems": 1,
+            "maxItems": 16,
+            "uniqueItems": true
+          },
+          "time_key": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,31}$"
+            },
+            "minItems": 0
+          },
+          "population": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "key": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,31}$"
+                  },
+                  "minItems": 1,
+                  "maxItems": 16,
+                  "uniqueItems": true
+                },
+                "output_key": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,31}$"
+                  },
+                  "minItems": 1,
+                  "maxItems": 16,
+                  "uniqueItems": true
+                },
+                "constants": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "file",
+                "key",
+                "output_key",
+                "constants"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "weight_columns": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,31}$"
+            },
+            "minItems": 0
+          },
+          "design_columns": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,31}$"
+            },
+            "minItems": 0
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "output",
+          "unit",
+          "person_key",
+          "time_key",
+          "population",
+          "weight_columns",
+          "design_columns",
+          "evidence"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "file_decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "module": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "observation_unit": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "population": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "period": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S"
+          },
+          "role": {
+            "enum": [
+              "population",
+              "module",
+              "reference"
+            ]
+          },
+          "disposition": {
+            "enum": [
+              "include",
+              "exclude",
+              "unresolved"
+            ]
+          },
+          "reusable": {
+            "type": "boolean"
+          },
+          "exclusion_reason": {
+            "enum": [
+              "reference",
+              "nonrespondent",
+              "not_needed",
+              "duplicate",
+              "covered_by_combined"
+            ]
+          },
+          "duplicate_of": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "covered_by": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "coverage_check": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "file",
+          "module",
+          "observation_unit",
+          "population",
+          "period",
+          "evidence",
+          "role",
+          "disposition"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 200
+    },
+    "managed_by": {
+      "const": "gld.assembly_plan"
+    },
+    "datasets_dir": {
+      "type": "string",
+      "minLength": 1
+    },
+    "durable_datasets_dir": {
+      "type": "string",
+      "minLength": 1
+    },
+    "workbook_metadata": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "ready",
+            "missing",
+            "blocked"
+          ]
+        },
+        "workbook": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fingerprint": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "sha256",
+                "size"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "snapshot_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "status",
+    "outputs",
+    "groups",
+    "issues"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "ready",
+              "assembled"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "plan_sha256",
+          "source_fingerprints"
+        ],
+        "properties": {
+          "outputs": {
+            "minItems": 1
+          },
+          "source_fingerprints": {
+            "minProperties": 1
+          },
+          "issues": {
+            "items": {
+              "properties": {
+                "severity": {
+                  "const": "review"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "assembled"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "managed_by",
+          "datasets_dir",
+          "durable_datasets_dir"
+        ],
+        "properties": {
+          "outputs": {
+            "items": {
+              "required": [
+                "file",
+                "sha256",
+                "path",
+                "durable_path"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "schema_version"
+        ],
+        "properties": {
+          "schema_version": {
+            "const": 2
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "output_specs",
+          "file_decisions",
+          "population_reconciliation",
+          "row_provenance"
+        ],
+        "properties": {
+          "outputs": {
+            "items": {
+              "required": [
+                "unit",
+                "person_key",
+                "time_key",
+                "row_key",
+                "weight_columns",
+                "design_columns",
+                "row_provenance",
+                "metadata_sources"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "ready",
+              "assembled"
+            ]
+          }
+        },
+        "required": [
+          "schema_version"
+        ]
+      },
+      "then": {
+        "properties": {
+          "population_reconciliation": {
+            "minItems": 1,
+            "items": {
+              "properties": {
+                "status": {
+                  "const": "passed"
+                },
+                "missing": {
+                  "const": 0
+                },
+                "extra": {
+                  "const": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

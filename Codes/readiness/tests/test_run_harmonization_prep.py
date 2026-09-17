@@ -1713,8 +1713,13 @@ class TestPrepSeamWiring(unittest.TestCase):
         (self.survey / "Data" / "Stata").mkdir(parents=True)
         self.metadata = self.survey / "Work" / prep.OUT_DIRNAME / "metadata"
 
-    def run_seam(self, assembly, *, extra=(), static_code=0):
+    def run_seam(self, assembly, *, extra=(), static_code=0, reproduction_status="generated"):
         events = []
+        labels, _ = prep._load_step_module("workbook_metadata", "varprofile")
+        if assembly and assembly.get("status") == "assembled":
+            assembly["_workbook_metadata"] = labels.load_metadata(self.survey)
+            assembly["_plan"] = {}
+        original_loader = prep._load_step_module
         def note(name, result=None):
             def call(*args, **kwargs):
                 events.append((name, args, kwargs))
@@ -1723,7 +1728,12 @@ class TestPrepSeamWiring(unittest.TestCase):
                 return result
             return call
         report = {"datasets": [], "issues": [], "merge_sets": [], "appends": []}
-        with mock.patch.object(prep, "ensure_dependencies"), \
+        def load(name, folder):
+            if name == "assembly_artifacts":
+                return mock.Mock(publish=note("reproduce", {"status": reproduction_status, "issues": []})), ""
+            return original_loader(name, folder)
+        with mock.patch.object(prep, "_load_step_module", side_effect=load), \
+                mock.patch.object(prep, "ensure_dependencies"), \
                 mock.patch.object(prep, "last_check_state", side_effect=lambda m, w: prep.CLEAN_STATE[w]), \
                 mock.patch.object(prep, "detect_model_backend", return_value="anthropic"), \
                 mock.patch.object(prep, "build_the_profiles"), \
@@ -1743,12 +1753,12 @@ class TestPrepSeamWiring(unittest.TestCase):
         assembly = {"status": "assembled", "outputs": [{"path": "persons.dta"}]}
         code, events = self.run_seam(assembly, extra=("--assemble-live", "--applicability-live"))
         self.assertEqual(0, code)
-        self.assertEqual(["assembly", "matching"], [e[0] for e in events])
-        self.assertIs(assembly, events[1][1][3])
+        self.assertEqual(["assembly", "reproduce", "matching"], [e[0] for e in events])
+        self.assertIs(assembly, events[-1][1][3])
         self.assertIs(True, events[0][2]["live_flag"])
-        self.assertIs(True, events[1][2]["live_flag"])
+        self.assertIs(True, events[-1][2]["live_flag"])
         self.assertEqual(self.metadata.parent.resolve(), events[0][2]["durable_out_root"].resolve())
-        self.assertEqual(self.metadata.resolve(), events[1][2]["durable_metadata_dir"].resolve())
+        self.assertEqual(self.metadata.resolve(), events[-1][2]["durable_metadata_dir"].resolve())
 
     def test_blocked_plan_does_not_fall_back_to_heuristic_file_selection(self):
         for status in ("blocked", "failed"):
@@ -1775,7 +1785,21 @@ class TestPrepSeamWiring(unittest.TestCase):
         code, events = self.run_seam({"status": "assembled", "outputs": [{}]},
                                      extra=("--write-assembly", "--verify-assembly"))
         self.assertEqual(0, code)
-        self.assertEqual(["assembly", "matching"], [e[0] for e in events])
+        self.assertEqual(["assembly", "reproduce", "matching"], [e[0] for e in events])
+        self.assertIs(True, events[1][2]["verify"])
+
+    def test_failed_stata_reproduction_blocks_matching_input(self):
+        code, events = self.run_seam({"status": "assembled", "outputs": [{}]},
+                                     extra=("--verify-assembly", "--applicability-live"),
+                                     reproduction_status="failed")
+        self.assertEqual(1, code)
+        self.assertEqual("failed", events[-1][1][3]["status"])
+        self.assertEqual([], events[-1][1][3]["outputs"])
+
+    def test_explicit_workbook_selection_is_forwarded(self):
+        code, events = self.run_seam(None, extra=("--no-assemble", "--workbook", "chosen.xlsx"))
+        self.assertEqual(0, code)
+        self.assertEqual("chosen.xlsx", events[0][2]["workbook_path"])
 
 
 class TestWriteAssemblyAmendment(unittest.TestCase):
@@ -1859,6 +1883,21 @@ class TestMatchingRequiresAssembly(unittest.TestCase):
                     prep.assembled_applicability_pass(survey, metadata, "anthropic", assembly, live_flag=True)
                 self.assertEqual("FAIL", _board_rows(prep.ASSEMBLED_MAPPING_STEP)[-1][0])
                 self.assertFalse((metadata / "variable_applicability.json").exists())
+
+    def test_matching_receives_exact_planning_workbook_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            survey, metadata = _dummy_survey(Path(tmp), 2)
+            snapshot = {"status": "ready", "fingerprint": {"sha256": "fixture"}}
+            helper = mock.Mock()
+            helper.run.return_value = {"status": "complete", "outputs": [{}], "issues": []}
+            matching = mock.Mock()
+            def load(name, folder):
+                return (helper if name == "assembled_applicability" else matching), ""
+            with mock.patch.object(prep, "_load_step_module", side_effect=load), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                prep.assembled_applicability_pass(survey, metadata, "anthropic",
+                    {"status": "assembled", "outputs": [{}], "_workbook_metadata": snapshot}, live_flag=True)
+            self.assertIs(snapshot, helper.run.call_args.kwargs["workbook_metadata"])
 
     def test_corrupt_prior_manifest_is_a_reported_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2010,3 +2049,67 @@ class TestMasterRootedEntry(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAssemblyRetirementBeforeReportCleanup(unittest.TestCase):
+    """A failed cleanup must not leave either earlier completion current."""
+
+    def setUp(self):
+        import hashlib
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.survey = Path(self.temporary.name) / "TST_2020_LFS"
+        self.metadata = self.survey / "Work" / "metadata"
+        self.assembly = self.metadata.parent / "assembly"
+        self.metadata.mkdir(parents=True)
+        self.assembly.mkdir()
+        self.engine, why = prep._load_step_module("assembly_plan", "relationships")
+        self.assertIsNotNone(self.engine, why)
+        self.artifacts, why = prep._load_step_module("assembly_artifacts", "relationships")
+        self.assertIsNotNone(self.artifacts, why)
+        (self.assembly / "assembly-manifest.json").write_text(json.dumps({
+            "managed_by": self.engine.OWNER, "status": "assembled", "outputs": [], "groups": [], "issues": []}))
+        (self.assembly / "assembly-plan.md").write_text("# Earlier assembly\n")
+        script = self.assembly / self.artifacts.SCRIPT
+        script.write_text("* Previously generated script\n")
+        (self.assembly / self.artifacts.RECEIPT).write_text(json.dumps({
+            "managed_by": self.artifacts.OWNER, "status": "verified", "outputs": [], "issues": [],
+            "script_sha256": hashlib.sha256(script.read_bytes()).hexdigest()}))
+        (self.assembly / self.artifacts.REPORT).write_text("# Earlier verification\n")
+
+    def status(self, filename):
+        return json.loads((self.assembly / filename).read_text())["status"]
+
+    def run_pass(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return prep.relationship_first_pass(self.survey, self.metadata, None,
+                live_flag=False, run_started=0)
+
+    def test_locked_report_cleanup_retires_both_owned_receipts(self):
+        with mock.patch.object(prep, "_remove_current_outputs", side_effect=PermissionError("report locked")):
+            result = self.run_pass()
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(self.status("assembly-manifest.json"), "not_run")
+        self.assertEqual(self.status(self.artifacts.RECEIPT), "not_run")
+        self.assertFalse((self.assembly / self.artifacts.SCRIPT).exists())
+
+    def test_edited_script_is_preserved_but_both_receipts_retire(self):
+        script = self.assembly / self.artifacts.SCRIPT
+        script.write_text("* Important manual change\n")
+        result = self.run_pass()
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(script.read_text(), "* Important manual change\n")
+        self.assertEqual(self.status("assembly-manifest.json"), "not_run")
+        self.assertEqual(self.status(self.artifacts.RECEIPT), "not_run")
+
+    def test_first_retirement_failure_does_not_preserve_other_stale_success(self):
+        outside = self.survey / "manual-notes.md"
+        outside.write_text("preserve this file")
+        report = self.assembly / "assembly-plan.md"
+        report.unlink()
+        report.symlink_to(outside)
+        result = self.run_pass()
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(self.status(self.artifacts.RECEIPT), "not_run")
+        self.assertEqual(outside.read_text(), "preserve this file")
+        self.assertTrue(report.is_symlink())
