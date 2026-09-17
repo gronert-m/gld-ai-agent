@@ -19,6 +19,8 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-17: Explain each dataset, flag special releases and review shared variables
 
+**Commit:** [108c84c](https://github.com/gronert-m/gld-ai-agent/commit/108c84c)
+
 **What changed.** The relationship report now starts with an inventory of what
 each dataset contains. It adds an overall judgment, revised/duplicate/combined-file
 flags, and a recommended master with its selection criterion. Shared variables,
