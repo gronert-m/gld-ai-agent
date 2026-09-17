@@ -19,6 +19,8 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-17: Explain the GLD variable search in plain language
 
+**Commit:** [70cd7fd](https://github.com/gronert-m/gld-ai-agent/commit/70cd7fd)
+
 **What changed.** The variable applicability prompt now asks whether to use
 AI to suggest survey variables for GLD fields, with age, sex and wages as
 examples. Short paragraphs explain the result, paid requests, saved answers,
