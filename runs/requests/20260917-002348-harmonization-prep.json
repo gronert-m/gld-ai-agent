@@ -1,0 +1,16 @@
+{
+  "id": "20260917-002348-harmonization-prep",
+  "command": "harmonization-prep",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\IND\\IND_1999_EUS",
+  "args": [
+    "--force",
+    "--applicability-live"
+  ],
+  "note": "first applicability sweep on IND_1999_EUS; applicability calls consented by Angelo in chat 2026-09-16; assembly session not consented, the free fallback path is expected",
+  "billable_ok": [
+    "applicability"
+  ],
+  "file_changes_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-09-17T00:23:48.236534+00:00"
+}
