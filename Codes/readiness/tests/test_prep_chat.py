@@ -335,11 +335,8 @@ class TestTheAllowedColumnRuleInsideTheChat(unittest.TestCase):
         cls._tmp.cleanup()
 
     def test_measure_key_refuses_a_characteristic_of_the_person(self):
-        for dataset, column in (("persons_jan.dta", "age"),
-                                ("persons_jan.dta", "sex"),
-                                ("persons_jan.dta", "wage"),
-                                ("hh.dta", "income"),
-                                ("educ.dta", "educy")):
+        for dataset, column in (("persons_jan.dta", "wage"),
+                                ("hh.dta", "income")):
             answer = self.chat.dispatch("measure_key",
                                    {"dataset": dataset, "columns": [column]})
             self.assertIn(f"{column} is refused as a key column", answer)
@@ -348,11 +345,15 @@ class TestTheAllowedColumnRuleInsideTheChat(unittest.TestCase):
             self.assertNotIn('"rows"', answer)
 
     def test_compare_columns_refuses_the_same_columns(self):
+        """CHANGED. The column was age. The owner's veto (a) keeps a
+        characteristic of the person out of the PRIMARY key of a survey
+        file, and compare_columns reads a join column, so age is no longer
+        refused here. wage is refused for every purpose, by veto (c)."""
         answer = self.chat.dispatch("compare_columns",
                                {"file_a": "persons_jan.dta",
                                 "file_b": "persons_feb.dta",
-                                "column": "age"})
-        self.assertIn("age is refused as a key column", answer)
+                                "column": "wage"})
+        self.assertIn("wage is refused as a key column", answer)
 
     def test_set_assembly_step_refuses_the_same_columns(self):
         with redirect_stdout(io.StringIO()):
@@ -367,7 +368,8 @@ class TestTheAllowedColumnRuleInsideTheChat(unittest.TestCase):
         checked = 0
         for dataset in self.reader.names():
             for column, label in self.reader.columns(dataset):
-                allowed = key_columns.decide(column, label).allowed
+                allowed = key_tools.decide_column(self.reader, dataset,
+                                                  column).allowed
                 answer = self.chat.dispatch("measure_key",
                                        {"dataset": dataset,
                                         "columns": [column]})
@@ -424,8 +426,8 @@ class TestExplainDuplicatesInThePrepChat(unittest.TestCase):
         _, dispatch = self.tools("prep")
         answer = dispatch("explain_duplicates",
                           {"dataset": "persons_jan.dta",
-                           "key": ["hhid", "age"]})
-        self.assertIn("age is refused as a key column of persons_jan.dta",
+                           "key": ["hhid", "wage"]})
+        self.assertIn("wage is refused as a key column of persons_jan.dta",
                       answer)
         self.assertIn("A key column must be a sampling or an "
                       "identification variable", answer)

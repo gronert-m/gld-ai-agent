@@ -7,11 +7,11 @@ harmonization-prep agent uses to read and change what they wrote.
 | file | what it does |
 |---|---|
 | `dataset_classification.py` | says what each dataset is and marks the master |
-| `key_columns.py` | the rule about what a key column may be, for a primary key and for a join key |
+| `key_columns.py` | the flags and the one measured block on a key column, for a primary key and for a join key, and the names of the join concepts |
 | `currency_names.yaml` | the currency names a label can carry, from the ISO 4217 list |
-| `key_tools.py` | the free measurements: `measure_key`, `explain_duplicates`, `compare_columns`, `measure_link` |
+| `key_tools.py` | the free measurements (`measure_key`, `explain_duplicates`, `compare_columns`, `measure_link`) and the metadata view the key agent's model reads |
 | `link_evidence.py` | reads the survey's own do-files, read-only, for lines that map one column to another |
-| `key_agent.py` | the bounded agent session that finds one key per dataset, and the code that proposes the links |
+| `key_agent.py` | the bounded agent session: the model's identification universe and test plan, one key per dataset with the reasoned path, and the code that proposes the links |
 | `assembly.py` | the plan, the run, the do-file and the screen |
 | `prep_tools.py` | the tools the harmonization-prep agent has and readiness does not |
 
@@ -176,98 +176,132 @@ what a person has to look at.
 
 A key is the set of columns that identifies a row. Nothing in the file
 says which columns those are, and the answer differs from survey to
-survey, so the work is split: an agent proposes a key and the code
-measures it.
+survey, so the work is split: the model chooses the candidates, an agent
+proposes a key among them, and the code measures it.
 
-A key does one of two jobs, and the rule is different for each job. A
-PRIMARY KEY identifies the rows inside one dataset. A JOIN KEY connects
-two datasets and may repeat on one side: a person file joins a geography
-lookup on its province code, and the code repeats once per person.
+A key does one of two jobs. A PRIMARY KEY identifies the rows inside one
+dataset. A JOIN KEY connects two datasets and may repeat on one side: a
+person file joins a geography lookup on its province code, and the code
+repeats once per person.
 
-`key_columns.py` decides what a key column may be, and the decision is
-enforced in code, not in the prompt. `decide(name, label, purpose,
-dataset_role)` takes the purpose (`primary_key` or `join_key`) and the
-role the classification gives the dataset (a survey file, or a `lookup`,
-`crosswalk`, `geography_lookup`, `industry_lookup`, `occupation_lookup`,
-`education_lookup` or `aggregate` table). A primary key of a survey file
-must be a sampling or an identification variable:
+**The model chooses the candidates.** The key agent's opening message
+shows every variable of every dataset: the name, the label, the Stata
+storage type, whether the values are whole numbers, the distinct count,
+the missing count, and the categories its value labels define, such as
+`1 = Municipal; 2 = Non-municipal` (at most 12 per variable, with a note
+when more are cut). All of it is metadata. No data value reaches the
+model. The model's first job is to submit, per dataset, its
+IDENTIFICATION UNIVERSE with `submit_universe`: the variables that
+identify or locate a record in the sample design, each with a role and a
+one-line reason drawn from its name, its label and its categories. The
+roles are these:
 
 | role | examples |
 |---|---|
 | sampling unit | psu, fsu, cluster, enumeration area, segment |
 | stratum | stratum, sub-stratum |
-| geography | region, province, district, municipality, ward, village |
+| area type | municipal or non-municipal, urban or rural, when the design uses it |
+| geography | region, province, district, municipality, ward, village, subnatid1 |
 | household | the household serial, the household identifier |
 | interview | the schedule, the questionnaire, the record, the interview number |
 | visit | the visit, the round |
 | period | month, quarter, wave, week, year |
 | person line | the roster line number inside the household |
+| industry code, occupation code, education code | a code that keys a lookup of its kind, or joins one |
 
-Everything else is refused, above all a characteristic of the person:
-sex, age, education, employment, wages, industry, occupation, marital
-status and migration.
+Key measurement works inside that universe only. A column outside it is
+refused before anything is measured. No word list chooses or filters a
+candidate, with one exception: the append step still adds the period
+column to the append key by its name (`dataset_classification.PERIOD_NAMES`).
+A later change makes that step read the period role from the universe. The view shows no role for any variable, so the model reads
+`hhid` and `v107` the same way and decides from what it reads. A word
+list cannot read `cwd` with 76 categories as a province code, or `area`
+with the categories Municipal and Non-municipal as a design variable. A
+model can. When the model is unavailable, or it submits no universe for
+a dataset, that dataset's key step stops with the status
+`no_universe_from_model`, and no rule fills in.
 
-The geography role reads the GLD names too: `subnatid1`, `subnatid2` and
-so on carry their level as a concept, the previous coding `subnatid2_prev`
-is a concept of its own, and `subnatidsurvey` is the survey's own level.
-A code of level 2 is therefore never proposed as a link to a code of
-level 1.
+**What the code reads from words is a flag.** A name, a label, a role or
+a category text can mislead a word list: "Household ID received" names no
+money, and `jobno` "Job number" numbers the rows of a job file. So
+`key_columns.decide(name, label, purpose, dataset_role)` reads them as
+FLAGS, and a flag never stops a column. The spread test on the values is
+an inference too, so it gives a flag. Four kinds:
 
-Industry, occupation and education codes depend on the context. They never
-identify a person, so a survey file's primary key refuses them. They may
-key a lookup table of their own kind, or a lookup, crosswalk or aggregate
-table that names no kind, and they may join a survey file to such a
-lookup as a repeating code.
+1. A characteristic of the person in the PRIMARY key of a survey file (a
+   person, household, job or activity file): sex, age, the date of birth,
+   employment, marital status, migration, and the other traits of the
+   person such as the relationship to the head. The code reads the name,
+   the label and the category texts: an unlabelled `v9` with the
+   categories Male and Female gets the flag. The area type is a design
+   variable, and it gets no flag.
+2. An industry, occupation or education code in the primary key of a
+   survey file, or of a lookup of another kind. It may key a lookup table
+   of its own kind, or a lookup, crosswalk or aggregate table that names no
+   kind, and it may join a survey file to such a lookup, all with no flag.
+   A column the model itself calls an industry code follows the same rule,
+   whatever its name says. GLD labels name these codes by their job ("ISIC
+   code of primary job 7 day recall"), and the job words of such a label
+   are its context, not the employment of the person.
+3. Money, an amount or a rate, read from the name or the label, for every
+   purpose and in every dataset: amount, income, wage, pay, received,
+   price, cost, rent, value and their like, "per hour" and "per month", or
+   a currency name from `currency_names.yaml` (the ISO 4217 names, so the
+   code names no country's money).
+4. Values that read as a continuous quantity (at least 30 distinct values,
+   over three or more digit widths, filling less than a tenth of their
+   range, with at least half of them round multiples of ten), in any key.
+   `key_tools.column_profile` reads the counts.
 
-GLD labels name an industry or an occupation code by its job: "ISIC code
-of primary job 7 day recall", "Occupation in main job", "Branch of
-economic activity". When the name or the label says the column is an
-industry or an occupation code, the words job, jobs, work, activity and
-activities in the label say which job the code describes, and they do
-not refuse it. Every other refusal still applies. "Hours worked in the
-industry", "Employment status in main job" and "Type of employment in
-main occupation" stay refused, because they describe the employment
-itself. An education code does not get this reading: education describes
-the person, and "Work below your level of qualification" is a question
-about the job.
+A column can carry more than one flag. The flag travels with the column:
+the view marks it `flag: <reason>`, `measure_key`, `explain_duplicates`
+and `compare_columns` name the flagged columns in their answers
+(`flagged_columns`), and a key that keeps a flagged column needs the
+model's reason for each flag (see the key agent below).
 
-The label's meaning overrides an identifier-like name. A label that
-describes an amount of money (amount, income, wage, paid, received,
-price, cost, rent, value and their like), a rate ("per hour", "per
-month"), a currency, or a characteristic of the dwelling (rooms, roof,
-tenure, water, toilet) refuses the column, whatever the name says. The
-currency names are the ISO 4217 names in `currency_names.yaml`, so the
-code names no country's money. A column named `house` with the label
-"living quart (baht)" is refused, and one with the label "House number"
-is a household serial.
+**Only measured facts block.** The code stops a key or a join only on
+facts it counts in the data:
 
-The values decide as well, in any language. A number column with a
-fractional value is refused, and so is a column whose values read as a
-continuous quantity: at least 30 distinct values, spread over three or
-more digit widths, filling less than a tenth of their range, with at
-least half of them round multiples of ten. A real identifier meets some
-of those conditions and not all four. `key_tools.column_profile` reads the
-counts, and the values are read only for a column the name and the label
-already allow.
+1. A key that repeats is recorded as `candidates_measured_not_unique`,
+   never as a key, whatever the model says.
+2. A join that would be m:m (`unsafe_many_to_many`) is never made.
+3. A join whose two sides share no value (`no_value_overlap`) is never
+   made.
+4. A column with fractional values is never a key column, for any purpose.
+   A count of non-whole values is a measured fact, and a decimal key does
+   not merge safely in Stata. This is the one block `key_columns.decide`
+   holds (`Decision.block`, `FRACTIONAL_BLOCK`).
 
-A column that nothing explains may still join when a harmonization
-do-file of the survey maps it to a known identifier: `gen subnatid2 =
-cwd` documents that `cwd` holds level-2 geography codes. That is
-DOCUMENTED evidence. `link_evidence.py` finds such lines in the `.do`
+**A person can lift block 4.** `KeySession(overrides=...)`,
+`KeySession.set_overrides(...)` and `run_key_agent(..., overrides=...)`
+take a set of `(dataset, column)` pairs the person allowed. Such a column
+passes block 4. A flagged column needs no decision, and a decision lifts
+no other block. When the model left the column out, it enters the
+universe with the source `person`. Every place that uses a decision says
+"person's decision": the view, the answer to `submit_universe`, the
+universe table and the session's `person_decisions`.
+
+**The universe table.** Each dataset's key record carries `universe`,
+one row per variable: `variable`, `role`, `reason`, `source` (`model` or
+`person`), `concept`, `may_key`, `may_join`, `block` (the reason a block
+stops it, or empty), `flags` (a list of `{"flag", "reason"}`) and
+`person_decision`. The plan JSON carries it under `keys`.
+
+**The join concepts.** A link reads the concept of a column from the role
+the model gave it. The GLD geography names carry their level: `subnatid1`,
+`subnatid2` and so on, the previous coding `subnatid2_prev`, and the
+survey's own level `subnatidsurvey`. A code of level 2 is therefore never
+proposed as a link to a code of level 1. A harmonization do-file line
+such as `gen subnatid2 = cwd` names the level of a geography column the
+model put in the universe: `cwd` then holds the concept
+`geography_level_2`. `link_evidence.py` finds such lines in the `.do`
 files of the survey's own `Programs` folders, raw and harmonized, reads
 nothing outside the survey folder, and keeps only the two names, the file
-and the line. A documented line never turns a characteristic into a key:
-the partner must be an allowed identifier, and a refusal still wins.
+and the line. A documented line never adds a column to a universe.
 
-Each column is read from its NAME and its LABEL together. `hhno` is read
-from the name. `v01` with the label "Household serial number" is read
-from the label. A column that neither explains is refused, because a key
-built out of a column nobody can name is a key nobody can check. A
-refusal beats an allowance: `b4_q7` with the label "Education level" is
-refused, because the mistake in the other direction costs a wrong merge.
-
-The refusal names the column and the reason, and it carries the whole
-allowed list, so the agent can read the rule at any moment.
+A refusal names the column and the reason, and it carries the rule and
+the universe columns a key may use, so the agent can read them at any
+moment.
 
 ### The tools
 
@@ -287,17 +321,26 @@ that share the key. The answer has five parts:
 3. The missing-key collisions: the duplicate rows that are not copies
    and share the key only because a key column is missing or blank in
    them, with the count for each key column.
-4. The columns that would split them: each allowed column that is not in
-   the key yet, with the number of groups it varies in and the
+4. The columns that would split them: each usable column of the model's
+   universe that is not in the key yet, with the number of groups it varies in and the
    duplicates that would remain if it were added. The best comes first,
    and at most 10 come back. The count that would remain is the count
    `measure_key` gives for the wider key.
 5. Where they sit: the duplicates fall in N of M sampling units, when a
-   column holds the sampling-unit role. It is a count, never a unit code.
+   universe column holds the sampling-unit role. It is a count, never a
+   unit code. Without a universe (the prep chat calls the tool that way)
+   no role is known, part 5 names no unit, and part 4 ranks every column
+   no block stops.
 
-The three kinds in parts 2 and 3 and the rest do not overlap, and they
-add up to the duplicates. A refused key column is refused with the same
-refusal `measure_key` gives. The cost stays bounded: only the rows of a
+The answer names the flags of the key columns (`flagged_columns`) and of
+each ranked column (`flags`). The three kinds in parts 2 and 3 and the
+rest do not overlap, and they add up to the duplicates. A key column
+outside the universe, or one a block stops, is refused with the same
+refusal `measure_key` gives. The tool runs block 4 itself on every key
+column, also when the caller hands in its own list of universe columns
+(`allowed=`). A list built by hand therefore cannot carry a decimal column
+into the measurement. Only an entry that carries the person's decision
+passes it. The cost stays bounded: only the rows of a
 duplicate group take part, part 4 is one pass per candidate column, and
 the whole-row comparison drops a row as soon as it is alone. On this
 laptop a frame of 2 million rows and 40 candidate columns answers in
@@ -325,16 +368,42 @@ deterministic and free: no model, no network, no billing.
 ### The key agent
 
 One bounded session over the whole survey, on the chat loop the readiness
-agent uses (`readiness_chat.build_runner`), with the three tools above
-plus `submit_key`. The prompt tells it to call `explain_duplicates` when a
-key leaves duplicates, before it guesses the next column. For each dataset it proposes a key, measures it, and keeps
-going until the key is unique or the candidates run out. It submits the
-key columns, whether the key is unique, the duplicates left, the rows
-with a missing key value, the level the key implies, and every key it
-tried and rejected with the counts.
+agent uses (`readiness_chat.build_runner`), with five tools:
+`submit_universe`, `measure_key`, `explain_duplicates`, `compare_columns`
+and `submit_key`. The model first submits the identification universe of
+every dataset, with its TEST PLAN (`test_plan`): the key sets it plans to
+test, in order, and why, the smallest set the design says identifies a
+row first. A new `submit_universe` call for a dataset replaces its old
+list. The universe comes from the model's own turns in the same session,
+so it adds no paid call.
+
+The prompt tells the model how to work: test the first set of the plan;
+when it repeats, call `explain_duplicates`, reason about why, and try
+again; give a reason with every attempt (`reason` on `measure_key` and
+`explain_duplicates`); test the design variables first, and keep a design
+variable over a flagged column when both make the key unique; and explain
+each flagged column it keeps. It submits the key with `submit_key`.
+When the key keeps a flagged column with no sentence for it in
+`flag_reasons`, an object from the column name to one sentence,
+`submit_key` refuses the key, names each such column with its flag, and
+asks for the reason. The record keeps each flag with the model's reason
+(`flags`), so the person sees it.
 
 The code measures a submitted key again before it records it, so the
 counts in the report are measured and not taken on trust.
+
+**The reasoned path.** The session keeps, per dataset, every attempt in
+order: the step number, the tool, the columns, the model's reason, the
+flags of the columns, and the outcome in counts only ("unique in 1140
+rows", "684 duplicate rows in 456 groups, of 1140 rows", "refused: ..."
+with the refusal, or the `explain_duplicates` summary in one line). A
+refused attempt is part of the path. A missing reason is recorded as "no
+reason given", so an old caller still works. The key record carries
+`test_plan` and `path`. `key_agent.path_lines(record)` renders the path as
+a numbered list, with the reason before the result, in the order of the
+model's thinking, and `key_agent.universe_lines(record)` renders the
+universe as a table with the flags and the model's reasons, then the test
+plan. The report does not call them yet.
 
 Four caps: at most 40 model requests, at most 120 key measurements
 (each `measure_key` and each `explain_duplicates` call counts one), a
@@ -351,8 +420,9 @@ happened, and a status never claims a measurement nobody made:
 |---|---|
 | `unique_primary_key_found` | the submitted key identifies every row |
 | `candidates_measured_not_unique` | keys were measured, and none identifies every row |
-| `no_allowed_candidate` | every column was refused before anything was measured |
-| `candidates_not_measured` | allowed columns exist, and the agent measured none |
+| `no_universe_from_model` | the model was unavailable or submitted no universe for the dataset, so its key step stopped and no rule filled in |
+| `no_allowed_candidate` | the model's universe holds no column a key may use: it is empty, or a block stops every column of it |
+| `candidates_not_measured` | usable universe columns exist, and the agent measured none |
 
 ### The links
 
@@ -360,13 +430,17 @@ The keys identify rows. The links connect datasets, and they are a
 separate question, decided in code after the agent's session.
 `key_agent.find_links` takes every dataset whose key is unique, drops the
 key columns it does not need, and looks for a partner for each key column
-among the columns of the other datasets. A partner needs support:
+among the columns of the other datasets. Both sides come from the
+model's universes, which the key records carry: a column outside a
+universe never joins, and a dataset without a universe joins nothing. A
+partner needs support:
 
 1. the same column name;
 2. a documented mapping from a do-file of the survey;
 3. one specific concept on both sides (a GLD geography level, or an
-   industry, occupation or education code) when the dataset is a lookup
-   whose classification names that kind of code, or no kind.
+   industry, occupation or education code, by the roles in the two
+   universes) when the dataset is a lookup whose classification names
+   that kind of code, or no kind.
 
 A value overlap alone is never support. A key column with no supported
 partner, or with two partners of the same support, gives
@@ -376,7 +450,10 @@ measured with `measure_link`, and the data decides its status:
 `no_value_overlap` when the two sides share no value, and
 `unsafe_many_to_many` when neither side is unique. A link carries
 `left_dataset`, `left_key`, `right_dataset`, `right_key`,
-`expected_cardinality` and its `evidence`.
+`expected_cardinality`, its `evidence`, and `flags`: each flagged join
+column, with the flag and the model's universe reason. A flag never stops
+a link. A column with fractional values that no person allowed never
+joins.
 
 ### The plan
 
@@ -601,11 +678,15 @@ Read and measure. Free, local, silent, never a data value:
 
 `measure_key`, `explain_duplicates`, `compare_columns` and
 `measure_link` are `key_tools`' own functions behind `key_columns.decide`,
-so the rule is the same rule the key step enforces: a characteristic of
-the person can never enter a key, whatever the counts would say. The
-first two check a primary key, in the dataset's role from the
-classification. The last two check a join key. `explain_duplicates` is free
-and silent like `measure_key`: it asks nothing and writes nothing.
+so the block is the block the key step enforces: a decimal column never
+enters any key, whatever the counts would say. A flagged column is
+measured, as in the key step. The first two check a primary key, in the
+dataset's role from the classification. The last two check a join key.
+The chat does not read the model's universe yet, and it does not show a
+flag in its answers or its questions yet, except in
+`explain_duplicates`. The person in the chat decides, and each change
+still waits for a typed yes. `explain_duplicates` is free and silent like
+`measure_key`: it asks nothing and writes nothing.
 
 Change and write. Each one prints the exact change and waits for a typed
 yes at the keyboard:
@@ -664,9 +745,12 @@ of an append identifies the rows of the appended master, so it is read
 that way before anything is measured. The key of a merge identifies the
 rows of the side that is unique on it: the using file of an m:1 or a 1:1
 merge, and the running master of a 1:m merge. The count walk says which
-side that is, so the check runs after the walk and before the question. An education code that happens to be unique inside each
-household is therefore refused as a person key, and an industry code
-still joins an industry lookup, because it keys the lookup.
+side that is, so the check runs after the walk and before the question.
+A column with fractional values is refused there. An education code that
+happens to be unique inside each household carries a flag and no block,
+so the chat measures it and asks the person, and nothing changes without
+the typed yes. An industry code still joins an industry lookup, because
+it keys the lookup.
 
 Each panel states only what its own tool does. The panel of
 `run_assembly_do` says whether the run is a check run that saves nothing
