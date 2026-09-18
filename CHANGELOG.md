@@ -248,6 +248,71 @@ changed. A dataset whose measured key leaves duplicates now reports
 `no_key_found` before, because the owner's specification names the
 statuses.
 
+## 2026-09-18: The prep agent and wba can change the pipeline's code by pull request
+
+**Commit:** (stamped on the next push)
+
+**What changed.** The prep agent and wba have eight new tools. They change
+the pipeline's own code through a
+[pull request](GLOSSARY.md) on GitHub, and only when you ask for a
+[code change](GLOSSARY.md).
+
+- `start_code_change` makes a [working copy](GLOSSARY.md) outside your
+  checkout and outside the survey, on a new
+  [agent branch](GLOSSARY.md) `agent/<name>`. It starts from the branch
+  your checkout is on, as GitHub has it.
+- `read_code_file`, `write_code_file`, `replace_code_text` and
+  `list_code_changes` work only in that copy. They refuse `runs/`, `.git`,
+  hidden folders, data files, binary files and text shaped like a key or a
+  token.
+- `run_code_tests` runs pytest in the copy, with a time limit.
+- `propose_code_change` commits, pushes the agent branch and opens a pull
+  request after one typed yes. It refuses when the last test run failed or
+  when a file changed after it.
+- `run_code_tests` asks a typed yes before each run. The box shows the changed files and the first lines of the change. The tests run the code the agent wrote, with your rights, so each run is your call. Git's sign-in helper is switched off for the run, so a test cannot ask Git for your GitHub sign-in.
+- `merge_code_change` merges the pull request on GitHub into the
+  [merge target](GLOSSARY.md) you name. After you type the branch name, it runs the proposal's test selection on the merged code, and merges only when the tests pass. You
+  must type the target branch name, not yes. It refuses `main` unless the
+  setting `GLD_CODE_CHANGE_ALLOW_MAIN` allows it.
+
+Six tools ask nothing: `start_code_change`, the four editing tools and
+`run_code_tests`. The four editing tools touch only the agent's copy.
+`start_code_change` makes the copy. It also writes a worktree record and the
+fetched branches into your checkout's `.git` folder, as Fetch origin does.
+
+`run_code_tests` is different. It runs the code the agent wrote, with your
+rights on the laptop. That code can change any file you can change, the
+running checkout too. It can also read the saved GitHub sign-in. The filter
+on the test output catches a token only in its plain shape. See
+[SECURITY.md](SECURITY.md), section 3d.
+
+`run_code_tests` needs pytest in the Python that runs the chat, so `pytest`
+is now in `Codes/readiness/requirements.txt`. The first run of
+harmonization-prep or harmonization-readiness installs it, as it installs
+the other packages. When pytest is missing, for example in wba, the tool
+says how to install it and runs nothing.
+
+The readiness stage and the doc-check agent do not have the tools. They
+answer that a code change belongs to harmonization-prep or wba. Every
+proposal and every merge is recorded in `code_changes.jsonl` in
+`~/.gld-readiness`, and in the survey's data log when there is a survey.
+
+**Why.** Angelo asked: "ok can we also give the agent a chance to change the
+code in github?" Then he said: "yes, i want the prep agent and the wba to
+access this tool, can we? then give it ability to merge into the branch we
+specify".
+
+**What you will see.** When you ask the agent to change the code, it makes
+the change in its own copy, runs the tests, and shows you a box with the
+branch, the changed files and the test result. After your yes, you get a
+pull request. To test it, click Fetch origin in GitHub Desktop, switch to
+the agent branch, and run harmonization-prep. To merge it, tell the agent
+the branch, and type that branch name in the box. Then click Pull origin in
+GitHub Desktop. Your checkout does not change before that. If git is not on
+PATH, the tools use the git that GitHub Desktop ships. The watcher log never
+becomes part of a change. A merge works when the watcher logged to the agent
+branch and to the target, and the target keeps its own log.
+
 ---
 
 ## 2026-09-18: The label step no longer fails on every dataset after the long-path fix

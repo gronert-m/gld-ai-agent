@@ -62,6 +62,18 @@ the same: run the readiness `--configure` interview once and wba works too.
   given into one new file, with each source as a bookmark and its page range
   in the reply. It never overwrites, never touches the sources, and waits
   for the typed yes like every other write.
+- **Changes the pipeline's code by pull request, when you ask**: the same
+  eight tools as the prep agent. `start_code_change` makes a working copy
+  outside this checkout and outside the workspace, on a new branch
+  `agent/<name>`. The editing tools work only in that copy. They and
+  `run_code_tests` ask nothing. `run_code_tests` runs the agent's code with
+  your rights, so that code can change any file you can change, the running
+  checkout too, and it can read the saved GitHub sign-in (SECURITY.md,
+  section 3d). `propose_code_change` opens a pull request after a
+  typed yes. `merge_code_change` merges it on GitHub into the branch you
+  name, after it tests the merged code, and only when you type that branch
+  name. `main` is refused. Then click Pull origin in GitHub Desktop. The
+  details are in Codes/readiness/README.md, "Changing the pipeline's code".
 
 ## Tool packs
 

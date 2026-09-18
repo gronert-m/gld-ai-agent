@@ -13,3 +13,4 @@ openpyxl        # the harmonizer workbook, read and written in place
 xlrd            # the pre-2007 .xls format, which openpyxl cannot open
 chardet         # what encoding a non-UTF-8 document is really in
 charset-normalizer  # a second opinion on the encoding; neither is right alone
+pytest          # run_code_tests and merge_code_change run the tests with it

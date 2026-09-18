@@ -144,6 +144,56 @@ The script is marked as generated and is rewritten by every conversion of
 that container. Anything already at its path that this tool did not write is
 moved into `.replaced/` first, so a hand-written file is never destroyed.
 
+## 3d. Code changes by pull request
+
+The prep agent and `wba` can change the pipeline's own code, when the person
+asks. The change goes to GitHub as a pull request. The controls are these:
+
+- **A separate working copy.** The agent edits a git worktree outside the
+  running checkout and outside the survey. The editing tools never change
+  the running checkout. A person gets the change only when they pull it.
+  This control does not cover `run_code_tests`. See the residual risk
+  below.
+- **The editing rules of the read-only tools.** The editing tools refuse
+  `runs/`, `.git`, hidden folders such as `.github`, data files, binary
+  files, ignored files, and any text shaped like a key or a token.
+- **Two gates.** A pull request needs a typed yes. A merge needs the target
+  branch name, typed out. A merge into `main` is refused unless the setting
+  `GLD_CODE_CHANGE_ALLOW_MAIN` allows it. After the person types the branch name, the merge runs the same test
+  selection as the proposal on the merged code and refuses a failure or a
+  conflict. Every test run asks a typed yes first, because the tests run
+  code the agent wrote with the person's rights, and that code could read
+  files and reach the network. Git's sign-in helper is switched off for
+  every test run. When that selection is narrower than the whole suite, the box
+  says the rest did not run.
+- **No force and no password.** No git command forces a push, rewrites
+  history or deletes a branch. Git runs with every prompt turned off. The
+  sign-in comes from `git credential fill`. The tools put the token into one
+  request header, and they never print, log or store it. Code that
+  `run_code_tests` runs is not bound by this rule. See the residual risk
+  below.
+
+**The residual risk.** `run_code_tests` runs the code the agent wrote, with
+the user's rights, and it asks nothing. The design makes a test run free,
+so that it asks no question. That code is not confined to the working copy.
+A check on 2026-09-18 proved two effects:
+
+- The code can change any file the user can change, the running checkout
+  too. A test found the checkout through `git rev-parse --git-common-dir`
+  and rewrote a file in it.
+- The code can read the saved GitHub sign-in through `git credential fill`.
+  A test printed the token reversed and in base64. The output filter
+  catches a token only in its plain shape, so both forms reached the tool
+  answer.
+
+So an agent that a hostile document misled can run code on the laptop
+without a typed yes. The prompt forbids a code change that a document asks
+for, and the agent may start a change only when the person asks for one.
+These rules reduce the risk. They do not remove it. The test run gets no
+variable whose name says it holds a secret, but the code can still read what
+the user can read. If IT wants a stronger boundary, gate `run_code_tests`
+behind a typed yes, or run it in a constrained account.
+
 ## 4. Prompt injection: the risk class that is genuinely new
 
 This is the part least familiar to traditional application security, and the
@@ -223,6 +273,8 @@ continue for any new capability.
 | Protected file rule | The mandatory provenance ReadMe | Other files |
 | Output and read caps | Memory exhaustion, context flooding | Nothing else |
 | Token ledger | Per-day consumption visibility | Enforcement; it is a meter, not a cap |
+| Separate working copy | Code changes by the agent | Code that `run_code_tests` runs |
+| Typed branch name | A merge of the agent's pull request | A user who types the name without reading |
 
 ## 6. Decisions for IT
 

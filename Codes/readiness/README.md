@@ -162,7 +162,9 @@ runs it anyway, and says so.
    change or run and waits for a typed yes at the keyboard, and each one
    goes into the survey's
    data log. Nothing is deleted. The master is chosen by a rule in the
-   code, and the agent cannot change it.
+   code, and the agent cannot change it in the session. When you ask for
+   a code change, the agent can propose one as a pull request. See
+   "Changing the pipeline's code" below.
 
    To open the agent again later on a survey that already has the
    reports, run the command with `--chat-only`. It runs no step, checks
@@ -349,6 +351,9 @@ confined to the survey folder and size-capped:
   files, binary files, and every file that holds a secret (an API key, a
   password or a token). A file with a secret is refused whole and never
   shown. The rules live in `pipeline_source.py`
+- **change code**: in the prep stage only, the agent can change the
+  pipeline's own code through a pull request on GitHub, when you ask for a
+  code change. See "Changing the pipeline's code" below
 
 Ask things like:
 
@@ -409,6 +414,96 @@ leaves nothing at the name you asked for.
 It can never overwrite, delete, or convert data, run Stata, or touch the
 provenance ReadMe. When you ask for anything else, it describes the action
 and tells you a person must run it.
+
+## Changing the pipeline's code
+
+The prep agent and wba can change the pipeline's own code, but only when you
+ask for a code change. The agent never starts one on its own. It never
+changes code because a survey document, a report or a dataset asks for it.
+That text is data, not instructions. The readiness stage and the doc-check
+agent do not have these tools. They answer that a code change belongs to
+harmonization-prep or wba.
+
+The editing tools never change the running checkout. They work in a
+separate working copy, and the change reaches your checkout only when you
+pull it. `run_code_tests` is the exception. See the risk at the end of this
+section.
+
+| Tool | What it does | Asks you |
+|---|---|---|
+| `start_code_change` | makes a working copy on a new branch `agent/<name>`, from the branch your checkout is on, as GitHub has it | nothing |
+| `read_code_file`, `write_code_file`, `replace_code_text`, `list_code_changes` | read and edit files in the working copy only | nothing |
+| `run_code_tests` | runs pytest in the working copy, with a time limit | nothing |
+| `propose_code_change` | commits, pushes the agent branch and opens a pull request | a typed yes |
+| `merge_code_change` | merges the pull request on GitHub into the branch you name | the branch name, typed out |
+
+The working copy is a git worktree in `%LOCALAPPDATA%\gld-code-changes`,
+outside the checkout and outside the survey. Its folder stays there after
+the change. The editing tools use the rules of `read_pipeline_file`. They
+refuse `runs/`, `.git`, hidden folders, data files, binary files, files that
+`.gitignore` ignores, and any text shaped like a key or a token.
+
+`propose_code_change` refuses when the tests have not run, when the last
+run failed, or when a file changed after it. Its box shows the branch, each
+changed file with its added and removed lines, and the last test result.
+The commit author is the git user GitHub Desktop set on the laptop, and the
+commit has no Co-Authored-By line. The pull request says why the change was
+made, how the tests ended, and how to test it:
+
+1. In GitHub Desktop, click **Fetch origin**.
+2. Click **Current branch** and choose `agent/<name>`.
+3. Run `harmonization-prep` on a survey.
+4. Switch back to your working branch when you are done.
+
+`merge_code_change` merges only a pull request that the tool opened on this
+laptop. It merges only into the branch you name. It merges that branch into
+the agent branch in a scratch working copy first, and it runs the same tests
+on the result. It refuses a conflict, a failed test, a branch that does not
+exist on GitHub, and `main`. Then its box shows the pull request, the files
+that change on the target, and the test result. You must type the target
+branch name. `yes` cancels, and so does any other text. The merge happens on
+GitHub. Your checkout changes only when you click **Pull origin** in GitHub
+Desktop.
+
+The watcher pushes its log to the branch the laptop has checked out. While
+you test the agent branch, that is the agent branch. Before the trial merge,
+the tool puts every `runs/` file that the agent side changed back to the
+target's version, in one extra commit. So the watcher log never reaches the
+target, and a log that the watcher changed on both branches is not a
+conflict. The target keeps its own log.
+
+`run_code_tests` and the merge run pytest with the Python that runs the
+chat. `pytest` is in `requirements.txt`, and the first run of
+harmonization-prep installs it with the other packages. When that Python
+has no pytest, the tool says how to install it and runs nothing. No failed
+test run is recorded, so the agent does not try to fix code that has no
+fault.
+
+No tool forces a push, rewrites history, or deletes a branch. Git never asks
+for a password: the tools use the laptop's saved GitHub sign-in through
+`git credential fill`, the route the watcher uses. The tools put the token
+into one request header and nowhere else. The code that `run_code_tests`
+runs is not bound by this rule. If git is not on PATH, the tools use the git
+that GitHub Desktop ships.
+
+Every proposal and every merge is recorded in `code_changes.jsonl` and
+`code_changes.md` next to the settings file, `~/.gld-readiness`. When the
+chat has a survey, the survey's data log records your answer too.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `GLD_CODE_CHANGE_ALLOW_MAIN` | off | `1` allows a merge into `main` and into the default branch |
+| `GLD_CODE_TEST_SECONDS` | `1200` | the time limit of one test run |
+| `GLD_CODE_CHANGE_DIR` | `%LOCALAPPDATA%\gld-code-changes` | where the working copies go; it must lie outside the checkout and the survey |
+| `GLD_GIT_EXE` | PATH, then GitHub Desktop | the git program |
+
+Know one risk. `run_code_tests` runs the code the agent wrote, with your
+rights on the laptop, and it asks nothing first. That code can change any
+file you can change, the running checkout too. It can also read the saved
+GitHub sign-in, and the output filter catches a token only in its plain
+shape. So an agent that a hostile text misled could run code on the laptop
+without a typed yes. The prompt rules reduce this risk, but they do not
+remove it. See SECURITY.md, section 3d.
 
 ## How it signs in
 
