@@ -43,6 +43,7 @@ READINESS = HERE.parent / "Codes" / "readiness"
 GFFS_CONTRACT = HERE.parent / "Environment Prepping" / "gffs_folder_schema.yaml"
 sys.path.insert(0, str(READINESS))
 
+import code_change  # noqa: E402 - changes to the pipeline's code, by pull request
 import readiness_chat as engine  # noqa: E402 - the shared chat engine
 import survey_tools  # noqa: E402 - the confined document and data readers
 import ui  # noqa: E402
@@ -443,6 +444,21 @@ class WorkspaceTools:
         self.survey = survey_tools.SurveyTools(self.root,
                                                metadata_dir=self.metadata_dir)
         self._prep = None
+        self._code = None
+
+    def code(self):
+        """The code-change tools, built on first use.
+
+        The working copy lies outside this checkout and outside the
+        workspace, so wba's own file tools never reach it.
+        """
+        if self._code is None:
+            self._code = code_change.CodeChangeTools(
+                HERE.parent, avoid=(self.root,),
+                metadata_dir=self.metadata_dir,
+                survey_id=(survey_tools._survey_id_near(self.metadata_dir)
+                           if self.metadata_dir else ""))
+        return self._code
 
     def prep(self):
         """The prep chat's free tools for this workspace, built on first use."""
@@ -1057,6 +1073,7 @@ def tool_schemas() -> list[dict]:
                {"paths": {"type": "array", "items": {"type": "string"}},
                 "destination": {"type": "string"}},
                ["paths", "destination"]),
+        *code_change.tool_schemas(),
         schema("run_command",
                "Run one shell command in the workspace, after the person at "
                "the keyboard types yes. Output is captured and returned. Use "
@@ -1175,6 +1192,8 @@ def build_dispatch(tools: WorkspaceTools, registry=None):
                                         str(args.get("destination", "")))
             if name == "run_command":
                 return tools.run_command(str(args.get("command", "")))
+            if name in code_change.TOOL_NAMES:
+                return tools.code().dispatch(name, args)
             if registry is not None and registry.has(name):
                 return registry.execute(name, args)
             return f"unknown tool: {name}"
@@ -1203,26 +1222,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> None:
-    parser = build_parser()
-    args = parser.parse_args()
+def build_system_text(workspace: Path, mounted: set) -> str:
+    """The system prompt: the rules, the workspace, the packs, the code note.
 
-    workspace = args.workspace.resolve()
-    if not workspace.is_dir():
-        sys.exit(f"not a folder: {workspace}")
-
-    tools_obj = WorkspaceTools(workspace)
-    tools = tool_schemas()
-    packs = [] if args.no_packs else list(args.pack or ALL_PACKS)
-    registry = mount_packs(packs, workspace)
-    if registry is not None:
-        tools = tools + registry.schemas()
-    dispatch = build_dispatch(tools_obj, registry)
+    One sentence per pack actually mounted. A single hardcoded sentence
+    would tell the model a writing tool is a read-only audit. The
+    code-change note comes last, because wba always mounts those tools.
+    """
     system_text = (SYSTEM + f"\n\nThe workspace folder is: {workspace}"
                    + survey_note(workspace))
-    # One sentence per pack actually mounted. A single hardcoded sentence
-    # would tell the model a writing tool is a read-only audit.
-    mounted = set(registry.names()) if registry is not None else set()
     if "run_gld_audit" in mounted:
         system_text += (
             "\n\nThis session also mounts the GLD audit pack: run_gld_audit, "
@@ -1241,6 +1249,26 @@ def main() -> None:
             "value it writes is text, so codes keep their leading zeros and "
             "the harmonization do-file has to destring them."
         )
+    return system_text + code_change.PROMPT_NOTE
+
+
+def main() -> None:
+    parser = build_parser()
+    args = parser.parse_args()
+
+    workspace = args.workspace.resolve()
+    if not workspace.is_dir():
+        sys.exit(f"not a folder: {workspace}")
+
+    tools_obj = WorkspaceTools(workspace)
+    tools = tool_schemas()
+    packs = [] if args.no_packs else list(args.pack or ALL_PACKS)
+    registry = mount_packs(packs, workspace)
+    if registry is not None:
+        tools = tools + registry.schemas()
+    dispatch = build_dispatch(tools_obj, registry)
+    mounted = set(registry.names()) if registry is not None else set()
+    system_text = build_system_text(workspace, mounted)
 
     if args.provider == "company":
         try:

@@ -909,13 +909,16 @@ class TestGatedMountAssertion(unittest.TestCase):
     def test_every_gated_name_is_a_real_tool(self):
         # A stale name in GATED_TOOLS guards nothing. Every entry must
         # match a tool the chat can actually mount: a survey verb, one of
-        # the prep chat's write verbs, or the gated pack tool.
+        # the prep chat's write verbs, the gated pack tool, or one of the
+        # two gated code-change verbs.
+        import code_change
         import survey_tools
         sys.path.insert(0, str(Path(__file__).resolve().parents[2]
                                / "assembly"))
         import prep_tools
         real = ({t["name"] for t in survey_tools.tool_schemas()}
                 | {t["name"] for t in prep_tools.tool_schemas()}
+                | {t["name"] for t in code_change.tool_schemas()}
                 | {"convert_nesstar_to_dta"})
         self.assertEqual(rc.GATED_TOOLS - real, set())
 

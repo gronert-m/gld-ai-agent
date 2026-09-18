@@ -114,6 +114,9 @@ REQUIRED_PACKAGES = {
     # the answer comes from the bytes rather than from a list.
     "chardet": "chardet",
     "charset_normalizer": "charset-normalizer",
+    # The code-change tools of the prep chat run the tests with it. Without
+    # it, run_code_tests refuses and runs nothing.
+    "pytest": "pytest",
 }
 if sys.platform == "win32":
     # The Python COM driver for the .doc/.xls/.ppt upgrades. The bank

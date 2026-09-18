@@ -398,7 +398,27 @@ as evidence, and when to offer the Stata test of assembly.do.
 **Pipeline repository.** The folder that holds this pipeline: `Codes`,
 `Environment Prepping`, `wba`, and the `.md` files at its top, such as
 this glossary. The chat agent can read these files to explain what a step
-does. It cannot change them.
+does. It cannot change them in place. It can propose a code change.
+
+**Code change.** A change to the pipeline's own code that the prep agent
+or wba makes when a person asks. It goes to GitHub as a pull request, and
+it reaches the laptop only when the person pulls it.
+
+**Working copy.** The separate copy of the repository where the agent
+makes a code change: a git worktree outside the running checkout and
+outside the survey. The editing tools never change the running checkout.
+`run_code_tests` is different: it runs the agent's code with the user's
+rights. That code can change any file the user can change, the running
+checkout too, and it can read the saved GitHub sign-in.
+
+**Agent branch.** The branch of one code change, named `agent/<name>`.
+Only the code-change tools push to it.
+
+**Pull request.** GitHub's page that holds a code change until a person
+merges it. The agent opens one after a typed yes.
+
+**Merge target.** The branch a pull request merges into. The person names
+it and types it out. `main` is refused unless a setting allows it.
 
 **Secret.** A password, an API key, or a sign-in token: text that lets a
 program sign in as a person or a service. A file that holds a secret is

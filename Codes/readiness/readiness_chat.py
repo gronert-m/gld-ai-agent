@@ -38,6 +38,7 @@ import os
 import sys
 from pathlib import Path
 
+import code_change
 import gld_settings
 import survey_tools as survey_tools_mod
 import ui
@@ -436,10 +437,35 @@ merge, read the classification or the assembly plan, change the plan,
 assemble the datasets or test assembly.do in Stata, say it belongs to prep
 and point the person to it."""
 
+# One more sentence for the readiness stage. The code-change tools are
+# mounted in the prep stage and in wba, never here.
+READINESS_CODE_CHANGE_NOTE = """
+A change to the pipeline's own code belongs to harmonization-prep or wba.
+You have no tool for it here. Point the person to one of them."""
+
+
+def system_text_for(stage: str, has_survey: bool,
+                    code_changes: bool = False) -> str:
+    """The system prompt for one chat, by stage.
+
+    The prep stage adds its own note. It adds the code-change note only
+    when the chat mounts the code-change tools. The readiness stage adds
+    the stage note and one sentence that sends a code change to prep or
+    wba.
+    """
+    text = SYSTEM + (SURVEY_ADDENDUM if has_survey else "")
+    if stage == "readiness":
+        return text + READINESS_STAGE_NOTE + READINESS_CODE_CHANGE_NOTE
+    if has_survey:
+        text += prep_stage_note()
+    return text + (code_change.PROMPT_NOTE if code_changes else "")
+
+
 def build_tools(data_dir: Path | None, docs_dir: Path | None,
                 survey_root: Path | None = None,
                 doc_dir: Path | None = None,
-                stage: str = "prep"):
+                stage: str = "prep",
+                code_changes: bool = False):
     """Tool schemas plus a dispatch function, scoped to the given folders.
 
     With ``survey_root`` set, the survey tools are added: read-only access to
@@ -448,7 +474,10 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
     tools and answers them with a pointer to prep. "prep" carries the full
     prep chat. Neither stage has free-form Stata: run_stata,
     record_hypothesis and record_outcome answer with RETIRED_STATA_REPLY
-    in both.
+    in both. ``code_changes`` mounts the code-change tools, in the prep
+    stage only. Without it, and in the readiness stage, they answer with
+    code_change.STAGE_REPLY. The caller asks for them on purpose, so a
+    chat that only reads reports never carries them.
     """
 
     known: dict[str, Path] = {}
@@ -620,6 +649,17 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
     survey = None
     prep = None
     prep_names: frozenset[str] = frozenset()
+    code = None
+    if code_changes and stage != "readiness":
+        # The code-change tools. They touch nothing until a tool is called.
+        # The working copy must lie outside every folder of this survey.
+        code = code_change.CodeChangeTools(
+            avoid=tuple(p for p in (survey_root, data_dir, docs_dir, doc_dir)
+                        if p is not None),
+            metadata_dir=data_dir,
+            survey_id=(survey_tools_mod._survey_id_near(data_dir)
+                       if data_dir else ""))
+        tools = tools + code_change.tool_schemas()
     if survey_root is not None:
         survey = survey_tools_mod.SurveyTools(
             survey_root, metadata_dir=data_dir, docs_dir=docs_dir,
@@ -665,6 +705,10 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
             return RETIRED_STATA_REPLY
         if stage == "readiness" and name in PREP_STAGE_TOOLS:
             return PREP_STAGE_REPLY
+        if name in code_change.TOOL_NAMES:
+            if code is None:
+                return code_change.STAGE_REPLY
+            return code.dispatch(name, args)
         try:
             if name == "list_problems":
                 return list_problems()
@@ -1025,6 +1069,8 @@ GATED_TOOLS = frozenset({
     # The prep chat's gated verbs: three that write and the Stata test.
     "set_assembly_step", "run_assembly", "write_assembly_do",
     "test_assembly_do",
+    # The code-change verbs: a pull request, and a merge on GitHub.
+    "propose_code_change", "merge_code_change",
 })
 
 
@@ -1139,11 +1185,14 @@ def main() -> None:
                         help="the survey root folder; adds read-only tools "
                              "that open the survey's own files")
     parser.add_argument("--stage", choices=("prep", "readiness"),
-                        default="prep",
+                        default=None,
                         help="which pipeline stage opened this chat. "
                              "readiness removes the merge-investigation "
                              "verbs and answers them with a pointer to "
-                             "harmonization-prep.")
+                             "harmonization-prep. With no --stage the chat "
+                             "is a prep chat. Only --stage prep, as "
+                             "harmonization-prep passes it, also mounts the "
+                             "code-change tools.")
     parser.add_argument("--provider", choices=("company", "anthropic"),
                         default="company")
     args = parser.parse_args()
@@ -1155,13 +1204,14 @@ def main() -> None:
         if folder and not folder.is_dir():
             parser.error(f"{label}: not a folder: {folder}")
 
+    # The doc-check agent opens this chat with no --stage. It stays a prep
+    # chat as before, but the code-change tools need --stage prep by name.
+    stage = args.stage or "prep"
+    code_changes = args.stage == "prep"
     tools, dispatch = build_tools(args.data, args.docs, survey_root=args.survey,
-                                  doc_dir=args.doc_dir, stage=args.stage)
-    system_text = SYSTEM + (SURVEY_ADDENDUM if args.survey else "")
-    if args.stage == "readiness":
-        system_text += READINESS_STAGE_NOTE
-    elif args.survey:
-        system_text += prep_stage_note()
+                                  doc_dir=args.doc_dir, stage=stage,
+                                  code_changes=code_changes)
+    system_text = system_text_for(stage, bool(args.survey), code_changes)
 
     if args.provider == "company":
         try:
@@ -1175,7 +1225,7 @@ def main() -> None:
             sys.exit("the anthropic package is not installed "
                      "(pip install anthropic).")
 
-    stage_name = ("Readiness chat" if args.stage == "readiness"
+    stage_name = ("Readiness chat" if stage == "readiness"
                   else "Harmonization-prep agent")
     ui.banner(f"{stage_name} ({args.provider}, {runner.model}). "
               "Ask a question, or 'exit'.")
