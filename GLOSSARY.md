@@ -56,6 +56,18 @@ side-by-side into one wider dataset.
 samples or interview periods. Their columns can differ. A person stacks them
 into one longer dataset and keeps the source of each observation.
 
+**Classification.** What one dataset IS, in at most 20 characters, from a
+fixed list of words: a module word (`labor`, `educ`), a subset word
+(`over-15`, `household-only`), a period word (`january-only`, `q1-only`),
+or `all-in-one` for a survey delivered as one file. Two modules join as
+`educ & labor`. A module and a subset join as `labor over-15`.
+
+**Master.** The one dataset a person opens first when putting a survey
+together. Every other dataset is a **using** dataset. The classification
+table marks the master `M` and every using dataset `U`. The code chooses
+the master, not a model, so the same survey gives the same answer on
+every run.
+
 **Twin.** Two datasets with the same columns and the same people.
 A twin can represent either of these situations; answers help detect duplication,
 while survey documentation is needed to establish repeated interviews:
@@ -108,6 +120,12 @@ recorded in the data log as a decline.
 **Typed yes.** Nothing changes files without a person typing yes at
 the keyboard, one yes per action. Silence, a closed window, or an
 empty line always means no.
+
+**Repair call.** A second model call, sent when the first reply does not
+fit the schema the step asked for. It carries the errors and asks for a
+corrected answer. It is billable, and a step sends at most one of them,
+so a step that says it makes ONE call can cost two. The consent box says
+so before a person approves it.
 
 **Waiver.** A person's recorded decision that a finding is acceptable,
 with the reason. The file then shows `WA` on the screen. A waiver is

@@ -378,7 +378,7 @@ class TestFullLabelCompletion(unittest.TestCase):
                 mock.patch.object(prep.ui, "ask", side_effect=AssertionError("no keyboard")), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             code = prep.main([str(self.survey), "--fresh-workbook", "--labels-live",
-                              "--apply-proposed-labels",
+                              "--apply-proposed-labels", "--no-classify",
                               "--no-install", "--no-chat", "--no-short-paths"])
 
         self.assertEqual(["profile"] if adapter_fails else ["profile", "model"],
@@ -504,7 +504,8 @@ class TestCurrentRunResults(unittest.TestCase):
                 mock.patch.object(prep, "write_labels_to_workbook", self.workbook_writer), \
                 mock.patch.object(prep.subprocess, "run", return_value=mock.Mock(returncode=0)), \
                 contextlib.redirect_stdout(output):
-            args = [str(self.survey), "--no-labels", "--no-install"]
+            args = [str(self.survey), "--no-labels", "--no-classify",
+                    "--no-install"]
             code = prep.main(args + ([] if chat else ["--no-chat"]))
         return code, output.getvalue()
 

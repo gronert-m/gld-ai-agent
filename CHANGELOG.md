@@ -17,6 +17,129 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-17: Four corrections to the dataset classification step
+
+**Commit:** (stamped on the next push)
+
+**What changed.** A review of the new dataset classification step found four
+faults. All four are fixed, and each fix has a test that fails without it.
+
+1. A month held as a word picked the wrong master. A period column can hold
+   `January` instead of `1`. The code put the values in order by their
+   letters, so `April` came before `January`, and the earliest month lost.
+   The value is now read as a month, a quarter, a round or a number before
+   anything is compared. When the files of one group do not all sit on one
+   scale, for example one holds the month as a word and another holds it as
+   a number, the append rule now narrows nothing and prints no reason. The
+   same mixture used to stop the whole step with a message nobody can read.
+2. A raw variable name could still reach the screen. Each dataset's note
+   ends with the GLD concepts the dataset holds. A concept was dropped only
+   when every word in it was a raw variable name, so `vocational training
+   field in voc7` kept `voc7`. The note under the table then said `voc7` was
+   removed while `voc7` was three lines above it. A concept is now cleaned
+   word by word, exactly as a note is.
+3. A date column could hide the real slice marker. Only the first
+   period-named column was examined. A file with `week`, which holds many
+   values, in front of a constant `month` reported no period at all, and the
+   append rule silently did not fire. Every period-named column is now
+   examined, the constant one wins, and a column with more than 60 distinct
+   values is read as a date.
+4. A skipped step left the previous run's table on disk. The two report
+   files were removed only on the path that rewrote them at once. A run
+   with `--no-classify`, a declined question, no backend, or a broken
+   module left `dataset-classification.json` and `dataset-classification.md`
+   in place, where they read as today's table and could name datasets the
+   survey no longer holds. The removal now happens first, on every path.
+
+**Why it changed.** Faults 1 and 3 give a wrong master with nothing on the
+screen to show it. The master decides which file a person opens first, so a
+wrong one that looks right is worse than a step that says it cannot decide.
+Fault 2 breaks the one promise Angelo made about a note, that it names GLD
+concepts and not raw variable names. Fault 4 is the hazard the repo already
+guards for the label summary.
+
+**What you will see.** A survey whose month column holds a word now names the
+earliest month as the master. A survey whose files disagree about how they
+store the period gets a master from the next rule down, and the note says
+that rule instead of claiming an earliest period. No raw variable name
+appears in any note. A run that skips or declines this step leaves no
+classification table behind. The consent box gives the worst case: six sends
+for the one question, because a reply the schema refuses costs a repair
+call and a call that fails on the way is sent again.
+
+**A note on the tests.** 18 tests were added. No existing assertion changed.
+
+---
+
+## 2026-09-17: Prep says what each dataset is, and which one is the master
+
+**Commit:** (stamped on the next push)
+
+**What changed.** Harmonization-prep has a new step, dataset classification.
+It runs after the labels are written and before the summary board. It prints
+one table with four columns: dataset, classification, position, note.
+
+The classification says what the dataset is, in at most 20 characters. It is
+built from a fixed list of words in
+`Codes/assembly/classification_vocabulary.yaml`: module words such as `labor`
+and `educ`, subset words such as `over-15` and `household-only`, period words
+such as `january-only` and `q1-only`, and `all-in-one` for a survey delivered
+as a single file. Two modules join as `educ & labor`. A module and a subset
+join as `labor over-15`.
+
+A model picks the words. The code checks every word against that list. A word
+the list does not hold is kept, and the note says it is the model's own word.
+The step counts those words, so you can see which word the list is missing and
+add it.
+
+The position marks one dataset `M` for master and every other dataset `U` for
+using. The code chooses the master, not the model, so the same survey gives the
+same answer on every run. The rules run in this order: the earliest period of
+an append pair, then the file carrying the sampling variables, then the
+household level over the person level, then the bigger sample, then over-15
+over under-15, then the first file name.
+
+The note cell holds a number. The words sit under the table, one note per
+dataset, numbered in table order. Each note names about five GLD concepts. A
+note that carries a raw variable name loses that word, and a separate note says
+which words went.
+
+**Why it changed.** Before a person merges or appends a survey's datasets they
+must know what each file is and which one to open first. That knowledge lived
+in people's heads and in file names. The table writes it down, and the master
+rule writes down the order Angelo works in: append the period slices first,
+then merge.
+
+The master is computed in code on purpose. A model asked the same question
+twice can answer it twice differently, and the first file of an assembly is not
+a thing that may change between runs.
+
+**What you will see.** A new step on the screen, `dataset classification`, and
+a new row on the summary board. It asks before it spends, as the label step
+does. `--classify-live` answers yes without a keyboard. `--no-classify` skips
+the step and makes no model call.
+
+One model call covers the whole survey. The call sends metadata only: file
+names, row counts, variable names and their labels, how many categories each
+categorical variable has, and whether the file carries sampling variables,
+identifiers and a period variable. No data value and no category value is sent.
+
+The answer is kept on disk. Run prep again on an unchanged survey and the step
+says the answer came from the cache, makes no call, and costs nothing.
+
+Two new files land beside the other prep reports: `dataset-classification.json`
+and `dataset-classification.md`. The Markdown carries the same table and the
+same numbered notes as the screen.
+
+**A note on the tests.** Two test helpers in
+`Codes/readiness/tests/test_run_harmonization_prep.py`, `run_full` and
+`run_main`, now pass `--no-classify` on the command line they drive. That is
+the only change to them. No assertion in any existing test changed. Without
+the flag those runs would stop at the new question, because they drive the
+whole command without a keyboard.
+
+---
+
 ## 2026-09-17: Prep stops after the labels, and a value is no longer a label
 
 **Commit:** (stamped on the next push)

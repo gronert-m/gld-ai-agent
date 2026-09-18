@@ -28,7 +28,9 @@ The steps, in order:
   4. A billable model call proposes VARIABLE labels from the survey's own
      documents. It asks first. Category labels are never proposed.
   5. The accepted labels are written into blank workbook cells only.
-  6. The board prints what each step found.
+  6. A billable model call says what each dataset is. It asks first. The
+     code, not the model, marks one dataset the master.
+  7. The board prints what each step found.
 
 It writes into the SAME metadata folder harmonization-readiness uses, so
 both commands share one data log and one doc log per survey.
@@ -602,6 +604,162 @@ def proposals_row(sure: int, unsure: int, failed: int, datasets: int,
     return ("FAIL" if failed else "ok"), finding
 
 
+def classification_plan(*, enabled: bool, explicit: bool,
+                        backend: str | None, datasets: int
+                        ) -> tuple[str, list[str], str]:
+    """What the classification step should do, and what to say first.
+
+    The same contract as model_steps_plan in run_readiness: the action is
+    "skip", "ask" or "run", where "run" means the flag was given by hand
+    and that is already the consent. ``lines`` is said once, in full, and
+    ``short`` is the same reason in a few words, for the board row.
+    """
+    if not enabled:
+        return "skip", ["--no-classify was given: no model call was made."], \
+            "--no-classify was given"
+    if backend is None:
+        return "skip", ["no model backend, so this step is skipped."], \
+            "no model backend"
+    if not datasets:
+        return "skip", ["there is no .dta to classify."], "no .dta to classify"
+    lines = [
+        f"This step sends data to {backend} and the call is BILLABLE.", "",
+        f"  1. Say what each of the {datasets} dataset(s) is, in at most 20 "
+        "characters, and what it holds. ONE call for the whole survey.",
+        "",
+        "The metadata only: file names, row counts, variable names and "
+        "labels, and how many categories each categorical variable has. "
+        "No data value is sent.",
+        "",
+        "The answer is kept. The same survey, unchanged, costs nothing "
+        "on the next run.",
+        "",
+        "One call is the question. A reply the schema refuses costs a "
+        "repair call, and a call that fails on the way is sent again. "
+        "The worst case is six sends for this one question.",
+    ]
+    return ("run" if explicit else "ask"), lines, ""
+
+
+def classification_row(result: dict) -> tuple[str, str]:
+    """The board row for the classification step."""
+    status = result.get("status")
+    if status == "no_datasets":
+        return "skip", "no .dta to classify"
+    if status == "model_call_failed":
+        return "FAIL", "the model call failed"
+    if status == "model_output_invalid":
+        return "FAIL", "the model's answer did not fit the schema"
+    if status == "answer_refused":
+        errors = result.get("errors") or [""]
+        return "FAIL", f"answer refused: {errors[0]}"
+    if status != "classified":
+        return "FAIL", f"unexpected status {status}"
+    free = " (from the cache, no call)" if result.get("cache_hits") else ""
+    finding = (f"{len(result.get('rows', []))} dataset(s), master "
+               f"{result.get('master')}{free}")
+    reason = result.get("review_reason") or ""
+    if reason:
+        return "review", finding + "; " + reason
+    return "ok", finding
+
+
+# The two files the classification step writes, named here as well as in
+# the step itself. A run that skips the step still has to remove them,
+# and that has to work when the step's own module will not import, so
+# this list cannot come from the module. A test holds the two lists
+# together.
+CLASSIFICATION_OUTPUTS = ("dataset-classification.json",
+                          "dataset-classification.md")
+
+_CLASSIFICATION_MODULE = None
+
+
+def classification_module():
+    """The dataset classification module, imported once, or None.
+
+    Imported through a function so the step can report a broken
+    environment as one board row instead of stopping the whole run.
+    """
+    global _CLASSIFICATION_MODULE
+    if _CLASSIFICATION_MODULE is None:
+        assembly = str(CODES / "assembly")
+        if assembly not in sys.path:
+            sys.path.insert(0, assembly)
+        try:
+            import dataset_classification  # noqa: PLC0415
+        except Exception:  # noqa: BLE001 - reported by the caller
+            return None
+        _CLASSIFICATION_MODULE = dataset_classification
+    return _CLASSIFICATION_MODULE
+
+
+def classify_the_datasets(survey: Path, stata_dir: Path | None,
+                          metadata_dir: Path, backend: str | None,
+                          args: argparse.Namespace) -> None:
+    """Name every dataset, mark one master, and print the table.
+
+    The model says what each dataset IS. The master is chosen by a rule
+    in the code, so two runs on one survey give the same answer.
+    """
+    # The table from an earlier run goes first, on every path. A report
+    # left on disk reads as today's table, and it can name datasets this
+    # survey no longer holds.
+    try:
+        _remove_current_outputs(metadata_dir, CLASSIFICATION_OUTPUTS)
+    except OSError as exc:
+        name = Path(getattr(exc, "filename", "") or "").name
+        print(f"   The classification table from an earlier run could not "
+              f"be removed: {type(exc).__name__} on {name or 'it'}.")
+
+    classify_live = getattr(args, "classify_live", None)
+    enabled = classify_live is not False
+    explicit = classify_live is True
+    module = classification_module()
+    datasets = sorted(stata_dir.glob("*.dta")) if stata_dir else []
+    if module is None:
+        ui.step("dataset classification")
+        print("   skipped: the module could not be imported.")
+        board_row("FAIL" if explicit else "skip", "dataset classification",
+                  "module could not be imported")
+        return
+    action, lines, short = classification_plan(
+        enabled=enabled, explicit=explicit, backend=backend,
+        datasets=len(datasets))
+    approved = step_consent(action, lines, "dataset classification")
+    if not approved:
+        board_row("FAIL" if explicit and backend is None else "skip",
+                  "dataset classification", short or "not confirmed")
+        return
+
+    started = time.perf_counter()
+    try:
+        adapter = module.build_adapter(backend)
+    except Exception as exc:  # noqa: BLE001 - a broken backend is one row
+        print(f"   dataset classification FAILED to start: "
+              f"{type(exc).__name__}: {exc}")
+        board_row("FAIL", "dataset classification",
+                  f"could not start: {type(exc).__name__}")
+        return
+    try:
+        result = module.run(survey, stata_dir, metadata_dir, adapter)
+    except Exception as exc:  # noqa: BLE001 - reported, never a crash
+        print(f"   dataset classification FAILED: {type(exc).__name__}: {exc}")
+        board_row("FAIL", "dataset classification",
+                  f"failed: {type(exc).__name__}")
+        return
+    if result.get("status") == "classified":
+        module.render(result, ui)
+        if result.get("cache_hits"):
+            ui.styled("   The answer came from the cache. No model call was "
+                      "made, and this step cost nothing.", "dim")
+    else:
+        for error in result.get("errors") or []:
+            print(f"   {error}")
+    mark, finding = classification_row(result)
+    board_row(mark, "dataset classification", finding,
+              format_elapsed(time.perf_counter() - started))
+
 
 def build_chat_command(metadata_dir: Path, docreview_dir: Path, survey: Path,
                        provider: str, *, stage: str = "prep") -> list[str]:
@@ -656,6 +814,16 @@ def main(argv: list[str] | None = None) -> int:
                              "consent, so it does not ask")
     parser.add_argument("--no-labels", dest="labels_live", action="store_false",
                         help="skip the label proposals; makes no model call")
+    parser.add_argument("--classify-live", dest="classify_live",
+                        action="store_true",
+                        help="classify the datasets against the live model "
+                             "backend. On by default, and it asks first "
+                             "because the call is billable. Passing this flag "
+                             "IS the consent, so it does not ask")
+    parser.add_argument("--no-classify", dest="classify_live",
+                        action="store_false",
+                        help="skip the dataset classification; makes no "
+                             "model call")
     parser.add_argument("--workbook", default=None,
                         help="the harmonizer workbook to write the proposed "
                              "labels into. Only needed when the survey holds "
@@ -668,11 +836,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="disable the temporary Windows output-folder drive alias")
     parser.add_argument("--provider", choices=("company", "anthropic"),
                         default="company", help="which model answers the agent")
-    parser.set_defaults(labels_live=None)
+    parser.set_defaults(labels_live=None, classify_live=None)
     args = parser.parse_args(argv)
-    if args.profiles_only and (args.labels_live or args.apply_proposed_labels):
-        parser.error("--profiles-only cannot be combined with --labels-live "
-                     "or --apply-proposed-labels")
+    if args.profiles_only and (args.labels_live or args.apply_proposed_labels
+                               or args.classify_live):
+        parser.error("--profiles-only cannot be combined with --labels-live, "
+                     "--apply-proposed-labels or --classify-live")
     if args.fresh_workbook and args.workbook:
         parser.error("--fresh-workbook cannot be combined with --workbook; "
                      "label completion must target the newly built workbook")
@@ -942,9 +1111,9 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
                                  if durable_out_root != out_root else None,
                                  **write_options)
 
-    # The next build adds step 6, dataset classification, here, and the
-    # summary below becomes step 7. It names each dataset, marks one
-    # master and the using files, and says what each dataset holds.
+    # -- dataset classification (billable) ----------------------------------
+    classify_the_datasets(survey, _find_stata_dir(survey), metadata_dir,
+                          backend, args)
 
     ui.step("summary")
     print_board()

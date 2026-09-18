@@ -1,0 +1,163 @@
+# The words a dataset classification may use.
+#
+# The classification of one dataset is at most 20 characters. It is built
+# from the words below. Two modules join with " & ". A module and a subset
+# join with a space, for example "labor over-15".
+#
+# The code checks the model's answer against these lists. An unknown word
+# is KEPT, and the dataset's note says it is the model's own word. The
+# result counts the unknown words, so a reader sees what this file misses.
+# Add the missing word here when the count grows.
+#
+# The file also carries gld_concepts. That list is not part of a
+# classification. It names the GLD concepts a note may use even when the
+# dataset carries a raw variable with the same name.
+
+# What the dataset is about.
+modules:
+  - labor
+  - educ
+  - demog
+  - income
+  - migration
+  - health
+  - housing
+  - agri
+
+# Which part of the sample the dataset holds.
+subsets:
+  - males-only
+  - females-only
+  - over-15
+  - under-15
+  - urban-only
+  - rural-only
+  - person-only
+  - household-only
+
+# Which period the dataset holds. A round takes a number: round-1,
+# round-2, and so on. The pattern below accepts any whole number.
+periods:
+  - q1-only
+  - q2-only
+  - q3-only
+  - q4-only
+  - january-only
+  - february-only
+  - march-only
+  - april-only
+  - may-only
+  - june-only
+  - july-only
+  - august-only
+  - september-only
+  - october-only
+  - november-only
+  - december-only
+period_patterns:
+  - "round-(\\d+)"
+
+# One file that holds the whole survey.
+whole:
+  - all-in-one
+
+# How two modules join, and how long the whole string may be.
+join: " & "
+max_length: 20
+
+# The GLD concepts a note may name. A word in a note that is also a raw
+# variable name of that dataset is dropped, unless it is on this list.
+gld_concepts:
+  - age
+  - sex
+  - urban
+  - subnatid
+  - hsize
+  - relationharm
+  - marital
+  - eye_dsablty
+  - migrated
+  - migrated_years
+  - migrated_from_cat
+  - school
+  - literacy
+  - educy
+  - educat7
+  - educat5
+  - educat4
+  - vocational
+  - vocational_type
+  - vocational_length
+  - vocational_field
+  - lstatus
+  - potential_lf
+  - underemployment
+  - nlfreason
+  - unempldur
+  - empstat
+  - ocusec
+  - industry
+  - industrycat10
+  - industrycat4
+  - occup
+  - occup_skill
+  - wage_no_compen
+  - unitwage
+  - whours
+  - contract
+  - healthins
+  - socialsec
+  - union
+  - firmsize
+  - empstat_2
+  - industry_2
+  - occup_2
+  - wage_2
+  - t_hours_total
+  - t_wage_total
+  - njobs
+  - weight
+  - psu
+  - strata
+  - hhid
+  - pid
+  - wave
+  - visit
+  - month
+  - quarter
+  - year
+  # The plain words for the same concepts. A note that says "wage" or
+  # "education" is naming the concept, and a dataset that happens to
+  # spell a column that way is not a reason to drop the word.
+  - wage
+  - wages
+  - earnings
+  - hours
+  - education
+  - schooling
+  - training
+  - employment
+  - unemployment
+  - industry
+  - occupation
+  - income
+  - migration
+  - health
+  - housing
+  - agriculture
+  - region
+  - rural
+  - household
+  - households
+  - person
+  - persons
+  - member
+  - members
+  - sector
+  - job
+  - jobs
+  - contract
+  - status
+  - size
+  - weights
+  - round

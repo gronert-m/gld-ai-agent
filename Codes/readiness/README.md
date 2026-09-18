@@ -115,12 +115,29 @@ runs it anyway, and says so.
    workbook cells only. A label the survey already carries is never
    overwritten, and every row gets a `label_source` column. Raw `.dta` files
    are not touched.
-5. **chat** explains the current reports in a read-only session, unless
+5. **dataset classification** asks whether to spend, then makes ONE model
+   call for the whole survey and prints a table: dataset, classification,
+   position, note. The classification says what the dataset is in at most 20
+   characters, from the vocabulary in
+   `Codes/assembly/classification_vocabulary.yaml`. The position marks one
+   master (`M`) and every other file as used (`U`). The master is chosen by a
+   rule in the code, never by the model, so two runs on one survey give the
+   same answer. The note cell holds a number and the words sit under the
+   table. `--classify-live` authorizes the call; `--no-classify` skips the
+   step. The answer is kept on a hash of the payload, so an unchanged survey
+   costs nothing on the next run. The payload carries metadata only: file
+   names, row counts, variable names and labels, how many categories each
+   categorical variable has, and whether the file carries sampling
+   variables, keys and a period variable. No data value is sent. One call
+   is the question, a reply the schema refuses costs a repair call, and a
+   call that fails on the way is sent again, so the worst case is six
+   sends for the one question. The step writes
+   `dataset-classification.json` and `dataset-classification.md` beside
+   the other prep outputs, and it removes the pair an earlier run wrote
+   before it does anything else, so a skipped or declined step never
+   leaves yesterday's table reading as today's.
+6. **chat** explains the current reports in a read-only session, unless
    `--no-chat` was given.
-
-A later build adds one more step after the labels, dataset classification. It
-names each dataset, marks one master and the using files, and says in a few
-words what each dataset holds.
 
 ### What a category label is
 
