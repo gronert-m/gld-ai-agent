@@ -117,8 +117,9 @@ DATA_REPORTS = {
     "document_label_proposals.md",
     "apply_labels_FROM_DOCS_PROPOSED.do",
     "label-summary.md",
-    # The chat's own investigation record: every hypothesis, run, and
-    # outcome, per the merge investigation playbook.
+    # The investigation record an earlier chat wrote with the retired
+    # record_hypothesis and record_outcome verbs. Nothing writes it now,
+    # but an old record stays readable so no finding is lost.
     "merge_investigations.json",
     "merge_investigations.md",
 }
@@ -284,27 +285,24 @@ conversion_history.json, and a provenance entry in manual_conversions.json
 that data-check reads and re-checks against the container's hash. Point the
 user at those files rather than describing the conversion from memory.
 
-The merge investigation loop. When a dataset cannot be joined to the
-others on its face, the playbook applies: read it FIRST with read_contract
-merge_playbook and follow its steps in order. The short shape: describe the candidate key
-columns in both files with run_stata before proposing anything; record
-every hypothesis with record_hypothesis BEFORE its run, with non-shape
-evidence (a label, questionnaire text, a lookup shape); run the merge with
-run_stata and read the _merge tabulation; a person-level merge also needs
-its falsification measurement; close every hypothesis with record_outcome,
-verified or dead end alike. The bound is three hypotheses per pair;
-record_hypothesis refuses the fourth unless the person explicitly said to
-continue. A verified merge becomes a log_proposal with the measured
-caveats.
-run_stata runs Stata in batch under the guard: the raw Data folders are
-set read-only for the run, the working folder is the Work scratch, the
-code is linted and every flagged line is named, and the person at the
-keyboard sees the full code (or the do-file plus its sha256) and must
-type yes for every single run. Stata can still write files inside the
-scratch; the run log records the code hash, the files created, and the
-before/after inventory of the survey tree. The exit code is
-informational: read the r() codes and the log. You never call run_stata
-unless the user asked to run or measure something in Stata this session."""
+Datasets that do not join on their face. Read the playbook first with
+read_contract merge_playbook, and follow its steps in order. Explore the
+data only with the Python tools: profile_dataset, describe_datasets,
+measure_key, explain_duplicates, compare_columns and read_pipeline_file.
+They are free and local, they return counts and names and never a data
+value, and they ask the person nothing. Use them as often as the question
+needs. Give the evidence for a join in words: a variable label,
+questionnaire text, or the shape of a lookup file, and the counts you
+measured. A shape overlap alone is not evidence.
+
+You have no free-form Stata. You never write Stata code to describe,
+codebook, tabulate or merge a file; the Python tools measure all of that
+without a question to the person. Stata runs in one place only:
+test_assembly_do, in the prep stage, at the end. It needs the assembly
+plan, assembly.do and the assembled dataset that run_assembly saved. It
+runs that assembly.do once in Stata behind one typed yes and says whether
+Stata's dataset matches the Python one. Offer it when the plan is final
+and the person wants the do-file proven; do not call it on your own."""
 
 
 # ---------------------------------------------------------------------------
@@ -348,9 +346,10 @@ CONTRACTS = {
     # against docreview/contracts.py on 2026-09-11).
     "merge_playbook": ("merge_investigation_playbook.md",
                        "the step-by-step playbook for singleton datasets "
-                       "and unproven merges: describe first, evidence "
-                       "before hypothesis, bounded runs, both outcomes "
-                       "documented"),
+                       "and unproven merges: measure with the Python "
+                       "tools, evidence before a proposal, both outcomes "
+                       "said, and Stata only through test_assembly_do at "
+                       "the end"),
 }
 CONTRACT_CHARS = 40_000
 
@@ -383,19 +382,32 @@ def read_contract(which: str) -> str:
 ASSEMBLY_TOOLS = ("read_classification", "read_assembly_plan",
                   "describe_datasets", "measure_key", "explain_duplicates",
                   "compare_columns", "set_assembly_step", "run_assembly",
-                  "write_assembly_do")
+                  "write_assembly_do", "test_assembly_do")
 
-# The merge-investigation verbs and the assembly verbs belong to
-# harmonization-prep. A chat opened from the readiness stage knows that stage
-# exists and never starts its work: readiness decides whether the survey can
-# be harmonized.
-PREP_STAGE_TOOLS = frozenset(
-    {"run_stata", "record_hypothesis", "record_outcome"} | set(ASSEMBLY_TOOLS))
+# The assembly verbs belong to harmonization-prep. A chat opened from the
+# readiness stage knows that stage exists and never starts its work:
+# readiness decides whether the survey can be harmonized.
+PREP_STAGE_TOOLS = frozenset(ASSEMBLY_TOOLS)
 PREP_STAGE_REPLY = (
     "that belongs to harmonization-prep, the next stage. Readiness decides "
     "whether this survey can be harmonized. Identifying keys, testing "
     "merges, reading the classification and the assembly plan, changing the "
-    "plan, assembling the datasets and running Stata belong to prep.")
+    "plan, assembling the datasets and testing assembly.do in Stata belong "
+    "to prep.")
+
+# The free-form Stata verb and the two verbs of its merge loop are retired
+# in BOTH stages. Angelo did not want to type yes for describe, codebook
+# and duplicates report, which the Python tools measure without a
+# question. A model that still asks for one of these names gets this
+# reply and no tool runs.
+RETIRED_STATA_TOOLS = frozenset({"run_stata", "record_hypothesis",
+                                 "record_outcome"})
+RETIRED_STATA_REPLY = (
+    "that tool is retired. Measure with the Python tools: profile_dataset, "
+    "describe_datasets, measure_key, explain_duplicates and compare_columns. "
+    "They are free and ask nothing. Stata runs only through "
+    "test_assembly_do, which runs assembly.do once at the end of prep and "
+    "compares its result with the Python assembled dataset.")
 
 
 def prep_stage_note() -> str:
@@ -421,8 +433,8 @@ and writes assembly.do. It ends in its own agent, which reads those two
 tables and can change the plan. You may tell a person what prep will do
 there; you never start that work here. When asked to inspect keys, test a
 merge, read the classification or the assembly plan, change the plan,
-assemble the datasets or run Stata, say it belongs to prep and point the
-person to it."""
+assemble the datasets or test assembly.do in Stata, say it belongs to prep
+and point the person to it."""
 
 def build_tools(data_dir: Path | None, docs_dir: Path | None,
                 survey_root: Path | None = None,
@@ -432,9 +444,11 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
 
     With ``survey_root`` set, the survey tools are added: read-only access to
     the files inside that folder, plus the proposals log. ``stage`` names the
-    pipeline stage that opened the chat: "readiness" removes the
-    merge-investigation verbs and answers them with a pointer to prep.
-    "prep" carries the full prep chat.
+    pipeline stage that opened the chat: "readiness" removes the prep
+    tools and answers them with a pointer to prep. "prep" carries the full
+    prep chat. Neither stage has free-form Stata: run_stata,
+    record_hypothesis and record_outcome answer with RETIRED_STATA_REPLY
+    in both.
     """
 
     known: dict[str, Path] = {}
@@ -633,8 +647,9 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
             ui.warn(f"GLD audit pack not mounted: no folder {TOOLS_DIR}")
         if stage != "readiness":
             # The prep chat's own tools: the two tables the prep run wrote,
-            # the three counting tools, and the three gated verbs that change
-            # the plan, run it and write the do-file. A broken module fails
+            # the three counting tools, the three gated verbs that change
+            # the plan, run it and write the do-file, and the gated Stata
+            # test of assembly.do. A broken module fails
             # loudly here, because a prep session without them is not the
             # session the person asked for.
             if str(ASSEMBLY_DIR) not in sys.path:
@@ -646,6 +661,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
             tools = tools + prep_tools_mod.tool_schemas()
 
     def dispatch(name: str, args: dict) -> str:
+        if name in RETIRED_STATA_TOOLS:
+            return RETIRED_STATA_REPLY
         if stage == "readiness" and name in PREP_STAGE_TOOLS:
             return PREP_STAGE_REPLY
         try:
@@ -743,28 +760,6 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                 if name == "search_document":
                     return survey.search_document(
                         str(args.get("path", "")), str(args.get("phrase", ""))
-                    )
-                if name == "run_stata":
-                    return survey.run_stata(
-                        str(args.get("code") or ""),
-                        str(args.get("do_file") or ""),
-                        str(args.get("sha256") or ""),
-                        args.get("timeout_minutes"),
-                    )
-                if name == "record_hypothesis":
-                    return survey.record_hypothesis(
-                        str(args.get("pair", "")),
-                        str(args.get("hypothesis", "")),
-                        str(args.get("evidence", "")),
-                        args.get("override", False),
-                    )
-                if name == "record_outcome":
-                    return survey.record_outcome(
-                        str(args.get("pair", "")),
-                        args.get("number"),
-                        str(args.get("outcome", "")),
-                        str(args.get("measurement", "")),
-                        str(args.get("code_sha256") or ""),
                     )
             if prep is not None and name in prep_names:
                 return prep.dispatch(name, args)
@@ -1025,10 +1020,11 @@ def turn_responses(client, model, state, tools, dispatch) -> str:
 GATED_TOOLS = frozenset({
     "waive", "revoke_waiver", "rename_file", "move_file", "create_folder",
     "convert_document", "split_pdf", "merge_pdfs", "apply_proposed_action",
-    "promote_doc", "apply_label_proposals", "run_doc_check", "run_stata",
+    "promote_doc", "apply_label_proposals", "run_doc_check",
     "convert_nesstar_to_dta",
-    # The prep chat's three write verbs.
+    # The prep chat's gated verbs: three that write and the Stata test.
     "set_assembly_step", "run_assembly", "write_assembly_do",
+    "test_assembly_do",
 })
 
 

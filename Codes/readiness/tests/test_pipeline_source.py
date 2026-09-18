@@ -717,8 +717,7 @@ class TestTheChatMountsThem(unittest.TestCase):
                    "move_file", "convert_document", "create_folder",
                    "split_pdf", "merge_pdfs", "apply_proposed_action",
                    "promote_doc", "apply_label_proposals", "run_doc_check",
-                   "rerun_check", "assess_readiness", "run_stata",
-                   "record_hypothesis", "record_outcome")
+                   "rerun_check", "assess_readiness")
 
         def no_question(*args, **kwargs):
             raise AssertionError("a read-only tool asked a question")

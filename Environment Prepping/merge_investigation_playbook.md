@@ -2,15 +2,20 @@
 
 This playbook tells the harmonization-prep agent, and any person, how to
 investigate a merge nobody has settled yet. The rule behind every step: a
-merge verdict earned by RUNNING the merge replaces a verdict guessed from
-value shapes or file names.
+merge verdict comes from a measurement. A guess from value shapes or file
+names is not a verdict.
+
+The agent measures with the Python tools. They are free and local, they
+return counts, column types and names and never a data value, and they ask
+the person nothing. The agent has no free-form Stata. Stata runs in one
+place only: `test_assembly_do`, at the end, on the finished assembly.do.
 
 This file lives beside the frozen contracts, but it is not one of them.
 `load_contracts` reads only its 11 named files, so this file joins no
 contracts fingerprint and invalidates no answer cache. That was verified
 against `Codes/docreview/contracts.py` before this file was created.
 
-## When the loop starts
+## When the investigation starts
 
 Start an investigation when a person asks how two of the survey's datasets
 join, and the answer is not written down anywhere. A file the survey's
@@ -21,80 +26,91 @@ investigated.
 
 ### 1. Read what is already known
 
-Read `merge_investigations.json`. An earlier session may have recorded the
-same hypothesis and its outcome. Never repeat a documented dead end.
+Read the assembly plan with `read_assembly_plan` and the classification
+with `read_classification`. An earlier chat may have left
+`merge_investigations.json` in the metadata folder; read it with
+`read_report` when it is there. Never repeat a documented dead end.
 
-### 2. Describe first
+### 2. Measure the candidate key columns with Python
 
 Before you propose anything, learn the candidate key columns in both
-files with `run_stata`: `describe`, `codebook` on the candidates, and
-`duplicates report` on the candidate key. Every run needs its own typed
-yes, so keep each run small and purposeful. Do not propose a merge from
-memory of the file names.
+files with the Python tools:
 
-### 3. Record the hypothesis, with evidence, BEFORE the run
+- `describe_datasets` gives the columns, their labels and types, the
+  level of each dataset and whether a key may use each column.
+- `profile_dataset` gives a profile of one file.
+- `measure_key` counts the rows, the distinct combinations and the
+  duplicates of one candidate key.
+- `explain_duplicates` says why a key leaves duplicates and which allowed
+  column would split them.
+- `compare_columns` says how one column looks on each side of a join:
+  the types, the leading zeros, and how many values the two sides share.
+- `read_pipeline_file` shows how a step of the pipeline works.
 
-Call `record_hypothesis` before any merge runs. The hypothesis names the
-direction and the key, for example "merge m:1 on fsu segment hhno". The
-evidence field is required, and it must be non-shape evidence: a
-variable label, questionnaire text, or the shape of a lookup file. A
-value-shape overlap alone is not evidence; it is what the static check
-already measured and found insufficient.
+These tools ask nothing, so use them as often as the question needs. Do
+not propose a merge from memory of the file names.
 
-### 4. Run the merge and measure it
+### 3. Give the evidence before the proposal
 
-Run the merge with `run_stata` and read the `_merge` tabulation:
-matched, master-only, using-only. Load data with absolute `use` paths,
-keep every `save` inside a `tempfile` macro, and never write into the
-raw Data folders; the guard enforces this and refuses flagged lines.
-The exit code is informational. Read the r() codes and the log.
+Say the proposed join, its direction and its key, for example "merge m:1
+on fsu segment hhno". Give the evidence for it: a variable label,
+questionnaire text, or the shape of a lookup file, together with the
+counts you measured. A value-shape overlap alone is not evidence.
+
+### 4. Measure the join before it enters the plan
+
+`set_assembly_step` runs the changed plan in Python before it asks the
+person. It measures the matched rows, the rows on one side only, and the
+cardinality of every step, and it refuses a change that makes a join m:m.
+Propose the change first. Call `set_assembly_step` only when the person
+asked for it, and read the measured result back to them.
 
 ### 5. Falsify a person-level merge
 
-A person-level merge can match on a wrong key and still look clean in
-`_merge`. So a person merge is verified only after a falsification
-measurement: pick a column both files share that is NOT in the key, and
-measure that it agrees across matched rows. Put the result in the
-measurement field of `record_outcome`. Without it, the merge is not
+A person-level merge can match on a wrong key and still look clean. So a
+person merge is verified only after a falsification measurement: pick a
+column both files share that is NOT in the key, and measure with
+`compare_columns` that the two sides agree. Without it, the merge is not
 verified.
 
-### 6. Stay inside the bound
+### 6. Say both outcomes
 
-The bound is three hypotheses per pair. `record_hypothesis` refuses the
-fourth. Only the person at the keyboard can lift the bound, by saying so
-in the conversation; only then is `override=true` justified. Each run
-also has its own typed yes, so the person paces the loop.
+Say what was found, whichever way it went:
 
-### 7. Document both outcomes
-
-Close every hypothesis with `record_outcome`, whichever way it went:
-
-- **Verified.** Record the measured counts and caveats, for example
+- **Verified.** Give the measured counts and caveats, for example
   "merges m:1 on fsu+segment+hhno; 3% of person rows unmatched, all in
-  one district". Then record the finding with `log_proposal`, caveats
+  one district". Record the finding with `log_proposal`, caveats
   included. A person decides what to do with it.
-- **Dead end.** Record what was tried and what the log said, so the next
-  person does not repeat the hunt.
+- **Dead end.** Say what was tried and what the measurement showed, and
+  record it with `log_proposal`, so the next person does not repeat the
+  hunt.
 
-`merge_investigations.json` and its rendered `merge_investigations.md`
-in the metadata folder are the record. An investigation with no recorded
-outcome is unfinished work.
+### 7. Test assembly.do in Stata, once, at the end
+
+When the plan is final, `write_assembly_do` has written assembly.do from
+it, and `run_assembly` has saved the Python assembled dataset, offer
+`test_assembly_do`. It runs that assembly.do once in Stata, behind one
+typed yes, and compares Stata's dataset with the Python one: the rows,
+the columns, and the values of each shared column. It answers "match",
+or it names the columns that differ and how many rows differ in each, or
+it gives Stata's error code and the log lines that name the error. A
+difference means the do-file and the Python run do not do the same
+thing. Read the step that makes the named columns.
 
 ## The within-file study
 
 Some investigations have one member, not a pair. The padded hierarchical
 id case is one: the question is what the padding means, not how two
-files join. Record it the same way, with the single file as the pair
-name. The runs are `duplicates report` on the padded key and a distinct
-count of the padded versus destrung values. The conclusion is the
-documented outcome.
+files join. Measure it with `measure_key` on the padded key and with
+`compare_columns` for the leading zeros. The conclusion is the finding
+you record.
 
-## What the loop never does
+## What the investigation never does
 
-- It never writes into the raw Data folders. The guard sets them
-  read-only for every run, and every file a run creates lands in the
-  Work scratch, where the run log inventories it.
+- It never runs free-form Stata. The Python tools measure the data, and
+  Stata runs only through `test_assembly_do`.
+- It never writes into the raw Data folders. `test_assembly_do` sets them
+  read-only for its run, and it writes one scratch dataset under Work.
 - It never changes the static check's verdicts or issues. A verified
   merge the static check missed is presented as the finding it is.
-- It never runs a hypothesis that was not recorded first, and it never
-  records a hypothesis without evidence.
+- It never proposes a join without the evidence and the measurement.

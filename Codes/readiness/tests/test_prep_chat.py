@@ -174,7 +174,12 @@ class TestTheStageRule(unittest.TestCase):
 
         _, dispatch = self.tools("prep")
         keyboard = Keyboard("no")
-        with mock.patch.object(prep_tools.ui, "ask", keyboard):
+        # test_assembly_do looks for Stata before it asks. A stand-in path
+        # lets it reach its gate on a machine with no Stata; the typed no
+        # means nothing runs it.
+        with mock.patch.object(prep_tools.ui, "ask", keyboard), \
+                mock.patch.object(prep_tools.PrepTools, "_stata_exe",
+                                  return_value="/no/stata/needed"):
             for name in prep_tools.TOOL_NAMES:
                 args = {}
                 if name == "measure_key":

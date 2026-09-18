@@ -889,11 +889,11 @@ class TestGatedMountAssertion(unittest.TestCase):
 
     def test_a_gated_tool_is_refused_by_name(self):
         tools = [{"name": "list_problems"}, {"name": "waive"},
-                 {"name": "run_stata"}]
+                 {"name": "test_assembly_do"}]
         with self.assertRaises(ValueError) as caught:
             rc.assert_no_gated_tools(tools)
         self.assertIn("waive", str(caught.exception))
-        self.assertIn("run_stata", str(caught.exception))
+        self.assertIn("test_assembly_do", str(caught.exception))
         self.assertNotIn("list_problems", str(caught.exception))
 
     def test_plain_name_strings_work_too(self):
@@ -1032,8 +1032,9 @@ class TestTheStageScope(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             survey = self._survey(Path(tmp))
             _, dispatch = rc.build_tools(None, None, survey_root=survey)
-            answer = dispatch("record_hypothesis", {})
+            answer = dispatch("read_assembly_plan", {})
             self.assertNotEqual(answer, rc.PREP_STAGE_REPLY)
+            self.assertIn("no metadata folder", answer)
 
     def test_the_stage_note_is_added_only_for_readiness(self) -> None:
         self.assertIn("harmonization-prep", rc.READINESS_STAGE_NOTE)

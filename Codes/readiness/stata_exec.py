@@ -1,4 +1,8 @@
-"""The guarded Stata runner behind the run_stata verb and the verification pass.
+"""The guarded Stata runner behind the prep chat's test_assembly_do.
+
+The chat has no free-form Stata. The agent explores the data with the
+Python tools, and Stata runs only one file: assembly.do, at the end, when
+test_assembly_do checks it against the Python assembled dataset.
 
 ``run_guarded`` runs one piece of Stata code against one survey and returns a
 result dict. The guard has five parts, per amendment 1 of the design of
@@ -86,8 +90,33 @@ PREFIXES = {"quietly", "quiet", "qui", "capture", "capt", "cap",
             "noisily", "nois", "noi", "n", "version"}
 
 
-def _work_folder(survey_root: Path) -> Path:
-    """The Work folder the scratch belongs in, created when missing.
+def find_stata_exe() -> str:
+    """Where Stata lives: the STATA_EXE setting, then the macOS default.
+
+    Returns "" when neither is a file. The caller says so plainly and
+    runs nothing.
+    """
+    import gld_settings  # noqa: PLC0415 - read only when Stata is needed
+
+    exe = str(gld_settings.get("STATA_EXE", "") or "").strip()
+    if exe and Path(exe).is_file():
+        return exe
+    mac = Path("/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp")
+    return str(mac) if mac.is_file() else ""
+
+
+def scratch_folder(survey_root: str | Path,
+                   scratch_name: str = DEFAULT_SCRATCH_NAME) -> Path:
+    """The scratch folder run_guarded uses. Nothing is created here.
+
+    A caller shows this path in its confirmation panel before the typed
+    yes, so the question itself must not create a folder.
+    """
+    return _work_path(Path(survey_root).resolve()) / scratch_name
+
+
+def _work_path(survey_root: Path) -> Path:
+    """The Work folder the scratch belongs in. Nothing is created here.
 
     This repeats the run_readiness.find_work_folder convention. By GLD
     convention Work lives in the harmonized *_A_GLD folder when one
@@ -97,7 +126,12 @@ def _work_folder(survey_root: Path) -> Path:
     """
     harm = sorted(p for p in survey_root.iterdir()
                   if p.is_dir() and p.name.endswith("_A_GLD"))
-    work = (harm[-1] / "Work") if harm else (survey_root / "Work")
+    return (harm[-1] / "Work") if harm else (survey_root / "Work")
+
+
+def _work_folder(survey_root: Path) -> Path:
+    """The Work folder the scratch belongs in, created when missing."""
+    work = _work_path(survey_root)
     work.mkdir(parents=True, exist_ok=True)
     return work
 
@@ -416,18 +450,37 @@ def _batch_command(stata_exe: str, do_name: str, *, platform: str | None = None)
 def run_guarded(survey_root: str | Path, code_or_path: str | Path,
                 stata_exe: str,
                 timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
-                scratch_name: str = DEFAULT_SCRATCH_NAME) -> dict:
+                scratch_name: str = DEFAULT_SCRATCH_NAME,
+                data_roots: list[Path] | None = None,
+                result_dta: str = "") -> dict:
     """Run Stata code against one survey under the five-part guard.
 
     The result dict always carries: exit (the informational batch exit
     code, None when nothing ran), log_path, log_tail, flagged_lines,
     data_readonly_window, inventory_diff, and timed_out. It also carries
     refused, code_sha256, staged_do, r_codes, scratch_created, and
-    duration_seconds for the caller's stata_run log entry.
+    duration_seconds for the caller's log entry.
+
+    ``data_roots`` are the folders the run sets read-only. The default is
+    the survey's own Data folder. A caller whose survey root is the
+    container of the master folder passes the Data folders it found.
+
+    ``result_dta`` is a plain file name. When it is given, the runner
+    itself adds one line after the caller's code: a save of the data in
+    memory to that file in the scratch folder. The lint reads only the
+    caller's code, so the caller cannot save anywhere else. An earlier
+    file of that name is removed first, so a failed run leaves no old
+    result behind. The result dict then carries result_dta, the full
+    path, or None when Stata wrote no such file.
     """
     survey_root = Path(survey_root).resolve()
     if not survey_root.is_dir():
         raise ValueError(f"the survey folder does not exist: {survey_root}")
+    result_dta = str(result_dta or "")
+    if result_dta and (Path(result_dta).name != result_dta
+                       or not result_dta.lower().endswith(".dta")):
+        raise ValueError("result_dta must be a plain .dta file name, "
+                         f"not {result_dta!r}")
 
     code, refusal_reason = _read_code(survey_root, code_or_path)
     if code is None:
@@ -450,13 +503,33 @@ def run_guarded(survey_root: str | Path, code_or_path: str | Path,
     log_path = do_path.with_suffix(".log")
     # The staged file gets a short header. Line numbers in flagged_lines
     # always refer to the code before this header.
-    do_path.write_text("* Staged by stata_exec.run_guarded.\n"
-                       "set more off\n" + code.rstrip("\n") + "\n",
-                       encoding="utf-8")
+    staged = ("* Staged by stata_exec.run_guarded.\n"
+              "set more off\n" + code.rstrip("\n") + "\n")
+    result_path = scratch / result_dta if result_dta else None
+    if result_path is not None:
+        if result_path.exists():
+            result_path.unlink()
+        staged += ("* The runner adds this save. It writes into the scratch "
+                   "folder only.\n"
+                   f'save "{result_path.as_posix()}", replace\n')
+    do_path.write_text(staged, encoding="utf-8")
 
     data_root = survey_root / "Data"
+    roots = [Path(p) for p in data_roots] if data_roots is not None \
+        else [data_root]
+    # A folder inside another root would have its mode recorded twice, the
+    # second time already read-only, and the restore would keep it so.
+    roots = [root for root in roots
+             if not any(other != root and other in root.parents
+                        for other in roots)]
+    roots = list(dict.fromkeys(roots))
     before = _inventory(survey_root, exclude=work)
     stata_dir = data_root / "Stata"
+    if not stata_dir.is_dir():
+        for root in roots:
+            if (Path(root) / "Stata").is_dir():
+                stata_dir = Path(root) / "Stata"
+                break
     listing_before = _listing(stata_dir)
     scratch_before = {p.name for p in scratch.iterdir()}
 
@@ -468,10 +541,11 @@ def run_guarded(survey_root: str | Path, code_or_path: str | Path,
     error: str | None = None
     started = time.monotonic()
     try:
-        if data_root.is_dir():
-            recorded = _apply_readonly(data_root)
-            window["applied"] = True
-            window["paths"] = len(recorded)
+        for root in roots:
+            if Path(root).is_dir():
+                recorded += _apply_readonly(Path(root))
+                window["applied"] = True
+        window["paths"] = len(recorded)
         env = dict(os.environ)
         env["STATATMP"] = str(scratch)
         try:
@@ -525,6 +599,9 @@ def run_guarded(survey_root: str | Path, code_or_path: str | Path,
         "scratch_created": scratch_created,
         "duration_seconds": round(duration, 3),
     }
+    if result_path is not None:
+        result["result_dta"] = (str(result_path) if result_path.is_file()
+                                else None)
     if error:
         result["error"] = error
     return result

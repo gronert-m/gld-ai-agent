@@ -396,6 +396,21 @@ yes at the keyboard:
 | `set_assembly_step` | changes a key, moves a step, drops a dataset from the plan, or puts one back |
 | `run_assembly` | runs the plan and saves the assembled dataset |
 | `write_assembly_do` | writes or refreshes `assembly.do` |
+| `test_assembly_do` | runs `assembly.do` once in Stata and compares the result with the Python assembled dataset |
+
+`test_assembly_do` is the only Stata in the chat. The agent explores with
+the Python tools above, which ask nothing. The test refuses, and asks
+nothing, when the plan, `assembly.do` or the assembled dataset is
+missing, when `assembly.do` no longer matches the plan, when the
+assembled dataset was made from an older plan, and when Stata is not on
+the machine. After one typed yes it runs the exact `assembly.do` through
+`stata_exec.run_guarded`. The raw Data folders are read-only for the run.
+The do-file's final save goes to `assembly_do_test.dta` in the Work
+scratch folder, so the Python dataset is never overwritten. The answer is
+"match", or the columns that differ with the number of rows that differ
+in each, or Stata's error code and the log lines that name the error. It
+never holds a data value. The run log records the result as an
+`assembly_do_tested` entry.
 
 `set_assembly_step` measures before it proposes. It applies the change to
 a copy of the plan, rebuilds every field the key decides, and runs the

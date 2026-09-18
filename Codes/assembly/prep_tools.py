@@ -20,6 +20,12 @@ changes the order, drops a dataset from the plan or puts one back.
 ``run_assembly`` runs the plan and saves the assembled dataset.
 ``write_assembly_do`` writes or refreshes assembly.do.
 
+TEST IN STATA. ``test_assembly_do`` is the one place Stata runs. It runs
+assembly.do once, at the end, behind one typed yes, and compares Stata's
+dataset with the Python assembled dataset. The answer holds counts and
+column names, never a value. The chat has no other Stata: the agent
+explores with the Python tools, which ask nothing.
+
 Every change is measured BEFORE it is proposed. ``set_assembly_step``
 runs the changed plan with ``assembly.run_plan``, which is the same code
 the step itself uses, and refuses a change that makes any join m:m. An
@@ -39,6 +45,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sys
 from datetime import datetime, timezone
@@ -57,6 +64,7 @@ import dataset_classification as dc  # noqa: E402
 import key_columns  # noqa: E402
 import key_tools  # noqa: E402
 import runlog  # noqa: E402
+import stata_exec  # noqa: E402
 import ui  # noqa: E402
 from survey_paths import find_stata_dir  # noqa: E402
 
@@ -67,6 +75,20 @@ MAX_ANSWER_CHARS = 40_000
 
 # What set_assembly_step may do.
 ACTIONS = ("set_key", "set_order", "drop", "restore")
+
+# The Stata test of assembly.do. Stata saves its dataset under this name
+# in the Work scratch folder, never over the Python assembled dataset.
+TEST_DTA_NAME = "assembly_do_test.dta"
+# The time limit of one Stata run. On expiry the guard stops Stata.
+STATA_TIME_LIMIT_MINUTES = 20
+# Two numbers agree when they are this close. Stata stores a float in 4
+# bytes, so a value can come back a little different from the double the
+# Python run saved.
+NUMBER_RTOL = 1e-6
+NUMBER_ATOL = 1e-9
+# At most this many log lines that name an error reach the answer.
+MAX_ERROR_LINES = 10
+MAX_ERROR_LINE_CHARS = 200
 
 _NO_METADATA = ("no metadata folder was given to this chat, so the "
                 "assembly plan cannot be read or changed. Start the chat "
@@ -108,9 +130,12 @@ its name nor its label explains is refused too. The rule is enforced in
 code, not by you. A refused column comes back with the reason and the
 whole allowed list, so read the refusal instead of guessing again.
 
-MEASURE BEFORE YOU PROPOSE. measure_key, explain_duplicates and
-compare_columns are free, local and silent: they return counts, column
-types and yes/no answers, and never a data value. Say what you measured.
+MEASURE BEFORE YOU PROPOSE, AND MEASURE WITH PYTHON. describe_datasets,
+measure_key, explain_duplicates, compare_columns and profile_dataset are
+free, local and silent: they return counts, column types and yes/no
+answers, and never a data value. They ask the person nothing, so use them
+as often as the question needs. read_pipeline_file shows how a step
+works. Say what you measured.
 Do not describe what the data says, do not guess a row count, and do not
 propose a key you have not measured on both sides of the join. When a
 person asks why a key leaves duplicates, or before you propose a deeper
@@ -129,15 +154,29 @@ once, and the run counts the repeated rows with it. Setting the key of
 one append step therefore sets it for every append step and for the plan.
 Say that before you propose such a change.
 
+YOU HAVE NO FREE-FORM STATA. Never write Stata code to describe,
+codebook, tabulate, check duplicates or try a merge. The Python tools
+above measure all of that and ask nothing. Stata runs in one place only:
+test_assembly_do, at the end.
+
 YOU NEVER RUN ANYTHING THE PERSON DID NOT ASK FOR. set_assembly_step,
-run_assembly, write_assembly_do and run_stata each print the exact change
-and wait for a typed yes at the keyboard. Propose first, act when told.
-A typed no changes nothing on disk, and the plan, the do-file and the
-assembled dataset stay as they were.
+run_assembly, write_assembly_do and test_assembly_do each print the exact
+change or run and wait for a typed yes at the keyboard. Propose first, act
+when told. A typed no changes nothing on disk, and the plan, the do-file
+and the assembled dataset stay as they were.
 
 AFTER A CHANGE the do-file and the assembled dataset are stale until they
 are rewritten. read_assembly_plan says so. Offer write_assembly_do and
-run_assembly; do not call them on your own."""
+run_assembly; do not call them on your own.
+
+THE STATA TEST COMES LAST. When the plan is final, assembly.do matches it
+and run_assembly has saved the Python assembled dataset, offer
+test_assembly_do. It runs that assembly.do once in Stata and says "match",
+or names the columns that differ and how many rows differ in each, or
+gives Stata's error code and the log lines that name the error. It never
+returns a value. A difference means the do-file and the Python run do not
+do the same thing: say which columns differ and read the step that makes
+them. Do not call it on your own."""
 
 
 # ---------------------------------------------------------------------------
@@ -996,6 +1035,207 @@ class PrepTools:
                 f"{len(plan.get('steps') or [])} step(s) in the plan's own "
                 "order, with the plan's own keys.")
 
+    # -- test in Stata ------------------------------------------------------
+
+    def _stata_exe(self) -> str:
+        return stata_exec.find_stata_exe()
+
+    def _data_roots(self) -> list[Path]:
+        """Every raw Data folder of this survey, set read-only for a run."""
+        found = [self.root / "Data", *sorted(self.root.glob("*/Data"))]
+        if self.stata_dir and Path(self.stata_dir).name == "Stata":
+            found.append(Path(self.stata_dir).parent)
+        roots: list[Path] = []
+        for folder in found:
+            if folder.is_dir() and folder.resolve() not in roots:
+                roots.append(folder.resolve())
+        return roots
+
+    def _do_file_problem(self, text: str, plan: dict, survey: str) -> str:
+        """Why assembly.do does not match the plan, or "" when it does.
+
+        The do-file is written from the plan, so the plan gives its text
+        back. Only the line with the date it was written may differ. The
+        folder it reads the datasets from must be this survey's own
+        Data/Stata folder, whatever path form the file uses for it.
+        """
+        folders = _do_file_folders(text)
+        raw, out = folders.get("raw"), folders.get("out")
+        if raw is None or out is None:
+            return "it does not name the folders it reads and writes"
+        expected = assembly.do_file_text(plan, Path(raw), Path(out), survey,
+                                         stamp="-")
+        if _without_stamp(text) != _without_stamp(expected):
+            return "its text is not the text the plan gives"
+        if not _same_folder(raw, self.stata_dir):
+            return ("it reads the datasets from a folder that is not this "
+                    "survey's Data/Stata folder")
+        return ""
+
+    def test_assembly_do(self, confirm=input) -> str:
+        """Run assembly.do once in Stata and compare it with the Python run.
+
+        The last step of prep, behind one typed yes. Stata runs exactly
+        the assembly.do on disk, through the guard in stata_exec, with one
+        change: the do-file's final save goes to a scratch dataset in the
+        Work scratch folder, so the Python assembled dataset is never
+        overwritten. The two datasets are then compared in Python. The
+        answer holds counts and column names, never a data value.
+        """
+        if self.metadata_dir is None:
+            return _NO_METADATA
+        result, problem = self._load_report(assembly.JSON_NAME)
+        if result is None:
+            return (problem + " Run harmonization-prep first, so the "
+                    "assembly plan exists, then write assembly.do and run "
+                    "the plan.")
+        plan = plan_of(result)
+        if not plan.get("steps"):
+            return ("the plan holds no step, so assembly.do assembles "
+                    "nothing and there is nothing to test. "
+                    + (plan.get("reason") or ""))
+        do_path = self.metadata_dir / assembly.DO_NAME
+        data_path = self.metadata_dir / assembly.DATA_NAME
+        if not do_path.is_file():
+            return (f"there is no {assembly.DO_NAME} yet. Write it first "
+                    "with write_assembly_do, then ask again.")
+        if not data_path.is_file():
+            return (f"there is no assembled dataset from Python yet "
+                    f"({assembly.DATA_NAME}), so there is nothing to compare "
+                    "Stata's result with. Run the plan first with "
+                    "run_assembly, then ask again.")
+        fresh = self._freshness(result)
+        survey = str(result.get("survey") or "")
+        text = do_path.read_text(encoding="utf-8", errors="replace")
+        why = ("it was written for an older plan"
+               if not fresh["assembly_do_matches_the_plan"]
+               else self._do_file_problem(text, plan, survey))
+        if why:
+            return (f"{assembly.DO_NAME} no longer matches the assembly plan: "
+                    f"{why}. It was changed after write_assembly_do wrote "
+                    "it, or the plan changed. Refresh it with "
+                    "write_assembly_do, then ask again. Nothing ran.")
+        if not fresh["assembled_dataset_matches_the_plan"]:
+            return (f"the assembled dataset {assembly.DATA_NAME} was made "
+                    "from an older plan, so a comparison would test the "
+                    "wrong thing. Run the plan again with run_assembly, then "
+                    "ask again. Nothing ran.")
+
+        final_save = f'save "`out\'/{assembly.DATA_NAME}", replace'
+        lines_of = text.split("\n")
+        if lines_of.count(final_save) != 1:
+            return (f"{assembly.DO_NAME} does not end with the one save the "
+                    "plan writes, so its save cannot be sent to the scratch "
+                    "folder. Refresh it with write_assembly_do. Nothing ran.")
+        code = "\n".join(line for line in lines_of if line != final_save)
+        flagged = stata_exec.lint(code)
+        if flagged:
+            listed = "\n".join(f"  line {f['line']}: {f['reason']}"
+                               for f in flagged)
+            return (f"the guard refuses {assembly.DO_NAME}, so nothing ran:\n"
+                    + listed + "\nRefresh it with write_assembly_do.")
+        exe = self._stata_exe()
+        if not exe:
+            return ("Stata was not found on this machine, so nothing ran and "
+                    "nothing changed. Set STATA_EXE with "
+                    "harmonization-readiness --configure, then ask again.")
+
+        digest = hashlib.sha256(do_path.read_bytes()).hexdigest()
+        scratch = stata_exec.scratch_folder(self.root)
+        target = scratch / TEST_DTA_NAME
+        lines = [
+            f"TEST {assembly.DO_NAME} IN STATA for {survey or 'this survey'}:",
+            f"  do-file: {do_path}",
+            f"  sha256 : {digest}",
+            f"  Stata runs this file in batch, with a time limit of "
+            f"{STATA_TIME_LIMIT_MINUTES} minutes. On expiry Stata is stopped.",
+            f"  One line changes: the final save to {assembly.DATA_NAME} goes "
+            f"to {target} instead,",
+            "  so the Python assembled dataset is not overwritten.",
+            "  The raw Data folders are read-only for the run.",
+            f"  The run writes one scratch dataset, {TEST_DTA_NAME}, under "
+            "Work, with the staged copy of",
+            "  the do-file and its log beside it in the same scratch folder. "
+            "It writes nothing else.",
+            "  Then Python compares the two datasets: the rows, the columns "
+            "and the values of each shared column.",
+            "  The answer holds counts and column names, never a value.",
+        ]
+        if not ui.gate_confirm(f"test {assembly.DO_NAME} in Stata", lines,
+                               _eof_is_no(confirm)):
+            self._record_decline(f"test {assembly.DO_NAME} in Stata")
+            return ("the person at the keyboard did not confirm; Stata did "
+                    "not run and nothing changed.")
+
+        python_before = hashlib.sha256(data_path.read_bytes()).hexdigest()
+        run = stata_exec.run_guarded(
+            self.root, code + "\n", exe,
+            timeout_seconds=STATA_TIME_LIMIT_MINUTES * 60,
+            data_roots=self._data_roots(), result_dta=TEST_DTA_NAME)
+        python_changed = (hashlib.sha256(data_path.read_bytes()).hexdigest()
+                          != python_before)
+        diff = run.get("inventory_diff") or {}
+        window = run.get("data_readonly_window") or {}
+        outside = sorted(set(diff.get("added", []))
+                         | set(diff.get("removed", []))
+                         | set(diff.get("changed", [])))
+        details: dict[str, Any] = {
+            "do_file": assembly.DO_NAME, "do_sha256": digest,
+            "exit": run.get("exit"),
+            "r_codes": run.get("r_codes") or None,
+            "timed_out": True if run.get("timed_out") else None,
+            "log": Path(run["log_path"]).name if run.get("log_path") else None,
+            "changed_outside_work": outside,
+            "readonly_applied": window.get("applied"),
+            "readonly_paths": window.get("paths"),
+        }
+        tail: list[str] = []
+        if outside:
+            tail.append("CHANGED OUTSIDE WORK: " + ", ".join(outside))
+        if python_changed:
+            tail.append(f"WARNING: {assembly.DATA_NAME} changed during the "
+                        "run. Run run_assembly again before you trust it.")
+
+        stata_file = run.get("result_dta")
+        if run.get("refused") or not stata_file:
+            errors = _error_lines(run.get("log_path"))
+            self._record("assembly_do_tested", outcome="failed",
+                         verdict="stata_failed", **details)
+            parts = [f"Stata did not finish {assembly.DO_NAME}, so there is "
+                     "nothing to compare."]
+            if run.get("refused"):
+                parts.append("The guard refused the staged file.")
+            if run.get("error"):
+                parts.append(str(run["error"]))
+            if run.get("timed_out"):
+                parts.append(f"Stata ran past the time limit of "
+                             f"{STATA_TIME_LIMIT_MINUTES} minutes and was "
+                             "stopped.")
+            parts.append(f"exit {run.get('exit')} (informational). Error "
+                         "codes: " + (", ".join(f"r({c})" for c in
+                                                (run.get("r_codes") or []))
+                                      or "none in the log") + ".")
+            if errors:
+                parts.append("The log lines that name the error:")
+                parts += [f"  {line}" for line in errors]
+            parts.append(f"log: {run.get('log_path') or 'no log was written'}")
+            return _capped("\n".join(parts + tail))
+
+        compared = compare_datasets(Path(stata_file), data_path,
+                                    final_key(plan))
+        verdict = "match" if compared["match"] else "mismatch"
+        self._record("assembly_do_tested", outcome="done", verdict=verdict,
+                     rows_stata=compared["rows_stata"],
+                     rows_python=compared["rows_python"],
+                     columns_only_in_stata=compared["columns_only_in_stata"]
+                     or None,
+                     columns_only_in_python=compared["columns_only_in_python"]
+                     or None,
+                     columns_differ=compared["columns_differ"] or None,
+                     scratch_dataset=TEST_DTA_NAME, **details)
+        return _capped("\n".join(compare_sentences(compared, stata_file)
+                                 + tail))
+
     # -- the dispatch ------------------------------------------------------
 
     def dispatch(self, name: str, args: dict) -> str:
@@ -1028,7 +1268,260 @@ class PrepTools:
             return self.run_assembly(confirm=ui.ask)
         if name == "write_assembly_do":
             return self.write_assembly_do(confirm=ui.ask)
+        if name == "test_assembly_do":
+            return self.test_assembly_do(confirm=ui.ask)
         return f"unknown tool: {name}"
+
+
+# ---------------------------------------------------------------------------
+# the Stata test, in pieces a test can call alone
+# ---------------------------------------------------------------------------
+
+
+def _eof_is_no(confirm):
+    """A run with no keyboard is a no, and a no is a decision the log keeps."""
+    def ask(prompt: str) -> str:
+        try:
+            return confirm(prompt)
+        except EOFError:
+            return ""
+    return ask
+
+
+def _do_file_folders(text: str) -> dict[str, str]:
+    """The raw and out folders the do-file names in its two local lines."""
+    found: dict[str, str] = {}
+    for line in text.splitlines():
+        match = re.fullmatch(r'local (raw|out) "(.*)"', line.strip())
+        if match and match.group(1) not in found:
+            found[match.group(1)] = match.group(2)
+    return found
+
+
+# The one line of assembly.do that changes on every write. It must match in
+# full: a looser rule would let a line such as "* Written by ... ///" hide
+# the next command from the check that the do-file still matches the plan.
+# The reference copy the check renders uses the placeholder stamp "-".
+_STAMP_LINE = re.compile(
+    r"\* Written by harmonization-prep on "
+    r"(?:\d{4}-\d{2}-\d{2} \d{2}:\d{2}|-)\.")
+
+
+def _without_stamp(text: str) -> list[str]:
+    """The do-file's lines without the one that says when it was written.
+
+    Only the first line that matches _STAMP_LINE in full is left out. Every
+    other line, a second stamp included, stays in the comparison.
+    """
+    kept: list[str] = []
+    dropped = False
+    for line in text.strip().splitlines():
+        line = line.rstrip()
+        if not dropped and _STAMP_LINE.fullmatch(line):
+            dropped = True
+            continue
+        kept.append(line)
+    return kept
+
+
+def _same_folder(one, two) -> bool:
+    """Whether two path forms name one folder, a drive alias included."""
+    if not one or not two:
+        return False
+    try:
+        return os.path.samefile(str(one), str(two))
+    except OSError:
+        return Path(str(one)).resolve() == Path(str(two)).resolve()
+
+
+def final_key(plan: dict) -> list[str]:
+    """The columns that identify a row of the assembled dataset.
+
+    The key of the running master grows with every 1:m step, so the key
+    of the assembled dataset is every key column the plan names, in the
+    order the plan first names it.
+    """
+    key: list[str] = []
+    for column in [*(plan.get("master_key") or []),
+                   *(plan.get("append_key") or []),
+                   *[c for step in plan.get("steps") or []
+                     for c in step.get("key") or []]]:
+        if column not in key:
+            key.append(str(column))
+    return key
+
+
+def _is_message_line(line: str) -> bool:
+    """Whether a log line reads as a Stata message and not as data.
+
+    A listing or a table can end right above an error code. Its rows start
+    with a row number and a full stop, with the command prompt, a table
+    border or a continuation mark, or hold a column bar. Such a line can
+    carry respondent values, so it never leaves the log.
+    """
+    text = line.strip()
+    if not text or "|" in text:
+        return False
+    if text[0] in ".>+-":
+        return False
+    return re.match(r"\d+\.", text) is None
+
+
+def _error_lines(log_path) -> list[str]:
+    """The log lines that name an error: each r(NNN); and the line above it.
+
+    Stata writes its error message on the line above the code. Only these
+    lines leave the log, so a listing of data in the log never reaches the
+    answer.
+    """
+    if not log_path:
+        return []
+    try:
+        text = Path(log_path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    lines = [line.rstrip() for line in text.splitlines()]
+    picked: list[str] = []
+    for number, line in enumerate(lines):
+        stripped = line.strip()
+        if not re.fullmatch(r"r\(\d+\);", stripped):
+            continue
+        above = number - 1
+        while above >= 0 and not lines[above].strip():
+            above -= 1
+        if above >= 0 and _is_message_line(lines[above]):
+            picked.append(lines[above].strip()[:MAX_ERROR_LINE_CHARS])
+        picked.append(stripped)
+    return picked[:MAX_ERROR_LINES]
+
+
+def _read_frame(path: Path):
+    frame, _ = key_tools._read_dta(Path(path))
+    return frame
+
+
+def _comparable(one, two):
+    """Both columns in one comparable form, and whether they are numbers.
+
+    Two number columns stay numbers. Anything else becomes the text a
+    merge compares, where a whole number reads "1001" and an empty
+    string and a missing value are both "".
+    """
+    import pandas as pd  # noqa: PLC0415
+
+    numeric = (pd.api.types.is_numeric_dtype(one)
+               and pd.api.types.is_numeric_dtype(two)
+               and not pd.api.types.is_bool_dtype(one)
+               and not pd.api.types.is_bool_dtype(two))
+    if numeric:
+        return one.astype("float64"), two.astype("float64"), True
+
+    def text(series):
+        return key_tools._text_form(series).map(
+            lambda value: "" if value is None else str(value)).astype(object)
+
+    return text(one), text(two), False
+
+
+def compare_frames(stata, python, key: list[str]) -> dict[str, Any]:
+    """Compare Stata's dataset with the Python one. Counts and names only.
+
+    The rows are sorted on the plan's final key first and then on every
+    other shared column, so two datasets that hold the same rows in a
+    different order still agree. Numbers agree within NUMBER_RTOL and
+    NUMBER_ATOL, and a missing number agrees with a missing number.
+    """
+    import numpy as np  # noqa: PLC0415
+    import pandas as pd  # noqa: PLC0415
+
+    stata_columns = [str(c) for c in stata.columns]
+    python_columns = [str(c) for c in python.columns]
+    shared = [c for c in python_columns if c in stata_columns]
+    out: dict[str, Any] = {
+        "rows_stata": int(len(stata)),
+        "rows_python": int(len(python)),
+        "columns_stata": len(stata_columns),
+        "columns_python": len(python_columns),
+        "columns_only_in_stata": sorted(set(stata_columns) - set(shared)),
+        "columns_only_in_python": sorted(set(python_columns) - set(shared)),
+        "sorted_on": [c for c in key if c in shared],
+        "values_compared": False,
+        "columns_differ": {},
+    }
+    if len(stata) == len(python) and shared:
+        left, right, numbers = {}, {}, {}
+        for column in shared:
+            left[column], right[column], numbers[column] = _comparable(
+                stata[column].reset_index(drop=True),
+                python[column].reset_index(drop=True))
+        left = pd.DataFrame(left)
+        right = pd.DataFrame(right)
+        order = out["sorted_on"] + sorted(c for c in shared
+                                          if c not in out["sorted_on"])
+        left = left.sort_values(order, na_position="last",
+                                kind="mergesort").reset_index(drop=True)
+        right = right.sort_values(order, na_position="last",
+                                  kind="mergesort").reset_index(drop=True)
+        for column in shared:
+            if numbers[column]:
+                same = np.isclose(left[column].to_numpy(),
+                                  right[column].to_numpy(),
+                                  rtol=NUMBER_RTOL, atol=NUMBER_ATOL,
+                                  equal_nan=True)
+            else:
+                same = (left[column] == right[column]).to_numpy()
+            differ = int((~same).sum())
+            if differ:
+                out["columns_differ"][column] = differ
+        out["values_compared"] = True
+    out["match"] = bool(out["values_compared"]
+                        and not out["columns_differ"]
+                        and not out["columns_only_in_stata"]
+                        and not out["columns_only_in_python"])
+    return out
+
+
+def compare_datasets(stata_path: Path, python_path: Path,
+                     key: list[str]) -> dict[str, Any]:
+    """compare_frames on the two files, each read by the profiler's reader."""
+    return compare_frames(_read_frame(stata_path), _read_frame(python_path),
+                          key)
+
+
+def compare_sentences(compared: dict, stata_file) -> list[str]:
+    """The answer the agent reads. Counts and column names, never a value."""
+    key = " ".join(compared["sorted_on"]) or "every shared column"
+    if compared["match"]:
+        return [f"match: Stata ran {assembly.DO_NAME} and its dataset agrees "
+                f"with the Python assembled dataset: "
+                f"{compared['rows_python']} row(s) and "
+                f"{compared['columns_python']} column(s), and every column "
+                f"holds the same values after both are sorted on {key}.",
+                f"Stata's dataset: {stata_file}"]
+    lines = [f"mismatch: Stata ran {assembly.DO_NAME}, and its dataset does "
+             "not agree with the Python assembled dataset.",
+             f"  rows: Stata {compared['rows_stata']}, Python "
+             f"{compared['rows_python']}.",
+             f"  columns: Stata {compared['columns_stata']}, Python "
+             f"{compared['columns_python']}."]
+    if compared["columns_only_in_stata"]:
+        lines.append("  columns only in Stata: "
+                     + ", ".join(compared["columns_only_in_stata"]) + ".")
+    if compared["columns_only_in_python"]:
+        lines.append("  columns only in Python: "
+                     + ", ".join(compared["columns_only_in_python"]) + ".")
+    if not compared["values_compared"]:
+        lines.append("  The values were not compared, because the row "
+                     "counts differ.")
+    elif compared["columns_differ"]:
+        lines.append(f"  columns whose values differ after both are sorted "
+                     f"on {key}, with the number of rows that differ:")
+        lines += [f"    {name}: {count} row(s)"
+                  for name, count in compared["columns_differ"].items()]
+    else:
+        lines.append("  Every shared column holds the same values.")
+    lines.append(f"Stata's dataset: {stata_file}")
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -1040,10 +1533,11 @@ class PrepTools:
 TOOL_NAMES = ("read_classification", "read_assembly_plan",
               "describe_datasets", "measure_key", "explain_duplicates",
               "compare_columns", "set_assembly_step", "run_assembly",
-              "write_assembly_do")
+              "write_assembly_do", "test_assembly_do")
 
-# The three that stop and wait for a typed yes at the keyboard.
-GATED_NAMES = ("set_assembly_step", "run_assembly", "write_assembly_do")
+# The four that stop and wait for a typed yes at the keyboard.
+GATED_NAMES = ("set_assembly_step", "run_assembly", "write_assembly_do",
+               "test_assembly_do")
 
 
 def tool_schemas() -> list[dict]:
@@ -1190,6 +1684,23 @@ def tool_schemas() -> list[dict]:
                 "so a person can run the same steps in Stata. It writes one "
                 "text file, runs nothing, and the person at the keyboard "
                 "must type yes. Use it after a change to the plan."),
+            "input_schema": {"type": "object", "properties": {},
+                             "required": []},
+        },
+        {
+            "name": "test_assembly_do",
+            "description": (
+                "The only Stata in this chat, and the last step. Run "
+                "assembly.do once in Stata and compare Stata's dataset with "
+                "the Python assembled dataset: the rows, the columns, and "
+                "the values of each shared column after both are sorted on "
+                "the plan's final key. It needs the plan, an assembly.do "
+                "that matches it and the dataset run_assembly saved, and it "
+                "says what to run first when one is missing. The person at "
+                "the keyboard must type yes. The answer is 'match', or the "
+                "columns that differ with how many rows differ, or Stata's "
+                "error code and the log lines that name the error. Never a "
+                "value. Use only when the user asked to test the do-file."),
             "input_schema": {"type": "object", "properties": {},
                              "required": []},
         },

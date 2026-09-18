@@ -308,6 +308,29 @@ def sentence(entry: dict[str, Any]) -> str:
         elif outside is not None:
             parts.append("The survey tree outside Work is unchanged.")
         return " ".join(parts)
+    if kind == "assembly_do_tested":
+        verdict = get("verdict", "")
+        head = (f"Ran {get('do_file') or 'assembly.do'} "
+                f"{str(get('do_sha256') or '')[:8]} in Stata and compared "
+                "it with the Python assembled dataset.")
+        if verdict == "match":
+            return head + " They match."
+        if verdict == "mismatch":
+            differ = get("columns_differ") or {}
+            parts = [head, "They differ."]
+            if get("rows_stata") != get("rows_python"):
+                parts.append(f"Rows: Stata {get('rows_stata')}, Python "
+                             f"{get('rows_python')}.")
+            if differ:
+                parts.append("Columns that differ: "
+                             + ", ".join(f"{name} ({count} row(s))"
+                                         for name, count in differ.items())
+                             + ".")
+            return " ".join(parts)
+        codes = get("r_codes") or []
+        return (head + " Stata did not finish"
+                + (": error codes " + ", ".join(f"r({c})" for c in codes)
+                   if codes else "") + ".")
     if kind == "hypothesis":
         return (f"Hypothesis {get('number', '?')} for "
                 f"{get('pair', '?')}: {get('hypothesis', '?')} "

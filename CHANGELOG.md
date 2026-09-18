@@ -17,6 +17,58 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-18: The chat measures with Python and runs Stata only to test assembly.do
+
+**Commit:** (stamped on the next push)
+
+**What changed.** The chat has no free-form Stata any more, in the
+readiness stage or in the prep stage. The tools `run_stata`,
+`record_hypothesis` and `record_outcome` are gone. If the agent asks for
+one of them, the chat answers that it is retired and runs nothing. The
+agent now explores the data with the Python tools: `profile_dataset`,
+`describe_datasets`, `measure_key`, `explain_duplicates`,
+`compare_columns` and `read_pipeline_file`. They are free and local, and
+they ask you nothing.
+
+The prep chat has one new tool, `test_assembly_do`, the
+[Stata test of assembly.do](GLOSSARY.md). It is the only Stata left, and
+it comes at the end. It needs the assembly plan, an `assembly.do` that
+matches the plan, and the assembled dataset that `run_assembly` saved.
+If one of them is missing or out of date, it says what to run first and
+asks nothing. If Stata is not on the machine, it says so and changes
+nothing. Otherwise it asks you one question. The panel shows the path and
+the checksum of `assembly.do`, the time limit of 20 minutes, that the raw
+Data folders stay read-only, and that the run writes one scratch dataset,
+`assembly_do_test.dta`, under `Work`. After your yes, Stata runs that
+exact `assembly.do`. Its last line saves to the scratch dataset, so the
+Python assembled dataset is never overwritten. Then Python compares the
+two datasets: the rows, the columns, and the values of each column after
+both are sorted on the plan's key. An empty text cell and a missing value
+count as the same, and numbers may differ by a very small amount.
+
+The code that ran the retired tools is deleted:
+`SurveyTools.run_stata`, `record_hypothesis` and `record_outcome`, their
+tool descriptions, and the code that wrote `merge_investigations.json`.
+The Stata guard in `stata_exec.py` stays, because the new test uses it.
+The merge playbook and the chat's instructions are rewritten so that
+they send the agent to the Python tools.
+
+**Why.** Angelo said: "I dont like that it keeps asking me to run stata
+code when it can just more efficiently do this in python and not ask for
+my permission." He also said that Stata should run only to test the
+data assembly do-file at the end. The prep chat had asked him twice to
+type yes for Stata code that only described the files.
+
+**What you will see.** The prep chat measures keys and columns without a
+question. When the plan is final, it can offer to test `assembly.do` in
+Stata. After one yes, the answer is "match", or the names of the columns
+that differ with the number of rows that differ in each, or Stata's error
+code and the log lines that name the error. The answer never shows a
+data value. The run log gets one line for each test. An old
+`merge_investigations.json` stays readable in the chat.
+
+---
+
 ## 2026-09-18: The chat agent can read the pipeline's own code, and cannot change it
 
 **Commit:** (stamped on the next push)

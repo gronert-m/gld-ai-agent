@@ -365,26 +365,33 @@ document macros are switched off during the conversion.
 
 ## Stata in the loop
 
-**Guarded Stata run.** A Stata batch run started from the chat
-(`run_stata`) behind one typed yes. Five parts protect the delivered
-data: the raw data files are made read-only by the operating system
-for the run; the code is screened as text and shell escapes, saves
-into real folders, and do-file chains are refused; the run is
-confined to a scratch folder under `Work`; the whole survey tree is
-inventoried before and after; and the log records everything.
+**Guarded Stata run.** A Stata batch run behind one typed yes. Five parts
+protect the delivered data: the raw data files are made read-only by the
+operating system for the run; the code is screened as text and shell
+escapes, saves into real folders, and do-file chains are refused; the run
+is confined to a scratch folder under `Work`; the whole survey tree is
+inventoried before and after; and the log records everything. The chat
+starts a guarded run in one place only: the Stata test of assembly.do.
 
-**Merge investigation.** The bounded hunt for a connection the static
-check could not see. Each idea (a hypothesis) is written into
-`merge_investigations.json` BEFORE it runs, with evidence that is not
-a value shape: a variable label, questionnaire text, or a lookup
-file's shape. Every outcome is recorded, working or dead end, so the
-next person does not repeat the hunt. At most three hypotheses per
-pair without an explicit human override.
+**Stata test of assembly.do.** The prep chat's `test_assembly_do`, the
+last step of prep. It runs the finished `assembly.do` once in Stata, as a
+guarded run, and compares Stata's dataset with the assembled dataset the
+Python run saved: the rows, the columns, and the values of each shared
+column. It answers "match" or names the columns that differ. It never
+shows a data value.
+
+**Merge investigation.** The hunt for a connection the static check
+could not see. The agent measures it with the Python tools, which ask
+nothing, and gives the evidence for a join before it proposes one: a
+variable label, questionnaire text, or a lookup file's shape, with the
+counts it measured. The chat once had its own Stata verbs for this
+(`run_stata`, `record_hypothesis`, `record_outcome`). They are retired.
+An old `merge_investigations.json` stays readable.
 
 **Playbook.** The written procedure the chat follows for a merge
 investigation (`Environment Prepping/merge_investigation_playbook.md`):
-when to start, what to measure first, how to record a hypothesis, and
-when to stop.
+when to start, what to measure first with which Python tool, what counts
+as evidence, and when to offer the Stata test of assembly.do.
 
 ## The pipeline's own files
 
