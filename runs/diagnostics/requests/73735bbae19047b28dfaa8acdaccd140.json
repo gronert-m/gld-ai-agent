@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "id": "73735bbae19047b28dfaa8acdaccd140",
+  "operation": "snapshot",
+  "machine": "PCACL-9BKHST3",
+  "run_id": null,
+  "sample_seconds": 0,
+  "created_at": "2026-09-18T15:19:57.309735+00:00",
+  "expires_at": "2026-09-18T15:34:57.309735+00:00"
+}
