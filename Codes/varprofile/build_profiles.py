@@ -194,9 +194,12 @@ def _validate_python_receipt(project_root: Path, workbook: Path, stub: str,
                              files: list[str], build_id: str, *,
                              fresh_workbook: bool = False) -> Path:
     """Accept only this call's complete, confined set of published artifacts."""
+    from short_paths import resolved  # readiness is on sys.path above
     receipt_path = project_root / "output" / f"{stub}_build.json"
-    canonical_output = (project_root / "output").resolve()
-    if not receipt_path.resolve().is_relative_to(canonical_output):
+    # Both sides go through resolved(): a long artifact path comes back
+    # from Windows with the \\?\ prefix and the folder without it.
+    canonical_output = resolved(project_root / "output")
+    if not resolved(receipt_path).is_relative_to(canonical_output):
         raise ValueError("the Python build receipt resolves outside the output folder")
     if not receipt_path.is_file():
         raise ValueError("the Python build wrote no completion receipt")
@@ -243,7 +246,7 @@ def _validate_python_receipt(project_root: Path, workbook: Path, stub: str,
         raise ValueError("the Python build receipt has an invalid artifact manifest")
     for relative, expected_hash in artifacts.items():
         artifact = project_root / relative
-        if not artifact.resolve().is_relative_to(canonical_output):
+        if not resolved(artifact).is_relative_to(canonical_output):
             raise ValueError("a Python build artifact resolves outside the output folder")
         # Keep the alias spelling for I/O after checking its real destination.
         if not artifact.is_file() or _sha256(artifact) != expected_hash:

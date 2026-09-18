@@ -562,6 +562,55 @@ class TestPythonBuildReceipt(BuildCase):
         self.assertEqual("failed", result["status"])
         self.assertIn("outside the output folder", result["reason"])
 
+    def test_a_long_windows_path_is_not_read_as_outside(self):
+        r"""The laptop failure of 2026-09-18 on THA_2003_LFS-Q1.
+
+        Windows returns a resolved path longer than 260 characters with the
+        \\?\ prefix when long-path support is off, and the shorter output
+        folder without it. The artifacts five levels below the folder then
+        read as outside it, and the build is refused although nothing is
+        wrong. This makes every resolved path below the build folder come
+        back with the prefix, the way the laptop does.
+        """
+        real_resolve = Path.resolve
+
+        def windows_resolve(path, strict=False):
+            answer = real_resolve(path, strict=strict)
+            if "builds" in answer.parts or answer.name.endswith("_build.json"):
+                return Path("\\\\?\\" + str(answer))
+            return answer
+
+        with mock.patch.object(Path, "resolve", windows_resolve):
+            result = self.python_build()
+        self.assertEqual("built", result["status"], result.get("reason"))
+
+    def test_a_long_path_link_outside_the_output_is_still_refused(self):
+        """The other direction: removing the prefix must not let a link
+        that really leaves the output folder through."""
+        real_resolve = Path.resolve
+
+        def produce(project, raw, stub, workbook, files, log, *, build_id, fresh_workbook=False):
+            self.producer(project, raw, stub, workbook, files, log, build_id=build_id)
+            receipt = json.loads((project / "output" / f"{stub}_build.json").read_text())
+            path = project / list(receipt["artifacts"])[1]
+            outside = self.tmp / "external.csv"
+            outside.write_bytes(path.read_bytes())
+            path.unlink()
+            try:
+                path.symlink_to(outside)
+            except OSError:
+                self.skipTest("file symlinks unavailable")
+            return ""
+
+        def windows_resolve(path, strict=False):
+            answer = real_resolve(path, strict=strict)
+            return Path("\\\\?\\" + str(answer)) if answer.name == "external.csv" else answer
+
+        with mock.patch.object(Path, "resolve", windows_resolve):
+            result = self.python_build(produce)
+        self.assertEqual("failed", result["status"])
+        self.assertIn("outside the output folder", result["reason"])
+
     def test_receipt_symlink_outside_output_is_refused(self):
         def produce(project, raw, stub, workbook, files, log, *, build_id, fresh_workbook=False):
             self.producer(project, raw, stub, workbook, files, log, build_id=build_id)

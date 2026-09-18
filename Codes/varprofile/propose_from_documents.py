@@ -238,12 +238,16 @@ def gather_documents(survey_root: Path,
     used: list[dict] = []
     skipped: list[dict] = []
     total = 0
-    root = Path(survey_root).resolve()
+    from long_paths import resolved  # noqa: PLC0415 - same folder
+    # One spelling on both sides: a long document path resolves with the
+    # Windows \\?\ prefix and the survey folder without it, and every
+    # document would then read as outside the survey.
+    root = resolved(survey_root)
     for entry in candidates:
         if len(used) >= MAX_DOCS or total >= MAX_TOTAL_DOC_CHARS:
             skipped.append({"file": entry["file"], "note": "budget reached"})
             continue
-        path = (root / entry["file"]).resolve()
+        path = resolved(root / entry["file"])
         # Only files inside the survey folder are ever read: the candidate
         # list is data, and data must not be able to point this step at an
         # absolute path or a ../ escape.

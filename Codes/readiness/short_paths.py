@@ -34,6 +34,36 @@ class ShortPathError(RuntimeError):
     """A short drive alias could not be acquired, verified, or safely removed."""
 
 
+_EXTENDED_PREFIX = "\\\\?\\"
+_EXTENDED_UNC_PREFIX = "\\\\?\\UNC\\"
+
+
+def plain_path_text(text: str) -> str:
+    r"""A resolved path without the Windows extended-length prefix.
+
+    Windows gives back a resolved path longer than 260 characters as
+    \\?\C:\... when long-path support is off, which is usual on a bank
+    laptop, and it gives the same tree, shorter, as C:\... . So the output
+    folder resolves plain and a file five levels below it resolves with the
+    prefix, and a containment check decides that the file is outside the
+    folder. This removes the prefix, so both sides use one spelling. A
+    \\?\UNC\server\share path becomes \\server\share.
+    """
+    if text.startswith(_EXTENDED_UNC_PREFIX):
+        return "\\\\" + text[len(_EXTENDED_UNC_PREFIX):]
+    if text.startswith(_EXTENDED_PREFIX):
+        return text[len(_EXTENDED_PREFIX):]
+    return text
+
+
+def resolved(path) -> Path:
+    """Path(path).resolve() in one spelling, for a containment check.
+
+    Use it on BOTH sides of is_relative_to. See plain_path_text for why.
+    """
+    return Path(plain_path_text(str(Path(path).resolve())))
+
+
 def display_path_text(value: object, active_root, durable_root) -> str:
     """Show owned alias paths durably in logs/errors without resolving I/O paths.
 

@@ -35,16 +35,19 @@ def find_stata_dir(survey_root: Path | str) -> Path | None:
     consume the entire selected directory, so an external link cannot be
     treated as another survey dataset.
     """
+    from short_paths import resolved as _plain_resolve
     root = Path(survey_root)
-    resolved_root = root.resolve()
+    # One spelling on both sides: a long path resolves with the Windows
+    # \\?\ prefix and the survey root without it.
+    resolved_root = _plain_resolve(root)
     for candidate in sorted(root.rglob("Data/Stata")):
         if not candidate.is_dir():
             continue
-        resolved = candidate.resolve()
+        resolved = _plain_resolve(candidate)
         if not resolved.is_relative_to(resolved_root):
             continue
         datasets = [path for path in candidate.glob("*.dta") if path.is_file()]
-        if datasets and all(path.resolve().is_relative_to(resolved_root)
+        if datasets and all(_plain_resolve(path).is_relative_to(resolved_root)
                             for path in datasets):
             return candidate
     return None

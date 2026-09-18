@@ -48,6 +48,13 @@ KNOWN_DIVERGENCES = [
 # Stata text rendering
 # ---------------------------------------------------------------------------
 
+
+def _resolved(path) -> Path:
+    """Path.resolve() in one spelling. See long_paths.py for why."""
+    from long_paths import resolved  # noqa: PLC0415 - same folder
+    return resolved(path)
+
+
 def g16(value: float | None) -> str:
     """A double the way ``export delimited`` writes it.
 
@@ -167,7 +174,7 @@ def _original_names(path: Path) -> tuple[dict, str, str]:
             return {}, "invalid", ""
         original_root = path.parent.parent / "Original"
         source = original_root / source_name
-        if not source.resolve().is_relative_to(original_root.resolve()):
+        if not _resolved(source).is_relative_to(_resolved(original_root)):
             return {}, "invalid", ""
         result = helper.read_verified_lineage(path, source_path=source)
         if result["status"] != "verified":

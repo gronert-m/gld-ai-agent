@@ -17,6 +17,29 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-18: A long Windows path no longer reads as outside its own folder
+
+**What changed.** The profile build, the label step and the search for
+Data/Stata compare a file with its folder in one spelling of the path. They
+used to compare a file's resolved path with its folder's resolved path, and
+on Windows the two can come back spelled differently.
+
+**Why.** On the laptop, prep on THA_2003_LFS-Q1 stopped at the profiles with
+"Python profile build could not be verified: a Python build artifact
+resolves outside the output folder". Nothing was outside. Windows returns a
+resolved path longer than 260 characters with the `\\?\` prefix when
+long-path support is off, which is usual on a bank laptop, and returns the
+shorter folder above it without the prefix. The files five levels below the
+build folder crossed 260 characters, so every one of them read as outside.
+The label step had the same comparison for the survey's documents, and on a
+long path it would have refused every document as outside the survey.
+
+**What you will see.** On a long survey path the profile workbook is built
+and published, and the label step reads the documents. A file or a link
+that really leaves the folder is still refused.
+
+---
+
 ## 2026-09-18: The agents can look into the duplicates a key leaves
 
 **Commit:** (stamped on the next push)
