@@ -18,7 +18,7 @@ import assembly_fixtures as fixtures  # noqa: E402
 BORROWED = ("survey_board", "file_hash", "read_run_log", "read_proposals",
             "diff_reports", "read_classification", "read_assembly_plan",
             "describe_datasets", "measure_key", "explain_duplicates",
-            "compare_columns")
+            "compare_columns", "read_pipeline_file", "search_pipeline")
 KEPT_IN_PREP = ("set_assembly_step", "run_assembly", "write_assembly_do")
 
 
@@ -65,6 +65,15 @@ class TestTheToolsRunInAWorkspace(unittest.TestCase):
         for name in KEPT_IN_PREP:
             self.assertEqual(f"unknown tool: {name}",
                              self.dispatch(name, {}))
+
+    def test_the_pipeline_code_reads_and_the_repo_stays_read_only(self):
+        answer = self.dispatch("read_pipeline_file", {
+            "path": "wba/README.md", "max_lines": 3})
+        self.assertIn("wba", answer)
+        found = self.dispatch("search_pipeline", {"text": "def find_metadata_dir"})
+        self.assertIn("wba/wba.py", found)
+        refused = self.dispatch("read_pipeline_file", {"path": "runs/README.md"})
+        self.assertIn("refused", refused)
 
     def test_file_hash_runs(self):
         answer = self.dispatch("file_hash", {

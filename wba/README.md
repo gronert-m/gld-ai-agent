@@ -55,7 +55,9 @@ the same: run the readiness `--configure` interview once and wba works too.
   classification and the assembly plan and measure keys with counts and
   types only, and a key column must still be a sampling or household
   identifier. The three tools that change the assembly plan stay in the
-  prep chat.
+  prep chat. `read_pipeline_file` and `search_pipeline` read the
+  pipeline's own code and documents, wba's included, and never change
+  them.
 - **Merges PDFs, behind the gate**: `merge_pdfs` joins PDFs in the order
   given into one new file, with each source as a bookmark and its page range
   in the reply. It never overwrites, never touches the sources, and waits

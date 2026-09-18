@@ -63,7 +63,7 @@ NOT_CONTRACTS = {"Workplan AI Assisted Document Review.md"}
 LOOK_TOOLS = ("read_document", "search_document", "profile_dataset",
               "tabulate_column", "preview_rows", "compare_datasets",
               "survey_board", "file_hash", "read_run_log", "read_proposals",
-              "diff_reports")
+              "diff_reports", "read_pipeline_file", "search_pipeline")
 
 # The prep chat's free tools, reused as they are. They read the dataset
 # classification and the assembly plan, and they measure keys and columns
@@ -1159,6 +1159,13 @@ def build_dispatch(tools: WorkspaceTools, registry=None):
                 return tools.survey.read_proposals()
             if name == "diff_reports":
                 return tools.survey.diff_reports()
+            if name == "read_pipeline_file":
+                return tools.survey.read_pipeline_file(
+                    str(args.get("path", "")), args.get("start_line", 1),
+                    args.get("max_lines", 200))
+            if name == "search_pipeline":
+                return tools.survey.search_pipeline(
+                    str(args.get("text", "")), str(args.get("glob") or ""))
             if name in PREP_LOOK_TOOLS:
                 if _prep_module() is None:
                     return f"{name} is not available: Codes/assembly is missing."

@@ -328,6 +328,15 @@ confined to the survey folder and size-capped:
   Each one prints exactly what will happen and waits for a typed yes; nothing
   is ever overwritten or deleted, the provenance ReadMe can never be touched,
   and every change lands in `chat_changes.json`
+- **explain**: `read_pipeline_file` and `search_pipeline` read the pipeline's
+  own code and documents, so the agent can say what a step does and why, with
+  the file and the line. They are read-only, free, and in both stages. They
+  read `Codes`, `Environment Prepping`, `wba` and the top-level `.md` files.
+  They refuse `runs/`, the gitignored run output folders such as
+  `Codes/docreview/out`, `.git` and every hidden folder, compiled files, data
+  files, binary files, and every file that holds a secret (an API key, a
+  password or a token). A file with a secret is refused whole and never
+  shown. The rules live in `pipeline_source.py`
 
 Ask things like:
 
@@ -350,8 +359,10 @@ you> is this survey ready to harmonize?
 ## What it can and cannot do
 
 It reads and explains. It can read every report and, through the survey
-tools listed above, every file inside the survey folder, and nothing outside
-it.
+tools listed above, every file inside the survey folder. Outside the survey
+folder it reads only the frozen contracts, through `read_contract`, and the
+pipeline's own code and documents, through `read_pipeline_file` and
+`search_pipeline`. Those three tools only read.
 
 Its write tools are few and every one of them is gated: it prints exactly
 what will happen and waits for a typed yes at the keyboard.
@@ -408,7 +419,8 @@ that is allowed under bank data policy before using it.
 
 Answering a question sends the text of the readiness reports, up to 40,000
 characters per file, to whichever provider is selected. The chat says so in
-its banner.
+its banner. The pipeline code and documents the agent reads go to the same
+provider, at most 20,000 characters per call.
 
 Tokens are short-lived. If a long session starts returning 401, restart the
 chat; it signs in again.

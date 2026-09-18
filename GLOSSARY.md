@@ -385,3 +385,14 @@ pair without an explicit human override.
 investigation (`Environment Prepping/merge_investigation_playbook.md`):
 when to start, what to measure first, how to record a hypothesis, and
 when to stop.
+
+## The pipeline's own files
+
+**Pipeline repository.** The folder that holds this pipeline: `Codes`,
+`Environment Prepping`, `wba`, and the `.md` files at its top, such as
+this glossary. The chat agent can read these files to explain what a step
+does. It cannot change them.
+
+**Secret.** A password, an API key, or a sign-in token: text that lets a
+program sign in as a person or a service. A file that holds a secret is
+never shown to the chat agent, not even in part.

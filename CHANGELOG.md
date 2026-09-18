@@ -17,6 +17,52 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-18: The chat agent can read the pipeline's own code, and cannot change it
+
+**Commit:** (stamped on the next push)
+
+**What changed.** The chat agent has two new tools, in the readiness stage
+and in the prep stage. `read_pipeline_file` shows one file of the
+[pipeline repository](GLOSSARY.md) with line numbers and the total line
+count, so the agent can read a long file page by page. `search_pipeline`
+finds a word or a name and gives each file and line where it appears, at
+most 50 at a time. Both tools only read. They are free, and they ask
+nothing. They read `Codes`, `Environment Prepping`, `wba` and the `.md`
+files at the top of the repository: the READMEs, this change log, the
+glossary and the rest. The agent is told to start with the READMEs, the
+glossary and this change log, then to read the code, and to quote the file
+and the line.
+
+**What they refuse.** Each refusal gives a short reason. The tools refuse a
+path outside the repository, also through `..`, a full path, or a link that
+points out, and a path longer than 1,000 characters. They refuse `runs/`
+and the run output folders inside `Codes` that git ignores, such as
+`Codes/docreview/out`, because their results come from real surveys. They
+refuse `.git`, every hidden folder, `__pycache__` and
+compiled files, every data file (`.dta`, `.sav`, `.csv`, `.xlsx` and the
+other data formats), and every binary file. They refuse every file that
+holds a [secret](GLOSSARY.md): a file named like `.env`, `*.pem`, `*.key`,
+`credentials*` or `secrets*`, and any file whose text looks like an API key,
+a password or a sign-in token. A long value given to a name such as
+`token`, `secret`, `api_key`, `subscription_key` or `password` counts, and
+so does a Hugging Face token. Such a file is refused whole. The agent never
+sees any part of it, and the refusal names only the kind of secret and its
+line.
+
+**Why.** Angelo asked: "can we have it access them? but not change them?"
+The agent could read the survey and the reports, but not the code that
+made them. So it could not say what a step does or why, and it answered
+from memory, which is where a wrong answer that sounds sure comes from.
+
+**What you will see.** Ask "what does data-check do with a .sav file?" or
+"why did prep refuse this key column?" The agent can now read the README and
+the code, and it is told to answer with the file and the line. The code and the documents it
+reads go to the model provider, like the reports do, at most 20,000
+characters per call. The two tools never change a file: they open every
+file for reading only, and nothing they return goes to a tool that writes.
+
+---
+
 ## 2026-09-18: A long Windows path no longer reads as outside its own folder
 
 **What changed.** The profile build, the label step and the search for

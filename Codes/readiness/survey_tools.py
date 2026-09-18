@@ -22,6 +22,10 @@ Two rules shape every function:
     because the resolved location is what gets checked.
   * CAPPED. Every return value has a size ceiling, so one tool call cannot
     flood the conversation with a whole dataset.
+
+read_pipeline_file and search_pipeline are the one exception to CONFINED.
+They read the pipeline's own code and documents, not the survey, and they
+are read-only. Their rules live in pipeline_source.py.
 """
 from __future__ import annotations
 
@@ -38,6 +42,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import gld_settings
+import pipeline_source
 import runlog
 import stata_exec
 import ui
@@ -568,6 +573,24 @@ class SurveyTools:
             return (f"{path!r} opened but held no extractable text. A scanned "
                     "PDF has no text layer; say so rather than guessing.")
         return _capped(f'<document name="{target.name}">\n{body}\n</document>')
+
+    # -- the pipeline's own code and documents ------------------------------
+    def read_pipeline_file(self, path: str, start_line=1,
+                           max_lines=None) -> str:
+        """One file of the pipeline repository, with line numbers.
+
+        The repository root comes from pipeline_source, never from the
+        survey root. Read-only and capped at the chat's text limit.
+        """
+        return _capped(pipeline_source.read_pipeline_file(
+            path, start_line,
+            pipeline_source.DEFAULT_MAX_LINES if max_lines is None else max_lines,
+            limit=MAX_TEXT_CHARS))
+
+    def search_pipeline(self, text: str, glob: str = "") -> str:
+        """Where a word or a name appears in the pipeline repository."""
+        return _capped(pipeline_source.search_pipeline(
+            text, glob, limit=MAX_TEXT_CHARS))
 
     def log_proposal(self, title: str, proposal: str) -> str:
         """Append one proposal to chat_proposals.md in the metadata folder.
@@ -3415,4 +3438,6 @@ def tool_schemas() -> list[dict]:
                 "required": ["pair", "number", "outcome", "measurement"],
             },
         },
+        # The pipeline's own code and documents, read-only.
+        *pipeline_source.tool_schemas(),
     ]
