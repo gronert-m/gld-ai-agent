@@ -17,6 +17,96 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-18: Stata does every merge, and you type what each merge keeps
+
+**Commit:** (stamped on the next push)
+
+**What changed.** Python plans the assembly and Stata does it. Python no
+longer appends, merges or saves a dataset.
+
+1. The pandas run is gone. The assembly step measures the keys and the
+   links with counts, builds the plan, and writes `assembly.do`. Each
+   merge in the plan keeps the `_merge` counts that `measure_link`
+   expects, so Stata's counts can be compared with them.
+2. `assembly.do` holds every append and merge, with the type fixes, the
+   leading-zero fixes and the renames. After each merge it writes the
+   counts of `_merge == 1`, `_merge == 2` and `_merge == 3` to the log on
+   lines that start with `GLD_STEP`, applies the keep rule, and drops
+   `_merge`. After each append it writes the rows added. It ends with a
+   save to the survey's real Work folder:
+   `<harmonized folder>/Work/harmonization-readiness/assembly/assembled.dta`.
+   The save never names the short drive alias Y, even when prep runs on
+   it. Right before the save, one `capture mkdir` line per level creates
+   that folder when it is missing, so you can run `assembly.do` by hand
+   in Stata before the pipeline saved anything. Stata creates the folder
+   in the pipeline's runs too. Python creates no folder for the save.
+3. After a typed yes, Stata runs `assembly.do` as a check run that saves
+   nothing. The pipeline reads the log: whether the run succeeded, the
+   error code and Stata's error line when it did not, and the counts of
+   each step. A 1:1 or m:1 merge whose key is not unique stops Stata with
+   r(459), and the screen says "the key is not unique in <file>, so the
+   merge is not appropriate" and names the step. Stata can wrap this
+   message over two lines in its log, so the pipeline reads the whole
+   message, and each run sets Stata's line size to 255. When the log
+   does not say which file holds the repeated key, the sentence names
+   both files and says that the side is not known.
+4. For each merge, the screen shows the three counts and a suggestion,
+   and you type what to keep: `3`, `1 3`, `2 3` or `1 2 3`. The
+   suggestion is never applied without your answer. An empty or wrong
+   answer is asked again once, and a second one stops without saving.
+   The rules go into `assembly.do` as `keep if inlist(_merge, ...)`.
+   The check run keeps every row, so a keep rule that drops rows changes
+   the counts of the merges after it. Before the pipeline asks about such
+   a merge, Stata counts again with the rules typed so far, after its own
+   typed yes. Each question therefore shows the counts that the final
+   run uses. If you decline that count, nothing is saved, and the table
+   notes that the old counts of the later merges no longer hold. Each
+   rule records the counts it was typed from, in
+   `assembly-plan.json` and in a keep-rule table in `assembly-plan.md`.
+   After one more typed yes, Stata runs the final `assembly.do` and saves
+   the dataset. The screen gives the rows, the columns and the path. If
+   the final run counts a merge differently from the counts its rule was
+   typed from, the step gets a note and the board asks for a review.
+5. The table has ten columns: step, operation, input, key, `_merge==1`,
+   `_merge==2`, `_merge==3`, rows after, keep and note. The first row is
+   the master. A note appears only when something needs a look, for
+   example when Stata's counts differ from the plan's.
+6. In the prep chat, `run_assembly` and `test_assembly_do` are gone.
+   `run_assembly_do` runs `assembly.do` in Stata and reads the counts
+   back. `set_merge_keep` sets the keep rule of one merge and rewrites
+   `assembly.do`. Both ask for a typed yes. When a rule was typed from
+   counts that an earlier rule can change, `run_assembly_do` runs a check
+   run with every rule applied and saves nothing. The answer names each
+   step whose counts changed, so you can type its rule again. A rule set
+   before any Stata run counted its step never reaches a save: the next
+   `run_assembly_do` is a check run, and its answer gives the counts of
+   that step and asks for the rule again.
+   `set_assembly_step` now measures a change with counts only, and a
+   change clears the keep rules. The readiness chat refuses these tools,
+   and wba does not borrow them.
+7. Stata found a fault that the pandas run hid. When a column is in both
+   files, stored as a number in one and as text in the other, Stata's
+   merge stops with r(106). `assembly.do` now drops the using file's copy
+   of that column before the merge, and the master keeps its own column.
+
+**Why.** Angelo said: "the goal is to create a do file that will
+merge... so i think the testing should be done using stata not python,
+and nothing should be saved using python, nor should it be saved in Y".
+He asked for the `_merge` counts of each merge and for a keep rule that
+he types.
+
+**What you will see differently.** The assembly step asks two Stata
+questions instead of one save question, and one keep question per merge.
+A keep rule that drops rows before a later merge adds one more Stata
+question, for the count again. No `assembled.dta` appears beside the
+reports. Stata saves it in
+`Work/harmonization-readiness/assembly`. A new prep run removes the
+`assembled.dta` of the earlier run there, with the plan it was made from,
+as it removed the old one beside the reports. A run without Stata on the
+machine writes the plan and `assembly.do` and runs nothing.
+
+---
+
 ## 2026-09-18: A failed label step now says why on the screen
 
 **Commit:** (stamped on the next push)

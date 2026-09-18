@@ -421,46 +421,32 @@ Built in code from the classification and the keys.
 7. A non-key column both files carry is kept from the master on a row
    both files hold. On a row that only the using file holds the master
    has no value, so the using file's value is kept. The step names the
-   column, and the do-file does the same thing. One column is left
-   alone: when the two files store it differently, a number in one and
-   text in the other, filling it would rewrite the master's column as
-   text and Stata would refuse the same command. The master keeps its
-   values, the rows only the using file holds stay empty there, and the
-   note and the do-file say why.
+   column, and the do-file does it. One column is left alone: when the
+   two files store it differently, a number in one and text in the
+   other, Stata's merge stops with r(106) on it. The do-file drops the
+   using file's copy before the merge, so the master keeps its values,
+   the rows only the using file holds stay empty there, and the note and
+   the do-file say why.
 8. The plan carries a key fix into every later step that joins on the
    same column. A fix changes the running master: once step 1 has made
    `hhid` the text `01001`, step 2 has to make its own side text and pad
    it the same way, or it matches nothing.
 
-### The run and the do-file
+### The do-file and Stata
 
-Every step runs locally with pandas after a typed yes, and the run
-measures the matched rows, the unmatched rows on each side, the
-duplicates created, the rows with a missing key value, and any type or
-leading-zero mismatch it had to fix. The assembled dataset is saved to
-`assembled.dta` beside the other prep outputs. The raw datasets are never
-touched.
+Python plans and Stata merges. No code of this step appends, merges or
+saves a dataset in Python: the owner wants the Stata code tested in
+Stata, and nothing saved from Python.
 
-The width of a leading-zero fix is measured on the two sides at the
-moment of the join, and not only in the plan. The plan compares each
-using file against the master FILE, so its width is stale as soon as an
-earlier step has padded the running master.
-
-A step that would be m:m does not run. The plan does not build one, and
-the run measures both sides again on the frames as they are at the moment
-of the join. When neither side identifies the shared columns there, the
-step stops, the dataset stays out of the assembled file, and the screen
-says why.
-
-`assembly.do` reproduces exactly those steps in the same order with the
-same keys, one comment per step. It is written whether or not the run is
-approved, because the plan is the product and a person may want to run it
-in Stata themselves. A key column that needs a type or a leading-zero fix
+`assembly.do` holds every step of the plan, in the same order with the
+same keys, one comment per step. It is written whether or not Stata
+runs, because the plan is the product and a person may want to run it in
+Stata themselves. A key column that needs a type or a leading-zero fix
 gets a `tempfile` block that fixes both sides before the join. The block
 converts a number into padded text, and it pads a column that is text
-already to the same width, so Stata reproduces the run. A column both
-files carry is renamed in the same `tempfile` block, and after the join
-the do-file puts it back on the rows only the using file holds:
+already to the same width. A column both files carry is renamed in the
+same `tempfile` block, and after the join the do-file puts it back on
+the rows only the using file holds:
 
 ```stata
 rename region _u1_region
@@ -470,13 +456,9 @@ replace region = _u1_region if _merge == 2
 drop _u1_region
 ```
 
-Stata would otherwise leave those cells empty, and the do-file and the
-run would not agree. A plan with no step saves nothing, and the do-file
-says so.
-
 Stata merges on one name on both sides. A step whose key carries another
 name in the using file renames it to the master's name inside the same
-`tempfile` block, before the merge, and the run renames it the same way:
+`tempfile` block, before the merge:
 
 ```stata
 use "`raw'/changwad_subnatid2_prev.dta", clear
@@ -487,16 +469,99 @@ merge m:1 cwd using "`using1'"
 ```
 
 A column of the using file that already holds one of the master's key
-names is dropped first, because the master's key column wins. On the THA
-fixture `test_assembly_do` ran this do-file in Stata and answered
-"match".
+names is dropped first, because the master's key column wins.
+
+Each step writes its counts to the log on a line of a fixed form, so the
+pipeline reads them back without reading a data row. After each merge
+the do-file counts the three kinds of row, applies the keep rule, and
+drops `_merge`:
+
+```stata
+quietly count if _merge == 1
+display "GLD_STEP 1 MERGE1 " string(r(N), "%20.0f")
+quietly count if _merge == 2
+display "GLD_STEP 1 MERGE2 " string(r(N), "%20.0f")
+quietly count if _merge == 3
+display "GLD_STEP 1 MERGE3 " string(r(N), "%20.0f")
+display "GLD_STEP 1 ROWS " string(_N, "%20.0f")
+* The keep rule of step 1, typed by the person: 1 3.
+keep if inlist(_merge, 1, 3)
+drop _merge
+display "GLD_STEP 1 KEPT " string(_N, "%20.0f")
+```
+
+An append writes the rows it added and the rows after it. The do-file
+ends with `save "`out'/assembled.dta", replace`, where `out` is the
+survey's durable Work folder:
+`<harmonized folder>/Work/harmonization-readiness/assembly`. It is never
+the short drive alias prep may use for its reports on Windows, because
+the alias exists only while prep runs.
+
+`stata_run.py` runs the do-file through `stata_exec.run_guarded`: the raw
+Data folders are read-only, the run stays in the scratch folder under
+Work, the time limit is 20 minutes, and Windows starts Stata with `/e`.
+The guard's save rule refuses a save to a folder, so the final save line
+is taken out and the runner adds a save of its own to the durable path,
+after it checks that the path sits inside Work. Stata creates the save
+folder, and Python does not. `assembly.do` holds one `capture mkdir`
+line for each level of the durable folder (Work,
+Work/harmonization-readiness and the `out` folder), right before the
+final save, so a person can run it by hand before any final run created
+the folder (`stata_run.mkdir_lines`). The guard refuses mkdir, so
+`stata_run.code_to_run` takes out exactly that block with the final save.
+A mkdir in any other place stays in, and the guard refuses the file. The
+runner then adds its own `capture mkdir` lines for the levels that are
+missing, before its own save. `stata_run.parse_log`
+reads only the `GLD_` lines, the `r(NNN)` codes and the first line of
+Stata's error message. A listing or a table in the log never matches.
+Batch Stata wraps its log at 79 characters, so the guard sets the line
+size to 255, and the r(459) message is read as one block from its first
+line down to the code. A message that runs over two lines ("... in the
+master" and then "data") still gives the side.
 
 ### Running it
 
 `harmonization-prep` runs this step after the classification and before
 the board, behind a typed yes. `--assemble-live` authorizes the model
-calls without a keyboard, and `--no-assemble` skips the step. The second
-question, the one that runs the plan and saves the dataset, always asks.
+calls without a keyboard, and `--no-assemble` skips the step. Then:
+
+1. After a typed yes, Stata runs `assembly.do` as a check run. It saves
+   nothing.
+2. The screen shows one table: step, operation, input, key, `_merge==1`,
+   `_merge==2`, `_merge==3`, rows after, keep and note. A 1:1 or m:1
+   merge whose key is not unique stops Stata with r(459), and the note
+   says "the key is not unique in <file>, so the merge is not
+   appropriate". Where the running master is the master file itself,
+   Stata's counts are compared with the counts `measure_link` expected,
+   and a note says when they differ.
+3. For each merge, the screen shows the three counts and a suggestion,
+   and you TYPE what to keep: `3`, `1 3`, `2 3` or `1 2 3`, in any
+   order, with spaces or commas. An m:1 join to a lookup suggests `1 3`.
+   A suggestion is never applied without a typed answer. An empty or
+   invalid answer is asked again once, and a second one stops without
+   saving.
+   The check run keeps every row. When a typed rule drops rows before a
+   later merge, the counts of that merge in the check run no longer
+   hold. Stata then counts again with the rules typed so far, after its
+   own typed yes, before the later merge is asked about
+   (`assembly.counts_hold`). A rule that drops only an empty `_merge`
+   group changes nothing and needs no new count. Each rule records the
+   counts it was typed from as `keep_counts`, and the first check run's
+   counts as `first_check_counts` when Stata counted the step again. A
+   person who declines the count again stops the step, and nothing is
+   saved. The table then keeps the old counts of the later merges, and
+   each of them gets a note that the counts no longer hold
+   (`assembly.stale_sentence`).
+4. The keep rules go into `assembly.do`, and after one more typed yes
+   Stata runs it again and saves the assembled dataset in the durable
+   Work folder. The screen gives the final rows and columns and the
+   path. `assembly-plan.md` has a table of the keep rules with the
+   counts each rule was typed from and the counts of the last run. When
+   the final run counts a merge differently from the counts its rule was
+   typed from, the step gets a note and the board asks for a review.
+
+Without Stata on the machine, the plan and `assembly.do` are written and
+nothing runs.
 
 ### The tests
 
@@ -506,6 +571,12 @@ python3 -m pytest Codes/assembly -q
 
 Every test injects a fake adapter for the classification and a scripted
 fake runner for the key agent. No test reaches a model or a network.
+Stata is the fake of `tests/stata_fakes.py`, which writes the log real
+Stata would write, or real Stata in the classes that prove the data;
+those are skipped on a machine without Stata. `tests/test_stata_only.py`
+holds the owner's rule: no Python file writes a dataset, a watched run
+creates only the dataset Stata saved, and the THA case runs end to end
+in real Stata.
 
 
 ## `prep_tools.py`
@@ -542,63 +613,78 @@ yes at the keyboard:
 | tool | what it does |
 |---|---|
 | `set_assembly_step` | changes a key, moves a step, drops a dataset from the plan, or puts one back; `using_key` names the using file's key columns when they carry other names |
-| `run_assembly` | runs the plan and saves the assembled dataset |
+| `set_merge_keep` | sets what one merge keeps, `3`, `1 3`, `2 3` or `1 2 3`, and rewrites `assembly.do` |
 | `write_assembly_do` | writes or refreshes `assembly.do` |
-| `test_assembly_do` | runs `assembly.do` once in Stata and compares the result with the Python assembled dataset |
+| `run_assembly_do` | runs `assembly.do` in Stata and reads the `_merge` counts of each merge back from the log |
 
-`test_assembly_do` is the only Stata in the chat. The agent explores with
-the Python tools above, which ask nothing. The test refuses, and asks
-nothing, when the plan, `assembly.do` or the assembled dataset is
-missing, when `assembly.do` no longer matches the plan, when the
-assembled dataset was made from an older plan, and when Stata is not on
-the machine. After one typed yes it runs the exact `assembly.do` through
-`stata_exec.run_guarded`. The raw Data folders are read-only for the run.
-The do-file's final save goes to `assembly_do_test.dta` in the Work
-scratch folder, so the Python dataset is never overwritten. The answer is
-"match", or the columns that differ with the number of rows that differ
-in each, or Stata's error code and the log lines that name the error. It
-never holds a data value. The run log records the result as an
-`assembly_do_tested` entry.
+`run_assembly_do` is the only Stata in the chat. The agent explores with
+the Python tools above, which ask nothing. It refuses, and asks nothing,
+when the plan or `assembly.do` is missing, when `assembly.do` no longer
+matches the plan, when it reads another Data/Stata folder or saves in a
+folder that is not the survey's durable Work folder, and when Stata is
+not on the machine. After one typed yes it runs the exact `assembly.do`
+through `stata_run.run_do_file`. When a merge has no keep rule yet, the
+run is a check run and saves nothing. It is also a check run, with
+every rule applied, while a rule waits for its counts: the rule was typed
+from counts that the rules before it can change. The answer then names
+each step whose counts changed, and the person types its rule again. A
+rule set with `set_merge_keep` before any Stata run counted its step has
+no `keep_counts`. Nobody saw the three counts when it was typed, so it
+never reaches a save: `assembly.keep_problems` lists it as "not
+counted", the next run is a check run, and the answer gives the counts of
+the step and asks for the rule again. When every merge has a rule that
+was typed from Stata's counts, and every rule holds, Stata saves the
+assembled dataset in the durable Work folder. The answer says
+whether the run succeeded, with the error code and Stata's error line
+when it did not, and gives the counts of each step. It never holds a data
+value. The run log records the result as an `assembly_do_ran` entry.
 
-`set_assembly_step` measures before it proposes. It applies the change to
-a copy of the plan, rebuilds every field the key decides, and runs the
-changed plan with `assembly.run_plan`, which is the code the step itself
-uses. Each merge step's cardinality comes back from that measurement, so
-a stored expectation that is wrong is corrected and said out loud. A
-change that makes any join m:m is refused before the question is asked,
-and so is a change that stops a step. The panel a person reads carries
-the measured plan and the measured row count.
+`set_merge_keep` takes one of the four forms a person types, shows the
+counts of the last Stata run for that step and the suggestion, and after
+a typed yes writes `keep if inlist(_merge, ...)` into `assembly.do`. The
+rule records those counts. When a rule before this step changed after
+that run, the panel says that the counts may no longer hold. When no
+Stata run counted the step, the panel says that `run_assembly_do` runs a
+check run first, and that the rule must be typed again from its counts.
+
+`set_assembly_step` measures before it proposes, with counts only. It
+applies the change to a copy of the plan, rebuilds every field the key
+decides, and walks the changed plan with `assembly.measure_plan`. Each
+merge step's cardinality comes from the uniqueness of its two sides,
+counted on the raw files, so a stored expectation that is wrong is
+corrected and said out loud. A change that makes any join m:m is refused
+before the question is asked, and so is a change that stops a step. The
+panel carries the measured plan and the `_merge` counts `measure_link`
+expects. A change clears every keep rule, because the counts they were
+chosen from change.
 
 A key that identifies rows is a primary key, so `set_assembly_step`
 reads it with the primary-key rule, in the role of the dataset. The key
 of an append identifies the rows of the appended master, so it is read
 that way before anything is measured. The key of a merge identifies the
 rows of the side that is unique on it: the using file of an m:1 or a 1:1
-merge, and the running master of a 1:m merge. The measured run says
-which side that is, so the check runs after the run and before the
-question. An education code that happens to be unique inside each
+merge, and the running master of a 1:m merge. The count walk says which
+side that is, so the check runs after the walk and before the question. An education code that happens to be unique inside each
 household is therefore refused as a person key, and an industry code
 still joins an industry lookup, because it keys the lookup.
 
-Each panel states only what its own tool writes. `run_assembly` writes
-the assembled dataset and not the do-file, so its panel says that
-`assembly.do` is not rewritten by that question. The assembly step runs
-the same plan and does write the do-file either way, so
-`assembly.confirm_lines(plan, out_dir, writes_do_file=False)` is how the
-chat asks for the shorter promise.
+Each panel states only what its own tool does. The panel of
+`run_assembly_do` says whether the run is a check run that saves nothing
+or the final run that saves the dataset, and where. The panels of
+`set_merge_keep` and `write_assembly_do` say that Stata does not run.
 
-An append step's key is the plan's own key after the appends, and the run
-counts the repeated rows with it. `set_key` on an append step therefore
-sets `append_key` and the key of every append step together, so the
-report cannot state a count that was measured on another key.
+An append step's key is the plan's own key after the appends. `set_key`
+on an append step therefore sets `append_key` and the key of every append
+step together, and the panel gives the rows the appends repeat on that
+key, counted on the raw files.
 
-A plan with no step assembles to the master alone. `assembly.run_plan`
-reports `nothing_to_run` for such a plan and no row, so the panel and the
+A plan with no step assembles to the master alone, so the panel and the
 answer give the master's own row and column count instead of zero.
 
-The plan, `assembly.do` and `assembled.dta` carry the same fingerprint
-when they agree. A change gives the plan a new one, and
-`read_assembly_plan` then reports the other two as stale.
+The plan, `assembly.do` and each Stata run carry the fingerprint of the
+plan they were made from. A change gives the plan a new one, and
+`read_assembly_plan` then reports the do-file and the Stata counts as
+stale.
 
 ### The tests
 

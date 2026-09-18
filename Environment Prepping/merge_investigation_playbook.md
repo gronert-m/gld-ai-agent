@@ -7,8 +7,9 @@ names is not a verdict.
 
 The agent measures with the Python tools. They are free and local, they
 return counts, column types and names and never a data value, and they ask
-the person nothing. The agent has no free-form Stata. Stata runs in one
-place only: `test_assembly_do`, at the end, on the finished assembly.do.
+the person nothing. The agent has no free-form Stata. Python plans and
+Stata merges: Stata runs in one place only, `run_assembly_do`, on
+assembly.do. No tool appends, merges or saves a dataset in Python.
 
 This file lives beside the frozen contracts, but it is not one of them.
 `load_contracts` reads only its 11 named files, so this file joins no
@@ -59,11 +60,12 @@ counts you measured. A value-shape overlap alone is not evidence.
 
 ### 4. Measure the join before it enters the plan
 
-`set_assembly_step` runs the changed plan in Python before it asks the
-person. It measures the matched rows, the rows on one side only, and the
-cardinality of every step, and it refuses a change that makes a join m:m.
-Propose the change first. Call `set_assembly_step` only when the person
-asked for it, and read the measured result back to them.
+`set_assembly_step` measures the changed plan with counts before it asks
+the person. It measures the cardinality of every step and the _merge
+counts `measure_link` expects, and it refuses a change that makes a join
+m:m. Nothing is merged. Propose the change first. Call
+`set_assembly_step` only when the person asked for it, and read the
+measured result back to them.
 
 ### 5. Falsify a person-level merge
 
@@ -85,17 +87,38 @@ Say what was found, whichever way it went:
   record it with `log_proposal`, so the next person does not repeat the
   hunt.
 
-### 7. Test assembly.do in Stata, once, at the end
+### 7. Run assembly.do in Stata, and let the person choose what to keep
 
-When the plan is final, `write_assembly_do` has written assembly.do from
-it, and `run_assembly` has saved the Python assembled dataset, offer
-`test_assembly_do`. It runs that assembly.do once in Stata, behind one
-typed yes, and compares Stata's dataset with the Python one: the rows,
-the columns, and the values of each shared column. It answers "match",
-or it names the columns that differ and how many rows differ in each, or
-it gives Stata's error code and the log lines that name the error. A
-difference means the do-file and the Python run do not do the same
-thing. Read the step that makes the named columns.
+When the plan is final and `write_assembly_do` has written assembly.do
+from it, offer `run_assembly_do`. It runs assembly.do in Stata, behind
+one typed yes, and reads the log. It answers whether the run succeeded,
+with the error code and Stata's own error line when it did not. For each
+merge it gives the rows with `_merge == 1`, `_merge == 2` and
+`_merge == 3` and the rows after it, and for each append the rows it
+added. A 1:1 or m:1 merge whose key is not unique stops Stata with
+r(459), and the answer names the step and the file: the merge is not
+appropriate. The answer also says where Stata's counts differ from the
+counts `measure_link` expected.
+
+Then show the person the three counts of each merge and ask what to
+keep: `3`, `1 3`, `2 3` or `1 2 3`. Give a suggestion, for example `1 3`
+for an m:1 join to a lookup, which keeps every survey row. Never choose
+for the person. `set_merge_keep` writes the typed rule into assembly.do
+as `keep if inlist(_merge, ...)`, behind its own typed yes. When every
+merge has a rule that was typed from Stata's counts, `run_assembly_do`
+runs the final assembly.do, and Stata saves the assembled dataset in the
+survey's durable Work folder. Ask for a rule only after a Stata run
+counted its step. A rule set before any run never reaches a save: the
+next `run_assembly_do` is a check run, and its answer says NOT COUNTED
+for the step. Show those counts and ask for the rule again.
+
+The counts of a merge depend on the keep rules of the merges before it.
+A rule that drops rows changes what reaches the later merges. Ask about
+the merges in order. After a rule that drops rows, run `run_assembly_do`
+again before you ask about the next merge, so the person sees counts
+that hold. While a rule waits for its counts, `run_assembly_do` runs a
+check run with every rule applied and saves nothing. When its answer
+says CHANGED for a step, show the new counts and ask again what to keep.
 
 ## The within-file study
 
@@ -108,9 +131,10 @@ you record.
 ## What the investigation never does
 
 - It never runs free-form Stata. The Python tools measure the data, and
-  Stata runs only through `test_assembly_do`.
-- It never writes into the raw Data folders. `test_assembly_do` sets them
-  read-only for its run, and it writes one scratch dataset under Work.
+  Stata runs only through `run_assembly_do`.
+- It never writes into the raw Data folders. `run_assembly_do` sets them
+  read-only for its run. Stata writes its log in the scratch folder under
+  Work and saves the assembled dataset in Work, and nowhere else.
 - It never changes the static check's verdicts or issues. A verified
   merge the static check missed is presented as the finding it is.
 - It never proposes a join without the evidence and the measurement.

@@ -1,8 +1,10 @@
-"""The guarded Stata runner behind the prep chat's test_assembly_do.
+"""The guarded Stata runner behind the assembly step and run_assembly_do.
 
 The chat has no free-form Stata. The agent explores the data with the
-Python tools, and Stata runs only one file: assembly.do, at the end, when
-test_assembly_do checks it against the Python assembled dataset.
+Python tools, and Stata runs only one file: assembly.do. The assembly
+step of harmonization-prep runs it, and the prep chat runs it again
+through run_assembly_do. Stata does every append and merge, and Stata
+alone saves the assembled dataset.
 
 ``run_guarded`` runs one piece of Stata code against one survey and returns a
 result dict. The guard has five parts, per amendment 1 of the design of
@@ -398,6 +400,43 @@ def _r_codes(log_path: Path) -> list[int]:
     return codes
 
 
+def _save_target(survey_root: Path, save_to: str | Path) -> Path:
+    """The checked path of a ``save_to`` dataset. Raises ValueError.
+
+    The path must be absolute, end in .dta, and sit inside the survey's
+    Work folder. The folders that exist are resolved before the check, so
+    a link cannot carry the save out of Work. Nothing is created here.
+    """
+    from short_paths import plain_path_text  # noqa: PLC0415
+
+    target = Path(save_to)
+    if not target.is_absolute() or target.suffix.lower() != ".dta":
+        raise ValueError("save_to must be a full path to a .dta file, "
+                         f"not {str(save_to)!r}")
+    work = Path(plain_path_text(str(_work_path(survey_root).resolve())))
+    parent = Path(plain_path_text(str(target.parent.resolve())))
+    if not parent.is_relative_to(work):
+        raise ValueError("save_to must sit inside the survey's Work folder "
+                         f"{work}, and {target} does not")
+    return target
+
+
+def _mkdir_lines(folder: Path) -> list[str]:
+    """The runner's lines that create the missing levels of ``folder``.
+
+    Stata creates the folder of a save, and Python does not. One
+    "capture mkdir" per missing level, top first. The lint refuses mkdir
+    in the caller's code. These lines are the runner's own, like its
+    save, and _save_target has checked that the save sits inside Work.
+    The scratch folder exists, so a result_dta save needs no line.
+    """
+    missing: list[Path] = []
+    while not folder.exists() and folder.parent != folder:
+        missing.insert(0, folder)
+        folder = folder.parent
+    return [f'capture mkdir "{level.as_posix()}"' for level in missing]
+
+
 def _kill(proc: subprocess.Popen) -> None:
     """Kill the Stata child itself.
 
@@ -452,7 +491,8 @@ def run_guarded(survey_root: str | Path, code_or_path: str | Path,
                 timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
                 scratch_name: str = DEFAULT_SCRATCH_NAME,
                 data_roots: list[Path] | None = None,
-                result_dta: str = "") -> dict:
+                result_dta: str = "",
+                save_to: str | Path | None = None) -> dict:
     """Run Stata code against one survey under the five-part guard.
 
     The result dict always carries: exit (the informational batch exit
@@ -472,6 +512,15 @@ def run_guarded(survey_root: str | Path, code_or_path: str | Path,
     file of that name is removed first, so a failed run leaves no old
     result behind. The result dict then carries result_dta, the full
     path, or None when Stata wrote no such file.
+
+    ``save_to`` is the other form: a full path to a .dta file inside the
+    survey's Work folder. The assembly step uses it for the assembled
+    dataset, which belongs in the durable Work folder and not in the
+    scratch. The runner adds the save line itself, as for ``result_dta``,
+    and refuses a path outside Work before anything runs. Stata creates
+    the missing folders of that path: the runner adds one "capture mkdir"
+    line per missing level before its save. The result dict then carries
+    saved_to, the full path, or None when Stata wrote no such file.
     """
     survey_root = Path(survey_root).resolve()
     if not survey_root.is_dir():
@@ -481,6 +530,9 @@ def run_guarded(survey_root: str | Path, code_or_path: str | Path,
                        or not result_dta.lower().endswith(".dta")):
         raise ValueError("result_dta must be a plain .dta file name, "
                          f"not {result_dta!r}")
+    if result_dta and save_to:
+        raise ValueError("give result_dta or save_to, not both")
+    save_target = _save_target(survey_root, save_to) if save_to else None
 
     code, refusal_reason = _read_code(survey_root, code_or_path)
     if code is None:
@@ -502,16 +554,24 @@ def run_guarded(survey_root: str | Path, code_or_path: str | Path,
     do_path = scratch / f"{stem}_{n}.do"
     log_path = do_path.with_suffix(".log")
     # The staged file gets a short header. Line numbers in flagged_lines
-    # always refer to the code before this header.
+    # always refer to the code before this header. Batch Stata wraps its
+    # log at 79 characters, and a wrapped error message is harder to
+    # read back, so the header sets the widest line size Stata allows.
     staged = ("* Staged by stata_exec.run_guarded.\n"
-              "set more off\n" + code.rstrip("\n") + "\n")
-    result_path = scratch / result_dta if result_dta else None
+              "set more off\n"
+              "set linesize 255\n" + code.rstrip("\n") + "\n")
+    result_path = scratch / result_dta if result_dta else save_target
     if result_path is not None:
+        # An earlier file of this name goes first, so a failed run
+        # leaves no old result that reads as this run's.
         if result_path.exists():
             result_path.unlink()
-        staged += ("* The runner adds this save. It writes into the scratch "
-                   "folder only.\n"
-                   f'save "{result_path.as_posix()}", replace\n')
+        where = ("the scratch folder only" if result_dta
+                 else "the survey's Work folder only")
+        staged += (f"* The runner adds this save. It writes into {where}.\n"
+                   + "".join(line + "\n"
+                             for line in _mkdir_lines(result_path.parent))
+                   + f'save "{result_path.as_posix()}", replace\n')
     do_path.write_text(staged, encoding="utf-8")
 
     data_root = survey_root / "Data"
@@ -599,9 +659,12 @@ def run_guarded(survey_root: str | Path, code_or_path: str | Path,
         "scratch_created": scratch_created,
         "duration_seconds": round(duration, 3),
     }
-    if result_path is not None:
+    if result_dta:
         result["result_dta"] = (str(result_path) if result_path.is_file()
                                 else None)
+    if save_target is not None:
+        result["saved_to"] = (str(save_target) if save_target.is_file()
+                              else None)
     if error:
         result["error"] = error
     return result

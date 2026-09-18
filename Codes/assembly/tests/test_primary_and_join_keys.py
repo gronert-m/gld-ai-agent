@@ -5,8 +5,10 @@ names the point it proves. No model and no network: the classification
 comes from a fake adapter and the key agent from the scripted
 GreedySearch runner, so every test exercises the real rule, the real
 measurements, the real plan, the real pandas run and the real do-file
-writer. No test starts Stata; the Stata check of the THA do-file is run
-by hand and reported with the change.
+writer. Python plans and Stata merges: the classes that prove a join's
+rows run the do-file in real Stata, and they are skipped on a machine
+without Stata. The fake Stata of ``stata_fakes`` stands in where a test
+reads the flow and not the data.
 
 The rule is tested in BOTH directions. A rule that refuses a real key is
 as bad as a rule that allows an amount of money as a key.
@@ -41,6 +43,12 @@ import key_columns as kc  # noqa: E402
 import key_tools  # noqa: E402
 import link_evidence  # noqa: E402
 import link_fixtures as lf  # noqa: E402
+import stata_exec  # noqa: E402
+import stata_fakes  # noqa: E402
+import stata_run  # noqa: E402
+
+STATA = stata_exec.find_stata_exe()
+needs_stata = unittest.skipUnless(STATA, "Stata is not installed here")
 
 
 class FakeOutcome:
@@ -73,30 +81,56 @@ class Keyboard:
         return self.answer
 
 
+class Quiet:
+    """A ui that shows nothing."""
+
+    def flat_table(self, *args, **kwargs):
+        pass
+
+    def footnotes(self, *args, **kwargs):
+        pass
+
+    def styled(self, *args, **kwargs):
+        pass
+
+
 def assemble(root: Path, builder, stata_of, answer, *, yes: bool = True,
-             runner=None, order=None) -> dict:
-    """Build a survey, classify it, find its keys and links, assemble it.
+             runner=None, order=None, stata=None, keeps=()) -> dict:
+    """Build a survey, classify it, find its keys and links, plan it.
 
     The path the prep pipeline takes, with a fake adapter and a scripted
-    key agent in place of the two model sessions.
+    key agent in place of the two model sessions. ``stata`` is None
+    (Stata does not run), "real", or a script for the in-process fake;
+    ``keeps`` are the keep rules the person types.
     """
     survey = builder(root)
-    stata = stata_of(survey)
+    stata_dir = stata_of(survey)
     out = Path(root) / f"out-{survey.name}"
     out.mkdir(parents=True, exist_ok=True)
-    records = dc.collect_facts(stata)
+    records = dc.collect_facts(stata_dir)
     classification = dc.classify(survey.name, records, out,
                                  FakeAdapter(answer))
     dc.write_reports(classification, out)
-    reader = key_tools.DatasetReader(stata)
+    reader = key_tools.DatasetReader(stata_dir)
     session = key_agent.KeySession(reader, reader.names())
     runner = runner(session) if runner else fakes.GreedySearch(session,
                                                                 order=order)
-    result = assembly.run(survey.name, stata, out, classification, runner,
-                          records=records, confirm=lambda lines: yes,
-                          reader=reader, session=session)
-    return {"survey": survey, "stata": stata, "out": out, "result": result,
-            "reader": reader, "session": session,
+    if stata == "real":
+        stata_runner = stata_run.GuardedStata(survey, STATA,
+                                              stata_dir=stata_dir)
+    elif isinstance(stata, dict):
+        stata_runner = stata_fakes.InProcessStata(root / "fake-stata", stata)
+    else:
+        stata_runner = None
+    answers = list(keeps)
+    with contextlib.redirect_stdout(io.StringIO()):
+        result = assembly.run(
+            survey.name, stata_dir, out, classification, runner,
+            records=records, confirm=lambda lines: yes,
+            ask=lambda prompt: answers.pop(0) if answers else "",
+            stata=stata_runner, reader=reader, session=session, ui=Quiet())
+    return {"survey": survey, "stata": stata_dir, "out": out,
+            "result": result, "reader": reader, "session": session,
             "classification": classification}
 
 
@@ -104,8 +138,10 @@ def step_of(result: dict, name: str) -> dict:
     return next(s for s in result["steps"] if s["input"] == name)
 
 
-def measured_of(result: dict, name: str) -> dict:
-    return next(s for s in result["run"]["steps"] if s["input"] == name)
+def counts_of(result: dict, name: str) -> dict:
+    """What the last Stata run counted for the step that reads ``name``."""
+    return assembly.run_counts(assembly.last_outcome(result),
+                               step_of(result, name)["n"])
 
 
 def commands(text: str) -> list[str]:
@@ -274,15 +310,18 @@ class TestTheLinkIsMeasured(unittest.TestCase):
 
 class TestTheThaCaseEndToEnd(unittest.TestCase):
     """Point 9 (3), with points 1, 4 and the screen. The prep run on the
-    THA fixture plans and runs lfs461.dta[cwd] -> crosswalk[subnatid2]
-    as m:1, and the do-file renames the crosswalk's key before it
-    merges."""
+    THA fixture plans lfs461.dta[cwd] -> crosswalk[subnatid2] as m:1,
+    the do-file renames the crosswalk's key before it merges, and Stata
+    runs it. The person keeps every row here, 1 2 3, so the crosswalk's
+    new province stays in the dataset."""
 
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.built = assemble(Path(cls._tmp.name), lf.build_tha,
-                             lf.tha_stata_dir, lf.THA_ANSWER)
+                             lf.tha_stata_dir, lf.THA_ANSWER,
+                             stata="real" if STATA else None,
+                             keeps=("1 2 3",))
         cls.result = cls.built["result"]
         cls.text = Path(cls.result["do_file"]).read_text()
 
@@ -339,18 +378,26 @@ class TestTheThaCaseEndToEnd(unittest.TestCase):
         self.assertIn({"concept": "geography_level_2", "columns": ["cwd"]},
                       found)
 
-    def test_python_joins_every_survey_row(self):
-        measured = measured_of(self.result, lf.THA_CROSSWALK)
+    @needs_stata
+    def test_stata_joins_every_survey_row(self):
+        """CHANGED. This was test_python_joins_every_survey_row and read
+        the pandas run. Stata's counts give the same numbers: every survey
+        row matched, and one crosswalk row, the new province, unmatched."""
+        counts = counts_of(self.result, lf.THA_CROSSWALK)
         rows = len(lf.tha_survey_frame())
-        self.assertEqual(rows, measured["matched_rows"])
-        self.assertEqual(0, measured["unmatched_master_rows"])
-        self.assertEqual(1, measured["unmatched_using_rows"])
-        self.assertTrue(measured["cardinality_held"])
-        self.assertEqual(rows + 1, self.result["run"]["rows"])
+        self.assertEqual(rows, counts["merge3"])
+        self.assertEqual(0, counts["merge1"])
+        self.assertEqual(1, counts["merge2"])
+        self.assertEqual(rows + 1, counts["kept"])
+        self.assertEqual(rows + 1,
+                         self.result["stata"]["final_run"]["final"]["rows"])
 
+    @needs_stata
     def test_the_saved_dataset_carries_the_previous_code_on_each_row(self):
-        frame, _ = key_tools._read_dta(self.built["out"]
-                                       / assembly.DATA_NAME)
+        """CHANGED. The file read is the one Stata saved in the durable
+        Work folder, not the one the pandas run saved beside the
+        reports."""
+        frame, _ = key_tools._read_dta(Path(self.result["saved"]))
         self.assertNotIn("subnatid2", list(frame.columns))
         self.assertIn("subnatid2_prev", list(frame.columns))
         survey_rows = frame[frame["ea"].notna()]
@@ -373,28 +420,42 @@ class TestTheThaCaseEndToEnd(unittest.TestCase):
 
     def test_the_do_file_is_the_text_the_plan_gives(self):
         """The plan stored on disk gives back the do-file text, the link
-        sentence and its measured overlap included. test_assembly_do
-        relies on this to know the do-file still matches the plan."""
+        sentence, its measured overlap and the keep rule included.
+        run_assembly_do relies on this to know the do-file still matches
+        the plan.
+
+        CHANGED. The third argument was the reports folder, where the
+        pandas run saved the dataset. It is the durable Work folder now,
+        where Stata saves it."""
         import prep_tools  # noqa: PLC0415
 
         self.assertIn("rename subnatid2 cwd", self.text)
         plan = prep_tools.plan_of(json.loads(
             (self.built["out"] / assembly.JSON_NAME).read_text()))
         expected = assembly.do_file_text(plan, self.built["stata"],
-                                         self.built["out"],
+                                         Path(self.result["save_dir"]),
                                          self.result["survey"], stamp="-")
         self.assertEqual(prep_tools._without_stamp(expected),
                          prep_tools._without_stamp(self.text))
 
     def test_the_guard_accepts_the_do_file(self):
-        """test_assembly_do sends the final save to a scratch dataset and
-        lints the rest, so the rest is what the guard must accept."""
+        """run_assembly_do takes the final save out and lets the runner
+        save to the durable Work folder, and lints the rest, so the rest
+        is what the guard must accept.
+
+        CHANGED. The test took the final save out by hand. assembly.do now
+        also holds the capture mkdir lines that create the save folder for
+        a run by hand, and the guard takes those out with the final save.
+        The test therefore calls stata_run.code_to_run, the function that
+        run_assembly_do calls. The lint assertion is the same."""
         import stata_exec  # noqa: PLC0415
+        import stata_run  # noqa: PLC0415
 
         final_save = f'save "`out\'/{assembly.DATA_NAME}", replace'
-        code = "\n".join(line for line in self.text.split("\n")
-                         if line != final_save)
+        code, refusal = stata_run.code_to_run(self.text)
+        self.assertEqual("", refusal)
         self.assertEqual(1, self.text.split("\n").count(final_save))
+        self.assertNotIn(final_save, code)
         self.assertEqual([], stata_exec.lint(code))
 
     def test_a_multi_column_rename_is_one_stata_command(self):
@@ -429,7 +490,9 @@ class TestAnIndustryCodeDependsOnTheContext(unittest.TestCase):
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.built = assemble(Path(cls._tmp.name), lf.build_industry,
-                             lf.ind_stata_dir, lf.IND_ANSWER)
+                             lf.ind_stata_dir, lf.IND_ANSWER,
+                             stata="real" if STATA else None,
+                             keeps=("1 3",))
         cls.result = cls.built["result"]
 
     @classmethod
@@ -483,13 +546,18 @@ class TestAnIndustryCodeDependsOnTheContext(unittest.TestCase):
         self.assertEqual(["isic_code"], step["left_key"])
         self.assertEqual(["isic4"], step["right_key"])
         self.assertEqual("m:1", step["expected"])
-        measured = measured_of(self.result, lf.IND_LOOKUP)
-        self.assertEqual(len(lf.ind_persons_frame()),
-                         measured["matched_rows"])
-        self.assertEqual(0, measured["unmatched_master_rows"])
-        self.assertTrue(measured["cardinality_held"])
         self.assertIn("industry lookup",
                       step["link"]["evidence"])
+
+    @needs_stata
+    def test_stata_matches_every_person_to_the_lookup(self):
+        """CHANGED. The matched and unmatched rows were read from the
+        pandas run inside the test above. Stata counts them now, in a
+        test of their own that needs Stata."""
+        counts = counts_of(self.result, lf.IND_LOOKUP)
+        self.assertEqual(len(lf.ind_persons_frame()), counts["merge3"])
+        self.assertEqual(0, counts["merge1"])
+        self.assertEqual("assembled", self.result["status"])
 
 
 # ---------------------------------------------------------------------------
@@ -788,18 +856,22 @@ class TestEveryManyToManyIsRefused(unittest.TestCase):
         self.assertEqual([], plan["steps"])
         self.assertEqual("unsafe_many_to_many", plan["left_out"][0]["status"])
 
-    def test_the_run_stops_an_m_to_m_step_with_two_names(self):
+    def test_the_count_walk_refuses_an_m_to_m_step_with_two_names(self):
+        """CHANGED. This was test_the_run_stops_an_m_to_m_step_with_two_
+        names, which ran the pandas run. The prep chat checks a changed
+        plan with counts only now, and the same step is m:m there."""
         plan = {"master": lf.THA_MASTER_FILE, "append_key": [],
+                "master_key": ["ea", "hhno", "mem_no"],
                 "steps": [{"n": 1, "operation": "merge",
                            "input": lf.THA_CROSSWALK, "key": ["cwd"],
                            "left_key": ["cwd"],
                            "right_key": ["subnatid2_prev"],
                            "expected": "m:1", "fixes": [],
                            "columns_in_both": []}]}
-        run = assembly.run_plan(plan, self.reader)
-        self.assertTrue(run["steps"][0]["did_not_run"])
-        self.assertIn("m:m", run["steps"][0]["error"])
-        self.assertEqual(len(lf.tha_survey_frame()), run["rows"])
+        measured = assembly.measure_plan(plan, self.reader)
+        self.assertEqual([lf.THA_CROSSWALK],
+                         [step["input"] for step in measured["m_to_m"]])
+        self.assertIn("m:m", measured["m_to_m"][0]["error"])
 
     def test_the_prep_chat_refuses_it_before_it_asks(self):
         import prep_tools  # noqa: PLC0415
@@ -860,6 +932,12 @@ def old_fingerprint(plan: dict) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def prep_tools_plan(result: dict) -> dict:
+    import prep_tools  # noqa: PLC0415
+
+    return prep_tools.plan_of(result)
+
+
 class TestTheSameNameJoinsAreUnchanged(unittest.TestCase):
     """Point 9 (9). The household and person joins on the same names give
     the same plan, the same run, the same do-file commands and the same
@@ -888,7 +966,6 @@ class TestTheSameNameJoinsAreUnchanged(unittest.TestCase):
             self.assertEqual(step["key"], step["right_key"])
             self.assertEqual([], step.get("using_columns_dropped") or [])
             self.assertNotIn("link", step)
-        self.assertEqual(300, result["run"]["rows"])
         text = Path(result["do_file"]).read_text()
         self.assertNotIn("rename", text)
         self.assertIn('merge m:1 hhid using "`raw\'/hh.dta"', text)
@@ -896,7 +973,13 @@ class TestTheSameNameJoinsAreUnchanged(unittest.TestCase):
 
         plan = prep_tools.plan_of(result)
         self.assertEqual(old_fingerprint(plan), prep_tools.fingerprint(plan))
-        self.assertEqual(1, len(result["notes"]))
+        # CHANGED. Two assertions went. The 300 rows were read from the
+        # pandas run; test_assembly.TestTheFourDatasetsInStata reads them
+        # from the dataset Stata saves. The one note was the unmatched
+        # rows of hh.dta, a count of the pandas run; that count stands
+        # in the _merge==1 cell after a Stata run, so this plan, which
+        # Stata did not run, carries no note.
+        self.assertEqual(0, len(result["notes"]))
 
     def test_the_three_levels(self):
         built = self.run_fixture(
@@ -908,7 +991,14 @@ class TestTheSameNameJoinsAreUnchanged(unittest.TestCase):
                           ("jobs.dta", ["hhid", "pid"], "1:m")],
                          [(s["input"], s["key"], s["expected"])
                           for s in result["steps"]])
-        self.assertEqual(60, result["run"]["rows"])
+        # CHANGED. The 60 rows were read from the pandas run. The
+        # count walk of the prep chat now agrees with the plan, and
+        # test_assembly.TestThreeLevelsInOnePlan reads the 60 rows from
+        # the dataset Stata saves.
+        measured = assembly.measure_plan(prep_tools_plan(result),
+                                         built["reader"], result["keys"])
+        self.assertEqual([], measured["m_to_m"])
+        self.assertEqual([], measured["changed_expectations"])
         for step in result["steps"]:
             self.assertEqual(step["key"], step["right_key"])
         self.assertEqual("", result["review_reason"])
@@ -927,7 +1017,9 @@ class TestTheLogicIsGeneral(unittest.TestCase):
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.built = assemble(Path(cls._tmp.name), lf.build_alt,
-                             lf.alt_stata_dir, lf.ALT_ANSWER)
+                             lf.alt_stata_dir, lf.ALT_ANSWER,
+                             stata="real" if STATA else None,
+                             keeps=("1 3",))
         cls.result = cls.built["result"]
 
     @classmethod
@@ -958,12 +1050,17 @@ class TestTheLogicIsGeneral(unittest.TestCase):
         self.assertEqual(["subnatid1"], step["right_key"])
         self.assertEqual("m:1", step["expected"])
         self.assertIn("gen subnatid1 = prov_code", step["link"]["evidence"])
-        measured = measured_of(self.result, lf.ALT_LOOKUP)
-        self.assertEqual(len(lf.alt_persons_frame()),
-                         measured["matched_rows"])
-        self.assertTrue(measured["cardinality_held"])
         text = Path(self.result["do_file"]).read_text()
         self.assertIn("rename subnatid1 prov_code", commands(text))
+
+    @needs_stata
+    def test_stata_matches_every_person_to_the_province(self):
+        """CHANGED. The matched rows were read from the pandas run inside
+        the test above. Stata counts them now, and the m:1 merge runs
+        without r(459), so the cardinality held."""
+        counts = counts_of(self.result, lf.ALT_LOOKUP)
+        self.assertEqual(len(lf.alt_persons_frame()), counts["merge3"])
+        self.assertEqual("assembled", self.result["status"])
 
     def test_without_the_do_file_line_nothing_is_joined(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1294,40 +1391,67 @@ class TestThePrepChatWithoutEvidence(unittest.TestCase):
 
 class TestThePrepChatChangesATwoNameStep(unittest.TestCase):
     """Point 4. A person drops the crosswalk and puts it back on two
-    names. The plan, the run and the do-file follow, and the three
-    fingerprints agree."""
+    names. The plan, the do-file, the keep rule and the Stata run follow,
+    and the fingerprints agree."""
 
     def test_a_person_restores_the_crosswalk_on_two_names(self):
+        """CHANGED. The flow ran run_assembly, the pandas run, and read
+        "1140 matched" and an assembled_fingerprint from it. The flow now
+        writes assembly.do, sets the keep rule, and runs assembly.do in
+        Stata; the matched rows are Stata's _merge == 3 count, and the
+        final run carries the plan's fingerprint. Real Stata runs when it
+        is installed, the fake otherwise.
+
+        CHANGED (the flow, not an assertion). A check run now comes before
+        set_merge_keep. A keep rule typed before Stata counted its step
+        no longer reaches a save, so the old flow ended in a check run.
+        The person now sees Stata's counts first, as the owner's order
+        asks, and every assertion below is the same."""
         import prep_tools  # noqa: PLC0415
+        from unittest import mock  # noqa: PLC0415
 
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         built = assemble(Path(tmp.name), lf.build_tha, lf.tha_stata_dir,
                          lf.THA_ANSWER)
         out = built["out"]
+        rows = len(lf.tha_survey_frame())
+        exe = STATA or str(stata_fakes.fake_exe(
+            Path(tmp.name) / "fake", {"counts": {"1": {
+                "MERGE1": 0, "MERGE2": 1, "MERGE3": rows, "ROWS": rows + 1,
+                "KEPT": rows}}, "master_rows": rows, "final": [rows, 12]}))
         chat = prep_tools.PrepTools(built["survey"], metadata_dir=out)
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(prep_tools.PrepTools, "_stata_exe",
+                                  return_value=exe):
             dropped = chat.set_assembly_step("drop", lf.THA_CROSSWALK,
                                              confirm=Keyboard("yes"))
             changed = chat.set_assembly_step(
                 "restore", lf.THA_CROSSWALK, key=["cwd"],
                 using_key=["subnatid2"], confirm=Keyboard("yes"))
-            ran = chat.run_assembly(confirm=Keyboard("yes"))
             wrote = chat.write_assembly_do(confirm=Keyboard("yes"))
+            checked = chat.run_assembly_do(confirm=Keyboard("yes"))
+            kept = chat.set_merge_keep(1, "1 3", confirm=Keyboard("yes"))
+            ran = chat.run_assembly_do(confirm=Keyboard("yes"))
+        self.assertIn("(check run)", checked)
         self.assertIn("changed:", dropped)
         self.assertIn("changed:", changed)
         self.assertIn("cwd = subnatid2", changed)
         self.assertIn("written", wrote)
-        self.assertIn(f"{len(lf.tha_survey_frame())} matched", ran)
+        self.assertIn("set: step 1 keeps 1 3", kept)
+        self.assertIn(f"_merge == 3: {rows}", ran)
         blob = json.loads((out / assembly.JSON_NAME).read_text())
         step = step_of(blob, lf.THA_CROSSWALK)
         self.assertEqual(["subnatid2"], step["right_key"])
         stamp = blob["prep_chat"]
         plan_print = prep_tools.fingerprint(prep_tools.plan_of(blob))
         self.assertEqual(plan_print, stamp["do_file_fingerprint"])
-        self.assertEqual(plan_print, stamp["assembled_fingerprint"])
+        self.assertEqual(plan_print,
+                         blob["stata"]["final_run"]["plan_fingerprint"])
+        self.assertEqual("assembled", blob["status"])
         text = (out / assembly.DO_NAME).read_text()
         self.assertIn("rename subnatid2 cwd", commands(text))
+        self.assertIn("keep if inlist(_merge, 1, 3)", commands(text))
 
 
 # ---------------------------------------------------------------------------
@@ -1440,7 +1564,9 @@ class TestTheGldJobLabelsJoinTheirLookups(unittest.TestCase):
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.built = assemble(Path(cls._tmp.name), lf.build_jobs,
-                             lf.job_stata_dir, lf.JOB_ANSWER)
+                             lf.job_stata_dir, lf.JOB_ANSWER,
+                             stata="real" if STATA else None,
+                             keeps=("1 3", "1 3"))
         cls.result = cls.built["result"]
         cls.text = Path(cls.result["do_file"]).read_text()
 
@@ -1463,16 +1589,31 @@ class TestTheGldJobLabelsJoinTheirLookups(unittest.TestCase):
                                  step["link"]["status"])
                 self.assertIn("classified as", step["link"]["evidence"])
 
+    @needs_stata
     def test_every_person_row_finds_its_codes(self):
+        """CHANGED. The counts were read from the pandas run. Stata's
+        counts give the same: every person matched on both lookups, and
+        no lookup row is left without a person."""
         persons = len(lf.job_persons_frame())
         for lookup in (lf.JOB_ISIC, lf.JOB_ISCO):
             with self.subTest(lookup=lookup):
-                measured = measured_of(self.result, lookup)
-                self.assertEqual(persons, measured["matched_rows"])
-                self.assertEqual(0, measured["unmatched_master_rows"])
-                self.assertEqual(0, measured["unmatched_using_rows"])
-                self.assertTrue(measured["cardinality_held"])
-        self.assertEqual(persons, self.result["run"]["rows"])
+                counts = counts_of(self.result, lookup)
+                self.assertEqual(persons, counts["merge3"])
+                self.assertEqual(0, counts["merge1"])
+                self.assertEqual(0, counts["merge2"])
+        self.assertEqual(persons,
+                         self.result["stata"]["final_run"]["final"]["rows"])
+
+    def test_the_plan_expects_every_person_to_find_its_codes(self):
+        """NEW. Without Stata, the plan's own measure_link counts say the
+        same, and they are what Stata's counts are compared with."""
+        persons = len(lf.job_persons_frame())
+        for lookup in (lf.JOB_ISIC, lf.JOB_ISCO):
+            with self.subTest(lookup=lookup):
+                expected = step_of(self.result, lookup)["expected_counts"]
+                self.assertEqual((0, 0, persons),
+                                 (expected["merge1"], expected["merge2"],
+                                  expected["merge3"]))
 
     def test_the_lookups_are_keyed_on_their_codes(self):
         records = {k["dataset"]: k for k in self.result["keys"]}

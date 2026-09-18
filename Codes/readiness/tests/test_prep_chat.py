@@ -3,8 +3,10 @@
 No model and no network. The classification comes from a fake adapter,
 the key agent from a scripted fake runner, and every gated verb is
 answered by a fake keyboard. The tools themselves are the real ones, so
-every test exercises the real allowed-column rule, the real measurements
-and the real pandas run.
+every test exercises the real allowed-column rule and the real
+measurements. There is no pandas run: Stata runs assembly.do, and here
+Stata is the fake of ``stata_fakes`` behind the real guard, or real
+Stata where a test proves the data.
 """
 from __future__ import annotations
 
@@ -34,6 +36,26 @@ import key_columns  # noqa: E402
 import key_tools  # noqa: E402
 import prep_tools  # noqa: E402
 import readiness_chat as rc  # noqa: E402
+import stata_exec  # noqa: E402
+import stata_fakes  # noqa: E402
+
+REAL_STATA = stata_exec.find_stata_exe()
+
+# The counts real Stata writes for the four-dataset fixture once hh.dta
+# is dropped: the append and the 1:1 education merge.
+NO_HH_COUNTS = {
+    "master_rows": 150,
+    "counts": {"1": {"APPEND": 150, "ROWS": 300},
+               "2": {"MERGE1": 0, "MERGE2": 0, "MERGE3": 300, "ROWS": 300,
+                     "KEPT": 300}},
+    "final": [300, 13],
+}
+
+
+def stata_for(folder: Path, script: dict | None = None) -> str:
+    """Real Stata when it is installed, else the fake behind the guard."""
+    return REAL_STATA or str(stata_fakes.fake_exe(Path(folder),
+                                                  script or NO_HH_COUNTS))
 
 
 class FakeOutcome:
@@ -174,7 +196,7 @@ class TestTheStageRule(unittest.TestCase):
 
         _, dispatch = self.tools("prep")
         keyboard = Keyboard("no")
-        # test_assembly_do looks for Stata before it asks. A stand-in path
+        # run_assembly_do looks for Stata before it asks. A stand-in path
         # lets it reach its gate on a machine with no Stata; the typed no
         # means nothing runs it.
         with mock.patch.object(prep_tools.ui, "ask", keyboard), \
@@ -191,6 +213,8 @@ class TestTheStageRule(unittest.TestCase):
                             "column": "hhid"}
                 if name == "set_assembly_step":
                     args = {"action": "drop", "dataset": "hh.dta"}
+                if name == "set_merge_keep":
+                    args = {"step": 2, "keep": "1 3"}
                 with redirect_stdout(io.StringIO()):
                     answer = dispatch(name, args)
                 self.assertNotEqual(rc.PREP_STAGE_REPLY, answer, name)
@@ -471,14 +495,33 @@ class TestNothingWritesWithoutAYes(unittest.TestCase):
         self.assertEqual(before, snapshot(self.out))
         self.assertTrue(keyboard.prompts)
 
-    def test_a_declined_run_writes_no_dataset(self):
-        (self.out / assembly.DATA_NAME).unlink(missing_ok=True)
-        before = snapshot(self.out)
+    def test_a_declined_stata_run_writes_no_dataset(self):
+        """CHANGED. This declined run_assembly, the pandas run. It now
+        declines run_assembly_do: Stata does not start, nothing on disk
+        changes, and no dataset appears in the Work folder."""
+        from unittest import mock
+
         with redirect_stdout(io.StringIO()):
-            answer = self.prep.run_assembly(confirm=Keyboard("no"))
+            self.prep.write_assembly_do(confirm=Keyboard("yes"))
+        before = snapshot(self.out)
+        exe = stata_for(Path(self._tmp.name) / "fake")
+        with redirect_stdout(io.StringIO()), \
+                mock.patch.object(prep_tools.PrepTools, "_stata_exe",
+                                  return_value=exe):
+            answer = self.prep.run_assembly_do(confirm=Keyboard("no"))
         self.assertIn("did not confirm", answer)
         self.assertEqual(before, snapshot(self.out))
-        self.assertFalse((self.out / assembly.DATA_NAME).exists())
+        self.assertFalse(self.prep.save_path().exists())
+        self.assertFalse(stata_exec.scratch_folder(
+            self.built["survey"]).exists())
+
+    def test_a_declined_keep_rule_changes_nothing(self):
+        before = snapshot(self.out)
+        with redirect_stdout(io.StringIO()):
+            answer = self.prep.set_merge_keep(2, "1 3",
+                                              confirm=Keyboard("no"))
+        self.assertIn("did not confirm", answer)
+        self.assertEqual(before, snapshot(self.out))
 
     def test_a_declined_do_file_leaves_the_old_one(self):
         (self.out / assembly.DO_NAME).write_text("* an older do-file\n")
@@ -643,13 +686,17 @@ class TestAChangeIsMeasuredFirst(unittest.TestCase):
                          [g["dataset"] for g in blob["left_out"]])
 
     def test_the_chat_reads_m_to_m_the_way_the_step_does(self):
-        """cardinality_of and _decide_merge must give the same word for
-        the same pair of measurements."""
+        """key_tools.cardinality_word and _decide_merge must give the same
+        word for the same pair of measurements.
+
+        CHANGED. prep_tools.cardinality_of read the pandas run and is
+        gone. The count walk of the chat, assembly.measure_plan, names a
+        step with key_tools.cardinality_word, so that is the word held to
+        _decide_merge here."""
         for master_unique in (True, False):
             for using_unique in (True, False):
-                measured = {"master_unique_on_the_key": master_unique,
-                            "using_unique_on_the_key": using_unique}
-                mine = prep_tools.cardinality_of(measured)
+                mine = key_tools.cardinality_word(master_unique,
+                                                  using_unique)
                 decided, reason = assembly._decide_merge(
                     {"key": ["hhid"], "unique": using_unique},
                     ["hhid"], master_unique, True)
@@ -666,27 +713,48 @@ class TestAChangeIsMeasuredFirst(unittest.TestCase):
         with redirect_stdout(screen):
             self.prep.set_assembly_step("drop", "hh.dta", confirm=keyboard)
         shown = screen.getvalue()
-        self.assertIn("measured on this laptop", shown)
+        # CHANGED. "measured on this laptop" became "measured with counts
+        # on this laptop": the plan is measured with counts, not run.
+        self.assertIn("measured with counts on this laptop", shown)
         self.assertIn("persons_feb.dta", shown)
         self.assertIn("educ.dta", shown)
+        self.assertIn("expected _merge == 1, 2, 3: 0, 150, 150", shown)
 
 
 class TestTheChangeRunAndDoFileAgree(unittest.TestCase):
-    """After a change the agent made, the plan, the assembled dataset and
-    assembly.do are the same plan."""
+    """After a change the agent made, the plan, assembly.do and the Stata
+    run are the same plan.
+
+    CHANGED. The class ran run_assembly, the pandas run, and compared the
+    Python dataset. It now writes assembly.do, sets the keep rule, and
+    runs assembly.do in Stata: real Stata when it is installed, the fake
+    otherwise.
+
+    CHANGED (the flow, not an assertion). A check run now comes before
+    set_merge_keep. A keep rule typed before Stata counted its step no
+    longer reaches a save, so the old flow ended in a check run. The
+    assertions are the same."""
 
     @classmethod
     def setUpClass(cls):
+        from unittest import mock
+
         cls._tmp = tempfile.TemporaryDirectory()
         cls.built = assemble(Path(cls._tmp.name))
         cls.out = cls.built["out"]
         cls.prep = prep_tools.PrepTools(cls.built["survey"],
                                         metadata_dir=cls.out)
-        with redirect_stdout(io.StringIO()):
+        exe = stata_for(Path(cls._tmp.name) / "fake")
+        with redirect_stdout(io.StringIO()), \
+                mock.patch.object(prep_tools.PrepTools, "_stata_exe",
+                                  return_value=exe):
             cls.changed = cls.prep.set_assembly_step(
                 "drop", "hh.dta", confirm=Keyboard("yes"))
-            cls.ran = cls.prep.run_assembly(confirm=Keyboard("yes"))
             cls.wrote = cls.prep.write_assembly_do(confirm=Keyboard("yes"))
+            cls.checked = cls.prep.run_assembly_do(confirm=Keyboard("yes"))
+            cls.kept = cls.prep.set_merge_keep(2, "1 3",
+                                               confirm=Keyboard("yes"))
+            cls.ran = cls.prep.run_assembly_do(confirm=Keyboard("yes"))
 
     @classmethod
     def tearDownClass(cls):
@@ -702,24 +770,30 @@ class TestTheChangeRunAndDoFileAgree(unittest.TestCase):
         self.assertIn("hh.dta",
                       [g["dataset"] for g in blob["left_out"]])
 
-    def test_the_three_fingerprints_are_one_fingerprint(self):
-        stamp = self.plan()["prep_chat"]
+    def test_the_fingerprints_are_one_fingerprint(self):
+        """CHANGED. The assembled_fingerprint of the pandas dataset is
+        gone. The final Stata run carries the plan's fingerprint."""
+        blob = self.plan()
+        stamp = blob["prep_chat"]
         self.assertEqual(stamp["plan_fingerprint"],
                          stamp["do_file_fingerprint"])
         self.assertEqual(stamp["plan_fingerprint"],
-                         stamp["assembled_fingerprint"])
+                         blob["stata"]["final_run"]["plan_fingerprint"])
         self.assertEqual(stamp["plan_fingerprint"],
-                         prep_tools.fingerprint(prep_tools.plan_of(
-                             self.plan())))
+                         prep_tools.fingerprint(prep_tools.plan_of(blob)))
 
     def test_the_do_file_is_the_do_file_of_the_plan_on_disk(self):
+        """CHANGED. The third argument was the reports folder, where the
+        pandas run saved. It is the durable Work folder, where Stata
+        saves."""
         blob = self.plan()
         expected = assembly.do_file_text(
-            prep_tools.plan_of(blob), self.prep.stata_dir, self.out,
-            str(blob["survey"]))
+            prep_tools.plan_of(blob), self.prep.stata_dir,
+            self.prep.save_path().parent, str(blob["survey"]))
         written = (self.out / assembly.DO_NAME).read_text()
         # The header carries the time it was written, so compare the body.
         self.assertEqual(expected.split("\n", 6)[6], written.split("\n", 6)[6])
+        self.assertIn("keep if inlist(_merge, 1, 3)", written)
 
     def test_the_do_file_names_every_step_in_order(self):
         written = (self.out / assembly.DO_NAME).read_text()
@@ -731,31 +805,62 @@ class TestTheChangeRunAndDoFileAgree(unittest.TestCase):
                   for step in self.plan()["steps"]]
         self.assertEqual(places, sorted(places))
 
-    def test_the_assembled_dataset_holds_what_the_run_measured(self):
+    def test_stata_saved_the_dataset_in_the_durable_work_folder(self):
+        """CHANGED. This was test_the_assembled_dataset_holds_what_the_
+        run_measured, on the pandas dataset. Stata saved the dataset now,
+        and the answer and the report carry Stata's counts."""
+        blob = self.plan()
+        self.assertEqual("assembled", blob["status"])
+        self.assertEqual(str(self.prep.save_path()), blob["saved"])
+        self.assertTrue(self.prep.save_path().is_file())
+        self.assertIn("_merge == 3: 300", self.ran)
+        self.assertIn(f"saved: {self.prep.save_path()}", self.ran)
+
+    @unittest.skipUnless(REAL_STATA, "Stata is not installed here")
+    def test_the_saved_dataset_holds_what_stata_counted(self):
         import pandas as pd
 
         blob = self.plan()
-        frame = pd.read_stata(self.out / assembly.DATA_NAME)
-        self.assertEqual(blob["run"]["rows"], len(frame))
-        self.assertEqual(blob["run"]["columns"], len(frame.columns))
-        # hh.dta was dropped, so its own columns are not in the dataset
-        # and not in the do-file either.
+        frame = pd.read_stata(self.prep.save_path())
+        final = blob["stata"]["final_run"]["final"]
+        self.assertEqual(final["rows"], len(frame))
+        self.assertEqual(final["columns"], len(frame.columns))
+        # hh.dta was dropped, so its own columns are not in the dataset.
         self.assertNotIn("hh_size", frame.columns)
 
 
 class TestAChangeMakesTheOtherFilesStale(unittest.TestCase):
     """A plan that changed after the do-file was written says so."""
 
-    def test_a_later_change_marks_the_two_files_stale(self):
+    def test_a_later_change_marks_the_do_file_and_the_counts_stale(self):
+        """CHANGED. The dataset the check read as fresh was the pandas
+        dataset of the prep run. Now the do-file, Stata's counts and
+        Stata's dataset are fresh after the Stata run, and all three
+        read stale after a change.
+
+        CHANGED (the flow, not an assertion). A check run now comes before
+        the two set_merge_keep calls, because a keep rule typed before
+        Stata counted its step no longer reaches a save."""
+        from unittest import mock
+
         with tempfile.TemporaryDirectory() as tmp:
             built = assemble(Path(tmp))
             prep = prep_tools.PrepTools(built["survey"],
                                         metadata_dir=built["out"])
-            with redirect_stdout(io.StringIO()):
+            exe = stata_for(Path(tmp) / "fake",
+                            {"master_rows": 150, "final": [300, 17]})
+            with redirect_stdout(io.StringIO()), \
+                    mock.patch.object(prep_tools.PrepTools, "_stata_exe",
+                                      return_value=exe):
                 prep.write_assembly_do(confirm=Keyboard("yes"))
+                prep.run_assembly_do(confirm=Keyboard("yes"))
+                prep.set_merge_keep(2, "1 3", confirm=Keyboard("yes"))
+                prep.set_merge_keep(3, "1 3", confirm=Keyboard("yes"))
+                prep.run_assembly_do(confirm=Keyboard("yes"))
             fresh = json.loads(prep.read_assembly_plan()
                                .split("\n", 1)[1].rsplit("\n", 1)[0])
             self.assertTrue(fresh["assembly_do_matches_the_plan"])
+            self.assertTrue(fresh["stata_counts_match_the_plan"])
             self.assertTrue(fresh["assembled_dataset_matches_the_plan"])
             with redirect_stdout(io.StringIO()):
                 prep.set_assembly_step("drop", "hh.dta",
@@ -763,6 +868,7 @@ class TestAChangeMakesTheOtherFilesStale(unittest.TestCase):
             stale = json.loads(prep.read_assembly_plan()
                                .split("\n", 1)[1].rsplit("\n", 1)[0])
             self.assertFalse(stale["assembly_do_matches_the_plan"])
+            self.assertFalse(stale["stata_counts_match_the_plan"])
             self.assertFalse(stale["assembled_dataset_matches_the_plan"])
 
 
@@ -810,11 +916,32 @@ class TestNoValueLeaves(unittest.TestCase):
                                     metadata_dir=self.out)
         keyboard = Keyboard("yes")
         screen = io.StringIO()
-        with redirect_stdout(screen):
+        # CHANGED. run_assembly, the pandas run, became set_merge_keep and
+        # run_assembly_do. The fake Stata plants a data listing that holds
+        # both sentinels in its log, and neither may leave it.
+        from unittest import mock
+
+        script = dict(NO_HH_COUNTS, listing=[
+            ". list in 1/1", "     +--------------------------+",
+            f"  1. | {fixtures.SENTINEL_TEXT} {fixtures.SENTINEL_NUMBER} |",
+            "     +--------------------------+",
+            f"{fixtures.SENTINEL_TEXT} {fixtures.SENTINEL_NUMBER}"])
+        exe = str(stata_fakes.fake_exe(Path(self._tmp.name) / "fake",
+                                       script))
+        with redirect_stdout(screen), \
+                mock.patch.object(prep_tools.PrepTools, "_stata_exe",
+                                  return_value=exe):
             parts.append(prep.set_assembly_step("drop", "hh.dta",
                                                 confirm=keyboard))
-            parts.append(prep.run_assembly(confirm=keyboard))
             parts.append(prep.write_assembly_do(confirm=keyboard))
+            parts.append(prep.run_assembly_do(confirm=keyboard))
+            parts.append(prep.set_merge_keep(2, "1 3", confirm=keyboard))
+            parts.append(prep.run_assembly_do(confirm=keyboard))
+        log = stata_exec.scratch_folder(self.built["survey"])
+        self.assertTrue(any(fixtures.SENTINEL_TEXT in path.read_text()
+                            for path in log.glob("*.log")),
+                        "the fake must plant the listing, or this proves "
+                        "nothing")
         parts.append(screen.getvalue())
         parts += keyboard.prompts
         for name in (assembly.JSON_NAME, assembly.MD_NAME, assembly.DO_NAME):
@@ -922,29 +1049,56 @@ class TestThePanelPromisesOnlyWhatItDoes(unittest.TestCase):
             call(keyboard)
         return screen.getvalue() + " ".join(keyboard.prompts)
 
-    def test_the_run_panel_does_not_promise_the_do_file(self):
-        shown = self.panel_of(lambda kb: self.prep.run_assembly(confirm=kb))
-        self.assertIn("RUN the assembly plan", shown)
-        self.assertNotIn("written either way", shown)
-        self.assertIn("is not rewritten by this question", shown)
-        self.assertIn("write_assembly_do", shown)
+    def test_the_run_panel_promises_only_what_the_run_does(self):
+        """CHANGED. This held run_assembly's panel, the pandas run, to not
+        promising the do-file. run_assembly_do now: its panel says it
+        runs assembly.do in Stata, and while a merge has no keep rule it
+        says the run is a check run that saves no dataset."""
+        from unittest import mock
 
-    def test_the_assembly_step_keeps_its_own_sentence(self):
-        """The other direction: the step writes the do-file either way,
-        so its own panel still says so."""
-        plan = prep_tools.plan_of(plan_on_disk(self.out))
-        text = "\n".join(assembly.confirm_lines(plan, self.out))
-        self.assertIn("written either way", text)
-
-    def test_a_run_really_leaves_the_do_file_alone(self):
-        """The panel is true because the tool behaves that way: a change
-        and an approved run leave assembly.do on the older plan."""
-        before = (self.out / assembly.DO_NAME).read_text()
         with redirect_stdout(io.StringIO()):
+            self.prep.write_assembly_do(confirm=Keyboard("yes"))
+        with mock.patch.object(prep_tools.PrepTools, "_stata_exe",
+                               return_value="/no/stata/needed"):
+            shown = self.panel_of(
+                lambda kb: self.prep.run_assembly_do(confirm=kb))
+        self.assertIn("RUN assembly.do IN STATA as a check run", shown)
+        self.assertIn("This run saves no dataset", shown)
+        self.assertIn("no keep rule yet, so this is a check run", shown)
+        self.assertNotIn("SAVE", shown)
+
+    def test_the_final_run_panel_names_the_durable_save(self):
+        """CHANGED. This held the step's own panel to "written either
+        way", from assembly.confirm_lines, which is gone. The panel of the
+        final Stata run names the one file it writes, in the durable Work
+        folder, and says Python writes no dataset."""
+        plan = prep_tools.plan_of(plan_on_disk(self.out))
+        text = "\n".join(assembly.stata_run_lines(
+            plan, self.out / assembly.DO_NAME, "x",
+            save_path=self.prep.save_path()))
+        self.assertIn(f"Stata saves the assembled dataset to "
+                      f"{self.prep.save_path()}.", text)
+        self.assertIn("Python writes no dataset", text)
+
+    def test_a_stale_do_file_is_refused_and_left_alone(self):
+        """CHANGED. The run used to be the pandas run, which left the
+        do-file alone. run_assembly_do now refuses a do-file the plan has
+        moved past, asks nothing, and leaves it as it was."""
+        from unittest import mock
+
+        with redirect_stdout(io.StringIO()):
+            self.prep.write_assembly_do(confirm=Keyboard("yes"))
+        before = (self.out / assembly.DO_NAME).read_text()
+        keyboard = Keyboard("yes")
+        with redirect_stdout(io.StringIO()), \
+                mock.patch.object(prep_tools.PrepTools, "_stata_exe",
+                                  return_value="/no/stata/needed"):
             self.prep.set_assembly_step("set_key", "educ.dta",
                                         key=["pid", "hhid", "month"],
                                         confirm=Keyboard("yes"))
-            self.prep.run_assembly(confirm=Keyboard("yes"))
+            answer = self.prep.run_assembly_do(confirm=keyboard)
+        self.assertIn("no longer matches the assembly plan", answer)
+        self.assertEqual([], keyboard.prompts)
         self.assertEqual(before, (self.out / assembly.DO_NAME).read_text())
         read = json.loads(self.prep.read_assembly_plan()
                           .split("\n", 1)[1].rsplit("\n", 1)[0])
@@ -996,19 +1150,19 @@ class TestSetKeyOnAnAppendStep(unittest.TestCase):
                                          metadata_dir=self.out)
 
     def test_the_step_key_the_append_key_and_the_count_are_one_key(self):
+        """CHANGED. The count was the pandas run's duplicates_on_the_key.
+        The chat now counts the repeated key combinations on the raw
+        files, with counts only, and says the number in its answer."""
         with redirect_stdout(io.StringIO()):
             answer = self.prep.set_assembly_step("set_key", "persons_feb.dta",
                                                  key=["hhid", "pid"],
                                                  confirm=Keyboard("yes"))
             self.assertIn("changed:", answer)
-            self.prep.run_assembly(confirm=Keyboard("yes"))
         blob = plan_on_disk(self.out)
         step = next(s for s in blob["steps"]
                     if s["input"] == "persons_feb.dta")
         self.assertEqual(["hhid", "pid"], step["key"])
         self.assertEqual(["hhid", "pid"], blob["append_key"])
-        measured = next(s for s in blob["run"]["steps"]
-                        if s["input"] == "persons_feb.dta")
         # The truth, counted here from the two raw files.
         reader = self.prep.reader()
         import pandas as pd
@@ -1018,27 +1172,30 @@ class TestSetKeyOnAnAppendStep(unittest.TestCase):
                          ignore_index=True, sort=False)
         truth = key_tools.measure_frame(both, step["key"])
         self.assertEqual(int(truth["duplicates"]),
-                         int(measured["duplicates_on_the_key"]))
+                         int(step["duplicates_on_the_key"]))
+        self.assertIn(f"After the appends, {int(truth['duplicates'])} row(s) "
+                      "repeat the key hhid pid.", answer)
         self.assertTrue(int(truth["duplicates"]) > 0,
                         "the fixture must make this key repeat, or the "
                         "test proves nothing")
 
     def test_the_deeper_key_still_measures_zero(self):
         """The other direction: the key the plan already had repeats no
-        row, and the count stays 0 after it is set again by hand."""
+        row, and the count stays 0 after it is set again by hand.
+
+        CHANGED. The 0 was read from the pandas run; it is the chat's own
+        count on the raw files now."""
         with redirect_stdout(io.StringIO()):
-            self.prep.set_assembly_step("set_key", "persons_feb.dta",
-                                        key=["hhid", "pid", "month"],
-                                        confirm=Keyboard("yes"))
-            self.prep.run_assembly(confirm=Keyboard("yes"))
+            answer = self.prep.set_assembly_step(
+                "set_key", "persons_feb.dta", key=["hhid", "pid", "month"],
+                confirm=Keyboard("yes"))
         blob = plan_on_disk(self.out)
         step = next(s for s in blob["steps"]
                     if s["input"] == "persons_feb.dta")
         self.assertEqual(["hhid", "pid", "month"], step["key"])
         self.assertEqual(["hhid", "pid", "month"], blob["append_key"])
-        measured = next(s for s in blob["run"]["steps"]
-                        if s["input"] == "persons_feb.dta")
-        self.assertEqual(0, int(measured["duplicates_on_the_key"]))
+        self.assertEqual(0, int(step["duplicates_on_the_key"]))
+        self.assertNotIn("repeat the key", answer)
 
 
 class TestABadCallAnswersWithASentence(unittest.TestCase):

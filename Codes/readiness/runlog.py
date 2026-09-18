@@ -308,6 +308,28 @@ def sentence(entry: dict[str, Any]) -> str:
         elif outside is not None:
             parts.append("The survey tree outside Work is unchanged.")
         return " ".join(parts)
+    if kind == "assembly_do_ran":
+        head = (f"Ran {get('do_file') or 'assembly.do'} "
+                f"{str(get('do_sha256') or '')[:8]} in Stata, "
+                f"{get('which_run') or 'a run'}.")
+        if get("outcome", "done") == "done":
+            final = get("final") or {}
+            parts = [head, f"It ran to the end: {final.get('rows', '?')} "
+                           f"row(s), {final.get('columns', '?')} column(s)."]
+            if get("saved"):
+                parts.append(f"Saved {_name(get('saved'))}.")
+            return " ".join(parts)
+        codes = get("r_codes") or []
+        return (head + " Stata stopped"
+                + (f" at step {get('failed_step')}"
+                   if get("failed_step") else "")
+                + (": error codes " + ", ".join(f"r({c})" for c in codes)
+                   if codes else "") + ".")
+    if kind == "merge_keep_set":
+        return (f"Step {get('step', '?')} ({get('dataset', '?')}) keeps "
+                f"{get('keep', '?')}"
+                + (f", and kept {get('was')} before" if get("was") else "")
+                + ".")
     if kind == "assembly_do_tested":
         verdict = get("verdict", "")
         head = (f"Ran {get('do_file') or 'assembly.do'} "

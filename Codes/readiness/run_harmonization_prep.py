@@ -31,14 +31,19 @@ The steps, in order:
   6. A billable model call says what each dataset is. It asks first. The
      code, not the model, marks one dataset the master.
   7. A bounded agent session finds the unique ID key of each dataset. It
-     asks first. The code then builds the assembly plan, runs it, and
-     writes assembly.do. Saving the assembled dataset asks again.
+     asks first. The code then builds the assembly plan and writes
+     assembly.do. Python plans; Stata merges. After a typed yes Stata
+     runs assembly.do as a check run and the log gives the _merge counts
+     of each merge. You type what each merge keeps, and after one more
+     typed yes Stata runs the final assembly.do and saves the assembled
+     dataset in the survey's durable Work folder. Python saves no dataset.
   8. The board prints what each step found.
   9. The harmonization-prep agent opens over everything this command
      wrote. It reads the two tables, measures keys for free, and can
-     change the plan, run it and refresh assembly.do, each behind a
-     typed yes. Pass --chat-only to open it again later on a survey
-     that already has the reports, without running a single step.
+     change the plan, set a keep rule, refresh assembly.do and run it in
+     Stata, each behind a typed yes. Pass --chat-only to open it again
+     later on a survey that already has the reports, without running a
+     single step.
 
 It writes into the SAME metadata folder harmonization-readiness uses, so
 both commands share one data log and one doc log per survey.
@@ -777,13 +782,18 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
 # the assembly step
 # ---------------------------------------------------------------------------
 
-# The four files the assembly step writes, named here as well as in the
-# step itself, for the same reason the classification outputs are: a run
-# that skips the step still has to remove them, and that has to work when
-# the step's own module will not import. A test holds the two lists
-# together.
+# The files the assembly step leaves in the metadata folder, named here as
+# well as in the step itself, for the same reason the classification
+# outputs are: a run that skips the step still has to remove them, and
+# that has to work when the step's own module will not import. A test
+# holds the two lists together. assembled.dta is in the list because an
+# older version saved it there from Python; nothing writes it there now.
 ASSEMBLY_OUTPUTS = ("assembly-plan.json", "assembly-plan.md", "assembly.do",
                     "assembled.dta")
+# The folder, under the durable Work output root, where Stata saves the
+# assembled dataset (stata_run.SAVE_FOLDERS). A test holds the two
+# together.
+ASSEMBLY_SAVE_FOLDER = "assembly"
 
 # The model backend names and the chat provider names are different
 # words for the same two backends.
@@ -851,8 +861,8 @@ def assembly_plan(*, enabled: bool, explicit: bool, backend: str | None,
         "and no transport retry, so nothing multiplies that number.",
         "",
         "The plan itself is built in code from the classification and the "
-        "keys. Running the plan and saving the assembled dataset ask "
-        "again, and that second question spends nothing.",
+        "keys. Then Stata runs assembly.do, and each Stata run asks again. "
+        "Those questions spend nothing.",
     ]
     return ("run" if explicit else "ask"), lines, ""
 
@@ -873,14 +883,29 @@ def assembly_row(result: dict) -> tuple[str, str]:
         return "review", (finding + "; " + reason) if reason else finding
     steps = len(result.get("steps") or [])
     finding = f"{steps} step(s), master {result.get('master')}"
+    stata = result.get("stata") or {}
     if status == "planned":
-        finding += "; planned, not run"
-    elif status in ("assembled", "assembled_with_errors"):
-        run = result.get("run") or {}
-        finding += f"; ran, {run.get('rows', 0)} rows assembled"
-    elif status in ("run_failed", "save_failed"):
-        errors = result.get("errors") or [""]
-        return "FAIL", f"the plan ran but nothing was saved: {errors[0]}"
+        finding += ("; Stata was not found, so assembly.do was not run"
+                    if stata.get("status") == "no_stata" else
+                    "; planned, Stata did not run")
+    elif status == "checked":
+        finding += "; Stata ran the check run, nothing saved"
+    elif status == "keep_not_chosen" and stata.get("recount_declined"):
+        finding += (f"; Stata did not count step "
+                    f"{stata.get('stopped_at_step', '?')} again after an "
+                    "earlier keep rule, nothing saved")
+    elif status == "keep_not_chosen":
+        finding += (f"; no keep rule was typed for step "
+                    f"{stata.get('stopped_at_step', '?')}, nothing saved")
+    elif status == "keep_chosen":
+        finding += "; keep rules typed, the final Stata run was not confirmed"
+    elif status == "assembled":
+        final = (stata.get("final_run") or {}).get("final") or {}
+        finding += (f"; Stata saved {final.get('rows', 0)} rows and "
+                    f"{final.get('columns', 0)} columns")
+    elif status == "stata_failed":
+        errors = result.get("errors") or ["Stata stopped"]
+        return "FAIL", errors[-1]
     else:
         return "FAIL", f"unexpected status {status}"
     if reason:
@@ -892,7 +917,12 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
                           metadata_dir: Path, backend: str | None,
                           args: argparse.Namespace,
                           classification: dict | None) -> None:
-    """Find the keys, build the plan, run it, and write the do-file."""
+    """Find the keys, build the plan, write the do-file, and run it in Stata.
+
+    Stata saves the assembled dataset in the survey's durable Work
+    folder, found from the survey folder. It is never ``metadata_dir``,
+    which sits on the short drive alias when prep runs on one.
+    """
     try:
         _remove_current_outputs(metadata_dir, ASSEMBLY_OUTPUTS)
     except OSError as exc:
@@ -913,6 +943,14 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
         board_row("FAIL" if explicit else "skip", "assembly",
                   "module could not be imported")
         return
+    save_dir = module.stata_run.durable_save_dir(survey)
+    try:
+        # The dataset of an earlier run reads as today's, so it goes with
+        # the plan it was made from.
+        (save_dir / module.DATA_NAME).unlink(missing_ok=True)
+    except OSError as exc:
+        print(f"   The assembled dataset of an earlier run could not be "
+              f"removed: {type(exc).__name__}.")
     caps = module.key_agent
     action, lines, short = assembly_plan(
         enabled=enabled, explicit=explicit, backend=backend,
@@ -942,14 +980,25 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
         return
 
     def confirm(question_lines: list[str]) -> bool:
-        return ask_to("run the plan and save the assembled dataset",
-                      question_lines, "run the assembly plan")
+        return ask_to("run assembly.do in Stata", question_lines,
+                      "run assembly.do in Stata")
 
+    def ask(prompt: str) -> str:
+        try:
+            return ui.ask(prompt)
+        except EOFError:
+            # A scheduled run has no keyboard, and silence is no answer.
+            return ""
+
+    exe = module.stata_run.stata_exec.find_stata_exe()
+    stata = (module.stata_run.GuardedStata(survey, exe, stata_dir=stata_dir)
+             if exe else None)
     try:
         result = module.run(survey.name, stata_dir, metadata_dir,
                             classification, runner, confirm=confirm,
+                            ask=ask, stata=stata, save_dir=save_dir,
                             reader=reader, session=session,
-                            survey_root=survey)
+                            survey_root=survey, ui=ui)
     except Exception as exc:  # noqa: BLE001 - reported, never a crash
         print(f"   assembly FAILED: {type(exc).__name__}: {exc}")
         board_row("FAIL", "assembly", f"failed: {type(exc).__name__}")
@@ -957,12 +1006,10 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
     module.render(result, ui)
     for error in result.get("errors") or []:
         print(f"   {error}")
-    if result.get("saved"):
-        ui.styled(f"   assembled dataset: {result['saved']}", "dim",
-                  wrap=False)
-    elif result.get("status") == "planned":
-        print("   nothing was run and nothing was saved. "
-              f"{module.DO_NAME} holds the same steps for Stata.")
+    if stata is None and result.get("steps"):
+        print(f"   Stata was not found on this machine, so {module.DO_NAME} "
+              "was written and not run. Set STATA_EXE with "
+              "harmonization-readiness --configure.")
     mark, finding = assembly_row(result)
     board_row(mark, "assembly", finding,
               format_elapsed(time.perf_counter() - started))
@@ -994,7 +1041,9 @@ def prep_agent_lines(metadata_dir: Path) -> list[str]:
         "  for those two only when you want the values to leave this laptop.",
         "",
         "  It can act: change a key, change the order, drop a dataset from",
-        "  the plan or put one back, run the plan, and refresh assembly.do.",
+        "  the plan or put one back, set what a merge keeps, refresh",
+        "  assembly.do, and run assembly.do in Stata. Stata does every merge",
+        "  and saves the assembled dataset; Python saves no dataset.",
         "  Every change prints first and waits for a typed yes of its own,",
         "  and each one is written to the run log. Nothing is deleted.",
         "",

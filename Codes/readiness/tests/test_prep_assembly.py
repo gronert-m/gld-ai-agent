@@ -7,6 +7,11 @@ screen a person really sees. No model and no network: a fake adapter
 answers the classification, a scripted fake runner drives the key agent
 through the real tools, and a test that expects no model hands over a
 runner that raises if it is reached.
+
+Stata is the fake of ``stata_fakes``, started by the real guard, so the
+typed yes answers, the keep questions and the save path are the real
+ones on every machine. One class runs the command with real Stata and is
+skipped where Stata is not installed.
 """
 from __future__ import annotations
 
@@ -29,7 +34,25 @@ import assembly  # noqa: E402
 import assembly_fixtures as fixtures  # noqa: E402
 import dataset_classification as dc  # noqa: E402
 import key_agent  # noqa: E402
+import key_tools  # noqa: E402
 import run_harmonization_prep as prep  # noqa: E402
+import stata_exec  # noqa: E402
+import stata_fakes  # noqa: E402
+import stata_run  # noqa: E402
+
+REAL_STATA = stata_exec.find_stata_exe()
+
+# The counts real Stata writes for the four-dataset fixture with every
+# row kept (Codes/assembly/tests/test_assembly.py, FOUR_COUNTS).
+FOUR_COUNTS = {
+    "master_rows": 150,
+    "counts": {"1": {"APPEND": 150, "ROWS": 300},
+               "2": {"MERGE1": 50, "MERGE2": 0, "MERGE3": 250, "ROWS": 300,
+                     "KEPT": 300},
+               "3": {"MERGE1": 0, "MERGE2": 0, "MERGE3": 300, "ROWS": 300,
+                     "KEPT": 300}},
+    "final": [300, 17],
+}
 
 
 class FakeOutcome:
@@ -121,23 +144,30 @@ class TestThePlan(unittest.TestCase):
         self.assertTrue(any("No data value is sent" in line
                             for line in lines))
 
-    def test_the_plan_says_the_second_question_spends_nothing(self):
+    def test_the_plan_says_the_stata_questions_spend_nothing(self):
+        """CHANGED. The panel said the second question, run and save,
+        "spends nothing". There are two Stata questions now, the check
+        run and the final run, and the panel says they "spend nothing"."""
         _, lines, _ = self.plan()
-        self.assertTrue(any("spends nothing" in line for line in lines))
+        self.assertTrue(any("Stata runs assembly.do" in line
+                            and "spend nothing" in line for line in lines))
 
 
 class TestTheBoardRow(unittest.TestCase):
     """Pure. One row, one mark, from the result the step returns."""
 
     def test_a_clean_run_is_ok_and_names_the_master_and_the_steps(self):
+        """CHANGED. The row read "300 rows assembled" from the pandas
+        run. It reads the rows and columns Stata saved now."""
         mark, finding = prep.assembly_row({
             "status": "assembled", "steps": [1, 2, 3],
             "master": "persons_jan.dta", "review_reason": "",
-            "run": {"rows": 300}})
+            "stata": {"final_run": {"final": {"rows": 300,
+                                              "columns": 17}}}})
         self.assertEqual("ok", mark)
         self.assertIn("3 step(s)", finding)
         self.assertIn("persons_jan.dta", finding)
-        self.assertIn("300 rows assembled", finding)
+        self.assertIn("Stata saved 300 rows and 17 columns", finding)
 
     def test_unmatched_rows_make_it_review(self):
         mark, finding = prep.assembly_row({
@@ -147,12 +177,27 @@ class TestTheBoardRow(unittest.TestCase):
         self.assertEqual("review", mark)
         self.assertIn("unmatched rows", finding)
 
-    def test_a_declined_run_says_the_plan_was_not_run(self):
+    def test_a_declined_run_says_stata_did_not_run(self):
+        """CHANGED. "planned, not run" became "planned, Stata did not
+        run", because Stata is what runs the plan."""
         mark, finding = prep.assembly_row({
             "status": "planned", "steps": [1, 2], "master": "a.dta",
-            "review_reason": ""})
+            "review_reason": "", "stata": {"status": "declined"}})
         self.assertEqual("ok", mark)
-        self.assertIn("planned, not run", finding)
+        self.assertIn("planned, Stata did not run", finding)
+
+    def test_no_stata_says_so(self):
+        _, finding = prep.assembly_row({
+            "status": "planned", "steps": [1], "master": "a.dta",
+            "stata": {"status": "no_stata"}})
+        self.assertIn("Stata was not found", finding)
+
+    def test_a_keep_rule_not_typed_says_which_step(self):
+        _, finding = prep.assembly_row({
+            "status": "keep_not_chosen", "steps": [1, 2], "master": "a.dta",
+            "stata": {"status": "keep_not_chosen", "stopped_at_step": 2}})
+        self.assertIn("no keep rule was typed for step 2, nothing saved",
+                      finding)
 
     def test_no_plan_is_a_review_with_the_reason(self):
         mark, finding = prep.assembly_row({
@@ -180,12 +225,17 @@ class TestTheBoardRow(unittest.TestCase):
         self.assertEqual("skip", prep.assembly_row(
             {"status": "no_classification"})[0])
 
-    def test_a_failed_save_is_a_fail(self):
+    def test_a_failed_stata_run_is_a_fail(self):
+        """CHANGED. The status was save_failed, from the pandas save.
+        Stata saves now, and a failed Stata run is stata_failed, with
+        the sentence that says why."""
         mark, finding = prep.assembly_row({
-            "status": "save_failed", "steps": [1], "master": "a.dta",
-            "errors": ["the disk is full"]})
+            "status": "stata_failed", "steps": [1], "master": "a.dta",
+            "errors": ["Stata stopped at step 1 (merge b.dta) with r(459): "
+                       "the key is not unique in b.dta, so the merge is not "
+                       "appropriate."]})
         self.assertEqual("FAIL", mark)
-        self.assertIn("the disk is full", finding)
+        self.assertIn("the merge is not appropriate", finding)
 
 
 class TestTheRun(unittest.TestCase):
@@ -202,16 +252,23 @@ class TestTheRun(unittest.TestCase):
 
     def setUp(self):
         self.metadata = self.survey / "Work" / prep.OUT_DIRNAME / "metadata"
+        self.saved = stata_run.durable_save_dir(self.survey) / \
+            assembly.DATA_NAME
         for name in (assembly.OUTPUT_NAMES + dc.OUTPUT_NAMES
                      + (dc.CACHE_NAME,)):
             (self.metadata / name).unlink(missing_ok=True)
+        self.saved.unlink(missing_ok=True)
+        fakes = tempfile.TemporaryDirectory()
+        self.addCleanup(fakes.cleanup)
+        self.fake = str(stata_fakes.fake_exe(Path(fakes.name), FOUR_COUNTS))
 
     def run_prep(self, extra: list[str], *, runner=greedy_runner,
-                 backend="fake", answers=("yes",),
-                 classify: str = "--classify-live"):
+                 backend="fake", answers=("yes", "1 3", "1 3", "yes"),
+                 classify: str = "--classify-live", stata=None):
         adapter = FakeAdapter()
         replies = iter(answers)
         output = io.StringIO()
+        exe = self.fake if stata is None else stata
         with mock.patch.object(prep, "ensure_dependencies"), \
                 mock.patch.object(prep, "build_the_profiles"), \
                 mock.patch.object(prep, "detect_model_backend",
@@ -220,8 +277,11 @@ class TestTheRun(unittest.TestCase):
                                   side_effect=lambda which: adapter), \
                 mock.patch.object(key_agent, "build_runner",
                                   side_effect=runner), \
+                mock.patch.object(stata_exec, "find_stata_exe",
+                                  return_value=exe), \
                 mock.patch.object(prep.ui, "ask",
-                                  side_effect=lambda prompt: next(replies)), \
+                                  side_effect=lambda prompt: next(replies,
+                                                                  "")), \
                 contextlib.redirect_stdout(output):
             code = prep.main([str(self.survey), "--force", "--no-labels",
                               "--no-chat", "--no-install", "--no-short-paths",
@@ -232,13 +292,52 @@ class TestTheRun(unittest.TestCase):
         return json.loads((self.metadata / assembly.JSON_NAME).read_text())
 
     def test_the_flag_runs_the_step_and_prints_the_table(self):
+        """CHANGED. The table had a result column with "found no match in
+        hh.dta" from the pandas run. It now has the three _merge counts
+        from Stata's log, and the 50 rows of the master with no
+        household stand in the _merge==1 cell."""
         code, screen = self.run_prep(["--assemble-live"])
         self.assertEqual(0, code)
         self.assertIn("=== assembly ===", screen)
-        for column in ("step", "operation", "input", "key", "result", "note"):
+        for column in ("step", "operation", "input", "key", "_merge==1",
+                       "_merge==2", "_merge==3", "rows after", "keep",
+                       "note"):
             self.assertIn(column, screen)
         self.assertIn("persons_feb.dta", screen)
-        self.assertIn("found no match in hh.dta", screen)
+        hh = next(line for line in screen.splitlines()
+                  if line.split()[:3] == ["2", "merge", "hh.dta"])
+        self.assertEqual(["50", "0", "250"], hh.split()[4:7])
+
+    def test_the_keep_question_shows_the_counts_and_takes_the_typed_rule(self):
+        """NEW. After the check run the command asks what to keep after
+        each merge, shows the three counts and a suggestion, and writes
+        the typed rule into assembly.do."""
+        code, screen = self.run_prep(["--assemble-live"],
+                                     answers=("yes", "3 1", "1,2,3", "yes"))
+        self.assertEqual(0, code)
+        self.assertIn("RUN assembly.do IN STATA as a check run", screen)
+        self.assertIn("_merge == 1:  50  row(s) of the master with no match",
+                      screen)
+        self.assertIn("Suggested: 1 3.", screen)
+        self.assertIn("RUN the final assembly.do IN STATA and SAVE", screen)
+        text = (self.metadata / assembly.DO_NAME).read_text()
+        self.assertIn("keep if inlist(_merge, 1, 3)", text)
+        self.assertIn("keep if inlist(_merge, 1, 2, 3)", text)
+        self.assertEqual("assembled", self.plan_json()["status"])
+        self.assertTrue(self.saved.is_file())
+
+    def test_two_empty_keep_answers_stop_without_saving(self):
+        """NEW. An empty answer is asked again once, then the command
+        stops, and Stata does not run again."""
+        code, screen = self.run_prep(["--assemble-live"],
+                                     answers=("yes", "", ""))
+        self.assertEqual(0, code)
+        self.assertIn("An empty answer is not one of 3, 1 3, 2 3 or 1 2 3.",
+                      screen)
+        self.assertIn("no keep rule was typed for step 2, nothing saved",
+                      screen)
+        self.assertFalse(self.saved.exists())
+        self.assertEqual("keep_not_chosen", self.plan_json()["status"])
 
     def test_the_step_runs_after_the_classification_and_before_the_board(self):
         _, screen = self.run_prep(["--assemble-live"])
@@ -257,19 +356,40 @@ class TestTheRun(unittest.TestCase):
                                 if line.strip().split("  ")[-1:] and
                                 " assembly " in f" {line.strip()} "))
 
-    def test_every_file_is_written_beside_the_other_prep_outputs(self):
+    def test_the_reports_go_beside_the_other_prep_outputs(self):
+        """CHANGED. Every name of OUTPUT_NAMES was asked for in the
+        metadata folder, assembled.dta included. The reports and the
+        do-file are there; the dataset is not, because Stata saves it in
+        the durable Work folder and Python saves none."""
         self.run_prep(["--assemble-live"])
-        for name in assembly.OUTPUT_NAMES:
+        for name in (assembly.JSON_NAME, assembly.MD_NAME, assembly.DO_NAME):
             self.assertTrue((self.metadata / name).is_file(), name)
+        self.assertFalse((self.metadata / assembly.DATA_NAME).exists())
+        self.assertTrue(self.saved.is_file())
+        self.assertEqual((self.survey / "Work" / prep.OUT_DIRNAME
+                          / "assembly" / assembly.DATA_NAME).resolve(),
+                         self.saved.resolve())
         self.assertEqual("persons_jan.dta", self.plan_json()["master"])
 
     def test_the_saved_dataset_appears_only_after_the_yes(self):
+        """CHANGED. A no now declines the Stata check run, so nothing
+        runs and no dataset is saved anywhere, and the board says
+        "planned, Stata did not run"."""
         code, screen = self.run_prep(["--assemble-live"], answers=("no",))
         self.assertEqual(0, code)
         self.assertFalse((self.metadata / assembly.DATA_NAME).exists())
+        self.assertFalse(self.saved.exists())
         self.assertTrue((self.metadata / assembly.DO_NAME).is_file())
-        self.assertIn("planned, not run", screen)
+        self.assertIn("planned, Stata did not run", screen)
         self.assertEqual("planned", self.plan_json()["status"])
+
+    def test_without_stata_the_do_file_is_written_and_not_run(self):
+        code, screen = self.run_prep(["--assemble-live"], stata="",
+                                     answers=())
+        self.assertEqual(0, code)
+        self.assertIn("Stata was not found on this machine", screen)
+        self.assertTrue((self.metadata / assembly.DO_NAME).is_file())
+        self.assertFalse(self.saved.exists())
 
     def test_no_assemble_starts_no_session_and_says_so(self):
         code, screen = self.run_prep(["--no-assemble"],
@@ -298,13 +418,16 @@ class TestTheRun(unittest.TestCase):
         """A plan left on disk reads as today's plan, and the assembled
         dataset beside it reads as today's data."""
         self.run_prep(["--assemble-live"])
-        self.assertTrue((self.metadata / assembly.DATA_NAME).is_file())
+        # CHANGED. The dataset of the earlier run is Stata's, in the
+        # durable Work folder, and not the pandas run's in metadata.
+        self.assertTrue(self.saved.is_file())
         code, _ = self.run_prep(["--no-assemble"],
                                 runner=lambda *a: RefusingRunner(),
                                 answers=())
         self.assertEqual(0, code)
         for name in assembly.OUTPUT_NAMES:
             self.assertFalse((self.metadata / name).exists(), name)
+        self.assertFalse(self.saved.exists())
 
     def test_a_declined_step_removes_the_plan_an_earlier_run_wrote(self):
         self.run_prep(["--assemble-live"])
@@ -331,6 +454,21 @@ class TestTheRun(unittest.TestCase):
                                          answers=())
         self.assertEqual(0, code)
         self.assertIn("no master", screen)
+
+    @unittest.skipUnless(REAL_STATA, "Stata is not installed here")
+    def test_real_stata_runs_the_command_end_to_end(self):
+        """NEW. The command with real Stata: the check run, two typed
+        keep rules, the final run, and 300 rows saved in the durable Work
+        folder."""
+        code, screen = self.run_prep(["--assemble-live"], stata=REAL_STATA,
+                                     answers=("yes", "1 3", "1 3", "yes"))
+        self.assertEqual(0, code)
+        self.assertIn("Stata ran assembly.do and saved the assembled "
+                      "dataset: 300 row(s)", screen)
+        frame, _ = key_tools._read_dta(self.saved)
+        self.assertEqual(300, len(frame))
+        final = self.plan_json()["stata"]["final_run"]
+        self.assertEqual(50, assembly.run_counts(final, 2)["merge1"])
 
     def test_prep_removes_exactly_the_files_the_step_writes(self):
         """Prep names the files itself, so it can remove them when the

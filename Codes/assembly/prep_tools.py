@@ -3,9 +3,13 @@
 The readiness chat answers one question: can this survey be harmonized.
 The prep chat answers the next one: how do the datasets go together. It
 reads the two tables the prep run wrote, it measures a key, it changes
-the assembly plan, it runs the plan, and it writes assembly.do.
+the assembly plan, it writes assembly.do, and it runs assembly.do in
+Stata.
 
-The tools split in two, and the split is the whole point of this module.
+Python plans and Stata merges. No tool here appends, merges or saves a
+dataset in Python. The owner wants the Stata code tested in Stata.
+
+The tools split in three.
 
 READ AND MEASURE. Free, local and silent. ``read_classification`` and
 ``read_assembly_plan`` read the two tables. ``describe_datasets`` says
@@ -18,33 +22,35 @@ any of them.
 CHANGE AND WRITE. Each one prints the exact change and waits for the
 person at the keyboard to type yes. ``set_assembly_step`` changes a key,
 changes the order, drops a dataset from the plan or puts one back.
-``run_assembly`` runs the plan and saves the assembled dataset.
-``write_assembly_do`` writes or refreshes assembly.do.
+``set_merge_keep`` sets what one merge keeps: _merge == 3 alone, or with
+the rows of one side or both. ``write_assembly_do`` writes or refreshes
+assembly.do.
 
-TEST IN STATA. ``test_assembly_do`` is the one place Stata runs. It runs
-assembly.do once, at the end, behind one typed yes, and compares Stata's
-dataset with the Python assembled dataset. The answer holds counts and
-column names, never a value. The chat has no other Stata: the agent
-explores with the Python tools, which ask nothing.
+RUN IN STATA. ``run_assembly_do`` is the one place Stata runs. Behind one
+typed yes it runs assembly.do through the guard in ``stata_exec``, reads
+the log, and answers with the _merge counts of each merge, the rows
+after each step, and whether the run succeeded. When every merge has a
+keep rule, Stata saves the assembled dataset in the survey's durable
+Work folder. The answer holds counts, codes and paths, never a value.
 
-Every change is measured BEFORE it is proposed. ``set_assembly_step``
-runs the changed plan with ``assembly.run_plan``, which is the same code
-the step itself uses, and refuses a change that makes any join m:m. An
-m:m join pairs every row of one side with every row of the other and
+Every change is measured BEFORE it is proposed, with counts only.
+``set_assembly_step`` walks the changed plan with
+``assembly.measure_plan`` and refuses a change that makes any join m:m.
+An m:m join pairs every row of one side with every row of the other and
 invents rows that neither file holds, so it is refused and not asked
 about.
 
 The master is not a tool. The classification step chooses it by a fixed
 rule, and this chat cannot change it.
 
-The plan on disk, the do-file and the assembled dataset carry the same
-fingerprint when they agree. A change to the plan gives the plan a new
-fingerprint, and the plan then says the two other files are stale until
-``write_assembly_do`` and ``run_assembly`` refresh them.
+The plan on disk, the do-file and each Stata run carry the fingerprint
+of the plan they were made from. A change to the plan gives the plan a
+new fingerprint, and the plan then says the do-file and the Stata counts
+are stale until ``write_assembly_do`` and ``run_assembly_do`` refresh
+them.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -68,6 +74,7 @@ import key_tools  # noqa: E402
 import link_evidence  # noqa: E402
 import runlog  # noqa: E402
 import stata_exec  # noqa: E402
+import stata_run  # noqa: E402
 import ui  # noqa: E402
 from survey_paths import find_stata_dir  # noqa: E402
 
@@ -79,19 +86,8 @@ MAX_ANSWER_CHARS = 40_000
 # What set_assembly_step may do.
 ACTIONS = ("set_key", "set_order", "drop", "restore")
 
-# The Stata test of assembly.do. Stata saves its dataset under this name
-# in the Work scratch folder, never over the Python assembled dataset.
-TEST_DTA_NAME = "assembly_do_test.dta"
 # The time limit of one Stata run. On expiry the guard stops Stata.
-STATA_TIME_LIMIT_MINUTES = 20
-# Two numbers agree when they are this close. Stata stores a float in 4
-# bytes, so a value can come back a little different from the double the
-# Python run saved.
-NUMBER_RTOL = 1e-6
-NUMBER_ATOL = 1e-9
-# At most this many log lines that name an error reach the answer.
-MAX_ERROR_LINES = 10
-MAX_ERROR_LINE_CHARS = 200
+STATA_TIME_LIMIT_MINUTES = stata_run.TIME_LIMIT_MINUTES
 
 _NO_METADATA = ("no metadata folder was given to this chat, so the "
                 "assembly plan cannot be read or changed. Start the chat "
@@ -177,33 +173,56 @@ first and refuses such a change. That refusal is not negotiable; find a
 deeper key instead.
 
 EVERY APPEND RUNS ON ONE KEY. The plan stores the key after the appends
-once, and the run counts the repeated rows with it. Setting the key of
+once, and every later merge is judged against it. Setting the key of
 one append step therefore sets it for every append step and for the plan.
 Say that before you propose such a change.
 
 YOU HAVE NO FREE-FORM STATA. Never write Stata code to describe,
 codebook, tabulate, check duplicates or try a merge. The Python tools
 above measure all of that and ask nothing. Stata runs in one place only:
-test_assembly_do, at the end.
+run_assembly_do.
+
+PYTHON PLANS AND STATA MERGES. No tool of this chat appends, merges or
+saves a dataset in Python. assembly.do holds every append and merge, and
+Stata runs it. Stata saves the assembled dataset in the survey's durable
+Work folder, and only Stata writes it.
 
 YOU NEVER RUN ANYTHING THE PERSON DID NOT ASK FOR. set_assembly_step,
-run_assembly, write_assembly_do and test_assembly_do each print the exact
-change or run and wait for a typed yes at the keyboard. Propose first, act
-when told. A typed no changes nothing on disk, and the plan, the do-file
-and the assembled dataset stay as they were.
+set_merge_keep, write_assembly_do and run_assembly_do each print the
+exact change or run and wait for a typed yes at the keyboard. Propose
+first, act when told. A typed no changes nothing on disk.
 
-AFTER A CHANGE the do-file and the assembled dataset are stale until they
-are rewritten. read_assembly_plan says so. Offer write_assembly_do and
-run_assembly; do not call them on your own.
+AFTER A CHANGE the do-file and the Stata counts are stale until they are
+refreshed. read_assembly_plan says so. Offer write_assembly_do, then
+run_assembly_do; do not call them on your own.
 
-THE STATA TEST COMES LAST. When the plan is final, assembly.do matches it
-and run_assembly has saved the Python assembled dataset, offer
-test_assembly_do. It runs that assembly.do once in Stata and says "match",
-or names the columns that differ and how many rows differ in each, or
-gives Stata's error code and the log lines that name the error. It never
-returns a value. A difference means the do-file and the Python run do not
-do the same thing: say which columns differ and read the step that makes
-them. Do not call it on your own."""
+THE STATA RUN. run_assembly_do runs assembly.do once in Stata and reads
+the log. It answers whether the run succeeded, with the error code and
+Stata's own error line when it did not; for each merge, the rows with
+_merge == 1, _merge == 2 and _merge == 3 and the rows after it; and for
+each append, the rows it added. A 1:1 or m:1 merge whose key is not
+unique stops Stata with r(459), and the answer names the step and the
+file: the merge is not appropriate, so measure a better key. The answer
+also says where Stata's counts differ from what the plan expected.
+
+THE KEEP RULE. After each merge the person decides which rows stay: 3
+keeps the matched rows only, 1 3 keeps every row of the master, 2 3
+keeps every row of the using file, and 1 2 3 keeps them all. Show the
+three counts from run_assembly_do and a suggestion, and let the person
+choose. An m:1 join to a lookup usually keeps 1 3: every survey row
+stays, and the lookup rows with no survey row go. Never set a keep rule
+the person did not type; set_merge_keep asks for a typed yes and writes
+the rule into assembly.do. When every merge has a keep rule,
+run_assembly_do saves the assembled dataset; before that it is a check
+run that saves nothing. It never returns a value.
+
+THE COUNTS BEHIND A RULE. A keep rule that drops rows changes the counts
+of every later merge. Ask about the merges in order, and run
+run_assembly_do again after a rule that drops rows, so the next question
+shows counts that hold. A rule typed from counts that an earlier rule can
+change waits: run_assembly_do then runs a check run with every rule
+applied and saves nothing. When its answer says CHANGED for a step, show
+the person the new counts and ask again what to keep."""
 
 
 # ---------------------------------------------------------------------------
@@ -211,8 +230,8 @@ them. Do not call it on your own."""
 # ---------------------------------------------------------------------------
 
 # The fields of the report that make up the plan. assembly.run copies
-# them out of build_plan's answer, and do_file_text, run_plan and
-# confirm_lines read them back under these names.
+# them out of build_plan's answer, and do_file_text and measure_plan
+# read them back under these names.
 PLAN_FIELDS = ("master", "master_key", "append_key", "steps", "left_out",
                "reason", "shared_period_column", "period_order_read")
 
@@ -230,50 +249,10 @@ def plan_of(result: dict) -> dict:
 def fingerprint(plan: dict) -> str:
     """One checksum over everything that decides what the plan does.
 
-    The do-file and the assembled dataset carry the fingerprint of the
-    plan they were made from. Three equal fingerprints mean the three
-    files agree; a different one means a file is stale.
+    The same checksum as ``assembly.plan_fingerprint``, which the prep
+    run itself stamps on each Stata run.
     """
-    shape = {
-        "master": plan.get("master") or "",
-        "master_key": list(plan.get("master_key") or []),
-        "append_key": list(plan.get("append_key") or []),
-        "steps": [
-            {"n": step.get("n"), "operation": step.get("operation"),
-             "input": step.get("input"), "key": list(step.get("key") or []),
-             **_extra_shape(step),
-             "expected": step.get("expected"),
-             "fixes": [{"column": fix.get("column"),
-                        "width": fix.get("width"),
-                        "type_mismatch": fix.get("type_mismatch"),
-                        "leading_zero_mismatch": fix.get(
-                            "leading_zero_mismatch")}
-                       for fix in step.get("fixes") or []],
-             "columns_not_filled": [left.get("column") for left
-                                    in step.get("columns_not_filled") or []]}
-            for step in plan.get("steps") or []],
-        "left_out": sorted(str(gone.get("dataset"))
-                           for gone in plan.get("left_out") or []),
-    }
-    text = json.dumps(shape, sort_keys=True, default=str)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _extra_shape(step: dict) -> dict:
-    """The fields a step adds to the fingerprint only when they are used.
-
-    A step that joins on the same names on both sides and drops nothing
-    gives the fingerprint it gave before a key could carry two names, so
-    a plan written then does not read as stale now.
-    """
-    extra: dict = {}
-    left, right = assembly.step_keys(step)
-    if right != left:
-        extra["right_key"] = right
-    dropped = list(step.get("using_columns_dropped") or [])
-    if dropped:
-        extra["using_columns_dropped"] = dropped
-    return extra
+    return assembly.plan_fingerprint(plan)
 
 
 def _renumber(steps: list[dict]) -> list[dict]:
@@ -303,7 +282,7 @@ def rebuild_step_details(plan: dict, reader) -> None:
         try:
             for column, _ in reader.columns(step["input"]):
                 source_of.setdefault(column, step["input"])
-        except Exception:  # noqa: BLE001 - a file the run will report
+        except Exception:  # noqa: BLE001 - a file Stata will report
             continue
     for step in steps:
         name = step["input"]
@@ -325,64 +304,6 @@ def rebuild_step_details(plan: dict, reader) -> None:
         for column in assembly.using_columns(step, reader):
             source_of.setdefault(column, name)
     assembly._carry_fixes(steps, reader)
-
-
-def cardinality_of(measured: dict) -> str:
-    """What one measured merge step really is, in the plan's own words.
-
-    The same mapping ``_decide_merge`` uses when it builds a step. It is
-    applied here to the measurement of the RUNNING master, which is the
-    dataset the earlier steps leave behind, so a changed key is judged
-    against what the plan actually produces.
-    """
-    master_unique = bool(measured.get("master_unique_on_the_key"))
-    using_unique = bool(measured.get("using_unique_on_the_key"))
-    if master_unique and using_unique:
-        return assembly.ONE_TO_ONE
-    if using_unique:
-        return assembly.MANY_TO_ONE
-    if master_unique:
-        return assembly.ONE_TO_MANY
-    return "m:m"
-
-
-def remeasure(plan: dict, reader) -> dict:
-    """Run the plan locally, set each step's cardinality, and say what broke.
-
-    Returns ``{"run", "m_to_m", "errors", "changed_expectations"}``. The
-    run is ``assembly.run_plan``'s own answer with the assembled frame
-    removed, so nothing is held and nothing is written. The plan's steps
-    are updated in place with the measured cardinality, because an
-    expectation nobody measured is a guess.
-
-    The plan is run twice when a cardinality changed: run_plan reads
-    ``expected`` while it accounts for a step, so the numbers a person
-    reads have to come from a run that already knew the right word.
-    """
-    result = assembly.run_plan(plan, reader)
-    result.pop("frame", None)
-    changed: list[str] = []
-    for measured in result.get("steps") or []:
-        if measured.get("operation") != "merge":
-            continue
-        word = cardinality_of(measured)
-        for step in plan.get("steps") or []:
-            if step["n"] != measured["n"]:
-                continue
-            if word != "m:m" and step.get("expected") != word:
-                changed.append(f"{step['input']} is {word}, not "
-                               f"{step.get('expected')}")
-                step["expected"] = word
-    if changed:
-        result = assembly.run_plan(plan, reader)
-        result.pop("frame", None)
-    m_to_m = [step for step in result.get("steps") or []
-              if step.get("did_not_run")]
-    broken = [step for step in result.get("steps") or []
-              if step.get("error") and not step.get("did_not_run")]
-    return {"run": result, "m_to_m": m_to_m, "broken": broken,
-            "errors": list(result.get("errors") or []),
-            "changed_expectations": changed}
 
 
 def _capped(text: str) -> str:
@@ -545,51 +466,61 @@ class PrepTools:
                        + "\n</report>")
 
     def _stamp(self, result: dict, plan: dict, *, was: str = "",
-               do_file: bool = False, assembled: bool = False) -> dict:
+               do_file: bool = False) -> dict:
         """The fingerprint block, kept true after one write.
 
         A report with no block was written by the prep run itself, which
-        wrote the plan, the do-file and the dataset in one go, so the
-        three agreed at that moment. ``was`` is the fingerprint of the
-        plan as it was before this call changed it, which is what the two
-        other files were built from.
+        wrote the plan and the do-file in one go, so the two agreed at
+        that moment. ``was`` is the fingerprint of the plan as it was
+        before this call changed it, which is what the do-file was built
+        from. Each Stata run carries the fingerprint of its own plan in
+        its record, so it needs no field here.
         """
         stamp = dict(result.get("prep_chat") or {})
         if "plan_fingerprint" not in stamp:
-            seed = was or fingerprint(plan)
-            stamp.setdefault("do_file_fingerprint", seed)
-            stamp.setdefault("assembled_fingerprint", seed)
+            stamp.setdefault("do_file_fingerprint", was or fingerprint(plan))
         now = fingerprint(plan)
         stamp["plan_fingerprint"] = now
         if do_file:
             stamp["do_file_fingerprint"] = now
-        if assembled:
-            stamp["assembled_fingerprint"] = now
         return stamp
 
+    def save_path(self) -> Path:
+        """Where Stata saves the assembled dataset: the durable Work folder."""
+        return stata_run.durable_save_dir(self.root) / assembly.DATA_NAME
+
     def _freshness(self, result: dict) -> dict:
-        """Whether the do-file and the assembled dataset match the plan."""
+        """Whether the do-file, the Stata counts and the dataset match the plan."""
         now = fingerprint(plan_of(result))
         stamp = self._stamp(result, plan_of(result))
         do_path = self._path(assembly.DO_NAME)
-        data_path = self._path(assembly.DATA_NAME)
+        stata = result.get("stata") or {}
+        last = stata.get("final_run") or stata.get("check_run") or {}
+        final = stata.get("final_run") or {}
+        saved = Path(str(result.get("saved") or self.save_path()))
         return {
             "plan_fingerprint": now,
             "assembly_do_on_disk": bool(do_path and do_path.is_file()),
             "assembly_do_matches_the_plan":
                 bool(do_path and do_path.is_file()
                      and stamp.get("do_file_fingerprint") == now),
-            "assembled_dataset_on_disk": bool(data_path and data_path.is_file()),
+            "stata_counts_match_the_plan":
+                bool(last and last.get("plan_fingerprint") == now),
+            "assembled_dataset": str(saved),
+            "assembled_dataset_on_disk": saved.is_file(),
             "assembled_dataset_matches_the_plan":
-                bool(data_path and data_path.is_file()
-                     and stamp.get("assembled_fingerprint") == now),
+                bool(saved.is_file() and final.get("ok")
+                     and final.get("plan_fingerprint") == now),
         }
 
     def read_assembly_plan(self) -> str:
-        """The ordered steps, what each one expects, and what was left out."""
+        """The ordered steps, what each one expects, and what Stata counted."""
         blob, problem = self._load_report(assembly.JSON_NAME)
         if blob is None:
             return problem
+        plan = plan_of(blob)
+        stata = blob.get("stata") or {}
+        last = stata.get("final_run") or stata.get("check_run")
         out = {
             "survey": blob.get("survey"),
             "status": blob.get("status"),
@@ -603,9 +534,19 @@ class PrepTools:
                  "right_key": assembly.step_keys(step)[1],
                  "link_evidence": (step.get("link") or {}).get("evidence"),
                  "expected": step.get("expected"),
+                 "expected_merge_counts": step.get("expected_counts"),
+                 "keep": (assembly.keep_text(assembly.step_keep(step))
+                          if assembly.step_keep(step) else
+                          ("not set" if step.get("operation") == "merge"
+                           else None)),
+                 "keep_typed_from_counts": step.get("keep_counts"),
+                 "stata_counts": {
+                     name: value for name, value in
+                     assembly.run_counts(last, step.get("n")).items()
+                     if name != "n"} or None,
                  "level": step.get("level"),
                  "reason": step.get("reason"),
-                 "key_columns_the_run_has_to_fix":
+                 "key_columns_stata_fixes":
                      [fix.get("column") for fix in step.get("fixes") or []]}
                 for step in blob.get("steps") or []],
             "left_out": blob.get("left_out") or [],
@@ -634,9 +575,18 @@ class PrepTools:
                  "reason": link.get("reason"),
                  "measured": link.get("measured") or {}}
                 for link in blob.get("links") or []],
-            "run": {k: v for k, v in (blob.get("run") or {}).items()
-                    if k != "steps"},
-            "assembled_dataset": blob.get("saved") or "not saved",
+            "stata": {
+                "status": stata.get("status") or "not_run",
+                "last_run": (None if not last else {
+                    "kind": "final run" if last.get("saves") else "check run",
+                    "succeeded": bool(last.get("ok")),
+                    "failure": assembly.failure_sentence(plan, last) or None,
+                    "master_rows": last.get("master_rows"),
+                    "final": last.get("final"),
+                    "saved": last.get("saved") or None,
+                    "merges_that_differ_from_the_plan":
+                        assembly.differs_from_expected(plan, last)}),
+            },
             "do_file": blob.get("do_file") or "",
             "reason": blob.get("reason") or "",
             "review_reason": blob.get("review_reason") or "",
@@ -885,8 +835,8 @@ class PrepTools:
             else:
                 step.pop("link", None)
             if step["operation"] == "append":
-                # Every append runs on one key, and the run counts the
-                # duplicates after an append with plan["append_key"].
+                # Every append runs on one key, and the count walk counts
+                # the rows the appends repeat with plan["append_key"].
                 # A step key that walked away from it would make the
                 # report state a count nobody asked for.
                 plan["append_key"] = list(key)
@@ -1047,7 +997,8 @@ class PrepTools:
 
         reader = self.reader()
         rebuild_step_details(plan, reader)
-        measured = remeasure(plan, reader)
+        measured = assembly.measure_plan(plan, reader,
+                                         result.get("keys") or [])
         if measured["m_to_m"]:
             named = ", ".join(str(step["input"])
                               for step in measured["m_to_m"])
@@ -1065,6 +1016,14 @@ class PrepTools:
         problem = self._unique_side_problem(plan, action, dataset)
         if problem:
             return problem
+        # A keep rule was typed against the counts of the old plan, and a
+        # changed plan changes those counts. Every rule is cleared, and
+        # the person types them again after the next Stata run.
+        cleared = [step["n"] for step in plan["steps"]
+                   if assembly.step_keep(step)]
+        for step in plan["steps"]:
+            for name in ("keep", "keep_counts", "first_check_counts"):
+                step.pop(name, None)
 
         lines = [f"CHANGE THE ASSEMBLY PLAN of {result.get('survey') or ''}:",
                  f"  {changed}.", ""]
@@ -1072,34 +1031,46 @@ class PrepTools:
             lines.append(f"  re-measured: {note}")
         if measured["changed_expectations"]:
             lines.append("")
-        lines.append("  The plan after the change, measured on this laptop:")
+        lines.append("  The plan after the change, measured with counts on "
+                     "this laptop:")
         for step in plan["steps"]:
-            lines.append(f"    {step['n']}. {step['operation']} "
-                         f"{step['input']} on {assembly.key_cell(step)} "
-                         f"({step['expected']})")
+            expected = step.get("expected_counts") or {}
+            lines.append(
+                f"    {step['n']}. {step['operation']} {step['input']} on "
+                f"{assembly.key_cell(step)} ({step['expected']})"
+                + (f", expected _merge == 1, 2, 3: {expected['merge1']}, "
+                   f"{expected['merge2']}, {expected['merge3']}"
+                   if expected else ""))
         for gone in plan["left_out"]:
             lines.append(f"    -  {gone['dataset']} is left out: "
                          f"{gone['reason']}")
-        run = measured["run"]
-        if run.get("status") == "nothing_to_run":
-            # run_plan runs nothing for a plan with no step and reports
-            # no row. The master is still a dataset, so the consequence
-            # of the change is the master alone, not an empty file.
+        repeats = [step for step in plan["steps"]
+                   if step.get("operation") == "append"
+                   and step.get("duplicates_on_the_key")]
+        if repeats:
+            last = repeats[-1]
+            lines += ["",
+                      f"  After the appends, {last['duplicates_on_the_key']} "
+                      "row(s) repeat the key "
+                      + " ".join(plan.get("append_key") or []) + "."]
+        if not plan["steps"]:
+            # The master is still a dataset, so the consequence of the
+            # change is the master alone, not an empty file.
             master_rows, master_columns = self._master_size(plan)
             lines += ["",
                       "  After this change no step is left in the plan. The "
                       "assembled dataset would be the master "
                       f"{plan.get('master')} alone, which holds "
                       f"{master_rows} row(s) and {master_columns} column(s)."]
-        else:
+        if cleared:
             lines += ["",
-                      f"  The measured run gives {run.get('rows', 0)} row(s) "
-                      f"and {run.get('columns', 0)} column(s)."]
-        lines.append(f"  {assembly.JSON_NAME} and {assembly.MD_NAME} are "
-                     "rewritten. No dataset is written by this question, and "
-                     f"{assembly.DO_NAME} is not rewritten either.")
-        for error in measured["errors"]:
-            lines.append(f"  error in the measured run: {error}")
+                      "  The keep rules of step(s) "
+                      + ", ".join(str(n) for n in cleared) + " are cleared, "
+                      "because the counts they were chosen from change."]
+        lines += ["",
+                  f"  {assembly.JSON_NAME} and {assembly.MD_NAME} are "
+                  "rewritten. Stata does not run, no dataset is written, and "
+                  f"{assembly.DO_NAME} is not rewritten either."]
 
         if not ui.gate_confirm("change the assembly plan", lines, confirm):
             self._record_decline(f"change the assembly plan: {changed}")
@@ -1112,7 +1083,8 @@ class PrepTools:
         result["rows"] = rows
         result["notes"] = notes
         result["status"] = "planned" if plan["steps"] else "no_plan"
-        result["run"] = {"status": "not run since the plan changed"}
+        result["stata"] = {"status": "not run since the plan changed",
+                           "check_run": None, "final_run": None}
         result["saved"] = ""
         result["review_reason"] = assembly.needs_review(result)
         stamp = self._stamp(result, plan, was=was)
@@ -1123,26 +1095,33 @@ class PrepTools:
         }]
         result["prep_chat"] = stamp
         assembly.write_reports(result, self.metadata_dir)
-        # A plan with no step runs nothing and reports no row. What the
-        # person approved is the master alone, so the log, the answer and
-        # the panel all carry the master's own count instead of zero.
-        if run.get("status") == "nothing_to_run":
-            rows_now = self._master_size(plan)[0]
-            said = ("No step is left in the plan, so the assembled dataset "
+        said = ""
+        master_rows = None
+        if not plan["steps"]:
+            # The person approved the master alone, so the log and the
+            # answer carry the master's own count instead of zero.
+            master_rows = self._master_size(plan)[0]
+            said = (" No step is left in the plan, so the assembled dataset "
                     f"would be the master {plan.get('master')} alone, which "
-                    f"holds {rows_now} row(s).")
-        else:
-            rows_now = run.get("rows")
-            said = f"The measured run gives {run.get('rows', 0)} row(s)."
+                    f"holds {master_rows} row(s).")
         self._record("assembly_plan_changed", action=action,
                      dataset=dataset or None, key=" ".join(columns) or None,
                      what=changed, steps=len(plan["steps"]),
-                     measured_rows=rows_now)
+                     measured_rows=master_rows,
+                     keep_rules_cleared=cleared or None)
+        if repeats:
+            said += (f" After the appends, "
+                     f"{repeats[-1]['duplicates_on_the_key']} row(s) repeat "
+                     "the key " + " ".join(plan.get("append_key") or [])
+                     + ".")
         return (f"changed: {changed}. {assembly.JSON_NAME} and "
-                f"{assembly.MD_NAME} are rewritten. {said} "
-                f"{assembly.DO_NAME} and {assembly.DATA_NAME} are now stale: "
-                f"write_assembly_do refreshes the do-file and run_assembly "
-                "rebuilds the dataset. Both ask before they write.")
+                f"{assembly.MD_NAME} are rewritten.{said} "
+                f"{assembly.DO_NAME} and the Stata counts are now stale: "
+                "write_assembly_do refreshes the do-file and run_assembly_do "
+                "runs it in Stata. Both ask before they act."
+                + (" The keep rules were cleared; set them again with "
+                   "set_merge_keep after the next Stata run." if cleared
+                   else ""))
 
     def _check_master_side(self, result: dict, columns: list[str],
                            purpose: str = key_columns.JOIN_KEY) -> str:
@@ -1178,7 +1157,7 @@ class PrepTools:
         passes, because it keys the lookup. The same code in a merge of
         two person files is refused, because it would identify a person.
 
-        The check runs after the measured run, because the run decides
+        The check runs after the count walk, because the walk decides
         which side is unique.
         """
         if action not in ("set_key", "restore"):
@@ -1209,79 +1188,6 @@ class PrepTools:
 
     # -- write -------------------------------------------------------------
 
-    def run_assembly(self, confirm=input) -> str:
-        """Run the plan and save the assembled dataset, after a typed yes."""
-        if self.metadata_dir is None:
-            return _NO_METADATA
-        result, problem = self._load_report(assembly.JSON_NAME)
-        if result is None:
-            return problem
-        plan = plan_of(result)
-        if not plan.get("steps"):
-            return ("the plan holds no step, so there is nothing to assemble "
-                    "and nothing to save. " + (plan.get("reason") or ""))
-        # This call runs the plan and saves the dataset. It does not
-        # write assembly.do, so the panel must not say that it does.
-        lines = assembly.confirm_lines(plan, self.metadata_dir,
-                                       writes_do_file=False)
-        if not ui.gate_confirm("run the assembly plan and save the dataset",
-                               lines, confirm):
-            self._record_decline("run the assembly plan and save the dataset")
-            return ("the person at the keyboard did not confirm; nothing ran "
-                    "and nothing was saved.")
-
-        reader = self.reader()
-        run_result = assembly.run_plan(plan, reader)
-        frame = run_result.pop("frame", None)
-        result["run"] = run_result
-        errors = list(run_result.get("errors") or [])
-        saved = ""
-        if frame is None:
-            result["status"] = "run_failed"
-        else:
-            trouble = assembly.save_assembled(frame,
-                                              self.metadata_dir
-                                              / assembly.DATA_NAME)
-            if trouble:
-                errors.append("the assembled dataset could not be written: "
-                              + trouble)
-                result["status"] = "save_failed"
-            else:
-                saved = str(self.metadata_dir / assembly.DATA_NAME)
-                result["saved"] = saved
-                result["status"] = ("assembled"
-                                    if run_result["status"] == "ran"
-                                    else "assembled_with_errors")
-        result["errors"] = errors
-        rows, notes = assembly.screen(plan, run_result,
-                                      result.get("keys") or [])
-        result["rows"] = rows
-        result["notes"] = notes
-        result["review_reason"] = assembly.needs_review(result)
-        result["prep_chat"] = self._stamp(result, plan,
-                                          assembled=bool(saved))
-        assembly.write_reports(result, self.metadata_dir)
-        self._record("assembly_run", outcome=run_result.get("status", "done"),
-                     rows=run_result.get("rows"),
-                     columns=run_result.get("columns"),
-                     saved=saved or None, errors=errors or None)
-        parts = [f"the run is {run_result.get('status')}: "
-                 f"{run_result.get('rows', 0)} row(s), "
-                 f"{run_result.get('columns', 0)} column(s)."]
-        for step in run_result.get("steps") or []:
-            parts.append(
-                f"  {step['n']}. {step['operation']} {step['input']} on "
-                + assembly.key_cell(step) + ": "
-                + (f"{step.get('rows_added', 0)} row(s) added"
-                   if step["operation"] == "append" else
-                   f"{step.get('matched_rows', 0)} matched, "
-                   f"{step.get('unmatched_master_rows', 0)} master-only, "
-                   f"{step.get('unmatched_using_rows', 0)} using-only"))
-        parts.append("saved: " + (saved or "nothing was saved"))
-        for error in errors:
-            parts.append("error: " + error)
-        return _capped("\n".join(parts))
-
     def write_assembly_do(self, confirm=input) -> str:
         """Write or refresh assembly.do from the plan, after a typed yes."""
         if self.metadata_dir is None:
@@ -1295,7 +1201,7 @@ class PrepTools:
         plan = plan_of(result)
         path = self.metadata_dir / assembly.DO_NAME
         text = assembly.do_file_text(plan, Path(self.stata_dir),
-                                     self.metadata_dir,
+                                     self.save_path().parent,
                                      str(result.get("survey") or ""))
         lines = [f"WRITE {assembly.DO_NAME} for "
                  f"{result.get('survey') or 'this survey'}:",
@@ -1304,37 +1210,182 @@ class PrepTools:
                  f"{len(plan.get('steps') or [])} step(s) on the master "
                  f"{plan.get('master') or '(none)'}",
                  f"  {'the file on disk is replaced' if path.is_file() else 'the file does not exist yet'}.",
-                 f"  {len(text.splitlines())} line(s) of Stata. It writes no "
-                 "dataset and runs nothing."]
+                 f"  {len(text.splitlines())} line(s) of Stata. Writing it "
+                 "runs nothing and writes no dataset.",
+                 f"  When Stata runs it, Stata saves the assembled dataset to "
+                 f"{self.save_path()}."]
         if not ui.gate_confirm(f"write {assembly.DO_NAME}", lines, confirm):
             self._record_decline(f"write {assembly.DO_NAME}")
             return ("the person at the keyboard did not confirm; "
                     f"{assembly.DO_NAME} was not written.")
         path.write_text(text, encoding="utf-8")
         result["do_file"] = str(path)
+        result["save_dir"] = str(self.save_path().parent)
         result["prep_chat"] = self._stamp(result, plan, do_file=True)
         assembly.write_reports(result, self.metadata_dir)
         self._record("assembly_do_written", path=str(path),
                      steps=len(plan.get("steps") or []))
         return (f"written: {path}. It holds "
                 f"{len(plan.get('steps') or [])} step(s) in the plan's own "
-                "order, with the plan's own keys.")
+                "order, with the plan's own keys and keep rules.")
 
-    # -- test in Stata ------------------------------------------------------
+    # -- the keep rule of one merge ------------------------------------------
+
+    def set_merge_keep(self, step=None, keep="", confirm=input) -> str:
+        """Set what one merge keeps, and rewrite assembly.do, after a yes.
+
+        ``keep`` is one of the four forms a person types: 3, 1 3, 2 3 or
+        1 2 3, in any order, with spaces or commas. The panel shows the
+        counts of the last Stata run for that step, when that run ran
+        this plan, and the suggestion. Nothing runs in Stata.
+        """
+        if self.metadata_dir is None:
+            return _NO_METADATA
+        result, problem = self._load_report(assembly.JSON_NAME)
+        if result is None:
+            return problem
+        plan = plan_of(result)
+        merges = [one for one in plan.get("steps") or []
+                  if one.get("operation") == "merge"]
+        listed = ", ".join(str(one["n"]) for one in merges) or "(none)"
+        try:
+            number = int(step)
+        except (TypeError, ValueError):
+            return ("set_merge_keep needs step, the number of a merge step. "
+                    f"The merge steps are: {listed}.")
+        target = next((one for one in plan.get("steps") or []
+                       if one.get("n") == number), None)
+        if target is None:
+            return f"there is no step {number}. The merge steps are: {listed}."
+        if target.get("operation") != "merge":
+            return (f"step {number} is an append, and only a merge has a "
+                    f"keep rule. The merge steps are: {listed}.")
+        typed = keep if isinstance(keep, str) else " ".join(
+            str(part) for part in (keep or []))
+        rule = assembly.parse_keep(typed)
+        if rule is None:
+            return (f"{typed!r} is not a keep rule. It must be one of "
+                    f"{assembly.KEEP_FORMS}, in any order, with spaces or "
+                    "commas. Nothing changed.")
+        if not self.stata_dir:
+            return ("this survey has no Data/Stata folder, so assembly.do "
+                    "would name no dataset to open.")
+        stata = result.get("stata") or {}
+        last = stata.get("final_run") or stata.get("check_run") or {}
+        counts = (assembly.run_counts(last, number)
+                  if last.get("shape_fingerprint")
+                  == assembly.plan_fingerprint(plan, keep=False) else {})
+        # The counts hold only while the merges before this one keep the
+        # rows they kept in that run. When an earlier rule changed since,
+        # the counts are shown with a warning, and run_assembly_do counts
+        # again before it saves anything.
+        holds = assembly.counts_hold(plan, last, number)
+        dropping = assembly.rules_that_drop(plan, last, number)
+        suggested, why = assembly.suggest_keep(
+            target, result.get("dataset_roles") or self.roles())
+        before = assembly.step_keep(target)
+        survey = str(result.get("survey") or "")
+        lines = [f"SET THE KEEP RULE of step {number}, merge "
+                 f"{target['input']} on {assembly.key_cell(target)} "
+                 f"({target.get('expected')}):",
+                 f"  keep {assembly.keep_text(rule)}: "
+                 f"{assembly.keep_command(rule)}",
+                 f"  It was {assembly.keep_text(before) if before else 'not set'}.",
+                 ""]
+        if all(name in counts for name in ("merge1", "merge2", "merge3")):
+            stays = sum(counts[f"merge{side}"] for side in rule)
+            lines += [f"  The last Stata run counted _merge == 1: "
+                      f"{counts['merge1']}, _merge == 2: {counts['merge2']}, "
+                      f"_merge == 3: {counts['merge3']}."]
+            if holds:
+                lines.append(f"  With keep {assembly.keep_text(rule)}, "
+                             f"{stays} row(s) of this step stay.")
+            else:
+                lines += [
+                    "  These counts may no longer hold. That run had other "
+                    "keep rules before this step"
+                    + (f": now {assembly.drops_text(dropping)}."
+                       if dropping else "."),
+                    "  run_assembly_do counts this step again before it "
+                    "saves anything."]
+        else:
+            lines += ["  Stata has not counted this step for the plan as "
+                      "it stands. run_assembly_do runs a check run",
+                      "  that counts it and saves nothing. Then type the "
+                      "rule again from those counts."]
+        lines += [f"  Suggested: {assembly.keep_text(suggested)}. {why}", "",
+                  f"  {assembly.DO_NAME}, {assembly.JSON_NAME} and "
+                  f"{assembly.MD_NAME} are rewritten with the rule. Stata "
+                  "does not run, and no dataset is written."]
+        if not ui.gate_confirm(f"set the keep rule of step {number}", lines,
+                               confirm):
+            self._record_decline(f"set the keep rule of step {number}")
+            return ("the person at the keyboard did not confirm; nothing "
+                    "changed.")
+        was = fingerprint(plan)
+        target["keep"] = list(rule)
+        # The counts the person saw. A final run saves only when Stata's
+        # counts of this step, with every rule as it stands, are these.
+        typed_from = assembly.merge_counts(counts)
+        if typed_from:
+            target["keep_counts"] = typed_from
+        else:
+            target.pop("keep_counts", None)
+        target.pop("first_check_counts", None)
+        path = self.metadata_dir / assembly.DO_NAME
+        path.write_text(assembly.do_file_text(plan, Path(self.stata_dir),
+                                              self.save_path().parent,
+                                              survey), encoding="utf-8")
+        for name in PLAN_FIELDS:
+            result[name] = plan[name]
+        result["do_file"] = str(path)
+        result["save_dir"] = str(self.save_path().parent)
+        rows, notes = assembly.screen(plan, None, result.get("keys") or [])
+        result["rows"] = rows
+        result["notes"] = notes
+        result["review_reason"] = assembly.needs_review(result)
+        result["prep_chat"] = self._stamp(result, plan, was=was,
+                                          do_file=True)
+        assembly.write_reports(result, self.metadata_dir)
+        self._record("merge_keep_set", step=number, dataset=target["input"],
+                     keep=assembly.keep_text(rule),
+                     was=assembly.keep_text(before) if before else None)
+        unset = [one["n"] for one in merges
+                 if one["n"] != number and not assembly.step_keep(one)]
+        problems = assembly.keep_problems(plan, last or None)
+        blind = sorted(n for n, problem in problems.items()
+                       if assembly.typed_before_count(problem))
+        waiting = sorted(n for n in problems if n not in blind)
+        if unset:
+            then = (f"Step(s) {', '.join(str(n) for n in unset)} still have "
+                    "no keep rule.")
+        elif blind or waiting:
+            said = []
+            if blind:
+                said.append(f"the rule(s) of step(s) "
+                            f"{', '.join(str(n) for n in blind)} were typed "
+                            "before Stata counted the step")
+            if waiting:
+                said.append(f"the rule(s) of step(s) "
+                            f"{', '.join(str(n) for n in waiting)} were "
+                            "typed from counts that Stata has not counted "
+                            "with the keep rules before them")
+            then = ("Every merge has a keep rule now, but "
+                    + ", and ".join(said) + ". run_assembly_do runs a check "
+                    "run with every rule applied first, and saves nothing. "
+                    "Then show the person the counts and set the rule(s) "
+                    "again.")
+        else:
+            then = ("Every merge has a keep rule now, so run_assembly_do "
+                    "runs the final run and saves the assembled dataset.")
+        return (f"set: step {number} keeps {assembly.keep_text(rule)}. "
+                f"{assembly.DO_NAME}, {assembly.JSON_NAME} and "
+                f"{assembly.MD_NAME} are rewritten. " + then)
+
+    # -- run in Stata -------------------------------------------------------
 
     def _stata_exe(self) -> str:
         return stata_exec.find_stata_exe()
-
-    def _data_roots(self) -> list[Path]:
-        """Every raw Data folder of this survey, set read-only for a run."""
-        found = [self.root / "Data", *sorted(self.root.glob("*/Data"))]
-        if self.stata_dir and Path(self.stata_dir).name == "Stata":
-            found.append(Path(self.stata_dir).parent)
-        roots: list[Path] = []
-        for folder in found:
-            if folder.is_dir() and folder.resolve() not in roots:
-                roots.append(folder.resolve())
-        return roots
 
     def _do_file_problem(self, text: str, plan: dict, survey: str) -> str:
         """Why assembly.do does not match the plan, or "" when it does.
@@ -1342,53 +1393,55 @@ class PrepTools:
         The do-file is written from the plan, so the plan gives its text
         back. Only the line with the date it was written may differ. The
         folder it reads the datasets from must be this survey's own
-        Data/Stata folder, whatever path form the file uses for it.
+        Data/Stata folder, and the folder it saves in must be this
+        survey's durable Work folder, whatever path form the file uses.
         """
         folders = _do_file_folders(text)
         raw, out = folders.get("raw"), folders.get("out")
         if raw is None or out is None:
             return "it does not name the folders it reads and writes"
+        # The folders come first. The lines that create the save folder
+        # follow the `out' folder, so a do-file with another `out' folder
+        # also has another text, and the folder is the plainer reason.
+        if not _same_folder(raw, self.stata_dir):
+            return ("it reads the datasets from a folder that is not this "
+                    "survey's Data/Stata folder")
+        if Path(out) != self.save_path().parent \
+                and not _same_folder(out, self.save_path().parent):
+            return ("it saves the assembled dataset in a folder that is not "
+                    "this survey's durable Work folder")
         expected = assembly.do_file_text(plan, Path(raw), Path(out), survey,
                                          stamp="-")
         if _without_stamp(text) != _without_stamp(expected):
             return "its text is not the text the plan gives"
-        if not _same_folder(raw, self.stata_dir):
-            return ("it reads the datasets from a folder that is not this "
-                    "survey's Data/Stata folder")
         return ""
 
-    def test_assembly_do(self, confirm=input) -> str:
-        """Run assembly.do once in Stata and compare it with the Python run.
+    def run_assembly_do(self, confirm=input) -> str:
+        """Run assembly.do once in Stata, and read the counts from its log.
 
-        The last step of prep, behind one typed yes. Stata runs exactly
-        the assembly.do on disk, through the guard in stata_exec, with one
-        change: the do-file's final save goes to a scratch dataset in the
-        Work scratch folder, so the Python assembled dataset is never
-        overwritten. The two datasets are then compared in Python. The
-        answer holds counts and column names, never a data value.
+        Behind one typed yes. Stata runs exactly the assembly.do on disk,
+        through the guard in stata_exec. When every merge has a keep rule
+        that the person typed from Stata's counts, and those counts still
+        hold, the run saves the assembled dataset in the survey's durable
+        Work folder. Otherwise it is a check run that saves nothing: a rule
+        typed before Stata counted its step never reaches a save. The
+        answer holds counts, codes and paths, never a data value.
         """
         if self.metadata_dir is None:
             return _NO_METADATA
         result, problem = self._load_report(assembly.JSON_NAME)
         if result is None:
             return (problem + " Run harmonization-prep first, so the "
-                    "assembly plan exists, then write assembly.do and run "
-                    "the plan.")
+                    "assembly plan exists, then write assembly.do.")
         plan = plan_of(result)
         if not plan.get("steps"):
             return ("the plan holds no step, so assembly.do assembles "
-                    "nothing and there is nothing to test. "
+                    "nothing and there is nothing to run. "
                     + (plan.get("reason") or ""))
         do_path = self.metadata_dir / assembly.DO_NAME
-        data_path = self.metadata_dir / assembly.DATA_NAME
         if not do_path.is_file():
             return (f"there is no {assembly.DO_NAME} yet. Write it first "
                     "with write_assembly_do, then ask again.")
-        if not data_path.is_file():
-            return (f"there is no assembled dataset from Python yet "
-                    f"({assembly.DATA_NAME}), so there is nothing to compare "
-                    "Stata's result with. Run the plan first with "
-                    "run_assembly, then ask again.")
         fresh = self._freshness(result)
         survey = str(result.get("survey") or "")
         text = do_path.read_text(encoding="utf-8", errors="replace")
@@ -1400,126 +1453,94 @@ class PrepTools:
                     f"{why}. It was changed after write_assembly_do wrote "
                     "it, or the plan changed. Refresh it with "
                     "write_assembly_do, then ask again. Nothing ran.")
-        if not fresh["assembled_dataset_matches_the_plan"]:
-            return (f"the assembled dataset {assembly.DATA_NAME} was made "
-                    "from an older plan, so a comparison would test the "
-                    "wrong thing. Run the plan again with run_assembly, then "
-                    "ask again. Nothing ran.")
-
-        final_save = f'save "`out\'/{assembly.DATA_NAME}", replace'
-        lines_of = text.split("\n")
-        if lines_of.count(final_save) != 1:
-            return (f"{assembly.DO_NAME} does not end with the one save the "
-                    "plan writes, so its save cannot be sent to the scratch "
-                    "folder. Refresh it with write_assembly_do. Nothing ran.")
-        code = "\n".join(line for line in lines_of if line != final_save)
-        flagged = stata_exec.lint(code)
-        if flagged:
-            listed = "\n".join(f"  line {f['line']}: {f['reason']}"
-                               for f in flagged)
-            return (f"the guard refuses {assembly.DO_NAME}, so nothing ran:\n"
-                    + listed + "\nRefresh it with write_assembly_do.")
+        _, refusal = stata_run.code_to_run(text)
+        if refusal:
+            return (f"{refusal}\nRefresh it with write_assembly_do. Nothing "
+                    "ran.")
         exe = self._stata_exe()
         if not exe:
             return ("Stata was not found on this machine, so nothing ran and "
                     "nothing changed. Set STATA_EXE with "
                     "harmonization-readiness --configure, then ask again.")
 
-        digest = hashlib.sha256(do_path.read_bytes()).hexdigest()
-        scratch = stata_exec.scratch_folder(self.root)
-        target = scratch / TEST_DTA_NAME
-        lines = [
-            f"TEST {assembly.DO_NAME} IN STATA for {survey or 'this survey'}:",
-            f"  do-file: {do_path}",
-            f"  sha256 : {digest}",
-            f"  Stata runs this file in batch, with a time limit of "
-            f"{STATA_TIME_LIMIT_MINUTES} minutes. On expiry Stata is stopped.",
-            f"  One line changes: the final save to {assembly.DATA_NAME} goes "
-            f"to {target} instead,",
-            "  so the Python assembled dataset is not overwritten.",
-            "  The raw Data folders are read-only for the run.",
-            f"  The run writes one scratch dataset, {TEST_DTA_NAME}, under "
-            "Work, with the staged copy of",
-            "  the do-file and its log beside it in the same scratch folder. "
-            "It writes nothing else.",
-            "  Then Python compares the two datasets: the rows, the columns "
-            "and the values of each shared column.",
-            "  The answer holds counts and column names, never a value.",
-        ]
-        if not ui.gate_confirm(f"test {assembly.DO_NAME} in Stata", lines,
+        merges = [step for step in plan["steps"]
+                  if step["operation"] == "merge"]
+        unset = [step["n"] for step in merges
+                 if not assembly.step_keep(step)]
+        stata_record = result.get("stata") or {}
+        last = stata_record.get("final_run") or stata_record.get("check_run")
+        # A keep rule typed from counts that the rules before it can
+        # change is not saved on trust: this run counts with every rule
+        # applied, and the answer says whether the counts still hold.
+        problems = assembly.keep_problems(plan, last)
+        blind = sorted(n for n, problem in problems.items()
+                       if assembly.typed_before_count(problem))
+        waiting = sorted(n for n in problems if n not in blind)
+        save_to = None if unset or problems else self.save_path()
+        lines = assembly.stata_run_lines(plan, do_path, text,
+                                         survey_id=survey, save_path=save_to)
+        if unset:
+            lines += ["",
+                      "  Step(s) " + ", ".join(str(n) for n in unset)
+                      + " have no keep rule yet, so this is a check run. "
+                      "Set each rule with set_merge_keep, then run again to "
+                      "save."]
+        elif problems:
+            lines.append("")
+            if blind:
+                lines.append("  The keep rule(s) of step(s) "
+                             + ", ".join(str(n) for n in blind)
+                             + " were typed before Stata counted the step.")
+            if waiting:
+                lines.append("  The keep rule(s) of step(s) "
+                             + ", ".join(str(n) for n in waiting)
+                             + " were typed from counts that Stata has not "
+                             "counted with the keep rules before them.")
+            lines.append("  So this is a check run with every keep rule "
+                         "applied. It shows the counts the rules must be "
+                         "typed from, and saves nothing.")
+        if not ui.gate_confirm(f"run {assembly.DO_NAME} in Stata", lines,
                                _eof_is_no(confirm)):
-            self._record_decline(f"test {assembly.DO_NAME} in Stata")
+            self._record_decline(f"run {assembly.DO_NAME} in Stata")
             return ("the person at the keyboard did not confirm; Stata did "
                     "not run and nothing changed.")
 
-        python_before = hashlib.sha256(data_path.read_bytes()).hexdigest()
-        run = stata_exec.run_guarded(
-            self.root, code + "\n", exe,
-            timeout_seconds=STATA_TIME_LIMIT_MINUTES * 60,
-            data_roots=self._data_roots(), result_dta=TEST_DTA_NAME)
-        python_changed = (hashlib.sha256(data_path.read_bytes()).hexdigest()
-                          != python_before)
-        diff = run.get("inventory_diff") or {}
-        window = run.get("data_readonly_window") or {}
-        outside = sorted(set(diff.get("added", []))
-                         | set(diff.get("removed", []))
-                         | set(diff.get("changed", [])))
-        details: dict[str, Any] = {
-            "do_file": assembly.DO_NAME, "do_sha256": digest,
-            "exit": run.get("exit"),
-            "r_codes": run.get("r_codes") or None,
-            "timed_out": True if run.get("timed_out") else None,
-            "log": Path(run["log_path"]).name if run.get("log_path") else None,
-            "changed_outside_work": outside,
-            "readonly_applied": window.get("applied"),
-            "readonly_paths": window.get("paths"),
-        }
-        tail: list[str] = []
-        if outside:
-            tail.append("CHANGED OUTSIDE WORK: " + ", ".join(outside))
-        if python_changed:
-            tail.append(f"WARNING: {assembly.DATA_NAME} changed during the "
-                        "run. Run run_assembly again before you trust it.")
-
-        stata_file = run.get("result_dta")
-        if run.get("refused") or not stata_file:
-            errors = _error_lines(run.get("log_path"))
-            self._record("assembly_do_tested", outcome="failed",
-                         verdict="stata_failed", **details)
-            parts = [f"Stata did not finish {assembly.DO_NAME}, so there is "
-                     "nothing to compare."]
-            if run.get("refused"):
-                parts.append("The guard refused the staged file.")
-            if run.get("error"):
-                parts.append(str(run["error"]))
-            if run.get("timed_out"):
-                parts.append(f"Stata ran past the time limit of "
-                             f"{STATA_TIME_LIMIT_MINUTES} minutes and was "
-                             "stopped.")
-            parts.append(f"exit {run.get('exit')} (informational). Error "
-                         "codes: " + (", ".join(f"r({c})" for c in
-                                                (run.get("r_codes") or []))
-                                      or "none in the log") + ".")
-            if errors:
-                parts.append("The log lines that name the error:")
-                parts += [f"  {line}" for line in errors]
-            parts.append(f"log: {run.get('log_path') or 'no log was written'}")
-            return _capped("\n".join(parts + tail))
-
-        compared = compare_datasets(Path(stata_file), data_path,
-                                    final_key(plan))
-        verdict = "match" if compared["match"] else "mismatch"
-        self._record("assembly_do_tested", outcome="done", verdict=verdict,
-                     rows_stata=compared["rows_stata"],
-                     rows_python=compared["rows_python"],
-                     columns_only_in_stata=compared["columns_only_in_stata"]
-                     or None,
-                     columns_only_in_python=compared["columns_only_in_python"]
-                     or None,
-                     columns_differ=compared["columns_differ"] or None,
-                     scratch_dataset=TEST_DTA_NAME, **details)
-        return _capped("\n".join(compare_sentences(compared, stata_file)
-                                 + tail))
+        stata = stata_run.GuardedStata(self.root, exe,
+                                       stata_dir=self.stata_dir)
+        outcome = assembly._outcome_record(
+            stata_run.run_do_file(stata, text, save_to=save_to), plan)
+        record = dict(result.get("stata") or {})
+        if save_to is None:
+            record.update({"check_run": outcome, "final_run": None})
+        else:
+            record["final_run"] = outcome
+        record["status"] = (("saved" if save_to else "checked")
+                            if outcome["ok"] else "failed")
+        result["stata"] = record
+        result["saved"] = outcome["saved"] if outcome["ok"] else ""
+        result["status"] = ({"saved": "assembled", "checked": "checked"}
+                            .get(record["status"], "stata_failed"))
+        rows, notes = assembly.screen(plan, outcome,
+                                      result.get("keys") or [])
+        result["rows"] = rows
+        result["notes"] = notes
+        result["review_reason"] = assembly.needs_review(result)
+        assembly.write_reports(result, self.metadata_dir)
+        self._record(
+            "assembly_do_ran", outcome="done" if outcome["ok"] else "failed",
+            which_run="final run" if save_to else "check run",
+            do_file=assembly.DO_NAME, do_sha256=outcome["do_sha256"],
+            exit=outcome.get("exit"), r_codes=outcome.get("r_codes") or None,
+            timed_out=True if outcome.get("timed_out") else None,
+            failed_step=(outcome.get("last_step")
+                         if not outcome["ok"] else None),
+            steps=[{key: value for key, value in entry.items()}
+                   for entry in outcome.get("steps") or []] or None,
+            final=outcome.get("final"), saved=outcome.get("saved") or None,
+            log=Path(outcome["log"]).name if outcome.get("log") else None,
+            changed_outside_work=outcome.get("changed_outside_work"),
+            readonly_applied=outcome.get("readonly_applied"))
+        return _capped("\n".join(run_sentences(plan, outcome)))
 
     # -- the dispatch ------------------------------------------------------
 
@@ -1556,17 +1577,19 @@ class PrepTools:
                                           args.get("position"),
                                           confirm=ui.ask,
                                           using_key=args.get("using_key"))
-        if name == "run_assembly":
-            return self.run_assembly(confirm=ui.ask)
+        if name == "set_merge_keep":
+            return self.set_merge_keep(args.get("step"),
+                                       args.get("keep") or "",
+                                       confirm=ui.ask)
         if name == "write_assembly_do":
             return self.write_assembly_do(confirm=ui.ask)
-        if name == "test_assembly_do":
-            return self.test_assembly_do(confirm=ui.ask)
+        if name == "run_assembly_do":
+            return self.run_assembly_do(confirm=ui.ask)
         return f"unknown tool: {name}"
 
 
 # ---------------------------------------------------------------------------
-# the Stata test, in pieces a test can call alone
+# the Stata run, in pieces a test can call alone
 # ---------------------------------------------------------------------------
 
 
@@ -1626,193 +1649,109 @@ def _same_folder(one, two) -> bool:
         return Path(str(one)).resolve() == Path(str(two)).resolve()
 
 
-def final_key(plan: dict) -> list[str]:
-    """The columns that identify a row of the assembled dataset.
+def run_sentences(plan: dict, outcome: dict) -> list[str]:
+    """The answer the agent reads after one Stata run.
 
-    The key of the running master grows with every 1:m step, so the key
-    of the assembled dataset is every key column the plan names, in the
-    order the plan first names it.
+    Whether the run succeeded, the counts of each step, the steps whose
+    counts differ from the plan's, and where Stata saved the dataset.
+    Counts, codes and paths only, never a value.
     """
-    key: list[str] = []
-    for column in [*(plan.get("master_key") or []),
-                   *(plan.get("append_key") or []),
-                   *[c for step in plan.get("steps") or []
-                     for c in step.get("key") or []]]:
-        if column not in key:
-            key.append(str(column))
-    return key
-
-
-def _is_message_line(line: str) -> bool:
-    """Whether a log line reads as a Stata message and not as data.
-
-    A listing or a table can end right above an error code. Its rows start
-    with a row number and a full stop, with the command prompt, a table
-    border or a continuation mark, or hold a column bar. Such a line can
-    carry respondent values, so it never leaves the log.
-    """
-    text = line.strip()
-    if not text or "|" in text:
-        return False
-    if text[0] in ".>+-":
-        return False
-    return re.match(r"\d+\.", text) is None
-
-
-def _error_lines(log_path) -> list[str]:
-    """The log lines that name an error: each r(NNN); and the line above it.
-
-    Stata writes its error message on the line above the code. Only these
-    lines leave the log, so a listing of data in the log never reaches the
-    answer.
-    """
-    if not log_path:
-        return []
-    try:
-        text = Path(log_path).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
-    lines = [line.rstrip() for line in text.splitlines()]
-    picked: list[str] = []
-    for number, line in enumerate(lines):
-        stripped = line.strip()
-        if not re.fullmatch(r"r\(\d+\);", stripped):
-            continue
-        above = number - 1
-        while above >= 0 and not lines[above].strip():
-            above -= 1
-        if above >= 0 and _is_message_line(lines[above]):
-            picked.append(lines[above].strip()[:MAX_ERROR_LINE_CHARS])
-        picked.append(stripped)
-    return picked[:MAX_ERROR_LINES]
-
-
-def _read_frame(path: Path):
-    frame, _ = key_tools._read_dta(Path(path))
-    return frame
-
-
-def _comparable(one, two):
-    """Both columns in one comparable form, and whether they are numbers.
-
-    Two number columns stay numbers. Anything else becomes the text a
-    merge compares, where a whole number reads "1001" and an empty
-    string and a missing value are both "".
-    """
-    import pandas as pd  # noqa: PLC0415
-
-    numeric = (pd.api.types.is_numeric_dtype(one)
-               and pd.api.types.is_numeric_dtype(two)
-               and not pd.api.types.is_bool_dtype(one)
-               and not pd.api.types.is_bool_dtype(two))
-    if numeric:
-        return one.astype("float64"), two.astype("float64"), True
-
-    def text(series):
-        return key_tools._text_form(series).map(
-            lambda value: "" if value is None else str(value)).astype(object)
-
-    return text(one), text(two), False
-
-
-def compare_frames(stata, python, key: list[str]) -> dict[str, Any]:
-    """Compare Stata's dataset with the Python one. Counts and names only.
-
-    The rows are sorted on the plan's final key first and then on every
-    other shared column, so two datasets that hold the same rows in a
-    different order still agree. Numbers agree within NUMBER_RTOL and
-    NUMBER_ATOL, and a missing number agrees with a missing number.
-    """
-    import numpy as np  # noqa: PLC0415
-    import pandas as pd  # noqa: PLC0415
-
-    stata_columns = [str(c) for c in stata.columns]
-    python_columns = [str(c) for c in python.columns]
-    shared = [c for c in python_columns if c in stata_columns]
-    out: dict[str, Any] = {
-        "rows_stata": int(len(stata)),
-        "rows_python": int(len(python)),
-        "columns_stata": len(stata_columns),
-        "columns_python": len(python_columns),
-        "columns_only_in_stata": sorted(set(stata_columns) - set(shared)),
-        "columns_only_in_python": sorted(set(python_columns) - set(shared)),
-        "sorted_on": [c for c in key if c in shared],
-        "values_compared": False,
-        "columns_differ": {},
-    }
-    if len(stata) == len(python) and shared:
-        left, right, numbers = {}, {}, {}
-        for column in shared:
-            left[column], right[column], numbers[column] = _comparable(
-                stata[column].reset_index(drop=True),
-                python[column].reset_index(drop=True))
-        left = pd.DataFrame(left)
-        right = pd.DataFrame(right)
-        order = out["sorted_on"] + sorted(c for c in shared
-                                          if c not in out["sorted_on"])
-        left = left.sort_values(order, na_position="last",
-                                kind="mergesort").reset_index(drop=True)
-        right = right.sort_values(order, na_position="last",
-                                  kind="mergesort").reset_index(drop=True)
-        for column in shared:
-            if numbers[column]:
-                same = np.isclose(left[column].to_numpy(),
-                                  right[column].to_numpy(),
-                                  rtol=NUMBER_RTOL, atol=NUMBER_ATOL,
-                                  equal_nan=True)
-            else:
-                same = (left[column] == right[column]).to_numpy()
-            differ = int((~same).sum())
-            if differ:
-                out["columns_differ"][column] = differ
-        out["values_compared"] = True
-    out["match"] = bool(out["values_compared"]
-                        and not out["columns_differ"]
-                        and not out["columns_only_in_stata"]
-                        and not out["columns_only_in_python"])
-    return out
-
-
-def compare_datasets(stata_path: Path, python_path: Path,
-                     key: list[str]) -> dict[str, Any]:
-    """compare_frames on the two files, each read by the profiler's reader."""
-    return compare_frames(_read_frame(stata_path), _read_frame(python_path),
-                          key)
-
-
-def compare_sentences(compared: dict, stata_file) -> list[str]:
-    """The answer the agent reads. Counts and column names, never a value."""
-    key = " ".join(compared["sorted_on"]) or "every shared column"
-    if compared["match"]:
-        return [f"match: Stata ran {assembly.DO_NAME} and its dataset agrees "
-                f"with the Python assembled dataset: "
-                f"{compared['rows_python']} row(s) and "
-                f"{compared['columns_python']} column(s), and every column "
-                f"holds the same values after both are sorted on {key}.",
-                f"Stata's dataset: {stata_file}"]
-    lines = [f"mismatch: Stata ran {assembly.DO_NAME}, and its dataset does "
-             "not agree with the Python assembled dataset.",
-             f"  rows: Stata {compared['rows_stata']}, Python "
-             f"{compared['rows_python']}.",
-             f"  columns: Stata {compared['columns_stata']}, Python "
-             f"{compared['columns_python']}."]
-    if compared["columns_only_in_stata"]:
-        lines.append("  columns only in Stata: "
-                     + ", ".join(compared["columns_only_in_stata"]) + ".")
-    if compared["columns_only_in_python"]:
-        lines.append("  columns only in Python: "
-                     + ", ".join(compared["columns_only_in_python"]) + ".")
-    if not compared["values_compared"]:
-        lines.append("  The values were not compared, because the row "
-                     "counts differ.")
-    elif compared["columns_differ"]:
-        lines.append(f"  columns whose values differ after both are sorted "
-                     f"on {key}, with the number of rows that differ:")
-        lines += [f"    {name}: {count} row(s)"
-                  for name, count in compared["columns_differ"].items()]
+    kind = "final run" if outcome.get("saves") else "check run"
+    lines: list[str] = []
+    if outcome.get("ok"):
+        lines.append(f"Stata ran {assembly.DO_NAME} to the end ({kind}).")
     else:
-        lines.append("  Every shared column holds the same values.")
-    lines.append(f"Stata's dataset: {stata_file}")
+        lines.append(f"Stata FAILED in the {kind}. "
+                     + assembly.failure_sentence(plan, outcome))
+        codes = outcome.get("r_codes") or []
+        lines.append(f"exit {outcome.get('exit')} (informational). Error "
+                     "codes: " + (", ".join(f"r({c})" for c in codes)
+                                  or "none in the log") + ".")
+        errors = outcome.get("error_lines") or []
+        if errors:
+            lines.append("The log lines that name the error:")
+            lines += [f"  {line}" for line in errors]
+    if outcome.get("master_rows") is not None:
+        lines.append(f"  master {plan.get('master')}: "
+                     f"{outcome['master_rows']} row(s)")
+    keeps = assembly._keeps_used(outcome)
+    for step in plan.get("steps") or []:
+        counts = assembly.run_counts(outcome, step["n"])
+        head = (f"  {step['n']}. {step['operation']} {step['input']} on "
+                f"{assembly.key_cell(step)}")
+        if not counts:
+            lines.append(head + ": not run")
+            continue
+        if step["operation"] == "append":
+            lines.append(head + f": {counts.get('added', '?')} row(s) added, "
+                         f"{counts.get('rows', '?')} row(s) after it")
+            continue
+        keep = keeps.get(step["n"])
+        lines.append(
+            head + f" ({step.get('expected')}): _merge == 1: "
+            f"{counts.get('merge1', '?')}, _merge == 2: "
+            f"{counts.get('merge2', '?')}, _merge == 3: "
+            f"{counts.get('merge3', '?')}, rows after the merge: "
+            f"{counts.get('rows', '?')}, keep: "
+            + (assembly.keep_text(keep) if keep else "not set")
+            + f", rows after the keep rule: {counts.get('kept', '?')}")
+        differ = assembly.expected_sentence(plan, step, outcome)
+        if differ:
+            lines.append("     " + differ)
+    final = outcome.get("final")
+    if final:
+        lines.append(f"The assembled dataset holds {final['rows']} row(s) and "
+                     f"{final['columns']} column(s).")
+    problems = assembly.keep_problems(plan, outcome)
+    changed = [number for number, problem in problems.items()
+               if problem["kind"] == "changed"]
+    for number in changed:
+        lines.append("CHANGED: " + assembly.changed_sentence(
+            assembly._step_of(plan, number), problems[number]))
+    # A rule typed before Stata counted its step: this run's counts of the
+    # step hold, and the person types the rule again from them.
+    blind = [number for number, problem in sorted(problems.items())
+             if assembly.typed_before_count(problem)
+             and assembly.counts_hold(plan, outcome, number)]
+    for number in blind:
+        lines.append("NOT COUNTED: " + assembly.blind_sentence(
+            assembly._step_of(plan, number),
+            assembly.run_counts(outcome, number)))
+    if outcome.get("saves"):
+        lines.append("saved: " + (outcome.get("saved")
+                                  or "nothing was saved"))
+    else:
+        lines.append("The check run saves no dataset.")
+        unset = [step["n"] for step in plan.get("steps") or []
+                 if step["operation"] == "merge"
+                 and not assembly.step_keep(step)]
+        if outcome.get("ok") and unset:
+            lines.append("Next: ask the person what to keep after step(s) "
+                         + ", ".join(str(n) for n in unset)
+                         + f" ({assembly.KEEP_FORMS}), and set each rule "
+                         "with set_merge_keep.")
+        elif outcome.get("ok") and (changed or blind):
+            if changed:
+                lines.append("Next: show the person the new counts of "
+                             "step(s) " + ", ".join(str(n) for n in changed)
+                             + ", ask again what to keep, and set each rule "
+                             "with set_merge_keep. Then run run_assembly_do "
+                             "again.")
+            if blind:
+                lines.append("Next: show the person the counts of step(s) "
+                             + ", ".join(str(n) for n in blind)
+                             + ", ask what to keep, and set each rule again "
+                             "with set_merge_keep. Then run run_assembly_do "
+                             "again to save.")
+        elif outcome.get("ok") and not problems:
+            lines.append("Every keep rule holds for these counts. Run "
+                         "run_assembly_do again to save the assembled "
+                         "dataset.")
+    if outcome.get("changed_outside_work"):
+        lines.append("CHANGED OUTSIDE WORK: "
+                     + ", ".join(outcome["changed_outside_work"]))
+    if outcome.get("log"):
+        lines.append(f"log: {outcome['log']}")
     return lines
 
 
@@ -1825,11 +1764,11 @@ def compare_sentences(compared: dict, stata_file) -> list[str]:
 TOOL_NAMES = ("read_classification", "read_assembly_plan",
               "describe_datasets", "measure_key", "explain_duplicates",
               "compare_columns", "measure_link", "set_assembly_step",
-              "run_assembly", "write_assembly_do", "test_assembly_do")
+              "set_merge_keep", "write_assembly_do", "run_assembly_do")
 
 # The four that stop and wait for a typed yes at the keyboard.
-GATED_NAMES = ("set_assembly_step", "run_assembly", "write_assembly_do",
-               "test_assembly_do")
+GATED_NAMES = ("set_assembly_step", "set_merge_keep", "write_assembly_do",
+               "run_assembly_do")
 
 
 def tool_schemas() -> list[dict]:
@@ -1971,11 +1910,12 @@ def tool_schemas() -> list[dict]:
                 "Change the assembly plan: set_key changes the key of one "
                 "step, set_order moves a step to another position, drop "
                 "takes a dataset out of the plan, and restore puts a "
-                "left-out dataset back. The changed plan is run locally "
-                "first, every cardinality is re-measured, and a change that "
-                "makes any join m:m is refused. The person at the keyboard "
-                "sees the measured plan and must type yes. Use only when "
-                "the user explicitly asked for that change."),
+                "left-out dataset back. The changed plan is measured first "
+                "with counts only, every cardinality is measured again, and "
+                "a change that makes any join m:m is refused. A change "
+                "clears the keep rules. The person at the keyboard sees the "
+                "measured plan and must type yes. Use only when the user "
+                "explicitly asked for that change."),
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -2000,39 +1940,55 @@ def tool_schemas() -> list[dict]:
             },
         },
         {
-            "name": "run_assembly",
+            "name": "set_merge_keep",
             "description": (
-                "Run the plan as it stands and save the assembled dataset "
-                "beside the reports. The raw datasets are not touched. The "
-                "person at the keyboard sees every step and must type yes. "
-                "Use only when the user asked to run the plan."),
-            "input_schema": {"type": "object", "properties": {},
-                             "required": []},
+                "Set what one merge keeps, after the person typed it: 3 "
+                "keeps the matched rows only, 1 3 every row of the master, "
+                "2 3 every row of the using file, and 1 2 3 every row. It "
+                "rewrites assembly.do with keep if inlist(_merge, ...) "
+                "after that merge. The person at the keyboard sees the "
+                "counts of the last Stata run and the suggestion, and must "
+                "type yes. Never choose the rule yourself."),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "step": {"type": "integer",
+                             "description": "the number of a merge step"},
+                    "keep": {"type": "string",
+                             "description": "3, 1 3, 2 3 or 1 2 3, as the "
+                                            "person typed it"},
+                },
+                "required": ["step", "keep"],
+            },
         },
         {
             "name": "write_assembly_do",
             "description": (
                 "Write or refresh assembly.do from the plan as it stands, "
-                "so a person can run the same steps in Stata. It writes one "
-                "text file, runs nothing, and the person at the keyboard "
-                "must type yes. Use it after a change to the plan."),
+                "with its keep rules. It writes one text file, runs nothing, "
+                "and the person at the keyboard must type yes. Use it after "
+                "a change to the plan."),
             "input_schema": {"type": "object", "properties": {},
                              "required": []},
         },
         {
-            "name": "test_assembly_do",
+            "name": "run_assembly_do",
             "description": (
-                "The only Stata in this chat, and the last step. Run "
-                "assembly.do once in Stata and compare Stata's dataset with "
-                "the Python assembled dataset: the rows, the columns, and "
-                "the values of each shared column after both are sorted on "
-                "the plan's final key. It needs the plan, an assembly.do "
-                "that matches it and the dataset run_assembly saved, and it "
-                "says what to run first when one is missing. The person at "
-                "the keyboard must type yes. The answer is 'match', or the "
-                "columns that differ with how many rows differ, or Stata's "
-                "error code and the log lines that name the error. Never a "
-                "value. Use only when the user asked to test the do-file."),
+                "The only Stata in this chat. Run assembly.do once in "
+                "Stata and read the counts back from the log: whether the "
+                "run succeeded, with the error code and Stata's error line; "
+                "for each merge, the rows with _merge == 1, _merge == 2 and "
+                "_merge == 3 and the rows after it; for each append, the "
+                "rows it added; and the merges whose counts differ from "
+                "what the plan expected. A key that is not unique in a 1:1 "
+                "or m:1 merge stops Stata with r(459), and the answer names "
+                "the step and the file. When every merge has a keep rule "
+                "and every rule was typed from counts that still hold, "
+                "Stata saves the assembled dataset in the survey's durable "
+                "Work folder; otherwise it is a check run that saves "
+                "nothing and names each step whose counts changed. It "
+                "needs an assembly.do that matches the plan. "
+                "The person at the keyboard must type yes. Never a value."),
             "input_schema": {"type": "object", "properties": {},
                              "required": []},
         },

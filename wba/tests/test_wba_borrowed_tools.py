@@ -19,7 +19,11 @@ BORROWED = ("survey_board", "file_hash", "read_run_log", "read_proposals",
             "diff_reports", "read_classification", "read_assembly_plan",
             "describe_datasets", "measure_key", "explain_duplicates",
             "compare_columns", "read_pipeline_file", "search_pipeline")
-KEPT_IN_PREP = ("set_assembly_step", "run_assembly", "write_assembly_do")
+# CHANGED. run_assembly, the pandas run, is gone. The prep chat's gated
+# tools are set_assembly_step, set_merge_keep, write_assembly_do and
+# run_assembly_do, and wba borrows none of them.
+KEPT_IN_PREP = ("set_assembly_step", "set_merge_keep", "write_assembly_do",
+                "run_assembly_do")
 
 
 class TestTheToolList(unittest.TestCase):

@@ -1,14 +1,26 @@
-"""Tests for the assembly step: the plan, the run, the do-file, the screen.
+"""Tests for the assembly step: the plan, the do-file, Stata, the screen.
 
 No model and no network. The classification comes from a fake adapter and
 the key agent from a scripted fake runner, so every test exercises the
-real master rule, the real key tools and the real pandas run.
+real master rule, the real key tools and the real do-file writer.
+
+Python plans and Stata merges. No test here merges in Python. Two Statas
+answer the do-file:
+
+- The fake in ``stata_fakes`` writes the log real Stata would write, with
+  the counts the test scripted. The screen, the keep questions and the
+  save path are tested against it on every machine.
+- Real Stata runs the do-file in the classes marked ``needs_stata``. They
+  prove the data: the rows, the matches, the padded keys and the filled
+  columns that the old pandas run used to prove. They are skipped on a
+  machine without Stata.
 """
 from __future__ import annotations
 
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -25,6 +37,25 @@ import assembly_fixtures as fixtures  # noqa: E402
 import dataset_classification as dc  # noqa: E402
 import key_agent  # noqa: E402
 import key_tools  # noqa: E402
+import stata_exec  # noqa: E402
+import stata_fakes  # noqa: E402
+import stata_run  # noqa: E402
+
+STATA = stata_exec.find_stata_exe()
+needs_stata = unittest.skipUnless(STATA, "Stata is not installed here")
+
+# The counts real Stata wrote for the four-dataset fixture on 2026-09-18,
+# with every row kept. The fake repeats them, so the screen tests read
+# the numbers a real run gives.
+FOUR_COUNTS = {
+    "master_rows": 150,
+    "counts": {"1": {"APPEND": 150, "ROWS": 300},
+               "2": {"MERGE1": 50, "MERGE2": 0, "MERGE3": 250, "ROWS": 300,
+                     "KEPT": 300},
+               "3": {"MERGE1": 0, "MERGE2": 0, "MERGE3": 300, "ROWS": 300,
+                     "KEPT": 300}},
+    "final": [300, 17],
+}
 
 
 class FakeOutcome:
@@ -65,23 +96,78 @@ class RecordingUI:
         self.lines.append(text)
 
 
+class Typist:
+    """A fake person who types the given answers, one per question."""
+
+    def __init__(self, *answers: str):
+        self.answers = list(answers)
+        self.prompts: list[str] = []
+
+    def __call__(self, prompt: str = "") -> str:
+        self.prompts.append(prompt)
+        return self.answers.pop(0) if self.answers else ""
+
+
+class Yes:
+    """A fake typed yes that keeps every panel it was shown."""
+
+    def __init__(self, *answers: bool):
+        self.answers = list(answers)
+        self.panels: list[list[str]] = []
+
+    def __call__(self, lines) -> bool:
+        self.panels.append(list(lines))
+        return self.answers.pop(0) if self.answers else True
+
+
 def assemble(root: Path, builder, master_folder: str, answer: dict, *,
-             yes: bool = True, order=None, out: Path | None = None):
-    """Build a survey, classify it, find its keys, and assemble it."""
+             stata=None, keeps=(), yes=None, order=None,
+             out: Path | None = None, ui=None):
+    """Build a survey, classify it, find its keys, plan it, run Stata.
+
+    ``stata`` is None (Stata does not run), "real", or a script dict for
+    the in-process fake. ``keeps`` are the keep rules the person types.
+    Returns (result, out, stata folder).
+    """
     survey = builder(root)
-    stata = survey / master_folder / "Data" / "Stata"
+    stata_dir = survey / master_folder / "Data" / "Stata"
     out = out or (root / f"out-{survey.name}")
     out.mkdir(parents=True, exist_ok=True)
-    records = dc.collect_facts(stata)
+    records = dc.collect_facts(stata_dir)
     classification = dc.classify(survey.name, records, out,
                                  FakeAdapter(answer))
-    reader = key_tools.DatasetReader(stata)
+    reader = key_tools.DatasetReader(stata_dir)
     session = key_agent.KeySession(reader, reader.names())
     runner = fakes.GreedySearch(session, order=order)
-    result = assembly.run(survey.name, stata, out, classification, runner,
-                          records=records, confirm=lambda lines: yes,
-                          reader=reader, session=session)
-    return result, out, stata
+    if stata == "real":
+        runner_stata = stata_run.GuardedStata(survey, STATA,
+                                              stata_dir=stata_dir)
+    elif isinstance(stata, dict):
+        runner_stata = stata_fakes.InProcessStata(root / "fake-stata", stata)
+    else:
+        runner_stata = stata
+    with contextlib.redirect_stdout(io.StringIO()):
+        result = assembly.run(survey.name, stata_dir, out, classification,
+                              runner, records=records,
+                              confirm=yes or Yes(), ask=Typist(*keeps),
+                              stata=runner_stata, reader=reader,
+                              session=session, ui=ui or RecordingUI())
+    return result, out, stata_dir
+
+
+def saved_frame(result: dict):
+    frame, _ = key_tools._read_dta(Path(result["saved"]))
+    return frame
+
+
+def commands(text: str) -> list[str]:
+    return [line.strip() for line in text.splitlines()
+            if line.strip() and not line.strip().startswith("*")]
+
+
+# ---------------------------------------------------------------------------
+# the plan
+# ---------------------------------------------------------------------------
 
 
 class TestThePlan(unittest.TestCase):
@@ -132,110 +218,28 @@ class TestThePlan(unittest.TestCase):
     def test_nothing_is_left_out_of_this_plan(self):
         self.assertEqual([], self.result["left_out"])
 
-    def test_the_run_measured_every_step(self):
-        self.assertEqual("assembled", self.result["status"])
-        self.assertEqual(300, self.result["run"]["rows"])
-        measured = {s["input"]: s for s in self.result["run"]["steps"]}
-        self.assertEqual(150, measured["persons_feb.dta"]["rows_added"])
-        self.assertEqual(300, measured["educ.dta"]["matched_rows"])
-        self.assertEqual(0, measured["educ.dta"]["unmatched_master_rows"])
-        self.assertEqual(250, measured["hh.dta"]["matched_rows"])
-        self.assertEqual(50, measured["hh.dta"]["unmatched_master_rows"])
-        self.assertEqual(0, measured["hh.dta"]["duplicates_created"])
-        self.assertTrue(measured["hh.dta"]["cardinality_held"])
+    def test_each_merge_carries_the_counts_measure_link_expects(self):
+        """NEW. The plan keeps what measure_link expects of each merge,
+        between the master file and the using file. Counts only."""
+        self.assertEqual({"measured_between": "persons_jan.dta",
+                          "merge1": 25, "merge2": 0, "merge3": 125,
+                          "cardinality": "m:1"},
+                         self.step("hh.dta")["expected_counts"])
+        self.assertIsNone(self.step("persons_feb.dta").get("expected_counts"))
+
+    def test_without_stata_the_plan_is_planned_and_nothing_is_saved(self):
+        """CHANGED. This was test_the_run_measured_every_step, which read
+        the pandas run. There is no pandas run. Without a Stata runner the
+        step writes the plan and the do-file and saves nothing."""
+        self.assertEqual("planned", self.result["status"])
+        self.assertEqual("no_stata", self.result["stata"]["status"])
+        self.assertEqual("", self.result["saved"])
+        self.assertNotIn("run", self.result)
 
 
-class TestTheScreenByException(unittest.TestCase):
-    """A note means a person has to look. A step with nothing wrong says
-    nothing at all."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls._tmp = tempfile.TemporaryDirectory()
-        cls.result, cls.out, _ = assemble(
-            Path(cls._tmp.name), fixtures.build, fixtures.MASTER_FOLDER,
-            fixtures.CLASSIFICATION_ANSWER)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
-
-    def row(self, name: str) -> dict:
-        return next(r for r in self.result["rows"] if r["input"] == name)
-
-    def test_a_clean_merge_gets_no_note(self):
-        self.assertEqual(0, self.row("educ.dta")["note"])
-        self.assertIn("0 + 0 unmatched", self.row("educ.dta")["result"])
-
-    def test_a_merge_with_unmatched_rows_gets_a_note(self):
-        row = self.row("hh.dta")
-        self.assertTrue(row["note"])
-        note = self.result["notes"][row["note"] - 1]
-        self.assertIn("50 row(s) of the master found no match in hh.dta",
-                      note)
-
-    def test_the_append_of_a_clean_pair_gets_no_note(self):
-        self.assertEqual(0, self.row("persons_feb.dta")["note"])
-
-    def test_the_table_has_angelos_six_columns_in_his_order(self):
-        screen = RecordingUI()
-        assembly.render(self.result, screen)
-        columns, rows, justify, _ = screen.tables[0]
-        self.assertEqual(["step", "operation", "input", "key", "result",
-                          "note"], columns)
-        self.assertEqual(3, len(rows))
-        self.assertEqual("right", justify["note"])
-
-    def test_the_note_cell_is_empty_when_there_is_nothing_to_say(self):
-        """CHANGED. The cells were ["", "", "[1]"] and they are now
-        ["", "[1]", ""]. The plan merges the coarsest level first, so
-        hh.dta is step 2 and educ.dta is step 3. The same one step
-        carries the same one note."""
-        screen = RecordingUI()
-        assembly.render(self.result, screen)
-        _, rows, _, _ = screen.tables[0]
-        cells = [row[5] for row in rows]
-        self.assertEqual(["", "[1]", ""], cells)
-        self.assertEqual("hh.dta", rows[1][2][0])
-
-    def test_the_number_in_the_cell_picks_out_that_steps_note(self):
-        screen = RecordingUI()
-        assembly.render(self.result, screen)
-        _, rows, _, _ = screen.tables[0]
-        _, notes = screen.notes[0]
-        marked = next(row for row in rows if row[5])
-        number = int(marked[5].strip("[]"))
-        self.assertIn("hh.dta", notes[number - 1])
-
-    def test_the_master_is_named_above_the_table(self):
-        screen = RecordingUI()
-        assembly.render(self.result, screen)
-        self.assertTrue(any("persons_jan.dta" in line
-                            for line in screen.lines))
-
-    def test_the_real_ui_prints_the_table_and_the_notes(self):
-        """Against Codes/readiness/ui.py itself, in plain mode."""
-        import ui  # noqa: PLC0415
-
-        ui.force_plain()
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            assembly.render(self.result, ui)
-        text = buffer.getvalue()
-        for word in ("step", "operation", "input", "key", "result", "note",
-                     "persons_feb.dta", "educ.dta", "hh.dta", "[1]",
-                     "found no match"):
-            self.assertIn(word, text)
-
-    def test_the_json_and_the_markdown_carry_the_same_table(self):
-        data = json.loads((self.out / assembly.JSON_NAME).read_text())
-        markdown = (self.out / assembly.MD_NAME).read_text()
-        self.assertEqual(self.result["rows"], data["rows"])
-        for row in data["rows"]:
-            self.assertIn(f"`{row['input']}`", markdown)
-        self.assertIn(f"## Notes ({len(data['notes'])})", markdown)
-        for number, note in enumerate(data["notes"], 1):
-            self.assertIn(f"{number}. {note}", markdown)
+# ---------------------------------------------------------------------------
+# the do-file
+# ---------------------------------------------------------------------------
 
 
 class TestTheDoFile(unittest.TestCase):
@@ -251,31 +255,21 @@ class TestTheDoFile(unittest.TestCase):
     def tearDownClass(cls):
         cls._tmp.cleanup()
 
-    def commands(self) -> list[str]:
-        return [line.strip() for line in self.text.splitlines()
-                if line.strip() and not line.strip().startswith("*")]
-
     def test_the_do_file_text_matches_the_steps(self):
-        """Same steps, same order, same keys. A do-file that says
-        anything else produces a different dataset in Stata than the one
-        the run measured, and nobody would see the difference.
-
-        CHANGED. The two merge lines changed places. The plan merges the
-        coarsest level first, so the household file comes before the
-        education file. Both keys and both cardinalities are the ones
-        this test always asked for, and the assembled dataset is the
-        same 300 rows.
-        """
+        """Same steps, same order, same keys. The master is opened, the
+        slice appended, the household file and the education file
+        merged, and the dataset saved last."""
         wanted = ['use "`raw\'/persons_jan.dta", clear',
                   'append using "`raw\'/persons_feb.dta"',
                   'merge m:1 hhid using "`raw\'/hh.dta"',
                   'merge 1:1 hhid pid month using "`raw\'/educ.dta"',
                   'save "`out\'/assembled.dta", replace']
-        commands = self.commands()
+        found = commands(self.text)
         for line in wanted:
-            self.assertIn(line, commands)
-        self.assertEqual([commands.index(line) for line in wanted],
-                         sorted(commands.index(line) for line in wanted))
+            self.assertIn(line, found)
+        self.assertEqual([found.index(line) for line in wanted],
+                         sorted(found.index(line) for line in wanted))
+        self.assertEqual('save "`out\'/assembled.dta", replace', found[-1])
 
     def test_every_step_has_a_comment_that_says_what_it_does(self):
         for step in self.result["steps"]:
@@ -283,106 +277,607 @@ class TestTheDoFile(unittest.TestCase):
                 self.assertIn(f"* Step {step['n']}.", self.text)
                 self.assertIn(step["input"], self.text)
 
-    def test_the_merge_reads_its_own_result(self):
-        self.assertEqual(2, self.text.count("tabulate _merge"))
+    def test_each_merge_writes_its_three_counts_and_its_rows(self):
+        """CHANGED. This was test_the_merge_reads_its_own_result, which
+        asked for "tabulate _merge" twice. The do-file now writes each
+        _merge count on a GLD_STEP line the pipeline reads back, and
+        tabulate is gone."""
+        for number in (2, 3):
+            for side in (1, 2, 3):
+                self.assertIn(f"quietly count if _merge == {side}\n"
+                              f'display "GLD_STEP {number} MERGE{side} " '
+                              'string(r(N), "%20.0f")', self.text)
+            self.assertIn(f'display "GLD_STEP {number} ROWS "', self.text)
+            self.assertIn(f'display "GLD_STEP {number} KEPT "', self.text)
+        self.assertIn('display "GLD_STEP 1 APPEND " '
+                      'string(_N - `gld_rows\', "%20.0f")', self.text)
+        self.assertIn('display "GLD_MASTER ROWS "', self.text)
+        self.assertIn('display "GLD_FINAL ROWS "', self.text)
+        self.assertNotIn("tabulate _merge", self.text)
         self.assertEqual(2, self.text.count("drop _merge"))
+
+    def test_the_counts_come_before_the_keep_rule_and_drop_merge_after(self):
+        at = self.text.index('display "GLD_STEP 2 MERGE3 "')
+        self.assertLess(at, self.text.index(
+            "* No keep rule is chosen for step 2 yet"))
+        self.assertLess(self.text.index(
+            "* No keep rule is chosen for step 2 yet"),
+            self.text.index("drop _merge"))
+
+    def test_no_keep_line_before_a_person_typed_one(self):
+        self.assertNotIn("keep if inlist", self.text)
 
     def test_the_widened_key_is_said_where_it_happens(self):
         self.assertIn("After the appends the key of the master is hhid pid "
                       "month.", self.text)
 
-    def test_the_do_file_is_written_even_when_the_run_is_declined(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            result, out, _ = assemble(
-                Path(tmp), fixtures.build, fixtures.MASTER_FOLDER,
-                fixtures.CLASSIFICATION_ANSWER, yes=False)
-            written = Path(result["do_file"])
-            self.assertEqual(assembly.DO_NAME, written.name)
-            text = written.read_text()
-        self.assertEqual("planned", result["status"])
-        self.assertIn("merge m:1 hhid using", text)
+    def test_the_guard_accepts_the_do_file_once_the_final_save_is_out(self):
+        code, refusal = stata_run.code_to_run(self.text)
+        self.assertEqual("", refusal)
+        self.assertNotIn("save \"`out'", code)
+        self.assertEqual([], stata_exec.lint(code))
 
 
-class TestTheSaveGate(unittest.TestCase):
-    """The saved dataset needs the typed yes. Nothing else does."""
+# ---------------------------------------------------------------------------
+# the keep rule
+# ---------------------------------------------------------------------------
+
+
+class TestTheKeepRule(unittest.TestCase):
+    """What a person types after each merge, both directions."""
+
+    def test_the_four_forms_are_accepted_in_any_order(self):
+        for typed, wanted in (("3", (3,)), ("1 3", (1, 3)), ("3 1", (1, 3)),
+                              ("1,3", (1, 3)), (" 2, 3 ", (2, 3)),
+                              ("3 2", (2, 3)), ("1 2 3", (1, 2, 3)),
+                              ("3,2,1", (1, 2, 3)), ("2 , 1 , 3", (1, 2, 3))):
+            with self.subTest(typed=typed):
+                self.assertEqual(wanted, assembly.parse_keep(typed))
+
+    def test_everything_else_is_refused(self):
+        for typed in ("", "   ", "1", "2", "1 2", "4", "0 3", "3 3",
+                      "1 3 3", "yes", "keep 3", "1;3", "1-3", "13", "all",
+                      None):
+            with self.subTest(typed=typed):
+                self.assertIsNone(assembly.parse_keep(typed))
+
+    def test_the_keep_line_follows_the_merge_and_drop_merge_follows_it(self):
+        step = {"n": 2, "operation": "merge", "input": "hh.dta",
+                "key": ["hhid"], "expected": "m:1", "fixes": [],
+                "reason": "its key is hhid", "keep": [1, 3]}
+        lines = assembly._do_step(step)
+        text = "\n".join(lines)
+        self.assertIn("* The keep rule of step 2, typed by the person: 1 3.",
+                      text)
+        keep_at = lines.index("keep if inlist(_merge, 1, 3)")
+        self.assertEqual("drop _merge", lines[keep_at + 1])
+        self.assertLess(lines.index('display "GLD_STEP 2 ROWS " '
+                                    'string(_N, "%20.0f")'), keep_at)
+        self.assertEqual('display "GLD_STEP 2 KEPT " string(_N, "%20.0f")',
+                         lines[keep_at + 2])
+
+    def test_an_m1_join_to_a_lookup_suggests_1_3(self):
+        step = {"n": 1, "operation": "merge", "input": "isic.dta",
+                "expected": "m:1"}
+        keep, why = assembly.suggest_keep(step, {"isic.dta":
+                                                 "industry_lookup"})
+        self.assertEqual((1, 3), keep)
+        self.assertIn("keeps every survey row", why)
+
+    def test_a_1m_join_suggests_every_row(self):
+        step = {"n": 1, "operation": "merge", "input": "persons.dta",
+                "expected": "1:m"}
+        self.assertEqual((1, 2, 3), assembly.suggest_keep(step, {})[0])
+
+    def test_an_invalid_answer_is_asked_again_once_then_stops(self):
+        step = {"n": 1, "operation": "merge", "input": "hh.dta",
+                "key": ["hhid"], "expected": "m:1"}
+        counts = {"merge1": 5, "merge2": 0, "merge3": 95}
+        for answers, wanted, asked in ((("1 3",), (1, 3), 1),
+                                       (("x", "3"), (3,), 2),
+                                       (("", ""), None, 2),
+                                       (("1", "2 3 4", "3"), None, 2)):
+            with self.subTest(answers=answers):
+                typist = Typist(*answers)
+                said: list[str] = []
+                got = assembly.ask_keep(step, counts, {}, typist, said.append)
+                self.assertEqual(wanted, got)
+                self.assertEqual(asked, len(typist.prompts))
+                self.assertIn("Suggested: 1 3.", "\n".join(said))
+                self.assertIn("_merge == 1:  5", "\n".join(said))
+
+    def test_no_keyboard_is_no_answer(self):
+        def ask(prompt):
+            raise EOFError
+        step = {"n": 1, "operation": "merge", "input": "hh.dta",
+                "key": ["hhid"], "expected": "m:1"}
+        self.assertIsNone(assembly.ask_keep(step, {}, {}, ask,
+                                            lambda line: None))
+
+
+# ---------------------------------------------------------------------------
+# the log
+# ---------------------------------------------------------------------------
+
+
+LOG_WITH_A_LISTING = """
+. use "`raw'/persons_jan.dta", clear
+
+. list in 1/2
+
+     +-----------------------------------+
+     | hhid   pid   note                 |
+     |-----------------------------------|
+  1. | 1001     1   SENTINEL_LEAK 424242 |
+  2. | GLD_STEP 1 MERGE1 424242          |
+     +-----------------------------------+
+
+. display "GLD_MASTER ROWS " string(_N, "%20.0f")
+GLD_MASTER ROWS 150
+
+. display "GLD_STEP 1 BEGIN"
+GLD_STEP 1 BEGIN
+
+. merge m:1 hhid using "`raw'/hh.dta"
+. display "GLD_STEP 1 MERGE1 " string(r(N), "%20.0f")
+GLD_STEP 1 MERGE1 50
+GLD_STEP 1 MERGE2 0
+GLD_STEP 1 MERGE3 250
+GLD_STEP 1 ROWS 300
+GLD_STEP 1 KEPT 300
+  GLD_STEP 1 MERGE1 424242
+SENTINEL_LEAK 424242
+GLD_STEP 1 MERGE1 424242 SENTINEL_LEAK
+GLD_FINAL ROWS 300 COLUMNS 17
+"""
+
+
+class TestTheLogParser(unittest.TestCase):
+    """The parser reads the GLD lines and nothing else."""
+
+    def test_the_counts_are_read(self):
+        parsed = stata_run.parse_log(LOG_WITH_A_LISTING)
+        self.assertEqual(150, parsed["master_rows"])
+        self.assertEqual({1: {"merge1": 50, "merge2": 0, "merge3": 250,
+                              "rows": 300, "kept": 300}}, parsed["steps"])
+        self.assertEqual({"rows": 300, "columns": 17}, parsed["final"])
+        self.assertEqual([], parsed["r_codes"])
+
+    def test_a_data_row_never_leaves_the_log(self):
+        """A sentinel sits in a listing, in an indented copy of a marker,
+        on a bare line and after a marker. None of them is read."""
+        parsed = stata_run.parse_log(LOG_WITH_A_LISTING)
+        text = json.dumps(parsed)
+        self.assertNotIn("424242", text)
+        self.assertNotIn("SENTINEL", text)
+
+    def test_the_error_lines_skip_a_listing_above_the_code(self):
+        log = "\n".join([". list in 1/1", "  +--------------------+",
+                         "  | name       wage    |",
+                         "  | SENTINEL_ADJ 999777 |", "r(9);",
+                         "variable hhid not found", "r(111);"])
+        lines = stata_run.error_lines(log)
+        self.assertNotIn("SENTINEL_ADJ", " ".join(lines))
+        self.assertIn("r(9);", lines)
+        self.assertIn("variable hhid not found", lines)
+
+    def test_a_message_over_several_lines_gives_its_first_line(self):
+        """Stata's r(106) message runs over four lines. The first one
+        names the column; the last one says nothing about it."""
+        log = "\n".join([". merge 1:m hhid using x",
+                         "variable region is double in master but str5 in "
+                         "using data",
+                         "    You could specify merge's force option to "
+                         "ignore this numeric/string",
+                         "    mismatch.  The using variable would then be "
+                         "treated as if it contained",
+                         "    numeric missing value.", "r(106);", "",
+                         "end of do-file", "r(106);"])
+        self.assertEqual(["variable region is double in master but str5 in "
+                          "using data", "r(106);"],
+                         stata_run.error_lines(log))
+
+    def test_a_key_that_is_not_unique_is_named_with_its_side(self):
+        log = "\n".join(['display "GLD_STEP 2 BEGIN"', "GLD_STEP 2 BEGIN",
+                         ". merge m:1 cwd using x",
+                         "variable cwd does not uniquely identify "
+                         "observations in the using data", "r(459);"])
+        parsed = stata_run.parse_log(log)
+        self.assertEqual({"columns": ["cwd"], "side": "using"},
+                         parsed["not_unique"])
+        self.assertEqual(2, parsed["last_step"])
+        self.assertEqual([459], parsed["r_codes"])
+
+
+# ---------------------------------------------------------------------------
+# Stata, with the fake: the questions, the screen, the save path
+# ---------------------------------------------------------------------------
+
+
+class TestTheStataRun(unittest.TestCase):
+    """The check run, the typed keep rules and the final run."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
 
-    def test_the_saved_file_appears_only_after_the_yes(self):
-        result, out, _ = assemble(self.root, fixtures.build,
-                                  fixtures.MASTER_FOLDER,
-                                  fixtures.CLASSIFICATION_ANSWER, yes=False)
-        self.assertEqual("planned", result["status"])
-        self.assertEqual("", result["saved"])
-        self.assertFalse((out / assembly.DATA_NAME).exists())
-        self.assertTrue((out / assembly.JSON_NAME).is_file())
-        self.assertTrue((out / assembly.DO_NAME).is_file())
-        self.assertEqual({"status": "declined"}, result["run"])
+    def run_it(self, keeps=("1 3", "3"), yes=None, script=None):
+        self.fake = stata_fakes.InProcessStata(self.root / "fake",
+                                               script or FOUR_COUNTS)
+        return assemble(self.root, fixtures.build, fixtures.MASTER_FOLDER,
+                        fixtures.CLASSIFICATION_ANSWER, stata=self.fake,
+                        keeps=keeps, yes=yes)
 
-    def test_the_yes_runs_the_plan_and_saves_the_dataset(self):
-        result, out, _ = assemble(self.root, fixtures.build,
-                                  fixtures.MASTER_FOLDER,
-                                  fixtures.CLASSIFICATION_ANSWER, yes=True)
+    def test_two_typed_yes_two_runs_and_the_keep_rules_in_the_do_file(self):
+        yes = Yes(True, True)
+        result, out, _ = self.run_it(yes=yes)
+        self.assertEqual(2, len(yes.panels))
+        self.assertIn("check run", yes.panels[0][0])
+        self.assertIn("SAVE", yes.panels[1][0])
+        self.assertEqual(2, len(self.fake.codes))
+        self.assertIsNone(self.fake.saves[0])
+        self.assertNotIn("keep if inlist", self.fake.codes[0])
+        self.assertIn("keep if inlist(_merge, 1, 3)", self.fake.codes[1])
+        self.assertIn("keep if inlist(_merge, 3)", self.fake.codes[1])
+        text = Path(result["do_file"]).read_text()
+        self.assertIn("keep if inlist(_merge, 1, 3)", text)
         self.assertEqual("assembled", result["status"])
-        self.assertTrue((out / assembly.DATA_NAME).is_file())
-        self.assertEqual(str(out / assembly.DATA_NAME), result["saved"])
+        self.assertEqual([1, 3], result["steps"][1]["keep"])
+        self.assertEqual([3], result["steps"][2]["keep"])
 
-    def test_the_saved_dataset_holds_the_assembled_rows(self):
-        result, out, _ = assemble(self.root, fixtures.build,
-                                  fixtures.MASTER_FOLDER,
-                                  fixtures.CLASSIFICATION_ANSWER)
-        frame, _ = key_tools._read_dta(out / assembly.DATA_NAME)
+    def test_the_check_run_saves_nothing_and_the_final_run_saves_once(self):
+        result, _, _ = self.run_it()
+        check = result["stata"]["check_run"]
+        final = result["stata"]["final_run"]
+        self.assertFalse(check["saves"])
+        self.assertEqual("", check["saved"])
+        self.assertTrue(final["saves"])
+        self.assertEqual(Path(self.fake.saves[1]),
+                         stata_run.durable_save_dir(self.root
+                                                    / fixtures.SURVEY_NAME)
+                         / assembly.DATA_NAME)
+
+    def test_a_declined_check_run_runs_nothing(self):
+        result, _, _ = self.run_it(yes=Yes(False))
+        self.assertEqual([], self.fake.codes)
+        self.assertEqual("planned", result["status"])
+        self.assertEqual("declined", result["stata"]["status"])
+
+    def test_a_declined_final_run_keeps_the_typed_rules(self):
+        result, _, _ = self.run_it(yes=Yes(True, False))
+        self.assertEqual(1, len(self.fake.codes))
+        self.assertEqual("keep_chosen", result["status"])
+        self.assertIn("keep if inlist(_merge, 3)",
+                      Path(result["do_file"]).read_text())
+
+    def test_two_invalid_answers_stop_without_saving(self):
+        result, _, _ = self.run_it(keeps=("1 3", "", "4"))
+        self.assertEqual(1, len(self.fake.codes))
+        self.assertEqual("keep_not_chosen", result["status"])
+        self.assertEqual(3, result["stata"]["stopped_at_step"])
+        self.assertEqual("", result["saved"])
+        self.assertIsNone(result["stata"]["final_run"])
+        text = Path(result["do_file"]).read_text()
+        self.assertIn("keep if inlist(_merge, 1, 3)", text)
+        self.assertIn("No keep rule is chosen for step 3", text)
+
+    def test_a_key_that_is_not_unique_gives_the_r459_sentence(self):
+        script = dict(FOUR_COUNTS, fail_at=2, fail_code=459,
+                      fail_message="variable hhid does not uniquely identify "
+                                   "observations in the using data")
+        result, _, _ = self.run_it(script=script)
+        self.assertEqual("stata_failed", result["status"])
+        self.assertEqual(1, len(self.fake.codes), "a failed check run asked "
+                                                  "for a keep rule")
+        wanted = ("Stata stopped at step 2 (merge hh.dta) with r(459): the "
+                  "key is not unique in hh.dta, so the merge is not "
+                  "appropriate.")
+        self.assertIn(wanted, result["errors"][-1])
+        row = next(r for r in result["rows"] if r["input"] == "hh.dta")
+        self.assertEqual("FAILED", row["rows_after"])
+        self.assertIn(wanted, result["notes"][row["note"] - 1])
+        later = next(r for r in result["rows"] if r["input"] == "educ.dta")
+        self.assertEqual("not run", later["rows_after"])
+        self.assertIn("Stata stopped at step 2", result["review_reason"])
+
+    def test_the_master_side_is_named_when_the_master_repeats_the_key(self):
+        plan = {"master": "persons.dta",
+                "steps": [{"n": 1, "operation": "append",
+                           "input": "p2.dta"},
+                          {"n": 2, "operation": "merge", "input": "hh.dta",
+                           "key": ["hhid"], "expected": "1:1"}]}
+        outcome = {"ok": False, "r_codes": [459], "last_step": 2,
+                   "not_unique": {"columns": ["hhid"], "side": "master"}}
+        self.assertIn("the key is not unique in the master, persons.dta as "
+                      "the steps before step 2 leave it, so the merge is not "
+                      "appropriate", assembly.failure_sentence(plan, outcome))
+
+    def test_the_counts_reach_the_table_the_json_and_the_markdown(self):
+        result, out, _ = self.run_it()
+        rows = {row["input"]: row for row in result["rows"]}
+        self.assertEqual(("50", "0", "250", "300", "1 3"),
+                         (rows["hh.dta"]["merge1"], rows["hh.dta"]["merge2"],
+                          rows["hh.dta"]["merge3"],
+                          rows["hh.dta"]["rows_after"],
+                          rows["hh.dta"]["keep"]))
+        self.assertEqual(("-", "-", "-", "300", "-"),
+                         (rows["persons_feb.dta"]["merge1"],
+                          rows["persons_feb.dta"]["merge2"],
+                          rows["persons_feb.dta"]["merge3"],
+                          rows["persons_feb.dta"]["rows_after"],
+                          rows["persons_feb.dta"]["keep"]))
+        self.assertEqual("150", rows["persons_jan.dta"]["rows_after"])
+        data = json.loads((out / assembly.JSON_NAME).read_text())
+        self.assertEqual(result["rows"], data["rows"])
+        self.assertEqual(50, assembly.run_counts(
+            data["stata"]["final_run"], 2)["merge1"])
+        self.assertEqual({"2": [1, 3], "3": [3]},
+                         data["stata"]["final_run"]["keeps"])
+        markdown = (out / assembly.MD_NAME).read_text()
+        self.assertIn("| _merge==1 | _merge==2 | _merge==3 | rows after | "
+                      "keep | note |", markdown)
+        self.assertIn("| 50 | 0 | 250 | 300 | 1 3 |", markdown)
+
+    def test_the_screen_shows_the_check_run_before_the_questions(self):
+        ui = RecordingUI()
+        self.fake = stata_fakes.InProcessStata(self.root / "fake",
+                                               FOUR_COUNTS)
+        assemble(self.root, fixtures.build, fixtures.MASTER_FOLDER,
+                 fixtures.CLASSIFICATION_ANSWER, stata=self.fake,
+                 keeps=("1 3", "3"), ui=ui)
+        columns, cells, _, _ = ui.tables[0]
+        self.assertEqual(["step", "operation", "input", "key", "_merge==1",
+                          "_merge==2", "_merge==3", "rows after", "keep",
+                          "note"], columns)
+        self.assertEqual(["not set", "not set"],
+                         [row[8] for row in cells if row[1] == "merge"])
+
+
+class TestTheSavePath(unittest.TestCase):
+    """Stata saves in the survey's REAL Work folder, never on an alias."""
+
+    def test_the_save_is_the_durable_path_even_when_prep_runs_on_an_alias(self):
+        """The reports go to ``out``, which stands for the short drive
+        alias here: a link to the durable folder under another name. The
+        do-file and Stata's save still name the durable folder."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            durable = root / fixtures.SURVEY_NAME / "Work" / \
+                "harmonization-readiness"
+            alias = root / "Y"
+            durable.mkdir(parents=True)
+            os.symlink(durable, alias)
+            fake = stata_fakes.InProcessStata(root / "fake", FOUR_COUNTS)
+            result, out, _ = assemble(root, lambda r: fixtures.build(r),
+                                      fixtures.MASTER_FOLDER,
+                                      fixtures.CLASSIFICATION_ANSWER,
+                                      stata=fake, keeps=("1 3", "1 3"),
+                                      out=alias / "metadata")
+            text = Path(result["do_file"]).read_text()
+            wanted = stata_run.durable_save_dir(root / fixtures.SURVEY_NAME)
+            self.assertEqual(wanted, durable.resolve() / "assembly")
+            self.assertIn(f'local out "{wanted.as_posix()}"', text)
+            self.assertNotIn(alias.as_posix(), text)
+            self.assertEqual(wanted / assembly.DATA_NAME, Path(fake.saves[1]))
+            self.assertNotIn("/Y/", str(fake.saves[1]))
+            self.assertEqual(str(wanted), result["save_dir"])
+
+    def test_the_guard_refuses_a_save_outside_work(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            survey = fixtures.build(Path(tmp))
+            for bad in (Path(tmp) / "elsewhere" / "x.dta",
+                        survey / "Work" / "x.csv", Path("x.dta"),
+                        survey / fixtures.MASTER_FOLDER / "Data" / "x.dta"):
+                with self.subTest(bad=str(bad)):
+                    with self.assertRaises(ValueError):
+                        stata_exec.run_guarded(survey, "display 1\n",
+                                               "/no/stata", save_to=bad)
+
+    def test_the_two_folder_names_are_one_name(self):
+        import run_readiness  # noqa: PLC0415
+        import run_harmonization_prep as prep  # noqa: PLC0415
+
+        self.assertEqual(run_readiness.OUT_DIRNAME,
+                         stata_run.SAVE_FOLDERS[0])
+        self.assertEqual(prep.ASSEMBLY_SAVE_FOLDER,
+                         stata_run.SAVE_FOLDERS[1])
+
+
+# ---------------------------------------------------------------------------
+# the screen by exception, with the fake's real counts
+# ---------------------------------------------------------------------------
+
+
+class TestTheScreenByException(unittest.TestCase):
+    """A note means a person has to look. A step with nothing wrong says
+    nothing at all."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        root = Path(cls._tmp.name)
+        cls.result, cls.out, _ = assemble(
+            root, fixtures.build, fixtures.MASTER_FOLDER,
+            fixtures.CLASSIFICATION_ANSWER,
+            stata=FOUR_COUNTS, keeps=("1 3", "1 3"))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def row(self, name: str) -> dict:
+        return next(r for r in self.result["rows"] if r["input"] == name)
+
+    def test_a_clean_merge_gets_no_note(self):
+        self.assertEqual(0, self.row("educ.dta")["note"])
+        self.assertEqual("0", self.row("educ.dta")["merge1"])
+
+    def test_unmatched_rows_are_in_the_cells_and_need_no_note(self):
+        """CHANGED. This was test_a_merge_with_unmatched_rows_gets_a_note.
+        The three _merge counts now stand in their own cells, so the 50
+        rows of the master with no match in hh.dta are read there, and a
+        note that repeats them is gone."""
+        row = self.row("hh.dta")
+        self.assertEqual("50", row["merge1"])
+        self.assertEqual(0, row["note"])
+        self.assertIn("1 merge(s) with unmatched rows",
+                      self.result["review_reason"])
+
+    def test_the_append_of_a_clean_pair_gets_no_note(self):
+        self.assertEqual(0, self.row("persons_feb.dta")["note"])
+
+    def test_the_table_has_the_ten_columns_in_order(self):
+        """CHANGED. The table had six columns: step, operation, input,
+        key, result, note. The owner asked for the three _merge counts,
+        the rows after and the keep rule in their own columns."""
+        screen = RecordingUI()
+        assembly.render(self.result, screen)
+        columns, rows, justify, _ = screen.tables[0]
+        self.assertEqual(["step", "operation", "input", "key", "_merge==1",
+                          "_merge==2", "_merge==3", "rows after", "keep",
+                          "note"], columns)
+        self.assertEqual(4, len(rows))
+        self.assertEqual("right", justify["note"])
+        self.assertEqual("right", justify["_merge==1"])
+
+    def test_the_master_is_named_above_the_table_and_in_row_zero(self):
+        screen = RecordingUI()
+        assembly.render(self.result, screen)
+        self.assertTrue(any("persons_jan.dta" in line
+                            for line in screen.lines))
+        _, rows, _, _ = screen.tables[0]
+        self.assertEqual(["0", "master"], rows[0][:2])
+        self.assertTrue(any("saved the assembled dataset" in line
+                            for line in screen.lines))
+
+    def test_the_real_ui_prints_the_table(self):
+        """Against Codes/readiness/ui.py itself, in plain mode."""
+        import ui  # noqa: PLC0415
+
+        ui.force_plain()
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            assembly.render(self.result, ui)
+        text = buffer.getvalue()
+        for word in ("step", "operation", "_merge==1", "_merge==2",
+                     "_merge==3", "rows after", "keep", "persons_feb.dta",
+                     "educ.dta", "hh.dta", "250", "1 3"):
+            self.assertIn(word, text)
+
+    def test_a_count_that_differs_from_the_plan_gets_a_note(self):
+        """No append comes first, so the running master is the master
+        file, and measure_link's numbers describe the step."""
+        plan = {"master": "hh.dta", "period_order_read": True,
+                "steps": [{"n": 1, "operation": "merge",
+                           "input": "persons.dta", "key": ["hhid"],
+                           "expected": "1:m", "fixes": [],
+                           "expected_counts": {
+                               "measured_between": "hh.dta", "merge1": 0,
+                               "merge2": 0, "merge3": 40,
+                               "cardinality": "1:m"}}],
+                "left_out": []}
+        same = {"ok": True, "steps": [{"n": 1, "merge1": 0, "merge2": 0,
+                                       "merge3": 40, "rows": 40}]}
+        other = {"ok": True, "steps": [{"n": 1, "merge1": 3, "merge2": 0,
+                                        "merge3": 37, "rows": 40}]}
+        _, notes = assembly.screen(plan, same, [])
+        self.assertEqual([], notes)
+        _, notes = assembly.screen(plan, other, [])
+        self.assertIn("Stata's counts differ from what the plan expected. "
+                      "Stata counted 3, 0 and 37 row(s)", notes[0])
+        self.assertIn("expected 0, 0 and 40", notes[0])
+
+    def test_after_an_append_the_counts_are_not_compared(self):
+        """The plan measured hh.dta against January alone, and Stata
+        merged it onto January and February. The numbers differ by
+        design, and a note would send a person looking for nothing."""
+        self.assertEqual([], assembly.differs_from_expected(
+            {name: self.result[name] for name in
+             ("master", "steps", "left_out")},
+            assembly.last_outcome(self.result)))
+
+
+# ---------------------------------------------------------------------------
+# real Stata: the data the old pandas run used to prove
+# ---------------------------------------------------------------------------
+
+
+@needs_stata
+class TestTheFourDatasetsInStata(unittest.TestCase):
+    """NEW. Real Stata runs the do-file of the four-dataset survey."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.yes = Yes()
+        cls.result, cls.out, _ = assemble(
+            Path(cls._tmp.name), fixtures.build, fixtures.MASTER_FOLDER,
+            fixtures.CLASSIFICATION_ANSWER, stata="real",
+            keeps=("1 3", "1 3"), yes=cls.yes)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_stata_counted_every_step(self):
+        """CHANGED. These numbers were test_the_run_measured_every_step,
+        read from the pandas run. Stata counts the same: 150 rows added,
+        250 matched and 50 master rows without a household, 300 matched
+        education rows."""
+        check = self.result["stata"]["check_run"]
+        self.assertTrue(check["ok"], check)
+        self.assertEqual(150, check["master_rows"])
+        self.assertEqual(150, assembly.run_counts(check, 1)["added"])
+        self.assertEqual({"n": 2, "merge1": 50, "merge2": 0, "merge3": 250,
+                          "rows": 300, "kept": 300},
+                         assembly.run_counts(check, 2))
+        self.assertEqual(300, assembly.run_counts(check, 3)["merge3"])
+
+    def test_stata_saved_300_rows_in_the_durable_work_folder(self):
+        self.assertEqual("assembled", self.result["status"])
+        path = Path(self.result["saved"])
+        self.assertEqual(stata_run.durable_save_dir(
+            Path(self._tmp.name) / fixtures.SURVEY_NAME)
+            / assembly.DATA_NAME, path)
+        frame = saved_frame(self.result)
         self.assertEqual(300, len(frame))
         for column in ("hhid", "pid", "month", "educy", "region"):
             self.assertIn(column, list(frame.columns))
+        self.assertNotIn("_merge", list(frame.columns))
 
-    def test_with_no_keyboard_nothing_runs_and_nothing_is_saved(self):
-        """confirm is None: a scheduled run has no keyboard, and silence
-        is never consent."""
-        survey = fixtures.build(self.root)
-        stata = fixtures.stata_dir(survey)
-        out = self.root / "out"
-        out.mkdir()
-        records = dc.collect_facts(stata)
-        classification = dc.classify(
-            survey.name, records, out,
-            FakeAdapter(fixtures.CLASSIFICATION_ANSWER))
-        reader = key_tools.DatasetReader(stata)
-        session = key_agent.KeySession(reader, reader.names())
-        result = assembly.run(survey.name, stata, out, classification,
-                              fakes.GreedySearch(session), records=records,
-                              reader=reader, session=session)
-        self.assertEqual("planned", result["status"])
-        self.assertFalse((out / assembly.DATA_NAME).exists())
-
-    def test_a_stale_sweep_takes_the_assembled_dataset_too(self):
-        result, out, _ = assemble(self.root, fixtures.build,
-                                  fixtures.MASTER_FOLDER,
-                                  fixtures.CLASSIFICATION_ANSWER)
-        removed = assembly.remove_stale_outputs(out)
-        self.assertEqual(sorted(assembly.OUTPUT_NAMES), sorted(removed))
-        self.assertFalse((out / assembly.DATA_NAME).exists())
+    def test_the_final_run_reports_rows_and_columns(self):
+        final = self.result["stata"]["final_run"]
+        frame = saved_frame(self.result)
+        self.assertEqual({"rows": len(frame), "columns": len(frame.columns)},
+                         final["final"])
 
 
+@needs_stata
 class TestThePeriodOrder(unittest.TestCase):
     def test_the_append_runs_in_period_order_and_not_by_file_name(self):
         """By the alphabet the files are april, february, january. By the
         period they are january, february, april. An append that follows
-        the file name puts April's rows in front of January's."""
+        the file name puts April's rows in front of January's.
+
+        CHANGED. The row count 450 was read from the pandas run. It is
+        read from the dataset Stata saved, and the month order of its
+        rows is checked too."""
         with tempfile.TemporaryDirectory() as tmp:
             result, _, _ = assemble(Path(tmp), fixtures.build_three_slices,
                                     "SLI_2026_LFS_V01_M",
-                                    fixtures.SLICE_ANSWER)
+                                    fixtures.SLICE_ANSWER, stata="real")
+            frame = saved_frame(result)
         self.assertEqual("persons_january.dta", result["master"])
         self.assertEqual(["persons_february.dta", "persons_april.dta"],
                          [s["input"] for s in result["steps"]])
         self.assertTrue(result["period_order_read"])
-        self.assertEqual(450, result["run"]["rows"])
+        self.assertEqual(450, len(frame))
+        months = [int(m) for m in frame["month"]]
+        self.assertEqual(sorted(months), months)
 
 
+@needs_stata
 class TestTheTypeMismatch(unittest.TestCase):
     """A code held as text on one side and as a number on the other
     matches nothing, and the merge reports every row unmatched while the
@@ -393,7 +888,8 @@ class TestTheTypeMismatch(unittest.TestCase):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.result, cls.out, _ = assemble(
             Path(cls._tmp.name), fixtures.build_type_mismatch,
-            "TYP_2026_LFS_V01_M", fixtures.TYPE_MISMATCH_ANSWER)
+            "TYP_2026_LFS_V01_M", fixtures.TYPE_MISMATCH_ANSWER,
+            stata="real", keeps=("3",))
 
     @classmethod
     def tearDownClass(cls):
@@ -407,44 +903,19 @@ class TestTheTypeMismatch(unittest.TestCase):
         self.assertEqual(0, fix["distinct_values_shared"])
         self.assertEqual(20, fix["distinct_values_shared_as_text"])
 
-    def test_the_run_fixes_it_and_the_merge_matches(self):
-        measured = self.result["run"]["steps"][0]
-        self.assertEqual(["hhid"], measured["fixed_columns"])
-        self.assertEqual(40, measured["matched_rows"])
-        self.assertEqual(0, measured["unmatched_master_rows"])
-        self.assertEqual(0, measured["unmatched_using_rows"])
+    def test_stata_fixes_it_and_the_merge_matches(self):
+        """CHANGED. The counts were read from the pandas run. Stata's own
+        counts say the same: 40 matched, none unmatched."""
+        counts = assembly.run_counts(self.result["stata"]["final_run"], 1)
+        self.assertEqual((0, 0, 40), (counts["merge1"], counts["merge2"],
+                                      counts["merge3"]))
 
-    def test_the_note_says_what_was_fixed(self):
-        note = self.result["notes"][0]
+    def test_the_note_says_what_was_fixed_and_what_stata_matched(self):
+        note = self.result["notes"][self.result["rows"][1]["note"] - 1]
         self.assertIn("hhid", note)
         self.assertIn("text on one side and a number on the other", note)
         self.assertIn("leading zeros", note)
-
-    def test_a_mismatch_the_plan_could_not_predict_is_found_at_the_join(self):
-        """A fix on an earlier step changes the running master, so a
-        later join can meet a mismatch that was not there when the plan
-        was built. The plan compares each using file against the master
-        FILE and cannot see it."""
-        import pandas as pd
-
-        left = pd.DataFrame({"hhid": ["01", "02"], "a": [1, 2]})
-        right = pd.DataFrame({"hhid": [1, 2], "b": [3, 4]})
-        late = assembly._late_fixes(left, right, ["hhid"], [])
-        self.assertEqual(["hhid"], [fix["column"] for fix in late])
-        self.assertTrue(late[0]["type_mismatch"])
-        self.assertEqual([], assembly._late_fixes(left, right, ["hhid"],
-                                                  [{"column": "hhid"}]))
-
-    def test_that_mismatch_gets_a_note_that_names_the_do_file(self):
-        step = {"n": 1, "operation": "merge", "input": "hh.dta",
-                "key": ["hhid"], "expected": "m:1", "fixes": []}
-        measured = {"n": 1, "fixes_the_plan_did_not_predict": ["hhid"],
-                    "matched_rows": 10, "unmatched_master_rows": 0,
-                    "unmatched_using_rows": 0, "cardinality_held": True}
-        said = assembly._step_sentences(step, measured, None)
-        self.assertEqual(1, len(said))
-        self.assertIn("the plan did not predict", said[0])
-        self.assertIn(assembly.DO_NAME, said[0])
+        self.assertIn("Stata then matched 40 row(s).", note)
 
     def test_the_do_file_makes_both_sides_text_before_the_merge(self):
         text = Path(self.result["do_file"]).read_text()
@@ -453,19 +924,19 @@ class TestTheTypeMismatch(unittest.TestCase):
         self.assertIn('merge 1:m hhid using "`using1\'"', text)
 
 
+@needs_stata
 class TestASecondJoinOnAPaddedKey(unittest.TestCase):
     """Three files on one key column. The first join makes the master
     text and pads it to five digits. The second join meets that padded
-    master with the same code held as a number. A padding width measured
-    against the master FILE is stale by then, and the second join matches
-    nothing while the data is perfectly fine."""
+    master with the same code held as a number."""
 
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.result, cls.out, _ = assemble(
             Path(cls._tmp.name), fixtures.build_zero_padded,
-            "ZER_2026_LFS_V01_M", fixtures.ZERO_PADDED_ANSWER)
+            "ZER_2026_LFS_V01_M", fixtures.ZERO_PADDED_ANSWER,
+            stata="real", keeps=("1 3", "1 2 3"))
         cls.text = Path(cls.result["do_file"]).read_text()
 
     @classmethod
@@ -478,22 +949,17 @@ class TestASecondJoinOnAPaddedKey(unittest.TestCase):
                          [s["input"] for s in self.result["steps"]])
 
     def test_the_second_join_matches_every_row(self):
-        second = self.result["run"]["steps"][1]
-        self.assertEqual("persons.dta", second["input"])
-        self.assertEqual(40, second["matched_rows"])
-        self.assertEqual(0, second["unmatched_master_rows"])
-        self.assertEqual(0, second["unmatched_using_rows"])
-        self.assertEqual(40, self.result["run"]["rows"])
+        """CHANGED. Read from Stata's counts, not from the pandas run."""
+        counts = assembly.run_counts(self.result["stata"]["final_run"], 2)
+        self.assertEqual((0, 0, 40), (counts["merge1"], counts["merge2"],
+                                      counts["merge3"]))
+        self.assertEqual(40, counts["kept"])
 
     def test_the_plan_carries_the_fix_into_the_later_step(self):
-        """The do-file has to give Stata the same instruction the run
-        gave pandas, so the carried fix belongs in the plan."""
         second = self.result["steps"][1]
         self.assertEqual(["hhid"], [f["column"] for f in second["fixes"]])
         self.assertEqual(5, second["fixes"][0]["width"])
         self.assertTrue(second["fixes"][0]["carried"])
-        self.assertEqual([], self.result["run"]["steps"][1]
-                         ["fixes_the_plan_did_not_predict"])
 
     def test_the_do_file_pads_the_key_on_the_later_step_too(self):
         """Each step writes the block twice, once for the using file and
@@ -503,22 +969,15 @@ class TestASecondJoinOnAPaddedKey(unittest.TestCase):
         self.assertIn('merge 1:m hhid using "`using2\'"', self.text)
 
     def test_the_do_file_pads_a_side_that_is_text_already(self):
-        """A column that is text already is never touched by tostring.
-        Without the second half of the block Stata joins "01001" against
-        "1001" and matches nothing, while the run matched everything."""
         self.assertIn('replace hhid = string(real(hhid), "%05.0f") '
                       "if real(hhid) < .", self.text)
 
     def test_the_saved_dataset_keeps_the_padded_key(self):
-        frame, _ = key_tools._read_dta(self.out / assembly.DATA_NAME)
+        frame = saved_frame(self.result)
         self.assertEqual(40, len(frame))
         self.assertEqual("01001", sorted(frame["hhid"].astype(str))[0])
 
     def test_a_stale_width_inside_a_planned_fix_is_raised(self):
-        """A later file can hold the same code as plain text. The plan
-        predicts a type mismatch of width 0 there, because it compares
-        that file against the master FILE, which is still a number. The
-        width has to come up to the one the earlier step padded to."""
         class Reader:
             def columns(self, name):
                 return [("hhid", "Household identifier")]
@@ -539,14 +998,12 @@ class TestASecondJoinOnAPaddedKey(unittest.TestCase):
                    if r["input"] == "persons.dta")
         note = self.result["notes"][row["note"] - 1]
         self.assertIn("An earlier step made the key column hhid text", note)
-        self.assertIn("The join then matched 40 row(s).", note)
+        self.assertIn("Stata then matched 40 row(s).", note)
 
 
-class TestTheNoteComesFromTheRun(unittest.TestCase):
+class TestTheFixNoteComesFromStata(unittest.TestCase):
     """The plan compares two FILES before anything runs. How many values
-    line up in that comparison is not how many rows the join matched. A
-    note that reports the first number as if it were the second tells a
-    person the opposite of what happened."""
+    line up in that comparison is not how many rows the join matched."""
 
     def step(self) -> dict:
         return {"n": 1, "operation": "merge", "input": "hh.dta",
@@ -556,70 +1013,26 @@ class TestTheNoteComesFromTheRun(unittest.TestCase):
                            "distinct_values_shared": 0,
                            "distinct_values_shared_as_text": 20}]}
 
-    def test_the_note_reports_the_rows_the_join_matched(self):
-        measured = {"n": 1, "matched_rows": 0, "unmatched_master_rows": 20,
-                    "unmatched_using_rows": 40, "cardinality_held": True}
-        said = assembly._step_sentences(self.step(), measured, None)
-        self.assertIn("The join then matched 0 row(s).", said[0])
+    def plan(self) -> dict:
+        return {"master": "p.dta", "steps": [self.step()]}
+
+    def test_the_note_reports_the_rows_stata_matched(self):
+        """CHANGED. The note said "The join then matched 0 row(s)." from
+        the pandas run. It now says what Stata's _merge == 3 count was."""
+        outcome = {"ok": True, "steps": [{"n": 1, "merge1": 20, "merge2": 40,
+                                          "merge3": 0, "rows": 60}]}
+        said = assembly._step_sentences(self.plan(), self.step(), outcome,
+                                        None)
+        self.assertIn("Stata then matched 0 row(s).", said[0])
         self.assertNotIn("20 distinct value(s)", " ".join(said))
 
-    def test_a_plan_that_was_not_run_says_so(self):
-        said = assembly._step_sentences(self.step(), None, None)
-        self.assertIn("The plan was not run.", said[0])
+    def test_a_step_stata_has_not_run_says_so(self):
+        """CHANGED. "The plan was not run." became "Stata has not run
+        this step yet.", because Stata is what runs it now."""
+        said = assembly._step_sentences(self.plan(), self.step(), None, None)
+        self.assertIn("Stata has not run this step yet.", said[0])
         self.assertIn("the two files hold 20 distinct value(s) of hhid in "
                       "common", said[0])
-
-
-class TestTheLateFix(unittest.TestCase):
-    """What the plan could not predict, measured on the frames as they
-    are at the moment of the join."""
-
-    def frames(self):
-        import pandas as pd  # noqa: PLC0415
-
-        return pd.DataFrame({"hhid": ["01001", "01002"], "a": [1, 2]}), \
-            pd.DataFrame({"hhid": ["1001", "1002"], "b": [3, 4]})
-
-    def test_two_text_sides_where_only_one_carries_leading_zeros(self):
-        """A padded master against the same code held as plain text. The
-        types agree, so a test that only reads the types finds nothing
-        and the join matches nothing."""
-        left, right = self.frames()
-        late = assembly._late_fixes(left, right, ["hhid"], [])
-        self.assertEqual(["hhid"], [fix["column"] for fix in late])
-        self.assertFalse(late[0]["type_mismatch"])
-        self.assertTrue(late[0]["leading_zero_mismatch"])
-        self.assertEqual(5, late[0]["width"])
-
-    def test_the_fix_then_makes_the_two_sides_match(self):
-        left, right = self.frames()
-        assembly._apply_fixes(left, right,
-                              assembly._late_fixes(left, right, ["hhid"], []))
-        self.assertEqual(["01001", "01002"], list(right["hhid"]))
-
-    def test_two_sides_that_line_up_raise_nothing(self):
-        import pandas as pd  # noqa: PLC0415
-
-        left = pd.DataFrame({"hhid": ["01001"], "a": [1]})
-        right = pd.DataFrame({"hhid": ["01001"], "b": [2]})
-        self.assertEqual([], assembly._late_fixes(left, right, ["hhid"], []))
-
-    def test_a_stale_width_from_the_plan_is_measured_again_at_the_join(self):
-        """The plan wrote width 0, because it compared this file against
-        the master FILE and not against the padded master."""
-        left, right = self.frames()
-        assembly._apply_fixes(left, right, [{"column": "hhid", "width": 0}])
-        self.assertEqual(["01001", "01002"], list(right["hhid"]))
-
-    def test_a_key_that_is_not_a_number_is_never_padded(self):
-        """Padding "AB12" to five characters would invent a value."""
-        import pandas as pd  # noqa: PLC0415
-
-        left = pd.DataFrame({"hhid": ["01001", "AB12"], "a": [1, 2]})
-        right = pd.DataFrame({"hhid": ["AB12", "1001"], "b": [3, 4]})
-        assembly._apply_fixes(left, right, [{"column": "hhid", "width": 5}])
-        self.assertEqual(["01001", "AB12"], list(left["hhid"]))
-        self.assertEqual(["AB12", "01001"], list(right["hhid"]))
 
 
 class TestTheCardinalityTheDataHolds(unittest.TestCase):
@@ -633,7 +1046,8 @@ class TestTheCardinalityTheDataHolds(unittest.TestCase):
         cls.result, cls.out, _ = assemble(
             Path(cls._tmp.name), fixtures.build_duplicated_master,
             "DUM_2026_LFS_V01_M", fixtures.DUPLICATED_MASTER_ANSWER,
-            order={"people.dta": ["hhid"]})
+            order={"people.dta": ["hhid"]},
+            stata="real" if STATA else None, keeps=("1 3",))
         cls.text = Path(cls.result["do_file"]).read_text()
 
     @classmethod
@@ -653,19 +1067,18 @@ class TestTheCardinalityTheDataHolds(unittest.TestCase):
         self.assertEqual("m:1", step["expected"])
 
     def test_the_do_file_carries_a_merge_stata_accepts(self):
-        """CHANGED. The merge reads the using file from a tempfile now
-        and not from the raw folder. region is in both files, so the
-        do-file renames the using file's copy before the join and puts
-        it back only on a row the master does not have. The merge is
-        still m:1 and still on hhid."""
         self.assertIn('use "`raw\'/hh.dta", clear', self.text)
         self.assertIn('merge m:1 hhid using "`using1\'"', self.text)
         self.assertNotIn("merge 1:1", self.text)
 
-    def test_the_run_holds_the_cardinality_the_plan_named(self):
-        measured = self.result["run"]["steps"][0]
-        self.assertTrue(measured["cardinality_held"])
-        self.assertEqual(60, measured["matched_rows"])
+    @needs_stata
+    def test_stata_accepts_the_merge_and_matches_every_row(self):
+        """CHANGED. This was test_the_run_holds_the_cardinality_the_plan_
+        named, read from the pandas run. Stata now proves it: the m:1
+        merge runs without r(459) and matches 60 rows."""
+        counts = assembly.run_counts(self.result["stata"]["final_run"], 1)
+        self.assertEqual("assembled", self.result["status"])
+        self.assertEqual(60, counts["merge3"])
 
 
 class TestADatasetThatCannotBeJoined(unittest.TestCase):
@@ -711,9 +1124,7 @@ DUPLICATED_ANSWER = {"datasets": [
 
 class TestWhenNoPlanIsBuilt(unittest.TestCase):
     """One dataset, and its best key leaves 40 duplicate rows. There is
-    no step, so no note can ride on one. Angelo asked for the duplicates
-    that remain after the best key, and this is the run where they are
-    the only thing there is to see."""
+    no step, so no note can ride on one."""
 
     @classmethod
     def setUpClass(cls):
@@ -737,8 +1148,6 @@ class TestWhenNoPlanIsBuilt(unittest.TestCase):
                       self.result["notes"][0])
 
     def test_the_note_says_the_duplicates_are_whole_copies(self):
-        """Three identical rows per household: the 40 duplicates are
-        records to drop, and no key column could ever split them."""
         self.assertIn("Of those, 40 row(s) repeat another row whole.",
                       self.result["notes"][0])
 
@@ -760,9 +1169,6 @@ class TestWhenNoPlanIsBuilt(unittest.TestCase):
                       self.result["review_reason"])
 
     def test_the_evidence_of_every_dataset_reaches_the_notes(self):
-        """No step means no note can ride on one, and the master may be
-        the dataset with no key at all. The duplicates of the OTHER
-        datasets still have to be said."""
         plan = {"master": "hh.dta", "steps": [], "left_out": [],
                 "period_order_read": True, "reason": "no key was found"}
         keys = [{"dataset": "hh.dta", "key": [], "duplicates": 0,
@@ -775,8 +1181,6 @@ class TestWhenNoPlanIsBuilt(unittest.TestCase):
         self.assertIn("people.dta keeps 40 duplicate row(s)", notes[0])
 
     def test_the_do_file_saves_nothing_when_there_is_nothing_to_assemble(self):
-        """A do-file that opens the master and saves it under another
-        name produces an assembled.dta that nothing was assembled into."""
         text = Path(self.result["do_file"]).read_text()
         self.assertNotIn("save ", text)
         self.assertIn("nothing to assemble and nothing to save", text)
@@ -784,10 +1188,6 @@ class TestWhenNoPlanIsBuilt(unittest.TestCase):
 
 
 class TestTheNoteSaysWhyTheDuplicatesAreThere(unittest.TestCase):
-    """A key that still leaves duplicates gets a note with the reason:
-    the rows that repeat another row whole and the rows that share the
-    key only because a key column is missing."""
-
     REASON = ("Of those, 36 row(s) repeat another row whole, and 4 row(s) "
               "have no value in hhno.")
 
@@ -824,6 +1224,8 @@ class TestTheNoteSaysWhyTheDuplicatesAreThere(unittest.TestCase):
             self.assertNotIn(str(code), text)
 
     def test_a_step_whose_using_file_keeps_duplicates_says_why(self):
+        """CHANGED. rows[0] was the step. The table now opens with the
+        master in row 0, so the step is rows[1]."""
         plan = {"master": "hh.dta", "period_order_read": True,
                 "steps": [{"n": 1, "operation": "merge",
                            "input": "people.dta", "key": ["hhid"],
@@ -836,16 +1238,14 @@ class TestTheNoteSaysWhyTheDuplicatesAreThere(unittest.TestCase):
                      "missing_key_collisions_by_column": {"hhid": 2},
                      "other_collisions": 5}}]
         rows, notes = assembly.screen(plan, None, keys)
-        self.assertEqual(1, rows[0]["note"])
+        self.assertEqual("master", rows[0]["operation"])
+        self.assertEqual(1, rows[1]["note"])
         self.assertIn("people.dta keeps 7 duplicate row(s)", notes[0])
         self.assertIn("Of those, 2 row(s) have no value in hhid, and 5 "
                       "row(s) share the key with a row that differs from "
                       "them.", notes[0])
 
     def test_a_record_from_before_the_reason_keeps_the_count_alone(self):
-        """A plan written before the field existed is still read by the
-        prep chat. Its record keeps the old sentence, and a record beside
-        it that carries the field gets the reason."""
         plan = {"master": "hh.dta", "steps": [], "left_out": [],
                 "period_order_read": True}
         keys = [{"dataset": "people.dta", "key": ["hhid"], "duplicates": 40,
@@ -873,22 +1273,17 @@ class TestTheNoteSaysWhyTheDuplicatesAreThere(unittest.TestCase):
 
 
 class TestThreeLevelsInOnePlan(unittest.TestCase):
-    """A household file, a person roster and a job roster.
-
-    Every merge is decided against the RUNNING master and not against the
-    master file on disk. A 1:m step makes the running master repeat its
-    key, so a second 1:m step decided against the file is really m:m: it
-    pairs every record of a household with every person of that
-    household and invents rows neither file holds. The truth is 60 rows,
-    one per record.
-    """
+    """A household file, a person roster and a job roster. Every merge is
+    decided against the RUNNING master. The truth is 60 rows, one per
+    record."""
 
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.result, cls.out, _ = assemble(
             Path(cls._tmp.name), fixtures.build_household_person_job,
-            "HPJ_2026_LFS_V01_M", fixtures.HOUSEHOLD_PERSON_JOB_ANSWER)
+            "HPJ_2026_LFS_V01_M", fixtures.HOUSEHOLD_PERSON_JOB_ANSWER,
+            stata="real" if STATA else None, keeps=("1 2 3", "1 2 3"))
         cls.text = Path(cls.result["do_file"]).read_text()
 
     @classmethod
@@ -904,62 +1299,61 @@ class TestThreeLevelsInOnePlan(unittest.TestCase):
                          [s["input"] for s in self.result["steps"]])
 
     def test_each_step_joins_on_the_deepest_key_both_sides_carry(self):
-        """The job roster meets a master that already carries pid, so the
-        join is on hhid pid. On hhid alone it would be m:m."""
         self.assertEqual(["hhid"], self.step("persons.dta")["key"])
         self.assertEqual(["hhid", "pid"], self.step("jobs.dta")["key"])
         self.assertEqual("1:m", self.step("persons.dta")["expected"])
         self.assertEqual("1:m", self.step("jobs.dta")["expected"])
 
-    def test_the_assembled_dataset_holds_one_row_per_record(self):
+    @needs_stata
+    def test_stata_saves_one_row_per_record(self):
+        """CHANGED. 60 rows were read from the pandas run and its saved
+        file. Stata's saved file holds the 60 rows now."""
         self.assertEqual("assembled", self.result["status"])
-        self.assertEqual(60, self.result["run"]["rows"])
-        frame, _ = key_tools._read_dta(self.out / assembly.DATA_NAME)
-        self.assertEqual(60, len(frame))
+        self.assertEqual(60, len(saved_frame(self.result)))
+        self.assertEqual(60, self.result["stata"]["final_run"]["final"]
+                         ["rows"])
 
+    @needs_stata
     def test_every_row_carries_the_age_of_the_person_its_pid_names(self):
-        """The fault the row count alone does not show. A join on hhid
-        pairs the age of one person with the line number of another."""
-        frame, _ = key_tools._read_dta(self.out / assembly.DATA_NAME)
+        frame = saved_frame(self.result)
         wrong = [(int(row["hhid"]), int(row["pid"]), int(row["age"]))
                  for _, row in frame.iterrows()
                  if int(row["age"]) != fixtures.hpj_age(int(row["hhid"]),
                                                         int(row["pid"]))]
         self.assertEqual([], wrong)
 
+    @needs_stata
     def test_the_screen_says_the_60_rows_and_asks_for_nothing(self):
+        """CHANGED. The cell said "60 rows now" in the result column. The
+        rows after the step have their own column."""
         row = next(r for r in self.result["rows"] if r["input"] == "jobs.dta")
-        self.assertIn("60 rows now", row["result"])
+        self.assertEqual("60", row["rows_after"])
         self.assertEqual(0, row["note"])
         self.assertEqual("", self.result["review_reason"])
 
     def test_the_do_file_merges_on_the_same_keys_in_the_same_order(self):
-        """Stata refuses merge 1:m when the master repeats the key, so a
-        do-file built on the master file stops with r(459)."""
-        commands = [line.strip() for line in self.text.splitlines()
-                    if line.strip() and not line.strip().startswith("*")]
         wanted = ['use "`raw\'/hh.dta", clear',
                   'merge 1:m hhid using "`raw\'/persons.dta"',
                   'merge 1:m hhid pid using "`raw\'/jobs.dta"',
                   'save "`out\'/assembled.dta", replace']
+        found = commands(self.text)
         for line in wanted:
-            self.assertIn(line, commands)
-        self.assertEqual([commands.index(line) for line in wanted],
-                         sorted(commands.index(line) for line in wanted))
+            self.assertIn(line, found)
+        self.assertEqual([found.index(line) for line in wanted],
+                         sorted(found.index(line) for line in wanted))
 
 
 class TestAStepThatWouldBeManyToMany(unittest.TestCase):
-    """Two rosters that do not nest. One of them can be merged onto the
-    household master. The second one meets a master that already repeats
-    hhid, and a join of two files that both repeat the key invents rows
-    that neither file holds."""
+    """Two rosters that do not nest. The second one meets a master that
+    already repeats hhid, and it is left out of the plan."""
 
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.result, cls.out, _ = assemble(
             Path(cls._tmp.name), fixtures.build_two_rosters,
-            "TWO_2026_LFS_V01_M", fixtures.TWO_ROSTERS_ANSWER)
+            "TWO_2026_LFS_V01_M", fixtures.TWO_ROSTERS_ANSWER,
+            stata="real" if STATA else None, keeps=("1 2 3",))
         cls.text = Path(cls.result["do_file"]).read_text()
 
     @classmethod
@@ -975,17 +1369,20 @@ class TestAStepThatWouldBeManyToMany(unittest.TestCase):
         self.assertIn("m:m", reason)
         self.assertIn("hhid", reason)
 
+    @needs_stata
     def test_nothing_from_a_cross_product_is_saved(self):
-        """30 households, 20 of which hold two dwellings: 20 matched rows
-        and 20 households with no dwelling. The m:m join would have made
-        120."""
-        self.assertEqual(40, self.result["run"]["rows"])
-        frame, _ = key_tools._read_dta(self.out / assembly.DATA_NAME)
+        """CHANGED. The 40 rows were read from the pandas run. Stata's
+        saved file holds them now: 20 matched rows and 20 households with
+        no dwelling. The m:m join would have made 120."""
+        frame = saved_frame(self.result)
         self.assertEqual(40, len(frame))
         self.assertNotIn("pid", list(frame.columns))
+        counts = assembly.run_counts(self.result["stata"]["final_run"], 1)
+        self.assertEqual((20, 0, 20), (counts["merge1"], counts["merge2"],
+                                       counts["merge3"]))
 
     def test_the_do_file_holds_no_step_stata_refuses(self):
-        self.assertEqual(1, self.text.count("merge "))
+        self.assertEqual(1, self.text.count("merge 1:m"))
         self.assertIn('merge 1:m hhid using "`raw\'/dwell.dta"', self.text)
         self.assertIn("* persons.dta is left out of the plan", self.text)
         self.assertNotIn('using "`raw\'/persons.dta"', self.text)
@@ -997,85 +1394,79 @@ class TestAStepThatWouldBeManyToMany(unittest.TestCase):
         self.assertIn("m:m", self.result["notes"][row["note"] - 1])
         self.assertIn("left out of the plan", self.result["review_reason"])
 
-    def test_a_step_that_turns_m_to_m_at_the_join_does_not_run(self):
-        """The plan is built from the keys the agent measured. When the
-        data turns out worse than the plan, the run has to stop the step
-        rather than invent rows."""
+    def test_the_count_walk_refuses_the_m_to_m_step(self):
+        """CHANGED. This was test_a_step_that_turns_m_to_m_at_the_join_
+        does_not_run, which ran the pandas run. The prep chat now checks
+        a changed plan with counts only, and the same step is m:m there."""
         survey = fixtures.build_two_rosters(Path(self._tmp.name) / "again")
         stata = survey / "TWO_2026_LFS_V01_M" / "Data" / "Stata"
         reader = key_tools.DatasetReader(stata)
         plan = {"master": "dwell.dta", "append_key": ["hhid"],
+                "master_key": ["hhid"],
                 "steps": [{"n": 1, "operation": "merge",
                            "input": "persons.dta", "key": ["hhid"],
                            "expected": "1:m", "fixes": [],
                            "columns_in_both": []}]}
-        run_result = assembly.run_plan(plan, reader)
-        measured = run_result["steps"][0]
-        self.assertTrue(measured["did_not_run"])
-        self.assertIn("m:m", measured["error"])
-        self.assertEqual(20, run_result["rows"])
-        self.assertEqual("ran_with_errors", run_result["status"])
-        said = assembly._step_sentences(plan["steps"][0], measured, None)
-        self.assertIn("The step did not run", said[0])
+        measured = assembly.measure_plan(plan, reader)
+        self.assertEqual(["persons.dta"],
+                         [step["input"] for step in measured["m_to_m"]])
+        self.assertIn("m:m", measured["m_to_m"][0]["error"])
 
 
+@needs_stata
 class TestTheUsingFilesColumns(unittest.TestCase):
     """A column both files carry, and rows only the using file holds.
-
     The master's value wins where the master has a row. Where the master
-    has no row at all, the using file's value is kept, because an empty
-    cell beside a source that holds a value is wrong data.
-    """
+    has no row at all, the using file's value is kept."""
 
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.result, cls.out, _ = assemble(
             Path(cls._tmp.name), fixtures.build_using_only_rows,
-            "ONL_2026_LFS_V01_M", fixtures.USING_ONLY_ROWS_ANSWER)
+            "ONL_2026_LFS_V01_M", fixtures.USING_ONLY_ROWS_ANSWER,
+            stata="real", keeps=("1 2 3",))
         cls.text = Path(cls.result["do_file"]).read_text()
 
     @classmethod
     def tearDownClass(cls):
         cls._tmp.cleanup()
 
-    def frame(self):
-        frame, _ = key_tools._read_dta(self.out / assembly.DATA_NAME)
-        return frame
-
     def test_the_plan_names_the_column_both_files_carry(self):
         self.assertEqual(["region"],
                          self.result["steps"][0]["columns_in_both"])
 
     def test_a_matched_row_keeps_the_masters_value(self):
-        frame = self.frame()
+        frame = saved_frame(self.result)
         matched = frame[frame["hhid"] < 1001 + fixtures.ONLY_HOUSEHOLDS_IN_HH]
         self.assertEqual(40, len(matched))
         self.assertEqual({float(fixtures.ONLY_MASTER_REGION)},
                          set(matched["region"].astype(float)))
 
     def test_a_row_only_the_using_file_holds_takes_its_value(self):
-        frame = self.frame()
+        frame = saved_frame(self.result)
         only = frame[frame["hhid"] >= 1001 + fixtures.ONLY_HOUSEHOLDS_IN_HH]
         self.assertEqual(10, len(only))
         self.assertEqual(0, int(frame["region"].isna().sum()))
         self.assertEqual({float(fixtures.ONLY_USING_REGION)},
                          set(only["region"].astype(float)))
 
-    def test_the_run_counts_the_rows_it_filled(self):
-        measured = self.result["run"]["steps"][0]
-        self.assertEqual({"region": 10},
-                         measured["columns_filled_from_the_using_file"])
+    def test_stata_counts_the_rows_only_the_using_file_holds(self):
+        """CHANGED. The pandas run counted 10 filled rows. Stata counts
+        _merge == 2, and those 10 rows are the rows the fill reaches."""
+        counts = assembly.run_counts(self.result["stata"]["final_run"], 1)
+        self.assertEqual(10, counts["merge2"])
 
-    def test_the_note_names_the_column_and_the_rows(self):
-        row = self.result["rows"][0]
+    def test_the_note_names_the_column(self):
+        """CHANGED. The note said how many rows took region from
+        persons.dta, a count of the pandas run. The note keeps the rule;
+        the count is _merge == 2 in the table."""
+        row = self.result["rows"][1]
         note = self.result["notes"][row["note"] - 1]
         self.assertIn("The column region is in both files.", note)
-        self.assertIn("10 row(s) took region from persons.dta.", note)
+        self.assertIn("takes region from persons.dta", note)
 
-    def test_the_do_file_does_what_the_run_does(self):
-        """A do-file that lets Stata drop the using file's region writes
-        an empty cell where the run wrote a value."""
+    def test_the_do_file_fills_before_it_drops_merge(self):
         self.assertIn("rename region _u1_region", self.text)
         self.assertIn("replace region = _u1_region if _merge == 2",
                       self.text)
@@ -1084,10 +1475,11 @@ class TestTheUsingFilesColumns(unittest.TestCase):
                         self.text.index("drop _merge"))
 
 
+@needs_stata
 class TestAColumnBothFilesStoreDifferently(unittest.TestCase):
     """A shared column held as a number here and text there is left
-    alone. Filling it would rewrite every row of the master as text, and
-    Stata refuses the same replace with r(109)."""
+    alone. Stata's merge stops with r(106) on it, so the using file's copy
+    is dropped before the merge, and the master keeps its own."""
 
     def assemble_it(self, master_is_text: bool):
         tmp = tempfile.TemporaryDirectory()
@@ -1096,9 +1488,9 @@ class TestAColumnBothFilesStoreDifferently(unittest.TestCase):
             Path(tmp.name),
             lambda root: fixtures.build_shared_type_mismatch(
                 root, master_is_text=master_is_text),
-            "MIX_2026_LFS_V01_M", fixtures.SHARED_TYPE_MISMATCH_ANSWER)
-        frame, _ = key_tools._read_dta(out / assembly.DATA_NAME)
-        return result, frame
+            "MIX_2026_LFS_V01_M", fixtures.SHARED_TYPE_MISMATCH_ANSWER,
+            stata="real", keeps=("1 2 3",))
+        return result, saved_frame(result)
 
     def test_the_plan_leaves_the_column_out_of_the_fill(self):
         for master_is_text in (False, True):
@@ -1118,39 +1510,44 @@ class TestAColumnBothFilesStoreDifferently(unittest.TestCase):
                 matched = frame[frame["hhid"]
                                 < 1001 + fixtures.ONLY_HOUSEHOLDS_IN_HH]
                 self.assertEqual(40, len(matched))
-                # The values AND the type. A fill from the other file
-                # turns a number column into text, so every row of the
-                # master would read "7.0" in place of the number 7.
                 self.assertEqual({kept}, set(matched["region"]))
                 self.assertEqual(master_is_text,
                                  frame["region"].dtype == object)
 
     def test_the_note_says_why_the_rows_stay_empty(self):
         result, _ = self.assemble_it(False)
-        row = result["rows"][0]
+        row = result["rows"][1]
         note = result["notes"][row["note"] - 1]
         self.assertIn("The column region is in both files, and the two "
                       "files store it differently", note)
         self.assertIn("stays empty in region", note)
 
-    def test_the_do_file_does_not_replace_that_column(self):
+    def test_the_do_file_drops_the_using_copy_before_the_merge(self):
+        """CHANGED. The test asked only that the do-file does not rename
+        or replace region. Stata then stopped with r(106), which the
+        pandas run never showed. The do-file now drops the using file's
+        copy before the merge."""
         result, _ = self.assemble_it(False)
         text = Path(result["do_file"]).read_text()
         self.assertNotIn("rename region", text)
         self.assertNotIn("replace region", text)
+        self.assertIn("drop region", text)
+        self.assertLess(text.index("drop region"), text.index("merge 1:m"))
         self.assertIn("store it differently", text)
+        self.assertEqual("assembled", result["status"])
 
 
 class TestTheBoundary(unittest.TestCase):
     """No data value may reach the model, the JSON, the Markdown or the
-    screen."""
+    screen. The run here goes through Stata when Stata is installed."""
 
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.result, cls.out, _ = assemble(
             Path(cls._tmp.name), fixtures.build, fixtures.MASTER_FOLDER,
-            fixtures.CLASSIFICATION_ANSWER)
+            fixtures.CLASSIFICATION_ANSWER,
+            stata="real" if STATA else FOUR_COUNTS, keeps=("1 3", "1 3"))
 
     @classmethod
     def tearDownClass(cls):
@@ -1177,10 +1574,20 @@ class TestTheBoundary(unittest.TestCase):
                 self.assertNotIn(str(fixtures.SENTINEL_NUMBER), text)
 
     def test_the_result_carries_counts_and_names_only(self):
+        """CHANGED. The last assertion read that the pandas run held no
+        frame. There is no pandas run; the Stata records hold counts."""
         text = json.dumps(self.result, default=str)
         self.assertNotIn(fixtures.SENTINEL_TEXT, text)
         self.assertNotIn(str(fixtures.SENTINEL_NUMBER), text)
-        self.assertNotIn("frame", self.result["run"])
+        for run in ("check_run", "final_run"):
+            record = self.result["stata"][run]
+            self.assertTrue(set(record) <= {
+                "ok", "saves", "exit", "r_codes", "error_lines", "timed_out",
+                "refused", "master_rows", "steps", "final", "not_unique",
+                "last_step", "saved", "log", "do_sha256",
+                "changed_outside_work", "readonly_applied", "error",
+                "plan_fingerprint", "shape_fingerprint", "keeps", "at_utc"},
+                sorted(record))
 
 
 class TestTheEdges(unittest.TestCase):
@@ -1215,11 +1622,13 @@ class TestTheEdges(unittest.TestCase):
                                        "concepts": ["age", "wage payment",
                                                     "household and person "
                                                     "keys"],
-                                       "note": "The whole survey."}]})
+                                       "note": "The whole survey."}]},
+                                  stata=FOUR_COUNTS)
         self.assertEqual("no_plan", result["status"])
         self.assertEqual([], result["steps"])
         self.assertIn("nothing to assemble", result["reason"])
         self.assertTrue((out / assembly.DO_NAME).is_file())
+        self.assertIsNone(result["stata"]["check_run"])
 
     def test_a_failed_key_session_still_writes_the_plan_files(self):
         survey = fixtures.build(self.root)
@@ -1237,10 +1646,25 @@ class TestTheEdges(unittest.TestCase):
         self.assertTrue((out / assembly.MD_NAME).is_file())
 
     def test_the_review_reason_names_what_a_person_must_look_at(self):
+        """CHANGED. The unmatched rows came from the pandas run; they come
+        from Stata's counts now."""
         result, _, _ = assemble(self.root, fixtures.build,
                                 fixtures.MASTER_FOLDER,
-                                fixtures.CLASSIFICATION_ANSWER)
+                                fixtures.CLASSIFICATION_ANSWER,
+                                stata=FOUR_COUNTS, keeps=("1 3", "1 3"))
         self.assertIn("unmatched rows", result["review_reason"])
+
+    def test_a_stale_sweep_takes_an_old_python_dataset_too(self):
+        """CHANGED. The sweep removed the assembled.dta the pandas run
+        saved in the metadata folder. Nothing writes it there now, and
+        the sweep still removes one an older version left."""
+        out = self.root / "out"
+        out.mkdir()
+        for name in assembly.OUTPUT_NAMES:
+            (out / name).write_text("old")
+        removed = assembly.remove_stale_outputs(out)
+        self.assertEqual(sorted(assembly.OUTPUT_NAMES), sorted(removed))
+        self.assertFalse((out / assembly.DATA_NAME).exists())
 
 
 if __name__ == "__main__":

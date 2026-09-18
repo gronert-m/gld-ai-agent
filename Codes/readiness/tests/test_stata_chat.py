@@ -3,7 +3,7 @@
 
 The chat no longer has run_stata, record_hypothesis or record_outcome.
 The agent measures with the Python tools, and Stata runs only through
-test_assembly_do, which test_assembly_do_in_stata.py proves. The guarded
+run_assembly_do, which test_assembly_do_in_stata.py proves. The guarded
 runner itself is proven in test_stata_exec.py.
 
 Two things stay here. The run log still renders the entries the retired
@@ -119,7 +119,9 @@ class TestChatWiring(unittest.TestCase):
 
     def test_the_addendum_points_at_the_playbook(self) -> None:
         self.assertIn("merge_playbook", rc.SURVEY_ADDENDUM)
-        self.assertIn("test_assembly_do", rc.SURVEY_ADDENDUM)
+        # CHANGED. The one Stata tool is run_assembly_do now.
+        self.assertIn("run_assembly_do", rc.SURVEY_ADDENDUM)
+        self.assertNotIn("test_assembly_do", rc.SURVEY_ADDENDUM)
         self.assertNotIn("run_stata", rc.SURVEY_ADDENDUM)
         self.assertIn("merge_playbook", rc.CONTRACTS)
         filename, _ = rc.CONTRACTS["merge_playbook"]

@@ -123,31 +123,35 @@ assemble to one row per job, on hhid and then on hhid pid.
 
 **m:m.** A join where neither side identifies the shared columns. It
 pairs every row of one side with every row of the other and invents rows
-that neither file holds. Stata refuses such a merge. The plan never
-writes one: the dataset is left out with its reason, and if the data
-turns out worse than the keys the agent measured, the run stops that step
-and says so.
+that neither file holds. The plan never writes one: the dataset is left
+out with its reason. The prep agent measures a changed plan with counts
+before it asks, and refuses a change that makes a join m:m. If the data
+turns out worse than the keys the agent measured, Stata stops the merge
+with r(459), and the screen names the step and the file.
 
 **Prep agent.** The chat that opens at the end of harmonization-prep. It
 is the readiness agent's loop with the prep stage's tools: it reads the
 classification table and the assembly plan, it measures a key or compares
-a column for free, and it can change the plan, run it and refresh
-`assembly.do`. Each of those three prints the exact change and waits for
-a typed yes. The readiness agent has none of them and says so. Open it
-again later with `harmonization-prep <survey> --chat-only`.
+a column for free, and it can change the plan, set a keep rule, refresh
+`assembly.do` and run it in Stata. Each of those four prints the exact
+change or run and waits for a typed yes. The readiness agent has none of
+them and says so. Open it again later with
+`harmonization-prep <survey> --chat-only`.
 
 **Plan fingerprint.** One checksum over everything that decides what the
 assembly plan does: the master, the keys, the ordered steps and the
-datasets left out. `assembly.do` and the assembled dataset each carry the
-fingerprint of the plan they were built from. Three equal fingerprints
-mean the three files agree. A change to the plan gives the plan a new
-one, and the two other files then read as stale until they are rewritten.
+datasets left out, and the keep rules. `assembly.do` and each Stata run
+carry the fingerprint of the plan they were built from. Equal
+fingerprints mean they agree. A change to the plan gives the plan a new
+one, and the do-file and the Stata counts then read as stale until they
+are rewritten and run again.
 
 **Column in both files.** A non-key column the master and the using file
 both carry. On a row both files hold, the master's value wins. On a row
 only the using file holds, the master has no value to win, so the using
-file's value is kept. The run and `assembly.do` do the same thing, and
-the note on the screen names the column and the rows.
+file's value is kept. `assembly.do` does this in Stata, and the note on
+the screen names the column when Stata counted rows that only the using
+file holds.
 
 **Key fix.** The change a step makes to a key column so that the two
 sides of a join can match. A code held as text on one side and as a
@@ -398,15 +402,31 @@ protect the delivered data: the raw data files are made read-only by the
 operating system for the run; the code is screened as text and shell
 escapes, saves into real folders, and do-file chains are refused; the run
 is confined to a scratch folder under `Work`; the whole survey tree is
-inventoried before and after; and the log records everything. The chat
-starts a guarded run in one place only: the Stata test of assembly.do.
+inventoried before and after; and the log records everything. A guarded
+run starts in one place only: the Stata run of assembly.do.
 
-**Stata test of assembly.do.** The prep chat's `test_assembly_do`, the
-last step of prep. It runs the finished `assembly.do` once in Stata, as a
-guarded run, and compares Stata's dataset with the assembled dataset the
-Python run saved: the rows, the columns, and the values of each shared
-column. It answers "match" or names the columns that differ. It never
-shows a data value.
+**Stata run of assembly.do.** Stata runs `assembly.do` as a guarded run,
+behind a typed yes, in the assembly step of harmonization-prep and in the
+prep chat's `run_assembly_do`. Python plans and Stata merges: Python
+never appends, merges or saves a dataset. The pipeline reads the log
+back: whether the run succeeded, and for each merge the rows with
+`_merge == 1`, `_merge == 2` and `_merge == 3` and the rows after it. A
+check run saves nothing. The final run saves the assembled dataset in the
+survey's durable Work folder, `Work/harmonization-readiness/assembly`,
+and never on the short drive alias. Stata creates that folder when it is
+missing, in a guarded run and in a run by hand, and Python does not. It
+never shows a data value.
+
+**Keep rule.** What one merge keeps, typed by a person after the check
+run: `3` keeps the matched rows, `1 3` also the master's rows with no
+match, `2 3` also the using file's rows with no match, and `1 2 3` every
+row. `assembly.do` carries it as `keep if inlist(_merge, ...)` right
+after the merge, then `drop _merge`. A suggestion is shown, for example
+`1 3` for an m:1 join to a lookup, but it is never applied without a
+typed answer. A rule records the `_merge` counts it was typed from. A
+rule that drops rows changes the counts of the later merges, so Stata
+counts those merges again before a person types their rules. A rule
+typed before any Stata run counted its merge never reaches a save.
 
 **Merge investigation.** The hunt for a connection the static check
 could not see. The agent measures it with the Python tools, which ask

@@ -299,11 +299,13 @@ measured. A shape overlap alone is not evidence.
 You have no free-form Stata. You never write Stata code to describe,
 codebook, tabulate or merge a file; the Python tools measure all of that
 without a question to the person. Stata runs in one place only:
-test_assembly_do, in the prep stage, at the end. It needs the assembly
-plan, assembly.do and the assembled dataset that run_assembly saved. It
-runs that assembly.do once in Stata behind one typed yes and says whether
-Stata's dataset matches the Python one. Offer it when the plan is final
-and the person wants the do-file proven; do not call it on your own."""
+run_assembly_do, in the prep stage. Python plans and Stata merges: no
+tool appends, merges or saves a dataset in Python. run_assembly_do runs
+assembly.do once in Stata behind one typed yes and reads the log back:
+whether the run succeeded, and for each merge the rows with _merge == 1,
+_merge == 2 and _merge == 3 and the rows after it. The person then types
+what each merge keeps, and set_merge_keep writes it into assembly.do.
+Offer these when the plan is final; do not call them on your own."""
 
 
 # ---------------------------------------------------------------------------
@@ -349,8 +351,8 @@ CONTRACTS = {
                        "the step-by-step playbook for singleton datasets "
                        "and unproven merges: measure with the Python "
                        "tools, evidence before a proposal, both outcomes "
-                       "said, and Stata only through test_assembly_do at "
-                       "the end"),
+                       "said, and Stata only through run_assembly_do, which "
+                       "runs every merge and counts _merge"),
 }
 CONTRACT_CHARS = 40_000
 
@@ -383,7 +385,7 @@ def read_contract(which: str) -> str:
 ASSEMBLY_TOOLS = ("read_classification", "read_assembly_plan",
                   "describe_datasets", "measure_key", "explain_duplicates",
                   "compare_columns", "measure_link", "set_assembly_step",
-                  "run_assembly", "write_assembly_do", "test_assembly_do")
+                  "set_merge_keep", "write_assembly_do", "run_assembly_do")
 
 # The assembly verbs belong to harmonization-prep. A chat opened from the
 # readiness stage knows that stage exists and never starts its work:
@@ -393,8 +395,8 @@ PREP_STAGE_REPLY = (
     "that belongs to harmonization-prep, the next stage. Readiness decides "
     "whether this survey can be harmonized. Identifying keys, testing "
     "merges, reading the classification and the assembly plan, changing the "
-    "plan, assembling the datasets and testing assembly.do in Stata belong "
-    "to prep.")
+    "plan, choosing what each merge keeps and running assembly.do in Stata "
+    "belong to prep.")
 
 # The free-form Stata verb and the two verbs of its merge loop are retired
 # in BOTH stages. Angelo did not want to type yes for describe, codebook
@@ -407,8 +409,8 @@ RETIRED_STATA_REPLY = (
     "that tool is retired. Measure with the Python tools: profile_dataset, "
     "describe_datasets, measure_key, explain_duplicates and compare_columns. "
     "They are free and ask nothing. Stata runs only through "
-    "test_assembly_do, which runs assembly.do once at the end of prep and "
-    "compares its result with the Python assembled dataset.")
+    "run_assembly_do, which runs assembly.do in prep and reads the _merge "
+    "counts of each merge back from the log.")
 
 
 def prep_stage_note() -> str:
@@ -1023,9 +1025,9 @@ GATED_TOOLS = frozenset({
     "convert_document", "split_pdf", "merge_pdfs", "apply_proposed_action",
     "promote_doc", "apply_label_proposals", "run_doc_check",
     "convert_nesstar_to_dta",
-    # The prep chat's gated verbs: three that write and the Stata test.
-    "set_assembly_step", "run_assembly", "write_assembly_do",
-    "test_assembly_do",
+    # The prep chat's gated verbs: three that write and the Stata run.
+    "set_assembly_step", "set_merge_keep", "write_assembly_do",
+    "run_assembly_do",
 })
 
 

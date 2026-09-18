@@ -138,17 +138,29 @@ runs it anyway, and says so.
    leaves yesterday's table reading as today's.
 6. **assembly** asks whether to spend, then runs a bounded agent session
    that finds the unique ID key of each dataset, builds the plan in code
-   from the classification and those keys, runs the plan locally and
-   writes `assembly.do`. Saving the assembled dataset asks again.
+   from the classification and those keys, and writes `assembly.do`.
+   Python plans and Stata merges. After a typed yes Stata runs
+   `assembly.do` as a check run, and the screen shows the `_merge` counts
+   of each merge. You type what each merge keeps (`3`, `1 3`, `2 3` or
+   `1 2 3`). When a rule drops rows before a later merge, Stata counts
+   that merge again first, after its own typed yes, so each question
+   shows the counts of the final run. After one more typed yes Stata
+   saves the assembled
+   dataset in `Work/harmonization-readiness/assembly`, and creates that
+   folder when it is missing. `assembly.do` creates it too, so you can
+   run the file by hand in Stata. Python saves no dataset.
    `--assemble-live` authorizes the model calls; `--no-assemble` skips
    the step. See `Codes/assembly/README.md`.
 7. **the harmonization-prep agent** opens over everything the command
    wrote, unless `--no-chat` was given. It is the readiness agent's loop
    with the prep stage's tools: it reads the classification table and the
    assembly plan, it measures a key or compares a column for free and
-   silently, and it can change the plan, run it and refresh
-   `assembly.do`. Each of those three prints the exact change and waits
-   for a typed yes at the keyboard, and each one goes into the survey's
+   silently, and it can change the plan, set a keep rule, refresh
+   `assembly.do` and run it in Stata. A keep rule set before Stata
+   counted its merge never reaches a save: the next Stata run only
+   counts. Each of those four prints the exact
+   change or run and waits for a typed yes at the keyboard, and each one
+   goes into the survey's
    data log. Nothing is deleted. The master is chosen by a rule in the
    code, and the agent cannot change it.
 

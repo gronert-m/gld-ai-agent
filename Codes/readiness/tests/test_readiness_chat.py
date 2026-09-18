@@ -888,12 +888,15 @@ class TestGatedMountAssertion(unittest.TestCase):
         rc.assert_no_gated_tools(tools)  # must not raise
 
     def test_a_gated_tool_is_refused_by_name(self):
+        """CHANGED. The gated Stata tool is run_assembly_do now;
+        test_assembly_do is gone."""
         tools = [{"name": "list_problems"}, {"name": "waive"},
-                 {"name": "test_assembly_do"}]
+                 {"name": "run_assembly_do"}, {"name": "set_merge_keep"}]
         with self.assertRaises(ValueError) as caught:
             rc.assert_no_gated_tools(tools)
         self.assertIn("waive", str(caught.exception))
-        self.assertIn("test_assembly_do", str(caught.exception))
+        self.assertIn("run_assembly_do", str(caught.exception))
+        self.assertIn("set_merge_keep", str(caught.exception))
         self.assertNotIn("list_problems", str(caught.exception))
 
     def test_plain_name_strings_work_too(self):
