@@ -30,6 +30,16 @@ Rev.4 class of economic activity", so only its label says what it is.
 module, all three with an education code. The prep chat tests use it to
 try an education code as a person key.
 
+``build_area`` is the owner's case for the identification universe. The
+household number restarts inside each area of a sampling unit, and the
+area is labelled "Area" with the categories 1 = "Municipal" and 2 =
+"Non-municipal". No key is unique without the area. The old word list
+read "Area" as nothing and refused it.
+
+``build_opaque`` writes a household file keyed by ``v107``, a variable
+with no label and a name that says nothing. Only a reader of its counts
+and its place in the file can call it the household serial.
+
 Two sentinels sit in DATA cells and nowhere else, so a leak is visible:
 the number 424242 is the largest ``baht`` amount and the largest ``pay``
 amount, and the text "SENTINEL_LEAK" sits in a note column.
@@ -437,3 +447,120 @@ PF_ANSWER = {"datasets": [
      "concepts": ["age", "education level", "household and person keys"],
      "note": "The labor module for January."},
 ]}
+
+
+# ---------------------------------------------------------------------------
+# the area type: municipal or non-municipal, part of the sample design
+# ---------------------------------------------------------------------------
+
+AREA_SURVEY = "ARE_2023_LFS"
+AREA_MASTER = "ARE_2023_LFS_V01_M"
+AREA_HOUSEHOLDS = "households.dta"
+AREA_PERSONS = "persons.dta"
+AREA_UNITS = 12
+AREA_HOUSEHOLDS_PER_AREA = 4
+AREA_CATEGORIES = {1: "Municipal", 2: "Non-municipal"}
+
+AREA_HH_LABELS = {"psu": "Primary sampling unit", "area": "Area",
+                  "hhno": "Household number", "hh_size": "Household size",
+                  "income": "Household income", "note": "Interviewer note"}
+AREA_PERSON_LABELS = {"psu": "Primary sampling unit", "area": "Area",
+                      "hhno": "Household number", "line": "Line number",
+                      "sex": "Sex", "age": "Age in years",
+                      "q31": "Monthly pay (pesos)",
+                      "hh_serial2": "Household serial"}
+
+
+def area_households_frame() -> pd.DataFrame:
+    """The household number restarts inside each area of a unit."""
+    rows = []
+    seq = 0
+    for psu in range(1, AREA_UNITS + 1):
+        for area in (1, 2):
+            for hhno in range(1, AREA_HOUSEHOLDS_PER_AREA + 1):
+                seq += 1
+                rows.append({
+                    "psu": psu, "area": area, "hhno": hhno,
+                    "hh_size": 2 + (psu + hhno) % 3,
+                    "income": (float(SENTINEL_NUMBER) if seq == 13
+                               else 800.25 + seq * 3.5),
+                    "note": SENTINEL_TEXT if seq == 5 else f"n{seq}"})
+    return pd.DataFrame(rows)
+
+
+def area_persons_frame() -> pd.DataFrame:
+    rows = []
+    for house in area_households_frame().to_dict("records"):
+        for line in range(1, int(house["hh_size"]) + 1):
+            rows.append({
+                "psu": house["psu"], "area": house["area"],
+                "hhno": house["hhno"], "line": line,
+                "sex": 1 + (line + house["hhno"]) % 2,
+                "age": 18 + (house["psu"] * 7 + line * 5) % 50,
+                # A pay column whose name says nothing: its label does.
+                "q31": 1500.75 + line * 11.5 + house["psu"],
+                # A household serial the delivery stored with decimals.
+                "hh_serial2": house["psu"] * 100 + house["hhno"] + 0.5})
+    return pd.DataFrame(rows)
+
+
+def build_area(root: Path) -> Path:
+    survey = Path(root) / AREA_SURVEY
+    stata = survey / AREA_MASTER / "Data" / "Stata"
+    stata.mkdir(parents=True, exist_ok=True)
+    pyreadstat.write_dta(area_households_frame(),
+                         str(stata / AREA_HOUSEHOLDS),
+                         column_labels=AREA_HH_LABELS,
+                         variable_value_labels={"area": AREA_CATEGORIES})
+    pyreadstat.write_dta(area_persons_frame(), str(stata / AREA_PERSONS),
+                         column_labels=AREA_PERSON_LABELS,
+                         variable_value_labels={
+                             "area": AREA_CATEGORIES,
+                             "sex": {1: "Male", 2: "Female"}})
+    return survey
+
+
+def area_stata_dir(survey: Path) -> Path:
+    return Path(survey) / AREA_MASTER / "Data" / "Stata"
+
+
+AREA_ANSWER = {"datasets": [
+    {"file": AREA_HOUSEHOLDS, "classification": "demog household-only",
+     "concepts": ["sampling design", "area type", "household size",
+                  "household income"],
+     "note": "One row per household."},
+    {"file": AREA_PERSONS, "classification": "labor",
+     "concepts": ["sex", "age", "wage payment", "household and person keys"],
+     "note": "One row per person."},
+]}
+
+# ---------------------------------------------------------------------------
+# an identifier whose name and label say nothing
+# ---------------------------------------------------------------------------
+
+OPQ_SURVEY = "OPQ_2019_LFS"
+OPQ_MASTER = "OPQ_2019_LFS_V01_M"
+OPQ_FILE = "hh.dta"
+OPQ_ROWS = 400
+
+
+def opaque_frame() -> pd.DataFrame:
+    return pd.DataFrame({
+        "v107": [70001 + 13 * n for n in range(OPQ_ROWS)],
+        "v110": [1 + n % 7 for n in range(OPQ_ROWS)],
+        "v111": [float(SENTINEL_NUMBER) if n == 9 else 250.5 + n
+                 for n in range(OPQ_ROWS)]})
+
+
+def build_opaque(root: Path) -> Path:
+    survey = Path(root) / OPQ_SURVEY
+    stata = survey / OPQ_MASTER / "Data" / "Stata"
+    stata.mkdir(parents=True, exist_ok=True)
+    pyreadstat.write_dta(opaque_frame(), str(stata / OPQ_FILE),
+                         column_labels={"v110": "Household size",
+                                        "v111": "Monthly rent (pesos)"})
+    return survey
+
+
+def opaque_stata_dir(survey: Path) -> Path:
+    return Path(survey) / OPQ_MASTER / "Data" / "Stata"

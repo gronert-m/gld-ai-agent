@@ -17,6 +17,88 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-18: The model chooses the key candidates, and three vetoes stay in code
+
+**Commit:** not committed yet. The work is on the branch
+`feat/looser-key-rules`.
+
+**What changed.** The assembly step no longer uses a word list to choose
+the columns a key may use. The key agent's model chooses them. One
+exception remains: the append step still adds the period column, such as
+`month`, to the append key by its name. A later change fixes that.
+
+- The model now reads every variable of every dataset before it measures
+  anything: the name, the label, the Stata storage type, whether the
+  values are whole numbers, the distinct count, the missing count, and
+  the text of each category, such as 1 = "Municipal" and 2 =
+  "Non-municipal". All of it is metadata. No data value goes to the
+  model. The view shows no role for any variable, so the model decides
+  from what it reads.
+- The model's first job is the [identification universe](GLOSSARY.md) of
+  each dataset. It submits it with a new tool, `submit_universe`: the
+  variables that identify or locate a record in the sample design, each
+  with a role and a one-line reason. There is a new role, "area type",
+  for municipal or non-municipal and urban or rural. The model then
+  measures keys inside that universe only.
+- No rule fills in. When the model is unavailable, or it submits no
+  universe for a dataset, that dataset gets the new status
+  `no_universe_from_model` and no key.
+- Three [hard vetoes](GLOSSARY.md) stay in code as a last safety check.
+  A characteristic of the person (sex, age, education, employment, wages,
+  industry, occupation, marital status, migration) is never part of the
+  primary key of a survey file. A column whose values are not codes is
+  never a key. A label that speaks of money, an amount or a rate refuses
+  the column. A veto never adds a column and never picks one. The view
+  marks a vetoed variable "never a key" or "never in the primary key".
+  The key tools run the vetoes themselves before they measure, also when
+  a caller hands in its own list of columns, so no caller can pass a
+  vetoed column into a measurement.
+- A characteristic of the dwelling (rooms, roof, tenure) and a sampling
+  weight are no longer vetoes of their own. The model leaves them out, and
+  a decimal weight is stopped by its values.
+- A person can overrule a veto on one column of one dataset. The code
+  takes these decisions as `overrides` on `KeySession` and on
+  `run_key_agent`, and every place that uses one says
+  "[person's decision](GLOSSARY.md)".
+- Each dataset's key record, and so `assembly-plan.json`, carries the
+  universe table: the variable, the role, the reason, the source (model
+  or person), the veto if one stops it, and the person's decision if one
+  overruled it.
+- The links read the universe too. A column outside a universe never
+  joins another dataset.
+
+**Why.** Angelo wrote that the identification rules were too strong. The
+word list refused real identifiers, such as an "Area" variable with the
+categories Municipal and Non-municipal, and an agent asked to do the
+same work by hand found them without the rules. He asked that the model
+read the variable list and choose "the universe of variables for
+candidate".
+
+**What you will see.** The key agent's first message is longer: it lists
+every variable, with its counts and categories, where it listed only the
+columns the word list let through. On the test surveys, the plans are the
+same as before when the model chooses what a careful reader would. On
+a survey whose household number counts inside each area, the key now
+holds the area, where before no key of that file was unique. A dataset
+the model skips is left out of the plan with the status
+`no_universe_from_model`. The universe comes from the key agent's own
+turns, so the step makes no new paid call.
+
+**A note on the tests.** 57 tests were added: 37 in the new
+`Codes/assembly/tests/test_key_universe.py`, and 20 in the key test
+files. 28 existing tests changed what they assert, and each one says why
+in a note that starts with "CHANGED". Most of them asserted the role a
+word list read from a name; the role now comes from the model. Others
+asserted a refusal that is no longer a veto: an unlabelled `v37`, a
+"Household size" column, a dwelling characteristic, a sampling weight
+named `weight`, and the province code `cwd` in the prep chat without a
+do-file line. One of the 28 is in
+`Codes/readiness/tests/test_prep_chat.py`: `compare_columns` reads a join
+column, and veto (a) guards the primary key, so the test checks `wage`
+there in place of `age`.
+
+---
+
 ## 2026-09-18: A failed label step now says why on the screen
 
 **Commit:** (stamped on the next push)

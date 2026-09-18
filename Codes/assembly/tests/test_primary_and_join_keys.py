@@ -10,6 +10,13 @@ by hand and reported with the change.
 
 The rule is tested in BOTH directions. A rule that refuses a real key is
 as bad as a rule that allows an amount of money as a key.
+
+CHANGED, for the file. The model now chooses the candidate universe, and
+the code keeps three hard vetoes (see key_columns.py). The scripted
+GreedySearch submits the universe a careful reader would before it
+measures. Every end-to-end plan here is the plan of 1b1a186. The tests
+that asserted what the allow list read (a role, or a refusal of a column
+no veto names) are changed, and each one says why.
 """
 from __future__ import annotations
 
@@ -138,23 +145,33 @@ class TestAGeographyCodeKeysItsLookup(unittest.TestCase):
     def tearDownClass(cls):
         cls._tmp.cleanup()
 
-    def test_the_gld_geography_names_are_allowed_with_their_level(self):
+    def test_the_gld_geography_names_carry_their_level(self):
+        """CHANGED. The test asserted the geography role the allow list
+        read from the name. The role is the model's now, so the test
+        hands it in. The GLD name still names the level: that is the
+        join-concept naming the owner's design keeps."""
         for name, concept in (("subnatid1", "geography_level_1"),
                               ("subnatid2", "geography_level_2"),
                               ("subnatid3", "geography_level_3"),
                               ("subnatid2_prev", "geography_level_2_prev"),
                               ("subnatidsurvey", "geography_survey_level")):
             with self.subTest(name=name):
-                found = kc.decide(name, "", kc.PRIMARY_KEY, kc.CROSSWALK)
+                found = kc.decide(name, "", kc.PRIMARY_KEY, kc.CROSSWALK,
+                                  role=kc.GEOGRAPHY)
                 self.assertTrue(found.allowed, found.reason)
                 self.assertEqual(kc.GEOGRAPHY, found.role)
                 self.assertEqual(concept, found.concept)
+                self.assertEqual(concept, kc.decide(
+                    name, "", kc.JOIN_KEY, kc.CROSSWALK).concept)
 
-    def test_a_gld_geography_label_is_read(self):
+    def test_a_gld_geography_label_passes_the_vetoes(self):
+        """CHANGED. The test asserted that the label gave ``v5`` the
+        geography role. The model reads the label now. No veto stops
+        the column."""
         found = kc.decide("v5", "Subnational ID at the second "
                                 "administrative level")
         self.assertTrue(found.allowed, found.reason)
-        self.assertEqual(kc.GEOGRAPHY, found.role)
+        self.assertEqual("", found.role)
 
     def test_the_crosswalk_key_is_measured_unique(self):
         record = next(k for k in self.built["result"]["keys"]
@@ -455,9 +472,16 @@ class TestAnIndustryCodeDependsOnTheContext(unittest.TestCase):
                                           kc.LOOKUP).allowed)
                 self.assertFalse(kc.decide(name, label, kc.PRIMARY_KEY,
                                            other_lookup).allowed)
-                joins = kc.decide(name, label, kc.JOIN_KEY, kc.OBSERVATIONAL)
+                # CHANGED. The role was the one the domain words read. It
+                # is the model's role now, and the concept follows it.
+                role = {"isic4": kc.INDUSTRY_CODE,
+                        "isco08": kc.OCCUPATION_CODE,
+                        "educat7": kc.EDUCATION_CODE}[name]
+                joins = kc.decide(name, label, kc.JOIN_KEY, kc.OBSERVATIONAL,
+                                  role=role)
                 self.assertTrue(joins.allowed)
-                self.assertIn(joins.role, kc.DOMAIN_ROLES)
+                self.assertEqual(role, joins.role)
+                self.assertEqual(kc.DOMAIN_OF_ROLE[role], joins.concept)
 
     def test_the_agent_cannot_key_a_person_on_it(self):
         session = self.built["session"]
@@ -535,16 +559,24 @@ class TestAnAmountIsNeverAKey(unittest.TestCase):
                 self.refuse(name, label)
 
     def test_a_name_alone_still_works_when_the_label_agrees(self):
+        """CHANGED. The role was the household role the allow list read.
+        No veto stops the column, and the model gives the role."""
         found = kc.decide("house", "House number")
         self.assertTrue(found.allowed, found.reason)
-        self.assertEqual(kc.HOUSEHOLD, found.role)
+        self.assertEqual("", found.role)
 
-    def test_a_dwelling_characteristic_is_refused(self):
+    def test_a_dwelling_characteristic_is_left_to_the_model(self):
+        """CHANGED. At 1b1a186 a characteristic of the dwelling was a
+        refusal of its own. It is not one of the three hard vetoes of the
+        owner's design: its values are codes, it names no money, and it is
+        not a characteristic of the person. The model keeps it out of the
+        universe. A dwelling amount is still refused, by veto (c)."""
         for name, label in (("hh_rooms", "Number of rooms in the dwelling"),
                             ("dwell_code", "Type of dwelling"),
                             ("roof", "")):
             with self.subTest(name=name):
-                self.refuse(name, label)
+                self.assertTrue(kc.decide(name, label).allowed)
+        self.refuse("dwell_rent", "Rent of the dwelling")
         self.assertTrue(kc.decide("dwellno", "Dwelling number").allowed)
 
     def test_the_values_refuse_a_decimal_column_in_any_language(self):
@@ -597,17 +629,19 @@ class TestAnAmountIsNeverAKey(unittest.TestCase):
             with self.subTest(label=label):
                 found = kc.decide(name, label)
                 self.assertTrue(found.allowed, found.reason)
+        # CHANGED. s74_1 and v12 were refused because no word list
+        # explained them. No hard veto names a yes/no question or a state
+        # of health, so the model keeps them out of the universe. The
+        # income in Spanish is still refused, by its decimal values.
         for name, label in (("s74_1", "was [name] a beneficiary of parish "
                                       "Development Model Programme?"),
-                            ("v12", "State of health"),
-                            ("ytothg", "Ingreso total del hogar")):
+                            ("v12", "State of health")):
             with self.subTest(label=label):
-                profile = None
-                if name == "ytothg":
-                    profile = key_tools.column_profile(pd.DataFrame(
-                        {"y": [1520.5, 88.25, 300.0]}), "y")
-                self.assertFalse(kc.decide(name, label,
-                                           profile=profile).allowed)
+                self.assertTrue(kc.decide(name, label).allowed)
+        profile = key_tools.column_profile(pd.DataFrame(
+            {"y": [1520.5, 88.25, 300.0]}), "y")
+        self.assertFalse(kc.decide("ytothg", "Ingreso total del hogar",
+                                   profile=profile).allowed)
 
     def test_the_profile_holds_counts_and_no_value(self):
         frame = pd.DataFrame({"x": [lf.SENTINEL_NUMBER, 1.5, 3.0]})
@@ -616,11 +650,24 @@ class TestAnAmountIsNeverAKey(unittest.TestCase):
         self.assertEqual(1, profile["fractional_values"])
 
     def test_the_tha_session_refuses_both_columns(self):
+        """CHANGED. The session now measures only a universe the model
+        submitted. The test submits a universe that puts baht and house in
+        as identifiers, as a careless model might, and the vetoes still
+        refuse both. That is a harder test than the old one."""
         with tempfile.TemporaryDirectory() as tmp:
             survey = lf.build_tha(Path(tmp))
             reader = key_tools.DatasetReader(lf.tha_stata_dir(survey))
             session = key_agent.KeySession(reader, reader.names())
+            session.dispatch("submit_universe", {
+                "dataset": lf.THA_MASTER_FILE, "variables": [
+                    {"variable": "hhno", "role": kc.HOUSEHOLD,
+                     "reason": "household number"},
+                    {"variable": "baht", "role": kc.PERIOD,
+                     "reason": "per hour, day, week, month"},
+                    {"variable": "house", "role": kc.HOUSEHOLD,
+                     "reason": "the name says house"}]})
             allowed = session.allowed_names(lf.THA_MASTER_FILE)
+            self.assertEqual(["hhno"], allowed)
             self.assertNotIn("baht", allowed)
             self.assertNotIn("house", allowed)
             for column in ("baht", "house"):
@@ -664,13 +711,26 @@ class TestAStatusSaysWhatWasMeasured(unittest.TestCase):
     is not reported as a dataset whose keys were measured and found not
     unique. Nothing was measured."""
 
+    # CHANGED. The scripted agent proposes age and wage as the universe
+    # of extras.dta, as a careless model might, and the vetoes stop both.
+    # At 1b1a186 the allow list refused every column of the file, v9
+    # included. No hard veto names "Some answer", so v9 is the model's
+    # call now, and this model leaves it out.
+    EXTRAS_UNIVERSE = [
+        {"variable": "age", "role": kc.PERSON_LINE,
+         "reason": "a number per person"},
+        {"variable": "wage", "role": kc.INTERVIEW,
+         "reason": "a number per record"}]
+
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.built = assemble(
             Path(cls._tmp.name), build_refused_only,
             lambda s: s / "REF_2026_LFS_V01_M" / "Data" / "Stata",
-            REFUSED_ANSWER)
+            REFUSED_ANSWER,
+            runner=lambda session: fakes.GreedySearch(
+                session, universe={"extras.dta": cls.EXTRAS_UNIVERSE}))
         cls.result = cls.built["result"]
 
     @classmethod
@@ -678,15 +738,22 @@ class TestAStatusSaysWhatWasMeasured(unittest.TestCase):
         cls._tmp.cleanup()
 
     def test_the_key_record_says_no_allowed_candidate(self):
+        """CHANGED. The refused list was age, wage and v9. It is age and
+        wage: the agent proposed those two and the vetoes stopped both.
+        No veto names v9 ("Some answer"), so it is the model's call, and
+        this model left it out (see EXTRAS_UNIVERSE)."""
         record = next(k for k in self.result["keys"]
                       if k["dataset"] == "extras.dta")
         self.assertEqual("no_allowed_candidate", record["status"])
         self.assertEqual([], record["key"])
         self.assertEqual(0, record["allowed_candidates"])
-        self.assertEqual(["age", "wage", "v9"],
+        self.assertEqual(["age", "wage"],
                          [r["column"] for r in
                           record["refused_before_measurement"]])
         self.assertEqual([], record["rejected"])
+        self.assertEqual(["age", "wage"],
+                         [row["variable"] for row in record["universe"]])
+        self.assertTrue(all(row["veto"] for row in record["universe"]))
 
     def test_the_plan_says_why_and_claims_no_measurement(self):
         gone = self.result["left_out"][0]
@@ -705,10 +772,25 @@ class TestAStatusSaysWhatWasMeasured(unittest.TestCase):
                       "no_allowed_candidate", text)
 
     def test_an_agent_that_measured_nothing_says_so(self):
+        """CHANGED. A model that says nothing now submits no universe
+        either, so the status is no_universe_from_model and not
+        candidates_not_measured: nothing was a candidate. The old status
+        keeps its meaning for a model that submitted a universe and
+        measured none of it, which the second half checks."""
         with tempfile.TemporaryDirectory() as tmp:
             built = assemble(Path(tmp), lf.build_tha, lf.tha_stata_dir,
                              lf.THA_ANSWER,
                              runner=lambda session: fakes.SaysNothing())
+        statuses = {k["dataset"]: k["status"]
+                    for k in built["result"]["keys"]}
+        self.assertEqual({lf.THA_MASTER_FILE: "no_universe_from_model",
+                          lf.THA_CROSSWALK: "no_universe_from_model"},
+                         statuses)
+        with tempfile.TemporaryDirectory() as tmp:
+            built = assemble(Path(tmp), lf.build_tha, lf.tha_stata_dir,
+                             lf.THA_ANSWER,
+                             runner=lambda session:
+                             fakes.SubmitsUniverseOnly(session))
         statuses = {k["dataset"]: k["status"]
                     for k in built["result"]["keys"]}
         self.assertEqual({lf.THA_MASTER_FILE: "candidates_not_measured",
@@ -1080,22 +1162,37 @@ class TestTheDoFileEvidence(unittest.TestCase):
         self.assertEqual("cwd", partners["subnatid2"][0]["partner"])
 
     def test_a_documented_local_code_takes_its_partners_concept(self):
+        """CHANGED. At 1b1a186 the evidence was the only thing that let
+        cwd in: without it the rule refused cwd. Now the model puts cwd in
+        the universe as geography, and no veto stops it. The evidence
+        still does its job: it names the level, which the link needs."""
         documented = [{"partner": "subnatid2",
                        "evidence": "gen subnatid2 = cwd in x.do, line 1"}]
-        self.assertFalse(kc.decide("cwd", "changwad").allowed)
+        plain = kc.decide("cwd", "changwad", kc.JOIN_KEY,
+                          role=kc.GEOGRAPHY)
+        self.assertTrue(plain.allowed)
+        self.assertEqual("geography", plain.concept)
         found = kc.decide("cwd", "changwad", kc.JOIN_KEY,
-                          documented=documented)
+                          documented=documented, role=kc.GEOGRAPHY)
         self.assertTrue(found.allowed, found.reason)
         self.assertEqual("geography_level_2", found.concept)
         self.assertIn("x.do", found.evidence)
 
     def test_a_document_never_turns_a_characteristic_into_a_key(self):
-        for name, label, partner in (("b7", "", "age"),
-                                     ("wage_m", "Monthly wage", "subnatid1"),
+        """CHANGED. ``b7`` with the partner ``age`` was refused because no
+        word list explained b7. No veto names b7, so it passes the vetoes.
+        The document still adds nothing to it: no concept and no
+        evidence. The two money columns stay refused."""
+        found = kc.decide("b7", "", kc.JOIN_KEY,
+                          documented=[{"partner": "age"}])
+        self.assertTrue(found.allowed)
+        self.assertEqual(("", ""), (found.concept, found.evidence))
+        for name, label, partner in (("wage_m", "Monthly wage", "subnatid1"),
                                      ("amt", "Amount paid", "hhid")):
             with self.subTest(name=name):
                 found = kc.decide(name, label, kc.JOIN_KEY,
-                                  documented=[{"partner": partner}])
+                                  documented=[{"partner": partner}],
+                                  role=kc.GEOGRAPHY)
                 self.assertFalse(found.allowed)
 
 
@@ -1250,9 +1347,14 @@ class TestThePrepChatTools(unittest.TestCase):
 
 
 class TestThePrepChatWithoutEvidence(unittest.TestCase):
-    """Point 4 and point 3. Without the do-file line nothing names cwd.
-    The plan says the crosswalk needs mapping evidence, and the chat
-    refuses cwd as a join column with the reason."""
+    """Point 4 and point 3. Without the do-file line nothing names the
+    level of cwd. The plan says the crosswalk needs mapping evidence.
+
+    CHANGED. At 1b1a186 the chat also refused cwd as a join column,
+    because no word list explained it. No hard veto names a province
+    code, so a person may now join on it: the chat measures the join and
+    asks before it writes. The test that proves it builds its own survey,
+    because the join it makes changes the plan the class shares."""
 
     @classmethod
     def setUpClass(cls):
@@ -1280,16 +1382,30 @@ class TestThePrepChatWithoutEvidence(unittest.TestCase):
         self.assertEqual("unique_primary_key_found",
                          statuses[lf.THA_CROSSWALK])
 
-    def test_an_unexplained_master_column_cannot_join(self):
-        """Without the do-file, nothing names cwd, so a person cannot
-        join on it either. The refusal says why."""
-        keyboard = Keyboard("yes")
-        with contextlib.redirect_stdout(io.StringIO()):
-            answer = self.chat.set_assembly_step(
-                "restore", lf.THA_CROSSWALK, key=["cwd"],
-                using_key=["subnatid2"], confirm=keyboard)
-        self.assertIn("cwd is refused", answer)
-        self.assertEqual([], keyboard.prompts)
+    def test_a_person_may_join_on_an_unexplained_column(self):
+        """CHANGED. The test asserted "cwd is refused" and no question.
+        Now the chat measures the join (m:1), asks the person, and joins
+        on the typed yes. A column a veto stops is still refused."""
+        import prep_tools  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as tmp:
+            built = assemble(Path(tmp),
+                             lambda r: lf.build_tha(r, do_file=False),
+                             lf.tha_stata_dir, lf.THA_ANSWER)
+            chat = prep_tools.PrepTools(built["survey"],
+                                        metadata_dir=built["out"])
+            keyboard = Keyboard("yes")
+            with contextlib.redirect_stdout(io.StringIO()):
+                answer = chat.set_assembly_step(
+                    "restore", lf.THA_CROSSWALK, key=["cwd"],
+                    using_key=["subnatid2"], confirm=keyboard)
+                money = chat.set_assembly_step(
+                    "restore", lf.THA_CROSSWALK, key=["baht"],
+                    using_key=["subnatid2"], confirm=Keyboard("yes"))
+        self.assertIn("changed:", answer)
+        self.assertIn("cwd = subnatid2", answer)
+        self.assertEqual(1, len(keyboard.prompts))
+        self.assertIn("baht is refused", money)
 
 
 class TestThePrepChatChangesATwoNameStep(unittest.TestCase):
@@ -1381,16 +1497,23 @@ class TestAJobWordIsTheContextOfACode(unittest.TestCase):
     person. The code still never identifies a person."""
 
     def test_a_job_labelled_code_joins_a_survey_file(self):
+        """CHANGED. The role was the one the domain words read. The
+        model gives it now, so the test hands it in, and the concept
+        follows it."""
         for name, label, _, role in JOB_LABELLED_CODES:
             with self.subTest(name=name, label=label):
-                found = kc.decide(name, label, kc.JOIN_KEY, kc.OBSERVATIONAL)
+                found = kc.decide(name, label, kc.JOIN_KEY, kc.OBSERVATIONAL,
+                                  role=role)
                 self.assertTrue(found.allowed, found.reason)
                 self.assertEqual(role, found.role)
+                self.assertEqual(kc.DOMAIN_OF_ROLE[role], found.concept)
 
     def test_a_job_labelled_code_keys_its_own_lookup(self):
+        """CHANGED. The same change: the role is the model's."""
         for name, label, lookup, role in JOB_LABELLED_CODES:
             with self.subTest(name=name, label=label):
-                found = kc.decide(name, label, kc.PRIMARY_KEY, lookup)
+                found = kc.decide(name, label, kc.PRIMARY_KEY, lookup,
+                                  role=role)
                 self.assertTrue(found.allowed, found.reason)
                 self.assertEqual(role, found.role)
 
@@ -1403,32 +1526,42 @@ class TestAJobWordIsTheContextOfACode(unittest.TestCase):
                 self.assertIn("never identifies a person", found.reason)
 
     def test_the_employment_itself_stays_refused(self):
+        """CHANGED. The test also asked for a refusal in a join key and
+        in a lookup's primary key. The owner's veto (a) guards the
+        primary key of a survey file, so the test asks there. The wage
+        column is refused everywhere, by veto (c)."""
         for name, label in EMPLOYMENT_ITSELF:
-            for purpose, role in ((kc.JOIN_KEY, kc.OBSERVATIONAL),
-                                  (kc.PRIMARY_KEY, kc.OBSERVATIONAL),
-                                  (kc.PRIMARY_KEY, kc.INDUSTRY_LOOKUP),
-                                  (kc.PRIMARY_KEY, kc.OCCUPATION_LOOKUP),
-                                  (kc.JOIN_KEY, kc.INDUSTRY_LOOKUP)):
-                with self.subTest(name=name, purpose=purpose, role=role):
-                    found = kc.decide(name, label, purpose, role)
-                    self.assertFalse(found.allowed)
-                    self.assertNotIn("never identifies a person",
-                                     found.reason)
+            with self.subTest(name=name):
+                found = kc.decide(name, label, kc.PRIMARY_KEY,
+                                  kc.OBSERVATIONAL)
+                self.assertFalse(found.allowed)
+                self.assertNotIn("never identifies a person", found.reason)
+                self.assertEqual(kc.PERSON_VETO if name != "q21"
+                                 else kc.MONEY_VETO, found.veto)
+        for purpose, role in ((kc.JOIN_KEY, kc.OBSERVATIONAL),
+                              (kc.PRIMARY_KEY, kc.INDUSTRY_LOOKUP),
+                              (kc.JOIN_KEY, kc.INDUSTRY_LOOKUP)):
+            with self.subTest(purpose=purpose, role=role):
+                self.assertFalse(kc.decide(
+                    "q21", "Wage in the industry of the main job", purpose,
+                    role).allowed)
 
     def test_an_education_code_reads_no_job_word(self):
         """Education describes the person and not a job. A label that
         joins an education word to a job word is a question about the
         job, so the job word still refuses it."""
+        # CHANGED. The purposes were a join key and an education lookup's
+        # primary key. Veto (a) guards the primary key of a survey file,
+        # so the job word is read there.
         for name, label in (
                 ("belowqua", "Work below your level of qualification"),
                 ("outsidequa", "Work outside your training or "
                                "qualification")):
-            for purpose, role in ((kc.JOIN_KEY, kc.OBSERVATIONAL),
-                                  (kc.PRIMARY_KEY, kc.EDUCATION_LOOKUP)):
-                with self.subTest(name=name, purpose=purpose):
-                    found = kc.decide(name, label, purpose, role)
-                    self.assertFalse(found.allowed)
-                    self.assertIn("employment", found.reason)
+            with self.subTest(name=name):
+                found = kc.decide(name, label, kc.PRIMARY_KEY,
+                                  kc.OBSERVATIONAL)
+                self.assertFalse(found.allowed)
+                self.assertIn("employment", found.reason)
 
 
 class TestTheGldJobLabelsJoinTheirLookups(unittest.TestCase):

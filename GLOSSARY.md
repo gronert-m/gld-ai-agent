@@ -75,22 +75,44 @@ confirmed only by a measurement. Every link carries its direction:
 
 **Unique ID key.** The set of columns whose combination appears at most
 once in a dataset. It is what identifies a row. Nothing in a file says
-which columns those are, so the assembly step measures every candidate
-and keeps the counts.
+which columns those are, so the assembly step measures the candidates of
+the **identification universe** and keeps the counts.
 
-**Allowed key column.** A column a unique ID key may use. Only a sampling
-or an identification variable qualifies: the sampling unit, the stratum,
-the geography, the household serial, the schedule or interview number,
-the visit or round, the period slice, and the roster line number inside
-the household. A characteristic of the person is never allowed: sex, age,
-education, employment, wages, industry, occupation, marital status,
-migration. An amount of money, a rate and a characteristic of the
-dwelling are never allowed either, whatever the column name says. The
-rule reads the column name, its label AND its values: a number column
-with a fractional value is refused, and so is one whose values read as a
-continuous quantity. It refuses a column that nothing explains. In a
-lookup table, an industry, occupation or education code of the table's
-own kind may be the key.
+**Identification universe.** The variables of one dataset that identify
+or locate a record in the sample design: the sampling unit, the stratum,
+the area type (municipal or non-municipal, urban or rural) when the
+design uses it, the geography, the household serial, the schedule or
+interview number, the visit or round, the period slice, and the roster
+line number inside the household. It also holds a code that joins the
+dataset to a lookup table of its kind, such as an industry code. The
+MODEL chooses the universe. It reads the name, the label, the storage
+type, the counts and the value labels of every variable, which are all
+metadata, and gives each chosen variable a role and a one-line reason.
+No word list chooses it, and no rule fills in a dataset the model skips:
+such a dataset gets the status `no_universe_from_model`. A key uses only
+columns of the universe. One exception remains: the append step adds the
+period column (such as `month`) to the append key by its name. A later
+change makes that step read the period role from the universe.
+
+**Allowed key column.** A column of the identification universe that no
+**hard veto** stops, or that a **person's decision** allows.
+
+**Hard veto.** One of three checks in code that stop a column the model
+put in a universe. A veto never adds a column and never picks one.
+
+1. A characteristic of the person (sex, age, education, employment,
+   wages, industry, occupation, marital status, migration) is never part
+   of the primary key of a survey file. An industry, occupation or
+   education code may still key a lookup table of its own kind, and it
+   may join a survey file to that lookup.
+2. A column whose values are not codes is never a key: a number with a
+   fractional part, or values that read as a continuous quantity.
+3. A label that speaks of money, an amount or a rate refuses the column
+   as a key, whatever the column name says.
+
+**Person's decision.** A person's overrule of a hard veto on one column of
+one dataset. The column then passes every veto, and every place that
+uses it says "person's decision".
 
 **Merge set.** A group of datasets connected by links. They join
 side-by-side into one wider dataset.

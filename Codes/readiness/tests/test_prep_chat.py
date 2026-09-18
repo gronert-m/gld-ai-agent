@@ -324,11 +324,15 @@ class TestTheAllowedColumnRuleInsideTheChat(unittest.TestCase):
             self.assertNotIn('"rows"', answer)
 
     def test_compare_columns_refuses_the_same_columns(self):
+        """CHANGED. The column was age. The owner's veto (a) keeps a
+        characteristic of the person out of the PRIMARY key of a survey
+        file, and compare_columns reads a join column, so age is no longer
+        refused here. wage is refused for every purpose, by veto (c)."""
         answer = self.chat.dispatch("compare_columns",
                                {"file_a": "persons_jan.dta",
                                 "file_b": "persons_feb.dta",
-                                "column": "age"})
-        self.assertIn("age is refused as a key column", answer)
+                                "column": "wage"})
+        self.assertIn("wage is refused as a key column", answer)
 
     def test_set_assembly_step_refuses_the_same_columns(self):
         with redirect_stdout(io.StringIO()):

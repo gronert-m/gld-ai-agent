@@ -7,10 +7,23 @@ line, another needs the sampling unit in front of both because the
 household serial only counts inside a cluster. A rule cannot guess it.
 Measuring can prove it.
 
-So the work is split. The AGENT proposes a key. The CODE measures it and
-the code decides what a key column may be. The agent never sees a value:
-it proposes columns by name and reads back counts. It keeps going until
-the key is unique or the candidates run out.
+So the work is split three ways.
+
+  * The MODEL chooses the candidates. The opening message shows it every
+    variable of every dataset: the name, the label, the storage type,
+    whether the values are whole numbers, the distinct count, the missing
+    count and the value labels. That is metadata. The model submits, per
+    dataset, its IDENTIFICATION UNIVERSE with ``submit_universe``: the
+    variables that identify or locate a record in the sample design, each
+    with a role and a one-line reason. No word list chooses or filters a
+    candidate, and no rule fills in a dataset the model skipped.
+  * The model proposes a key inside that universe, and the CODE measures
+    it. The model never sees a data value: it proposes columns by name
+    and reads back counts.
+  * Three HARD VETOES in ``key_columns`` stop a column whatever the model
+    says, and only a person can overrule them. The overrules come in as
+    ``overrides``, a set of (dataset, column) pairs, and every place that
+    uses one marks it "person's decision".
 
 The session is bounded four ways, because an agent that cannot finish
 must not be able to spend without end:
@@ -21,6 +34,9 @@ must not be able to spend without end:
   * a wall-clock deadline,
   * a stop as soon as every dataset has a key.
 
+The universe comes from the model's own turns in the same session, so it
+adds no paid call.
+
 A dataset the agent cannot solve does not stop the rest. Its record says
 what was tried and what the duplicates were, and the plan leaves it out
 with that reason. The record's status says exactly what happened:
@@ -28,15 +44,18 @@ with that reason. The record's status says exactly what happened:
   * unique_primary_key_found: the submitted key identifies every row;
   * candidates_measured_not_unique: keys were measured and none of them
     identifies every row;
-  * no_allowed_candidate: every column was refused before anything was
-    measured, so no key could be measured at all;
-  * candidates_not_measured: allowed columns exist, and the agent
+  * no_universe_from_model: the model was unavailable, or it submitted
+    no identification universe for the dataset, so the key step stopped
+    there and no rule filled in;
+  * no_allowed_candidate: the model's universe holds no column a key may
+    use, because it is empty or a veto stops every column of it;
+  * candidates_not_measured: usable universe columns exist, and the agent
     measured none of them.
 
 The keys identify rows. The LINKS connect datasets, and they are a
 separate question. ``find_links`` proposes them in code, after the
-session, from the column names, the labels, the roles ``key_columns``
-assigns, the classification and the mappings the survey's own do-files
+session, from the universe of each dataset, the roles the model gave its
+columns, the classification and the mappings the survey's own do-files
 document. ``key_tools.measure_link`` then confirms or rejects each one
 from the data. A value overlap alone never proposes a link.
 
@@ -72,27 +91,52 @@ MAX_TOOL_ROUNDS_PER_TURN = 24
 # A belt on top of the request cap. One turn can drive many tool rounds,
 # so a session that makes no progress must also run out of turns.
 MAX_TURNS = 12
-# Two turns in a row that measure nothing and submit nothing end the
+# Two turns in a row that submit nothing and measure nothing end the
 # session. Asking a third time buys the same silence at the same price.
 MAX_IDLE_TURNS = 2
-# A dataset whose every column was refused keeps this many refusals in
-# its record, so the note can say why without listing a wide file whole.
+# A dataset whose every universe column was stopped keeps this many
+# refusals in its record, so the note can say why without listing a wide
+# universe whole.
 MAX_REFUSALS_KEPT = 10
+# How long one reason in the universe may be. One line.
+MAX_REASON = 200
 
 SYSTEM = """You find the unique ID key of each dataset in one survey.
 
-A key is the smallest set of columns whose combination appears at most
-once per row. You propose a key, the code measures it, and you read back
-counts. You never see a data value and you never need one.
+The work has two parts, and the first part is yours alone.
 
-The rule about key columns is enforced in code, not by you. A key column
-must be a sampling or an identification variable. A characteristic of the
-person - sex, age, education, employment, wages, industry, occupation,
-marital status, migration - is refused, and so is an amount of money, a
-rate, a number column with fractional values, and a column that neither
-its name nor its label explains. A refused column comes back with the
-reason and with the whole allowed list, so read the refusal rather than
-guessing again.
+1. THE IDENTIFICATION UNIVERSE. The opening message shows every variable
+   of every dataset: the name, the label, the storage type, whether the
+   values are whole numbers, the distinct count, the missing count and
+   the categories its value labels define. You never see a data value and
+   you never need one. Read all of it. Then call submit_universe once per
+   dataset with the variables that identify or locate a record in the
+   sample design: the sampling unit, the stratum, the area type
+   (municipal or non-municipal, urban or rural) when the design uses it,
+   the geography, the household serial, the interview or schedule
+   number, the visit or the round, the period, and the person's line
+   number. Add a code that joins the dataset to a lookup table of the
+   survey, such as an industry or an occupation code, when the survey
+   holds a lookup of that kind. In a lookup table, the code that
+   identifies its rows belongs to its universe. Give every variable a
+   role and a one-line reason drawn from its name, its label and its
+   categories. A name can say nothing while the label or the categories
+   say everything, so read all three. Nothing else chooses these
+   variables: no word list fills in a dataset you skip.
+
+2. THE KEY. A key is the smallest set of universe columns whose
+   combination appears at most once per row. You propose a key, the code
+   measures it, and you read back counts.
+
+Three hard vetoes are enforced in code, not by you. A characteristic of
+the person (sex, age, education, employment, wages, industry,
+occupation, marital status, migration) is never part of the primary key
+of a survey file. A column whose values are not codes is never a key. A
+label that speaks of money, an amount or a rate refuses the column. The
+opening message marks such a variable "never a key" or "never in the
+primary key". It is there for context: do not spend a measurement on
+it. A refused column comes back with the reason, so read the refusal
+rather than guessing again.
 
 A lookup table is different. The opening message names each dataset's
 role. In a lookup, a crosswalk or an aggregate table, a geography,
@@ -101,14 +145,13 @@ what such a table is for. The code still measures whether it is unique.
 
 You find the key that identifies the rows of each dataset. You do not
 decide how two datasets connect: the code proposes those links after you
-submit, and it measures them.
+submit, from the universes you gave, and it measures them.
 
 How to work:
 
-1. Start from the columns the opening message lists for the dataset. They
-   are the only candidates.
-2. Propose the smallest key that could plausibly identify a row, measure
-   it, and read the duplicates.
+1. Submit the universe of every dataset first.
+2. Propose the smallest key of universe columns that could plausibly
+   identify a row, measure it, and read the duplicates.
 3. When duplicates remain, add ONE column that could separate them and
    measure again. When a key leaves duplicates, call explain_duplicates on
    it before you guess the next column. A household file usually keys on
@@ -122,6 +165,11 @@ How to work:
    key and its duplicates are worth more than nothing.
 6. Submit for EVERY dataset. One dataset you cannot solve does not stop
    the others.
+
+A column you left out of a universe cannot be measured. When the
+duplicates tell you the universe missed a variable, call submit_universe
+again for that dataset with the whole list: the new list replaces the
+old one.
 
 compare_columns is for a column that two files both carry and that does
 not match across them. It says whether one side is text and the other a
@@ -138,6 +186,45 @@ values, and do not describe what the data says. Say what you measured."""
 
 
 TOOL_SCHEMAS = [
+    {
+        "name": "submit_universe",
+        "description": (
+            "Submit the identification universe of one dataset: every "
+            "variable that identifies or locates a record in the sample "
+            "design, and every code that joins the dataset to a lookup "
+            "table of the survey. Give each variable a role and a one-line "
+            "reason drawn from its name, its label and its categories. "
+            "Submit an empty list when no variable of the dataset "
+            "identifies a record. A new call for the same dataset replaces "
+            "the old list. Keys are measured inside this list only."),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "dataset": {"type": "string",
+                            "description": "the dataset file name"},
+                "variables": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "variable": {"type": "string",
+                                         "description": "the variable name"},
+                            "role": {"type": "string",
+                                     "enum": list(key_columns.UNIVERSE_ROLES),
+                                     "description": "what the variable is "
+                                                    "in the sample design"},
+                            "reason": {"type": "string",
+                                       "description": "one line, from its "
+                                                      "name, its label and "
+                                                      "its categories"},
+                        },
+                        "required": ["variable", "role", "reason"],
+                    },
+                    "description": "the identification universe"},
+            },
+            "required": ["dataset", "variables"],
+        },
+    },
     {
         "name": "measure_key",
         "description": (
@@ -163,7 +250,7 @@ TOOL_SCHEMAS = [
             "Returns the sizes of the duplicate groups, how many duplicate "
             "rows repeat another row whole (a record to drop, which no "
             "column can split), how many share the key only because a key "
-            "column is missing or blank in them, which allowed column not "
+            "column is missing or blank in them, which universe column not "
             "in the key yet would split the rest (in how many groups it "
             "varies and how many duplicates would remain, best first, at "
             "most 10), and in how many sampling units the duplicates sit. "
@@ -206,9 +293,9 @@ TOOL_SCHEMAS = [
         "name": "submit_key",
         "description": (
             "Submit the key for one dataset. Submit an empty column list "
-            "when no allowed key can identify a row. The code measures the "
-            "key again before it records it, so the counts in the answer "
-            "are the measured ones."),
+            "when no key of universe columns can identify a row. The code "
+            "measures the key again before it records it, so the counts in "
+            "the answer are the measured ones."),
         "input_schema": {
             "type": "object",
             "properties": {
@@ -227,13 +314,21 @@ TOOL_SCHEMAS = [
 ]
 
 
-# What a dataset's key record says happened. Four words, and the plan and
+# What a dataset's key record says happened. Five words, and the plan and
 # the screen read them. None of them claims a measurement nobody made.
 UNIQUE_KEY = "unique_primary_key_found"
 NOT_UNIQUE = "candidates_measured_not_unique"
+NO_UNIVERSE = "no_universe_from_model"
 NO_CANDIDATE = "no_allowed_candidate"
 NOT_MEASURED = "candidates_not_measured"
-KEY_STATUSES = (UNIQUE_KEY, NOT_UNIQUE, NO_CANDIDATE, NOT_MEASURED)
+KEY_STATUSES = (UNIQUE_KEY, NOT_UNIQUE, NO_UNIVERSE, NO_CANDIDATE,
+                NOT_MEASURED)
+
+# Where one entry of a universe comes from. The model names the universe.
+# A person's decision can add a column the model left out, and it lifts a
+# veto. No rule adds an entry.
+FROM_MODEL = "model"
+FROM_PERSON = "person"
 
 # What a proposed link says happened.
 NAMES_DIFFER = "join_key_names_differ"
@@ -263,20 +358,42 @@ def key_status(record: dict | None) -> str:
     return _OLD_STATUS.get(status, status or NOT_MEASURED)
 
 
+def override_pairs(overrides) -> set[tuple[str, str]]:
+    """The person's decisions as a set of (dataset, column) pairs.
+
+    Accepts pairs, two-item lists, or ``{"dataset", "column"}`` dicts, so
+    a caller can hand over what a chat or a file stored. Anything else is
+    left out.
+    """
+    pairs: set[tuple[str, str]] = set()
+    for item in overrides or ():
+        if isinstance(item, dict):
+            dataset, column = item.get("dataset"), item.get("column")
+        elif isinstance(item, (tuple, list)) and len(item) == 2:
+            dataset, column = item
+        else:
+            continue
+        if dataset and column:
+            pairs.add((str(dataset), str(column)))
+    return pairs
+
+
 class KeySession:
-    """One survey's key work: the candidates, the measurements, the caps.
+    """One survey's key work: the universes, the measurements, the caps.
 
     The session owns every rule the agent cannot be trusted with. It
-    refuses a column the allowed-column rule refuses, it counts the
-    measurements against the cap, and it measures a submitted key itself
-    rather than believing the numbers in the submission.
+    measures only columns of the universe the model submitted, it refuses
+    a column a hard veto stops unless a person overruled that veto, it
+    counts the measurements against the cap, and it measures a submitted
+    key itself rather than believing the numbers in the submission.
     """
 
     def __init__(self, reader: key_tools.DatasetReader, datasets: list[str],
                  *, max_measurements: int = MAX_MEASUREMENTS,
                  deadline_seconds: float = DEADLINE_SECONDS,
                  clock=time.monotonic, roles: dict | None = None,
-                 documented: dict | None = None) -> None:
+                 documented: dict | None = None,
+                 overrides=None) -> None:
         self.reader = reader
         self.datasets = list(datasets)
         # The role of each dataset, from the classification, and the
@@ -285,10 +402,17 @@ class KeySession:
         # before the classification is read.
         self.roles: dict[str, str] = dict(roles or {})
         self.documented: dict[str, list] = dict(documented or {})
+        # The person's decisions: (dataset, column) pairs a veto may not
+        # stop. set_overrides replaces them.
+        self.overrides: set[tuple[str, str]] = override_pairs(overrides)
         self.max_measurements = int(max_measurements)
         self.deadline_seconds = float(deadline_seconds)
         self._clock = clock
         self.started = clock()
+        # The model's universe of each dataset, in the order it named the
+        # variables. A dataset the model never answered has no entry.
+        self.universes: dict[str, list[dict[str, str]]] = {}
+        self.universe_submissions = 0
         self.measurements: dict[str, list[dict]] = {n: [] for n in datasets}
         self.submissions: dict[str, dict] = {}
         self.refusals: list[dict] = []
@@ -306,21 +430,194 @@ class KeySession:
         if documented is not None:
             self.documented = dict(documented)
 
+    def set_overrides(self, overrides) -> None:
+        """The person's decisions, as (dataset, column) pairs."""
+        self.overrides = override_pairs(overrides)
+
     def role(self, dataset: str) -> str:
         return self.roles.get(dataset, key_columns.OBSERVATIONAL)
+
+    # -- the universe ------------------------------------------------------
+
+    def has_universe(self, dataset: str) -> bool:
+        return dataset in self.universes
+
+    def _entries(self, dataset: str) -> list[dict[str, str]]:
+        """The universe of one dataset, the person's additions included.
+
+        A person's decision on a column the model left out adds it, with
+        the source "person". A dataset with no universe from the model has
+        none, whatever the person decided: the key step of that dataset
+        stops with no_universe_from_model.
+        """
+        if dataset not in self.universes:
+            return []
+        entries = [dict(entry) for entry in self.universes[dataset]]
+        named = {entry["variable"] for entry in entries}
+        present = [name for name, _ in self.reader.columns(dataset)]
+        for column in present:
+            if (dataset, column) in self.overrides and column not in named:
+                entries.append({"variable": column, "role": "",
+                                "reason": key_columns.PERSON_DECISION,
+                                "source": FROM_PERSON})
+        order = {name: index for index, name in enumerate(present)}
+        return sorted(entries, key=lambda e: order.get(e["variable"], 0))
+
+    def _entry(self, dataset: str, column: str) -> dict[str, str] | None:
+        for entry in self._entries(dataset):
+            if entry["variable"] == column:
+                return entry
+        return None
+
+    def universe_role(self, dataset: str, column: str) -> str:
+        """The role the model gave one column, or ""."""
+        return (self._entry(dataset, column) or {}).get("role", "")
+
+    def submit_universe(self, dataset: str, variables) -> str:
+        """Record the model's universe of one dataset. It replaces the old one."""
+        problem = self._check_dataset(dataset)
+        if problem:
+            return problem
+        if not isinstance(variables, list):
+            return ("submit_universe needs a list of variables, each with a "
+                    "variable, a role and a reason.")
+        present = {name for name, _ in self.reader.columns(dataset)}
+        entries: list[dict[str, str]] = []
+        problems: list[str] = []
+        seen: set[str] = set()
+        for item in variables:
+            if not isinstance(item, dict):
+                problems.append(f"{item!r} is not a variable with a role "
+                                "and a reason")
+                continue
+            name = str(item.get("variable") or item.get("name") or "")
+            role = " ".join(str(item.get("role") or "").lower().split())
+            reason = " ".join(str(item.get("reason") or "").split())
+            if name not in present:
+                problems.append(f"{name!r} is not a variable of {dataset}")
+                continue
+            if name in seen:
+                continue
+            if role not in key_columns.UNIVERSE_ROLES:
+                problems.append(f"{name}: the role {role!r} is not one of "
+                                + ", ".join(key_columns.UNIVERSE_ROLES))
+                continue
+            if not reason:
+                problems.append(f"{name}: give a one-line reason from its "
+                                "name, its label and its categories")
+                continue
+            seen.add(name)
+            entries.append({"variable": name, "role": role,
+                            "reason": reason[:MAX_REASON],
+                            "source": FROM_MODEL})
+        if variables and not entries:
+            return ("Nothing was recorded for " + dataset + ": "
+                    + "; ".join(problems) + ". Call submit_universe again "
+                    "with the whole list.")
+        self.universes[dataset] = entries
+        self.universe_submissions += 1
+        lines = [f"recorded the identification universe of {dataset}: "
+                 f"{len(entries)} variable(s)."]
+        for entry in self._entries(dataset):
+            found = self.decide(dataset, entry["variable"])
+            joins = self.decide(dataset, entry["variable"],
+                                key_columns.JOIN_KEY)
+            said = f"  {entry['variable']} [{entry['role'] or 'no role'}]"
+            if found.person_decision or joins.person_decision:
+                said += f": {key_columns.PERSON_DECISION}"
+            elif not found.allowed and not joins.allowed:
+                said += f": never a key, {found.reason}"
+            elif not found.allowed:
+                said += (f": never in its primary key, {found.reason}. It may "
+                         "still join another dataset")
+            lines.append(said)
+        if problems:
+            lines.append("Not recorded: " + "; ".join(problems) + ".")
+        missing = [name for name in self.datasets
+                   if name not in self.universes]
+        lines.append("Still without a universe: " + ", ".join(missing) + "."
+                     if missing else
+                     "Every dataset has a universe. Measure keys inside it.")
+        return "\n".join(lines)
+
+    def universe_table(self, dataset: str) -> list[dict[str, Any]]:
+        """The universe of one dataset as the record and the report hold it.
+
+        One row per variable: the variable, the role and the reason the
+        model gave, the source (model or person), the concept a link reads,
+        whether it may be part of the primary key, whether it may join,
+        the veto that stops it, and the person's decision that overruled a
+        veto. Names, roles and reasons only.
+        """
+        rows = []
+        for entry in self._entries(dataset):
+            column = entry["variable"]
+            found = self.decide(dataset, column)
+            joins = self.decide(dataset, column, key_columns.JOIN_KEY)
+            veto = ""
+            if not found.allowed:
+                veto = found.reason
+            elif not joins.allowed:
+                veto = joins.reason
+            decided = ""
+            if found.person_decision:
+                decided = found.reason
+            elif joins.person_decision:
+                decided = joins.reason
+            rows.append({
+                "variable": column,
+                "role": entry["role"],
+                "reason": entry["reason"],
+                "source": entry["source"],
+                "concept": joins.concept or found.concept,
+                "may_key": found.allowed,
+                "may_join": joins.allowed,
+                "veto": veto,
+                "person_decision": decided,
+            })
+        return rows
 
     # -- the candidates ----------------------------------------------------
 
     def decide(self, dataset: str, column: str,
                purpose: str = key_columns.PRIMARY_KEY):
-        return key_tools.decide_column(self.reader, dataset, column, purpose,
-                                       self.role(dataset),
-                                       self.documented.get(column))
+        """What the session says about one column: the vetoes, then the universe.
+
+        The vetoes come first, so the model reads why a column can never
+        be a key before it reads that the column is outside its universe.
+        A column no veto stops still needs a place in the universe.
+        """
+        entry = self._entry(dataset, column) or {}
+        found = key_tools.decide_column(
+            self.reader, dataset, column, purpose, self.role(dataset),
+            self.documented.get(column), role=entry.get("role", ""),
+            reason=entry.get("reason", ""),
+            overridden=(dataset, column) in self.overrides)
+        if not found.allowed:
+            return found
+        if dataset not in self.universes:
+            return found._replace(
+                allowed=False, role="",
+                reason="the model submitted no identification universe for "
+                       f"{dataset}, so none of its columns may be measured")
+        if not entry:
+            return found._replace(
+                allowed=False, role="",
+                reason="it is not in the identification universe the model "
+                       f"submitted for {dataset}")
+        return found
 
     def candidates(self, dataset: str) -> tuple[list, list]:
-        return key_tools.split_dataset(self.reader, dataset,
-                                       key_columns.PRIMARY_KEY,
-                                       self.role(dataset), self.documented)
+        """(the universe columns a primary key may use, the ones it may not).
+
+        In the order of the file. A column outside the universe is in
+        neither list: it was never a candidate.
+        """
+        allowed, refused = [], []
+        for entry in self._entries(dataset):
+            found = self.decide(dataset, entry["variable"])
+            (allowed if found.allowed else refused).append(found)
+        return allowed, refused
 
     def allowed_names(self, dataset: str) -> list[str]:
         return [d.column for d in self.candidates(dataset)[0]]
@@ -369,15 +666,21 @@ class KeySession:
     def _check_columns(self, dataset: str, columns: list[str],
                        purpose: str = key_columns.PRIMARY_KEY) -> str:
         """The refusal for a proposed key, or "" when every column may be
-        used. The refusal names the column, the reason, and the whole
-        allowed list."""
+        used. The refusal names the column, the reason, the rule, and the
+        universe columns a key may use."""
         frame_columns = {name for name, _ in self.reader.columns(dataset)}
         unknown = [c for c in columns if c not in frame_columns]
         if unknown:
             return (f"{dataset} has no column named "
-                    + ", ".join(sorted(unknown)) + ". The columns a key may "
-                    "use here are: "
-                    + ", ".join(self.allowed_names(dataset)) + ".")
+                    + ", ".join(sorted(unknown)) + ". The universe columns a "
+                    "key may use here are: "
+                    + (", ".join(self.allowed_names(dataset)) or "none")
+                    + ".")
+        if dataset not in self.universes:
+            return (f"{dataset} has no identification universe yet. Read its "
+                    "variables in the opening message and call "
+                    "submit_universe for it first. Keys are measured inside "
+                    "the universe only.")
         for column in columns:
             found = self.decide(dataset, column, purpose)
             if not found.allowed:
@@ -385,9 +688,11 @@ class KeySession:
                                       "reason": found.reason})
                 return (f"{column} is refused as a key column of {dataset}: "
                         f"{found.reason}.\n\n"
-                        + key_columns.describe_allowed()
-                        + f"\n\nThe columns of {dataset} a key may use: "
-                        + ", ".join(self.allowed_names(dataset)) + ".")
+                        + key_columns.describe_rule()
+                        + f"\n\nThe universe columns of {dataset} a key may "
+                          "use: "
+                        + (", ".join(self.allowed_names(dataset)) or "none")
+                        + ".")
         return ""
 
     # -- the tools ---------------------------------------------------------
@@ -428,7 +733,8 @@ class KeySession:
             return stop
         answer = key_tools.explain_duplicates(
             self.reader, dataset, key, dataset_role=self.role(dataset),
-            documented=self.documented)
+            documented=self.documented,
+            allowed=self.candidates(dataset)[0])
         self.measurement_count += 1
         answer["measurements_left"] = max(
             0, self.max_measurements - self.measurement_count)
@@ -436,7 +742,7 @@ class KeySession:
 
     def compare_columns(self, file_a: str, file_b: str, column: str,
                         column_b: str = "") -> str:
-        """One join column on each side. The rule is the join-key rule."""
+        """One join column on each side. The veto is the join-key veto."""
         column_b = str(column_b or column)
         for name in (file_a, file_b):
             problem = self._check_dataset(name)
@@ -480,7 +786,7 @@ class KeySession:
         the plan understands. Anything else falls back to the level the
         roles of the key columns imply, so the plan always has one.
         """
-        roles = [self.decide(dataset, c).role for c in columns]
+        roles = [self.universe_role(dataset, c) for c in columns]
         if str(level) not in key_columns.LEVELS:
             level = key_columns.level_of(roles)
         measured: dict[str, Any] = {"rows": 0, "distinct": 0, "duplicates": 0,
@@ -507,6 +813,8 @@ class KeySession:
             status = UNIQUE_KEY if measured["unique"] else NOT_UNIQUE
         elif self.measurements.get(dataset):
             status = NOT_UNIQUE
+        elif dataset not in self.universes:
+            status = NO_UNIVERSE
         elif not allowed:
             status = NO_CANDIDATE
         else:
@@ -516,8 +824,12 @@ class KeySession:
         # the counts above, so it does not count against the agent's cap.
         explained: dict[str, Any] = {}
         if columns and not measured["unique"]:
-            found = key_tools.explain_duplicates(self.reader, dataset,
-                                                 columns, split=False)
+            # The tool runs the vetoes again, so it needs the dataset's
+            # own role: an industry code may key an industry lookup.
+            found = key_tools.explain_duplicates(
+                self.reader, dataset, columns, split=False,
+                dataset_role=self.role(dataset), documented=self.documented,
+                allowed=allowed)
             explained = {name: found[name] for name in (
                 "exact_copies", "missing_key_collisions",
                 "missing_key_collisions_by_column", "other_collisions")}
@@ -535,6 +847,9 @@ class KeySession:
             "grain": key_columns.grain_of(str(level), role),
             "primary_key": list(columns) if unique else [],
             "link_candidates": self.link_candidates(dataset, columns),
+            # The model's identification universe, with the vetoes and the
+            # person's decisions on it. find_links reads it.
+            "universe": self.universe_table(dataset),
             "allowed_candidates": len(allowed),
             "refused_before_measurement": [
                 {"column": found.column, "reason": found.reason}
@@ -555,7 +870,7 @@ class KeySession:
 
     def link_candidates(self, dataset: str,
                         key: list[str]) -> list[dict[str, Any]]:
-        """The columns that may join another dataset, primary-key columns included.
+        """The universe columns that may join another dataset, by concept.
 
         Grouped by concept, in the order of the file: a geography code, a
         household serial, an industry code. Names only. A column in the
@@ -564,7 +879,8 @@ class KeySession:
         depend on which columns the agent happened to put in the key.
         """
         groups: dict[str, list[str]] = {}
-        for column, _ in self.reader.columns(dataset):
+        for entry in self._entries(dataset):
+            column = entry["variable"]
             found = self.decide(dataset, column, key_columns.JOIN_KEY)
             if found.allowed and found.concept:
                 groups.setdefault(found.concept, []).append(column)
@@ -574,11 +890,18 @@ class KeySession:
     def unsolved_record(self, dataset: str, reason: str) -> dict[str, Any]:
         """The record for a dataset the agent never answered.
 
-        The status is measured, not assumed: a dataset whose every column
-        was refused says so, and so does one the agent never measured.
+        The status is measured, not assumed: a dataset with no universe
+        from the model says so, a dataset whose universe holds no usable
+        column says so, and so does one the agent never measured.
         """
         record = self.record_for(dataset, [], "household", "")
-        record["note"] = reason
+        if record["status"] == NO_UNIVERSE:
+            record["note"] = ("the model submitted no identification "
+                              "universe for this dataset, so its key step "
+                              "stopped there and no rule filled in ("
+                              + reason + ")")
+        else:
+            record["note"] = reason
         return record
 
     # -- the dispatch ------------------------------------------------------
@@ -586,6 +909,9 @@ class KeySession:
     def dispatch(self, name: str, args: dict) -> str:
         self.tool_calls += 1
         try:
+            if name == "submit_universe":
+                return self.submit_universe(str(args.get("dataset", "")),
+                                            args.get("variables"))
             if name == "measure_key":
                 return self.measure_key(str(args.get("dataset", "")),
                                         args.get("columns") or [])
@@ -719,9 +1045,9 @@ def _left_options(right: str, column: str, right_role: str,
                     options[partner] = (
                         _CONCEPT,
                         f"{partner} and {column} are both "
-                        f"{here.concept.replace('_', ' ')} codes by their "
-                        f"names or labels, and {right} is classified as "
-                        f"{_role_word(right_role)}")
+                        f"{here.concept.replace('_', ' ')} codes by the "
+                        f"roles in their universes, and {right} is "
+                        f"classified as {_role_word(right_role)}")
     return options
 
 
@@ -782,10 +1108,13 @@ def find_links(reader: key_tools.DatasetReader, records: list[dict],
     The right side of a link is a dataset whose key the agent measured
     unique, with the columns it does not need dropped. The left side is a
     column the running master can hold: a column of any other dataset,
-    the master's first. Each right key column needs a partner supported
-    by its name, by a documented mapping, or by one specific concept and
-    the classification. A partner nothing supports, or two partners with
-    the same support, give ``needs_mapping_evidence`` and no join.
+    the master's first. Both sides come from the model's identification
+    universe, which each record carries: a column outside it never joins,
+    and a record without one joins nothing. Each right key column needs a
+    partner supported by its name, by a documented mapping, or by one
+    specific concept and the classification. A partner nothing supports,
+    or two partners with the same support, give ``needs_mapping_evidence``
+    and no join.
 
     Every supported link is measured with ``key_tools.measure_link`` and
     gets its status from the data. Counts, names and types only.
@@ -800,13 +1129,29 @@ def find_links(reader: key_tools.DatasetReader, records: list[dict],
         ordered.remove(master)
         ordered.insert(0, master)
     cache: dict[tuple[str, str], key_columns.Decision] = {}
+    # The universe of each dataset, as its record carries it. The model's
+    # roles name the concepts, and a person's decision lifts a veto.
+    universes = {str(record.get("dataset")):
+                 {str(row.get("variable")): row
+                  for row in record.get("universe") or []}
+                 for record in records}
 
     def decide(dataset: str, column: str) -> key_columns.Decision:
         if (dataset, column) not in cache:
-            cache[(dataset, column)] = key_tools.decide_column(
-                reader, dataset, column, key_columns.JOIN_KEY,
-                roles.get(dataset, key_columns.OBSERVATIONAL),
-                documented.get(column))
+            row = universes.get(dataset, {}).get(column)
+            if row is None:
+                cache[(dataset, column)] = key_columns.Decision(
+                    column, False, "", "it is not in the identification "
+                    f"universe of {dataset}")
+            else:
+                cache[(dataset, column)] = key_tools.decide_column(
+                    reader, dataset, column, key_columns.JOIN_KEY,
+                    roles.get(dataset, key_columns.OBSERVATIONAL),
+                    documented.get(column),
+                    role=str(row.get("role") or ""),
+                    reason=str(row.get("reason") or ""),
+                    overridden=bool(row.get("person_decision")
+                                    or row.get("source") == FROM_PERSON))
         return cache[(dataset, column)]
 
     links: list[dict[str, Any]] = []
@@ -894,42 +1239,120 @@ def find_links(reader: key_tools.DatasetReader, records: list[dict],
 # ---------------------------------------------------------------------------
 
 
-def opening_prompt(session: KeySession, survey_id: str) -> str:
-    """The first turn: the datasets and their candidate columns.
+def _cell(text: Any) -> str:
+    """One field of a view line. A bar would break the line, so it goes."""
+    return " ".join(str(text or "").split()).replace("|", "/")
 
-    Names, labels and row counts. No data value, ever: the boundary test
-    greps this text for the fixture's sentinels.
+
+def veto_mark(session: KeySession, dataset: str, column: str) -> str:
+    """What the view says about a vetoed variable, or "".
+
+    "never a key" when a veto stops the column for both purposes, and
+    "never in the primary key" when it stops only the primary key, as an
+    industry code in a survey file. A person's decision says so. The
+    mark reads the vetoes alone. It is never an opinion about whether the
+    column is a candidate: the model decides that.
     """
-    lines = [f"Survey {survey_id}. Find the unique ID key of each dataset.",
-             "", key_columns.describe_allowed(), ""]
+    overridden = (dataset, column) in session.overrides
+    decided = [key_tools.decide_column(
+        session.reader, dataset, column, purpose, session.role(dataset),
+        session.documented.get(column), overridden=overridden)
+        for purpose in key_columns.PURPOSES]
+    primary, joins = decided
+    if overridden and (primary.person_decision or joins.person_decision):
+        said = primary.reason if primary.person_decision else joins.reason
+        return said
+    if not primary.allowed and not joins.allowed:
+        return f"never a key: {primary.reason}"
+    if not primary.allowed:
+        return f"never in the primary key: {primary.reason}"
+    if not joins.allowed:
+        return f"never a join key: {joins.reason}"
+    return ""
+
+
+def view_line(entry: dict[str, Any], mark: str = "") -> str:
+    """One variable of the view, as the model reads it.
+
+    name | label | storage type | whole numbers | distinct | missing, then
+    the categories and the veto mark when there are any. Metadata and
+    counts only.
+    """
+    if entry.get("numeric"):
+        whole = {True: "whole numbers", False: "not whole numbers",
+                 None: "no value"}[entry.get("whole_numbers")]
+    else:
+        whole = "text"
+    parts = [_cell(entry["variable"]),
+             _cell(entry.get("label")) or "(no label)",
+             _cell(entry.get("storage_type")),
+             whole,
+             f"{entry.get('distinct', 0)} distinct",
+             f"{entry.get('missing', 0)} missing"]
+    categories = [_cell(text) for text in entry.get("categories") or []]
+    if categories:
+        cut = int(entry.get("categories_cut") or 0)
+        parts.append("categories: " + "; ".join(categories)
+                     + (f"; and {cut} more" if cut else ""))
+    if mark:
+        parts.append(_cell(mark))
+    return " | ".join(parts)
+
+
+def variable_view_text(session: KeySession, dataset: str) -> list[str]:
+    """The lines of one dataset's view: every variable, in file order."""
+    lines = []
+    for entry in key_tools.variable_view(session.reader, dataset):
+        mark = veto_mark(session, dataset, entry["variable"])
+        lines.append("  " + view_line(entry, mark))
+    return lines
+
+
+def opening_prompt(session: KeySession, survey_id: str) -> str:
+    """The first turn: the task, the rule, and every variable of every dataset.
+
+    Names, labels, storage types, counts and the category texts the value
+    labels define. No data value, ever: the boundary test greps this text
+    for the fixture's sentinels. No word list's opinion either: the view
+    shows no role for any variable, because the model decides the roles.
+    """
+    lines = [
+        f"Survey {survey_id}. Find the unique ID key of each dataset.",
+        "",
+        "Your first job is the identification universe of each dataset. "
+        "Read every variable below: its name, its label, its type, its "
+        "counts and its categories. Then call submit_universe once per "
+        "dataset with the variables that identify or locate a record in "
+        "the sample design, and with the codes that join the dataset to a "
+        "lookup table of the survey. Give each one a role and a one-line "
+        "reason drawn from its name, its label and its categories. Keys are "
+        "measured inside that universe only, and no rule fills in a dataset "
+        "you skip.",
+        "",
+        key_columns.describe_rule(),
+        "",
+        "Each line below reads: name | label | storage type | whole numbers "
+        "or not | distinct count | missing count, then the categories its "
+        "value labels define, then the veto when one stops the variable. "
+        "These are metadata and counts. No data value is shown.",
+        "",
+    ]
     for name in session.datasets:
         frame = session.reader.frame(name)
-        allowed, refused = session.candidates(name)
         lines.append(f"{name}: {len(frame)} rows, {len(frame.columns)} "
-                     f"columns, {len(refused)} of them refused as key "
-                     "columns.")
-        if session.role(name) != key_columns.OBSERVATIONAL:
-            lines.append("  The classification says it is "
-                         + key_columns.role_sentence(session.role(name))
-                         + ".")
-        if allowed:
-            lines.append("  candidate key columns:")
-            for found in allowed:
-                labels = dict(session.reader.columns(name))
-                label = labels.get(found.column, "")
-                shown = f" - {label}" if label else ""
-                lines.append(f"    {found.column} [{found.role}]{shown}")
-        else:
-            lines.append("  no candidate key column: every column is "
-                         "refused.")
+                     "variables.")
+        lines.append("  The classification says it is "
+                     + key_columns.role_sentence(session.role(name)) + ".")
+        lines += variable_view_text(session, name)
         lines.append("")
     lines += [
         f"Caps: at most {session.max_measurements} key measurements for the "
         "whole survey. Each measure_key and each explain_duplicates call "
         "counts one. Measure, do not guess.",
         "",
-        "Work dataset by dataset. Call submit_key once per dataset, and "
-        "stop when every dataset is submitted."]
+        "Call submit_universe for every dataset first. Then work dataset by "
+        "dataset. Call submit_key once per dataset, and stop when every "
+        "dataset is submitted."]
     return "\n".join(lines)
 
 
@@ -938,6 +1361,13 @@ def nudge(session: KeySession) -> str:
     stop = session.budget_note()
     if stop:
         return stop
+    missing = [name for name in session.open_datasets()
+               if not session.has_universe(name)]
+    if missing:
+        return ("Still without an identification universe: "
+                + ", ".join(missing) + ". Call submit_universe for each of "
+                "them first, then measure keys inside it. A dataset with no "
+                "universe gets no key.")
     return ("Still open: " + ", ".join(session.open_datasets())
             + ". Measure the next candidate key, then call submit_key for "
               "each of them. Submit the best key you have even when it "
@@ -961,7 +1391,7 @@ def build_runner(provider: str, tools, dispatch):
     import readiness_chat  # noqa: PLC0415
 
     # This mount has no keyboard, so a tool that waits for a typed yes
-    # would hang the step. None of the four waits; the guard says so.
+    # would hang the step. None of the five waits; the guard says so.
     readiness_chat.assert_no_gated_tools(tools)
     return readiness_chat.build_runner(provider, SYSTEM, tools, dispatch)
 
@@ -975,17 +1405,25 @@ def _requests_of(runner) -> int:
 
 def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
                   max_requests: int = MAX_REQUESTS,
-                  max_turns: int = MAX_TURNS) -> dict[str, Any]:
+                  max_turns: int = MAX_TURNS,
+                  overrides=None) -> dict[str, Any]:
     """One bounded session over every dataset of one survey.
 
     The caller builds the session first, because the runner needs the
     session's tools and its dispatch before the first request.
 
+    ``overrides`` is the person's decisions, a set of (dataset, column)
+    pairs a veto may not stop. None keeps the ones the session holds.
+
     Returns the per-dataset records and what the session spent. A model
     failure ends the session and keeps every record already submitted:
-    the datasets that were solved stay solved.
+    the datasets that were solved stay solved. A dataset the model gave
+    no universe gets the status no_universe_from_model, and no rule
+    fills in.
     """
     datasets = session.datasets
+    if overrides is not None:
+        session.set_overrides(overrides)
     session.requests_left = lambda: max_requests - _requests_of(runner)
     result: dict[str, Any] = {"survey": survey_id, "datasets": [],
                               "errors": [], "turns": 0, "requests": 0,
@@ -1013,7 +1451,8 @@ def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
             result["stop_reason"] = (f"the time limit of "
                                      f"{int(session.deadline_seconds)}s")
             break
-        before = (len(session.submissions), session.measurement_count)
+        before = (len(session.submissions), session.measurement_count,
+                  session.universe_submissions)
         try:
             runner.run_turn(text)
         except Exception as exc:  # noqa: BLE001 - one row, never a crash
@@ -1021,7 +1460,8 @@ def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
             result["stop_reason"] = "the model call failed"
             break
         result["turns"] += 1
-        if (len(session.submissions), session.measurement_count) == before:
+        if (len(session.submissions), session.measurement_count,
+                session.universe_submissions) == before:
             idle += 1
             if idle >= MAX_IDLE_TURNS:
                 result["stop_reason"] = ("the agent stopped measuring and "
@@ -1046,6 +1486,12 @@ def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
     result["measurements"] = session.measurement_count
     result["seconds"] = round(session.elapsed(), 2)
     result["refusals"] = session.refusals
+    result["no_universe_from_model"] = [
+        name for name in datasets if not session.has_universe(name)]
+    result["person_decisions"] = [
+        {"dataset": dataset, "column": column,
+         "decision": key_columns.PERSON_DECISION}
+        for dataset, column in sorted(session.overrides)]
     if result["errors"]:
         result["status"] = "failed"
     elif any(not r["key"] for r in result["datasets"]):

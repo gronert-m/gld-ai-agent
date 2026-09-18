@@ -1,13 +1,20 @@
 """Tests for the bounded key agent. No model and no network anywhere.
 
-Every test drives the REAL session, the real allowed-column rule, the
-real measurements and the real caps. Only the thing that would cost money
-is replaced: a scripted fake stands where the chat runner stands.
+Every test drives the REAL session, the real vetoes, the real
+measurements and the real caps. Only the thing that would cost money is
+replaced: a scripted fake stands where the chat runner stands.
 
-The fake that matters is agent_fakes.GreedySearch. It grows a key one
-allowed column at a time until the key is unique, which is exactly what
-the prompt asks a model to do, so a test that passes with it proves the
-tools can FIND a key and not only refuse a bad one.
+The fake that matters is agent_fakes.GreedySearch. It submits the
+universe a careful reader would, then grows a key one universe column at
+a time until the key is unique, which is exactly what the prompt asks a
+model to do, so a test that passes with it proves the tools can FIND a
+key and not only refuse a bad one.
+
+CHANGED, for the file. A session now measures nothing before the model
+submits the dataset's identification universe. The tests that call a
+tool by hand submit the careful reader's universe first, through
+``with_universe``. That changes their setup, not what they assert, unless
+a test says otherwise.
 """
 from __future__ import annotations
 
@@ -40,6 +47,15 @@ class Clock:
 def session_for(stata_dir, **options) -> key_agent.KeySession:
     reader = key_tools.DatasetReader(stata_dir)
     return key_agent.KeySession(reader, reader.names(), **options)
+
+
+def with_universe(session: key_agent.KeySession) -> key_agent.KeySession:
+    """The session after the scripted agent submitted every universe."""
+    for name in session.datasets:
+        session.dispatch("submit_universe", {
+            "dataset": name,
+            "variables": fakes.careful_universe(session, name)})
+    return session
 
 
 class TestTheSearch(unittest.TestCase):
@@ -135,7 +151,7 @@ class TestTheSearch(unittest.TestCase):
             self.assertTrue(found[name]["unique"], name)
 
     def test_the_level_falls_back_when_the_agent_names_a_word_of_its_own(self):
-        session = session_for(fixtures.stata_dir(self.four))
+        session = with_universe(session_for(fixtures.stata_dir(self.four)))
         session.dispatch("submit_key", {"dataset": "persons_jan.dta",
                                         "columns": ["hhid", "pid"],
                                         "level": "whatever"})
@@ -156,7 +172,26 @@ class TestTheRuleIsEnforcedInCode(unittest.TestCase):
         cls._tmp.cleanup()
 
     def setUp(self):
-        self.session = session_for(fixtures.stata_dir(self.survey))
+        self.session = with_universe(
+            session_for(fixtures.stata_dir(self.survey)))
+
+    def test_nothing_is_measured_before_the_universe(self):
+        session = session_for(fixtures.stata_dir(self.survey))
+        answer = session.dispatch("measure_key", {
+            "dataset": "persons_jan.dta", "columns": ["hhid", "pid"]})
+        self.assertIn("no identification universe yet", answer)
+        self.assertIn("submit_universe", answer)
+        self.assertEqual(0, session.measurement_count)
+
+    def test_a_column_outside_the_universe_is_never_measured(self):
+        """No veto stops ``contact``, a text note. The model left it out
+        of the universe, so it cannot enter a key."""
+        answer = self.session.dispatch(
+            "measure_key", {"dataset": "persons_jan.dta",
+                            "columns": ["hhid", "contact"]})
+        self.assertIn("contact is refused", answer)
+        self.assertIn("not in the identification universe", answer)
+        self.assertEqual(0, self.session.measurement_count)
 
     def test_a_refused_column_is_never_measured(self):
         answer = self.session.dispatch(
@@ -278,6 +313,10 @@ class TestTheCaps(unittest.TestCase):
         self.assertEqual("failed", result["status"])
         self.assertIn("the gateway said no", result["errors"][0])
         self.assertEqual(4, len(result["datasets"]))
+        # The model never answered, so no dataset has a universe, and no
+        # rule filled one in.
+        self.assertEqual({"no_universe_from_model"},
+                         {r["status"] for r in result["datasets"]})
 
     def test_the_caps_are_the_numbers_angelo_named(self):
         self.assertEqual(40, key_agent.MAX_REQUESTS)
@@ -309,12 +348,25 @@ class TestTheBoundary(unittest.TestCase):
     def test_no_sentinel_reaches_the_opening_prompt(self):
         session = session_for(fixtures.stata_dir(self.survey))
         text = key_agent.opening_prompt(session, "ASM_2026_LFS")
+        # The guard is worth nothing if the prompt left the columns out
+        # whose data hold the sentinels.
+        self.assertIn("contact | Contact note", text)
+        self.assertIn("wage | Monthly wage", text)
+        self.assertIn("hh_note | Address note", text)
+        text = key_agent.opening_prompt(session, "ASM_2026_LFS")
         self.assertNotIn(fixtures.SENTINEL_TEXT, text)
         self.assertNotIn(str(fixtures.SENTINEL_NUMBER), text)
 
     def test_no_sentinel_reaches_a_tool_answer(self):
         session = session_for(fixtures.stata_dir(self.survey))
         answers = [
+            session.dispatch("submit_universe", {
+                "dataset": "persons_jan.dta",
+                "variables": fakes.careful_universe(session,
+                                                    "persons_jan.dta")}),
+            session.dispatch("submit_universe", {
+                "dataset": "hh.dta",
+                "variables": fakes.careful_universe(session, "hh.dta")}),
             session.dispatch("measure_key", {"dataset": "persons_jan.dta",
                                              "columns": ["hhid", "pid"]}),
             session.dispatch("compare_columns", {"file_a": "persons_jan.dta",
@@ -328,15 +380,25 @@ class TestTheBoundary(unittest.TestCase):
             self.assertNotIn(fixtures.SENTINEL_TEXT, answer)
             self.assertNotIn(str(fixtures.SENTINEL_NUMBER), answer)
 
-    def test_the_prompt_names_the_columns_and_their_roles_only(self):
+    def test_the_prompt_shows_every_variable_and_no_role(self):
+        """CHANGED. At 1b1a186 the prompt listed only the columns the
+        allow list let through, each with the role the list read
+        ("hhid [household]"), and it hid a refused column behind a count.
+        The owner asked that the model read every variable and choose the
+        universe itself. So the prompt now shows every variable with its
+        metadata, the vetoed ones marked, and no role at all."""
         session = session_for(fixtures.stata_dir(self.survey))
         text = key_agent.opening_prompt(session, "ASM_2026_LFS")
-        self.assertIn("hhid [household]", text)
-        self.assertIn("pid [person line]", text)
-        self.assertIn("month [period]", text)
-        # A refused column is counted, never listed by name.
-        self.assertNotIn("empstat", text)
-        self.assertIn("refused as key columns", text)
+        self.assertIn("hhid | Household identifier | double | whole numbers "
+                      "| 60 distinct | 0 missing", text)
+        self.assertIn("empstat | Employment status", text)
+        self.assertIn("categories: 1 = Employed; 2 = Unemployed; "
+                      "3 = Out of labor force", text)
+        self.assertIn("never in the primary key: the name says it is the "
+                      "employment of the person", text)
+        for tag in ("[household]", "[person line]", "[period]",
+                    "candidate key columns", "refused as key columns"):
+            self.assertNotIn(tag, text)
 
     def test_the_mount_carries_no_tool_that_waits_for_a_keyboard(self):
         """The session is headless. A gated tool would hang the step."""
@@ -345,13 +407,14 @@ class TestTheBoundary(unittest.TestCase):
 
         readiness_chat.assert_no_gated_tools(key_agent.TOOL_SCHEMAS)
 
-    def test_the_agent_has_exactly_four_tools(self):
-        """CHANGED. The list was measure_key, compare_columns and
-        submit_key. Angelo asked for explain_duplicates, so the agent can
-        look into the duplicates a key leaves before it guesses the next
-        column. The test still holds the whole list exactly."""
-        self.assertEqual(["measure_key", "explain_duplicates",
-                          "compare_columns", "submit_key"],
+    def test_the_agent_has_exactly_five_tools(self):
+        """CHANGED. The list was measure_key, explain_duplicates,
+        compare_columns and submit_key. The owner asked that the model
+        choose the candidate universe, so submit_universe comes first.
+        The test still holds the whole list exactly."""
+        self.assertEqual(["submit_universe", "measure_key",
+                          "explain_duplicates", "compare_columns",
+                          "submit_key"],
                          [t["name"] for t in key_agent.TOOL_SCHEMAS])
 
     def test_an_unknown_tool_is_answered_and_never_raises(self):
@@ -378,7 +441,7 @@ class TestExplainDuplicatesInTheAgent(unittest.TestCase):
         self.assertIn("before you guess the next column", key_agent.SYSTEM)
 
     def test_the_agent_reads_the_answer(self):
-        session = session_for(self.stata)
+        session = with_universe(session_for(self.stata))
         answer = json.loads(session.dispatch(
             "explain_duplicates", {"dataset": "roster.dta",
                                    "key": ["psu", "hhno"]}))
@@ -387,7 +450,7 @@ class TestExplainDuplicatesInTheAgent(unittest.TestCase):
                          answer["columns_that_would_split_them"][0]["column"])
 
     def test_each_call_counts_against_the_measurement_cap(self):
-        session = session_for(self.stata, max_measurements=2)
+        session = with_universe(session_for(self.stata, max_measurements=2))
         call = {"dataset": "roster.dta", "key": ["psu", "hhno"]}
         first = json.loads(session.dispatch("explain_duplicates", call))
         self.assertEqual(1, first["measurements_left"])
@@ -400,7 +463,7 @@ class TestExplainDuplicatesInTheAgent(unittest.TestCase):
             "measure_key", {"dataset": "roster.dta", "columns": ["psu"]}))
 
     def test_a_refused_column_is_refused_with_the_same_refusal(self):
-        session = session_for(self.stata)
+        session = with_universe(session_for(self.stata))
         answer = session.dispatch("explain_duplicates",
                                   {"dataset": "roster.dta",
                                    "key": ["psu", "age"]})
@@ -414,7 +477,7 @@ class TestExplainDuplicatesInTheAgent(unittest.TestCase):
                             "columns": ["psu", "age"]}))
 
     def test_no_sentinel_reaches_the_answer(self):
-        session = session_for(self.stata)
+        session = with_universe(session_for(self.stata))
         answers = [session.dispatch(
             "explain_duplicates", {"dataset": "roster.dta", "key": key})
             for key in (["psu"], ["psu", "hhno"], ["psu", "hhno", "line"])]
@@ -428,7 +491,7 @@ class TestExplainDuplicatesInTheAgent(unittest.TestCase):
     def test_the_submitted_record_says_why_the_duplicates_are_there(self):
         """The plan's note reads this field. It is the code's own
         measurement, so it costs the agent no measurement."""
-        session = session_for(self.stata)
+        session = with_universe(session_for(self.stata))
         session.dispatch("submit_key", {"dataset": "roster.dta",
                                         "columns": ["psu", "hhno", "line"],
                                         "level": "person"})
@@ -442,7 +505,7 @@ class TestExplainDuplicatesInTheAgent(unittest.TestCase):
 
     def test_a_unique_key_carries_no_explanation(self):
         survey = fixtures.build(Path(self._tmp.name) / "plain")
-        session = session_for(fixtures.stata_dir(survey))
+        session = with_universe(session_for(fixtures.stata_dir(survey)))
         session.dispatch("submit_key", {"dataset": "hh.dta",
                                         "columns": ["hhid"],
                                         "level": "household"})
