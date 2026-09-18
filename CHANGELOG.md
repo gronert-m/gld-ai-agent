@@ -17,6 +17,100 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-18: The assembly step tells a primary key from a join key
+
+**Commit:** (stamped on the next push)
+
+**What changed.** The assembly step now treats two jobs of a key as two
+things. A [primary key](GLOSSARY.md) identifies the rows inside one
+dataset. A [join key](GLOSSARY.md) connects two datasets, may repeat on
+one side, and may carry another name on each side.
+
+- The key rule reads the purpose of the key and the role of the dataset.
+  An industry, occupation or education code never identifies a person,
+  but it may key a [lookup table](GLOSSARY.md) of its own kind and join a
+  survey file to it. The GLD geography names `subnatid1`, `subnatid2`
+  and the rest are geography, and `subnatid2_prev` is the previous coding
+  of level 2.
+- GLD labels name an industry or an occupation code by its job, as in
+  "ISIC code of primary job 7 day recall" or "Branch of economic
+  activity". The words job, work and activity in such a label now say
+  which job the code describes, and they no longer refuse the code as the
+  employment of the person. Words about the employment itself still
+  refuse a column: "hours worked", "employment status" and "type of
+  employment" are characteristics, not codes. An education code does not
+  get this reading, because education describes the person and not a
+  job.
+- The prep chat reads a key that identifies rows with the primary-key
+  rule, in the role of the dataset. That is the key of an append, and the
+  key of a merge on the side that the measured join shows is unique. A
+  person cannot make an education code part of a person's key this way,
+  but an industry code still joins an industry lookup.
+- The label now wins over an identifier-like name. A label that names an
+  amount of money, a rate, a currency or a characteristic of the
+  dwelling refuses the column. The currency names come from the ISO 4217
+  list in `currency_names.yaml`. The values count too, in any language:
+  a number column with a fractional value, or with values that read as a
+  continuous quantity, is refused as a key.
+- The classification has seven new words for tables that are not survey
+  modules: `lookup`, `crosswalk`, `geography-lookup`, `industry-lookup`,
+  `occupation-lookup`, `education-lookup` and `aggregate`. Such a table
+  is never the master while a survey file exists.
+- The step proposes a [link](GLOSSARY.md) between differently named
+  columns only with evidence: the same name, a line of the survey's own
+  harmonization do-file such as `gen subnatid2 = cwd` ([mapping
+  evidence](GLOSSARY.md)), or one specific code on both sides of a
+  classified lookup. The do-files are read, never changed, and nothing
+  outside the survey folder is read. A new free tool, `measure_link`,
+  counts a candidate join on both sides, and every m:m join is refused.
+- The plan stores the master's key columns and the using file's key
+  columns apart. The run and `assembly.do` rename the using file's key to
+  the master's name before the merge, so Stata gives the run's result.
+- Every status says what really happened: `unique_primary_key_found`,
+  `candidates_measured_not_unique`, `no_allowed_candidate` or
+  `candidates_not_measured` for a dataset, and `join_key_names_differ`,
+  `no_value_overlap`, `unsafe_many_to_many` or `needs_mapping_evidence`
+  for a link.
+
+**Why.** On a THA survey the step said that `changwad_subnatid2_prev.dta`
+had "no unique ID key ... so there is nothing to join on". That was not
+true. The rule refused both of its columns before anything was measured,
+and the plan could only join columns with the same name, so it could not
+join the survey's `cwd` to the crosswalk's `subnatid2`. The rule also
+read `baht`, a wage per hour or month, as a period, and `house`, a rent
+in baht, as a household identifier.
+
+**What you will see.** On a survey like that one the table shows a step
+such as `cwd = subnatid2` with a note that gives the do-file line and the
+overlap measured before the plan. A dataset left out of the plan says its
+status in its note, and the note never claims a measurement nobody made.
+The prep chat has `measure_link`, `compare_columns` takes a second column
+name, and `set_assembly_step` takes `using_key` for the using file's key
+columns. The classification asks the model again once for each survey,
+because its word list changed.
+
+**A note on the tests.** 94 tests were added in
+`Codes/assembly/tests/test_primary_and_join_keys.py`. One of them holds
+that a column in a dataset's primary key is still offered as a link
+candidate, so the cwd link does not depend on which columns the agent
+put in the key. Sixteen of them
+cover the job labels and the prep chat keys, and one checks that the
+plan and the do-file write "an industry table" and "an occupation
+table". The GLD job labels join a
+survey file and key their own lookup, but they never key a survey file.
+A person file with those labels joins an industry lookup and an
+occupation lookup m:1. The chat refuses an education code in the key of
+an append and in the key of a 1:1 merge of two person files, and it
+refuses an occupation code as the key of a household master in a 1:m
+merge. It still accepts a key of identifiers, a household key in a 1:m
+merge, and a lookup join on an industry code. Two assertions in `Codes/assembly/tests/test_key_agent.py`
+changed. A dataset whose measured key leaves duplicates now reports
+`candidates_measured_not_unique`, where it said `duplicates_left` or
+`no_key_found` before, because the owner's specification names the
+statuses.
+
+---
+
 ## 2026-09-18: The label step no longer fails on every dataset after the long-path fix
 
 **What changed.** The label step and the profile build load their path

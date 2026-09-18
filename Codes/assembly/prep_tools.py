@@ -10,9 +10,10 @@ The tools split in two, and the split is the whole point of this module.
 READ AND MEASURE. Free, local and silent. ``read_classification`` and
 ``read_assembly_plan`` read the two tables. ``describe_datasets`` says
 what columns each dataset holds and what one of its rows is.
-``measure_key``, ``explain_duplicates`` and ``compare_columns`` are the
-three counting tools of ``key_tools``, behind the allowed-column rule of
-``key_columns``. No data value is ever returned by any of them.
+``measure_key``, ``explain_duplicates``, ``compare_columns`` and
+``measure_link`` are the counting tools of ``key_tools``, behind the
+allowed-column rule of ``key_columns``. No data value is ever returned by
+any of them.
 
 CHANGE AND WRITE. Each one prints the exact change and waits for the
 person at the keyboard to type yes. ``set_assembly_step`` changes a key,
@@ -61,8 +62,10 @@ for _folder in (HERE, CODES / "readiness"):
 
 import assembly  # noqa: E402
 import dataset_classification as dc  # noqa: E402
+import key_agent  # noqa: E402
 import key_columns  # noqa: E402
 import key_tools  # noqa: E402
+import link_evidence  # noqa: E402
 import runlog  # noqa: E402
 import stata_exec  # noqa: E402
 import ui  # noqa: E402
@@ -125,14 +128,38 @@ sampling unit, the stratum, the geography, the household serial, the
 schedule or interview number, the visit or round, the period slice, and
 the roster line number inside the household. A characteristic of the
 person is never a key column: sex, age, education, employment, wages,
-industry, occupation, marital status, migration. A column that neither
-its name nor its label explains is refused too. The rule is enforced in
-code, not by you. A refused column comes back with the reason and the
-whole allowed list, so read the refusal instead of guessing again.
+industry, occupation, marital status, migration. An amount of money, a
+rate, a characteristic of the dwelling and a number column with
+fractional values are refused too, whatever the column name says. A
+column that neither its name nor its label explains is refused too. The
+rule is enforced in code, not by you. A refused column comes back with
+the reason and the whole allowed list, so read the refusal instead of
+guessing again.
+
+A PRIMARY KEY AND A JOIN KEY ARE TWO THINGS. A primary key identifies the
+rows of one dataset. A join key connects two datasets and may repeat on
+the master's side. An industry, occupation or education code never
+identifies a person, but it may key a lookup table of its kind and join a
+survey file to that lookup. measure_key and explain_duplicates check a
+primary key, in the dataset's role from the classification.
+compare_columns and measure_link check a join key.
+
+A JOIN KEY MAY CARRY ANOTHER NAME ON EACH SIDE. The plan shows such a step
+as "dist_code = subnatid2": the master's column, then the using file's. The
+code proposes such a link only with evidence: the same name, a line of a
+harmonization do-file that maps one column to the other, or one specific
+code concept on both sides of a lookup the classification names. A value
+overlap alone is never evidence. read_assembly_plan lists every proposed
+link with its status: join_key_names_differ or join_key_names_match for a
+confirmed link, and needs_mapping_evidence, no_value_overlap or
+unsafe_many_to_many for one the plan did not make. Measure a link with
+measure_link before you propose it, and put it in the plan with
+set_assembly_step, giving key for the master's columns and using_key for
+the using file's.
 
 MEASURE BEFORE YOU PROPOSE, AND MEASURE WITH PYTHON. describe_datasets,
-measure_key, explain_duplicates, compare_columns and profile_dataset are
-free, local and silent: they return counts, column types and yes/no
+measure_key, explain_duplicates, compare_columns, measure_link and
+profile_dataset are free, local and silent: they return counts, column types and yes/no
 answers, and never a data value. They ask the person nothing, so use them
 as often as the question needs. read_pipeline_file shows how a step
 works. Say what you measured.
@@ -214,6 +241,7 @@ def fingerprint(plan: dict) -> str:
         "steps": [
             {"n": step.get("n"), "operation": step.get("operation"),
              "input": step.get("input"), "key": list(step.get("key") or []),
+             **_extra_shape(step),
              "expected": step.get("expected"),
              "fixes": [{"column": fix.get("column"),
                         "width": fix.get("width"),
@@ -229,6 +257,23 @@ def fingerprint(plan: dict) -> str:
     }
     text = json.dumps(shape, sort_keys=True, default=str)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _extra_shape(step: dict) -> dict:
+    """The fields a step adds to the fingerprint only when they are used.
+
+    A step that joins on the same names on both sides and drops nothing
+    gives the fingerprint it gave before a key could carry two names, so
+    a plan written then does not read as stale now.
+    """
+    extra: dict = {}
+    left, right = assembly.step_keys(step)
+    if right != left:
+        extra["right_key"] = right
+    dropped = list(step.get("using_columns_dropped") or [])
+    if dropped:
+        extra["using_columns_dropped"] = dropped
+    return extra
 
 
 def _renumber(steps: list[dict]) -> list[dict]:
@@ -271,11 +316,13 @@ def rebuild_step_details(plan: dict, reader) -> None:
             step["fixes"] = assembly._type_fixes(reader, name, columns,
                                                  source_of)
             continue
-        shared = list(step["key"])
-        both = [c for c in here if c in source_of and c not in shared]
-        step.update(assembly._fillable_columns(reader, name, both, source_of))
-        step["fixes"] = assembly._type_fixes(reader, name, shared, source_of)
-        for column in here:
+        left, right = assembly.step_keys(step)
+        step["key"] = list(left)
+        step["left_key"] = list(left)
+        step["right_key"] = list(right)
+        step.update(assembly.merge_details(reader, name, left, right,
+                                           source_of))
+        for column in assembly.using_columns(step, reader):
             source_of.setdefault(column, name)
     assembly._carry_fixes(steps, reader)
 
@@ -364,8 +411,56 @@ class PrepTools:
             else find_stata_dir(self.root)
         self._reader = reader
         self._log = None
+        self._documented: dict | None = None
 
     # -- the pieces --------------------------------------------------------
+
+    def roles(self) -> dict[str, str]:
+        """The role of each dataset, from the classification on disk.
+
+        Read again only when the file changes, because the key rule asks
+        for the role of every column it decides.
+        """
+        path = self._path(dc.JSON_NAME)
+        try:
+            stamp = path.stat().st_mtime_ns if path else None
+        except OSError:
+            stamp = None
+        cached = getattr(self, "_roles_cache", None)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+        blob, _ = self._load_report(dc.JSON_NAME)
+        roles: dict[str, str] = {}
+        if blob and blob.get("status") == "classified":
+            try:
+                roles = key_agent.dataset_roles(blob)
+            except Exception:  # noqa: BLE001 - an unreadable table is no role
+                roles = {}
+        self._roles_cache = (stamp, roles)
+        return roles
+
+    def role(self, dataset: str) -> str:
+        return self.roles().get(dataset, key_columns.OBSERVATIONAL)
+
+    def documented(self) -> dict:
+        """The documented partners of each column, from the survey's do-files.
+
+        Read once per chat, read-only, inside the survey folder.
+        """
+        if self._documented is None:
+            try:
+                self._documented = link_evidence.partners(
+                    link_evidence.mappings(self.root))
+            except Exception:  # noqa: BLE001 - no evidence is no partner
+                self._documented = {}
+        return self._documented
+
+    def decide(self, dataset: str, column: str,
+               purpose: str = key_columns.PRIMARY_KEY):
+        """The key rule for one column, as the key step applies it."""
+        return key_tools.decide_column(self.reader(), dataset, column,
+                                       purpose, self.role(dataset),
+                                       self.documented().get(column))
 
     def reader(self):
         if self._reader is None:
@@ -504,6 +599,9 @@ class PrepTools:
             "steps": [
                 {"n": step.get("n"), "operation": step.get("operation"),
                  "input": step.get("input"), "key": step.get("key") or [],
+                 "left_key": assembly.step_keys(step)[0],
+                 "right_key": assembly.step_keys(step)[1],
+                 "link_evidence": (step.get("link") or {}).get("evidence"),
                  "expected": step.get("expected"),
                  "level": step.get("level"),
                  "reason": step.get("reason"),
@@ -515,11 +613,27 @@ class PrepTools:
                 {"dataset": record.get("dataset"),
                  "key": record.get("key") or [],
                  "level": record.get("level"),
+                 "grain": record.get("grain") or record.get("level"),
+                 "dataset_role": record.get("dataset_role")
+                 or key_columns.OBSERVATIONAL,
+                 "primary_key": record.get("primary_key") or [],
+                 "link_candidates": record.get("link_candidates") or [],
                  "unique": record.get("unique"),
                  "rows": record.get("rows"),
                  "duplicates": record.get("duplicates"),
-                 "status": record.get("status")}
+                 "status": key_agent.key_status(record)}
                 for record in blob.get("keys") or []],
+            "links": [
+                {"left_dataset": link.get("left_dataset"),
+                 "left_key": link.get("left_key") or [],
+                 "right_dataset": link.get("right_dataset"),
+                 "right_key": link.get("right_key") or [],
+                 "expected_cardinality": link.get("expected_cardinality"),
+                 "evidence": link.get("evidence"),
+                 "status": link.get("status"),
+                 "reason": link.get("reason"),
+                 "measured": link.get("measured") or {}}
+                for link in blob.get("links") or []],
             "run": {k: v for k, v in (blob.get("run") or {}).items()
                     if k != "steps"},
             "assembled_dataset": blob.get("saved") or "not saved",
@@ -562,21 +676,28 @@ class PrepTools:
             record = by_key.get(name) or {}
             columns = []
             for column, label in self.reader().columns(name)[:MAX_COLUMNS_SHOWN]:
-                found = key_columns.decide(column, label)
+                found = self.decide(name, column)
+                joins = self.decide(name, column, key_columns.JOIN_KEY)
                 entry_column = {
                     "column": column,
                     "label": label,
                     "dtype": str(frame[column].dtype),
                     "a_key_may_use_it": found.allowed,
+                    "a_join_key_may_use_it": joins.allowed,
                 }
                 if found.allowed:
                     entry_column["role"] = found.role
                 else:
                     entry_column["why_not"] = found.reason
+                if joins.allowed:
+                    entry_column["concept"] = joins.concept
+                    if not found.allowed:
+                        entry_column["join_role"] = joins.role
                 columns.append(entry_column)
             entry = {
                 "dataset": name,
                 "is_the_master": name == master,
+                "dataset_role": self.role(name),
                 "rows": int(len(frame)),
                 "columns": int(len(frame.columns)),
                 "level": record.get("level") or "not measured yet",
@@ -603,8 +724,11 @@ class PrepTools:
                     "are: " + ", ".join(names) + ".")
         return ""
 
-    def allowed_names(self, dataset: str) -> list[str]:
-        allowed, _ = key_columns.split_columns(self.reader().columns(dataset))
+    def allowed_names(self, dataset: str,
+                      purpose: str = key_columns.PRIMARY_KEY) -> list[str]:
+        allowed, _ = key_tools.split_dataset(self.reader(), dataset, purpose,
+                                             self.role(dataset),
+                                             self.documented())
         return [found.column for found in allowed]
 
     def _master_size(self, plan: dict) -> tuple[int, int]:
@@ -621,29 +745,32 @@ class PrepTools:
             return 0, 0
         return int(len(frame)), int(len(frame.columns))
 
-    def _check_columns(self, dataset: str, columns: list[str]) -> str:
+    def _check_columns(self, dataset: str, columns: list[str],
+                       purpose: str = key_columns.PRIMARY_KEY) -> str:
         """The refusal for a candidate key, or "" when every column may be
         used.
 
         The same rule the key step enforces: ``key_columns.decide`` on the
-        name AND the label of every column. A characteristic of the person
-        can never enter a key, whatever the counts would say.
+        name, the label and the values of every column, for the purpose
+        of the key and in the dataset's role. A characteristic of the
+        person can never enter a key, whatever the counts would say.
         """
         labels = dict(self.reader().columns(dataset))
         unknown = [c for c in columns if c not in labels]
         if unknown:
             return (f"{dataset} has no column named "
                     + ", ".join(sorted(unknown)) + ". The columns a key may "
-                    "use here are: " + ", ".join(self.allowed_names(dataset))
-                    + ".")
+                    "use here are: "
+                    + ", ".join(self.allowed_names(dataset, purpose)) + ".")
         for column in columns:
-            found = key_columns.decide(column, labels.get(column, ""))
+            found = self.decide(dataset, column, purpose)
             if not found.allowed:
                 return (f"{column} is refused as a key column of {dataset}: "
                         f"{found.reason}.\n\n"
                         + key_columns.describe_allowed()
                         + f"\n\nThe columns of {dataset} a key may use: "
-                        + ", ".join(self.allowed_names(dataset)) + ".")
+                        + ", ".join(self.allowed_names(dataset, purpose))
+                        + ".")
         return ""
 
     def measure_key(self, dataset: str, columns: list[str]) -> str:
@@ -671,27 +798,66 @@ class PrepTools:
         problem = self._check_columns(dataset, key)
         if problem:
             return problem
-        answer = key_tools.explain_duplicates(self.reader(), dataset, key)
+        answer = key_tools.explain_duplicates(
+            self.reader(), dataset, key, dataset_role=self.role(dataset),
+            documented=self.documented())
         return _capped(json.dumps(answer, indent=2, default=str))
 
-    def compare_columns(self, file_a: str, file_b: str, column: str) -> str:
-        """What one column looks like on each side of a join. Counts only."""
+    def compare_columns(self, file_a: str, file_b: str, column: str,
+                        column_b: str = "") -> str:
+        """What one join column looks like on each side. Counts only.
+
+        ``column_b`` names the column in ``file_b`` when it carries
+        another name there.
+        """
+        column_b = str(column_b or column)
         for name in (file_a, file_b):
             problem = self._check_dataset(name)
             if problem:
                 return problem
-        for name in (file_a, file_b):
-            problem = self._check_columns(name, [str(column)])
+        for name, one in ((file_a, str(column)), (file_b, column_b)):
+            problem = self._check_columns(name, [one], key_columns.JOIN_KEY)
             if problem:
                 return problem
         answer = key_tools.compare_columns(self.reader(), file_a, file_b,
-                                           str(column))
+                                           str(column), column_b)
         return json.dumps(answer, indent=2, default=str)
+
+    def measure_link(self, file_a: str, columns_a, file_b: str,
+                     columns_b) -> str:
+        """Measure one candidate join, names may differ. Counts only.
+
+        The join-key rule is checked on both sides first. The answer says
+        the rows, the distinct combinations and the uniqueness of each
+        side, the shared combinations, the matched and unmatched rows, the
+        type and leading-zero differences and the cardinality. An m:m
+        answer is a join the plan refuses.
+        """
+        columns_a = [str(c) for c in columns_a or []]
+        columns_b = [str(c) for c in columns_b or []] or list(columns_a)
+        for name in (file_a, file_b):
+            problem = self._check_dataset(name)
+            if problem:
+                return problem
+        if not columns_a or len(columns_a) != len(columns_b):
+            return ("measure_link needs the same number of columns on each "
+                    "side, and at least one.")
+        for name, columns in ((file_a, columns_a), (file_b, columns_b)):
+            problem = self._check_columns(name, columns, key_columns.JOIN_KEY)
+            if problem:
+                return problem
+        answer = key_tools.measure_link(self.reader(), file_a, columns_a,
+                                        file_b, columns_b)
+        if answer["cardinality"] == "m:m":
+            answer["refused"] = ("neither side is unique on the key, so the "
+                                 "join is m:m and the plan never makes it")
+        return _capped(json.dumps(answer, indent=2, default=str))
 
     # -- change ------------------------------------------------------------
 
     def _apply(self, plan: dict, action: str, dataset: str,
-               key: list[str] | None, position) -> tuple[str, str]:
+               key: list[str] | None, position,
+               using_key: list[str] | None = None) -> tuple[str, str]:
         """Change the plan in place. Returns (what changed, the refusal)."""
         steps = plan["steps"]
         by_input = {step["input"]: step for step in steps}
@@ -703,8 +869,21 @@ class PrepTools:
                             "are: " + ", ".join(by_input) + ".")
             if not key:
                 return "", "set_key needs the columns of the new key."
-            before = " ".join(step["key"])
+            using = list(using_key or key)
+            if step["operation"] == "append" and using != list(key):
+                return "", ("an append runs on one key with the same names "
+                            "on both sides, so set_key of an append takes "
+                            "no using_key.")
+            before = assembly.key_cell(step)
             step["key"] = list(key)
+            step["left_key"] = list(key)
+            step["right_key"] = using
+            if using != list(key):
+                step["link"] = {"left_key": list(key), "right_key": using,
+                                "evidence": "a person set this key in the "
+                                            "prep chat"}
+            else:
+                step.pop("link", None)
             if step["operation"] == "append":
                 # Every append runs on one key, and the run counts the
                 # duplicates after an append with plan["append_key"].
@@ -720,7 +899,7 @@ class PrepTools:
                         "key, so the plan's key after the appends becomes "
                         f"{' '.join(key)} too"), ""
             return (f"the key of step {step['n']} ({step['operation']} "
-                    f"{dataset}) becomes {' '.join(key)}, and was "
+                    f"{dataset}) becomes {assembly.key_cell(step)}, and was "
                     f"{before or '(none)'}"), ""
         if action == "set_order":
             step = by_input.get(dataset)
@@ -764,24 +943,33 @@ class PrepTools:
                             "Measure it first with measure_key.")
             for entry in gone:
                 left_out.remove(entry)
-            steps.append({
+            using = list(using_key or key)
+            step = {
                 "n": len(steps) + 1,
                 "operation": "merge",
                 "input": dataset,
                 "key": list(key),
+                "left_key": list(key),
+                "right_key": using,
                 "expected": assembly.MANY_TO_ONE,
                 "level": "",
                 "fixes": [],
                 "reason": ("a person put it back into the plan in the prep "
                            "chat, on the key " + " ".join(key)),
-            })
+            }
+            if using != list(key):
+                step["link"] = {"left_key": list(key), "right_key": using,
+                                "evidence": "a person set this key in the "
+                                            "prep chat"}
+            steps.append(step)
             _renumber(steps)
             return (f"{dataset} goes back into the plan as step "
-                    f"{len(steps)}, joined on {' '.join(key)}"), ""
+                    f"{len(steps)}, joined on {assembly.key_cell(step)}"), ""
         return "", ("action must be one of " + ", ".join(ACTIONS) + ".")
 
     def set_assembly_step(self, action: str = "", dataset: str = "",
-                          key=None, position=None, confirm=input) -> str:
+                          key=None, position=None, confirm=input,
+                          using_key=None) -> str:
         """Change the plan, after the change is measured and confirmed.
 
         The change is applied to a copy, the copy is run locally with the
@@ -789,6 +977,10 @@ class PrepTools:
         join m:m is refused before anybody is asked about it. What the
         person sees in the panel is the measured consequence, not a
         prediction.
+
+        ``key`` names the master's key columns. ``using_key`` names the
+        using file's, when they carry other names there; the two pair by
+        position. Both follow the join-key rule.
         """
         if self.metadata_dir is None:
             return _NO_METADATA
@@ -800,6 +992,7 @@ class PrepTools:
             return "action must be one of " + ", ".join(ACTIONS) + "."
         dataset = str(dataset or "").strip()
         columns = [str(c) for c in (key or [])]
+        using = [str(c) for c in (using_key or [])]
         if not dataset:
             # The allowed-column rule reads the columns of one dataset,
             # so a key with no dataset has nothing to check against.
@@ -811,8 +1004,34 @@ class PrepTools:
         problem = self._check_dataset(dataset)
         if problem:
             return problem
-        if columns:
-            problem = self._check_columns(dataset, columns)
+        if using and len(using) != len(columns):
+            return ("key and using_key must name the same number of columns: "
+                    "the master's columns in key, the using file's in "
+                    "using_key, in the same order.")
+        appends = action == "set_key" and any(
+            step.get("input") == dataset and step.get("operation") == "append"
+            for step in plan_of(result).get("steps") or [])
+        if appends and columns:
+            # The key of an append becomes plan["append_key"], which
+            # identifies the rows of the appended master. It is a primary
+            # key, so the rule reads it as one, in the dataset's role. A
+            # domain code may join a lookup, but it never identifies a
+            # person.
+            problem = self._check_columns(dataset, columns,
+                                          key_columns.PRIMARY_KEY)
+            if problem:
+                return problem
+        elif using and using != columns:
+            problem = self._check_columns(dataset, using,
+                                          key_columns.JOIN_KEY)
+            if problem:
+                return problem
+            problem = self._check_master_side(result, columns)
+            if problem:
+                return problem
+        elif columns:
+            problem = self._check_columns(dataset, columns,
+                                          key_columns.JOIN_KEY)
             if problem:
                 return problem
 
@@ -822,7 +1041,7 @@ class PrepTools:
                     + (plan.get("reason") or ""))
         was = fingerprint(plan)
         changed, refusal = self._apply(plan, action, dataset, columns,
-                                       position)
+                                       position, using or None)
         if refusal:
             return refusal
 
@@ -843,6 +1062,9 @@ class PrepTools:
                              for step in measured["broken"])
             return ("refused: that change stops a step of the plan. " + said
                     + ". Nothing changed.")
+        problem = self._unique_side_problem(plan, action, dataset)
+        if problem:
+            return problem
 
         lines = [f"CHANGE THE ASSEMBLY PLAN of {result.get('survey') or ''}:",
                  f"  {changed}.", ""]
@@ -853,7 +1075,7 @@ class PrepTools:
         lines.append("  The plan after the change, measured on this laptop:")
         for step in plan["steps"]:
             lines.append(f"    {step['n']}. {step['operation']} "
-                         f"{step['input']} on {' '.join(step['key'])} "
+                         f"{step['input']} on {assembly.key_cell(step)} "
                          f"({step['expected']})")
         for gone in plan["left_out"]:
             lines.append(f"    -  {gone['dataset']} is left out: "
@@ -922,6 +1144,69 @@ class PrepTools:
                 f"write_assembly_do refreshes the do-file and run_assembly "
                 "rebuilds the dataset. Both ask before they write.")
 
+    def _check_master_side(self, result: dict, columns: list[str],
+                           purpose: str = key_columns.JOIN_KEY) -> str:
+        """The refusal for master key columns, or "" when they may join.
+
+        A master column may come from any dataset the plan already holds:
+        the master, an appended slice or a merged file. The rule is read
+        in the file that brings the column in, for ``purpose``.
+        """
+        plan = plan_of(result)
+        holders = [plan.get("master") or ""] + [
+            step["input"] for step in plan.get("steps") or []]
+        for column in columns:
+            source = next((name for name in holders if name and column
+                           in dict(self.reader().columns(name))), "")
+            if not source:
+                return (f"no dataset of the plan holds a column named "
+                        f"{column}, so the master cannot join on it.")
+            problem = self._check_columns(source, [column], purpose)
+            if problem:
+                return problem
+        return ""
+
+    def _unique_side_problem(self, plan: dict, action: str,
+                             dataset: str) -> str:
+        """The refusal when a changed merge key identifies rows it may not.
+
+        A merge the plan keeps is m:1, 1:1 or 1:m, so one side is unique on
+        the key, and on that side the key is a primary key. The rule reads
+        it there as a primary key, in that dataset's role: the using file
+        of an m:1 or a 1:1 merge, and the running master of a 1:m merge.
+        An industry code that joins a person file to an industry lookup
+        passes, because it keys the lookup. The same code in a merge of
+        two person files is refused, because it would identify a person.
+
+        The check runs after the measured run, because the run decides
+        which side is unique.
+        """
+        if action not in ("set_key", "restore"):
+            return ""
+        step = next((one for one in plan.get("steps") or []
+                     if one.get("input") == dataset
+                     and one.get("operation") == "merge"), None)
+        if step is None:
+            return ""
+        left, right = assembly.step_keys(step)
+        expected = step.get("expected")
+        if expected in (assembly.MANY_TO_ONE, assembly.ONE_TO_ONE):
+            side = dataset
+            problem = self._check_columns(dataset, right,
+                                          key_columns.PRIMARY_KEY)
+        elif expected == assembly.ONE_TO_MANY:
+            side = "the running master"
+            problem = self._check_master_side(plan, left,
+                                              key_columns.PRIMARY_KEY)
+        else:
+            return ""
+        if not problem:
+            return ""
+        return (f"refused: the measured join is {expected}, so {side} is "
+                "unique on the key, and the key identifies its rows. A "
+                "column that identifies rows follows the primary-key rule. "
+                + problem + "\n\nNothing changed.")
+
     # -- write -------------------------------------------------------------
 
     def run_assembly(self, confirm=input) -> str:
@@ -986,7 +1271,7 @@ class PrepTools:
         for step in run_result.get("steps") or []:
             parts.append(
                 f"  {step['n']}. {step['operation']} {step['input']} on "
-                + " ".join(step["key"]) + ": "
+                + assembly.key_cell(step) + ": "
                 + (f"{step.get('rows_added', 0)} row(s) added"
                    if step["operation"] == "append" else
                    f"{step.get('matched_rows', 0)} matched, "
@@ -1255,7 +1540,13 @@ class PrepTools:
         if name == "compare_columns":
             return self.compare_columns(str(args.get("file_a", "")),
                                         str(args.get("file_b", "")),
-                                        str(args.get("column", "")))
+                                        str(args.get("column", "")),
+                                        str(args.get("column_b") or ""))
+        if name == "measure_link":
+            return self.measure_link(str(args.get("file_a", "")),
+                                     args.get("columns_a") or [],
+                                     str(args.get("file_b", "")),
+                                     args.get("columns_b") or [])
         # The gated verbs read the keyboard through ui.ask, the same door
         # the pack gate uses, so one place decides how a question is put.
         if name == "set_assembly_step":
@@ -1263,7 +1554,8 @@ class PrepTools:
                                           str(args.get("dataset") or ""),
                                           args.get("key"),
                                           args.get("position"),
-                                          confirm=ui.ask)
+                                          confirm=ui.ask,
+                                          using_key=args.get("using_key"))
         if name == "run_assembly":
             return self.run_assembly(confirm=ui.ask)
         if name == "write_assembly_do":
@@ -1532,8 +1824,8 @@ def compare_sentences(compared: dict, stata_file) -> list[str]:
 # of them in the readiness stage and answers with the pointer to prep.
 TOOL_NAMES = ("read_classification", "read_assembly_plan",
               "describe_datasets", "measure_key", "explain_duplicates",
-              "compare_columns", "set_assembly_step", "run_assembly",
-              "write_assembly_do", "test_assembly_do")
+              "compare_columns", "measure_link", "set_assembly_step",
+              "run_assembly", "write_assembly_do", "test_assembly_do")
 
 # The four that stop and wait for a typed yes at the keyboard.
 GATED_NAMES = ("set_assembly_step", "run_assembly", "write_assembly_do",
@@ -1625,19 +1917,52 @@ def tool_schemas() -> list[dict]:
         {
             "name": "compare_columns",
             "description": (
-                "Compare one column across two datasets: the type on each "
-                "side, whether one side is text and the other a number, "
-                "whether one side keeps leading zeros, and how many "
-                "distinct values the two sides share. Counts only, never a "
-                "value. Free and local."),
+                "Compare one join column across two datasets, under one "
+                "name, or under column in file_a and column_b in file_b: "
+                "the type on each side, whether one side is text and the "
+                "other a number, whether one side keeps leading zeros, and "
+                "how many distinct values the two sides share. Counts only, "
+                "never a value. Free and local."),
             "input_schema": {
                 "type": "object",
                 "properties": {
                     "file_a": {"type": "string"},
                     "file_b": {"type": "string"},
-                    "column": {"type": "string"},
+                    "column": {"type": "string",
+                               "description": "the column in file_a"},
+                    "column_b": {"type": "string",
+                                 "description": "the column in file_b, when "
+                                                "it carries another name"},
                 },
                 "required": ["file_a", "file_b", "column"],
+            },
+        },
+        {
+            "name": "measure_link",
+            "description": (
+                "Measure one candidate join between two datasets, where the "
+                "key may carry other names on each side: columns_a in "
+                "file_a pair with columns_b in file_b by position. Returns "
+                "the rows and distinct combinations of each side, whether "
+                "each side is unique, the rows with a missing key value, "
+                "the combinations the two sides share, the matched and "
+                "unmatched rows of each side, the columns whose types or "
+                "leading zeros differ, and the cardinality: 1:1, m:1, 1:m "
+                "or m:m. The plan never makes an m:m join. Counts only, "
+                "never a value. Free and local."),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "file_a": {"type": "string"},
+                    "columns_a": {"type": "array",
+                                  "items": {"type": "string"}},
+                    "file_b": {"type": "string"},
+                    "columns_b": {"type": "array",
+                                  "items": {"type": "string"},
+                                  "description": "the same number of "
+                                                 "columns as columns_a"},
+                },
+                "required": ["file_a", "columns_a", "file_b", "columns_b"],
             },
         },
         {
@@ -1659,7 +1984,14 @@ def tool_schemas() -> list[dict]:
                                 "description": "the dataset the step reads"},
                     "key": {"type": "array", "items": {"type": "string"},
                             "description": "the new key, for set_key and "
-                                           "restore"},
+                                           "restore: the master's columns"},
+                    "using_key": {"type": "array",
+                                  "items": {"type": "string"},
+                                  "description": "the using file's key "
+                                                 "columns, when they carry "
+                                                 "other names than key; "
+                                                 "they pair with key by "
+                                                 "position"},
                     "position": {"type": "integer",
                                  "description": "the new step number, for "
                                                 "set_order; 1 is first"},

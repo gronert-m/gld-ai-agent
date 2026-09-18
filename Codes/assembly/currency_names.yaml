@@ -1,0 +1,136 @@
+# The currency names a column label can carry.
+#
+# key_columns.py reads this list. A label that names a currency says the
+# column holds an amount of money, and an amount is never a key column,
+# whatever the column name says. The list is data and not code, so the
+# decision code names no country's currency.
+#
+# The names are the unit names of the ISO 4217 list of active currencies,
+# in lower case, one word or one short phrase each. A label matches a name
+# as a whole word, with or without a plural "s" or "es". Irregular plurals
+# are listed as names of their own.
+#
+# Seven ISO 4217 names are left out, because each one is also a common
+# word that a key label can carry with another meaning: "real", "won",
+# "sol", "sum", "colon", "dong" and "rand". Written without its accents,
+# "dong" is more often part of a place name than the money, and a label
+# that names the money writes it with its accents. "rand" is also the
+# usual name of a random number in Stata code, and a real household
+# identifier on this machine carries the label "rank of (rand) by a09". The plurals "reais", "soles" and
+# "colones" are kept, because those words mean the money and nothing else.
+# The mark is kept only as the phrase "convertible mark".
+currencies:
+  - afghani
+  - ariary
+  - baht
+  - balboa
+  - birr
+  - bolivar
+  - boliviano
+  - cedi
+  - cfa franc
+  - cfp franc
+  - colones
+  - convertible mark
+  - cordoba
+  - dalasi
+  - denar
+  - dinar
+  - dirham
+  - dobra
+  - dollar
+  - dram
+  - emalangeni
+  - escudo
+  - euro
+  - fcfa
+  - florin
+  - forint
+  - franc
+  - gourde
+  - guarani
+  - guilder
+  - hryvnia
+  - kina
+  - kip
+  - koruna
+  - krona
+  - kronor
+  - krone
+  - kroner
+  - kwacha
+  - kwanza
+  - kyat
+  - lari
+  - lek
+  - lempira
+  - leone
+  - lei
+  - leu
+  - lev
+  - leva
+  - lilangeni
+  - lira
+  - loti
+  - maloti
+  - manat
+  - metical
+  - naira
+  - nakfa
+  - ngultrum
+  - ouguiya
+  - paanga
+  - pataca
+  - peso
+  - pound
+  - pula
+  - quetzal
+  - reais
+  - renminbi
+  - rial
+  - riel
+  - ringgit
+  - riyal
+  - ruble
+  - rufiyaa
+  - rupee
+  - rupiah
+  - shekel
+  - sheqel
+  - shilling
+  - soles
+  - somoni
+  - sterling
+  - taka
+  - tala
+  - tenge
+  - tugrik
+  - vatu
+  - yen
+  - yuan
+  - zloty
+
+# The currency signs. A label such as "Income (US$)" names money by its
+# sign alone.
+currency_signs:
+  - "$"
+  - "€"
+  - "£"
+  - "¥"
+  - "₹"
+  - "₱"
+  - "₩"
+  - "₫"
+  - "₦"
+  - "₪"
+  - "₺"
+  - "₽"
+  - "₴"
+  - "₸"
+  - "₡"
+  - "₲"
+  - "₭"
+  - "₮"
+  - "฿"
+  - "৳"
+  - "₵"

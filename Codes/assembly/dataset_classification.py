@@ -18,6 +18,8 @@ The master is computed here, in code, and never asked of a model. The
 rule is Angelo's, it must give the same answer on every run, and a model
 cannot promise that. In order:
 
+  0. A survey file before a lookup, crosswalk or aggregate table, when
+     the survey holds both kinds.
   a. An append case first. When two or more datasets are period slices
      of the same structure, the earliest period is the master, because
      the appends come before any merge.
@@ -108,12 +110,14 @@ def load_vocabulary(path: Path | str | None = None) -> dict[str, Any]:
         "periods": [str(w) for w in raw.get("periods") or []],
         "period_patterns": [str(w) for w in raw.get("period_patterns") or []],
         "whole": [str(w) for w in raw.get("whole") or []],
+        "structures": [str(w) for w in raw.get("structures") or []],
         "gld_concepts": [str(w) for w in raw.get("gld_concepts") or []],
         "join": str(raw.get("join") or " & "),
         "max_length": int(raw.get("max_length") or 20),
     }
     vocabulary["words"] = set(vocabulary["modules"] + vocabulary["subsets"]
-                              + vocabulary["periods"] + vocabulary["whole"])
+                              + vocabulary["periods"] + vocabulary["whole"]
+                              + vocabulary["structures"])
     return vocabulary
 
 
@@ -125,6 +129,8 @@ def render_vocabulary(vocabulary: dict[str, Any]) -> str:
         "period words: " + ", ".join(vocabulary["periods"]),
         "a numbered round: " + ", ".join(vocabulary["period_patterns"]),
         "one whole survey: " + ", ".join(vocabulary["whole"]),
+        "a table that is not a survey module: "
+        + ", ".join(vocabulary.get("structures") or []),
         f'two modules join with "{vocabulary["join"]}"',
         f"the whole string is at most {vocabulary['max_length']} characters",
     ]
@@ -604,7 +610,7 @@ def check_classification(text: str,
 def word_kind(word: str, vocabulary: dict[str, Any]) -> str:
     """Which list a classification word belongs to, or "" for none."""
     lowered = word.lower()
-    for kind in ("modules", "subsets", "periods", "whole"):
+    for kind in ("modules", "subsets", "periods", "whole", "structures"):
         if lowered in {w.lower() for w in vocabulary.get(kind, [])}:
             return kind
     for pattern in vocabulary.get("period_patterns", []):
@@ -824,6 +830,25 @@ APPEND_SENTENCE = ("the appends come before any merge, and it holds the "
                    "earliest period")
 
 
+def is_structural_table(entry: dict[str, Any]) -> bool:
+    """A lookup, a crosswalk or an aggregate table, by its classification."""
+    return bool(entry.get("structure_words"))
+
+
+def rule_survey_file(entries: list[dict[str, Any]]) -> tuple[list[dict], str]:
+    """Rule 0. A survey file before a lookup, crosswalk or aggregate table.
+
+    A table holds one row per code or per group, so a plan that opened it
+    first would merge the whole survey onto a list of codes. The rule
+    narrows only when the survey holds both kinds.
+    """
+    keep = [entry for entry in entries if not is_structural_table(entry)]
+    if not keep or len(keep) == len(entries):
+        return entries, ""
+    return keep, ("it is a survey file, and the lookup, crosswalk and "
+                  "aggregate tables are joined onto it")
+
+
 def rule_append(entries: list[dict[str, Any]]) -> tuple[list[dict], str]:
     """Rule a. The earliest period of the largest append group."""
     groups = append_groups(entries)
@@ -910,8 +935,9 @@ def rule_first_file_name(entries: list[dict[str, Any]]) -> tuple[list[dict], str
                      "on every run")
 
 
-MASTER_RULES = (rule_append, rule_sampling, rule_household_level,
-                rule_bigger_sample, rule_age_subset, rule_first_file_name)
+MASTER_RULES = (rule_survey_file, rule_append, rule_sampling,
+                rule_household_level, rule_bigger_sample, rule_age_subset,
+                rule_first_file_name)
 
 
 def master_reason(sentences: list[str]) -> str:
@@ -951,7 +977,7 @@ def choose_master(entries: list[dict[str, Any]]) -> tuple[str, str]:
 def _entry_words(check: dict[str, Any],
                  vocabulary: dict[str, Any]) -> dict[str, tuple]:
     """The classification words, split by which list they came from."""
-    modules, subsets, periods = [], [], []
+    modules, subsets, periods, structures = [], [], [], []
     for word in check["words"]:
         kind = word_kind(word, vocabulary)
         if kind == "modules":
@@ -962,9 +988,12 @@ def _entry_words(check: dict[str, Any],
             periods.append(word.lower())
         elif kind == "whole":
             modules.append(word.lower())
+        elif kind == "structures":
+            structures.append(word.lower())
     return {"module_words": tuple(sorted(modules)),
             "subset_words": tuple(sorted(subsets)),
-            "period_word": periods[0] if periods else ""}
+            "period_word": periods[0] if periods else "",
+            "structure_words": tuple(sorted(structures))}
 
 
 def classify(survey_id: str, records: list[dict[str, Any]], out_dir: Path,

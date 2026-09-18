@@ -1,4 +1,4 @@
-"""The three measurements the key agent is allowed to make. Counts only.
+"""The measurements the key agents are allowed to make. Counts only.
 
 ``measure_key`` reads one .dta with pandas and says how many rows it
 holds, how many distinct combinations the candidate key has, how many
@@ -11,10 +11,22 @@ whole row, how many share the key only because a key column is missing,
 which allowed column would split the rest, and in how many sampling units
 the duplicates sit.
 
-``compare_columns`` reads one column in two files and says what type each
-side holds, whether one side is text and the other a number, whether one
-side carries leading zeros, and how many distinct values the two sides
-share.
+``compare_columns`` reads one column in each of two files, under one name
+or under two different names, and says what type each side holds, whether
+one side is text and the other a number, whether one side carries leading
+zeros, and how many distinct values the two sides share.
+
+``measure_link`` reads a candidate join between two files, where the key
+may carry different names on the two sides, and says how many rows and
+distinct combinations each side holds, whether each side is unique on its
+key, how many rows miss a key value, how many combinations the two sides
+share, how many rows match and how many do not, where the types or the
+leading zeros differ, and what the cardinality is. An m:m cardinality is
+reported as such, and the callers refuse it.
+
+``column_profile`` reads the values of one column for the rule in
+``key_columns``: whether they are numbers, how many have a fractional
+part, and how they spread. Counts and ratios only.
 
 NO VALUE IS EVER RETURNED. Every field of every answer is a count, a
 column name, a type name or a yes/no. The agent decides a key from
@@ -22,7 +34,7 @@ counts alone, which is all a key question needs, and the survey's data
 never leaves the laptop. A boundary test greps every answer and every
 prompt for the fixture's sentinels.
 
-The three tools are deterministic and free. No model, no network, no
+The tools are deterministic and free. No model, no network, no
 billing. Reading a .dta is the expensive part, so ``DatasetReader`` keeps
 each frame in memory for the life of one step.
 """
@@ -96,8 +108,109 @@ class DatasetReader:
         return [(str(column), labels.get(str(column), ""))
                 for column in frame.columns]
 
+    def labels(self, name: str) -> dict[str, str]:
+        return dict(self.columns(name))
+
+    def profile(self, name: str, column: str) -> dict[str, Any]:
+        """The counts ``key_columns`` reads from one column's values."""
+        cache = self.__dict__.setdefault("_profiles", {})
+        if (name, column) not in cache:
+            cache[(name, column)] = column_profile(self.frame(name), column)
+        return cache[(name, column)]
+
     def forget(self, name: str) -> None:
         self._frames.pop(name, None)
+        cache = self.__dict__.get("_profiles") or {}
+        for key in [key for key in cache if key[0] == name]:
+            cache.pop(key, None)
+
+
+# ---------------------------------------------------------------------------
+# the values of one column, and the decision that reads them
+# ---------------------------------------------------------------------------
+
+
+def column_profile(frame, column: str) -> dict[str, Any]:
+    """Counts and ratios about one column's values. Never a value.
+
+    ``fractional_values`` counts the numbers that are not whole.
+    ``digit_widths`` counts the different numbers of digits the nonzero
+    values have, ``range_fill`` says what share of the whole numbers
+    between the smallest and the largest value occur, and ``round_share``
+    says what share of the nonzero values are multiples of ten.
+    """
+    import numpy as np  # noqa: PLC0415
+    import pandas as pd  # noqa: PLC0415
+
+    series = frame[column]
+    rows = int(len(series))
+    numeric = bool(pd.api.types.is_numeric_dtype(series)
+                   and not pd.api.types.is_bool_dtype(series))
+    if not numeric:
+        return {"numeric": False, "rows": rows,
+                "distinct": int(series.dropna().nunique())}
+    values = pd.to_numeric(series, errors="coerce").dropna().to_numpy(
+        dtype="float64")
+    values = values[np.isfinite(values)]
+    answer: dict[str, Any] = {"numeric": True, "rows": rows,
+                              "nonmissing": int(len(values)),
+                              "fractional_values": 0, "distinct": 0,
+                              "digit_widths": 0, "range_fill": None,
+                              "round_share": None}
+    if not len(values):
+        return answer
+    answer["fractional_values"] = int((values != np.floor(values)).sum())
+    distinct = np.unique(values)
+    answer["distinct"] = int(len(distinct))
+    whole = np.abs(values[values == np.floor(values)])
+    nonzero = whole[whole >= 1]
+    if len(nonzero):
+        widths = np.floor(np.log10(nonzero)).astype("int64") + 1
+        answer["digit_widths"] = int(len(np.unique(widths)))
+        answer["round_share"] = float((np.mod(nonzero, 10) == 0).mean())
+    span = float(distinct[-1] - distinct[0]) + 1.0
+    answer["range_fill"] = float(len(distinct) / span) if span >= 1 else 1.0
+    return answer
+
+
+def decide_column(reader: "DatasetReader", dataset: str, column: str,
+                  purpose: str = key_columns.PRIMARY_KEY,
+                  dataset_role: str = key_columns.OBSERVATIONAL,
+                  documented=None) -> key_columns.Decision:
+    """The rule of ``key_columns`` for one column, with its values read.
+
+    The name and the label decide first. A column they refuse is refused
+    without a read, and only a column they allow has its values read,
+    because a wide file would otherwise be profiled whole for nothing.
+    """
+    label = reader.labels(dataset).get(column, "")
+    first = key_columns.decide(column, label, purpose, dataset_role,
+                               documented=documented)
+    if not first.allowed:
+        return first
+    return key_columns.decide(column, label, purpose, dataset_role,
+                              profile=reader.profile(dataset, column),
+                              documented=documented)
+
+
+def split_dataset(reader: "DatasetReader", dataset: str,
+                  purpose: str = key_columns.PRIMARY_KEY,
+                  dataset_role: str = key_columns.OBSERVATIONAL,
+                  documented: dict | None = None
+                  ) -> tuple[list[key_columns.Decision],
+                             list[key_columns.Decision]]:
+    """(the columns of one dataset a key may use, the ones it may not).
+
+    ``documented`` maps a column name to its documented partners, as
+    ``link_evidence.partners`` builds it.
+    """
+    documented = documented or {}
+    allowed, refused = [], []
+    for column, _ in reader.columns(dataset):
+        found = decide_column(reader, dataset, column, purpose,
+                              dataset_role, documented.get(column))
+        (allowed if found.allowed else refused).append(found)
+    return allowed, refused
 
 
 # ---------------------------------------------------------------------------
@@ -294,7 +407,8 @@ def duplicate_clauses(explained: dict) -> str:
 
 
 def explain_frame(frame, key: list[str], labels: dict | None = None, *,
-                  split: bool = True) -> dict[str, Any]:
+                  split: bool = True,
+                  allowed: list | None = None) -> dict[str, Any]:
     """The five parts of the answer for one key on one frame in memory.
 
     The duplicate rows of a key are the rows beyond the first in each
@@ -310,6 +424,9 @@ def explain_frame(frame, key: list[str], labels: dict | None = None, *,
 
     ``split`` False leaves out part 4, the one part that reads the
     candidate columns. The plan's own record needs parts 2 and 3 only.
+    ``allowed`` is the list of allowed decisions for the dataset, when the
+    caller has decided them with the dataset's role and its values; the
+    default decides from the names and the labels alone.
     """
     import numpy as np  # noqa: PLC0415
     import pandas as pd  # noqa: PLC0415
@@ -329,9 +446,11 @@ def explain_frame(frame, key: list[str], labels: dict | None = None, *,
         "missing_key_collisions_by_column": {},
         "other_collisions": 0,
     }
-    decisions = [key_columns.decide(str(column), labels.get(str(column), ""))
-                 for column in frame.columns]
-    allowed = [found for found in decisions if found.allowed]
+    if allowed is None:
+        decisions = [key_columns.decide(str(column),
+                                        labels.get(str(column), ""))
+                     for column in frame.columns]
+        allowed = [found for found in decisions if found.allowed]
     candidates = [found for found in allowed if found.column not in key]
     unit = next((found.column for found in allowed
                  if found.role == key_columns.SAMPLING_UNIT), "")
@@ -440,12 +559,14 @@ def explain_frame(frame, key: list[str], labels: dict | None = None, *,
 
 
 def explain_duplicates(reader: DatasetReader, dataset: str, key: list[str],
-                       *, split: bool = True) -> dict[str, Any]:
+                       *, split: bool = True,
+                       dataset_role: str = key_columns.OBSERVATIONAL,
+                       documented: dict | None = None) -> dict[str, Any]:
     """Look into the duplicates one key leaves in one dataset. Counts only.
 
     The allowed-column rule is checked here as well as in the two agents'
     guards, so a refused column cannot enter this measurement from any
-    caller.
+    caller. The rule is the one for a primary key, in the dataset's role.
     """
     frame = reader.frame(dataset)
     key = [str(column) for column in key]
@@ -454,13 +575,21 @@ def explain_duplicates(reader: DatasetReader, dataset: str, key: list[str],
         raise KeyError(f"{dataset} has no column named "
                        + ", ".join(sorted(missing)))
     labels = dict(reader.columns(dataset))
+    documented = documented or {}
     for column in key:
-        found = key_columns.decide(column, labels.get(column, ""))
+        found = decide_column(reader, dataset, column,
+                              key_columns.PRIMARY_KEY, dataset_role,
+                              documented.get(column))
         if not found.allowed:
             raise ValueError(f"{column} is refused as a key column of "
                              f"{dataset}: {found.reason}.")
+    allowed = None
+    if split:
+        allowed, _ = split_dataset(reader, dataset, key_columns.PRIMARY_KEY,
+                                   dataset_role, documented)
     answer: dict[str, Any] = {"dataset": dataset, "key": key}
-    answer.update(explain_frame(frame, key, labels, split=split))
+    answer.update(explain_frame(frame, key, labels, split=split,
+                                allowed=allowed))
     return answer
 
 
@@ -513,22 +642,8 @@ def _zero_width(series) -> int:
     return max(widths) if widths else 0
 
 
-def compare_columns(reader: DatasetReader, file_a: str, file_b: str,
-                    column: str) -> dict[str, Any]:
-    """What the same column looks like on each side of a join.
-
-    Counts and type names only. The overlap is measured twice: as the
-    values sit, and again after both sides are read as text with the
-    leading zeros stripped. A raw overlap of zero and a text overlap of
-    thousands is the signature of the type mismatch this tool exists to
-    find.
-    """
-    frame_a = reader.frame(file_a)
-    frame_b = reader.frame(file_b)
-    for name, frame in ((file_a, frame_a), (file_b, frame_b)):
-        if column not in frame.columns:
-            raise KeyError(f"{name} has no column named {column}")
-    side_a, side_b = frame_a[column], frame_b[column]
+def _compare_series(side_a, side_b) -> dict[str, Any]:
+    """The comparison of two columns already read. Counts and names only."""
     text_a, text_b = _is_text(side_a), _is_text(side_b)
     zeros_a, zeros_b = _zero_width(side_a), _zero_width(side_b)
 
@@ -539,9 +654,6 @@ def compare_columns(reader: DatasetReader, file_a: str, file_b: str,
     bare_a = {t.lstrip("0") or "0" for t in as_text_a}
     bare_b = {t.lstrip("0") or "0" for t in as_text_b}
     return {
-        "column": column,
-        "file_a": file_a,
-        "file_b": file_b,
         "dtype_a": str(side_a.dtype),
         "dtype_b": str(side_b.dtype),
         "one_side_is_text_and_the_other_a_number": text_a != text_b,
@@ -552,4 +664,145 @@ def compare_columns(reader: DatasetReader, file_a: str, file_b: str,
         "distinct_b": len(raw_b),
         "distinct_values_shared": len(raw_a & raw_b),
         "distinct_values_shared_as_text": len(bare_a & bare_b),
+    }
+
+
+def compare_columns(reader: DatasetReader, file_a: str, file_b: str,
+                    column: str, column_b: str | None = None
+                    ) -> dict[str, Any]:
+    """What a join column looks like on each side of a join.
+
+    ``column`` is read in ``file_a`` and ``column_b`` in ``file_b``. When
+    ``column_b`` is not given, the two sides carry the same name. Counts
+    and type names only. The overlap is measured twice: as the values
+    sit, and again after both sides are read as text with the leading
+    zeros stripped. A raw overlap of zero and a text overlap of thousands
+    is the signature of the type mismatch this tool exists to find.
+    """
+    column_b = str(column_b or column)
+    frame_a = reader.frame(file_a)
+    frame_b = reader.frame(file_b)
+    if column not in frame_a.columns:
+        raise KeyError(f"{file_a} has no column named {column}")
+    if column_b not in frame_b.columns:
+        raise KeyError(f"{file_b} has no column named {column_b}")
+    answer = {"column": column, "column_a": column, "column_b": column_b,
+              "file_a": file_a, "file_b": file_b}
+    answer.update(_compare_series(frame_a[column], frame_b[column_b]))
+    return answer
+
+
+# ---------------------------------------------------------------------------
+# measure_link
+# ---------------------------------------------------------------------------
+
+
+def _bare_text(series):
+    """Each value as the text a join compares, leading zeros stripped.
+
+    None stands for a missing value. Only the SIZE of what these build
+    ever leaves this module.
+    """
+    def bare(text):
+        if text is None:
+            return None
+        return text.lstrip("0") or "0" if text.isdigit() else text
+
+    return _text_form(series).map(bare)
+
+
+def _combinations(frame, columns: list[str]):
+    """One comparable combination per row, None where a key value is gone."""
+    parts = [_bare_text(frame[column]).tolist() for column in columns]
+    combos = []
+    for values in zip(*parts):
+        combos.append(None if any(v is None for v in values)
+                      else tuple(values))
+    return combos
+
+
+def cardinality_word(unique_a: bool, unique_b: bool) -> str:
+    """The cardinality of a join from the uniqueness of its two sides."""
+    if unique_a and unique_b:
+        return "1:1"
+    if unique_b:
+        return "m:1"
+    if unique_a:
+        return "1:m"
+    return "m:m"
+
+
+def measure_link(reader: DatasetReader, file_a: str, columns_a: list[str],
+                 file_b: str, columns_b: list[str]) -> dict[str, Any]:
+    """The counts for one candidate join. Counts, names and types only.
+
+    ``columns_a`` in ``file_a`` pairs with ``columns_b`` in ``file_b`` by
+    position, so the two sides may carry different names. The values are
+    compared as a join compares them after its key fixes: as text, with
+    the leading zeros stripped. A side is unique when no combination,
+    a missing one included, appears twice, which is what Stata asks of
+    the side a merge calls "1".
+
+    The answer holds the rows and the distinct combinations of each side,
+    whether each side is unique, the rows with a missing key value, the
+    combinations the two sides share, the matched and the unmatched rows
+    of each side, the columns whose types or leading zeros differ, and the
+    measured cardinality: 1:1, m:1, 1:m or m:m. No value leaves.
+    """
+    columns_a = [str(c) for c in columns_a or []]
+    columns_b = [str(c) for c in columns_b or []]
+    if not columns_a or len(columns_a) != len(columns_b):
+        raise ValueError("measure_link needs the same number of columns on "
+                         f"each side, and at least one; it was given "
+                         f"{len(columns_a)} and {len(columns_b)}")
+    frame_a = reader.frame(file_a)
+    frame_b = reader.frame(file_b)
+    for name, frame, columns in ((file_a, frame_a, columns_a),
+                                 (file_b, frame_b, columns_b)):
+        gone = [c for c in columns if c not in frame.columns]
+        if gone:
+            raise KeyError(f"{name} has no column named "
+                           + ", ".join(sorted(gone)))
+    combos_a = _combinations(frame_a, columns_a)
+    combos_b = _combinations(frame_b, columns_b)
+    complete_a = [c for c in combos_a if c is not None]
+    complete_b = [c for c in combos_b if c is not None]
+    set_a, set_b = set(complete_a), set(complete_b)
+    missing_a = len(combos_a) - len(complete_a)
+    missing_b = len(combos_b) - len(complete_b)
+    # A missing combination counts as one more value, as drop_duplicates
+    # and Stata count it: two rows with no key value repeat the key.
+    unique_a = (len(set_a) == len(complete_a)) and missing_a <= 1
+    unique_b = (len(set_b) == len(complete_b)) and missing_b <= 1
+    shared = set_a & set_b
+    matched_a = sum(1 for c in complete_a if c in set_b)
+    matched_b = sum(1 for c in complete_b if c in set_a)
+    pairs = []
+    for left, right in zip(columns_a, columns_b):
+        found = _compare_series(frame_a[left], frame_b[right])
+        pairs.append({
+            "column_a": left, "column_b": right,
+            "dtype_a": found["dtype_a"], "dtype_b": found["dtype_b"],
+            "one_side_is_text_and_the_other_a_number":
+                found["one_side_is_text_and_the_other_a_number"],
+            "leading_zeros_differ":
+                found["leading_zeros_a"] != found["leading_zeros_b"],
+            "leading_zero_width": found["leading_zero_width"],
+        })
+    return {
+        "file_a": file_a, "columns_a": columns_a,
+        "file_b": file_b, "columns_b": columns_b,
+        "names_differ": columns_a != columns_b,
+        "rows_a": len(combos_a), "rows_b": len(combos_b),
+        "distinct_a": len(set_a), "distinct_b": len(set_b),
+        "unique_a": bool(unique_a), "unique_b": bool(unique_b),
+        "rows_with_a_missing_key_value_a": missing_a,
+        "rows_with_a_missing_key_value_b": missing_b,
+        "distinct_shared": len(shared),
+        "matched_rows_a": matched_a,
+        "unmatched_rows_a": len(combos_a) - matched_a,
+        "matched_rows_b": matched_b,
+        "unmatched_rows_b": len(combos_b) - matched_b,
+        "columns": pairs,
+        "cardinality": cardinality_word(unique_a, unique_b),
     }

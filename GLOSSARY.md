@@ -42,8 +42,31 @@ report, a codebook. The document check names and files these.
 - **Composite key.** Two columns that identify a row only TOGETHER.
   Example: household id plus line number.
 
-**Link.** A measured connection between two datasets: a key whose
-VALUES actually overlap. Every link carries its direction:
+**Primary key.** The columns that identify the rows inside one dataset.
+The **unique ID key** below is a primary key.
+
+**Join key.** The columns that connect two datasets. A join key may
+repeat on one side: a person file joins a province lookup on its province
+code, and the code repeats once per person. It may also carry another
+name on each side, such as `cwd` in the survey and `subnatid2` in the
+lookup.
+
+**Lookup table.** A dataset with one row per code: a province list, an
+industry list, a **crosswalk** that maps one code list onto another, or an
+**aggregate** table with one row per group. The classification names it.
+Its key is a code such as a geography, industry, occupation or education
+code, which never identifies a person.
+
+**Mapping evidence.** A line of the survey's own harmonization do-file
+that says two columns hold the same codes, such as `gen subnatid2 = cwd`.
+The assembly step reads the do-files, never changes them, and links two
+differently named columns only with such evidence, the same column name,
+or one specific code on both sides of a classified lookup. A value
+overlap alone is not evidence.
+
+**Link.** A measured connection between two datasets: a join key whose
+VALUES actually overlap. A link is proposed only with evidence and
+confirmed only by a measurement. Every link carries its direction:
 
 - **1:1** — one row here matches one row there.
 - **m:1** — many rows here (people) match one row there (their
@@ -61,8 +84,13 @@ the geography, the household serial, the schedule or interview number,
 the visit or round, the period slice, and the roster line number inside
 the household. A characteristic of the person is never allowed: sex, age,
 education, employment, wages, industry, occupation, marital status,
-migration. The rule reads the column name AND its label, and it refuses a
-column that neither explains.
+migration. An amount of money, a rate and a characteristic of the
+dwelling are never allowed either, whatever the column name says. The
+rule reads the column name, its label AND its values: a number column
+with a fractional value is refused, and so is one whose values read as a
+continuous quantity. It refuses a column that nothing explains. In a
+lookup table, an industry, occupation or education code of the table's
+own kind may be the key.
 
 **Merge set.** A group of datasets connected by links. They join
 side-by-side into one wider dataset.

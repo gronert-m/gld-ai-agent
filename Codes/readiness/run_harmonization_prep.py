@@ -948,7 +948,8 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
     try:
         result = module.run(survey.name, stata_dir, metadata_dir,
                             classification, runner, confirm=confirm,
-                            reader=reader, session=session)
+                            reader=reader, session=session,
+                            survey_root=survey)
     except Exception as exc:  # noqa: BLE001 - reported, never a crash
         print(f"   assembly FAILED: {type(exc).__name__}: {exc}")
         board_row("FAIL", "assembly", f"failed: {type(exc).__name__}")

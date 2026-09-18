@@ -71,7 +71,7 @@ LOOK_TOOLS = ("read_document", "search_document", "profile_dataset",
 # in the prep chat, where the plan is built.
 PREP_LOOK_TOOLS = ("read_classification", "read_assembly_plan",
                    "describe_datasets", "measure_key", "explain_duplicates",
-                   "compare_columns")
+                   "compare_columns", "measure_link")
 ASSEMBLY = HERE.parent / "Codes" / "assembly"
 
 MAX_READ_CHARS = 40_000

@@ -288,7 +288,8 @@ user at those files rather than describing the conversion from memory.
 Datasets that do not join on their face. Read the playbook first with
 read_contract merge_playbook, and follow its steps in order. Explore the
 data only with the Python tools: profile_dataset, describe_datasets,
-measure_key, explain_duplicates, compare_columns and read_pipeline_file.
+measure_key, explain_duplicates, compare_columns, measure_link and
+read_pipeline_file.
 They are free and local, they return counts and names and never a data
 value, and they ask the person nothing. Use them as often as the question
 needs. Give the evidence for a join in words: a variable label,
@@ -381,8 +382,8 @@ def read_contract(which: str) -> str:
 # assembly step. A test holds the two lists together.
 ASSEMBLY_TOOLS = ("read_classification", "read_assembly_plan",
                   "describe_datasets", "measure_key", "explain_duplicates",
-                  "compare_columns", "set_assembly_step", "run_assembly",
-                  "write_assembly_do", "test_assembly_do")
+                  "compare_columns", "measure_link", "set_assembly_step",
+                  "run_assembly", "write_assembly_do", "test_assembly_do")
 
 # The assembly verbs belong to harmonization-prep. A chat opened from the
 # readiness stage knows that stage exists and never starts its work:
