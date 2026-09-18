@@ -34,6 +34,11 @@ The steps, in order:
      asks first. The code then builds the assembly plan, runs it, and
      writes assembly.do. Saving the assembled dataset asks again.
   8. The board prints what each step found.
+  9. The harmonization-prep agent opens over everything this command
+     wrote. It reads the two tables, measures keys for free, and can
+     change the plan, run it and refresh assembly.do, each behind a
+     typed yes. Pass --chat-only to open it again later on a survey
+     that already has the reports, without running a single step.
 
 It writes into the SAME metadata folder harmonization-readiness uses, so
 both commands share one data log and one doc log per survey.
@@ -962,6 +967,51 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
               format_elapsed(time.perf_counter() - started))
 
 
+def prep_agent_lines(metadata_dir: Path) -> list[str]:
+    """What the prep agent can do, said before it opens.
+
+    A pure function so the words can be tested without a survey, a model
+    or a terminal. It names the reports the agent reads, because an agent
+    opened on a survey whose steps were skipped can only read what is
+    there.
+    """
+    present = [name for name in ("dataset-classification.json",
+                                 "assembly-plan.json")
+               if (Path(metadata_dir) / name).is_file()]
+    lines = [
+        "OPEN the harmonization-prep agent over what this command wrote.",
+        "",
+        "  It reads the dataset classification and the assembly plan, and",
+        "  it measures a key or compares a column on this laptop, for free.",
+        "  Those two readings and those two measurements give counts and",
+        "  column types, never a data value.",
+        "",
+        "  It keeps the readiness tools too, and some of those do send",
+        "  values: preview_rows shows raw rows of a dataset, and",
+        "  tabulate_column shows a column's values with their counts. Ask",
+        "  for those two only when you want the values to leave this laptop.",
+        "",
+        "  It can act: change a key, change the order, drop a dataset from",
+        "  the plan or put one back, run the plan, and refresh assembly.do.",
+        "  Every change prints first and waits for a typed yes of its own,",
+        "  and each one is written to the run log. Nothing is deleted.",
+        "",
+        "  The master is chosen by a fixed rule in code. The agent cannot",
+        "  change it, and neither can you from inside the agent.",
+        "",
+    ]
+    lines.append("  Reports it can read: "
+                 + (", ".join(present) if present
+                    else "neither table was written by this run"))
+    lines += [
+        "",
+        "Type exit in the agent when you are done.",
+        "",
+        "This step is BILLABLE.",
+    ]
+    return lines
+
+
 def build_chat_command(metadata_dir: Path, docreview_dir: Path, survey: Path,
                        provider: str, *, stage: str = "prep") -> list[str]:
     if (provider == "company" and not gld_settings.get("WB_TEAM_NAME")
@@ -1041,6 +1091,10 @@ def main(argv: list[str] | None = None) -> int:
                              "more than one")
     parser.add_argument("--no-chat", action="store_true",
                         help="run the steps and stop; do not open the agent")
+    parser.add_argument("--chat-only", action="store_true",
+                        help="open the harmonization-prep agent on a survey "
+                             "that already has the reports. It runs no step, "
+                             "makes no check and rewrites nothing")
     parser.add_argument("--no-install", action="store_true",
                         help="fail on a missing package instead of installing it")
     parser.add_argument("--no-short-paths", action="store_true",
@@ -1050,6 +1104,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.set_defaults(labels_live=None, classify_live=None,
                         assemble_live=None)
     args = parser.parse_args(argv)
+    if args.chat_only and (args.profiles_only or args.no_chat):
+        parser.error("--chat-only cannot be combined with --profiles-only or "
+                     "--no-chat")
     if args.profiles_only and (args.labels_live or args.apply_proposed_labels
                                or args.classify_live or args.assemble_live):
         parser.error("--profiles-only cannot be combined with --labels-live, "
@@ -1104,6 +1161,17 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
     ui.styled(f"reports: {durable_out_root}", "dim", wrap=False)
     profile_options = ({"fresh_workbook": True}
                        if getattr(args, "fresh_workbook", False) else {})
+
+    if getattr(args, "chat_only", False):
+        # A second visit to a survey the run already wrote reports for.
+        # Nothing is checked, nothing is rebuilt and nothing is removed;
+        # the agent reads what is on disk.
+        print("\n=== harmonization-prep agent ===")
+        for line in prep_agent_lines(metadata_dir):
+            print("   " + line if line else "")
+        print()
+        return subprocess.run(build_chat_command(
+            metadata_dir, docreview_dir, survey, args.provider)).returncode
 
     if getattr(args, "profiles_only", False):
         build_the_profiles(survey, out_root, durable_out_root, **profile_options)
@@ -1349,6 +1417,9 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
     if args.no_chat:
         return status
     print("\n=== harmonization-prep agent ===")
+    for line in prep_agent_lines(metadata_dir):
+        print("   " + line if line else "")
+    print()
     chat_code = subprocess.run(build_chat_command(
         metadata_dir, docreview_dir, survey, args.provider)).returncode
     return status or chat_code

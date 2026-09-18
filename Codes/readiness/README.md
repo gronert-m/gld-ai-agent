@@ -136,8 +136,29 @@ runs it anyway, and says so.
    the other prep outputs, and it removes the pair an earlier run wrote
    before it does anything else, so a skipped or declined step never
    leaves yesterday's table reading as today's.
-6. **chat** explains the current reports in a read-only session, unless
-   `--no-chat` was given.
+6. **assembly** asks whether to spend, then runs a bounded agent session
+   that finds the unique ID key of each dataset, builds the plan in code
+   from the classification and those keys, runs the plan locally and
+   writes `assembly.do`. Saving the assembled dataset asks again.
+   `--assemble-live` authorizes the model calls; `--no-assemble` skips
+   the step. See `Codes/assembly/README.md`.
+7. **the harmonization-prep agent** opens over everything the command
+   wrote, unless `--no-chat` was given. It is the readiness agent's loop
+   with the prep stage's tools: it reads the classification table and the
+   assembly plan, it measures a key or compares a column for free and
+   silently, and it can change the plan, run it and refresh
+   `assembly.do`. Each of those three prints the exact change and waits
+   for a typed yes at the keyboard, and each one goes into the survey's
+   data log. Nothing is deleted. The master is chosen by a rule in the
+   code, and the agent cannot change it.
+
+   To open the agent again later on a survey that already has the
+   reports, run the command with `--chat-only`. It runs no step, checks
+   nothing and rewrites nothing:
+
+   ```
+   harmonization-prep GEO_2024_LFS --chat-only
+   ```
 
 ### What a category label is
 

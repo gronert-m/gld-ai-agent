@@ -77,6 +77,13 @@ appends the period slices of the master's own module in period order, and
 then merges every remaining dataset, from the coarsest level to the
 finest. A dataset the plan cannot join is **left out** with its reason.
 
+**Key after the appends.** The one key every append step of a plan runs
+on. The plan stores it once, and the run counts the rows that repeat it
+with that stored key. A person who changes the key of an append step in
+the prep agent therefore changes the key of every append step and this
+stored key together, so the report cannot state a count that was
+measured on another key.
+
 **Running master.** The dataset as the earlier steps leave it: the master
 after the appends and after every merge already done. It is not the
 master file on disk. Each step is decided against the running master,
@@ -92,6 +99,21 @@ that neither file holds. Stata refuses such a merge. The plan never
 writes one: the dataset is left out with its reason, and if the data
 turns out worse than the keys the agent measured, the run stops that step
 and says so.
+
+**Prep agent.** The chat that opens at the end of harmonization-prep. It
+is the readiness agent's loop with the prep stage's tools: it reads the
+classification table and the assembly plan, it measures a key or compares
+a column for free, and it can change the plan, run it and refresh
+`assembly.do`. Each of those three prints the exact change and waits for
+a typed yes. The readiness agent has none of them and says so. Open it
+again later with `harmonization-prep <survey> --chat-only`.
+
+**Plan fingerprint.** One checksum over everything that decides what the
+assembly plan does: the master, the keys, the ordered steps and the
+datasets left out. `assembly.do` and the assembled dataset each carry the
+fingerprint of the plan they were built from. Three equal fingerprints
+mean the three files agree. A change to the plan gives the plan a new
+one, and the two other files then read as stale until they are rewritten.
 
 **Column in both files.** A non-key column the master and the using file
 both carry. On a row both files hold, the master's value wins. On a row

@@ -49,6 +49,8 @@ MAX_REPORT_CHARS = 40_000
 # Where the mountable tool packs live. A module constant so a test can point
 # it at an empty folder.
 TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools"
+# Where the assembly step and the prep chat's own tools live.
+ASSEMBLY_DIR = Path(__file__).resolve().parent.parent / "assembly"
 
 # Session-wide token tally, filled from every reply's usage block. Input
 # tokens grow with the conversation (the history is resent or referenced
@@ -367,25 +369,51 @@ def read_contract(which: str) -> str:
     return f"=== {filename} ===\n{text}"
 
 
-# The merge-investigation verbs belong to harmonization-prep. A chat opened
-# from the readiness stage knows that stage exists and never starts its work:
-# readiness decides whether the survey can be harmonized.
-PREP_STAGE_TOOLS = frozenset({
-    "run_stata", "record_hypothesis", "record_outcome"})
+# The tools prep_tools.py adds to a prep chat. The names are repeated here
+# rather than imported, so this module stays importable without the
+# assembly step. A test holds the two lists together.
+ASSEMBLY_TOOLS = ("read_classification", "read_assembly_plan",
+                  "describe_datasets", "measure_key", "compare_columns",
+                  "set_assembly_step", "run_assembly", "write_assembly_do")
+
+# The merge-investigation verbs and the assembly verbs belong to
+# harmonization-prep. A chat opened from the readiness stage knows that stage
+# exists and never starts its work: readiness decides whether the survey can
+# be harmonized.
+PREP_STAGE_TOOLS = frozenset(
+    {"run_stata", "record_hypothesis", "record_outcome"} | set(ASSEMBLY_TOOLS))
 PREP_STAGE_REPLY = (
     "that belongs to harmonization-prep, the next stage. Readiness decides "
     "whether this survey can be harmonized. Identifying keys, testing "
-    "merges and running Stata belong to prep.")
+    "merges, reading the classification and the assembly plan, changing the "
+    "plan, assembling the datasets and running Stata belong to prep.")
+
+
+def prep_stage_note() -> str:
+    """The prep stage's own prompt, from the module that owns its tools.
+
+    Imported on demand. The readiness stage never mounts the prep tools,
+    so it never pays for the import either.
+    """
+    if str(ASSEMBLY_DIR) not in sys.path:
+        sys.path.insert(0, str(ASSEMBLY_DIR))
+    import prep_tools  # noqa: PLC0415
+
+    return prep_tools.SYSTEM_NOTE
 
 READINESS_STAGE_NOTE = """
 
 THE STAGE YOU ARE IN. This chat is the readiness stage. Its question is
 whether the survey can be harmonized: datasets readable, labels present,
 documents filed. The NEXT stage, harmonization-prep, profiles the variables
-and the categories and fills the missing variable labels. You may tell a
-person what prep will do there; you never start that work here. When asked
-to inspect keys, test a merge, or run Stata on the datasets, say it belongs
-to prep and point the person to it."""
+and the categories, fills the missing variable labels, says what each
+dataset is, finds the unique ID key of each one, builds the assembly plan
+and writes assembly.do. It ends in its own agent, which reads those two
+tables and can change the plan. You may tell a person what prep will do
+there; you never start that work here. When asked to inspect keys, test a
+merge, read the classification or the assembly plan, change the plan,
+assemble the datasets or run Stata, say it belongs to prep and point the
+person to it."""
 
 def build_tools(data_dir: Path | None, docs_dir: Path | None,
                 survey_root: Path | None = None,
@@ -567,6 +595,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
 
     registry = None
     survey = None
+    prep = None
+    prep_names: frozenset[str] = frozenset()
     if survey_root is not None:
         survey = survey_tools_mod.SurveyTools(
             survey_root, metadata_dir=data_dir, docs_dir=docs_dir,
@@ -592,6 +622,19 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
             tools = tools + registry.schemas()
         else:
             ui.warn(f"GLD audit pack not mounted: no folder {TOOLS_DIR}")
+        if stage != "readiness":
+            # The prep chat's own tools: the two tables the prep run wrote,
+            # the two counting tools, and the three gated verbs that change
+            # the plan, run it and write the do-file. A broken module fails
+            # loudly here, because a prep session without them is not the
+            # session the person asked for.
+            if str(ASSEMBLY_DIR) not in sys.path:
+                sys.path.insert(0, str(ASSEMBLY_DIR))
+            import prep_tools as prep_tools_mod  # noqa: PLC0415
+
+            prep = prep_tools_mod.PrepTools(survey_root, metadata_dir=data_dir)
+            prep_names = frozenset(prep_tools_mod.TOOL_NAMES)
+            tools = tools + prep_tools_mod.tool_schemas()
 
     def dispatch(name: str, args: dict) -> str:
         if stage == "readiness" and name in PREP_STAGE_TOOLS:
@@ -703,6 +746,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                         str(args.get("measurement", "")),
                         str(args.get("code_sha256") or ""),
                     )
+            if prep is not None and name in prep_names:
+                return prep.dispatch(name, args)
             if registry is not None and registry.has(name):
                 return registry.execute(name, args)
             return f"unknown tool: {name}"
@@ -962,6 +1007,8 @@ GATED_TOOLS = frozenset({
     "convert_document", "split_pdf", "merge_pdfs", "apply_proposed_action",
     "promote_doc", "apply_label_proposals", "run_doc_check", "run_stata",
     "convert_nesstar_to_dta",
+    # The prep chat's three write verbs.
+    "set_assembly_step", "run_assembly", "write_assembly_do",
 })
 
 
@@ -1097,6 +1144,8 @@ def main() -> None:
     system_text = SYSTEM + (SURVEY_ADDENDUM if args.survey else "")
     if args.stage == "readiness":
         system_text += READINESS_STAGE_NOTE
+    elif args.survey:
+        system_text += prep_stage_note()
 
     if args.provider == "company":
         try:
@@ -1110,7 +1159,10 @@ def main() -> None:
             sys.exit("the anthropic package is not installed "
                      "(pip install anthropic).")
 
-    ui.banner(f"Readiness chat ({args.provider}, {runner.model}). Ask a question, or 'exit'.")
+    stage_name = ("Readiness chat" if args.stage == "readiness"
+                  else "Harmonization-prep agent")
+    ui.banner(f"{stage_name} ({args.provider}, {runner.model}). "
+              "Ask a question, or 'exit'.")
     print("Answering sends report text from the given folders (up to "
           f"{MAX_REPORT_CHARS:,} characters per file) to the "
           f"{args.provider} provider.\n")

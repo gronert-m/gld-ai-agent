@@ -1353,8 +1353,15 @@ def remove_stale_outputs(out_dir: Path) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def confirm_lines(plan: dict, out_dir: Path) -> list[str]:
-    """What the person is asked before the plan is run and saved."""
+def confirm_lines(plan: dict, out_dir: Path,
+                  writes_do_file: bool = True) -> list[str]:
+    """What the person is asked before the plan is run and saved.
+
+    The step writes the do-file with the plan whatever the answer is, so
+    its own panel says so. The prep chat runs the plan alone, and there
+    ``writes_do_file`` is False: the panel must not promise a file the
+    call does not write.
+    """
     lines = [f"RUN the assembly plan on the master {plan.get('master')} and "
              "SAVE the assembled dataset.", ""]
     for step in plan.get("steps") or []:
@@ -1367,9 +1374,14 @@ def confirm_lines(plan: dict, out_dir: Path) -> list[str]:
         "",
         f"The assembled dataset is written to {Path(out_dir) / DATA_NAME}.",
         "The raw datasets are not touched, and no model call is made by "
-        "this question.",
-        f"{DO_NAME} is written either way, so you can run the same steps in "
-        "Stata yourself."]
+        "this question."]
+    if writes_do_file:
+        lines.append(f"{DO_NAME} is written either way, so you can run the "
+                     "same steps in Stata yourself.")
+    else:
+        lines.append(f"{DO_NAME} is not rewritten by this question. "
+                     "write_assembly_do refreshes it from the plan, behind "
+                     "its own typed yes.")
     return lines
 
 

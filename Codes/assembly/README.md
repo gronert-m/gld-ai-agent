@@ -1,7 +1,8 @@
 # Codes/assembly
 
 The steps that put a survey's datasets together. The folder holds two
-steps and the three modules the second one is built from.
+steps, the three modules the second one is built from, and the tools the
+harmonization-prep agent uses to read and change what they wrote.
 
 | file | what it does |
 |---|---|
@@ -10,6 +11,7 @@ steps and the three modules the second one is built from.
 | `key_tools.py` | the two free measurements: `measure_key`, `compare_columns` |
 | `key_agent.py` | the bounded agent session that finds one key per dataset |
 | `assembly.py` | the plan, the run, the do-file and the screen |
+| `prep_tools.py` | the tools the harmonization-prep agent has and readiness does not |
 
 ## `dataset_classification.py`
 
@@ -322,3 +324,76 @@ python3 -m pytest Codes/assembly -q
 
 Every test injects a fake adapter for the classification and a scripted
 fake runner for the key agent. No test reaches a model or a network.
+
+
+## `prep_tools.py`
+
+The harmonization-prep agent's own tools. The agent is the readiness
+agent's loop, the same gates and the same run log, with one extra tool
+set mounted. `readiness_chat.build_tools(..., stage="prep")` mounts it;
+the readiness stage mounts none of it and answers every one of these
+names with a pointer to prep.
+
+Read and measure. Free, local, silent, never a data value:
+
+| tool | what it answers |
+|---|---|
+| `read_classification` | what each dataset is, and which one the code marked the master |
+| `read_assembly_plan` | the ordered steps, their keys, what was left out, and whether the do-file and the dataset still match |
+| `describe_datasets` | the columns of each dataset, what each column is, and whether a key may use it |
+| `measure_key` | the rows, the distinct combinations and the duplicates of one candidate key |
+| `compare_columns` | what one column looks like on each side of a join |
+
+`measure_key` and `compare_columns` are `key_tools`' own functions behind
+`key_columns.decide`, so the rule is the same rule the key step enforces:
+a characteristic of the person can never enter a key, whatever the counts
+would say.
+
+Change and write. Each one prints the exact change and waits for a typed
+yes at the keyboard:
+
+| tool | what it does |
+|---|---|
+| `set_assembly_step` | changes a key, moves a step, drops a dataset from the plan, or puts one back |
+| `run_assembly` | runs the plan and saves the assembled dataset |
+| `write_assembly_do` | writes or refreshes `assembly.do` |
+
+`set_assembly_step` measures before it proposes. It applies the change to
+a copy of the plan, rebuilds every field the key decides, and runs the
+changed plan with `assembly.run_plan`, which is the code the step itself
+uses. Each merge step's cardinality comes back from that measurement, so
+a stored expectation that is wrong is corrected and said out loud. A
+change that makes any join m:m is refused before the question is asked,
+and so is a change that stops a step. The panel a person reads carries
+the measured plan and the measured row count.
+
+Each panel states only what its own tool writes. `run_assembly` writes
+the assembled dataset and not the do-file, so its panel says that
+`assembly.do` is not rewritten by that question. The assembly step runs
+the same plan and does write the do-file either way, so
+`assembly.confirm_lines(plan, out_dir, writes_do_file=False)` is how the
+chat asks for the shorter promise.
+
+An append step's key is the plan's own key after the appends, and the run
+counts the repeated rows with it. `set_key` on an append step therefore
+sets `append_key` and the key of every append step together, so the
+report cannot state a count that was measured on another key.
+
+A plan with no step assembles to the master alone. `assembly.run_plan`
+reports `nothing_to_run` for such a plan and no row, so the panel and the
+answer give the master's own row and column count instead of zero.
+
+The plan, `assembly.do` and `assembled.dta` carry the same fingerprint
+when they agree. A change gives the plan a new one, and
+`read_assembly_plan` then reports the other two as stale.
+
+### The tests
+
+```sh
+python3 -m pytest Codes/readiness/tests/test_prep_chat.py -q
+```
+
+They run the real tools through the real chat dispatch, with a fake
+keyboard and a scripted fake runner. No test reaches a model or a
+network. One of them greps everything the model and the person see for
+the fixture's two data sentinels.

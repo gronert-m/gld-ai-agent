@@ -17,6 +17,91 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-18: The harmonization-prep agent
+
+**Commit:** (stamped on the next push)
+
+**What changed.** The prep run now ends in an agent of its own, built on
+the readiness agent. It is the same chat loop, the same typed-yes gates
+and the same run log. What is new is what it can reach.
+
+It reads the two tables the run wrote. `read_classification` says what
+each dataset is and which one the code marked the master.
+`read_assembly_plan` says the ordered steps, the key of each one, what
+each one expects to do to the row count, and which datasets were left
+out with the reason. `describe_datasets` says what columns each dataset
+holds, what each column is, and whether a key may use it.
+
+It measures. `measure_key` and `compare_columns` are the same two
+counting tools the key step uses, behind the same rule: a key column
+must be a sampling or an identification variable, and a characteristic
+of the person is refused in code. Both are free and local. Neither ever
+returns a data value.
+
+It changes the plan, and every change asks first. `set_assembly_step`
+changes a key, moves a step, drops a dataset from the plan or puts one
+back. Before it asks anything it runs the changed plan on the laptop and
+measures every step. A change that makes a join m:m is refused outright,
+because such a join invents rows that neither file holds. A change that
+stops a step is refused the same way. The panel a person sees carries the
+measured plan and the measured row count, not a prediction.
+`run_assembly` runs the plan and saves the assembled dataset.
+`write_assembly_do` writes or refreshes `assembly.do`. Each of the three
+prints the exact change and waits for a typed yes, and each one is
+written to the survey's data log. A typed no changes nothing on disk.
+
+The plan, `assembly.do` and `assembled.dta` now carry the same
+fingerprint when they agree. A change to the plan gives the plan a new
+one, and `read_assembly_plan` then says the two other files are stale
+until they are rewritten.
+
+The readiness agent refuses all eight tools. Asking for one there gives
+the same answer the merge verbs already give: that belongs to
+harmonization-prep, the next stage.
+
+A review of this work found five places where the agent told a person
+something that was not true, and all five are fixed.
+
+1. The box that asked to run the plan said that `assembly.do` is written
+   either way. In the chat it is not. It now says that `assembly.do` is
+   not rewritten by that question and that `write_assembly_do` refreshes
+   it behind its own typed yes. The assembly step still writes the
+   do-file either way, and its own box still says so.
+2. The box that offers the agent said that it never sees a data value.
+   That is true of the eight new tools and false of the agent, which
+   keeps the readiness tools. It now says that the two readings and the
+   two measurements give counts and column types, and it names
+   `preview_rows` and `tabulate_column` as the two tools that send real
+   values to the model provider when you ask for them.
+3. Setting the key of an append step left the plan's own key after the
+   appends behind, so the report said one key and counted the repeated
+   rows on another. Every append runs on one key, so setting the key of
+   one append step now sets the key of every append step and the plan's
+   key after the appends. The box says so before you type yes.
+4. Dropping the last step said that the run gives 0 rows. A plan with no
+   step assembles to the master alone. The box and the answer now say
+   that no step is left and give the master's own row and column count.
+5. A change asked for with a key and no dataset gave a failed tool. It
+   now answers with a sentence that names what is missing.
+
+**Why it changed.** The assembly plan was a report. A person who
+disagreed with a key, an order or a dataset had nowhere to say so and no
+way to see what a different plan would do. Re-running the whole step to
+try one key costs two model sessions. The agent makes the try free and
+local, and it makes the try safe, because the plan is measured before
+anybody is asked and the join that invents rows cannot be approved at
+all.
+
+**What you will see differently.** The prep run ends with a box that
+names what the agent can do and then opens it. Run the command again
+with `--chat-only` on a survey that already has the reports to open the
+agent alone: it runs no step, checks nothing and rewrites nothing. Inside
+the agent, ask what the plan says, ask it to measure a key, and tell it
+to change one. Each change prints a red box with the measured plan in it
+and waits for you to type yes.
+
+---
+
 ## 2026-09-18: Two corrections to the assembly step
 
 **Commit:** (stamped on the next push)
