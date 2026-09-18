@@ -61,6 +61,25 @@ period_patterns:
 whole:
   - all-in-one
 
+# What kind of table the dataset is, when it is not a survey module. A
+# lookup holds one row per code with its description. A crosswalk maps one
+# code list onto another. A word such as geography-lookup names the kind
+# of code the table is keyed on. An aggregate holds totals or means, one
+# row per group, and no respondent.
+#
+# The assembly step reads these words. In such a table a geography,
+# industry, occupation or education code may be the key, and the step
+# still measures that the key is unique. A table is never the master
+# while a survey file exists.
+structures:
+  - lookup
+  - crosswalk
+  - geography-lookup
+  - industry-lookup
+  - occupation-lookup
+  - education-lookup
+  - aggregate
+
 # How two modules join, and how long the whole string may be.
 join: " & "
 max_length: 20

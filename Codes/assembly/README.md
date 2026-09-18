@@ -7,9 +7,11 @@ harmonization-prep agent uses to read and change what they wrote.
 | file | what it does |
 |---|---|
 | `dataset_classification.py` | says what each dataset is and marks the master |
-| `key_columns.py` | the rule about what a key column may be |
-| `key_tools.py` | the three free measurements: `measure_key`, `explain_duplicates`, `compare_columns` |
-| `key_agent.py` | the bounded agent session that finds one key per dataset |
+| `key_columns.py` | the rule about what a key column may be, for a primary key and for a join key |
+| `currency_names.yaml` | the currency names a label can carry, from the ISO 4217 list |
+| `key_tools.py` | the free measurements: `measure_key`, `explain_duplicates`, `compare_columns`, `measure_link` |
+| `link_evidence.py` | reads the survey's own do-files, read-only, for lines that map one column to another |
+| `key_agent.py` | the bounded agent session that finds one key per dataset, and the code that proposes the links |
 | `assembly.py` | the plan, the run, the do-file and the screen |
 | `prep_tools.py` | the tools the harmonization-prep agent has and readiness does not |
 
@@ -36,7 +38,13 @@ words come from `classification_vocabulary.yaml`: module words (`labor`,
 `educ`, `demog`, `income`, `migration`, `health`, `housing`, `agri`),
 subset words (`males-only`, `over-15`, `household-only` and the rest),
 period words (`q1-only` to `q4-only`, `january-only` to `december-only`,
-`round-N`), and `all-in-one` for a single file that holds everything. Two
+`round-N`), `all-in-one` for a single file that holds everything, and
+structure words for a table that is not a survey module: `lookup`,
+`crosswalk`, `geography-lookup`, `industry-lookup`, `occupation-lookup`,
+`education-lookup` and `aggregate`. The assembly step reads a structure
+word as the dataset's role: in such a table a geography, industry,
+occupation or education code may be the key, and the step still measures
+that the key is unique. Two
 modules join with `educ & labor`. A module and a subset join with a space,
 `labor over-15`.
 
@@ -52,6 +60,10 @@ The master is computed here, in code. It is never asked of a model,
 because the rule is Angelo's and it must give the same answer every run.
 The rules run in order, and each one only narrows the field:
 
+0. A survey file before a lookup, crosswalk or aggregate table, when the
+   survey holds both kinds. A table holds one row per code or per group,
+   so a plan that opened it first would merge the survey onto a list of
+   codes.
 1. An append case first. When two or more datasets are period slices of
    the same structure, the earliest period is the master, because the
    appends come before any merge.
@@ -167,9 +179,18 @@ says which columns those are, and the answer differs from survey to
 survey, so the work is split: an agent proposes a key and the code
 measures it.
 
+A key does one of two jobs, and the rule is different for each job. A
+PRIMARY KEY identifies the rows inside one dataset. A JOIN KEY connects
+two datasets and may repeat on one side: a person file joins a geography
+lookup on its province code, and the code repeats once per person.
+
 `key_columns.py` decides what a key column may be, and the decision is
-enforced in code, not in the prompt. A key column must be a sampling or
-an identification variable:
+enforced in code, not in the prompt. `decide(name, label, purpose,
+dataset_role)` takes the purpose (`primary_key` or `join_key`) and the
+role the classification gives the dataset (a survey file, or a `lookup`,
+`crosswalk`, `geography_lookup`, `industry_lookup`, `occupation_lookup`,
+`education_lookup` or `aggregate` table). A primary key of a survey file
+must be a sampling or an identification variable:
 
 | role | examples |
 |---|---|
@@ -186,6 +207,58 @@ Everything else is refused, above all a characteristic of the person:
 sex, age, education, employment, wages, industry, occupation, marital
 status and migration.
 
+The geography role reads the GLD names too: `subnatid1`, `subnatid2` and
+so on carry their level as a concept, the previous coding `subnatid2_prev`
+is a concept of its own, and `subnatidsurvey` is the survey's own level.
+A code of level 2 is therefore never proposed as a link to a code of
+level 1.
+
+Industry, occupation and education codes depend on the context. They never
+identify a person, so a survey file's primary key refuses them. They may
+key a lookup table of their own kind, or a lookup, crosswalk or aggregate
+table that names no kind, and they may join a survey file to such a
+lookup as a repeating code.
+
+GLD labels name an industry or an occupation code by its job: "ISIC code
+of primary job 7 day recall", "Occupation in main job", "Branch of
+economic activity". When the name or the label says the column is an
+industry or an occupation code, the words job, jobs, work, activity and
+activities in the label say which job the code describes, and they do
+not refuse it. Every other refusal still applies. "Hours worked in the
+industry", "Employment status in main job" and "Type of employment in
+main occupation" stay refused, because they describe the employment
+itself. An education code does not get this reading: education describes
+the person, and "Work below your level of qualification" is a question
+about the job.
+
+The label's meaning overrides an identifier-like name. A label that
+describes an amount of money (amount, income, wage, paid, received,
+price, cost, rent, value and their like), a rate ("per hour", "per
+month"), a currency, or a characteristic of the dwelling (rooms, roof,
+tenure, water, toilet) refuses the column, whatever the name says. The
+currency names are the ISO 4217 names in `currency_names.yaml`, so the
+code names no country's money. A column named `house` with the label
+"living quart (baht)" is refused, and one with the label "House number"
+is a household serial.
+
+The values decide as well, in any language. A number column with a
+fractional value is refused, and so is a column whose values read as a
+continuous quantity: at least 30 distinct values, spread over three or
+more digit widths, filling less than a tenth of their range, with at
+least half of them round multiples of ten. A real identifier meets some
+of those conditions and not all four. `key_tools.column_profile` reads the
+counts, and the values are read only for a column the name and the label
+already allow.
+
+A column that nothing explains may still join when a harmonization
+do-file of the survey maps it to a known identifier: `gen subnatid2 =
+cwd` documents that `cwd` holds level-2 geography codes. That is
+DOCUMENTED evidence. `link_evidence.py` finds such lines in the `.do`
+files of the survey's own `Programs` folders, raw and harmonized, reads
+nothing outside the survey folder, and keeps only the two names, the file
+and the line. A documented line never turns a characteristic into a key:
+the partner must be an allowed identifier, and a refusal still wins.
+
 Each column is read from its NAME and its LABEL together. `hhno` is read
 from the name. `v01` with the label "Household serial number" is read
 from the label. A column that neither explains is refused, because a key
@@ -196,7 +269,7 @@ refused, because the mistake in the other direction costs a wrong merge.
 The refusal names the column and the reason, and it carries the whole
 allowed list, so the agent can read the rule at any moment.
 
-### The three tools
+### The tools
 
 `measure_key(dataset, columns)` reads the .dta with pandas and returns
 the rows, the distinct combinations, the duplicate rows, the rows with a
@@ -231,12 +304,22 @@ laptop a frame of 2 million rows and 40 candidate columns answers in
 about 1.4 seconds, and in about 4.5 seconds when 200000 of its rows are
 whole copies.
 
-`compare_columns(file_a, file_b, column)` returns the type on each side,
-whether one side is text and the other a number, whether one side carries
-leading zeros, and how many distinct values the two sides share, as they
-sit and again read as text.
+`compare_columns(file_a, file_b, column, column_b)` returns the type on
+each side, whether one side is text and the other a number, whether one
+side carries leading zeros, and how many distinct values the two sides
+share, as they sit and again read as text. `column_b` names the column in
+`file_b` when it carries another name there.
 
-COUNTS ONLY. No value is ever returned or logged. Both tools are
+`measure_link(file_a, columns_a, file_b, columns_b)` measures one
+candidate join, where the key may carry other names on the two sides. It
+returns the rows and the distinct combinations on each side, whether each
+side is unique, the rows with a missing key value, the combinations the
+two sides share, the matched and the unmatched rows on each side, the
+columns whose types or leading zeros differ, and the measured
+cardinality: `1:1`, `m:1`, `1:m` or `m:m`. The plan never makes an `m:m`
+join.
+
+COUNTS ONLY. No value is ever returned or logged. The tools are
 deterministic and free: no model, no network, no billing.
 
 ### The key agent
@@ -257,6 +340,43 @@ Four caps: at most 40 model requests, at most 120 key measurements
 (each `measure_key` and each `explain_duplicates` call counts one), a
 wall-clock deadline of 600 seconds, and a stop as soon as every dataset
 has a key. A dataset the agent cannot solve does not stop the rest.
+
+Each dataset's record says what one row is (`grain`: household, person,
+job, activity, or the table's kind), the columns that identify its rows
+(`primary_key`), and the columns that may join another dataset,
+primary-key columns included, by concept (`link_candidates`). Its status says what really
+happened, and a status never claims a measurement nobody made:
+
+| status | meaning |
+|---|---|
+| `unique_primary_key_found` | the submitted key identifies every row |
+| `candidates_measured_not_unique` | keys were measured, and none identifies every row |
+| `no_allowed_candidate` | every column was refused before anything was measured |
+| `candidates_not_measured` | allowed columns exist, and the agent measured none |
+
+### The links
+
+The keys identify rows. The links connect datasets, and they are a
+separate question, decided in code after the agent's session.
+`key_agent.find_links` takes every dataset whose key is unique, drops the
+key columns it does not need, and looks for a partner for each key column
+among the columns of the other datasets. A partner needs support:
+
+1. the same column name;
+2. a documented mapping from a do-file of the survey;
+3. one specific concept on both sides (a GLD geography level, or an
+   industry, occupation or education code) when the dataset is a lookup
+   whose classification names that kind of code, or no kind.
+
+A value overlap alone is never support. A key column with no supported
+partner, or with two partners of the same support, gives
+`needs_mapping_evidence`, and nothing is joined. Every supported link is
+measured with `measure_link`, and the data decides its status:
+`join_key_names_differ` or `join_key_names_match` for a confirmed link,
+`no_value_overlap` when the two sides share no value, and
+`unsafe_many_to_many` when neither side is unique. A link carries
+`left_dataset`, `left_key`, `right_dataset`, `right_key`,
+`expected_cardinality` and its `evidence`.
 
 ### The plan
 
@@ -285,12 +405,20 @@ Built in code from the classification and the keys.
    `hhid`, the second on `hhid pid`. Decided against the master FILE both
    steps would join on `hhid`, the second one would be m:m, and the job
    of one person would be paired with the age of another.
-5. A dataset that cannot be joined is left out of the plan with its
-   reason: no key was found for it, its key shares no column with the key
-   of the running master, or the shared columns identify neither side and
-   the join would be m:m. The plan never writes a step Stata refuses, and
-   nothing is ever saved from an m:m join.
-6. A non-key column both files carry is kept from the master on a row
+5. A dataset whose key shares no column with the key of the running
+   master joins on its confirmed link instead, when the running master
+   holds the link's columns. Such a step stores `left_key`, the master's
+   columns, and `right_key`, the using file's, and it is `m:1`. The table
+   shows it as `cwd = subnatid2`, and its note gives the evidence and the
+   overlap measured before the plan. The lookup, crosswalk and aggregate
+   tables go last.
+6. A dataset that cannot be joined is left out of the plan with its
+   status and its reason: no key could be measured for it, its key shares
+   no column with the key of the running master and nothing documents a
+   link, the link's two sides share no value, or the shared columns
+   identify neither side and the join would be m:m. The plan never writes
+   a step Stata refuses, and nothing is ever saved from an m:m join.
+7. A non-key column both files carry is kept from the master on a row
    both files hold. On a row that only the using file holds the master
    has no value, so the using file's value is kept. The step names the
    column, and the do-file does the same thing. One column is left
@@ -299,7 +427,7 @@ Built in code from the classification and the keys.
    text and Stata would refuse the same command. The master keeps its
    values, the rows only the using file holds stay empty there, and the
    note and the do-file say why.
-7. The plan carries a key fix into every later step that joins on the
+8. The plan carries a key fix into every later step that joins on the
    same column. A fix changes the running master: once step 1 has made
    `hhid` the text `01001`, step 2 has to make its own side text and pad
    it the same way, or it matches nothing.
@@ -346,6 +474,23 @@ Stata would otherwise leave those cells empty, and the do-file and the
 run would not agree. A plan with no step saves nothing, and the do-file
 says so.
 
+Stata merges on one name on both sides. A step whose key carries another
+name in the using file renames it to the master's name inside the same
+`tempfile` block, before the merge, and the run renames it the same way:
+
+```stata
+use "`raw'/changwad_subnatid2_prev.dta", clear
+rename subnatid2 cwd
+save "`using1'"
+restore
+merge m:1 cwd using "`using1'"
+```
+
+A column of the using file that already holds one of the master's key
+names is dropped first, because the master's key column wins. On the THA
+fixture `test_assembly_do` ran this do-file in Stata and answered
+"match".
+
 ### Running it
 
 `harmonization-prep` runs this step after the classification and before
@@ -380,12 +525,15 @@ Read and measure. Free, local, silent, never a data value:
 | `describe_datasets` | the columns of each dataset, what each column is, and whether a key may use it |
 | `measure_key` | the rows, the distinct combinations and the duplicates of one candidate key |
 | `explain_duplicates` | why a key leaves duplicates: copies, missing keys, the column that would split them, and how many units they sit in |
-| `compare_columns` | what one column looks like on each side of a join |
+| `compare_columns` | what one join column looks like on each side, under one name or two |
+| `measure_link` | the counts of one candidate join whose key may carry other names on each side |
 
-`measure_key`, `explain_duplicates` and `compare_columns` are
-`key_tools`' own functions behind `key_columns.decide`, so the rule is the
-same rule the key step enforces: a characteristic of the person can never
-enter a key, whatever the counts would say. `explain_duplicates` is free
+`measure_key`, `explain_duplicates`, `compare_columns` and
+`measure_link` are `key_tools`' own functions behind `key_columns.decide`,
+so the rule is the same rule the key step enforces: a characteristic of
+the person can never enter a key, whatever the counts would say. The
+first two check a primary key, in the dataset's role from the
+classification. The last two check a join key. `explain_duplicates` is free
 and silent like `measure_key`: it asks nothing and writes nothing.
 
 Change and write. Each one prints the exact change and waits for a typed
@@ -393,7 +541,7 @@ yes at the keyboard:
 
 | tool | what it does |
 |---|---|
-| `set_assembly_step` | changes a key, moves a step, drops a dataset from the plan, or puts one back |
+| `set_assembly_step` | changes a key, moves a step, drops a dataset from the plan, or puts one back; `using_key` names the using file's key columns when they carry other names |
 | `run_assembly` | runs the plan and saves the assembled dataset |
 | `write_assembly_do` | writes or refreshes `assembly.do` |
 | `test_assembly_do` | runs `assembly.do` once in Stata and compares the result with the Python assembled dataset |
@@ -420,6 +568,17 @@ a stored expectation that is wrong is corrected and said out loud. A
 change that makes any join m:m is refused before the question is asked,
 and so is a change that stops a step. The panel a person reads carries
 the measured plan and the measured row count.
+
+A key that identifies rows is a primary key, so `set_assembly_step`
+reads it with the primary-key rule, in the role of the dataset. The key
+of an append identifies the rows of the appended master, so it is read
+that way before anything is measured. The key of a merge identifies the
+rows of the side that is unique on it: the using file of an m:1 or a 1:1
+merge, and the running master of a 1:m merge. The measured run says
+which side that is, so the check runs after the run and before the
+question. An education code that happens to be unique inside each
+household is therefore refused as a person key, and an industry code
+still joins an industry lookup, because it keys the lookup.
 
 Each panel states only what its own tool writes. `run_assembly` writes
 the assembled dataset and not the do-file, so its panel says that

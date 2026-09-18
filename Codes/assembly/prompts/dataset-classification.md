@@ -20,6 +20,12 @@ Your job is to answer three things about each dataset.
    * A module and a subset join with a space, for example `labor over-15`.
    * Use a period word when the file holds one period only, for example
      `q1-only` or `january-only`. A round takes its number, `round-2`.
+   * A file that is a table and not a survey module takes a structure
+     word: `lookup` for one row per code with its description,
+     `crosswalk` for a file that maps one code list onto another,
+     `geography-lookup`, `industry-lookup`, `occupation-lookup` or
+     `education-lookup` when the table is keyed on that kind of code, and
+     `aggregate` for totals or means with one row per group.
    * Use the shortest string that is still true. When the vocabulary has
      no word for what you see, write your own short word. Say so in the
      note, because the vocabulary is then missing a word.

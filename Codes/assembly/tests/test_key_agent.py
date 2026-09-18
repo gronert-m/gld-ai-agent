@@ -92,12 +92,18 @@ class TestTheSearch(unittest.TestCase):
     def test_a_dataset_that_stays_duplicated_reports_its_duplicates(self):
         """No allowed column can separate these rows, and the one column
         that would is a wage. The record says so with the count instead
-        of claiming a key that is not one."""
+        of claiming a key that is not one.
+
+        CHANGED. The status was "duplicates_left". The owner's
+        specification names the statuses, and a key that was measured and
+        is not unique is "candidates_measured_not_unique". The test still
+        asks for the same thing: a measured key that leaves duplicates.
+        """
         stata = self.dup / "DUP_2026_LFS_V01_M" / "Data" / "Stata"
         result, _, _ = self.run_agent(stata)
         record = result["datasets"][0]
         self.assertFalse(record["unique"])
-        self.assertEqual("duplicates_left", record["status"])
+        self.assertEqual("candidates_measured_not_unique", record["status"])
         self.assertEqual(60, record["rows"])
         self.assertEqual(20, record["distinct"])
         self.assertEqual(40, record["duplicates"])
@@ -109,13 +115,21 @@ class TestTheSearch(unittest.TestCase):
         self.assertEqual(4, len(result["datasets"]))
 
     def test_a_dataset_it_cannot_solve_does_not_stop_the_rest(self):
+        """CHANGED. The status was "no_key_found". The agent measured
+        region on hh.dta, found it not unique and submitted nothing, so
+        the accurate status is "candidates_measured_not_unique": a key
+        was measured, and none identifies the rows. The owner's
+        specification forbids a status that hides what was measured.
+        The rest of the test is unchanged."""
         session = session_for(fixtures.stata_dir(self.four))
         runner = fakes.GreedySearch(
             session, order={"hh.dta": ["region"]},
             submit_when_not_unique=False)
         result = key_agent.run_key_agent(session, runner, "TST")
         found = {r["dataset"]: r for r in result["datasets"]}
-        self.assertEqual("no_key_found", found["hh.dta"]["status"])
+        self.assertEqual("candidates_measured_not_unique",
+                         found["hh.dta"]["status"])
+        self.assertEqual([], found["hh.dta"]["key"])
         self.assertEqual("incomplete", result["status"])
         for name in ("persons_jan.dta", "persons_feb.dta", "educ.dta"):
             self.assertTrue(found[name]["unique"], name)
