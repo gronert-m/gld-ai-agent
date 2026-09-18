@@ -17,6 +17,57 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-18: A failed label step now says why on the screen
+
+**Commit:** (stamped on the next push)
+
+**What changed.** Seven changes, one for each cause that the reviews found.
+
+1. The FAILED line on the screen now gives the error in one sentence.
+   Before, it said only "See the summary for the error". The line also
+   says if the model call failed or if the model answer was invalid, as
+   the table does. The screen cuts a long error after 200 characters, and
+   `metadata/label-summary.md` keeps all of it. A character that the
+   console cannot show, such as a Thai letter, prints as a code like
+   `\u0e02` and does not stop the run.
+2. One variable without a label no longer rejects the whole model answer.
+   If the model marks an "unsure" item with an empty or null label, the
+   step drops that item with the note "the model gave no label" and keeps
+   the other labels. A "sure" item must still give a label.
+3. A PDF with a broken character map no longer stops the step. Such a
+   PDF can put half of a character in the text, and the step could not
+   send that text. The step now replaces the broken character.
+4. A document that Windows cannot find the real path of is skipped with
+   a note. An example is a OneDrive file when OneDrive is not running.
+   Before, it failed the whole dataset.
+5. Before the model call, the step now makes sure that it can create its
+   report files in the output folder. The label step's file names are
+   longer than the label check's names. If the path is too long, or if
+   OneDrive refuses a new file, the dataset stops before any billable
+   call, and the screen names the file. Before, the call was paid for and
+   the answer was lost.
+6. When the step asks the model to correct an answer, it now sends the
+   model's earlier answer to the bank gateway as plain text. The old form
+   was not a form the gateway accepts, so the correction request could
+   fail.
+7. The check in point 5 no longer stops the step when OneDrive refuses to
+   delete the empty file it just created. The folder took the file, and
+   that is all the check asks.
+
+**Why.** On the laptop, prep on THA_2003_LFS-Q1 printed "D02: label
+proposals FAILED. See the summary for the error." The reason was only in
+`metadata/label-summary.md`. The real error text from that run is still
+unknown. The next run shows it on the screen.
+
+**What you will see.** A FAILED line that names the error, for example
+"D02: label proposals FAILED. The model call failed: ModelCallError: bank
+gateway sign-in failed: ..." (this example is invented). A dataset where
+the model found one label and not the other now shows "proposals". The
+variable without a label is under "Dropped from the model's answer" in
+`document_label_proposals.md`.
+
+---
+
 ## 2026-09-18: The label step no longer fails on every dataset after the long-path fix
 
 **What changed.** The label step and the profile build load their path

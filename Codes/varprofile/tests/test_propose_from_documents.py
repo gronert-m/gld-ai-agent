@@ -9,10 +9,12 @@ validator wires in, all without touching the SDK.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -70,6 +72,43 @@ def build_survey(tmp: Path) -> Path:
     return survey
 
 
+def write_pdf_with_a_broken_text_map(path: Path) -> None:
+    """A one-page text-layer PDF whose ToUnicode map sends one glyph to a
+    lone UTF-16 surrogate (U+D800), next to Thai letters. pypdf decodes
+    such a map with errors="surrogatepass", so the half character reaches
+    the extracted text. The PDF is invented for the test."""
+    content = b"BT /F1 12 Tf 50 800 Td <0102030405> Tj ET"
+    cmap = (b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
+            b"/CMapName /Adobe-Identity-UCS def /CMapType 2 def\n"
+            b"1 begincodespacerange <00> <FF> endcodespacerange\n"
+            b"5 beginbfchar\n"
+            b"<01> <0E01>\n<02> <0E32>\n<03> <D800>\n<04> <0051>\n<05> <0032>\n"
+            b"endbfchar\nendcmap CMapName currentdict /CMap defineresource pop end end")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+        b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content
+        + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>",
+        b"<< /Length " + str(len(cmap)).encode() + b" >>\nstream\n" + cmap
+        + b"\nendstream",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    for offset in offsets:
+        out += f"{offset:010d} 00000 n \n".encode()
+    out += (f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+            f"startxref\n{xref}\n%%EOF\n").encode()
+    path.write_bytes(bytes(out))
+
+
 class TestProposalFlow(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -80,6 +119,33 @@ class TestProposalFlow(unittest.TestCase):
             self.survey, self.survey / "Data" / "Stata" / "hh.dta")
         self.json_path = self.tmp / "variable_completeness.json"
         self.json_path.write_text(json.dumps(self.summary, default=str))
+
+    def test_a_refused_delete_of_a_new_file_does_not_stop_the_step(self):
+        """On the laptop, OneDrive can hold a new file in a synced folder, so
+        a delete fails. The folder took the file, so the step goes on."""
+        out = self.tmp / "reports"
+        real_unlink = Path.unlink
+        refused = []
+
+        def unlink(path, missing_ok=False):
+            if path.name in pfd.OUTPUT_NAMES and path.name not in refused:
+                refused.append(path.name)
+                raise PermissionError(13, "The process cannot access the file "
+                                          "because it is being used by another "
+                                          "process", str(path))
+            return real_unlink(path, missing_ok=missing_ok)
+
+        adapter = FakeAdapter([FakeOutcome({"proposals": [
+            {"variable": "sex", "proposed_variable_label": "Sex of respondent",
+             "certainty": "sure",
+             "evidence": "codebook.txt: sex: Sex of respondent"}]})])
+        with mock.patch.object(Path, "unlink", unlink):
+            result = pfd.run(self.survey, self.json_path, out, adapter)
+        self.assertTrue(refused)
+        self.assertEqual(1, len(adapter.packets))
+        self.assertEqual("proposals_written", result["status"])
+        self.assertTrue(
+            (out / "apply_labels_FROM_DOCS_PROPOSED.do").read_text().strip())
 
     def test_the_fixture_has_open_gaps(self):
         names = {r["variable"] for r in pfd.unresolved_records(self.summary)}
@@ -284,6 +350,73 @@ class TestProposalFlow(unittest.TestCase):
         self.assertEqual(result["status"], "no_readable_documents")
 
 
+    def test_an_unsure_item_with_no_label_does_not_sink_the_good_one(self):
+        """One variable the model cannot label came back as "" or null.
+        That rejected the whole answer, and the good label went with it."""
+        for blank in ("", None):
+            with self.subTest(blank=blank):
+                out = self.tmp / "reports"
+                forget_cached_answers(out)
+                adapter = FakeAdapter([FakeOutcome({"proposals": [
+                    {"variable": "sex",
+                     "proposed_variable_label": "Sex of respondent",
+                     "certainty": "sure",
+                     "evidence": "codebook.txt: sex: Sex of respondent"},
+                    {"variable": "region", "proposed_variable_label": blank,
+                     "certainty": "unsure", "evidence": ""},
+                ]})])
+                result = pfd.run(self.survey, self.json_path, out, adapter)
+                self.assertEqual("proposals_written", result["status"])
+                self.assertEqual(["sex"], [e["variable"]
+                                           for e in result["proposals_sure"]])
+                self.assertEqual([], result["proposals_unsure"])
+                self.assertIn({"variable": "region",
+                               "note": "the model gave no label"},
+                              result["dropped"])
+
+    def test_an_output_folder_that_refuses_new_files_stops_before_the_call(self):
+        """OneDrive or a scanner can refuse a new file in a folder where the
+        check wrote a moment earlier. The answer must not be paid for and
+        then lost when the report cannot be written."""
+        if os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0):
+            self.skipTest("a read-only folder does not refuse this user")
+        out = self.tmp / "reports"
+        out.mkdir()
+        (out / "variable_completeness.json").write_text("{}")
+        out.chmod(0o555)
+        self.addCleanup(out.chmod, 0o755)
+        adapter = FakeAdapter([FakeOutcome({"proposals": []})])
+        with self.assertRaises(OSError) as caught:
+            pfd.run(self.survey, self.json_path, out, adapter)
+        self.assertEqual([], adapter.packets)
+        self.assertIn("no model call was made", str(caught.exception))
+
+    def test_a_report_name_past_the_path_limit_stops_before_the_call(self):
+        """The laptop condition with the short drive alias off: the check's
+        own file names fit under the path limit, and the longer names of
+        this step do not. The step must stop before the billable call."""
+        try:
+            limit = os.pathconf(str(self.tmp), "PC_PATH_MAX")
+        except (AttributeError, ValueError, OSError):
+            self.skipTest("this platform reports no path limit")
+        if not 0 < limit <= 4096:
+            self.skipTest(f"path limit {limit} is out of range for the test")
+        # 30 characters leave room for "/variable_completeness.json" (27)
+        # and not for "/apply_labels_FROM_DOCS_PROPOSED.do" (35). The
+        # folder is resolved first, because the limit counts the path after
+        # a symbolic link such as /var -> /private/var is followed.
+        out = self.tmp.resolve()
+        while len(str(out)) < limit - 30:
+            room = limit - 30 - len(str(out)) - 1
+            out = out / ("d" * max(1, min(200, room)))
+        out.mkdir(parents=True)
+        (out / "variable_completeness.json").write_text("{}")
+        adapter = FakeAdapter([FakeOutcome({"proposals": []})])
+        with self.assertRaises(OSError) as caught:
+            pfd.run(self.survey, self.json_path, out, adapter)
+        self.assertEqual([], adapter.packets)
+        self.assertIn("no model call was made", str(caught.exception))
+
 class TestHostileModelOutput(unittest.TestCase):
     """The proposals come from a model reading untrusted documents."""
 
@@ -422,6 +555,21 @@ class TestValidator(unittest.TestCase):
                 pfd.validate_proposals(obj)
 
 
+    def test_an_unsure_item_may_carry_no_label_and_a_sure_one_may_not(self):
+        for blank in ("", "  ", None):
+            with self.subTest(blank=blank):
+                pfd.validate_proposals({"proposals": [
+                    {"variable": "x", "proposed_variable_label": blank,
+                     "certainty": "unsure", "evidence": ""}]})
+                with self.assertRaises(ValueError):
+                    pfd.validate_proposals({"proposals": [
+                        {"variable": "x", "proposed_variable_label": blank,
+                         "certainty": "sure", "evidence": "e"}]})
+        with self.assertRaises(ValueError):
+            pfd.validate_proposals({"proposals": [
+                {"variable": "x", "proposed_variable_label": 5,
+                 "certainty": "unsure", "evidence": ""}]})
+
 class TestDocumentGathering(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -473,6 +621,62 @@ class TestDocumentGathering(unittest.TestCase):
                              pfd.MAX_CHARS_PER_DOC)
         self.assertTrue(skipped)
 
+
+    def test_a_lone_surrogate_in_document_text_does_not_stop_the_packet(self):
+        (self.tmp / "questionnaire.pdf").write_bytes(b"%PDF")
+        with mock.patch.object(pfd, "extract_document_text",
+                               return_value=("q27 \u0e01\ud800 hours", "")):
+            used, _ = pfd.gather_documents(
+                self.tmp, [{"file": "questionnaire.pdf", "score": 5}])
+        packets = pfd.build_packets(
+            {"survey": "THA", "dataset": "lfs461.dta"},
+            [{"variable": "q27", "status": completeness.STATUS_NO_VAR_LABEL}],
+            used)
+        packets[0]["content"]["text"].encode("utf-8")
+        self.assertIn("\u0e01", packets[0]["content"]["text"])
+
+    def test_a_pdf_with_a_broken_text_map_reaches_the_model(self):
+        """The real library path: pypdf keeps the lone surrogate, and
+        building the packet raised UnicodeEncodeError before any call."""
+        try:
+            import pypdf  # noqa: F401
+        except ImportError:
+            self.skipTest("pypdf unavailable")
+        pdf = self.tmp / "questionnaire.pdf"
+        write_pdf_with_a_broken_text_map(pdf)
+        text, _ = pfd.extract_document_text(pdf)
+        if "\ud800" not in text:
+            self.skipTest("this pypdf does not keep the lone surrogate")
+        used, _ = pfd.gather_documents(
+            self.tmp, [{"file": "questionnaire.pdf", "score": 5}])
+        self.assertEqual(["questionnaire.pdf"], [d["file"] for d in used])
+        packets = pfd.build_packets(
+            {"survey": "THA", "dataset": "lfs461.dta"},
+            [{"variable": "q27", "status": completeness.STATUS_NO_VAR_LABEL}],
+            used)
+        packets[0]["content"]["text"].encode("utf-8")
+
+    def test_a_document_that_cannot_be_resolved_is_skipped(self):
+        """Windows re-raises some errors from a non-strict resolve, for
+        example WinError 362 for a OneDrive file whose sync client is not
+        running. One such document must not fail the dataset."""
+        (self.tmp / "codebook.txt").write_text("sex: 1 Male")
+        (self.tmp / "cloud.xls").write_bytes(b"placeholder")
+        real = pfd.resolved
+
+        def resolve(path):
+            if Path(path).name == "cloud.xls":
+                raise OSError(22, "The cloud file provider is not running")
+            return real(path)
+
+        with mock.patch.object(pfd, "resolved", side_effect=resolve):
+            used, skipped = pfd.gather_documents(self.tmp, [
+                {"file": "cloud.xls", "score": 5},
+                {"file": "codebook.txt", "score": 4},
+            ])
+        self.assertEqual(["codebook.txt"], [d["file"] for d in used])
+        notes = {d["file"]: d["note"] for d in skipped}
+        self.assertIn("cloud file provider is not running", notes["cloud.xls"])
 
 class TestRealAdapterOffline(unittest.TestCase):
     """The real ModelAdapter, a scripted client, zero network."""

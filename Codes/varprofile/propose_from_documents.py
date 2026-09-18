@@ -113,7 +113,7 @@ PROPOSAL_SCHEMA: dict[str, Any] = {
                              "certainty", "evidence"],
                 "properties": {
                     "variable": {"type": "string"},
-                    "proposed_variable_label": {"type": "string"},
+                    "proposed_variable_label": {"type": ["string", "null"]},
                     "certainty": {"enum": ["sure", "unsure"]},
                     "evidence": {"type": "string"},
                 },
@@ -147,10 +147,16 @@ def validate_proposals(obj: Any) -> None:
             raise ValueError("evidence must be a string")
         if item["certainty"] == "sure" and not evidence.strip():
             raise ValueError("a sure proposal must cite its evidence")
-        label = item.get("proposed_variable_label")
-        if not isinstance(label, str) or not label.strip():
+        if "proposed_variable_label" not in item:
+            raise ValueError("proposed_variable_label is required")
+        label = item["proposed_variable_label"]
+        if label is not None and not isinstance(label, str):
+            raise ValueError("proposed_variable_label must be a string or null")
+        # An unsure item with no label says "not found", and propose() drops
+        # it. It must not reject the good labels in the same answer.
+        if item["certainty"] == "sure" and not (label or "").strip():
             raise ValueError(
-                "proposed_variable_label must be a non-empty string")
+                "a sure proposal must give a non-empty proposed_variable_label")
 
 
 class LabelContracts:
@@ -250,7 +256,15 @@ def gather_documents(survey_root: Path,
         if len(used) >= MAX_DOCS or total >= MAX_TOTAL_DOC_CHARS:
             skipped.append({"file": entry["file"], "note": "budget reached"})
             continue
-        path = resolved(root / entry["file"])
+        try:
+            path = resolved(root / entry["file"])
+        except OSError as exc:
+            # A non-strict resolve on Windows re-raises some errors, for
+            # example WinError 362 for a OneDrive file whose sync client is
+            # not running. One such document must not fail the dataset.
+            skipped.append({"file": entry["file"],
+                            "note": f"unreadable: {type(exc).__name__}: {exc}"})
+            continue
         # Only files inside the survey folder are ever read: the candidate
         # list is data, and data must not be able to point this step at an
         # absolute path or a ../ escape.
@@ -262,6 +276,10 @@ def gather_documents(survey_root: Path,
             skipped.append({"file": entry["file"], "note": "missing"})
             continue
         text, note = extract_document_text(path)
+        # pypdf decodes a font's ToUnicode map with errors="surrogatepass",
+        # so a broken map leaves a lone surrogate in the text. UTF-8 cannot
+        # encode it, and the packet hash and the request would both raise.
+        text = text.encode("utf-8", "replace").decode("utf-8")
         if not text.strip():
             skipped.append({"file": entry["file"], "note": note})
             continue
@@ -574,6 +592,10 @@ def propose(survey_root: Path, summary: dict, out_dir: Path,
                     {"variable": name,
                      "note": "not one of the unresolved variables"})
                 continue
+            if not (item.get("proposed_variable_label") or "").strip():
+                result["dropped"].append(
+                    {"variable": name, "note": "the model gave no label"})
+                continue
             if name in answered:
                 # A model can repeat a variable across chunked calls; two
                 # blocks for one variable in the do-file would fight.
@@ -779,11 +801,49 @@ def remove_stale_outputs(out_dir: Path) -> list[str]:
     return removed
 
 
+def check_outputs_writable(out_dir: Path) -> None:
+    """Create and remove each output name that is not there yet.
+
+    The model answer is paid for before the reports are written. This
+    step's file names are longer than the label check's names, so on
+    Windows with long-path support off a folder can take the check's files
+    and refuse these. OneDrive can also refuse a new file. Either fault
+    stops the dataset here, before any model call.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name in (*OUTPUT_NAMES, CACHE_NAME + ".part"):
+        path = out_dir / name
+        try:
+            # exists() is inside the try: on macOS a path over the limit
+            # raises here, and it does not return False.
+            if path.exists():
+                continue
+            # The same call the report writer makes later.
+            with path.open("w", encoding="utf-8"):
+                pass
+        except OSError as exc:
+            raise OSError(
+                f"the output folder cannot take {name} ({len(str(path))} "
+                f"characters in the path), so no model call was made: "
+                f"{exc.strerror or exc}") from exc
+        try:
+            path.unlink()
+        except OSError:
+            # The folder took the file, and that is all this check asks.
+            # OneDrive or a scanner can hold a new file for a moment. The
+            # report writer overwrites the file, and run() removes an
+            # unused do-file.
+            pass
+
+
 def run(survey_root: Path, completeness_json: Path, out_dir: Path,
         adapter: Any) -> dict:
     """The whole step for one dataset: propose, then write every output."""
     survey_root = Path(survey_root).resolve()
     summary = json.loads(Path(completeness_json).read_text(encoding="utf-8"))
+    if unresolved_records(summary):
+        check_outputs_writable(out_dir)
     result = propose(survey_root, summary, out_dir, adapter)
     if result["status"] == "nothing_to_propose":
         # Nothing to write, and nothing from an earlier run may stay. The

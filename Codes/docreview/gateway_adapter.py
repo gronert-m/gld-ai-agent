@@ -108,10 +108,16 @@ class GatewayAdapter(ModelAdapter):
             body = turn.get("content", "")
             if not isinstance(body, str):
                 body = str(body)
-            part_type = "output_text" if role == "assistant" else "input_text"
-            input_items.append(
-                {"role": role, "content": [{"type": part_type, "text": body}]}
-            )
+            if role == "assistant":
+                # A plain string is the assistant input form the Responses
+                # API documents. An output_text part without annotations,
+                # id and status matches no input type, and a gateway can
+                # refuse the repair request with a 400.
+                input_items.append({"role": "assistant", "content": body})
+            else:
+                input_items.append(
+                    {"role": role, "content": [{"type": "input_text", "text": body}]}
+                )
 
         request = {
             "model": self.model_id,

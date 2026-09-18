@@ -93,6 +93,58 @@ class TestLabelSummary(unittest.TestCase):
                 self.assertIn(label_summary._md(status), self.report.read_text())
                 self.assertIn("full diagnostic", self.report.read_text())
 
+    def test_the_failed_line_on_screen_says_why(self):
+        """On the laptop the line said only 'See the summary for the
+        error', and the reason stayed in label-summary.md."""
+        flat = lambda text: "".join(text.split())  # noqa: E731 - wrap-proof
+        cases = [
+            ({"status": "model_call_failed",
+              "errors": ["ModelCallError: bank gateway sign-in failed: token expired"]},
+             "D02: label proposals FAILED. The model call failed: "
+             "ModelCallError: bank gateway sign-in failed: token expired"),
+            ({"status": "model_output_invalid",
+              "errors": ["Your previous reply was not valid JSON",
+                         "proposed_variable_label must be a non-empty string"]},
+             "D02: label proposals FAILED. The model answer was invalid: "
+             "proposed_variable_label must be a non-empty string"),
+        ]
+        for outcome, expected in cases:
+            with self.subTest(status=outcome["status"]):
+                output = self.render(lambda: self.screen.proposed(self.datasets[1], outcome))
+                self.assertIn(flat(expected), flat(output))
+        output = self.render(lambda: self.screen.failed_proposal(
+            self.datasets[1], "UnicodeEncodeError: 'utf-8' codec can't encode character"))
+        self.assertIn(flat("D02: label proposals FAILED. The step stopped: "
+                           "UnicodeEncodeError: 'utf-8' codec can't encode character"),
+                      flat(output))
+
+    def test_a_long_error_is_cut_on_screen_and_kept_whole_in_the_file(self):
+        error = "BadRequestError: Error code: 400 - " + "detail " * 300 + "LAST"
+        output = self.render(lambda: self.screen.proposed(
+            self.datasets[0], {"status": "model_call_failed", "errors": [error]}))
+        self.assertIn("BadRequestError: Error code: 400", " ".join(output.split()))
+        self.assertNotIn("LAST", output)
+        self.assertLess(len(output), 500)
+        self.assertIn("metadata/label-summary.md", output)
+        self.assertIn("LAST", self.report.read_text())
+
+    def test_a_thai_error_does_not_crash_a_cp1252_console(self):
+        """A redirected Windows console encodes cp1252, strictly. The label
+        view prints outside the runner's try, so a Thai gateway message
+        must print escaped and must not raise."""
+        raw = io.BytesIO()
+        console = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+        with mock.patch.object(label_summary.shutil, "get_terminal_size",
+                               return_value=os.terminal_size((80, 24))), \
+                contextlib.redirect_stdout(console):
+            self.screen.proposed(self.datasets[0], {
+                "status": "model_call_failed",
+                "errors": ["ModelCallError: ข้อ quota exceeded"]})
+            console.flush()
+        text = raw.getvalue().decode("cp1252")
+        self.assertIn("quota exceeded", text)
+        self.assertIn("\\u0e02", text)
+
     def test_report_escapes_markdown_and_links_relative_paths(self):
         self.checked(records=[{"variable": "a|b`[x]", "needs_variable_label": True}])
         self.screen.failed_proposal(self.datasets[1], "bad | output\n<script>")

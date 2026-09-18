@@ -94,6 +94,30 @@ class TestGatewayAdapter(unittest.TestCase):
         history_roles = [item.get("role") for item in requests[1]["input"][1:]]
         self.assertEqual(history_roles, ["assistant", "user"])
 
+    def test_the_repair_turn_replays_the_reply_as_plain_text(self):
+        """A plain string is the assistant input form the Responses API
+        documents. An output_text part without annotations, id and status
+        matches no input type in the SDK, and a gateway can refuse it."""
+        adapter, requests = make_adapter(["not json at all",
+                                          json.dumps(valid_answer())])
+        adapter.classify(text_packet())
+        self.assertEqual({"role": "assistant", "content": "not json at all"},
+                         requests[1]["input"][1])
+
+    def test_every_request_matches_the_sdk_input_type(self):
+        try:
+            import pydantic
+            from openai.types.responses import ResponseInputParam
+        except ImportError:
+            self.skipTest("openai or pydantic unavailable")
+        adapter, requests = make_adapter(["not json at all",
+                                          json.dumps(valid_answer())])
+        adapter.classify(text_packet())
+        checker = pydantic.TypeAdapter(ResponseInputParam)
+        for index, request in enumerate(requests):
+            with self.subTest(request=index):
+                checker.validate_python(request["input"])
+
     def test_exhausted_repairs_return_the_last_invalid_object(self):
         adapter, _ = make_adapter(['{"wrong": "shape"}', '{"wrong": "shape"}'])
         result = adapter.classify(text_packet())

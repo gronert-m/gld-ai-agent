@@ -420,6 +420,14 @@ class TestFullLabelCompletion(unittest.TestCase):
                       (self.metadata / "label-summary.md").read_text())
         self.assertNotIn("STALE LABEL", screen)
 
+    def test_the_failed_line_on_screen_names_the_error(self):
+        """The laptop printed 'See the summary for the error' and nothing
+        more. The prep screen now carries the reason itself."""
+        _, screen, _ = self.run_full(proposal_fails=True)
+        expected = ("D02: label proposals FAILED. The step stopped: "
+                    "RuntimeError: current proposal request failed")
+        self.assertIn("".join(expected.split()), "".join(screen.split()))
+
     def test_failed_adapter_startup_cannot_apply_previous_model_report(self):
         code, screen, old_report = self.run_full(adapter_fails=True)
         self.assertEqual(1, code)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from datetime import datetime, timezone
 import shutil
+import sys
 import textwrap
 from pathlib import Path
 from urllib.parse import quote
@@ -11,8 +12,23 @@ from urllib.parse import quote
 import ui
 
 
+# The screen shows this much of an error. The summary file keeps all of it.
+SCREEN_ERROR_LIMIT = 200
+
+
 def _text(value: object) -> str:
     return " ".join(str(value).split())
+
+
+def _console_safe(text: str) -> str:
+    """Text that the current stdout can encode.
+
+    A redirected Windows console encodes cp1252 and raises on a Thai
+    character. This view prints outside the prep runner's try, so an
+    unprintable character would stop the whole run.
+    """
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    return text.encode(encoding, "backslashreplace").decode(encoding)
 
 
 def _md(value: object) -> str:
@@ -39,7 +55,8 @@ def _width() -> int:
 
 
 def _say(text: str) -> None:
-    print(textwrap.fill(text, width=max(20, min(80, _width()))), flush=True)
+    print(textwrap.fill(_console_safe(text), width=max(20, min(80, _width()))),
+          flush=True)
 
 
 def _table(columns: list[str], rows: list[list[str]]) -> None:
@@ -115,15 +132,30 @@ class LabelSummary:
         entry = self.entries[Path(dataset)]
         entry.pop("proposal_error", None)
         entry["proposal"] = outcome
-        if outcome.get("status") in {"model_call_failed", "model_output_invalid"}:
-            _say(f"{entry['id']}: label proposals FAILED. See the summary for the error.")
+        status = outcome.get("status")
+        if status in {"model_call_failed", "model_output_invalid"}:
+            errors = outcome.get("errors") or outcome.get("error") or []
+            if isinstance(errors, str):
+                errors = [errors]
+            what = ("The model call failed" if status == "model_call_failed"
+                    else "The model answer was invalid")
+            # The last error is the newest one: the repair round's message.
+            self._say_failure(entry, what, errors[-1] if errors else "no error text")
         self._save(announce=False)
 
     def failed_proposal(self, dataset: Path, error: str) -> None:
         entry = self.entries[Path(dataset)]
         entry["proposal_error"] = error
-        _say(f"{entry['id']}: label proposals FAILED. See the summary for the error.")
+        self._say_failure(entry, "The step stopped", error)
         self._save(announce=False)
+
+    def _say_failure(self, entry: dict, what: str, error: object) -> None:
+        """One line with the reason, so nobody must open the summary file."""
+        reason = _text(error)
+        if len(reason) > SCREEN_ERROR_LIMIT:
+            reason = (reason[:SCREEN_ERROR_LIMIT].rstrip() +
+                      f"... (full text in {self._location()})")
+        _say(f"{entry['id']}: label proposals FAILED. {what}: {reason}")
 
     def _proposal_row(self, entry: dict) -> list[str]:
         identity = [entry["id"], _short(entry["dataset"].stem)]
@@ -232,7 +264,9 @@ class LabelSummary:
                 for error in errors:
                     _say(f"  {error}")
             return
-        location = (f"metadata/{self.report_path.name}"
-                    if self.report_path.parent.name == "metadata" else self.report_path.name)
         if announce:
-            _say(f"Full filenames, variable names and details: {location}")
+            _say(f"Full filenames, variable names and details: {self._location()}")
+
+    def _location(self) -> str:
+        return (f"metadata/{self.report_path.name}"
+                if self.report_path.parent.name == "metadata" else self.report_path.name)
