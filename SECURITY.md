@@ -159,9 +159,12 @@ asks. The change goes to GitHub as a pull request. The controls are these:
   files, ignored files, and any text shaped like a key or a token.
 - **Two gates.** A pull request needs a typed yes. A merge needs the target
   branch name, typed out. A merge into `main` is refused unless the setting
-  `GLD_CODE_CHANGE_ALLOW_MAIN` allows it. The merge runs the same test selection
-  as the proposal on the merged code first and refuses a failure or a
-  conflict. When that selection is narrower than the whole suite, the box
+  `GLD_CODE_CHANGE_ALLOW_MAIN` allows it. After the person types the branch name, the merge runs the same test
+  selection as the proposal on the merged code and refuses a failure or a
+  conflict. Every test run asks a typed yes first, because the tests run
+  code the agent wrote with the person's rights, and that code could read
+  files and reach the network. Git's sign-in helper is switched off for
+  every test run. When that selection is narrower than the whole suite, the box
   says the rest did not run.
 - **No force and no password.** No git command forces a push, rewrites
   history or deletes a branch. Git runs with every prompt turned off. The

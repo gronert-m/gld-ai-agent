@@ -38,8 +38,9 @@ the pipeline's own code through a
 - `propose_code_change` commits, pushes the agent branch and opens a pull
   request after one typed yes. It refuses when the last test run failed or
   when a file changed after it.
+- `run_code_tests` asks a typed yes before each run. The box shows the changed files and the first lines of the change. The tests run the code the agent wrote, with your rights, so each run is your call. Git's sign-in helper is switched off for the run, so a test cannot ask Git for your GitHub sign-in.
 - `merge_code_change` merges the pull request on GitHub into the
-  [merge target](GLOSSARY.md) you name. It first runs the proposal's test selection on the merged code. You
+  [merge target](GLOSSARY.md) you name. After you type the branch name, it runs the proposal's test selection on the merged code, and merges only when the tests pass. You
   must type the target branch name, not yes. It refuses `main` unless the
   setting `GLD_CODE_CHANGE_ALLOW_MAIN` allows it.
 

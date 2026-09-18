@@ -102,7 +102,15 @@ class WorldCase(unittest.TestCase):
         return answer
 
     def run_tests(self) -> str:
-        return self.call("run_code_tests", selection=TESTS)
+        # Since 2026-09-18 a test run asks its own typed yes. A separate
+        # keyboard answers it, so self.keyboard keeps recording only the
+        # propose and merge gates the other tests are about.
+        own = self.t._confirm
+        self.t._confirm = fakes.Keyboard("yes")
+        try:
+            return self.call("run_code_tests", selection=TESTS)
+        finally:
+            self.t._confirm = own
 
     def propose(self, description="Adds a warmer word.") -> str:
         return self.call("propose_code_change", title="Greet warmly",
@@ -576,6 +584,50 @@ class TestTheTestsGateTheProposal(WorldCase):
         self.assertNotIn(fakes.FAKE_TOKEN, answer)
 
 
+class TestATestRunAsksFirst(WorldCase):
+    """The tests run code the agent wrote, with the person's rights. The
+    checker proved that such code could read the saved GitHub sign-in and
+    send it away. Each run now asks a typed yes, and the run cannot ask
+    Git for the sign-in."""
+
+    def test_a_declined_run_runs_nothing(self):
+        self.start()
+        self.edit()
+        self.t._confirm = fakes.Keyboard("no")
+        answer = self.call("run_code_tests", selection=TESTS)
+        self.assertIn("No test ran", answer)
+        self.assertIsNone(self.t.change.last_test)
+
+    def test_the_box_shows_the_files_and_the_change(self):
+        self.start()
+        self.edit()
+        keyboard = fakes.Keyboard("yes")
+        self.t._confirm = keyboard
+        self.call("run_code_tests", selection=TESTS)
+        self.assertEqual(["  Type yes to run the tests on the agent's "
+                          "change: "], keyboard.prompts)
+        action, lines = self.panels[-1]
+        box = "\n".join(lines)
+        self.assertIn(f"{GREETING}  +1 -1", box)
+        self.assertIn("The change:", box)
+        self.assertIn("sign-in helper is switched off", box)
+
+    def test_the_test_run_cannot_ask_git_for_the_sign_in(self):
+        import subprocess
+        asked = subprocess.run(
+            ["git", "credential", "fill"], cwd=self.world.checkout,
+            input="protocol=https\nhost=github.com\n\n", text=True,
+            capture_output=True, env=cc.test_env(), timeout=30)
+        self.assertNotIn(fakes.FAKE_TOKEN, asked.stdout)
+        # The other direction: the same call with the tool's own git
+        # environment still finds the sign-in the proposal needs.
+        found = subprocess.run(
+            ["git", "credential", "fill"], cwd=self.world.checkout,
+            input="protocol=https\nhost=github.com\n\n", text=True,
+            capture_output=True, env=cc.git_env(), timeout=30)
+        self.assertIn(fakes.FAKE_TOKEN, found.stdout)
+
+
 class TestTheSummaryIsPytestsOwnLine(WorldCase):
     """The agent writes the tests, so a test can print text after pytest's
     own last line. That text would reach the commit message and the pull
@@ -834,7 +886,8 @@ class TestTheMerge(WorldCase):
         self.assertIn(f"from: {BRANCH}", box)
         self.assertIn(f"into: {BASE}", box)
         self.assertIn(f"{GREETING}  +1 -1", box)
-        self.assertIn("tested: passed", box)
+        # The tests now run after the typed name, so the box announces them.
+        self.assertIn("the tests run on the merged code", box)
         self.assertIn(f"Type the target branch name ({BASE})",
                       self.keyboard.prompts[-1])
 
@@ -899,7 +952,11 @@ class TestTheMerge(WorldCase):
         answer = self.merge()
         self.assertRefused(answer, "tests failed on the merged code")
         self.assertIn("1 failed", answer)
-        self.assertEqual([], self.keyboard.prompts)
+        # The tests run only after the typed branch name, so the one
+        # question comes first, and the failure still merges nothing.
+        self.assertEqual(1, len(self.keyboard.prompts))
+        self.assertIn(f"Type the target branch name ({BASE})",
+                      self.keyboard.prompts[0])
         self.assertNothingMerged(before=after)
 
     def test_the_watcher_log_never_reaches_the_target(self):

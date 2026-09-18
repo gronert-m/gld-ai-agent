@@ -83,6 +83,8 @@ GATED_TOOL_NAMES = ("propose_code_change", "merge_code_change")
 
 BRANCH_PREFIX = "agent/"
 DEFAULT_SELECTION = "Codes wba"
+# The diff lines the test-run box shows before it asks.
+MAX_BOX_DIFF_LINES = 40
 # The areas a test selection may name. The tests live there.
 TEST_AREAS = ("codes", "wba")
 MAX_SELECTION_ITEMS = 20
@@ -531,7 +533,16 @@ def test_env(base=None) -> dict:
            if not _SECRET_ENV_NAME.search(name)}
     env.pop("PYTHONPATH", None)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    return git_env(env)
+    env = git_env(env)
+    # The tests run code the agent wrote. An empty credential.helper, set
+    # through the environment, clears every helper from every config file
+    # for each git process the tests start, so a test cannot ask Git for
+    # the saved GitHub sign-in. The typed yes before each run covers what
+    # this cannot: code that reads the sign-in some other way.
+    env.update({"GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": "credential.helper",
+                "GIT_CONFIG_VALUE_0": ""})
+    return env
 
 
 # ---------------------------------------------------------------------------
@@ -1286,9 +1297,45 @@ class CodeChangeTools:
                 "summary": summary, "selection": " ".join(items),
                 "tail": tail, "at": _utc()}
 
+    def _diff_excerpt(self, change: Change) -> list[str]:
+        """The first lines of the change's diff, for the box. Never a secret."""
+        if not change.touched:
+            return []
+        done = self.git().run(["diff", change.base_sha, "--",
+                               *sorted(change.touched)], change.path,
+                              check=False)
+        text = done.stdout if isinstance(done.stdout, str) else ""
+        if secret_kind(text):
+            return ["  (the diff holds text shaped like a secret, so it is "
+                    "not shown)"]
+        lines = text.splitlines()
+        shown = ["  " + line[:160] for line in lines[:MAX_BOX_DIFF_LINES]]
+        if len(lines) > MAX_BOX_DIFF_LINES:
+            shown.append(f"  ... {len(lines) - MAX_BOX_DIFF_LINES} more "
+                         "line(s) of the diff")
+        return shown
+
     def run_code_tests(self, selection: str = "") -> str:
         change = self._need_change()
         items = self._selection(change, selection)
+        files = self._changed_files(change)
+        lines = [f"RUN the tests in the working copy of {change.branch}:",
+                 f"    python -m pytest {' '.join(items)} -q",
+                 "  The tests run the code the agent wrote, with your rights "
+                 "on this laptop. Git's sign-in helper is switched off for "
+                 "the run.",
+                 f"  {len(files)} file(s) changed:",
+                 *self._file_lines(files)]
+        excerpt = self._diff_excerpt(change)
+        if excerpt:
+            lines += ["  The change:", *excerpt]
+        if not ui.gate_confirm("run the tests on the agent's change", lines,
+                               self._ask):
+            self._record("code_change_tests", outcome="declined",
+                         answered=True, branch=change.branch,
+                         why="the person did not type yes")
+            return ("the person at the keyboard did not type yes. No test "
+                    "ran.")
         before = self._fingerprint(change)
         result = self._pytest(change.path, items)
         result["fingerprint"] = before
@@ -1656,6 +1703,47 @@ class CodeChangeTools:
                                   f"pull request #{number}. Nothing to merge.")
         selection = ((own.get("tests") or {}).get("selection")
                      or DEFAULT_SELECTION)
+        # Whether pytest is there runs no agent code, so it is checked before
+        # the question: a merge that cannot test is refused before the box.
+        try:
+            self._need_pytest(sys.executable, scratch)
+        except CodeChangeError as why:
+            self._record("code_change_merged", outcome="blocked",
+                         why=f"the tests could not run: {why}", files=files,
+                         **details)
+            raise CodeChangeError(f"{why} Nothing was merged.") from None
+        merge_head = git.out(["rev-parse", "HEAD"], scratch)
+        lines = [
+            f"MERGE pull request #{number} on GitHub: "
+            f"{_clean(str(pull.get('title', '')))[:MAX_TITLE_CHARS]}",
+            f"  from: {head_ref}",
+            f"  into: {target}"
+            + (f"   (the pull request's base changes from {base_ref})"
+               if base_ref and base_ref != target else ""),
+            f"  {len(files)} file(s) change on {target}:",
+            *self._file_lines(files),
+            "  After you type the name, the tests run on the merged code:",
+            f"    python -m pytest {selection} -q",
+            "  They run the code the agent wrote, with your rights on this "
+            "laptop, with Git's sign-in helper switched off. If any test "
+            "fails, nothing is merged."]
+        if selection != DEFAULT_SELECTION:
+            lines.append(f"  Only that selection runs. The rest of "
+                         f"{DEFAULT_SELECTION} does not run on the merged "
+                         "code.")
+        if left_out:
+            lines.append(f"  runs/: {len(left_out)} watcher file(s) on the "
+                         "agent branch stay out of the merge.")
+        lines.append("  The merge happens on GitHub. Your running checkout "
+                     "does not change until you click Pull origin.")
+        question = f"merge pull request #{number} ({head_ref}) into {target}"
+        if not self._typed_name_gate(f"merge into {target}", lines, target):
+            self._record("code_change_merged", outcome="declined",
+                         question=question, answered=True,
+                         why="the person did not type the branch name",
+                         files=files, **details)
+            return (f"the typed answer was not {target}. Nothing was "
+                    "merged, and no test ran.")
         try:
             test = self._pytest(scratch, selection.split())
         except CodeChangeError as why:
@@ -1672,34 +1760,6 @@ class CodeChangeTools:
                 f"the tests failed on the merged code: {test['summary']}. "
                 "Nothing was merged.\n<test_output>\n"
                 f"{test['tail']}\n</test_output>")
-        merge_head = git.out(["rev-parse", "HEAD"], scratch)
-        lines = [
-            f"MERGE pull request #{number} on GitHub: "
-            f"{_clean(str(pull.get('title', '')))[:MAX_TITLE_CHARS]}",
-            f"  from: {head_ref}",
-            f"  into: {target}"
-            + (f"   (the pull request's base changes from {base_ref})"
-               if base_ref and base_ref != target else ""),
-            f"  {len(files)} file(s) change on {target}:",
-            *self._file_lines(files),
-            f"  merged with {target} and tested: passed, {test['summary']!r}",
-            f"    python -m pytest {test['selection']} -q"]
-        if test["selection"] != DEFAULT_SELECTION:
-            lines.append(f"  Only that selection ran. The rest of "
-                         f"{DEFAULT_SELECTION} did not run on the merged code.")
-        if left_out:
-            lines.append(f"  runs/: {len(left_out)} watcher file(s) on the "
-                         "agent branch stay out of the merge.")
-        lines.append("  The merge happens on GitHub. Your running checkout "
-                     "does not change until you click Pull origin.")
-        question = f"merge pull request #{number} ({head_ref}) into {target}"
-        if not self._typed_name_gate(f"merge into {target}", lines, target):
-            self._record("code_change_merged", outcome="declined",
-                         question=question, answered=True,
-                         why="the person did not type the branch name",
-                         **details)
-            return (f"the typed answer was not {target}. Nothing was "
-                    "merged.")
         try:
             if merge_head != head_sha:
                 # A fast-forward of the agent's own branch: the merge commit
