@@ -51,6 +51,10 @@ CODES = HERE.parent
 sys.path.insert(0, str(HERE))
 
 import completeness  # noqa: E402
+# Imported here and not inside a function. The prep runner puts this folder
+# on sys.path only while it imports this module and removes it afterwards,
+# so a name imported when a function first runs is no longer found.
+from long_paths import resolved  # noqa: E402
 
 SYSTEM_SENTENCE = (
     "You read excerpts from one survey's own documents and return exactly "
@@ -238,7 +242,6 @@ def gather_documents(survey_root: Path,
     used: list[dict] = []
     skipped: list[dict] = []
     total = 0
-    from long_paths import resolved  # noqa: PLC0415 - same folder
     # One spelling on both sides: a long document path resolves with the
     # Windows \\?\ prefix and the survey folder without it, and every
     # document would then read as outside the survey.

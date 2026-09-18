@@ -69,5 +69,33 @@ class TestDocumentsOnALongPath(unittest.TestCase):
         self.assertEqual("outside the survey folder; refused", skipped[0]["note"])
 
 
+class TestTheImportOrderOfThePrepRunner(unittest.TestCase):
+    """The prep runner adds Codes/varprofile to sys.path, imports the label
+    module, and removes the folder again before it calls the step. A name
+    the module imports only when a function first runs is then missing,
+    and the step fails with ModuleNotFoundError on every dataset."""
+
+    def test_gather_documents_runs_after_the_folder_leaves_sys_path(self):
+        import importlib
+        import subprocess
+        folder = str(HERE.parent)
+        code = (
+            "import sys\n"
+            f"sys.path.insert(0, {folder!r})\n"
+            "import completeness, propose_from_documents as pfd\n"
+            "import python_profiles as pp\n"
+            f"while {folder!r} in sys.path: sys.path.remove({folder!r})\n"
+            "for name in ('long_paths',):\n"
+            "    sys.modules.pop(name, None)\n"
+            "from pathlib import Path\n"
+            "print(pfd.gather_documents(Path('.'), []))\n"
+            "print(pp._resolved(Path('.')))\n")
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True,
+                              text=True, cwd=tempfile.gettempdir())
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn("([], [])", done.stdout)
+
+
+
 if __name__ == "__main__":
     unittest.main()

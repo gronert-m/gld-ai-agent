@@ -17,6 +17,22 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-18: The label step no longer fails on every dataset after the long-path fix
+
+**What changed.** The label step and the profile build load their path
+helper when Python first loads them, not when the step runs.
+
+**Why.** The prep runner puts the varprofile folder on Python's search
+path only while it loads the label step, and removes it afterwards. The
+long-path fix of the same day loaded its helper later, when the step ran,
+so the label step failed with "No module named 'long_paths'" on every
+dataset that needed a label.
+
+**What you will see.** The label step runs again. A dataset with missing
+variable labels gets its proposals instead of FAILED.
+
+---
+
 ## 2026-09-18: The chat measures with Python and runs Stata only to test assembly.do
 
 **Commit:** (stamped on the next push)

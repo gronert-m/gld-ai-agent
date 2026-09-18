@@ -28,6 +28,9 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import category_labels  # noqa: E402
+# At import time, for the same reason as in propose_from_documents: the
+# prep runner removes this folder from sys.path after its imports.
+from long_paths import resolved as _long_path_resolved  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # intentional differences from the historical Stata profiles
@@ -51,8 +54,7 @@ KNOWN_DIVERGENCES = [
 
 def _resolved(path) -> Path:
     """Path.resolve() in one spelling. See long_paths.py for why."""
-    from long_paths import resolved  # noqa: PLC0415 - same folder
-    return resolved(path)
+    return _long_path_resolved(path)
 
 
 def g16(value: float | None) -> str:
