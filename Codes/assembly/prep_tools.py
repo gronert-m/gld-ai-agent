@@ -10,9 +10,9 @@ The tools split in two, and the split is the whole point of this module.
 READ AND MEASURE. Free, local and silent. ``read_classification`` and
 ``read_assembly_plan`` read the two tables. ``describe_datasets`` says
 what columns each dataset holds and what one of its rows is.
-``measure_key`` and ``compare_columns`` are the two counting tools of
-``key_tools``, behind the allowed-column rule of ``key_columns``. No
-data value is ever returned by any of them.
+``measure_key``, ``explain_duplicates`` and ``compare_columns`` are the
+three counting tools of ``key_tools``, behind the allowed-column rule of
+``key_columns``. No data value is ever returned by any of them.
 
 CHANGE AND WRITE. Each one prints the exact change and waits for the
 person at the keyboard to type yes. ``set_assembly_step`` changes a key,
@@ -108,11 +108,15 @@ its name nor its label explains is refused too. The rule is enforced in
 code, not by you. A refused column comes back with the reason and the
 whole allowed list, so read the refusal instead of guessing again.
 
-MEASURE BEFORE YOU PROPOSE. measure_key and compare_columns are free,
-local and silent: they return counts, column types and yes/no answers,
-and never a data value. Say what you measured. Do not describe what the
-data says, do not guess a row count, and do not propose a key you have
-not measured on both sides of the join.
+MEASURE BEFORE YOU PROPOSE. measure_key, explain_duplicates and
+compare_columns are free, local and silent: they return counts, column
+types and yes/no answers, and never a data value. Say what you measured.
+Do not describe what the data says, do not guess a row count, and do not
+propose a key you have not measured on both sides of the join. When a
+person asks why a key leaves duplicates, or before you propose a deeper
+key, call explain_duplicates: it counts the rows that repeat another row
+whole, the rows that share the key only because a key column is missing,
+and which allowed column would split the rest.
 
 WHAT M:M MEANS. A join where neither side identifies the shared columns
 pairs every row of one side with every row of the other and invents rows
@@ -617,6 +621,20 @@ class PrepTools:
         answer = key_tools.measure_key(self.reader(), dataset, columns)
         return json.dumps(answer, indent=2, default=str)
 
+    def explain_duplicates(self, dataset: str, key: list[str]) -> str:
+        """Look into the duplicates one key leaves. Counts only."""
+        problem = self._check_dataset(dataset)
+        if problem:
+            return problem
+        key = [str(c) for c in key or []]
+        if not key:
+            return "explain_duplicates needs at least one key column."
+        problem = self._check_columns(dataset, key)
+        if problem:
+            return problem
+        answer = key_tools.explain_duplicates(self.reader(), dataset, key)
+        return _capped(json.dumps(answer, indent=2, default=str))
+
     def compare_columns(self, file_a: str, file_b: str, column: str) -> str:
         """What one column looks like on each side of a join. Counts only."""
         for name in (file_a, file_b):
@@ -990,6 +1008,10 @@ class PrepTools:
         if name == "measure_key":
             return self.measure_key(str(args.get("dataset", "")),
                                     args.get("columns") or [])
+        if name == "explain_duplicates":
+            return self.explain_duplicates(
+                str(args.get("dataset", "")),
+                args.get("key") or args.get("columns") or [])
         if name == "compare_columns":
             return self.compare_columns(str(args.get("file_a", "")),
                                         str(args.get("file_b", "")),
@@ -1016,8 +1038,9 @@ class PrepTools:
 # The names this module adds to a chat. readiness_chat refuses every one
 # of them in the readiness stage and answers with the pointer to prep.
 TOOL_NAMES = ("read_classification", "read_assembly_plan",
-              "describe_datasets", "measure_key", "compare_columns",
-              "set_assembly_step", "run_assembly", "write_assembly_do")
+              "describe_datasets", "measure_key", "explain_duplicates",
+              "compare_columns", "set_assembly_step", "run_assembly",
+              "write_assembly_do")
 
 # The three that stop and wait for a typed yes at the keyboard.
 GATED_NAMES = ("set_assembly_step", "run_assembly", "write_assembly_do")
@@ -1078,6 +1101,31 @@ def tool_schemas() -> list[dict]:
                     "columns": {"type": "array", "items": {"type": "string"}},
                 },
                 "required": ["dataset", "columns"],
+            },
+        },
+        {
+            "name": "explain_duplicates",
+            "description": (
+                "Look into the duplicates one key leaves in one dataset: "
+                "the sizes of the duplicate groups, how many duplicate rows "
+                "repeat another row whole (a record to drop, which no "
+                "column can split), how many share the key only because a "
+                "key column is missing or blank in them, which allowed "
+                "column not in the key yet would split the rest (in how "
+                "many groups it varies and how many duplicates would "
+                "remain, best first, at most 10), and in how many sampling "
+                "units the duplicates sit. Counts only, never a value or a "
+                "unit code. Free and local. A key column must be a sampling "
+                "or identification variable; a characteristic of the person "
+                "is refused in code."),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "dataset": {"type": "string"},
+                    "key": {"type": "array", "items": {"type": "string"},
+                            "description": "the key that leaves duplicates"},
+                },
+                "required": ["dataset", "key"],
             },
         },
         {

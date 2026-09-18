@@ -736,6 +736,12 @@ class TestWhenNoPlanIsBuilt(unittest.TestCase):
         self.assertIn("keeps 40 duplicate row(s) after the best key",
                       self.result["notes"][0])
 
+    def test_the_note_says_the_duplicates_are_whole_copies(self):
+        """Three identical rows per household: the 40 duplicates are
+        records to drop, and no key column could ever split them."""
+        self.assertIn("Of those, 40 row(s) repeat another row whole.",
+                      self.result["notes"][0])
+
     def test_the_screen_shows_them_although_there_is_no_table(self):
         screen = RecordingUI()
         assembly.render(self.result, screen)
@@ -775,6 +781,95 @@ class TestWhenNoPlanIsBuilt(unittest.TestCase):
         self.assertNotIn("save ", text)
         self.assertIn("nothing to assemble and nothing to save", text)
         self.assertIn('use "`raw\'/people.dta", clear', text)
+
+
+class TestTheNoteSaysWhyTheDuplicatesAreThere(unittest.TestCase):
+    """A key that still leaves duplicates gets a note with the reason:
+    the rows that repeat another row whole and the rows that share the
+    key only because a key column is missing."""
+
+    REASON = ("Of those, 36 row(s) repeat another row whole, and 4 row(s) "
+              "have no value in hhno.")
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.result, cls.out, _ = assemble(
+            Path(cls._tmp.name), fixtures.build_explained,
+            "EXP_2026_LFS_V01_M", fixtures.EXPLAINED_ANSWER,
+            order={"roster.dta": ["psu", "hhno", "line"]})
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_the_note_carries_the_reason(self):
+        self.assertEqual(1, len(self.result["notes"]))
+        note = self.result["notes"][0]
+        self.assertIn("keeps 40 duplicate row(s) after the best key", note)
+        self.assertIn(self.REASON, note)
+
+    def test_the_markdown_carries_it_too(self):
+        markdown = (self.out / assembly.MD_NAME).read_text()
+        self.assertIn(self.REASON, markdown)
+
+    def test_the_reason_holds_no_value(self):
+        self.assertIn(self.REASON, self.result["notes"][0])
+        self.assertEqual(36, self.result["keys"][0]["duplicates_explained"][
+            "exact_copies"])
+        text = json.dumps(self.result, default=str)
+        self.assertNotIn(fixtures.SENTINEL_TEXT, text)
+        self.assertNotIn(str(fixtures.SENTINEL_NUMBER), text)
+        for code in fixtures.EXPLAINED_UNITS:
+            self.assertNotIn(str(code), text)
+
+    def test_a_step_whose_using_file_keeps_duplicates_says_why(self):
+        plan = {"master": "hh.dta", "period_order_read": True,
+                "steps": [{"n": 1, "operation": "merge",
+                           "input": "people.dta", "key": ["hhid"],
+                           "expected": "1:m", "fixes": []}],
+                "left_out": []}
+        keys = [{"dataset": "hh.dta", "key": ["hhid"], "duplicates": 0},
+                {"dataset": "people.dta", "key": ["hhid"], "duplicates": 7,
+                 "duplicates_explained": {
+                     "exact_copies": 0, "missing_key_collisions": 2,
+                     "missing_key_collisions_by_column": {"hhid": 2},
+                     "other_collisions": 5}}]
+        rows, notes = assembly.screen(plan, None, keys)
+        self.assertEqual(1, rows[0]["note"])
+        self.assertIn("people.dta keeps 7 duplicate row(s)", notes[0])
+        self.assertIn("Of those, 2 row(s) have no value in hhid, and 5 "
+                      "row(s) share the key with a row that differs from "
+                      "them.", notes[0])
+
+    def test_a_record_from_before_the_reason_keeps_the_count_alone(self):
+        """A plan written before the field existed is still read by the
+        prep chat. Its record keeps the old sentence, and a record beside
+        it that carries the field gets the reason."""
+        plan = {"master": "hh.dta", "steps": [], "left_out": [],
+                "period_order_read": True}
+        keys = [{"dataset": "people.dta", "key": ["hhid"], "duplicates": 40,
+                 "status": "duplicates_left"},
+                {"dataset": "jobs.dta", "key": ["hhid"], "duplicates": 3,
+                 "status": "duplicates_left",
+                 "duplicates_explained": {"exact_copies": 3}}]
+        _, notes = assembly.screen(plan, None, keys)
+        self.assertEqual(["people.dta keeps 40 duplicate row(s) after the "
+                          "best key the agent could find, hhid. jobs.dta "
+                          "keeps 3 duplicate row(s) after the best key the "
+                          "agent could find, hhid. Of those, 3 row(s) repeat "
+                          "another row whole."], notes)
+
+    def test_a_clean_plan_still_carries_no_note(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, _, _ = assemble(Path(tmp), fixtures.build,
+                                    fixtures.MASTER_FOLDER,
+                                    fixtures.CLASSIFICATION_ANSWER)
+        self.assertTrue(all(k["duplicates_explained"] == {}
+                            for k in result["keys"]))
+        row = next(r for r in result["rows"] if r["input"] == "educ.dta")
+        self.assertEqual(0, row["note"])
+        self.assertFalse(any("Of those" in note for note in result["notes"]))
 
 
 class TestThreeLevelsInOnePlan(unittest.TestCase):

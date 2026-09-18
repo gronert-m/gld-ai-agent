@@ -1073,6 +1073,24 @@ def _fix_outcome(step: dict, fix: dict, measured: dict | None,
             f"{shared} distinct value(s) of {fix['column']} in common.")
 
 
+def kept_duplicates_sentence(who: str, record: dict) -> str:
+    """The duplicates a dataset keeps after its best key, and why.
+
+    The reason comes from the key record, which carries parts 2 and 3 of
+    ``key_tools.explain_duplicates``: the rows that repeat another row
+    whole and the rows that share the key only because a key column is
+    missing. A record written before that field existed gets the count
+    alone.
+    """
+    text = (f"{who} keeps {record['duplicates']} duplicate row(s) after the "
+            "best key the agent could find, " + " ".join(record["key"]) + ".")
+    reason = key_tools.duplicate_clauses(record.get("duplicates_explained")
+                                         or {})
+    if reason:
+        text += f" Of those, {reason}."
+    return text
+
+
 def _step_sentences(step: dict, measured: dict | None,
                     key_record: dict | None) -> list[str]:
     """Everything about one step that can change the result. Nothing else.
@@ -1088,9 +1106,7 @@ def _step_sentences(step: dict, measured: dict | None,
         said.append(fix_sentence(fix) + " " + _fix_outcome(step, fix, measured,
                                                            ran))
     if key_record and key_record.get("duplicates"):
-        said.append(f"{step['input']} keeps {key_record['duplicates']} "
-                    "duplicate row(s) after the best key the agent could "
-                    "find, " + " ".join(key_record["key"]) + ".")
+        said.append(kept_duplicates_sentence(step["input"], key_record))
     if key_record and key_record.get("rows_with_a_missing_key_value"):
         said.append(f"{key_record['rows_with_a_missing_key_value']} row(s) of "
                     f"{step['input']} have a missing value in a key column.")
@@ -1174,11 +1190,8 @@ def screen(plan: dict, run_result: dict | None,
     master_record = by_key.get(plan.get("master") or "")
     if master_record:
         if master_record.get("duplicates"):
-            master_said.append(
-                f"The master {plan['master']} keeps "
-                f"{master_record['duplicates']} duplicate row(s) after the "
-                "best key the agent could find, "
-                + " ".join(master_record["key"]) + ".")
+            master_said.append(kept_duplicates_sentence(
+                f"The master {plan['master']}", master_record))
         if master_record.get("rows_with_a_missing_key_value"):
             master_said.append(
                 f"{master_record['rows_with_a_missing_key_value']} row(s) of "
@@ -1198,10 +1211,8 @@ def screen(plan: dict, run_result: dict | None,
             if record["dataset"] == plan.get("master"):
                 continue
             if record.get("duplicates"):
-                master_said.append(
-                    f"{record['dataset']} keeps {record['duplicates']} "
-                    "duplicate row(s) after the best key the agent could "
-                    "find, " + " ".join(record["key"]) + ".")
+                master_said.append(kept_duplicates_sentence(
+                    record["dataset"], record))
             elif (record.get("status") == "no_key_found"
                   and record["dataset"] not in left_out):
                 master_said.append(f"No unique ID key was found for "

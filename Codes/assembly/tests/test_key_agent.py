@@ -331,13 +331,109 @@ class TestTheBoundary(unittest.TestCase):
 
         readiness_chat.assert_no_gated_tools(key_agent.TOOL_SCHEMAS)
 
-    def test_the_agent_has_exactly_three_tools(self):
-        self.assertEqual(["measure_key", "compare_columns", "submit_key"],
+    def test_the_agent_has_exactly_four_tools(self):
+        """CHANGED. The list was measure_key, compare_columns and
+        submit_key. Angelo asked for explain_duplicates, so the agent can
+        look into the duplicates a key leaves before it guesses the next
+        column. The test still holds the whole list exactly."""
+        self.assertEqual(["measure_key", "explain_duplicates",
+                          "compare_columns", "submit_key"],
                          [t["name"] for t in key_agent.TOOL_SCHEMAS])
 
     def test_an_unknown_tool_is_answered_and_never_raises(self):
         session = session_for(fixtures.stata_dir(self.survey))
         self.assertIn("unknown tool", session.dispatch("read_file", {}))
+
+
+class TestExplainDuplicatesInTheAgent(unittest.TestCase):
+    """The key agent can look into the duplicates a key leaves, under the
+    same rule and the same cap as measure_key."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        survey = fixtures.build_explained(Path(cls._tmp.name))
+        cls.stata = survey / "EXP_2026_LFS_V01_M" / "Data" / "Stata"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_the_prompt_says_to_call_it_before_guessing(self):
+        self.assertIn("call explain_duplicates", key_agent.SYSTEM)
+        self.assertIn("before you guess the next column", key_agent.SYSTEM)
+
+    def test_the_agent_reads_the_answer(self):
+        session = session_for(self.stata)
+        answer = json.loads(session.dispatch(
+            "explain_duplicates", {"dataset": "roster.dta",
+                                   "key": ["psu", "hhno"]}))
+        self.assertEqual(80, answer["duplicates"])
+        self.assertEqual("line",
+                         answer["columns_that_would_split_them"][0]["column"])
+
+    def test_each_call_counts_against_the_measurement_cap(self):
+        session = session_for(self.stata, max_measurements=2)
+        call = {"dataset": "roster.dta", "key": ["psu", "hhno"]}
+        first = json.loads(session.dispatch("explain_duplicates", call))
+        self.assertEqual(1, first["measurements_left"])
+        json.loads(session.dispatch("explain_duplicates", call))
+        third = session.dispatch("explain_duplicates", call)
+        self.assertIn("measurement cap of 2 is reached", third)
+        self.assertEqual(2, session.measurement_count)
+        # measure_key shares the same cap.
+        self.assertIn("measurement cap", session.dispatch(
+            "measure_key", {"dataset": "roster.dta", "columns": ["psu"]}))
+
+    def test_a_refused_column_is_refused_with_the_same_refusal(self):
+        session = session_for(self.stata)
+        answer = session.dispatch("explain_duplicates",
+                                  {"dataset": "roster.dta",
+                                   "key": ["psu", "age"]})
+        self.assertIn("age is refused as a key column of roster.dta", answer)
+        self.assertIn("A key column must be a sampling or an identification "
+                      "variable", answer)
+        self.assertNotIn('"duplicates"', answer)
+        self.assertEqual(0, session.measurement_count)
+        self.assertEqual(answer, session.dispatch(
+            "measure_key", {"dataset": "roster.dta",
+                            "columns": ["psu", "age"]}))
+
+    def test_no_sentinel_reaches_the_answer(self):
+        session = session_for(self.stata)
+        answers = [session.dispatch(
+            "explain_duplicates", {"dataset": "roster.dta", "key": key})
+            for key in (["psu"], ["psu", "hhno"], ["psu", "hhno", "line"])]
+        # Every answer is a real measurement, not a refusal.
+        for answer in answers:
+            self.assertIn('"exact_copies"', answer)
+        text = "".join(answers)
+        self.assertNotIn(fixtures.SENTINEL_TEXT, text)
+        self.assertNotIn(str(fixtures.SENTINEL_NUMBER), text)
+
+    def test_the_submitted_record_says_why_the_duplicates_are_there(self):
+        """The plan's note reads this field. It is the code's own
+        measurement, so it costs the agent no measurement."""
+        session = session_for(self.stata)
+        session.dispatch("submit_key", {"dataset": "roster.dta",
+                                        "columns": ["psu", "hhno", "line"],
+                                        "level": "person"})
+        record = session.submissions["roster.dta"]
+        self.assertEqual(40, record["duplicates"])
+        self.assertEqual({"exact_copies": 36, "missing_key_collisions": 4,
+                          "missing_key_collisions_by_column": {"hhno": 4},
+                          "other_collisions": 0},
+                         record["duplicates_explained"])
+        self.assertEqual(0, session.measurement_count)
+
+    def test_a_unique_key_carries_no_explanation(self):
+        survey = fixtures.build(Path(self._tmp.name) / "plain")
+        session = session_for(fixtures.stata_dir(survey))
+        session.dispatch("submit_key", {"dataset": "hh.dta",
+                                        "columns": ["hhid"],
+                                        "level": "household"})
+        self.assertEqual({}, session.submissions["hh.dta"][
+            "duplicates_explained"])
 
 
 if __name__ == "__main__":

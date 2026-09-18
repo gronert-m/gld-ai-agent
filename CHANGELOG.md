@@ -17,6 +17,54 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-18: The agents can look into the duplicates a key leaves
+
+**Commit:** (stamped on the next push)
+
+**What changed.** A new tool, `explain_duplicates`, looks into the
+duplicate rows a key leaves in one dataset. The key agent and the
+harmonization-prep agent both have it. It answers with counts only, in
+five parts:
+
+1. How the duplicate rows group: how many groups there are, how many
+   hold 2 rows, 3 rows, and 4 or more, and the size of the largest one.
+2. How many duplicate rows repeat another row whole. These are records
+   to drop. No column can split them, so a longer key cannot help.
+3. How many duplicate rows share the key only because a key column is
+   empty in them, and which key column that is.
+4. Which allowed column, added to the key, would split the rest: in how
+   many groups it varies, and how many duplicates would remain. The best
+   column comes first, and at most 10 come back.
+5. In how many sampling units the duplicates sit, out of how many. It
+   gives a count, never a unit code.
+
+The tool follows the same rule as `measure_key`. A key column must be a
+sampling or an identification variable, and a characteristic of the
+person is refused in code with the same refusal. It never returns a data
+value. It is free and local, and it asks nothing and writes nothing.
+
+The key agent's prompt tells it to call the tool when a key leaves
+duplicates, before it guesses the next column. Each call counts against
+the cap of 120 measurements, the same as a `measure_key` call. The
+readiness agent refuses the tool and points to harmonization-prep, as it
+does for the other assembly tools.
+
+The assembly plan now says why a key still leaves duplicates. The note
+for that dataset gives the reason from parts 2 and 3. An example is:
+"Of those, 36 row(s) repeat another row whole, and 4 row(s) have no
+value in hhno." A step with nothing wrong still carries no note.
+
+**Why.** Angelo asked for it. The agents could count the duplicates but
+could not look into them. A person then had to open the data to learn
+whether the duplicates were copies to drop, rows with an empty key, or a
+key that needs one more column.
+
+**What you will see differently.** In the prep agent, ask why a key
+leaves duplicates and the agent can answer with the five parts. In
+`assembly-plan.md` and on the screen, a note about duplicates that remain
+now ends with the reason. The box that opens the prep agent now names
+three measurements instead of two.
+
 ## 2026-09-18: The harmonization-prep agent
 
 **Commit:** (stamped on the next push)

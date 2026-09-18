@@ -1,4 +1,4 @@
-"""Tests for the two measurements. Counts only, and no model anywhere.
+"""Tests for the three measurements. Counts only, and no model anywhere.
 
 The point of these tools is that they answer a key question without ever
 handing a value to anything. So the first test greps every answer for the
@@ -147,6 +147,229 @@ class TestCompareColumns(unittest.TestCase):
                                                     "persons.dta", "hhid"))
         for value in ("1001", "01001"):
             self.assertNotIn(value, text)
+
+
+class TestExplainDuplicates(unittest.TestCase):
+    """explain_duplicates looks into the duplicates a key leaves.
+
+    The roster of ``fixtures.build_explained`` holds 60 rows unique on
+    psu hhno line, 36 whole copies of the first 36 of them, and 5 rows of
+    one unit and line 1 with no hhno. So psu hhno line leaves 40
+    duplicates: 36 copies and 4 missing-key collisions.
+    """
+
+    FULL = ["psu", "hhno", "line"]
+    SHORT = ["psu", "hhno"]
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        survey = fixtures.build_explained(Path(cls._tmp.name))
+        cls.reader = key_tools.DatasetReader(
+            survey / "EXP_2026_LFS_V01_M" / "Data" / "Stata")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def explain(self, key):
+        return key_tools.explain_duplicates(self.reader, "roster.dta", key)
+
+    # -- part 1: the group sizes -------------------------------------------
+
+    def test_the_group_sizes_are_counted(self):
+        found = self.explain(self.FULL)
+        self.assertEqual({"duplicate_groups": 37, "groups_of_2_rows": 36,
+                          "groups_of_3_rows": 0,
+                          "groups_of_4_or_more_rows": 1,
+                          "largest_group": 5}, found["group_sizes"])
+
+    def test_the_duplicates_are_the_ones_measure_key_counts(self):
+        for key in (self.FULL, self.SHORT, ["psu"], ["hhno", "line"]):
+            measured = key_tools.measure_key(self.reader, "roster.dta", key)
+            found = self.explain(key)
+            self.assertEqual(measured["duplicates"], found["duplicates"], key)
+            self.assertEqual(measured["rows"], found["rows"], key)
+
+    # -- part 2: the exact copies ------------------------------------------
+
+    def test_exact_copies_are_counted_as_copies(self):
+        found = self.explain(self.FULL)
+        self.assertEqual(fixtures.EXPLAINED_COPIES, found["exact_copies"])
+        self.assertEqual(0, found["other_collisions"])
+
+    def test_a_real_key_collision_is_not_a_copy(self):
+        """On psu hhno the three persons of a household collide. They
+        differ in line and in age, so they are real collisions and not
+        copies. The copy count stays 36."""
+        found = self.explain(self.SHORT)
+        self.assertEqual(80, found["duplicates"])
+        self.assertEqual(fixtures.EXPLAINED_COPIES, found["exact_copies"])
+        self.assertEqual(40, found["other_collisions"])
+
+    def test_two_rows_that_differ_in_one_refused_column_are_not_copies(self):
+        """A copy must repeat the WHOLE row, the refused columns too."""
+        import pandas as pd
+
+        frame = pd.DataFrame({"hhid": [1, 1, 2, 2], "age": [30, 31, 40, 40]})
+        found = key_tools.explain_frame(frame, ["hhid"])
+        self.assertEqual(2, found["duplicates"])
+        self.assertEqual(1, found["exact_copies"])
+        self.assertEqual(1, found["other_collisions"])
+
+    # -- part 3: the missing-key collisions --------------------------------
+
+    def test_missing_key_collisions_are_counted(self):
+        found = self.explain(self.FULL)
+        self.assertEqual(4, found["missing_key_collisions"])
+        self.assertEqual({"hhno": 4},
+                         found["missing_key_collisions_by_column"])
+
+    def test_a_blank_text_key_counts_as_missing(self):
+        """Two rows with "" in a text key collide because the code is
+        blank, and two rows with the same real code collide for real."""
+        import pandas as pd
+
+        frame = pd.DataFrame({"hhid": ["", "", "01", "01"],
+                              "age": [20, 21, 30, 31]})
+        found = key_tools.explain_frame(frame, ["hhid"])
+        self.assertEqual(1, found["missing_key_collisions"])
+        self.assertEqual(1, found["other_collisions"])
+        self.assertEqual(0, found["exact_copies"])
+
+    def test_the_three_kinds_add_up_to_the_duplicates(self):
+        for key in (self.FULL, self.SHORT, ["psu"]):
+            found = self.explain(key)
+            self.assertEqual(found["duplicates"],
+                             found["exact_copies"]
+                             + found["missing_key_collisions"]
+                             + found["other_collisions"], key)
+
+    def test_the_reason_names_the_copies_and_the_missing_column(self):
+        self.assertEqual(
+            "40 duplicate row(s) left: 36 row(s) repeat another row whole, "
+            "and 4 row(s) have no value in hhno.",
+            self.explain(self.FULL)["reason"])
+
+    # -- part 4: which column would split them -----------------------------
+
+    def test_the_column_that_splits_the_groups_ranks_first(self):
+        found = self.explain(self.SHORT)
+        first = found["columns_that_would_split_them"][0]
+        self.assertEqual("line", first["column"])
+        self.assertEqual("person line", first["role"])
+        # 20 households vary in line. The group with no hhno is all line
+        # 1, so line cannot split it.
+        self.assertEqual(20, first["varies_in_groups"])
+        # What stays is the 36 copies and the 4 missing-key collisions.
+        self.assertEqual(40, first["duplicates_left_if_added"])
+
+    def test_a_column_that_splits_nothing_leaves_every_duplicate(self):
+        found = self.explain(self.SHORT)
+        by_name = {entry["column"]: entry
+                   for entry in found["columns_that_would_split_them"]}
+        for column in ("region", "month"):
+            self.assertEqual(0, by_name[column]["varies_in_groups"], column)
+            self.assertEqual(found["duplicates"],
+                             by_name[column]["duplicates_left_if_added"],
+                             column)
+
+    def test_the_count_left_is_what_measure_key_says_for_the_wider_key(self):
+        for key in (self.SHORT, ["psu"], ["hhno"]):
+            for entry in self.explain(key)["columns_that_would_split_them"]:
+                wider = key_tools.measure_key(self.reader, "roster.dta",
+                                              key + [entry["column"]])
+                self.assertEqual(wider["duplicates"],
+                                 entry["duplicates_left_if_added"],
+                                 (key, entry["column"]))
+
+    def test_only_allowed_columns_outside_the_key_are_ranked(self):
+        found = self.explain(["psu"])
+        names = [entry["column"]
+                 for entry in found["columns_that_would_split_them"]]
+        self.assertEqual({"hhno", "line", "month", "region"}, set(names))
+        self.assertEqual(4, found["candidate_columns_measured"])
+        for refused in ("age", "wage", "note", "psu"):
+            self.assertNotIn(refused, names)
+
+    def test_at_most_ten_columns_come_back(self):
+        import pandas as pd
+
+        columns = {"hhid": [1, 1, 2, 2]}
+        for number in range(1, 15):
+            columns[f"visit{number}"] = [1, number, 1, 1]
+        found = key_tools.explain_frame(pd.DataFrame(columns), ["hhid"])
+        self.assertEqual(14, found["candidate_columns_measured"])
+        self.assertEqual(key_tools.MAX_SPLIT_COLUMNS,
+                         len(found["columns_that_would_split_them"]))
+
+    def test_part_4_never_measures_the_frame_again(self):
+        """The ranking comes from grouped counts over the duplicate rows.
+        A loop that called drop_duplicates once per column would re-read
+        the whole frame for every candidate."""
+        from unittest import mock
+
+        import pandas as pd
+
+        with mock.patch.object(pd.DataFrame, "drop_duplicates",
+                               side_effect=AssertionError("re-read")), \
+                mock.patch.object(key_tools, "measure_frame",
+                                  side_effect=AssertionError("re-read")):
+            found = self.explain(self.SHORT)
+        self.assertEqual("line",
+                         found["columns_that_would_split_them"][0]["column"])
+
+    # -- part 5: where they sit --------------------------------------------
+
+    def test_the_units_are_counted_and_never_named(self):
+        found = self.explain(self.FULL)
+        self.assertEqual({"sampling_unit_column": "psu",
+                          "units_with_duplicates": 3, "units": 5,
+                          "duplicate_rows_with_no_unit_value": 0},
+                         found["where_they_sit"])
+        text = json.dumps(found)
+        for code in fixtures.EXPLAINED_UNITS:
+            self.assertNotIn(str(code), text)
+
+    def test_a_dataset_with_no_sampling_unit_says_so(self):
+        import pandas as pd
+
+        frame = pd.DataFrame({"hhid": [1, 1, 2], "line": [1, 1, 1]})
+        found = key_tools.explain_frame(frame, ["hhid"])
+        self.assertIsNone(found["where_they_sit"]["sampling_unit_column"])
+        self.assertIn("sampling-unit role", found["where_they_sit"]["note"])
+
+    # -- the rule and the boundary -----------------------------------------
+
+    def test_a_refused_key_column_is_refused(self):
+        for column in ("age", "wage", "note"):
+            with self.assertRaises(ValueError) as caught:
+                self.explain(["psu", column])
+            self.assertIn(f"{column} is refused as a key column",
+                          str(caught.exception))
+
+    def test_a_unique_key_has_nothing_to_explain(self):
+        import pandas as pd
+
+        frame = pd.DataFrame({"hhid": [1, 2, 3], "psu": [7, 7, 8]})
+        found = key_tools.explain_frame(
+            frame, ["hhid"], {"psu": "Primary sampling unit"})
+        self.assertTrue(found["unique"])
+        self.assertEqual(0, found["duplicates"])
+        self.assertEqual(2, found["where_they_sit"]["units"])
+        self.assertIn("unique", found["reason"])
+
+    def test_no_sentinel_reaches_the_answer(self):
+        # The guard is worth nothing if the fixture lost the sentinels.
+        frame = self.reader.frame("roster.dta")
+        self.assertIn(fixtures.SENTINEL_TEXT, set(frame["note"]))
+        self.assertEqual(float(fixtures.SENTINEL_NUMBER),
+                         float(frame["wage"].max()))
+        text = json.dumps([self.explain(key) for key in
+                           (self.FULL, self.SHORT, ["psu"], ["hhno"],
+                            ["line"], ["region"], ["month"])])
+        self.assertNotIn(fixtures.SENTINEL_TEXT, text)
+        self.assertNotIn(str(fixtures.SENTINEL_NUMBER), text)
 
 
 if __name__ == "__main__":

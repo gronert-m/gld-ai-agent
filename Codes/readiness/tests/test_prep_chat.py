@@ -179,6 +179,8 @@ class TestTheStageRule(unittest.TestCase):
                 args = {}
                 if name == "measure_key":
                     args = {"dataset": "hh.dta", "columns": ["hhid"]}
+                if name == "explain_duplicates":
+                    args = {"dataset": "persons_jan.dta", "key": ["hhid"]}
                 if name == "compare_columns":
                     args = {"file_a": "hh.dta", "file_b": "persons_jan.dta",
                             "column": "hhid"}
@@ -347,6 +349,97 @@ class TestTheAllowedColumnRuleInsideTheChat(unittest.TestCase):
         self.assertGreater(checked, 20)
 
 
+class TestExplainDuplicatesInThePrepChat(unittest.TestCase):
+    """The prep agent can look into the duplicates a key leaves. Free,
+    silent and never a value, like measure_key. Readiness refuses it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.built = assemble(Path(cls._tmp.name))
+        cls.out = cls.built["out"]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def tools(self, stage: str):
+        return rc.build_tools(self.out, None,
+                              survey_root=self.built["survey"], stage=stage)
+
+    CALL = {"dataset": "persons_jan.dta", "key": ["hhid"]}
+
+    def test_the_readiness_stage_refuses_it(self):
+        tools, dispatch = self.tools("readiness")
+        self.assertNotIn("explain_duplicates", {t["name"] for t in tools})
+        self.assertIn("explain_duplicates", rc.PREP_STAGE_TOOLS)
+        self.assertEqual(rc.PREP_STAGE_REPLY,
+                         dispatch("explain_duplicates", self.CALL))
+
+    def test_the_prep_stage_runs_it(self):
+        tools, dispatch = self.tools("prep")
+        self.assertIn("explain_duplicates", {t["name"] for t in tools})
+        answer = json.loads(dispatch("explain_duplicates", self.CALL))
+        # 60 households of 2 or 3 persons: 150 rows, 90 duplicates on hhid.
+        self.assertEqual(150, answer["rows"])
+        self.assertEqual(90, answer["duplicates"])
+        self.assertEqual(0, answer["exact_copies"])
+        self.assertEqual(90, answer["other_collisions"])
+        ranked = answer["columns_that_would_split_them"]
+        self.assertEqual("pid", ranked[0]["column"])
+        self.assertEqual(0, ranked[0]["duplicates_left_if_added"])
+        month = next(e for e in ranked if e["column"] == "month")
+        self.assertEqual(90, month["duplicates_left_if_added"])
+
+    def test_it_refuses_a_characteristic_of_the_person(self):
+        _, dispatch = self.tools("prep")
+        answer = dispatch("explain_duplicates",
+                          {"dataset": "persons_jan.dta",
+                           "key": ["hhid", "age"]})
+        self.assertIn("age is refused as a key column of persons_jan.dta",
+                      answer)
+        self.assertIn("A key column must be a sampling or an "
+                      "identification variable", answer)
+        self.assertNotIn('"duplicates"', answer)
+
+    def test_it_asks_nothing_and_writes_nothing(self):
+        self.assertNotIn("explain_duplicates", rc.GATED_TOOLS)
+        self.assertNotIn("explain_duplicates", prep_tools.GATED_NAMES)
+        _, dispatch = self.tools("prep")
+        before = {str(path): hashlib.sha256(path.read_bytes()).hexdigest()
+                  for path in sorted(self.out.rglob("*")) if path.is_file()}
+        keyboard = Keyboard("yes")
+        from unittest import mock
+
+        with mock.patch.object(prep_tools.ui, "ask", keyboard):
+            answer = json.loads(dispatch("explain_duplicates", self.CALL))
+        self.assertEqual(90, answer["duplicates"])
+        after = {str(path): hashlib.sha256(path.read_bytes()).hexdigest()
+                 for path in sorted(self.out.rglob("*")) if path.is_file()}
+        self.assertEqual(before, after)
+        self.assertEqual([], keyboard.prompts)
+
+    def test_no_sentinel_reaches_the_answer(self):
+        _, dispatch = self.tools("prep")
+        reader = key_tools.DatasetReader(self.built["stata"])
+        parts = []
+        for dataset in reader.names():
+            for column in key_columns.split_columns(
+                    reader.columns(dataset))[0]:
+                parts.append(dispatch("explain_duplicates",
+                                      {"dataset": dataset,
+                                       "key": [column.column]}))
+        text = "\n".join(parts)
+        self.assertIn('"duplicates"', text)
+        self.assertNotIn(fixtures.SENTINEL_TEXT, text)
+        self.assertNotIn(str(fixtures.SENTINEL_NUMBER), text)
+
+    def test_the_prep_prompt_tells_the_agent_when_to_use_it(self):
+        note = rc.prep_stage_note()
+        self.assertIn("call explain_duplicates", note)
+        self.assertIn("why a key leaves duplicates", note)
+
+
 # ---------------------------------------------------------------------------
 # the gates
 # ---------------------------------------------------------------------------
@@ -393,7 +486,7 @@ class TestNothingWritesWithoutAYes(unittest.TestCase):
                          (self.out / assembly.DO_NAME).read_text())
 
     def test_the_read_tools_write_nothing_at_all(self):
-        """The five free tools are asked nothing and change nothing, not
+        """The six free tools are asked nothing and change nothing, not
         even the run log."""
         _, dispatch = rc.build_tools(self.out, None,
                                      survey_root=self.built["survey"],
@@ -406,6 +499,8 @@ class TestNothingWritesWithoutAYes(unittest.TestCase):
             args = {}
             if name == "measure_key":
                 args = {"dataset": "hh.dta", "columns": ["hhid"]}
+            if name == "explain_duplicates":
+                args = {"dataset": "persons_jan.dta", "key": ["hhid"]}
             if name == "compare_columns":
                 args = {"file_a": "hh.dta", "file_b": "persons_jan.dta",
                         "column": "hhid"}

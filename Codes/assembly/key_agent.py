@@ -16,7 +16,8 @@ The session is bounded four ways, because an agent that cannot finish
 must not be able to spend without end:
 
   * at most 40 model requests,
-  * at most 120 key measurements,
+  * at most 120 key measurements, where each measure_key and each
+    explain_duplicates call counts one,
   * a wall-clock deadline,
   * a stop as soon as every dataset has a key.
 
@@ -81,10 +82,11 @@ How to work:
 2. Propose the smallest key that could plausibly identify a row, measure
    it, and read the duplicates.
 3. When duplicates remain, add ONE column that could separate them and
-   measure again. A household file usually keys on the household serial,
-   sometimes with the sampling unit in front of it. A person file usually
-   needs the roster line number as well. A file delivered in slices
-   usually needs the period column too.
+   measure again. When a key leaves duplicates, call explain_duplicates on
+   it before you guess the next column. A household file usually keys on
+   the household serial, sometimes with the sampling unit in front of it.
+   A person file usually needs the roster line number as well. A file
+   delivered in slices usually needs the period column too.
 4. Stop adding columns when the key is unique. A key with a column that
    changes nothing is a worse key: it will not merge against a file that
    does not carry that column.
@@ -123,6 +125,29 @@ TOOL_SCHEMAS = [
                             "description": "the candidate key columns"},
             },
             "required": ["dataset", "columns"],
+        },
+    },
+    {
+        "name": "explain_duplicates",
+        "description": (
+            "Look into the duplicates one key leaves in one dataset. "
+            "Returns the sizes of the duplicate groups, how many duplicate "
+            "rows repeat another row whole (a record to drop, which no "
+            "column can split), how many share the key only because a key "
+            "column is missing or blank in them, which allowed column not "
+            "in the key yet would split the rest (in how many groups it "
+            "varies and how many duplicates would remain, best first, at "
+            "most 10), and in how many sampling units the duplicates sit. "
+            "Counts only, never a value. It counts as one measurement."),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "dataset": {"type": "string",
+                            "description": "the dataset file name"},
+                "key": {"type": "array", "items": {"type": "string"},
+                        "description": "the key that leaves duplicates"},
+            },
+            "required": ["dataset", "key"],
         },
     },
     {
@@ -290,6 +315,26 @@ class KeySession:
             0, self.max_measurements - self.measurement_count)
         return json.dumps(answer, indent=2, default=str)
 
+    def explain_duplicates(self, dataset: str, key: list[str]) -> str:
+        """Look into the duplicates of one key. One measurement."""
+        problem = self._check_dataset(dataset)
+        if problem:
+            return problem
+        key = [str(c) for c in key or []]
+        if not key:
+            return "explain_duplicates needs at least one key column."
+        problem = self._check_columns(dataset, key)
+        if problem:
+            return problem
+        stop = self.budget_note()
+        if stop:
+            return stop
+        answer = key_tools.explain_duplicates(self.reader, dataset, key)
+        self.measurement_count += 1
+        answer["measurements_left"] = max(
+            0, self.max_measurements - self.measurement_count)
+        return json.dumps(answer, indent=2, default=str)
+
     def compare_columns(self, file_a: str, file_b: str, column: str) -> str:
         for name in (file_a, file_b):
             problem = self._check_dataset(name)
@@ -360,6 +405,16 @@ class KeySession:
             status = "unique" if measured["unique"] else "duplicates_left"
         else:
             status = "no_key_found"
+        # Why the duplicates are there, parts 2 and 3 of explain_duplicates,
+        # so the plan's note can say it. The code's own measurement, like
+        # the counts above, so it does not count against the agent's cap.
+        explained: dict[str, Any] = {}
+        if columns and not measured["unique"]:
+            found = key_tools.explain_duplicates(self.reader, dataset,
+                                                 columns, split=False)
+            explained = {name: found[name] for name in (
+                "exact_copies", "missing_key_collisions",
+                "missing_key_collisions_by_column", "other_collisions")}
         return {
             "dataset": dataset,
             "key": list(columns),
@@ -372,6 +427,7 @@ class KeySession:
             "rows_with_a_missing_key_value":
                 int(measured["rows_with_a_missing_key_value"]),
             "dtypes": measured.get("dtypes", {}),
+            "duplicates_explained": explained,
             "rejected": tried,
             "note": " ".join(str(note or "").split())[:300],
             "status": status,
@@ -392,6 +448,10 @@ class KeySession:
             if name == "measure_key":
                 return self.measure_key(str(args.get("dataset", "")),
                                         args.get("columns") or [])
+            if name == "explain_duplicates":
+                return self.explain_duplicates(
+                    str(args.get("dataset", "")),
+                    args.get("key") or args.get("columns") or [])
             if name == "compare_columns":
                 return self.compare_columns(str(args.get("file_a", "")),
                                             str(args.get("file_b", "")),
@@ -438,7 +498,8 @@ def opening_prompt(session: KeySession, survey_id: str) -> str:
         lines.append("")
     lines += [
         f"Caps: at most {session.max_measurements} key measurements for the "
-        "whole survey. Measure, do not guess.",
+        "whole survey. Each measure_key and each explain_duplicates call "
+        "counts one. Measure, do not guess.",
         "",
         "Work dataset by dataset. Call submit_key once per dataset, and "
         "stop when every dataset is submitted."]
@@ -473,7 +534,7 @@ def build_runner(provider: str, tools, dispatch):
     import readiness_chat  # noqa: PLC0415
 
     # This mount has no keyboard, so a tool that waits for a typed yes
-    # would hang the step. None of the three waits; the guard says so.
+    # would hang the step. None of the four waits; the guard says so.
     readiness_chat.assert_no_gated_tools(tools)
     return readiness_chat.build_runner(provider, SYSTEM, tools, dispatch)
 

@@ -8,7 +8,7 @@ harmonization-prep agent uses to read and change what they wrote.
 |---|---|
 | `dataset_classification.py` | says what each dataset is and marks the master |
 | `key_columns.py` | the rule about what a key column may be |
-| `key_tools.py` | the two free measurements: `measure_key`, `compare_columns` |
+| `key_tools.py` | the three free measurements: `measure_key`, `explain_duplicates`, `compare_columns` |
 | `key_agent.py` | the bounded agent session that finds one key per dataset |
 | `assembly.py` | the plan, the run, the do-file and the screen |
 | `prep_tools.py` | the tools the harmonization-prep agent has and readiness does not |
@@ -148,6 +148,12 @@ missing values in a key, a type or leading-zero mismatch, a cardinality
 that did not hold, and a dataset left out of the plan. The same table and
 the same notes go into `assembly-plan.json` and `assembly-plan.md`.
 
+A note about the duplicates left after the best key also says why they
+are there, from parts 2 and 3 of `explain_duplicates`. An example is
+"Of those, 36 row(s) repeat another row whole, and 4 row(s) have no
+value in hhno." A plan written before this reason existed keeps the
+count alone.
+
 A note about a key fix reports what the RUN measured, which is the number
 of rows the join matched. A run that was declined says so instead. When
 no plan is built at all there is no table, and the notes then carry the
@@ -190,11 +196,40 @@ refused, because the mistake in the other direction costs a wrong merge.
 The refusal names the column and the reason, and it carries the whole
 allowed list, so the agent can read the rule at any moment.
 
-### The two tools
+### The three tools
 
 `measure_key(dataset, columns)` reads the .dta with pandas and returns
 the rows, the distinct combinations, the duplicate rows, the rows with a
 missing value in a key column, and the type of each key column.
+
+`explain_duplicates(dataset, key)` looks into the duplicates a key
+leaves. A duplicate row is a row beyond the first in a group of rows
+that share the key. The answer has five parts:
+
+1. The group sizes: the number of duplicate groups, how many hold 2
+   rows, 3 rows, and 4 or more, and the size of the largest group.
+2. The exact copies: the duplicate rows that repeat another row in every
+   column. No column can split them, so they are records to drop and not
+   a key problem.
+3. The missing-key collisions: the duplicate rows that are not copies
+   and share the key only because a key column is missing or blank in
+   them, with the count for each key column.
+4. The columns that would split them: each allowed column that is not in
+   the key yet, with the number of groups it varies in and the
+   duplicates that would remain if it were added. The best comes first,
+   and at most 10 come back. The count that would remain is the count
+   `measure_key` gives for the wider key.
+5. Where they sit: the duplicates fall in N of M sampling units, when a
+   column holds the sampling-unit role. It is a count, never a unit code.
+
+The three kinds in parts 2 and 3 and the rest do not overlap, and they
+add up to the duplicates. A refused key column is refused with the same
+refusal `measure_key` gives. The cost stays bounded: only the rows of a
+duplicate group take part, part 4 is one pass per candidate column, and
+the whole-row comparison drops a row as soon as it is alone. On this
+laptop a frame of 2 million rows and 40 candidate columns answers in
+about 1.4 seconds, and in about 4.5 seconds when 200000 of its rows are
+whole copies.
 
 `compare_columns(file_a, file_b, column)` returns the type on each side,
 whether one side is text and the other a number, whether one side carries
@@ -207,8 +242,9 @@ deterministic and free: no model, no network, no billing.
 ### The key agent
 
 One bounded session over the whole survey, on the chat loop the readiness
-agent uses (`readiness_chat.build_runner`), with the two tools above plus
-`submit_key`. For each dataset it proposes a key, measures it, and keeps
+agent uses (`readiness_chat.build_runner`), with the three tools above
+plus `submit_key`. The prompt tells it to call `explain_duplicates` when a
+key leaves duplicates, before it guesses the next column. For each dataset it proposes a key, measures it, and keeps
 going until the key is unique or the candidates run out. It submits the
 key columns, whether the key is unique, the duplicates left, the rows
 with a missing key value, the level the key implies, and every key it
@@ -217,7 +253,8 @@ tried and rejected with the counts.
 The code measures a submitted key again before it records it, so the
 counts in the report are measured and not taken on trust.
 
-Four caps: at most 40 model requests, at most 120 key measurements, a
+Four caps: at most 40 model requests, at most 120 key measurements
+(each `measure_key` and each `explain_duplicates` call counts one), a
 wall-clock deadline of 600 seconds, and a stop as soon as every dataset
 has a key. A dataset the agent cannot solve does not stop the rest.
 
@@ -342,12 +379,14 @@ Read and measure. Free, local, silent, never a data value:
 | `read_assembly_plan` | the ordered steps, their keys, what was left out, and whether the do-file and the dataset still match |
 | `describe_datasets` | the columns of each dataset, what each column is, and whether a key may use it |
 | `measure_key` | the rows, the distinct combinations and the duplicates of one candidate key |
+| `explain_duplicates` | why a key leaves duplicates: copies, missing keys, the column that would split them, and how many units they sit in |
 | `compare_columns` | what one column looks like on each side of a join |
 
-`measure_key` and `compare_columns` are `key_tools`' own functions behind
-`key_columns.decide`, so the rule is the same rule the key step enforces:
-a characteristic of the person can never enter a key, whatever the counts
-would say.
+`measure_key`, `explain_duplicates` and `compare_columns` are
+`key_tools`' own functions behind `key_columns.decide`, so the rule is the
+same rule the key step enforces: a characteristic of the person can never
+enter a key, whatever the counts would say. `explain_duplicates` is free
+and silent like `measure_key`: it asks nothing and writes nothing.
 
 Change and write. Each one prints the exact change and waits for a typed
 yes at the keyboard:

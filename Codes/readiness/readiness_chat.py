@@ -373,8 +373,9 @@ def read_contract(which: str) -> str:
 # rather than imported, so this module stays importable without the
 # assembly step. A test holds the two lists together.
 ASSEMBLY_TOOLS = ("read_classification", "read_assembly_plan",
-                  "describe_datasets", "measure_key", "compare_columns",
-                  "set_assembly_step", "run_assembly", "write_assembly_do")
+                  "describe_datasets", "measure_key", "explain_duplicates",
+                  "compare_columns", "set_assembly_step", "run_assembly",
+                  "write_assembly_do")
 
 # The merge-investigation verbs and the assembly verbs belong to
 # harmonization-prep. A chat opened from the readiness stage knows that stage
@@ -624,7 +625,7 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
             ui.warn(f"GLD audit pack not mounted: no folder {TOOLS_DIR}")
         if stage != "readiness":
             # The prep chat's own tools: the two tables the prep run wrote,
-            # the two counting tools, and the three gated verbs that change
+            # the three counting tools, and the three gated verbs that change
             # the plan, run it and write the do-file. A broken module fails
             # loudly here, because a prep session without them is not the
             # session the person asked for.

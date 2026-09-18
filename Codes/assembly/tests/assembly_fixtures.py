@@ -652,5 +652,77 @@ SHARED_TYPE_MISMATCH_ANSWER = {"datasets": [
 ]}
 
 
+# ---------------------------------------------------------------------------
+# duplicates with a reason: copies, missing keys and a splitting column
+# ---------------------------------------------------------------------------
+
+# Unit codes no count in an answer can equal, so a leaked code is visible.
+EXPLAINED_UNITS = (91001, 91002, 91003, 91004, 91005)
+EXPLAINED_COPIES = 36
+EXPLAINED_MISSING_ROWS = 5
+
+
+def explained_roster() -> pd.DataFrame:
+    """A roster whose best key leaves 40 duplicates, for two reasons.
+
+    The 60 base rows are unique on psu, hhno and line: 5 units, 4
+    households in each, 3 persons in each household. Then:
+
+      * the first 36 base rows appear a second time, whole. They are
+        exact copies, and no column can split them;
+      * 5 more rows of unit 91001 and line 1 have no hhno. They differ in
+        age, so they are not copies. They share the key only because hhno
+        is missing, which makes 4 missing-key collisions.
+
+    On psu hhno the key leaves 80 duplicates, and line splits every group
+    it can. region is constant inside a unit and month is constant, so
+    neither splits anything. The first 36 base rows sit in the first 3
+    units, so the duplicates fall in 3 of the 5 units.
+    """
+    rows = []
+    seq = 0
+    for psu in EXPLAINED_UNITS:
+        for hhno in range(1, 5):
+            for line in range(1, 4):
+                seq += 1
+                rows.append({
+                    "psu": psu, "hhno": float(hhno), "line": line,
+                    "month": 1, "region": 1 + psu % 2,
+                    "age": 18 + (seq * 7) % 50,
+                    "wage": float(SENTINEL_NUMBER) if seq == 50
+                    else 100.0 + seq,
+                    "note": SENTINEL_TEXT if seq == 5 else f"n {seq}",
+                })
+    copies = [dict(row) for row in rows[:EXPLAINED_COPIES]]
+    no_hhno = [{"psu": EXPLAINED_UNITS[0], "hhno": float("nan"), "line": 1,
+                "month": 1, "region": 1 + EXPLAINED_UNITS[0] % 2,
+                "age": 70 + extra, "wage": 50.0 + extra,
+                "note": f"m {extra}"}
+               for extra in range(EXPLAINED_MISSING_ROWS)]
+    return pd.DataFrame(rows + copies + no_hhno)
+
+
+EXPLAINED_LABELS = {
+    "psu": "Primary sampling unit", "hhno": "Household serial number",
+    "line": "Line number of the person", "month": "Month of the interview",
+    "region": "Region of residence", "age": "Age in years",
+    "wage": "Monthly wage", "note": "Contact note"}
+
+
+def build_explained(root: Path) -> Path:
+    """A one-dataset survey whose best key leaves copies and missing keys."""
+    survey = Path(root) / "EXP_2026_LFS"
+    stata = _folder(root, "EXP_2026_LFS", "EXP_2026_LFS_V01_M")
+    pyreadstat.write_dta(explained_roster(), str(stata / "roster.dta"),
+                         column_labels=EXPLAINED_LABELS)
+    return survey
+
+
+EXPLAINED_ANSWER = {"datasets": [
+    {"file": "roster.dta", "classification": "all-in-one",
+     "concepts": ["age", "wage payment", "household and person keys"],
+     "note": "The whole survey, with repeated rows."}]}
+
+
 if __name__ == "__main__":
     print(build(Path(sys.argv[1])))
