@@ -45,6 +45,17 @@ the same: run the readiness `--configure` interview once and wba works too.
   `search_document` finds a phrase and says which page; `profile_dataset`,
   `tabulate_column`, `preview_rows`, and `compare_datasets` open a dataset
   without changing it. All of them are confined to the workspace and capped.
+- **Borrows the pipeline's free tools**: `survey_board` gives one row per
+  survey when the workspace holds many surveys; `file_hash` gives the same
+  checksum as Get-FileHash; `read_run_log`, `read_proposals` and
+  `diff_reports` read a survey's own record when the workspace holds one
+  `Work\harmonization-readiness\metadata` folder. From the prep chat it
+  borrows `read_classification`, `read_assembly_plan`, `describe_datasets`,
+  `measure_key`, `explain_duplicates` and `compare_columns`: they read the
+  classification and the assembly plan and measure keys with counts and
+  types only, and a key column must still be a sampling or household
+  identifier. The three tools that change the assembly plan stay in the
+  prep chat.
 - **Merges PDFs, behind the gate**: `merge_pdfs` joins PDFs in the order
   given into one new file, with each source as a bookmark and its page range
   in the reply. It never overwrites, never touches the sources, and waits

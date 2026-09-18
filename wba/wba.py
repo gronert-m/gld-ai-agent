@@ -61,7 +61,18 @@ NOT_CONTRACTS = {"Workplan AI Assisted Document Review.md"}
 # The readiness chat's look tools this agent reuses, unchanged: same code,
 # same confinement, same caps. Only their names are listed here.
 LOOK_TOOLS = ("read_document", "search_document", "profile_dataset",
-              "tabulate_column", "preview_rows", "compare_datasets")
+              "tabulate_column", "preview_rows", "compare_datasets",
+              "survey_board", "file_hash", "read_run_log", "read_proposals",
+              "diff_reports")
+
+# The prep chat's free tools, reused as they are. They read the dataset
+# classification and the assembly plan, and they measure keys and columns
+# with counts and types only. The three that change the assembly plan stay
+# in the prep chat, where the plan is built.
+PREP_LOOK_TOOLS = ("read_classification", "read_assembly_plan",
+                   "describe_datasets", "measure_key", "explain_duplicates",
+                   "compare_columns")
+ASSEMBLY = HERE.parent / "Codes" / "assembly"
 
 MAX_READ_CHARS = 40_000
 MAX_OUTPUT_CHARS = 20_000
@@ -425,8 +436,21 @@ class WorkspaceTools:
         self.root = Path(root).resolve()
         if not self.root.is_dir():
             raise NotADirectoryError(f"not a folder: {self.root}")
-        # The readiness chat's readers, confined to the same root.
-        self.survey = survey_tools.SurveyTools(self.root)
+        # The readiness chat's readers, confined to the same root. The run
+        # log, the proposals and the report diff read the survey's metadata
+        # folder, so it is found here when the workspace holds exactly one.
+        self.metadata_dir = find_metadata_dir(self.root)
+        self.survey = survey_tools.SurveyTools(self.root,
+                                               metadata_dir=self.metadata_dir)
+        self._prep = None
+
+    def prep(self):
+        """The prep chat's free tools for this workspace, built on first use."""
+        if self._prep is None:
+            import prep_tools  # noqa: PLC0415 - Codes/assembly, see _prep_module
+            self._prep = prep_tools.PrepTools(self.root,
+                                              metadata_dir=self.metadata_dir)
+        return self._prep
 
     # -- confinement ------------------------------------------------------
     def _inside(self, raw: str) -> Path:
@@ -928,11 +952,45 @@ def gld_contract(name: str = "", contracts_dir: Path = None) -> str:
     return f'<file name="{name}">\n{raw[:MAX_READ_CHARS]}{note}\n</file>'
 
 
+def find_metadata_dir(root: Path) -> Path | None:
+    """The one Work/harmonization-readiness/metadata folder under the root.
+
+    None when there is none or more than one, because a folder of many
+    surveys has no single run log to read. The search stops four folders
+    down, so a large share is not walked.
+    """
+    found = []
+    for depth in range(0, 4):
+        pattern = "/".join(["*"] * depth + ["Work", "harmonization-readiness",
+                                            "metadata"])
+        found += [path for path in root.glob(pattern) if path.is_dir()]
+        if len(found) > 1:
+            return None
+    return found[0] if len(found) == 1 else None
+
+
+def _prep_module():
+    """prep_tools from Codes/assembly, or None on a copy without it."""
+    if str(ASSEMBLY) not in sys.path:
+        sys.path.insert(0, str(ASSEMBLY))
+    try:
+        import prep_tools  # noqa: PLC0415
+    except Exception:  # noqa: BLE001 - the tools are optional here
+        return None
+    return prep_tools
+
+
 def _look_tool_schemas() -> list[dict]:
-    """The readiness chat's own schemas for the look tools, reused as they are."""
+    """The readiness chat's and the prep chat's own schemas, reused as they are."""
     wanted = set(LOOK_TOOLS)
-    return [schema for schema in survey_tools.tool_schemas()
-            if schema.get("name") in wanted]
+    schemas = [schema for schema in survey_tools.tool_schemas()
+               if schema.get("name") in wanted]
+    prep_tools = _prep_module()
+    if prep_tools is not None:
+        free = set(PREP_LOOK_TOOLS)
+        schemas += [schema for schema in prep_tools.tool_schemas()
+                    if schema.get("name") in free]
+    return schemas
 
 
 def tool_schemas() -> list[dict]:
@@ -1087,6 +1145,24 @@ def build_dispatch(tools: WorkspaceTools, registry=None):
             if name == "compare_datasets":
                 return tools.survey.compare_datasets(
                     str(args.get("path_a", "")), str(args.get("path_b", "")))
+            if name == "survey_board":
+                return tools.survey.survey_board()
+            if name == "file_hash":
+                return tools.survey.file_hash(
+                    str(args.get("path", "")),
+                    str(args.get("algorithm", "sha256")))
+            if name == "read_run_log":
+                return tools.survey.read_run_log(
+                    str(args.get("which", "")), args.get("last_n"),
+                    str(args.get("contains") or ""))
+            if name == "read_proposals":
+                return tools.survey.read_proposals()
+            if name == "diff_reports":
+                return tools.survey.diff_reports()
+            if name in PREP_LOOK_TOOLS:
+                if _prep_module() is None:
+                    return f"{name} is not available: Codes/assembly is missing."
+                return tools.prep().dispatch(name, args)
             if name == "merge_pdfs":
                 return tools.merge_pdfs(args.get("paths", []),
                                         str(args.get("destination", "")))
