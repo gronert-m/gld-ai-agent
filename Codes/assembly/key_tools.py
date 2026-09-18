@@ -9,7 +9,8 @@ column, and what type each key column has.
 how the duplicate groups are sized, how many duplicate rows repeat a
 whole row, how many share the key only because a key column is missing,
 which allowed column would split the rest, and in how many sampling units
-the duplicates sit.
+the duplicates sit. It names the flags of the key columns and of the
+columns it ranks.
 
 ``compare_columns`` reads one column in each of two files, under one name
 or under two different names, and says what type each side holds, whether
@@ -24,9 +25,10 @@ share, how many rows match and how many do not, where the types or the
 leading zeros differ, and what the cardinality is. An m:m cardinality is
 reported as such, and the callers refuse it.
 
-``column_profile`` reads the values of one column for the vetoes in
-``key_columns``: whether they are numbers, how many have a fractional
-part, how they spread, and how many are missing. Counts and ratios only.
+``column_profile`` reads the values of one column for the block and the
+flags in ``key_columns``: whether they are numbers, how many have a
+fractional part, how they spread, and how many are missing. Counts and
+ratios only.
 
 ``variable_view`` is what the key agent's model reads before it submits
 the identification universe of a dataset: for every variable, the name,
@@ -81,7 +83,7 @@ class DatasetReader:
     """Every .dta of one folder, read at most once.
 
     ``frame(name)`` returns the pandas frame. ``columns(name)`` returns
-    the (name, label) pairs, which is what the vetoes read.
+    the (name, label) pairs, which is what the flags read.
     ``value_labels(name)`` and ``storage_type(name, column)`` return the
     file's own metadata. Nothing here returns a data value.
     """
@@ -229,28 +231,35 @@ def column_profile(frame, column: str) -> dict[str, Any]:
     return answer
 
 
+def category_texts(reader: "DatasetReader", dataset: str,
+                   column: str) -> list[str]:
+    """The category texts of one column's value labels, or [].
+
+    The label set is metadata in the file header, never a row value.
+    """
+    labels = reader.value_labels(dataset).get(str(column)) or {}
+    return [str(text) for text in labels.values()]
+
+
 def decide_column(reader: "DatasetReader", dataset: str, column: str,
                   purpose: str = key_columns.PRIMARY_KEY,
                   dataset_role: str = key_columns.OBSERVATIONAL,
                   documented=None, *, role: str = "", reason: str = "",
                   overridden: bool = False) -> key_columns.Decision:
-    """The vetoes of ``key_columns`` for one column, with its values read.
+    """The block and the flags of ``key_columns`` for one column.
 
-    The name and the label decide first. A column they stop is stopped
-    without a read, and only a column they let through has its values
-    read. ``role`` and ``reason`` are the model's, from the universe.
-    ``overridden`` is the person's decision to overrule a veto.
+    The name, the label and the category texts give the flags. The counts
+    of the values give the block, when there are fractional values, and
+    the spread flag. ``role`` and ``reason`` are the model's, from the
+    universe. ``overridden`` is the person's decision to lift the block.
     """
     label = reader.labels(dataset).get(column, "")
-    first = key_columns.decide(column, label, purpose, dataset_role,
-                               documented=documented, role=role,
-                               reason=reason, overridden=overridden)
-    if not first.allowed:
-        return first
     return key_columns.decide(column, label, purpose, dataset_role,
                               profile=reader.profile(dataset, column),
                               documented=documented, role=role,
-                              reason=reason, overridden=overridden)
+                              reason=reason, overridden=overridden,
+                              categories=category_texts(reader, dataset,
+                                                        column))
 
 
 def split_dataset(reader: "DatasetReader", dataset: str,
@@ -259,11 +268,12 @@ def split_dataset(reader: "DatasetReader", dataset: str,
                   documented: dict | None = None
                   ) -> tuple[list[key_columns.Decision],
                              list[key_columns.Decision]]:
-    """(the columns of one dataset no veto stops, the ones a veto stops).
+    """(the columns of one dataset no block stops, the ones a block stops).
 
     ``documented`` maps a column name to its documented partners, as
-    ``link_evidence.partners`` builds it. The first list is not a list of
-    candidates. The key session reads the model's universe for those.
+    ``link_evidence.partners`` builds it. Each decision carries its flags.
+    The first list is not a list of candidates. The key session reads the
+    model's universe for those.
     """
     documented = documented or {}
     allowed, refused = [], []
@@ -318,6 +328,17 @@ def measure_frame(frame, columns: list[str]) -> dict[str, Any]:
         "dtypes": {str(column): str(frame[column].dtype)
                    for column in columns},
     }
+
+
+def duplicate_groups(frame, columns: list[str]) -> int:
+    """How many groups of rows share one value of the key. A count only.
+
+    A group holds two or more rows. A unique key has none, so the frame is
+    read a second time only when the key repeats.
+    """
+    part = frame.loc[:, list(columns)]
+    repeated = part[part.duplicated(keep=False)]
+    return int(len(repeated.drop_duplicates()))
 
 
 def measure_key(reader: DatasetReader, dataset: str,
@@ -487,10 +508,10 @@ def explain_frame(frame, key: list[str], labels: dict | None = None, *,
     candidate columns. The plan's own record needs parts 2 and 3 only.
     ``allowed`` is the list of candidate decisions for the dataset. The
     key session passes the usable columns of the model's universe, with
-    the model's roles, and part 5 finds the sampling unit among them. The
-    default is every column no veto stops, read from the names and the
-    labels alone, and it names no sampling unit, because no role is
-    known.
+    the model's roles and flags, and part 5 finds the sampling unit among
+    them. A ranked column that carries a flag names it. The default is
+    every column of the frame, read from the names and the labels alone,
+    and it names no sampling unit, because no role is known.
     """
     import numpy as np  # noqa: PLC0415
     import pandas as pd  # noqa: PLC0415
@@ -596,12 +617,15 @@ def explain_frame(frame, key: list[str], labels: dict | None = None, *,
                                                  in_group))
             distinct, per_group = _distinct_pairs(groups, group_count,
                                                   codes, width)
-            measured.append({
+            entry = {
                 "column": found.column,
                 "role": found.role,
                 "varies_in_groups": int((per_group > 1).sum()),
                 "duplicates_left_if_added": int(len(in_group) - distinct),
-            })
+            }
+            if getattr(found, "flags", ()):
+                entry["flags"] = [flag.reason for flag in found.flags]
+            measured.append(entry)
         # Fewest duplicates left first, then the most groups split. The
         # sort is stable, so a tie keeps the order of the file.
         measured.sort(key=lambda entry: (entry["duplicates_left_if_added"],
@@ -629,17 +653,19 @@ def explain_duplicates(reader: DatasetReader, dataset: str, key: list[str],
                        allowed: list | None = None) -> dict[str, Any]:
     """Look into the duplicates one key leaves in one dataset. Counts only.
 
-    The vetoes are checked here as well as in the agents' guards, so a
-    stopped column cannot enter this measurement from any caller. The
-    veto is the one for a primary key, in the dataset's role.
+    The block is checked here as well as in the agents' guards, so a
+    blocked column cannot enter this measurement from any caller. The
+    flags are read for a primary key, in the dataset's role, and the
+    answer names every flagged key column under ``flagged_columns``. A
+    flag never stops the measurement.
 
     ``allowed`` is the list of candidate decisions the caller holds: the
     key session passes the usable columns of the model's universe, a
     person's decision included. A key column outside that list is
-    refused. The vetoes still run on every key column, because a caller
+    refused. The block still runs on every key column, because a caller
     can build that list by hand. Only an entry that carries the person's
-    decision (``person_decision``) passes a veto. Without ``allowed``,
-    every column no veto stops is a candidate.
+    decision (``person_decision``) passes the block. Without ``allowed``,
+    every column no block stops is a candidate.
     """
     frame = reader.frame(dataset)
     key = [str(column) for column in key]
@@ -658,6 +684,7 @@ def explain_duplicates(reader: DatasetReader, dataset: str, key: list[str],
                 raise ValueError(f"{column} is refused as a key column of "
                                  f"{dataset}: it is not a usable column of "
                                  "the identification universe.")
+    flagged = []
     for column in key:
         entry = held.get(column)
         found = decide_column(
@@ -667,12 +694,17 @@ def explain_duplicates(reader: DatasetReader, dataset: str, key: list[str],
         if not found.allowed:
             raise ValueError(f"{column} is refused as a key column of "
                              f"{dataset}: {found.reason}.")
+        if found.flags:
+            flagged.append({"column": column,
+                            "flags": [flag.reason for flag in found.flags]})
     if allowed is None and split:
         allowed, _ = split_dataset(reader, dataset, key_columns.PRIMARY_KEY,
                                    dataset_role, documented)
     answer: dict[str, Any] = {"dataset": dataset, "key": key}
     answer.update(explain_frame(frame, key, labels, split=split,
                                 allowed=allowed))
+    if flagged:
+        answer["flagged_columns"] = flagged
     return answer
 
 

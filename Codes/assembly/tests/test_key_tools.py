@@ -362,20 +362,47 @@ class TestExplainDuplicates(unittest.TestCase):
             self.assertIn(f"{column} is refused as a key column",
                           str(caught.exception))
 
-    def test_without_a_universe_no_unit_is_named_and_no_veto_is_passed(self):
+    def test_without_a_universe_no_unit_is_named_and_no_block_is_passed(self):
         """The prep chat calls the tool without a universe. Then no role
         is known, so part 5 names no sampling unit, and part 4 ranks every
-        column no veto stops. A vetoed column is still refused."""
+        column no block stops. A blocked column is still refused.
+
+        CHANGED (2026-09-18, flags). Was
+        test_without_a_universe_no_unit_is_named_and_no_veto_is_passed.
+        It asserted that age and wage were not ranked and that a key with
+        age was refused. Their words are flags now, which never stop a
+        column: both are ranked with their flags (this roster's wage holds
+        whole numbers), and a key with age is measured and names the
+        flag. The refusal is asserted on a column with fractional values,
+        the one block the tool keeps, in a small file of its own."""
+        import pandas as pd
+        import pyreadstat
+
         found = key_tools.explain_duplicates(self.reader, "roster.dta",
                                              self.SHORT)
         self.assertIsNone(found["where_they_sit"]["sampling_unit_column"])
-        names = {entry["column"]
-                 for entry in found["columns_that_would_split_them"]}
-        self.assertNotIn("age", names)
-        self.assertNotIn("wage", names)
-        with self.assertRaises(ValueError):
-            key_tools.explain_duplicates(self.reader, "roster.dta",
-                                         ["psu", "age"])
+        ranked = {entry["column"]: entry
+                  for entry in found["columns_that_would_split_them"]}
+        self.assertIn("the name says it is the age of the person",
+                      ranked["age"]["flags"])
+        self.assertIn("the name says it is a wage, a payment or an income",
+                      ranked["wage"]["flags"])
+        with_age = key_tools.explain_duplicates(self.reader, "roster.dta",
+                                                ["psu", "age"])
+        self.assertEqual(["age"], [row["column"] for row
+                                   in with_age["flagged_columns"]])
+        folder = Path(self._tmp.name) / "decimals"
+        folder.mkdir()
+        pyreadstat.write_dta(pd.DataFrame({"hhid": [1, 1, 2],
+                                           "share": [0.5, 1.0, 2.0]}),
+                             str(folder / "d.dta"))
+        reader = key_tools.DatasetReader(folder)
+        ranked = key_tools.explain_duplicates(reader, "d.dta", ["hhid"])[
+            "columns_that_would_split_them"]
+        self.assertEqual([], [e for e in ranked if e["column"] == "share"])
+        with self.assertRaises(ValueError) as caught:
+            key_tools.explain_duplicates(reader, "d.dta", ["hhid", "share"])
+        self.assertIn("fractional part", str(caught.exception))
 
     def test_a_key_column_outside_the_universe_is_refused(self):
         with self.assertRaises(ValueError) as caught:

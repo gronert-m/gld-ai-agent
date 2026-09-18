@@ -240,11 +240,20 @@ class TestTheRuleIsEnforcedInCode(unittest.TestCase):
         self.assertEqual(90, record["duplicates"])
 
     def test_the_refusals_are_kept_for_the_report(self):
+        """CHANGED (2026-09-18, flags). The kept reason was "the name says
+        it is a wage, a payment or an income". A word is a flag now and
+        never refuses a column. wage is still refused, by the one measured
+        fact the key columns carry: 149 of its 150 values have a
+        fractional part. The test still asks that the refusal is kept
+        with its reason."""
         self.session.dispatch("measure_key", {"dataset": "persons_jan.dta",
                                               "columns": ["wage"]})
         self.assertEqual([{"dataset": "persons_jan.dta", "column": "wage",
-                           "reason": "the name says it is a wage, a payment "
-                                     "or an income"}],
+                           "reason": "the values say 149 of its values have "
+                                     "a fractional part, so it measures a "
+                                     "quantity and does not hold codes, and "
+                                     "a decimal key does not merge safely "
+                                     "in Stata"}],
                          self.session.refusals)
 
 
@@ -386,7 +395,11 @@ class TestTheBoundary(unittest.TestCase):
         ("hhid [household]"), and it hid a refused column behind a count.
         The owner asked that the model read every variable and choose the
         universe itself. So the prompt now shows every variable with its
-        metadata, the vetoed ones marked, and no role at all."""
+        metadata, the vetoed ones marked, and no role at all.
+
+        CHANGED (2026-09-18, flags). The mark on empstat was "never in the
+        primary key: ...". A word is a flag now, so the mark reads "flag:
+        ..." with the same reason."""
         session = session_for(fixtures.stata_dir(self.survey))
         text = key_agent.opening_prompt(session, "ASM_2026_LFS")
         self.assertIn("hhid | Household identifier | double | whole numbers "
@@ -394,8 +407,8 @@ class TestTheBoundary(unittest.TestCase):
         self.assertIn("empstat | Employment status", text)
         self.assertIn("categories: 1 = Employed; 2 = Unemployed; "
                       "3 = Out of labor force", text)
-        self.assertIn("never in the primary key: the name says it is the "
-                      "employment of the person", text)
+        self.assertIn("flag: the name says it is the employment of the "
+                      "person", text)
         for tag in ("[household]", "[person line]", "[period]",
                     "candidate key columns", "refused as key columns"):
             self.assertNotIn(tag, text)

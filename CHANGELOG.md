@@ -17,10 +17,126 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-18: The model chooses the key candidates, and three vetoes stay in code
+## 2026-09-18: Word checks become flags, only measured facts block, and the model reasons its way to a key
 
 **Commit:** not committed yet. The work is on the branch
-`feat/looser-key-rules`.
+`feat/looser-key-rules`, on top of 6fa9853.
+
+**What changed.**
+
+- The code no longer stops a key column because of its words. What the
+  code reads from the name, the label, the role or the category texts of
+  a column, and the spread test on its values, is now a
+  [flag](GLOSSARY.md). A flag never stops a column. There are four kinds:
+  a characteristic of the person, an industry, occupation or education
+  code, money or an amount or a rate, and values that read as a quantity.
+  The code also reads the category texts now: an unlabelled column with
+  the categories Male and Female gets the flag for a characteristic of
+  the person.
+- A flag is always visible. The view that the model reads marks it
+  "flag: <reason>". `measure_key`, `explain_duplicates` and
+  `compare_columns` name the flagged columns in their answers. The key
+  record, its universe table and each link carry the flags.
+- A key that keeps a flagged column needs a [flag reason](GLOSSARY.md).
+  `submit_key` has a new input, `flag_reasons`: one sentence for each
+  flagged column. Without it, `submit_key` refuses the key, names each
+  flagged column with its flag, and asks for the sentence. The key record
+  keeps each flag with the model's sentence, so a person reads both.
+- Only [measured blocks](GLOSSARY.md) stop a key or a join: a key that
+  repeats is recorded as not unique, a join that would be
+  [m:m](GLOSSARY.md) is never made, a join whose two sides share no value
+  is never made, and a column with fractional values is never a key
+  column. A [person's decision](GLOSSARY.md) lifts only the last one.
+- The model reasons its way to a key. `submit_universe` has a new input,
+  the [test plan](GLOSSARY.md): the key sets that the model plans to
+  test, in order, and why. `measure_key` and `explain_duplicates` have a
+  new input, `reason`: why the set is worth testing, or what the last
+  result taught. The session keeps the [key path](GLOSSARY.md) of each
+  dataset: every attempt in order, with the tool, the columns, the
+  reason, the flags and the outcome in counts. A refused attempt is on
+  the path too. A missing reason is recorded as "no reason given", so an
+  old caller still works. The key record carries `test_plan` and `path`.
+- Two new functions, `key_agent.path_lines` and
+  `key_agent.universe_lines`, give the path and the universe as plain
+  text for the report. Each line of the path gives the model's reason
+  before the result, in the order of its thinking. The report does not
+  call them yet.
+- The prompt tells the model how to work: give the test plan with the
+  universe, test the smallest set first, call `explain_duplicates` when a
+  key repeats and reason again, give a reason with every attempt, and
+  explain each flag it keeps. It also tells the model to test the design
+  variables first. When a design variable and a flagged column both make
+  the key unique, the model keeps the design variable. This is advice,
+  and the code refuses nothing for it. The prompt is shorter: 627 words,
+  where it had 740.
+- The rule text speaks to the model as "you". It says that the money flag
+  reads the name as well as the label.
+- The prep chat asks the same code for its rule, so it follows the same
+  rule now. It refuses a column with fractional values, and it measures
+  a flagged column. It does not show the flag in its answers or its
+  questions yet. Every change in the prep chat still waits for a typed
+  yes.
+
+**A decision for Angelo: the fourth block.** You named three measured
+facts that block: a key that is not unique, an m:m join, and a join whose
+two sides share no value. This change keeps a fourth one: a column with
+fractional values is never a key column. The number of values with a
+fractional part is counted in the data, and a decimal key does not merge
+safely in Stata. A person's decision still lifts it. If you want it to be
+a flag, the change is in `key_columns.block`.
+
+**Why.** Angelo wrote: "a lot of this involves semantics, and the code,
+idk the safety checks could just cancel out a lot of valuable things
+because it didnt understand it". He also wrote: "the LLM also reasons
+whats the path for identifying the set... what it would test and if the
+test fails with duplicates, LLM reasons again". He approved the proposal:
+word checks become flags, only measured facts block, and every key
+attempt carries the model's reason.
+
+**What you will see.** The key agent's first message says "flag: ..."
+where it said "never a key" or "never in the primary key". A column such
+as "Household ID received", "Value of the stratum" or "jobno | Job number"
+can now key a file, and the key record says why. The report files do not
+show the path yet. On 22 test surveys the plans are the same as at
+6fa9853. Survey data values still never reach a model. Only names,
+labels, category texts and counts do.
+
+**A note on the tests.** 35 tests were added: 32 in the new
+`Codes/assembly/tests/test_key_flags.py`, 2 in the new
+`Codes/assembly/tests/test_key_plans.py`, and
+`test_a_characteristic_is_measured_now` in
+`wba/tests/test_wba_borrowed_tools.py`. 29 of them fail at 6fa9853. Six
+pass there by design: five guard the blocks that 6fa9853 already had,
+and one checks that the 22 plans are the plans of 6fa9853.
+
+54 existing tests changed what they assert. 50 are in
+`Codes/assembly/tests` and one is in `wba/tests`. Each of these 51 says
+why in a note that starts with "CHANGED (2026-09-18". Most of them
+asserted a refusal read from a word, and they now assert a flag with the
+same words. Three tests of the prep chat in
+`test_primary_and_join_keys.py` now expect a question to the person where
+they expected a refusal.
+
+The other 3 changed tests are in `Codes/readiness/tests/test_prep_chat.py`,
+which another build owns, so they carry no note there. Two of them now
+check `wage` and `income`, whose decimal values the block stops, where
+they checked `age`, `sex` and `educy`. The third compares the chat with
+`key_tools.decide_column`, which reads the values, where it compared the
+chat with `key_columns.decide`, which does not.
+
+wba borrows the prep chat's `measure_key`. Its test
+`test_a_characteristic_is_still_refused_as_a_key` expected `age` to be
+refused. It is now `test_a_decimal_column_is_still_refused_as_a_key`,
+and it asks for `wage`, whose decimal values the block stops. The new
+wba test `test_a_characteristic_is_measured_now` checks that `age` is
+measured.
+
+---
+
+## 2026-09-18: The model chooses the key candidates, and three vetoes stay in code
+
+**Commit:** [6fa9853](https://github.com/gronert-m/gld-ai-agent/commit/6fa9853),
+on the branch `feat/looser-key-rules`.
 
 **What changed.** The assembly step no longer uses a word list to choose
 the columns a key may use. The key agent's model chooses them. One

@@ -40,9 +40,24 @@ read "Area" as nothing and refused it.
 with no label and a name that says nothing. Only a reader of its counts
 and its place in the file can call it the household serial.
 
+``build_flags`` holds the columns the old word rules stopped and the new
+design only flags: ``q31``, a whole-number "Monthly pay (pesos)" whose
+name says nothing, sex and age
+that separate the members of a household, an unlabelled ``v9`` with the
+categories Male and Female, ``jobno`` labelled "Job number" in a job
+file, "Household ID received" and "Value of the stratum". It also holds
+``hh_serial3``, a household serial stored with decimals, which a
+measured fact still blocks.
+
+``build_link_blocks`` writes a person file and a lookup table that join
+on ``code``, in five cases: the join matches, the lookup repeats its
+code, the join is m:m, the two sides share no value, or the person
+file's code holds one decimal value.
+
 Two sentinels sit in DATA cells and nowhere else, so a leak is visible:
 the number 424242 is the largest ``baht`` amount and the largest ``pay``
-amount, and the text "SENTINEL_LEAK" sits in a note column.
+amount, the largest ``q31`` amount of ``build_flags``, and the text
+"SENTINEL_LEAK" sits in a note column.
 """
 from __future__ import annotations
 
@@ -564,3 +579,165 @@ def build_opaque(root: Path) -> Path:
 
 def opaque_stata_dir(survey: Path) -> Path:
     return Path(survey) / OPQ_MASTER / "Data" / "Stata"
+
+
+# ---------------------------------------------------------------------------
+# the columns a word rule stopped and a flag now marks
+# ---------------------------------------------------------------------------
+
+FLG_SURVEY = "FLG_2024_LFS"
+FLG_MASTER = "FLG_2024_LFS_V01_M"
+FLG_PERSONS = "persons.dta"
+FLG_JOBS = "jobs.dta"
+FLG_HOUSEHOLDS = "households.dta"
+FLG_UNITS = 10
+FLG_HOUSEHOLDS_PER_UNIT = 3
+FLG_SEX = {1: "Male", 2: "Female"}
+
+FLG_PERSON_LABELS = {"psu": "Primary sampling unit",
+                     "hhno": "Household number", "line": "Line number",
+                     "sex": "Sex", "age": "Age in years",
+                     "q31": "Monthly pay (pesos)",
+                     "hh_serial3": "Household serial",
+                     "note": "Interviewer note"}
+FLG_JOB_LABELS = {"hhid": "Household identifier",
+                  "pid": "Person line number", "jobno": "Job number",
+                  "hours": "Hours worked in the job"}
+FLG_HH_LABELS = {"hhid_r": "Household ID received",
+                 "strat_v": "Value of the stratum",
+                 "hhno": "Household number in the stratum",
+                 "rooms": "Number of rooms"}
+
+
+def flg_persons_frame() -> pd.DataFrame:
+    """Two or three members per household. The members of one household
+    differ in sex and in age, so psu hhno sex age identifies a row, and
+    q31 is a different whole number for every person."""
+    rows = []
+    seq = 0
+    for psu in range(1, FLG_UNITS + 1):
+        for hhno in range(1, FLG_HOUSEHOLDS_PER_UNIT + 1):
+            for line in range(1, 2 + (psu + hhno) % 2 + 1):
+                seq += 1
+                rows.append({
+                    "psu": psu, "hhno": hhno, "line": line,
+                    "sex": 1 + line % 2, "age": 20 + line * 11 + hhno,
+                    "q31": SENTINEL_NUMBER if seq == 5 else 1000 + seq * 7,
+                    "v9": 1 + line % 2,
+                    "hh_serial3": psu * 100 + hhno + 0.5,
+                    "note": SENTINEL_TEXT if seq == 3 else f"n{seq}"})
+    return pd.DataFrame(rows)
+
+
+def flg_jobs_frame() -> pd.DataFrame:
+    """One row per job: one or two jobs per person."""
+    rows = []
+    for hhid in range(6001, 6021):
+        for pid in (1, 2):
+            for jobno in range(1, 1 + (hhid + pid) % 2 + 1):
+                rows.append({"hhid": hhid, "pid": pid, "jobno": jobno,
+                             "hours": 10 + (hhid + pid + jobno) % 30})
+    return pd.DataFrame(rows)
+
+
+def flg_households_frame() -> pd.DataFrame:
+    """The household number counts inside the stratum."""
+    rows = []
+    for strat_v in (1, 2, 3):
+        for hhno in range(1, 11):
+            rows.append({"hhid_r": 5000 + strat_v * 100 + hhno,
+                         "strat_v": strat_v, "hhno": hhno,
+                         "rooms": 1 + (strat_v + hhno) % 5})
+    return pd.DataFrame(rows)
+
+
+def build_flags(root: Path) -> Path:
+    survey = Path(root) / FLG_SURVEY
+    stata = survey / FLG_MASTER / "Data" / "Stata"
+    stata.mkdir(parents=True, exist_ok=True)
+    pyreadstat.write_dta(flg_persons_frame(), str(stata / FLG_PERSONS),
+                         column_labels=FLG_PERSON_LABELS,
+                         variable_value_labels={"sex": FLG_SEX,
+                                                "v9": FLG_SEX})
+    pyreadstat.write_dta(flg_jobs_frame(), str(stata / FLG_JOBS),
+                         column_labels=FLG_JOB_LABELS)
+    pyreadstat.write_dta(flg_households_frame(),
+                         str(stata / FLG_HOUSEHOLDS),
+                         column_labels=FLG_HH_LABELS)
+    return survey
+
+
+def flags_stata_dir(survey: Path) -> Path:
+    return Path(survey) / FLG_MASTER / "Data" / "Stata"
+
+
+# ---------------------------------------------------------------------------
+# the measured blocks on a join: five cases of one person file and a lookup
+# ---------------------------------------------------------------------------
+
+LNK_SURVEY = "LNK_2022_LFS"
+LNK_MASTER = "LNK_2022_LFS_V01_M"
+LNK_PERSONS = "persons.dta"
+LNK_CODES = "codes.dta"
+LNK_CASES = ("match", "repeat", "m:m", "no_overlap", "decimal")
+
+LNK_ANSWER = {"datasets": [
+    {"file": LNK_CODES, "classification": "lookup",
+     "concepts": ["area codes", "area names"],
+     "note": "One row per area code."},
+    {"file": LNK_PERSONS, "classification": "labor",
+     "concepts": ["household and person keys", "area code"],
+     "note": "One row per person."},
+]}
+
+
+def lnk_persons_frame(case: str) -> pd.DataFrame:
+    rows = []
+    for hhid in range(1, 21):
+        for pid in (1, 2):
+            code = 1 + hhid % 5
+            rows.append({"hhid": hhid, "pid": pid,
+                         "code": f"0{code}" if case == "m:m" else code})
+    frame = pd.DataFrame(rows)
+    if case == "decimal":
+        frame["code"] = frame["code"].astype(float)
+        frame.loc[0, "code"] = 2.5
+    return frame
+
+
+def lnk_codes_frame(case: str) -> pd.DataFrame:
+    if case == "repeat":
+        codes = [1, 2, 2, 3, 4, 5]
+    elif case == "m:m":
+        # Unique as stored, and two of them are one code as a join reads
+        # them: "01" and "1".
+        codes = ["01", "1", "02", "03", "04", "05"]
+    elif case == "no_overlap":
+        codes = [101, 102, 103, 104, 105]
+    else:
+        codes = [1, 2, 3, 4, 5]
+    return pd.DataFrame({"code": codes,
+                         "title": [f"Area {n}" for n in range(len(codes))]})
+
+
+def build_link_blocks(root: Path, case: str,
+                      code_label: str = "Area code") -> Path:
+    """One link case. ``code_label`` is the label of ``code`` on both
+    sides, so a test can give the join column a label with money words."""
+    if case not in LNK_CASES:
+        raise ValueError(f"case must be one of {LNK_CASES}")
+    survey = Path(root) / LNK_SURVEY
+    stata = survey / LNK_MASTER / "Data" / "Stata"
+    stata.mkdir(parents=True, exist_ok=True)
+    pyreadstat.write_dta(lnk_persons_frame(case), str(stata / LNK_PERSONS),
+                         column_labels={"hhid": "Household identifier",
+                                        "pid": "Person line number",
+                                        "code": code_label})
+    pyreadstat.write_dta(lnk_codes_frame(case), str(stata / LNK_CODES),
+                         column_labels={"code": code_label,
+                                        "title": "Area name"})
+    return survey
+
+
+def link_blocks_stata_dir(survey: Path) -> Path:
+    return Path(survey) / LNK_MASTER / "Data" / "Stata"

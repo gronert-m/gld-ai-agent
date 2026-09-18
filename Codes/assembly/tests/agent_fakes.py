@@ -13,10 +13,18 @@ and the categories the session shows. It is TEST DATA that stands where
 the model stands. The decision code holds no such list, and a test proves
 that a column the reader leaves out is never measured.
 
-``GreedySearch`` is the honest one. It submits the universe, then grows a
-key one universe column at a time until the key is unique, exactly as the
-prompt asks a model to, and it submits. It is how the tests prove the
-tools can FIND a key rather than only refuse a bad one.
+``GreedySearch`` is the honest one. It submits the universe with a test
+plan, then grows a key one universe column at a time until the key is
+unique, with a reason for every measurement, exactly as the prompt asks a
+model to, and it submits. It tries the unflagged columns first and a
+flagged column last, as a careful model would, and it gives a reason for
+each flagged column it keeps. It is how the tests prove the tools can
+FIND a key rather than only refuse a bad one.
+
+CHANGED, for the 2026-09-18 flags. At 6fa9853 a flagged column was a
+vetoed column, and the scripted agent never saw it among the usable
+columns. Now the usable columns hold it, so the default order puts it
+last. On the fixtures the plans are the plans of 6fa9853.
 """
 from __future__ import annotations
 
@@ -139,16 +147,22 @@ class GreedySearch:
     ``{"variable", "role", "reason"}`` dicts, when a test wants a
     particular answer. The default is ``careful_universe``. ``order`` may
     name the columns to try, per dataset. The default is the session's
-    own usable universe columns, in the frame's column order.
+    own usable universe columns in the frame's column order, the
+    unflagged ones first. ``explain_flags`` False submits a key with no
+    flag reasons, as a careless model might. ``explain`` True calls
+    explain_duplicates after every key that repeats, as the prompt asks.
     """
 
     def __init__(self, session, *, order=None, per_turn=None,
-                 submit_when_not_unique=True, universe=None):
+                 submit_when_not_unique=True, universe=None,
+                 explain_flags=True, explain=False):
         self.session = session
         self.order = dict(order or {})
         self.per_turn = per_turn
         self.submit_when_not_unique = submit_when_not_unique
         self.universe = dict(universe or {})
+        self.explain_flags = explain_flags
+        self.explain = explain
         self.requests = 0
         self.turns: list[str] = []
         self.answers: list[str] = []
@@ -171,31 +185,68 @@ class GreedySearch:
             variables = list(self.universe[dataset])
         else:
             variables = careful_universe(self.session, dataset)
+        plan = []
+        if variables:
+            plan.append({"columns": [variables[0]["variable"]],
+                         "why": "the first universe variable, the smallest "
+                                "set to start from"})
+            plan.append({"columns": [row["variable"] for row in variables],
+                         "why": "the whole universe, if nothing shorter "
+                                "identifies a row"})
         self._call("submit_universe", {"dataset": dataset,
-                                       "variables": variables})
+                                       "variables": variables,
+                                       "test_plan": plan})
+
+    def _default_order(self, dataset: str) -> list[str]:
+        """The usable universe columns, the unflagged ones first."""
+        names = self.session.allowed_names(dataset)
+        flagged = {row["column"] for row in
+                   self.session.flagged(dataset, names)}
+        return ([n for n in names if n not in flagged]
+                + [n for n in names if n in flagged])
 
     def _solve(self, dataset: str) -> None:
-        columns = self.order.get(dataset) or self.session.allowed_names(dataset)
+        columns = self.order.get(dataset) or self._default_order(dataset)
         key: list[str] = []
         unique = False
+        reason = "the smallest set the design says could identify a row"
+        flags: dict[str, list[str]] = {}
         for column in columns:
             key.append(column)
             answer = _as_json(self._call("measure_key",
                                          {"dataset": dataset,
-                                          "columns": list(key)}))
+                                          "columns": list(key),
+                                          "reason": reason}))
             if answer is None:
                 # A refusal or a cap note. Nothing more can be measured.
                 key.pop()
                 break
+            for row in answer.get("flagged_columns") or []:
+                flags[row["column"]] = row["flags"]
             if answer.get("unique"):
                 unique = True
                 break
+            if self.explain:
+                self._call("explain_duplicates",
+                           {"dataset": dataset, "key": list(key),
+                            "reason": f"{' '.join(key)} repeats; see why "
+                                      "before the next column"})
+            reason = (f"{' '.join(key)} leaves {answer['duplicates']} "
+                      "duplicate rows, so the next universe column may "
+                      "separate them")
         if not key:
             return
         if not unique and not self.submit_when_not_unique:
             return
-        self._call("submit_key", {"dataset": dataset, "columns": list(key),
-                                  "level": self._level(dataset, key)})
+        args = {"dataset": dataset, "columns": list(key),
+                "level": self._level(dataset, key)}
+        if self.explain_flags:
+            kept = {column: "the scripted agent keeps it: the measured key "
+                            "needs it to identify a row"
+                    for column in key if column in flags}
+            if kept:
+                args["flag_reasons"] = kept
+        self._call("submit_key", args)
 
     def run_turn(self, text: str) -> str:
         self.turns.append(text)

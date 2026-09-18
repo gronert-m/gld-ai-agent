@@ -6,6 +6,12 @@ only) and submits the variables that identify or locate a record. Key
 measurement works inside that universe. Three hard vetoes stay in code and
 only stop a column, and a person can overrule them.
 
+CHANGED (2026-09-18, flags). The owner approved: "Word checks become
+flags. Only measured facts block." The tests of the vetoes read from
+words now assert flags, and the tests of the decimal columns still assert
+refusals. Each changed test says so in a note that starts with
+"CHANGED (2026-09-18".
+
 No model and no network: a scripted agent submits the universe a careful
 reader would. Every test runs the real session, the real vetoes, the real
 measurements, the real links and the real plan. The tests run in BOTH
@@ -290,6 +296,8 @@ class TestTheAreaTypeEntersOnTheModelsReason(unittest.TestCase):
                          self.keys[lf.AREA_PERSONS]["key"])
 
     def test_the_universe_table_carries_the_models_reason(self):
+        """CHANGED (2026-09-18, flags). The row's "veto" field is "block"
+        now, and the row has a "flags" list. The area has neither."""
         table = {r["variable"]: r
                  for r in self.keys[lf.AREA_HOUSEHOLDS]["universe"]}
         self.assertEqual(["psu", "area", "hhno"], list(table))
@@ -298,7 +306,8 @@ class TestTheAreaTypeEntersOnTheModelsReason(unittest.TestCase):
         self.assertIn("Municipal and Non-municipal", area["reason"])
         self.assertEqual("model", area["source"])
         self.assertTrue(area["may_key"])
-        self.assertEqual("", area["veto"])
+        self.assertEqual("", area["block"])
+        self.assertEqual([], area["flags"])
         self.assertEqual("area_type", area["concept"])
 
     def test_the_plan_joins_on_the_area(self):
@@ -316,12 +325,15 @@ class TestTheAreaTypeEntersOnTheModelsReason(unittest.TestCase):
         self.assertNotIn("never", line)
 
     def test_the_report_on_disk_carries_the_universe(self):
+        """CHANGED (2026-09-18, flags). The field "veto" became "block",
+        and "flags" was added."""
         blob = json.loads((self.built["out"] / assembly.JSON_NAME)
                           .read_text())
         record = next(k for k in blob["keys"]
                       if k["dataset"] == lf.AREA_HOUSEHOLDS)
         self.assertEqual({"variable", "role", "reason", "source", "concept",
-                          "may_key", "may_join", "veto", "person_decision"},
+                          "may_key", "may_join", "block", "flags",
+                          "person_decision"},
                          set(record["universe"][0]))
         self.assertEqual(["psu", "area", "hhno"],
                          [r["variable"] for r in record["universe"]])
@@ -360,11 +372,16 @@ class TestAnOpaqueIdentifierEntersOnAReason(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
-class TestEachVetoRefusesWhateverTheAgentSays(unittest.TestCase):
+class TestEachBlockHoldsAndEachFlagIsShown(unittest.TestCase):
     """Point 7. The agent puts sex and age in a person key, a decimal
-    household serial, and "Monthly pay (pesos)" under the name q31. Each
-    veto stops its
-    column, and the person's decision is the only way past."""
+    household serial, and "Monthly pay (pesos)" under the name q31.
+
+    CHANGED (2026-09-18, flags). The class was
+    TestEachVetoRefusesWhateverTheAgentSays, and it asserted that each
+    of the four columns was refused. sex and age are flags now: they are
+    measured, and the answers name their flags. hh_serial2 and q31 hold
+    decimal values, so the measured block still refuses both, whatever
+    the agent says, and a person's decision is the only way past it."""
 
     CARELESS = [
         row("psu", kc.SAMPLING_UNIT, "primary sampling unit"),
@@ -397,29 +414,43 @@ class TestEachVetoRefusesWhateverTheAgentSays(unittest.TestCase):
         return session.dispatch("measure_key", {"dataset": lf.AREA_PERSONS,
                                                 "columns": columns})
 
-    def test_the_answer_to_the_submission_names_each_veto(self):
+    def test_the_answer_to_the_submission_names_each_flag_and_block(self):
+        """CHANGED (2026-09-18, flags). Was
+        test_the_answer_to_the_submission_names_each_veto. sex and age
+        were "never in its primary key"; they are marked "flag" and they
+        are usable. q31 was "never a key, the label says ..."; its decimal
+        values block it first now, so it reads "never a key, the values
+        say ..."."""
         session = session_with_context(self.stata, self.survey,
                                        lf.AREA_ANSWER)
         answer = session.dispatch("submit_universe", {
             "dataset": lf.AREA_PERSONS, "variables": self.CARELESS})
-        self.assertIn("sex [person line]: never in its primary key", answer)
-        self.assertIn("age [person line]: never in its primary key", answer)
+        self.assertIn("sex [person line]: flag, the name says it is the sex "
+                      "of the person", answer)
+        self.assertIn("age [person line]: flag, the name says it is the age "
+                      "of the person", answer)
         self.assertIn("hh_serial2 [household]: never a key, the values say",
                       answer)
-        self.assertIn("q31 [interview]: never a key, the label says", answer)
-        self.assertEqual(["psu", "area", "hhno", "line"],
+        self.assertIn("q31 [interview]: never a key, the values say", answer)
+        self.assertEqual(["psu", "area", "hhno", "line", "sex", "age"],
                          session.allowed_names(lf.AREA_PERSONS))
 
-    def test_sex_and_age_never_enter_a_person_key(self):
+    def test_sex_and_age_are_measured_with_their_flags(self):
+        """CHANGED (2026-09-18, flags). Was
+        test_sex_and_age_never_enter_a_person_key, which asserted a
+        refusal and no measurement. The owner's design measures a flagged
+        column and names the flag in the answer."""
         session = self.session()
         for column, said in (("sex", "sex of the person"),
                              ("age", "age of the person")):
             with self.subTest(column=column):
-                answer = self.measure(session,
-                                      ["psu", "area", "hhno", column])
-                self.assertIn(f"{column} is refused as a key column", answer)
-                self.assertIn(said, answer)
-        self.assertEqual(0, session.measurement_count)
+                answer = json.loads(self.measure(
+                    session, ["psu", "area", "hhno", column]))
+                self.assertEqual(288, answer["rows"])
+                self.assertEqual([column], [r["column"] for r in
+                                            answer["flagged_columns"]])
+                self.assertIn(said, answer["flagged_columns"][0]["flags"][0])
+        self.assertEqual(2, session.measurement_count)
 
     def test_a_decimal_column_is_never_a_key(self):
         session = self.session()
@@ -428,44 +459,59 @@ class TestEachVetoRefusesWhateverTheAgentSays(unittest.TestCase):
         self.assertIn("fractional part", answer)
         self.assertEqual(0, session.measurement_count)
 
-    def test_monthly_pay_is_never_a_key(self):
+    def test_monthly_pay_with_decimals_is_never_a_key(self):
+        """CHANGED (2026-09-18, flags). Was
+        test_monthly_pay_is_never_a_key, which asserted the words "the
+        label says it is an amount of money" in the refusal. The label's
+        money words are a flag now. q31 holds decimal values, so the
+        measured block refuses it, and the refusal says "fractional
+        part"."""
         session = self.session()
         answer = self.measure(session, ["psu", "q31"])
         self.assertIn("q31 is refused", answer)
-        self.assertIn("the label says it is an amount of money", answer)
+        self.assertIn("fractional part", answer)
         answer = session.dispatch("compare_columns", {
             "file_a": lf.AREA_PERSONS, "file_b": lf.AREA_PERSONS,
             "column": "q31"})
         self.assertIn("q31 is refused", answer)
         self.assertEqual(0, session.measurement_count)
 
-    def test_a_new_role_or_a_resubmission_does_not_get_past_a_veto(self):
+    def test_a_new_role_or_a_resubmission_does_not_get_past_a_block(self):
+        """CHANGED (2026-09-18, flags). Was
+        test_a_new_role_or_a_resubmission_does_not_get_past_a_veto, on
+        age. age is a flag now. The test runs on hh_serial2, which the
+        measured block stops."""
         session = self.session()
         for role in kc.UNIVERSE_ROLES:
             session.dispatch("submit_universe", {
                 "dataset": lf.AREA_PERSONS,
-                "variables": [row("age", role, "try again")]})
-            self.assertIn("age is refused", self.measure(session, ["age"]))
+                "variables": [row("hh_serial2", role, "try again")]})
+            self.assertIn("hh_serial2 is refused",
+                          self.measure(session, ["hh_serial2"]))
         self.assertEqual(0, session.measurement_count)
 
     def test_the_persons_decision_is_the_only_way_past(self):
-        session = self.session(overrides={(lf.AREA_PERSONS, "age"),
-                                          (lf.AREA_PERSONS, "q31")})
+        """CHANGED (2026-09-18, flags). The person's decisions were on age
+        and q31, and the test asserted that sex stayed refused. age and
+        sex need no decision now. The decision is on q31, and hh_serial2,
+        which no person allowed, stays refused."""
+        session = self.session(overrides={(lf.AREA_PERSONS, "q31")})
         answer = json.loads(self.measure(session,
                                          ["psu", "area", "hhno", "age"]))
         self.assertEqual(288, answer["rows"])
         self.assertEqual(1, session.measurement_count)
         json.loads(self.measure(session, ["q31"]))
-        # The decision is per column: sex stays refused.
-        self.assertIn("sex is refused",
-                      self.measure(session, ["psu", "area", "hhno", "sex"]))
+        self.assertEqual(2, session.measurement_count)
+        # The decision is per column: hh_serial2 stays refused.
+        self.assertIn("hh_serial2 is refused",
+                      self.measure(session, ["hh_serial2"]))
         table = {r["variable"]: r
                  for r in session.universe_table(lf.AREA_PERSONS)}
-        self.assertTrue(table["age"]["may_key"])
-        self.assertTrue(table["age"]["person_decision"].startswith(
+        self.assertTrue(table["q31"]["may_key"])
+        self.assertTrue(table["q31"]["person_decision"].startswith(
             "person's decision"))
-        self.assertEqual("", table["sex"]["person_decision"])
-        self.assertFalse(table["sex"]["may_key"])
+        self.assertEqual("", table["hh_serial2"]["person_decision"])
+        self.assertFalse(table["hh_serial2"]["may_key"])
 
     def test_a_person_can_add_a_column_the_model_left_out(self):
         session = session_with_context(
@@ -480,21 +526,35 @@ class TestEachVetoRefusesWhateverTheAgentSays(unittest.TestCase):
         self.assertIn("person's decision", table["income"]["person_decision"])
         self.assertIn("income", session.allowed_names(lf.AREA_HOUSEHOLDS))
 
-    def test_the_view_marks_the_vetoes_and_the_persons_decision(self):
+    def test_the_view_marks_the_flags_the_blocks_and_the_decision(self):
+        """CHANGED (2026-09-18, flags). Was
+        test_the_view_marks_the_vetoes_and_the_persons_decision. sex was
+        marked "never in the primary key: ..."; it is marked "flag: ..."
+        with the same reason. The person's decision is on q31 in place of
+        age, because age carries a flag and no block. The four design
+        columns carry no mark at all."""
         session = session_with_context(
             self.stata, self.survey, lf.AREA_ANSWER,
-            overrides={(lf.AREA_PERSONS, "age")})
+            overrides={(lf.AREA_PERSONS, "q31")})
         lines = {l.split(" | ")[0].strip(): l for l in key_agent
                  .variable_view_text(session, lf.AREA_PERSONS)}
-        self.assertIn("never in the primary key: the name says it is the "
-                      "sex of the person", lines["sex"])
+        self.assertIn("flag: the name says it is the sex of the person",
+                      lines["sex"])
+        self.assertIn("flag: the name says it is the age of the person",
+                      lines["age"])
         self.assertIn("never a key: the values say", lines["hh_serial2"])
-        self.assertIn("never a key: the label says", lines["q31"])
-        self.assertIn("person's decision: the person allowed it", lines["age"])
+        self.assertIn("person's decision: the person allowed it",
+                      lines["q31"])
+        self.assertIn("flag: the label says it is an amount of money",
+                      lines["q31"])
         for name in ("psu", "area", "hhno", "line"):
             self.assertNotIn("never", lines[name], name)
+            self.assertNotIn("flag:", lines[name], name)
 
     def test_run_key_agent_takes_the_persons_decisions(self):
+        """CHANGED (2026-09-18, flags). The decision was on age. age needs
+        none now, so the decision is on hh_serial2, and its universe row
+        says so."""
         session = session_with_context(self.stata, self.survey,
                                        lf.AREA_ANSWER)
         runner = fakes.GreedySearch(
@@ -503,20 +563,22 @@ class TestEachVetoRefusesWhateverTheAgentSays(unittest.TestCase):
                                    AREA_UNIVERSE[lf.AREA_HOUSEHOLDS]},
             order={lf.AREA_PERSONS: ["psu", "area", "hhno", "age"]})
         result = key_agent.run_key_agent(
-            session, runner, "ARE", overrides={(lf.AREA_PERSONS, "age")})
-        self.assertEqual([{"dataset": lf.AREA_PERSONS, "column": "age",
+            session, runner, "ARE",
+            overrides={(lf.AREA_PERSONS, "hh_serial2")})
+        self.assertEqual([{"dataset": lf.AREA_PERSONS,
+                           "column": "hh_serial2",
                            "decision": "person's decision"}],
                          result["person_decisions"])
         record = next(r for r in result["datasets"]
                       if r["dataset"] == lf.AREA_PERSONS)
-        age = next(r for r in record["universe"] if r["variable"] == "age")
-        self.assertIn("person's decision", age["person_decision"])
+        serial = next(r for r in record["universe"]
+                      if r["variable"] == "hh_serial2")
+        self.assertIn("person's decision", serial["person_decision"])
 
     # -- a caller's own list of candidates ----------------------------------
 
-    VETO_WORDS = {"sex": "sex of the person", "age": "age of the person",
-                  "hh_serial2": "fractional part",
-                  "q31": "the label says it is an amount of money"}
+    BLOCK_WORDS = {"hh_serial2": "fractional part",
+                   "q31": "fractional part"}
 
     def explain(self, session, key, allowed):
         return key_tools.explain_duplicates(
@@ -524,16 +586,22 @@ class TestEachVetoRefusesWhateverTheAgentSays(unittest.TestCase):
             dataset_role=session.role(lf.AREA_PERSONS),
             documented=session.documented, allowed=allowed)
 
-    def test_a_callers_own_list_does_not_get_past_a_veto(self):
+    def test_a_callers_own_list_does_not_get_past_a_block(self):
         """NEW. key_tools.explain_duplicates runs the vetoes on every key
         column, also when the caller hands in its own list of candidates.
         The prep chat and later tools call it directly, and such a caller
         can put a vetoed column in its list by hand. Before the fix, the
         tool checked only that the column was in the list, so it measured
-        age in a person key."""
+        age in a person key.
+
+        CHANGED (2026-09-18, flags). Was
+        test_a_callers_own_list_does_not_get_past_a_veto, on sex, age,
+        hh_serial2 and q31. sex and age are flags now, so a caller's list
+        with them is measured and the answer names the flag. The two
+        decimal columns are still refused."""
         session = self.session()
         usable = session.candidates(lf.AREA_PERSONS)[0]
-        for column, said in self.VETO_WORDS.items():
+        for column, said in self.BLOCK_WORDS.items():
             with self.subTest(column=column):
                 crafted = usable + [kc.Decision(column, True, kc.PERSON_LINE,
                                                 "put in the list by hand")]
@@ -543,25 +611,37 @@ class TestEachVetoRefusesWhateverTheAgentSays(unittest.TestCase):
                 self.assertIn(f"{column} is refused as a key column of "
                               f"{lf.AREA_PERSONS}", str(caught.exception))
                 self.assertIn(said, str(caught.exception))
+        for column in ("sex", "age"):
+            with self.subTest(column=column):
+                found = self.explain(session,
+                                     ["psu", "area", "hhno", column], usable)
+                self.assertEqual([column], [r["column"] for r in
+                                            found["flagged_columns"]])
 
-    def test_a_callers_list_passes_a_veto_on_the_persons_decision_only(self):
+    def test_a_callers_list_passes_a_block_on_the_persons_decision_only(self):
         """NEW. The person's decision still works through a caller's list:
         the session's entry for an overruled column carries it. The same
         entry without the person's decision is refused. Before the fix,
-        the entry without the decision was measured too."""
-        session = self.session(overrides={(lf.AREA_PERSONS, "age")})
+        the entry without the decision was measured too.
+
+        CHANGED (2026-09-18, flags). Was
+        test_a_callers_list_passes_a_veto_on_the_persons_decision_only,
+        with the decision on age. age needs none now, so the decision is
+        on hh_serial2, whose decimal values the block stops."""
+        session = self.session(overrides={(lf.AREA_PERSONS, "hh_serial2")})
         usable = session.candidates(lf.AREA_PERSONS)[0]
-        age = next(found for found in usable if found.column == "age")
-        self.assertTrue(age.person_decision)
-        key = ["psu", "area", "hhno", "age"]
+        serial = next(found for found in usable
+                      if found.column == "hh_serial2")
+        self.assertTrue(serial.person_decision)
+        key = ["psu", "area", "hhno", "hh_serial2"]
         found = self.explain(session, key, usable)
         self.assertEqual(key, found["key"])
         self.assertEqual(288, found["rows"])
-        without = [d for d in usable if d.column != "age"]
+        without = [d for d in usable if d.column != "hh_serial2"]
         with self.assertRaises(ValueError) as caught:
             self.explain(session, key,
-                         without + [age._replace(person_decision=False)])
-        self.assertIn("age of the person", str(caught.exception))
+                         without + [serial._replace(person_decision=False)])
+        self.assertIn("fractional part", str(caught.exception))
         # The session's own tool gives the same counts, for one measurement.
         answer = json.loads(session.dispatch(
             "explain_duplicates", {"dataset": lf.AREA_PERSONS, "key": key}))
@@ -593,10 +673,15 @@ class TestARepeatedLookupKeyIsExplainedInItsOwnRole(unittest.TestCase):
                 "dataset": "isic.dta",
                 "variables": [row("class4", kc.INDUSTRY_CODE,
                                   "ISIC Rev.4 class, one row per class")]})
-            # The same code is refused as a key of a survey file.
-            self.assertFalse(key_tools.decide_column(
-                reader, "isic.dta", "class4",
-                role=kc.INDUSTRY_CODE).allowed)
+            # CHANGED (2026-09-18, flags). The same code was refused as a
+            # key of a survey file. It carries the domain flag there now,
+            # and no flag in its own lookup.
+            in_survey = key_tools.decide_column(
+                reader, "isic.dta", "class4", role=kc.INDUSTRY_CODE)
+            self.assertTrue(in_survey.allowed)
+            self.assertEqual([kc.DOMAIN_FLAG],
+                             [f.kind for f in in_survey.flags])
+            self.assertEqual((), session.decide("isic.dta", "class4").flags)
             answer = session.dispatch("submit_key", {
                 "dataset": "isic.dta", "columns": ["class4"],
                 "level": "household"})

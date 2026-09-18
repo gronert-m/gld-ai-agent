@@ -1,4 +1,4 @@
-"""The three hard vetoes on a key column, and the names of the join concepts.
+"""The flags and the one block on a key column, and the join concepts.
 
 A key does one of two jobs, and the rule is different for each job.
 
@@ -19,38 +19,42 @@ IDENTIFICATION UNIVERSE, which is the list of variables that identify or
 locate a record in the sample design, and the codes that join the dataset
 to a lookup table of its kind. A key uses the columns of that universe and
 no other column. No word list in this file chooses or filters a candidate.
-A word list cannot read a local province code under a local name, or
-``area`` with the categories "Municipal" and "Non-municipal" as a design
-variable. A model that reads the names, the labels and the categories can.
 
-THREE HARD VETOES stay in code as a last safety check on what the model
-proposed. A veto never adds a candidate and never picks one. It only stops
-one, and a person can overrule it (``decide(..., overridden=True)``):
+WHAT THE CODE READS FROM WORDS IS A FLAG. A name, a label, a role or a
+category text can mislead a word list: "Household ID received" names no
+money, and "jobno" numbers the jobs of a job file. So everything the code
+infers from them is a FLAG, and a flag never stops a column. The spread
+test on the values is an inference too, so it gives a flag. Four kinds:
 
-  a. A characteristic of the person is never part of the PRIMARY key of a
-     survey file (a person, household, job or activity file): sex, age,
-     the date of birth, education, employment, wages, industry,
-     occupation, marital status, migration, and the other traits of the
-     person such as the relationship to the head. An industry, occupation
-     or education code keeps its contextual rule: it may key a lookup
+  a. A characteristic of the person in the PRIMARY key of a survey file
+     (a person, household, job or activity file): sex, age, the date of
+     birth, employment, marital status, migration, and the other traits
+     of the person such as the relationship to the head. It is read from
+     the name, the label and the category texts: a column whose
+     categories are Male and Female gets the flag whatever its name says.
+     The area type (municipal or non-municipal, urban or rural) is a
+     design variable, and no flag reads it as a trait of the person.
+  b. An industry, occupation or education code in the primary key of a
+     survey file, or of a lookup of another kind. It may key a lookup
      table of its own kind, and it may join a survey file to such a
-     lookup. The area type (municipal or non-municipal, urban or rural)
-     is not a characteristic of the person. It is a design variable.
-  b. A column whose values are not codes is never a key: a number column
-     with a fractional value, or one whose values read as a continuous
-     quantity.
-  c. A label that speaks of money, an amount or a rate refuses the column
-     as a key. A column name that says the same refuses it too.
+     lookup.
+  c. Money, an amount or a rate, read from the name or the label, in any
+     key.
+  d. Values that read as a continuous quantity (the spread test), in any
+     key.
 
-The vetoes read the NAME, the LABEL and, when the caller has read the
-data, the counts of the VALUES. A prompt is advice, and a model that
-ignores advice can build a key out of age and sex that looks unique on a
-small file. So the vetoes live in code. The key session and the prep chat
-call ``decide`` on every column before they measure anything, and
-``key_tools.explain_duplicates`` calls it again on every key column, also
-when the caller hands in its own list of columns.
+A flag travels with the column. The view shows it, the key tools name it
+in their answers, and a key that keeps a flagged column needs the model's
+reason for it (``key_agent``).
 
-The word lists stay in this file for two jobs only: the vetoes read them,
+ONLY MEASURED FACTS BLOCK. This file holds one block: a column with
+fractional values is never a key column. The count of non-whole values
+is a measured fact, and a decimal key does not merge safely in Stata. A
+person's decision lifts it (``decide(..., overridden=True)``). The three
+other blocks are counted in ``key_agent``: a key that repeats, a join
+that would be m:m, and a join whose two sides share no value.
+
+The word lists stay in this file for two jobs only: the flags read them,
 and the join concepts are named with them. A GLD geography column carries
 its level (``subnatid2`` is the concept ``geography_level_2``), so a code
 of level 2 is never proposed as a link to a code of level 1.
@@ -183,26 +187,43 @@ ROLE_EXAMPLES = {
 # or an interview.
 PERSON_ROLES = frozenset({PERSON_LINE})
 
-# The three kinds of hard veto.
-PERSON_VETO = "characteristic of the person"
-VALUES_VETO = "values are not codes"
-MONEY_VETO = "money, an amount or a rate"
-VETO_KINDS = (PERSON_VETO, VALUES_VETO, MONEY_VETO)
+# The four kinds of flag. A flag never stops a column.
+PERSON_FLAG = "characteristic of the person"
+DOMAIN_FLAG = "industry, occupation or education code"
+MONEY_FLAG = "money, an amount or a rate"
+QUANTITY_FLAG = "values that read as a quantity"
+FLAG_KINDS = (PERSON_FLAG, DOMAIN_FLAG, MONEY_FLAG, QUANTITY_FLAG)
+
+# The one block this file decides: a measured count of non-whole values.
+FRACTIONAL_BLOCK = "fractional values"
 
 # What the person's overrule says, wherever it is used.
 PERSON_DECISION = "person's decision"
 
 
-class Decision(NamedTuple):
-    """What the vetoes say about one column.
+class Flag(NamedTuple):
+    """One thing the code reads from a column's words or spread.
 
-    ``role`` is the role the model gave the column in its universe, or "".
-    ``concept`` names what the column holds, so two differently named
-    columns of one concept can be proposed as a link: ``household``,
-    ``geography_level_2``, ``industry``. ``evidence`` is the documented
-    mapping that named the concept, or "". ``veto`` is the kind of hard
-    veto that stops the column, or "". ``person_decision`` is True when a
-    person overruled that veto.
+    ``kind`` is one of ``FLAG_KINDS``. ``reason`` says what was read, in
+    one clause: "the name says it is the sex of the person".
+    """
+
+    kind: str
+    reason: str
+
+
+class Decision(NamedTuple):
+    """What the code says about one column: the block, and the flags.
+
+    ``allowed`` is False only when a measured fact blocks the column and
+    no person lifted it. ``role`` is the role the model gave the column in
+    its universe, or "". ``concept`` names what the column holds, so two
+    differently named columns of one concept can be proposed as a link:
+    ``household``, ``geography_level_2``, ``industry``. ``evidence`` is
+    the documented mapping that named the concept, or "". ``block`` is
+    the kind of block that stops the column, or "". ``person_decision``
+    is True when a person lifted that block. ``flags`` holds the flags,
+    which never change ``allowed``.
     """
 
     column: str
@@ -211,8 +232,9 @@ class Decision(NamedTuple):
     reason: str
     concept: str = ""
     evidence: str = ""
-    veto: str = ""
+    block: str = ""
     person_decision: bool = False
+    flags: tuple = ()
 
 
 # ---------------------------------------------------------------------------
@@ -260,8 +282,8 @@ _AMOUNT_WORDS = (r"\b(?:amounts?|incomes?|wages?|salar(?:y|ies)|earn\w*|"
 _RATE_WORDS = (r"\bper (?:hour|day|week|fortnight|month|quarter|year|"
                r"annum)\b|\brates?\b")
 
-# Veto (c): money, an amount or a rate. It refuses the column for any
-# purpose and in any dataset.
+# Flag (c): money, an amount or a rate. It flags the column for any
+# purpose and in any dataset, from the name or from the label.
 MONEY_TOPICS = (
     _Topic("wages or income",
            "it is a wage, a payment or an income",
@@ -272,7 +294,7 @@ MONEY_TOPICS = (
                    r"\bincome\b", r"\bpayments?\b", r"\bexpenditure\b",
                    r"\bconsumption\b")),
     _Topic("an amount of money",
-           "it is an amount of money, not an identifier",
+           "it is an amount of money",
            re.compile(r"^(?:amount|amt|price|cost|rent|rental|fee|value|"
                       r"money|cash)\d*$"),
            _labels(_AMOUNT_WORDS)),
@@ -280,9 +302,9 @@ MONEY_TOPICS = (
            _NEVER, _labels(_RATE_WORDS)),
 )
 
-# Veto (a): a characteristic of the person. It refuses the column from
-# the primary key of a survey file. Each one names what the column IS, so
-# the refusal a person reads says why and not only no.
+# Flag (a): a characteristic of the person. It flags the column in the
+# primary key of a survey file. Each one names what the column IS, so the
+# flag a person reads says why.
 PERSON_TOPICS = (
     _Topic("sex", "it is the sex of the person",
            re.compile(r"^(?:sex|gender|sexo|genero|male|female|ismale|"
@@ -315,7 +337,7 @@ PERSON_TOPICS = (
            _labels(r"\bmigration\b", r"\bmigrant\b", r"\bplace of birth\b",
                    r"\bprevious residence\b")),
     _Topic("another characteristic of the person",
-           "it is another characteristic of the person, not an identifier",
+           "it is another characteristic of the person",
            re.compile(r"^(?:relat\w*|hhrelation|relationship|disab\w*|"
                       r"health|illness|ethnic\w*|religion|language|"
                       r"nationality|citizen\w*|pregnan\w*|literac\w*)\d*$"),
@@ -334,9 +356,9 @@ class _Domain(NamedTuple):
     labels: re.Pattern[str]
 
 
-# The domain codes, also veto (a). Each one is refused from the primary
-# key of a survey file, with the reason below, because it never identifies
-# a person. The same column may key a lookup of its own domain, and it may
+# The domain codes, flag (b). Each one is flagged in the primary key of
+# a survey file, with the reason below, because it rarely identifies a
+# person. The same column may key a lookup of its own domain, and it may
 # join a survey file to such a lookup.
 DOMAIN_TOPICS = (
     _Domain("education", EDUCATION_CODE, "education",
@@ -360,6 +382,49 @@ DOMAIN_TOPICS = (
             "it is the occupation of the person",
             re.compile(r"^(?:occup\w*|occupation\w*|isco\w*)\d*$"),
             _labels(r"\boccupat\w*", r"\bisco\b")),
+)
+
+
+class _Categories(NamedTuple):
+    topic: str
+    reason: str
+    words: tuple
+
+
+# Flag (a) read from the category texts the value labels define, which
+# are metadata. A variable named v9 with no label and the categories Male
+# and Female is the sex of the person. A topic flags the column when at
+# least two of its word groups occur among the categories, because one
+# word alone ("Head", "Single") can name many things. The area type
+# ("Urban", "Rural", "Municipal") matches no topic here.
+CATEGORY_TOPICS = (
+    _Categories("sex", "its categories read as the sex of the person",
+                (re.compile(r"\bmales?\b|\bm[ae]n\b|\bboys?\b"),
+                 re.compile(r"\bfemales?\b|\bwom[ae]n\b|\bgirls?\b"))),
+    _Categories("marital status",
+                "its categories read as the marital status of the person",
+                (re.compile(r"\bmarried\b"),
+                 re.compile(r"\bsingle\b|\bnever\b"),
+                 re.compile(r"\bdivorced\b"),
+                 re.compile(r"\bwidow\w*"),
+                 re.compile(r"\bseparated\b"))),
+    _Categories("relationship to the head",
+                "its categories read as the relationship to the head",
+                (re.compile(r"\bhead\b"),
+                 re.compile(r"\bspouse\b|\bwife\b|\bhusband\b"),
+                 re.compile(r"\bsons?\b|\bdaughters?\b|\bchild\w*"),
+                 re.compile(r"\bparents?\b|\bfather\b|\bmother\b"))),
+    _Categories("employment",
+                "its categories read as the employment of the person",
+                (re.compile(r"\bemployed\b"),
+                 re.compile(r"\bunemployed\b"),
+                 re.compile(r"\bout of (?:the )?lab(?:o|ou)r force\b|"
+                            r"\binactive\b"))),
+    _Categories("education",
+                "its categories read as the education of the person",
+                (re.compile(r"\bprimary\b"),
+                 re.compile(r"\bsecondary\b"),
+                 re.compile(r"\btertiary\b|\buniversity\b|\bcollege\b"))),
 )
 
 
@@ -400,16 +465,17 @@ def currency_names() -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# veto (b): the values of the column
+# the values of the column: one block and one flag
 # ---------------------------------------------------------------------------
 
-# A column whose values read as a continuous quantity is refused as a key,
-# in any language. The four conditions must ALL hold, because a real
-# identifier meets some of them: a household identifier can be sparse, a
-# serial number can span three digit widths, and a code can be round.
-# Reported amounts meet all four at once: many distinct values, spread
-# over three or more orders of magnitude, sparse inside their range, and
-# clustered on round numbers.
+# The spread test. A column whose values read as a continuous quantity is
+# flagged in any key, in any language. It is an inference about the
+# values and not a count, so it flags and never blocks. The four
+# conditions must ALL hold, because a real identifier meets some of
+# them: a household identifier can be sparse, a serial number can span
+# three digit widths, and a code can be round. Reported amounts meet all
+# four at once: many distinct values, spread over three or more orders of
+# magnitude, sparse inside their range, and clustered on round numbers.
 SPREAD_MIN_DISTINCT = 30
 SPREAD_MIN_DIGIT_WIDTHS = 3
 SPREAD_MAX_RANGE_FILL = 0.10
@@ -417,18 +483,31 @@ SPREAD_MIN_ROUND_SHARE = 0.5
 
 
 def column_refusal(profile: dict[str, Any] | None) -> str:
-    """Why the values of a column refuse it as a key, or "".
+    """Why the measured values block a column as a key, or "".
 
-    ``profile`` holds counts and ratios only, never a value. It comes from
-    ``key_tools.column_profile``. A text column holds codes as far as its
-    values can say, so only a number column is read here.
+    The one block this file decides: a count of values with a fractional
+    part. A count is a measured fact, and a decimal key does not merge
+    safely in Stata. ``profile`` holds counts and ratios only, never a
+    value. It comes from ``key_tools.column_profile``. A text column
+    holds codes as far as its values can say, so only a number column is
+    read here.
     """
     if not profile or not profile.get("numeric"):
         return ""
     fractional = int(profile.get("fractional_values") or 0)
     if fractional:
         return (f"{fractional} of its values have a fractional part, so it "
-                "measures a quantity and does not hold codes")
+                "measures a quantity and does not hold codes, and a decimal "
+                "key does not merge safely in Stata")
+    return ""
+
+
+def quantity_reading(profile: dict[str, Any] | None) -> str:
+    """What the spread test reads in the values, or "". It flags only."""
+    if not profile or not profile.get("numeric"):
+        return ""
+    if int(profile.get("fractional_values") or 0):
+        return ""
     distinct = int(profile.get("distinct") or 0)
     widths = int(profile.get("digit_widths") or 0)
     fill = profile.get("range_fill")
@@ -544,7 +623,7 @@ def _concept_and_evidence(role: str, name: str, documented) -> tuple[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# the vetoes
+# the flags
 # ---------------------------------------------------------------------------
 
 
@@ -556,12 +635,12 @@ def _concept_and_evidence(role: str, name: str, documented) -> tuple[str, str]:
 # context and do not make it the employment of the person.
 #
 # The list is short on purpose. "employment", "employed", "labour",
-# "hours" and "worked" stay refusals, because they describe the
-# employment itself: "Type of employment in main occupation" and
-# "Employment status in last occupation" are characteristics, not codes.
-# An education code is left out, because education describes the person
-# and not a job: "Work below your level of qualification" is a question
-# about the job, not an education code.
+# "hours" and "worked" still give the employment flag, because they
+# describe the employment itself: "Type of employment in main occupation"
+# and "Employment status in last occupation" are characteristics, not
+# codes. An education code is left out, because education describes the
+# person and not a job: "Work below your level of qualification" is a
+# question about the job, not an education code.
 _JOB_CONTEXT = re.compile(r"\b(?:jobs?|work|activity|activities)\b")
 _JOB_DOMAINS = frozenset({"industry", "occupation"})
 _EMPLOYMENT = "employment"
@@ -574,7 +653,7 @@ def _topic_reason(topics, clean_name: str, clean_label: str,
     ``job_code`` is True when the name or the label says the column is
     an industry or an occupation code. Then the job words of the label
     are its context, and only they are read past. The employment names
-    and every other topic still refuse the column.
+    and every other topic still give their flag.
     """
     for topic in topics:
         if topic.names.fullmatch(clean_name):
@@ -590,13 +669,25 @@ def _topic_reason(topics, clean_name: str, clean_label: str,
 
 
 def _money_reason(clean_name: str, clean_label: str) -> str:
-    """Why veto (c) refuses the column, or ""."""
+    """What flag (c) reads in the name or the label, or ""."""
     said = _topic_reason(MONEY_TOPICS, clean_name, clean_label)
     if said:
         return said
     if clean_label and _currency_pattern().search(clean_label):
-        return ("the label names a currency, so it is an amount of money, "
-                "not an identifier")
+        return ("the label names a currency, so it may be an amount of "
+                "money")
+    return ""
+
+
+def _category_reason(categories) -> str:
+    """What flag (a) reads in the category texts, or ""."""
+    texts = " | ".join(_normalize_label(text) for text in categories or ())
+    if not texts:
+        return ""
+    for topic in CATEGORY_TOPICS:
+        hits = sum(1 for words in topic.words if words.search(texts))
+        if hits >= 2:
+            return topic.reason
     return ""
 
 
@@ -612,13 +703,13 @@ def _domain_match(clean_name: str, clean_label: str):
 
 
 def domain_allowed(domain: str, purpose: str, dataset_role: str) -> bool:
-    """Whether a domain code may serve this purpose in this dataset.
+    """Whether a domain code fits this purpose in this dataset.
 
     A join key may be a domain code anywhere: it is a repeating code in a
-    survey file and the key of its lookup. A primary key may be a domain
+    survey file and the key of its lookup. A primary key fits a domain
     code only in a lookup table: in a lookup of the same domain, or in a
-    lookup, crosswalk or aggregate table that names no domain. A domain
-    code never identifies a person.
+    lookup, crosswalk or aggregate table that names no domain. Anywhere
+    else the code gets flag (b). The answer never blocks a column.
     """
     if purpose == JOIN_KEY:
         return True
@@ -628,18 +719,19 @@ def domain_allowed(domain: str, purpose: str, dataset_role: str) -> bool:
     return not named or named == domain
 
 
-def veto(name: str, label: str = "", purpose: str = PRIMARY_KEY,
-         dataset_role: str = OBSERVATIONAL, *,
-         profile: dict[str, Any] | None = None,
-         role: str = "") -> tuple[str, str]:
-    """(the kind of hard veto, the reason) that stops this column, or ("", "").
+def flags(name: str, label: str = "", purpose: str = PRIMARY_KEY,
+          dataset_role: str = OBSERVATIONAL, *,
+          profile: dict[str, Any] | None = None, role: str = "",
+          categories=()) -> tuple[Flag, ...]:
+    """Every flag the code reads for one column, at most one of each kind.
 
-    The three vetoes, in a fixed order. Money first, because an amount is
-    never a key for any purpose. Then a characteristic of the person, in
-    the primary key of a survey file. Then the domain codes, by their
-    contextual rule. Then the values, when the caller read them. ``role``
-    is the model's role for the column: a column the model itself calls
-    an industry code follows the domain rule, whatever its name says.
+    Money first, because it applies to every key. Then a characteristic
+    of the person, from the name and the label, then from the category
+    texts, in the primary key of a survey file. Then the domain codes, by
+    their contextual rule. Then the spread of the values, when the caller
+    read them. ``role`` is the model's role for the column: a column the
+    model itself calls an industry code follows the domain rule, whatever
+    its name says. A flag never blocks a column.
     """
     if purpose not in PURPOSES:
         raise ValueError(f"purpose must be one of {PURPOSES}, not {purpose!r}")
@@ -647,34 +739,49 @@ def veto(name: str, label: str = "", purpose: str = PRIMARY_KEY,
         dataset_role = OBSERVATIONAL
     clean_name = _normalize_name(name)
     clean_label = _normalize_label(label)
+    found: list[Flag] = []
 
     money = _money_reason(clean_name, clean_label)
     if money:
-        return MONEY_VETO, money
+        found.append(Flag(MONEY_FLAG, money))
 
-    # The domain match decides how the label's job words are read. It
-    # stops nothing on its own yet.
+    # The domain match decides how the label's job words are read.
     topic, side = _domain_match(clean_name, clean_label)
     if purpose == PRIMARY_KEY and dataset_role not in LOOKUP_ROLES:
         person = _topic_reason(
             PERSON_TOPICS, clean_name, clean_label,
             job_code=topic is not None and topic.domain in _JOB_DOMAINS)
+        if not person:
+            person = _category_reason(categories)
         if person:
-            return PERSON_VETO, person
+            found.append(Flag(PERSON_FLAG, person))
 
     domain = topic.domain if topic is not None else DOMAIN_OF_ROLE.get(role,
                                                                        "")
     if domain and not domain_allowed(domain, purpose, dataset_role):
         said = (f"the {side} says {topic.reason}" if topic is not None
                 else f"the model names it {with_article(role)}")
-        return PERSON_VETO, (f"{said}. A code of this kind keys a lookup "
-                             "table of its own kind, or joins one, but never "
-                             "identifies a person")
+        found.append(Flag(DOMAIN_FLAG, (
+            f"{said}. A code of this kind keys a lookup table of its own "
+            "kind, or joins one, and it rarely identifies a person")))
 
-    values = column_refusal(profile)
-    if values:
-        return VALUES_VETO, f"the values say {values}"
+    spread = quantity_reading(profile)
+    if spread:
+        found.append(Flag(QUANTITY_FLAG, f"the values say {spread}"))
+    return tuple(found)
+
+
+def block(profile: dict[str, Any] | None) -> tuple[str, str]:
+    """(the kind of block, the reason) the measured values give, or ("", "")."""
+    why = column_refusal(profile)
+    if why:
+        return FRACTIONAL_BLOCK, f"the values say {why}"
     return "", ""
+
+
+def flag_text(found: Decision) -> str:
+    """The flags of one decision as one clause list, or ""."""
+    return "; ".join(flag.reason for flag in found.flags)
 
 
 # ---------------------------------------------------------------------------
@@ -686,49 +793,57 @@ def decide(name: str, label: str = "", purpose: str = PRIMARY_KEY,
            dataset_role: str = OBSERVATIONAL, *,
            profile: dict[str, Any] | None = None,
            documented=None, role: str = "", reason: str = "",
-           overridden: bool = False) -> Decision:
-    """What the vetoes say about one column, and the concept it holds.
+           overridden: bool = False, categories=()) -> Decision:
+    """The block, the flags and the concept of one column.
 
     ``purpose`` is PRIMARY_KEY or JOIN_KEY. ``dataset_role`` is the role
     the classification gives the dataset, OBSERVATIONAL for a survey
     file. ``profile`` is the column's counts from
-    ``key_tools.column_profile``; without it the values are not read.
-    ``documented`` is a list of ``{"partner", "evidence"}`` entries from
-    ``link_evidence``: it can name the geography level of a column, and
-    it never allows one. ``role`` and ``reason`` are the model's, from the
-    identification universe. ``overridden`` is the person's decision to
-    overrule a veto on this column.
+    ``key_tools.column_profile``; without it the values are not read, and
+    nothing can block the column. ``documented`` is a list of
+    ``{"partner", "evidence"}`` entries from ``link_evidence``: it can
+    name the geography level of a column, and it never allows one.
+    ``role`` and ``reason`` are the model's, from the identification
+    universe. ``overridden`` is the person's decision to lift the block on
+    this column. ``categories`` are the category texts of its value
+    labels, which flag (a) reads.
 
-    A column no veto stops is allowed. This function does not say whether
-    a column is a CANDIDATE: the model's universe says that, and the key
-    session asks this function only about the columns of that universe.
+    A column no measured fact blocks is allowed, flagged or not. This
+    function does not say whether a column is a CANDIDATE: the model's
+    universe says that, and the key session asks this function only about
+    the columns of that universe.
     """
     column = str(name)
-    kind, why = veto(name, label, purpose, dataset_role, profile=profile,
-                     role=role)
+    found_flags = flags(name, label, purpose, dataset_role, profile=profile,
+                        role=role, categories=categories)
+    kind, why = block(profile)
     if kind and not overridden:
-        return Decision(column, False, "", why, veto=kind)
+        return Decision(column, False, "", why, block=kind,
+                        flags=found_flags)
     concept, evidence = _concept_and_evidence(role, name, documented)
     if kind:
         return Decision(column, True, role,
                         f"{PERSON_DECISION}: the person allowed it, "
-                        f"although {why}", concept, evidence, kind, True)
+                        f"although {why}", concept, evidence, kind, True,
+                        found_flags)
     if not reason:
-        reason = (f"the model names it {ROLE_SENTENCE[role]}, and no hard "
-                  "veto stops it" if role in ROLE_SENTENCE
-                  else "no hard veto stops it")
-    return Decision(column, True, role, reason, concept, evidence)
+        reason = (f"the model names it {ROLE_SENTENCE[role]}, and no "
+                  "measured fact blocks it" if role in ROLE_SENTENCE
+                  else "no measured fact blocks it")
+    return Decision(column, True, role, reason, concept, evidence,
+                    flags=found_flags)
 
 
 def split_columns(columns, purpose: str = PRIMARY_KEY,
                   dataset_role: str = OBSERVATIONAL
                   ) -> tuple[list[Decision], list[Decision]]:
-    """(the columns no veto stops, the columns a veto stops).
+    """(the columns no block stops, the columns a block stops).
 
     ``columns`` is a sequence of ``(name, label)`` pairs, or of names.
-    The values are not read here; ``key_tools.split_dataset`` reads them.
-    The first list is not a list of candidates: the model's universe
-    chooses those.
+    The values are not read here, so no column is blocked and the second
+    list is empty; ``key_tools.split_dataset`` reads the values. Each
+    decision carries its flags. The first list is not a list of
+    candidates: the model's universe chooses those.
     """
     allowed: list[Decision] = []
     refused: list[Decision] = []
@@ -784,32 +899,49 @@ def describe_rule() -> str:
     """The rule, as the agent reads it.
 
     Every refusal carries this text, so the agent can see the rule at any
-    moment without a tool of its own. It names the roles and the vetoes.
-    It names no column of the survey.
+    moment without a tool of its own. It names the roles, the flags and
+    the blocks. It names no column of the survey.
     """
     lines = ["A key column must be a sampling or an identification "
-             "variable. The model names these variables in the "
-             "identification universe of each dataset, and a key uses the "
-             "columns of that universe only. The roles a universe column "
-             "may hold:"]
+             "variable. You name these variables in the identification "
+             "universe of each dataset, and a key uses the columns of that "
+             "universe only. The roles a universe column may hold:"]
     for role in UNIVERSE_ROLES:
         lines.append(f"  - {role}: {ROLE_EXAMPLES[role]}")
     lines.append("")
-    lines.append("Three hard vetoes in code stop a column whatever the model "
-                 "says. Only a person can overrule them:")
-    lines.append("  a. A characteristic of the person (sex, age, education, "
-                 "employment, wages, industry, occupation, marital status, "
-                 "migration) is never part of the primary key of a survey "
-                 "file. An industry, occupation or education code may still "
-                 "key a lookup table of its own kind, and it may join a "
-                 "survey file to that lookup. The area type is a design "
-                 "variable, not a characteristic of the person.")
-    lines.append("  b. A column whose values are not codes (a decimal value, "
-                 "or values that read as a continuous quantity) is never a "
-                 "key.")
-    lines.append("  c. A label that speaks of money, an amount or a rate "
-                 "refuses the column as a key, whatever the column name "
-                 "says.")
+    lines.append("FLAGS. The code reads the name, the label, the role and the "
+                 "categories of a column, and the spread of its values. What "
+                 "it reads is a flag. A flag never stops a column, because a "
+                 "word can mislead the code. Four flags:")
+    lines.append("  a. A characteristic of the person (sex, age, the date of "
+                 "birth, employment, marital status, migration, the "
+                 "relationship to the head) in the primary key of a survey "
+                 "file. The code reads the name, the label and the "
+                 "categories: a column with the categories Male and Female "
+                 "gets this flag whatever its name says. The area type is a "
+                 "design variable, and it gets no flag.")
+    lines.append("  b. An industry, occupation or education code in the "
+                 "primary key of a survey file. Such a code may key a lookup "
+                 "table of its own kind, and it may join a survey file to "
+                 "that lookup.")
+    lines.append("  c. Money, an amount or a rate, read from the name or the "
+                 "label, in any key.")
+    lines.append("  d. Values that read as a continuous quantity, in any key.")
+    lines.append("You may measure a flagged column. When you keep one in a "
+                 "key, explain the flag in one sentence. The key agent's "
+                 "submit_key refuses a key until each flag has that sentence "
+                 "in flag_reasons, and the person reads it.")
+    lines.append("")
+    lines.append("BLOCKS. Only facts that the code counts in the data stop a "
+                 "key or a join:")
+    lines.append("  1. A key that repeats is recorded as not unique, never as "
+                 "a key.")
+    lines.append("  2. A join that would be many-to-many (m:m) is never made.")
+    lines.append("  3. A join whose two sides share no value is never made.")
+    lines.append("  4. A column with values that have a fractional part is "
+                 "never a key column, because a decimal key does not merge "
+                 "safely in Stata. Only a person's decision lifts this "
+                 "block.")
     return "\n".join(lines)
 
 

@@ -1,10 +1,17 @@
-"""Tests for the three hard vetoes on a key column.
+"""Tests for the flags and the one block on a key column.
 
-The vetoes are the last safety check on the universe the model proposes,
-so they are tested in BOTH directions. A veto that stops a real
-identifier is as bad as one that lets an amount of money through: it would
-stop a real survey from ever finding its keys, and a person would turn it
-off.
+The flags and the block are tested in BOTH directions. A check that
+stops a real identifier is as bad as one that hides an amount of money:
+it would stop a real survey from ever finding its keys, and a person
+would turn it off.
+
+CHANGED (2026-09-18, flags), for the whole file. At 6fa9853 this file
+tested three hard vetoes. The owner approved: "Word checks become flags.
+Only measured facts block." So every test that asserted a refusal read
+from a NAME, a LABEL or a ROLE now asserts a FLAG of the same kind with
+the same words, on a column that is still allowed. The tests of the
+fractional values still assert a refusal: it is the one block here. Each
+changed test says so in a note that starts with "CHANGED (2026-09-18".
 
 CHANGED, for the whole file. At 1b1a186 this file tested an ALLOW LIST:
 a column was a candidate only when a word list explained its name or its
@@ -92,11 +99,19 @@ class TestTheVetoesDoNotBlockCorrectWork(unittest.TestCase):
         self.assertTrue(kc.decide("PSU", "PRIMARY SAMPLING UNIT").allowed)
 
     def test_split_columns_keeps_both_sides(self):
+        """CHANGED (2026-09-18, flags). age and wage were in the refused
+        list. split_columns reads no value, so nothing is blocked, and the
+        two columns carry their flags. The fractional block needs the
+        values: key_tools.split_dataset reads them."""
         allowed, refused = kc.split_columns(
             [("hhid", "Household identifier"), ("age", "Age in years"),
              ("pid", "Person line number"), ("wage", "Monthly wage")])
-        self.assertEqual(["hhid", "pid"], [d.column for d in allowed])
-        self.assertEqual(["age", "wage"], [d.column for d in refused])
+        self.assertEqual(["hhid", "age", "pid", "wage"],
+                         [d.column for d in allowed])
+        self.assertEqual([], refused)
+        self.assertEqual({"age": [kc.PERSON_FLAG], "wage": [kc.MONEY_FLAG]},
+                         {d.column: [f.kind for f in d.flags]
+                          for d in allowed if d.flags})
 
     def test_the_area_type_is_never_vetoed(self):
         """The owner's case. Municipal or non-municipal is a design
@@ -110,56 +125,81 @@ class TestTheVetoesDoNotBlockCorrectWork(unittest.TestCase):
                 self.assertEqual("area_type", found.concept)
 
 
-class TestTheVetoesStopWhatTheyMust(unittest.TestCase):
-    """The direction that must not let a person's characteristic in."""
+class TestTheFlagsMarkWhatTheyMust(unittest.TestCase):
+    """The direction that must not hide a person's characteristic.
 
-    def refuse(self, name, label="", **options):
+    CHANGED (2026-09-18, flags). The class was TestTheVetoesStopWhatTheyMust
+    and its helper ``refuse`` asserted that the column was not allowed.
+    The helper is ``flagged`` now: the column is allowed, and it carries
+    a flag whose reason holds the same words the refusal held."""
+
+    def flagged(self, name, label="", **options):
         found = kc.decide(name, label, **options)
-        self.assertFalse(found.allowed,
-                         f"{name} was allowed as {found.role}")
+        self.assertTrue(found.allowed, f"{name} was blocked: {found.reason}")
+        self.assertTrue(found.flags, f"{name} carries no flag")
         return found
 
-    def test_the_four_angelo_named_are_refused(self):
-        self.assertIn("age", self.refuse("age").reason)
-        self.assertIn("sex", self.refuse("sex").reason)
-        self.assertIn("education",
-                      self.refuse("b4_q7", "education level").reason)
-        self.assertIn("wage", self.refuse("wage").reason)
+    def test_the_four_angelo_named_are_flagged(self):
+        """CHANGED (2026-09-18, flags). Was
+        test_the_four_angelo_named_are_refused. The same four columns
+        carry the same words, as flags."""
+        self.assertIn("age", kc.flag_text(self.flagged("age")))
+        self.assertIn("sex", kc.flag_text(self.flagged("sex")))
+        self.assertIn("education", kc.flag_text(
+            self.flagged("b4_q7", "education level")))
+        self.assertIn("wage", kc.flag_text(self.flagged("wage")))
 
-    def test_every_characteristic_of_the_person_is_refused(self):
+    def test_every_characteristic_of_the_person_is_flagged(self):
         """CHANGED. ``weight`` and ``pweight`` left this list. A sampling
         weight is not one of the three vetoes the owner's design keeps;
-        its decimal values stop it (veto b), as the next test shows."""
+        its decimal values stop it (veto b), as the next test shows.
+
+        CHANGED (2026-09-18, flags). Was
+        test_every_characteristic_of_the_person_is_refused. Each column
+        now carries a flag in place of a refusal."""
         for name in ("age", "sex", "gender", "educat4", "educy", "school",
                      "empstat", "lstatus", "njobs", "hours", "wage",
                      "salary", "income", "industrycat10", "occup",
                      "isic_version", "marital", "migrant", "relationharm",
                      "religion"):
             with self.subTest(name=name):
-                self.refuse(name)
+                self.flagged(name)
 
     def test_a_decimal_weight_is_refused_by_its_values(self):
+        """CHANGED (2026-09-18, flags). The kind was read from
+        ``found.veto`` as VALUES_VETO. The field is ``block`` now, and the
+        kind is FRACTIONAL_BLOCK. The refusal is the same."""
         profile = {"numeric": True, "fractional_values": 40,
                    "distinct": 17, "nonmissing": 40}
-        found = self.refuse("weight", "Survey weight", profile=profile)
-        self.assertEqual(kc.VALUES_VETO, found.veto)
+        found = kc.decide("weight", "Survey weight", profile=profile)
+        self.assertFalse(found.allowed)
+        self.assertEqual(kc.FRACTIONAL_BLOCK, found.block)
         self.assertIn("fractional part", found.reason)
 
-    def test_the_label_refuses_what_the_name_hides(self):
+    def test_the_label_flags_what_the_name_hides(self):
         """The dangerous case. ``q7`` and ``b12a`` say nothing, so a rule
         that reads names alone would have to allow or refuse them
-        blindly. The label decides."""
-        self.assertIn("employment",
-                      self.refuse("q7", "Main activity last week").reason)
-        self.assertIn("wage", self.refuse("b12a", "Monthly wages").reason)
-        self.assertIn("education",
-                      self.refuse("s3q2", "Highest grade completed").reason)
+        blindly. The label decides.
 
-    def test_a_word_form_of_the_same_topic_is_refused(self):
+        CHANGED (2026-09-18, flags). Was
+        test_the_label_refuses_what_the_name_hides. The label now gives a
+        flag with the same words."""
+        self.assertIn("employment", kc.flag_text(
+            self.flagged("q7", "Main activity last week")))
+        self.assertIn("wage", kc.flag_text(
+            self.flagged("b12a", "Monthly wages")))
+        self.assertIn("education", kc.flag_text(
+            self.flagged("s3q2", "Highest grade completed")))
+
+    def test_a_word_form_of_the_same_topic_is_flagged(self):
         """The dangerous pair is an identifier NAME with a person's
         LABEL. A pattern that only knows the word "education" lets
         "years of schooling" and "educational attainment" through, and
-        the key then carries a characteristic of the person."""
+        the key then carries a characteristic of the person.
+
+        CHANGED (2026-09-18, flags). Was
+        test_a_word_form_of_the_same_topic_is_refused. Each pair now
+        carries a flag with the topic."""
         for name, label, topic in (
                 ("hhid", "Years of schooling", "education"),
                 ("sl_no", "Years of schooling completed", "education"),
@@ -169,11 +209,15 @@ class TestTheVetoesStopWhatTheyMust(unittest.TestCase):
                 ("id", "Industrial branch", "industry"),
                 ("hhno", "Schools attended", "education")):
             with self.subTest(label=label):
-                self.assertIn(topic, self.refuse(name, label).reason)
+                self.assertIn(topic, kc.flag_text(self.flagged(name, label)))
 
     def test_the_wider_pattern_still_allows_a_real_key_label(self):
         """The other direction. A pattern wide enough to catch every
-        word form must not swallow the labels a key actually carries."""
+        word form must not swallow the labels a key actually carries.
+
+        CHANGED (2026-09-18, flags). The test asserted ``allowed``, which
+        no word can take away now. It asserts that no flag marks these
+        labels, which is the same direction and a stronger check."""
         for name, label in (("hhid", "Household identifier"),
                             ("psu", "Primary sampling unit"),
                             ("sl_no", "Serial number of the schedule"),
@@ -184,13 +228,18 @@ class TestTheVetoesStopWhatTheyMust(unittest.TestCase):
                 found = kc.decide(name, label)
                 self.assertTrue(found.allowed,
                                 f"{name} was refused: {found.reason}")
+                self.assertEqual((), found.flags)
 
-    def test_a_refusal_beats_an_identifier_name(self):
+    def test_a_flag_beats_an_identifier_name(self):
         """A column that reads as a period by its name and as a birth
-        date by its label is refused. The mistake that costs a wrong
-        merge is the one in the other direction."""
-        found = self.refuse("month", "Month of birth")
-        self.assertIn("birth", found.reason)
+        date by its label is flagged. The mistake that costs a wrong
+        merge is the one in the other direction.
+
+        CHANGED (2026-09-18, flags). Was
+        test_a_refusal_beats_an_identifier_name. The label gives a flag
+        with the word "birth"."""
+        found = self.flagged("month", "Month of birth")
+        self.assertIn("birth", kc.flag_text(found))
 
     def test_a_column_nobody_can_name_is_left_to_the_model(self):
         """CHANGED. At 1b1a186 the rule refused ``v37`` because no word
@@ -202,55 +251,84 @@ class TestTheVetoesStopWhatTheyMust(unittest.TestCase):
         self.assertTrue(kc.decide("v37", "Some answer").allowed)
         self.assertEqual("", kc.decide("v37").role)
 
-    def test_a_household_amount_is_refused(self):
+    def test_a_household_amount_is_flagged(self):
         """CHANGED. ``hh_size`` with the label "Household size" was
         refused because no word list explained it. It is no veto's
         business: it is not a characteristic of the person, its values are
         codes, and it names no money. The model leaves it out of the
-        universe. A household amount is still refused, by veto (c)."""
-        self.refuse("hh_income", "Household income")
-        self.assertTrue(kc.decide("hh_size", "Household size").allowed)
+        universe. A household amount is still refused, by veto (c).
 
-    def test_the_refusal_names_the_column_and_the_reason(self):
+        CHANGED (2026-09-18, flags). Was
+        test_a_household_amount_is_refused. The household income carries
+        the money flag, and hh_size carries no flag."""
+        found = self.flagged("hh_income", "Household income")
+        self.assertEqual([kc.MONEY_FLAG], [f.kind for f in found.flags])
+        self.assertEqual((), kc.decide("hh_size", "Household size").flags)
+
+    def test_the_flag_names_the_column_and_the_reason(self):
+        """CHANGED (2026-09-18, flags). Was
+        test_the_refusal_names_the_column_and_the_reason, and it read the
+        kind PERSON_VETO from ``found.veto``. The flag carries the kind
+        PERSON_FLAG and a reason."""
         found = kc.decide("age", "Age in years")
         self.assertEqual("age", found.column)
-        self.assertTrue(found.reason.strip())
+        self.assertTrue(found.flags[0].reason.strip())
         self.assertEqual("", found.role)
-        self.assertEqual(kc.PERSON_VETO, found.veto)
+        self.assertEqual(kc.PERSON_FLAG, found.flags[0].kind)
 
 
-class TestTheScopeOfEachVeto(unittest.TestCase):
-    """Veto (a) guards the primary key of a survey file. Vetoes (b) and
-    (c) guard every key."""
+class TestTheScopeOfEachFlag(unittest.TestCase):
+    """Flag (a) marks the primary key of a survey file. The money flag,
+    the spread flag and the fractional block apply to every key.
 
-    def test_a_characteristic_is_refused_in_a_survey_files_primary_key(self):
+    CHANGED (2026-09-18, flags). The class was TestTheScopeOfEachVeto.
+    Each scope is the same. What was a refusal in that scope is a flag,
+    and the fractional block is still a refusal."""
+
+    def test_a_characteristic_is_flagged_in_a_survey_files_primary_key(self):
+        """CHANGED (2026-09-18, flags). Was
+        test_a_characteristic_is_refused_in_a_survey_files_primary_key.
+        The column is allowed and carries PERSON_FLAG."""
         for name in ("sex", "age", "marital", "migrant"):
             with self.subTest(name=name):
                 found = kc.decide(name, "", kc.PRIMARY_KEY, kc.OBSERVATIONAL)
-                self.assertFalse(found.allowed)
-                self.assertEqual(kc.PERSON_VETO, found.veto)
+                self.assertTrue(found.allowed)
+                self.assertEqual([kc.PERSON_FLAG],
+                                 [f.kind for f in found.flags])
 
     def test_a_characteristic_may_key_a_table_or_join(self):
         """An aggregate table by age group and sex is keyed on both. The
         owner's veto (a) names the primary key of a survey file, so it
-        stops nothing else."""
+        stops nothing else.
+
+        CHANGED (2026-09-18, flags). The test also asserts that no flag
+        marks the two columns outside that scope, which is stronger."""
         for name in ("sex", "age"):
             with self.subTest(name=name):
-                self.assertTrue(kc.decide(name, "", kc.PRIMARY_KEY,
-                                          kc.AGGREGATE).allowed)
-                self.assertTrue(kc.decide(name, "", kc.JOIN_KEY,
-                                          kc.OBSERVATIONAL).allowed)
+                table = kc.decide(name, "", kc.PRIMARY_KEY, kc.AGGREGATE)
+                joins = kc.decide(name, "", kc.JOIN_KEY, kc.OBSERVATIONAL)
+                self.assertTrue(table.allowed)
+                self.assertTrue(joins.allowed)
+                self.assertEqual((), table.flags)
+                self.assertEqual((), joins.flags)
 
-    def test_money_is_refused_for_every_purpose_and_role(self):
+    def test_money_is_flagged_for_every_purpose_and_role(self):
+        """CHANGED (2026-09-18, flags). Was
+        test_money_is_refused_for_every_purpose_and_role. The column is
+        allowed and carries MONEY_FLAG in every purpose and role."""
         for purpose in kc.PURPOSES:
             for role in kc.DATASET_ROLES:
                 with self.subTest(purpose=purpose, role=role):
                     found = kc.decide("hhno2", "Monthly pay (pesos)",
                                       purpose, role)
-                    self.assertFalse(found.allowed)
-                    self.assertEqual(kc.MONEY_VETO, found.veto)
+                    self.assertTrue(found.allowed)
+                    self.assertEqual([kc.MONEY_FLAG],
+                                     [f.kind for f in found.flags])
 
     def test_decimals_are_refused_for_every_purpose_and_role(self):
+        """CHANGED (2026-09-18, flags). The kind was read from
+        ``found.veto`` as VALUES_VETO. It is ``found.block`` and
+        FRACTIONAL_BLOCK now. The refusal is the same."""
         profile = {"numeric": True, "fractional_values": 3, "distinct": 3}
         for purpose in kc.PURPOSES:
             for role in kc.DATASET_ROLES:
@@ -258,36 +336,54 @@ class TestTheScopeOfEachVeto(unittest.TestCase):
                     found = kc.decide("hhid", "Household identifier",
                                       purpose, role, profile=profile)
                     self.assertFalse(found.allowed)
-                    self.assertEqual(kc.VALUES_VETO, found.veto)
+                    self.assertEqual(kc.FRACTIONAL_BLOCK, found.block)
 
     def test_the_models_domain_role_follows_the_domain_rule(self):
-        """A column the model itself calls an industry code never keys a
-        survey file, whatever its name says, and it still joins."""
+        """A column the model itself calls an industry code is flagged in
+        the key of a survey file, whatever its name says, and it joins
+        with no flag.
+
+        CHANGED (2026-09-18, flags). The primary key was refused with
+        "never identifies a person". It is allowed now, with DOMAIN_FLAG
+        and the reason "rarely identifies a person"."""
         found = kc.decide("v12", "", kc.PRIMARY_KEY, kc.OBSERVATIONAL,
                           role=kc.INDUSTRY_CODE)
-        self.assertFalse(found.allowed)
-        self.assertIn("never identifies a person", found.reason)
+        self.assertTrue(found.allowed)
+        self.assertEqual([kc.DOMAIN_FLAG], [f.kind for f in found.flags])
+        self.assertIn("rarely identifies a person", kc.flag_text(found))
         joins = kc.decide("v12", "", kc.JOIN_KEY, kc.OBSERVATIONAL,
                           role=kc.INDUSTRY_CODE)
         self.assertTrue(joins.allowed)
+        self.assertEqual((), joins.flags)
         self.assertEqual("industry", joins.concept)
 
 
 class TestThePersonOverrules(unittest.TestCase):
-    """A person can overrule a veto, and the decision says so."""
+    """A person can lift the fractional block, and the decision says so."""
 
-    def test_an_override_lets_a_vetoed_column_through(self):
-        for name, label, kind in (("age", "Age in years", kc.PERSON_VETO),
-                                  ("pay", "Monthly pay (pesos)",
-                                   kc.MONEY_VETO)):
+    def test_an_override_lets_a_blocked_column_through(self):
+        """CHANGED (2026-09-18, flags). Was
+        test_an_override_lets_a_vetoed_column_through, on age and on a
+        pay column, which were vetoes. Those two carry flags now and need
+        no override. The override matters only for the fractional block,
+        so the test lifts that block on two columns with decimal values,
+        and it asserts that the flags of pay stay."""
+        profile = {"numeric": True, "fractional_values": 5, "distinct": 9}
+        for name, label in (("hhid", "Household identifier"),
+                            ("pay", "Monthly pay (pesos)")):
             with self.subTest(name=name):
-                self.assertFalse(kc.decide(name, label).allowed)
-                found = kc.decide(name, label, overridden=True)
+                self.assertFalse(kc.decide(name, label,
+                                           profile=profile).allowed)
+                found = kc.decide(name, label, profile=profile,
+                                  overridden=True)
                 self.assertTrue(found.allowed)
                 self.assertTrue(found.person_decision)
-                self.assertEqual(kind, found.veto)
+                self.assertEqual(kc.FRACTIONAL_BLOCK, found.block)
                 self.assertTrue(found.reason.startswith(
                     kc.PERSON_DECISION + ":"))
+        self.assertEqual([kc.MONEY_FLAG], [f.kind for f in kc.decide(
+            "pay", "Monthly pay (pesos)", profile=profile,
+            overridden=True).flags])
 
     def test_an_override_on_a_column_no_veto_stops_changes_nothing(self):
         found = kc.decide("hhid", "Household identifier", overridden=True)
@@ -329,15 +425,21 @@ class TestTheLevelAndTheList(unittest.TestCase):
         eight identification roles. The text now describes the universe
         roles and the three vetoes, so the test looks for all twelve roles
         and for each veto. The prep chat still reads it under the old
-        name, and the test holds the two names together."""
+        name, and the test holds the two names together.
+
+        CHANGED (2026-09-18, flags). The text describes four flags and
+        four blocks, so the test looks for each of them in place of the
+        three vetoes. "wages" left the text: the money flag says "Money,
+        an amount or a rate"."""
         text = kc.describe_rule()
         for role in kc.UNIVERSE_ROLES:
             self.assertIn(role, text)
         self.assertIn("sex", text)
-        self.assertIn("wages", text)
-        self.assertIn("never part of the primary key of a survey file", text)
-        self.assertIn("values are not codes", text)
-        self.assertIn("money, an amount or a rate", text)
+        self.assertIn("primary key of a survey file", text)
+        self.assertIn("continuous quantity", text)
+        self.assertIn("Money, an amount or a rate", text)
+        self.assertIn("A flag never stops a column", text)
+        self.assertIn("fractional part", text)
         # The prep chat reads the rule under its old name.
         self.assertEqual(text, kc.describe_allowed())
 

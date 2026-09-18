@@ -50,11 +50,25 @@ class TestTheToolsRunInAWorkspace(unittest.TestCase):
         self.assertEqual("hh.dta", answer["dataset"])
         self.assertIn("duplicates", answer)
 
-    def test_a_characteristic_is_still_refused_as_a_key(self):
+    # CHANGED (2026-09-18, flags). Was
+    # test_a_characteristic_is_still_refused_as_a_key. It asked for age and
+    # expected a refusal. A word no longer refuses a column: age now carries
+    # a flag and is measured. A fractional part is the measured fact that
+    # still refuses a column, so the test asks for wage, whose values have
+    # one.
+    def test_a_decimal_column_is_still_refused_as_a_key(self):
         answer = self.dispatch("measure_key", {
-            "dataset": "persons_jan.dta", "columns": ["age"]})
-        self.assertIn("age", answer)
+            "dataset": "persons_jan.dta", "columns": ["wage"]})
+        self.assertIn("wage is refused as a key column", answer)
+        self.assertIn("fractional part", answer)
         self.assertNotIn('"duplicates"', answer)
+        self.assertNotIn(str(fixtures.SENTINEL_NUMBER), answer)
+
+    def test_a_characteristic_is_measured_now(self):
+        answer = json.loads(self.dispatch("measure_key", {
+            "dataset": "persons_jan.dta", "columns": ["age"]}))
+        self.assertEqual(["age"], answer["key"])
+        self.assertIn("duplicates", answer)
 
     def test_explain_duplicates_runs(self):
         answer = self.dispatch("explain_duplicates", {

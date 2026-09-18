@@ -7,11 +7,11 @@ harmonization-prep agent uses to read and change what they wrote.
 | file | what it does |
 |---|---|
 | `dataset_classification.py` | says what each dataset is and marks the master |
-| `key_columns.py` | the three hard vetoes on a key column, for a primary key and for a join key, and the names of the join concepts |
+| `key_columns.py` | the flags and the one measured block on a key column, for a primary key and for a join key, and the names of the join concepts |
 | `currency_names.yaml` | the currency names a label can carry, from the ISO 4217 list |
 | `key_tools.py` | the free measurements (`measure_key`, `explain_duplicates`, `compare_columns`, `measure_link`) and the metadata view the key agent's model reads |
 | `link_evidence.py` | reads the survey's own do-files, read-only, for lines that map one column to another |
-| `key_agent.py` | the bounded agent session: the model's identification universe, one key per dataset, and the code that proposes the links |
+| `key_agent.py` | the bounded agent session: the model's identification universe and test plan, one key per dataset with the reasoned path, and the code that proposes the links |
 | `assembly.py` | the plan, the run, the do-file and the screen |
 | `prep_tools.py` | the tools the harmonization-prep agent has and readiness does not |
 
@@ -221,59 +221,71 @@ model can. When the model is unavailable, or it submits no universe for
 a dataset, that dataset's key step stops with the status
 `no_universe_from_model`, and no rule fills in.
 
-**Three hard vetoes stay in code.** `key_columns.decide(name, label,
-purpose, dataset_role)` is the last safety check on what the model
-proposed. A veto never adds a candidate and never picks one. It only
-stops one:
+**What the code reads from words is a flag.** A name, a label, a role or
+a category text can mislead a word list: "Household ID received" names no
+money, and `jobno` "Job number" numbers the rows of a job file. So
+`key_columns.decide(name, label, purpose, dataset_role)` reads them as
+FLAGS, and a flag never stops a column. The spread test on the values is
+an inference too, so it gives a flag. Four kinds:
 
-1. A characteristic of the person is never part of the PRIMARY key of a
-   survey file (a person, household, job or activity file): sex, age,
-   the date of birth, education, employment, wages, industry, occupation,
-   marital status, migration, and the other traits of the person such as
-   the relationship to the head. The area type is not a characteristic of
-   the person. It is a design variable, and a key may use it.
-2. A column whose values are not codes is never a key: a number column
-   with a fractional value, or one whose values read as a continuous
-   quantity (at least 30 distinct values, over three or more digit
-   widths, filling less than a tenth of their range, with at least half
-   of them round multiples of ten). `key_tools.column_profile` reads the
-   counts.
-3. A label that speaks of money, an amount or a rate refuses the column
-   as a key, for every purpose and in every dataset: amount, income,
-   wage, paid, received, price, cost, rent, value and their like, "per
-   hour" and "per month", or a currency name from `currency_names.yaml`
-   (the ISO 4217 names, so the code names no country's money). A column
-   name that says the same refuses it too.
+1. A characteristic of the person in the PRIMARY key of a survey file (a
+   person, household, job or activity file): sex, age, the date of birth,
+   employment, marital status, migration, and the other traits of the
+   person such as the relationship to the head. The code reads the name,
+   the label and the category texts: an unlabelled `v9` with the
+   categories Male and Female gets the flag. The area type is a design
+   variable, and it gets no flag.
+2. An industry, occupation or education code in the primary key of a
+   survey file, or of a lookup of another kind. It may key a lookup table
+   of its own kind, or a lookup, crosswalk or aggregate table that names no
+   kind, and it may join a survey file to such a lookup, all with no flag.
+   A column the model itself calls an industry code follows the same rule,
+   whatever its name says. GLD labels name these codes by their job ("ISIC
+   code of primary job 7 day recall"), and the job words of such a label
+   are its context, not the employment of the person.
+3. Money, an amount or a rate, read from the name or the label, for every
+   purpose and in every dataset: amount, income, wage, pay, received,
+   price, cost, rent, value and their like, "per hour" and "per month", or
+   a currency name from `currency_names.yaml` (the ISO 4217 names, so the
+   code names no country's money).
+4. Values that read as a continuous quantity (at least 30 distinct values,
+   over three or more digit widths, filling less than a tenth of their
+   range, with at least half of them round multiples of ten), in any key.
+   `key_tools.column_profile` reads the counts.
 
-The industry, occupation and education codes keep their contextual rule.
-They never identify a person, so a survey file's primary key refuses
-them. They may key a lookup table of their own kind, or a lookup,
-crosswalk or aggregate table that names no kind, and they may join a
-survey file to such a lookup as a repeating code. A column the model
-itself calls an industry code follows the same rule, whatever its name
-says. GLD labels name these codes by their job ("ISIC code of primary job
-7 day recall"), and the job words of such a label are its context, not
-the employment of the person. "Hours worked in the industry" and
-"Employment status in main job" still describe the employment, so veto 1
-stops them from a survey file's primary key.
+A column can carry more than one flag. The flag travels with the column:
+the view marks it `flag: <reason>`, `measure_key`, `explain_duplicates`
+and `compare_columns` name the flagged columns in their answers
+(`flagged_columns`), and a key that keeps a flagged column needs the
+model's reason for each flag (see the key agent below).
 
-A characteristic of the dwelling (rooms, roof, tenure) and a sampling
-weight are no veto of their own any more. The model leaves them out of
-the universe, and a decimal weight is stopped by veto 2.
+**Only measured facts block.** The code stops a key or a join only on
+facts it counts in the data:
 
-**A person can overrule a veto.** `KeySession(overrides=...)`,
+1. A key that repeats is recorded as `candidates_measured_not_unique`,
+   never as a key, whatever the model says.
+2. A join that would be m:m (`unsafe_many_to_many`) is never made.
+3. A join whose two sides share no value (`no_value_overlap`) is never
+   made.
+4. A column with fractional values is never a key column, for any purpose.
+   A count of non-whole values is a measured fact, and a decimal key does
+   not merge safely in Stata. This is the one block `key_columns.decide`
+   holds (`Decision.block`, `FRACTIONAL_BLOCK`).
+
+**A person can lift block 4.** `KeySession(overrides=...)`,
 `KeySession.set_overrides(...)` and `run_key_agent(..., overrides=...)`
 take a set of `(dataset, column)` pairs the person allowed. Such a column
-passes every veto. When the model left it out, it enters the universe
-with the source `person`. Every place that uses it says "person's
-decision": the view, the answer to `submit_universe`, the universe table
-and the session's `person_decisions`.
+passes block 4. A flagged column needs no decision, and a decision lifts
+no other block. When the model left the column out, it enters the
+universe with the source `person`. Every place that uses a decision says
+"person's decision": the view, the answer to `submit_universe`, the
+universe table and the session's `person_decisions`.
 
 **The universe table.** Each dataset's key record carries `universe`,
 one row per variable: `variable`, `role`, `reason`, `source` (`model` or
-`person`), `concept`, `may_key`, `may_join`, `veto` (the reason a veto
-stops it, or empty) and `person_decision`. The plan JSON carries it under
-`keys`.
+`person`), `concept`, `may_key`, `may_join`, `block` (the reason a block
+stops it, or empty), `flags` (a list of `{"flag", "reason"}`) and
+`person_decision`. The plan JSON carries it under `keys`.
 
 **The join concepts.** A link reads the concept of a column from the role
 the model gave it. The GLD geography names carry their level: `subnatid1`,
@@ -318,15 +330,17 @@ that share the key. The answer has five parts:
    universe column holds the sampling-unit role. It is a count, never a
    unit code. Without a universe (the prep chat calls the tool that way)
    no role is known, part 5 names no unit, and part 4 ranks every column
-   no veto stops.
+   no block stops.
 
-The three kinds in parts 2 and 3 and the rest do not overlap, and they
-add up to the duplicates. A key column outside the universe, or one a veto
-stops, is refused with the same refusal `measure_key` gives. The tool runs
-the vetoes itself on every key column, also when the caller hands in its
-own list of universe columns (`allowed=`). A list built by hand therefore
-cannot carry a vetoed column into the measurement. Only an entry that
-carries the person's decision passes a veto. The cost stays bounded: only the rows of a
+The answer names the flags of the key columns (`flagged_columns`) and of
+each ranked column (`flags`). The three kinds in parts 2 and 3 and the
+rest do not overlap, and they add up to the duplicates. A key column
+outside the universe, or one a block stops, is refused with the same
+refusal `measure_key` gives. The tool runs block 4 itself on every key
+column, also when the caller hands in its own list of universe columns
+(`allowed=`). A list built by hand therefore cannot carry a decimal column
+into the measurement. Only an entry that carries the person's decision
+passes it. The cost stays bounded: only the rows of a
 duplicate group take part, part 4 is one pass per candidate column, and
 the whole-row comparison drops a row as soon as it is alone. On this
 laptop a frame of 2 million rows and 40 candidate columns answers in
@@ -357,18 +371,39 @@ One bounded session over the whole survey, on the chat loop the readiness
 agent uses (`readiness_chat.build_runner`), with five tools:
 `submit_universe`, `measure_key`, `explain_duplicates`, `compare_columns`
 and `submit_key`. The model first submits the identification universe of
-every dataset. A new `submit_universe` call for a dataset replaces its old
+every dataset, with its TEST PLAN (`test_plan`): the key sets it plans to
+test, in order, and why, the smallest set the design says identifies a
+row first. A new `submit_universe` call for a dataset replaces its old
 list. The universe comes from the model's own turns in the same session,
-so it adds no paid call. The prompt tells it to call `explain_duplicates`
-when a key leaves duplicates, before it guesses the next column. For each
-dataset it proposes a key of universe columns, measures it, and keeps
-going until the key is unique or the candidates run out. It submits the
-key columns, whether the key is unique, the duplicates left, the rows
-with a missing key value, the level the key implies, and every key it
-tried and rejected with the counts.
+so it adds no paid call.
+
+The prompt tells the model how to work: test the first set of the plan;
+when it repeats, call `explain_duplicates`, reason about why, and try
+again; give a reason with every attempt (`reason` on `measure_key` and
+`explain_duplicates`); test the design variables first, and keep a design
+variable over a flagged column when both make the key unique; and explain
+each flagged column it keeps. It submits the key with `submit_key`.
+When the key keeps a flagged column with no sentence for it in
+`flag_reasons`, an object from the column name to one sentence,
+`submit_key` refuses the key, names each such column with its flag, and
+asks for the reason. The record keeps each flag with the model's reason
+(`flags`), so the person sees it.
 
 The code measures a submitted key again before it records it, so the
 counts in the report are measured and not taken on trust.
+
+**The reasoned path.** The session keeps, per dataset, every attempt in
+order: the step number, the tool, the columns, the model's reason, the
+flags of the columns, and the outcome in counts only ("unique in 1140
+rows", "684 duplicate rows in 456 groups, of 1140 rows", "refused: ..."
+with the refusal, or the `explain_duplicates` summary in one line). A
+refused attempt is part of the path. A missing reason is recorded as "no
+reason given", so an old caller still works. The key record carries
+`test_plan` and `path`. `key_agent.path_lines(record)` renders the path as
+a numbered list, with the reason before the result, in the order of the
+model's thinking, and `key_agent.universe_lines(record)` renders the
+universe as a table with the flags and the model's reasons, then the test
+plan. The report does not call them yet.
 
 Four caps: at most 40 model requests, at most 120 key measurements
 (each `measure_key` and each `explain_duplicates` call counts one), a
@@ -386,7 +421,7 @@ happened, and a status never claims a measurement nobody made:
 | `unique_primary_key_found` | the submitted key identifies every row |
 | `candidates_measured_not_unique` | keys were measured, and none identifies every row |
 | `no_universe_from_model` | the model was unavailable or submitted no universe for the dataset, so its key step stopped and no rule filled in |
-| `no_allowed_candidate` | the model's universe holds no column a key may use: it is empty, or a veto stops every column of it |
+| `no_allowed_candidate` | the model's universe holds no column a key may use: it is empty, or a block stops every column of it |
 | `candidates_not_measured` | usable universe columns exist, and the agent measured none |
 
 ### The links
@@ -415,7 +450,10 @@ measured with `measure_link`, and the data decides its status:
 `no_value_overlap` when the two sides share no value, and
 `unsafe_many_to_many` when neither side is unique. A link carries
 `left_dataset`, `left_key`, `right_dataset`, `right_key`,
-`expected_cardinality` and its `evidence`.
+`expected_cardinality`, its `evidence`, and `flags`: each flagged join
+column, with the flag and the model's universe reason. A flag never stops
+a link. A column with fractional values that no person allowed never
+joins.
 
 ### The plan
 
@@ -569,15 +607,15 @@ Read and measure. Free, local, silent, never a data value:
 
 `measure_key`, `explain_duplicates`, `compare_columns` and
 `measure_link` are `key_tools`' own functions behind `key_columns.decide`,
-so the vetoes are the vetoes the key step enforces: a characteristic of
-the person can never enter a survey file's primary key, and money or a
-decimal column never enters any key, whatever the counts would say. The
-first two check a primary key, in the dataset's role from the
-classification. The last two check a join key. The chat does not read
-the model's universe yet, so a column no veto stops may be measured
-there. The person in the chat decides, and each change still waits for a
-typed yes. `explain_duplicates` is free
-and silent like `measure_key`: it asks nothing and writes nothing.
+so the block is the block the key step enforces: a decimal column never
+enters any key, whatever the counts would say. A flagged column is
+measured, as in the key step. The first two check a primary key, in the
+dataset's role from the classification. The last two check a join key.
+The chat does not read the model's universe yet, and it does not show a
+flag in its answers or its questions yet, except in
+`explain_duplicates`. The person in the chat decides, and each change
+still waits for a typed yes. `explain_duplicates` is free and silent like
+`measure_key`: it asks nothing and writes nothing.
 
 Change and write. Each one prints the exact change and waits for a typed
 yes at the keyboard:
@@ -619,9 +657,11 @@ that way before anything is measured. The key of a merge identifies the
 rows of the side that is unique on it: the using file of an m:1 or a 1:1
 merge, and the running master of a 1:m merge. The measured run says
 which side that is, so the check runs after the run and before the
-question. An education code that happens to be unique inside each
-household is therefore refused as a person key, and an industry code
-still joins an industry lookup, because it keys the lookup.
+question. A column with fractional values is refused there. An education
+code that happens to be unique inside each household carries a flag and
+no block, so the chat measures it and asks the person, and nothing
+changes without the typed yes. An industry code still joins an industry
+lookup, because it keys the lookup.
 
 Each panel states only what its own tool writes. `run_assembly` writes
 the assembled dataset and not the do-file, so its panel says that
