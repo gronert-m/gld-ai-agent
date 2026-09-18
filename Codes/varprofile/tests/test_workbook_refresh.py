@@ -43,7 +43,10 @@ class TestWorkbookRefresh(unittest.TestCase):
             pd.DataFrame({"answer": [1, 2, 1, 2], "region": [1, 2, 1, 2]}),
             str(self.raw / "hh.dta"),
             column_labels={"region": "Region"},
-            variable_value_labels={"region": {1: "1", 2: "2"}})
+            # Real labels on purpose. A label that only repeats its own
+            # code is no longer a label, so the fixture would carry no
+            # raw label at all and these tests would test nothing.
+            variable_value_labels={"region": {1: "North", 2: "South"}})
         self.book = Path(self.build()["workbook"])
 
     def build(self):
@@ -65,7 +68,7 @@ class TestWorkbookRefresh(unittest.TestCase):
                   for r in records(book, wl.VALUES_SHEET)}
         self.assertEqual("Yes", values[("answer", 1)]["value_label"])
         self.assertEqual(wl.SURE, values[("answer", 1)]["label_source"])
-        self.assertEqual("1", str(values[("region", 1)]["value_label"]))
+        self.assertEqual("North", str(values[("region", 1)]["value_label"]))
         self.assertEqual("raw", values[("region", 1)]["label_source"])
         self.assertIsNone(values[("answer", 2)]["value_label"])
         self.assertEqual("missing", values[("answer", 2)]["label_source"])
@@ -205,7 +208,7 @@ class TestWorkbookRefresh(unittest.TestCase):
         self.addCleanup(book.close)
         row = next(r for r in records(book, wl.VALUES_SHEET)
                    if r["variable"] == "region" and float(r["raw_value"]) == 1)
-        self.assertEqual("1", str(row["value_label"]))
+        self.assertEqual("North", str(row["value_label"]))
         self.assertEqual("raw", row["label_source"])
 
     def test_removed_actual_numeric_labels_are_archived_as_source_changes(self):
@@ -223,7 +226,8 @@ class TestWorkbookRefresh(unittest.TestCase):
                     if r["sheet"] == wl.VALUES_SHEET and r["variable"] == "region"]
         self.assertEqual(2, len(archived))
         self.assertTrue(all("value_label" in r["reason"] for r in archived))
-        self.assertEqual({"1", "2"}, {str(r["value_label"]) for r in archived})
+        self.assertEqual({"North", "South"},
+                         {str(r["value_label"]) for r in archived})
 
     def test_manual_label_in_missing_cell_remains_reviewed(self):
         fresh = self.fresh_sheets()

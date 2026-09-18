@@ -90,11 +90,11 @@ class TestReadingTheRealLogs(unittest.TestCase):
         self.log_run("doc", "Doc check", "PROCEED", "r2")
         self.assertEqual("PROCEED", prep.last_check_state(self.metadata, "doc"))
 
-    def test_a_dataset_relationships_run_does_not_count_as_a_data_check_run(self) -> None:
+    def test_another_checks_run_does_not_count_as_a_data_check_run(self) -> None:
         """The data log holds more than one check's entries. Only the ones
         stamped check="Data check" answer this question."""
         self.log_run("data", "Data check", "OK", "r1")
-        self.log_run("data", "Dataset relationships", "REVIEW", "r2")
+        self.log_run("data", "Nesstar conversion", "REVIEW", "r2")
         self.assertEqual("OK", prep.last_check_state(self.metadata, "data"))
 
     def test_the_gate_reads_a_real_pair_of_logs_and_passes(self) -> None:
@@ -171,63 +171,12 @@ class TestTheCLIRefuses(unittest.TestCase):
         self.assertNotIn("--no-docs", text)
 
     def test_it_writes_into_the_same_metadata_folder_readiness_uses(self) -> None:
-        """This fixture has no .dta, so nothing is analyzed and nothing is
-        logged; TestDatasetRelationshipsRanAsPartOfPrep proves the log gets
-        written when there is something to relate. This test only proves
-        the FOLDER is the one readiness already uses."""
+        """This fixture has no .dta, so nothing is analyzed and nothing
+        is logged. This test only proves the FOLDER is the one readiness
+        already uses."""
         self.run_prep(["--force"])
         out_root = self.survey / "Work" / "harmonization-readiness"
         self.assertTrue((out_root / "metadata").is_dir())
-
-
-class TestDefaultPrepDoesNotRunStaticAssembly(unittest.TestCase):
-    """The last step: a real 12-line survey, one dataset, so the whole
-    chain (profiles with whichever engine the machine has, completeness,
-    relationships) runs for real and lands in the board."""
-
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.survey = Path(self._tmp.name) / "GEO_2024_LFS"
-        stata = self.survey / "GEO_2024_LFS_V01_M" / "Data" / "Stata"
-        stata.mkdir(parents=True)
-        rel_tests = str(Path(__file__).resolve().parents[2] / "relationships"
-                        / "tests")
-        sys.path.insert(0, rel_tests)
-        from test_dataset_relationships import person_frame  # noqa: PLC0415
-
-        person_frame().to_stata(stata / "person.dta", write_index=False)
-        out_root = self.survey / "Work" / "harmonization-readiness"
-        metadata = out_root / "metadata"
-        metadata.mkdir(parents=True)
-        runlog.RunLog(metadata, "data", "GEO_2024_LFS", run_id="r1").record(
-            "run", check="Data check", state="OK")
-        runlog.RunLog(metadata, "doc", "GEO_2024_LFS", run_id="r1").record(
-            "run", check="Doc check", state="PROCEED")
-        self.metadata = metadata
-
-    def test_default_prep_does_not_run_or_write_static_assembly(self) -> None:
-        buf = io.StringIO()
-        with mock.patch.object(prep, "detect_model_backend", return_value=None), \
-                mock.patch.object(prep, "_run_relationships", side_effect=AssertionError("no static assembly")) as static, \
-                contextlib.redirect_stdout(buf):
-            code = prep.main([str(self.survey), "--no-chat", "--no-labels",
-                              "--no-install"])
-        self.assertEqual(0, code)
-        text = buf.getvalue()
-        self.assertIn("dataset relationships", text)
-        static.assert_not_called()
-        self.assertFalse((self.metadata / "dataset_relationships.json").exists())
-        self.assertFalse((self.metadata / "dataset_relationships.md").exists())
-
-    def test_no_static_assembly_success_is_added_to_the_shared_data_log(self) -> None:
-        with mock.patch.object(prep, "detect_model_backend", return_value=None), \
-                contextlib.redirect_stdout(io.StringIO()):
-            prep.main([str(self.survey), "--no-chat", "--no-labels", "--no-install"])
-        history = runlog.History(self.metadata, "data")
-        checks = [e.get("check") for e in history.runs()]
-        self.assertIn("Data check", checks)
-        self.assertNotIn("Dataset relationships", checks)
 
 
 class TestProfilesOnly(unittest.TestCase):
@@ -254,9 +203,9 @@ class TestProfilesOnly(unittest.TestCase):
                 stack.enter_context(mock.patch.object(prep, "ensure_dependencies"))
                 forbidden = [stack.enter_context(mock.patch.object(
                     prep, name, side_effect=AssertionError(f"unexpected {name}")))
-                    for name in ("last_check_state", "readiness_gate", "detect_model_backend",
-                                 "find_stata", "run_step", "interpretation_pass",
-                                 "verify_assembly_pass", "write_labels_to_workbook")]
+                    for name in ("last_check_state", "readiness_gate",
+                                 "detect_model_backend",
+                                 "write_labels_to_workbook")]
                 launch = stack.enter_context(mock.patch.object(
                     prep.subprocess, "run", side_effect=AssertionError("unexpected child process")))
                 output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
@@ -274,7 +223,7 @@ class TestProfilesOnly(unittest.TestCase):
                     action.assert_not_called()
 
     def test_conflicting_requested_work_is_rejected_before_any_setup(self):
-        for flag in ("--labels-live", "--interpret-live", "--verify-assembly", "--apply-proposed-labels"):
+        for flag in ("--labels-live", "--apply-proposed-labels"):
             with self.subTest(flag=flag), \
                     mock.patch.object(prep, "ensure_dependencies") as setup, \
                     mock.patch.object(prep, "build_the_profiles") as build, \
@@ -411,18 +360,6 @@ class TestFullLabelCompletion(unittest.TestCase):
             finally:
                 book.close()
 
-        def classify(survey, metadata, backend, **kwargs):
-            self.events.append("classification")
-            self.assertTrue(kwargs["live_flag"])
-            labels = current_labels()
-            self.assertEqual("Age from import script", labels["exact.dta"]["variable_label"])
-            self.assertEqual("recovered (exact)", labels["exact.dta"]["label_source"])
-            self.assertEqual(None if proposal_fails or adapter_fails else "Age from document",
-                             labels["gapped.dta"]["variable_label"])
-            self.assertEqual(None if proposal_fails or adapter_fails else "proposed (unsure)",
-                             labels["gapped.dta"]["label_source"])
-            return 0, {"datasets": [], "merge_sets": []}
-
         old_report = self.targets["gapped"] / "document_label_proposals.json"
         old_report.parent.mkdir(parents=True)
         old_report.write_text(json.dumps({
@@ -437,32 +374,33 @@ class TestFullLabelCompletion(unittest.TestCase):
                 mock.patch.object(propose_from_documents, "build_adapter", side_effect=new_adapter), \
                 mock.patch.object(propose_from_documents, "run", side_effect=propose) as model, \
                 mock.patch.object(prep, "write_labels_to_workbook", wraps=prep.write_labels_to_workbook) as writer, \
-                mock.patch.object(prep, "classification_pass", side_effect=classify), \
-                mock.patch.object(prep, "_run_relationships", side_effect=AssertionError("no static assembly")), \
-                mock.patch.object(prep, "interpretation_pass") as interpretation, \
-                mock.patch.object(prep, "verify_assembly_pass") as verify, \
-                mock.patch.object(prep, "find_stata", side_effect=AssertionError("no Stata launch")), \
                 mock.patch.object(prep.subprocess, "run", side_effect=AssertionError("no subprocess")), \
                 mock.patch.object(prep.ui, "ask", side_effect=AssertionError("no keyboard")), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             code = prep.main([str(self.survey), "--fresh-workbook", "--labels-live",
-                              "--apply-proposed-labels", "--classify-live",
+                              "--apply-proposed-labels",
                               "--no-install", "--no-chat", "--no-short-paths"])
 
-        self.assertEqual(["profile", "classification"] if adapter_fails else
-                         ["profile", "model", "classification"], self.events)
+        self.assertEqual(["profile"] if adapter_fails else ["profile", "model"],
+                         self.events)
         self.assertEqual(0 if adapter_fails else 1, model.call_count)
         writer.assert_called_once()
         self.assertTrue(writer.call_args.kwargs["apply_proposals"])
-        self.assertEqual(frozenset({"variables", "values"}), writer.call_args.kwargs["kinds"])
+        # Only variable labels are ever written.
+        self.assertTrue(writer.call_args.kwargs["write_variables"])
         self.assertEqual([(self.stata / f"{name}.dta", self.targets[name])
                           for name in ("exact", "gapped")], writer.call_args.args[1])
-        interpretation.assert_not_called()
-        verify.assert_not_called()
+        labels = current_labels()
+        self.assertEqual("Age from import script", labels["exact.dta"]["variable_label"])
+        self.assertEqual("recovered (exact)", labels["exact.dta"]["label_source"])
+        self.assertEqual(None if proposal_fails or adapter_fails else "Age from document",
+                         labels["gapped.dta"]["variable_label"])
+        self.assertEqual(None if proposal_fails or adapter_fails else "proposed (unsure)",
+                         labels["gapped.dta"]["label_source"])
         self.assertEqual(b"synthetic fixture; never read", (self.stata / "exact.dta").read_bytes())
         return code, output.getvalue(), old_report
 
-    def test_full_mode_applies_exact_and_model_labels_before_relationships(self):
+    def test_full_mode_applies_the_exact_and_the_model_labels(self):
         code, screen, _ = self.run_full()
         self.assertEqual(0, code)
         self.assertIn("2 labels written (0 sure, 1 unsure, 1 exact)", screen)
@@ -549,88 +487,31 @@ class TestCurrentRunResults(unittest.TestCase):
         import pandas as pd
         pd.DataFrame({"id": [1]}).to_stata(self.survey / "Data" / "Stata" / "persons.dta", write_index=False)
 
-    def seed_old_results(self):
-        for name in (*prep.RELATIONSHIP_OUTPUTS, prep.INTERPRETATION_JSON,
-                     prep.INTERPRETATION_MD, prep.HYPOTHESES_JSON, *prep.CLASSIFICATION_OUTPUTS):
-            (self.metadata / name).write_text("old result")
-        (self.metadata / "data_log.jsonl").write_text("history\n")
-        (self.metadata / "interpretation_answers.json").write_text("cache")
-
-    def run_main(self, classify, *, profile_mark="ok", chat=False):
+    def run_main(self, *, profile_mark="ok", extra_row=None, chat=False):
         output = io.StringIO()
-        interpreter = mock.Mock()
-        verifier = mock.Mock()
         self.workbook_writer = mock.Mock()
-        self.classifier = mock.Mock()
-        self.classifier.run_session.side_effect = classify
-        self.classifier.invalidate.side_effect = lambda metadata: [
-            (metadata / name).unlink(missing_ok=True) for name in prep.CLASSIFICATION_OUTPUTS]
-        labels = mock.Mock(spec=["load_metadata", "assert_unchanged"])
-        original_loader = prep._load_step_module
-        def load(name, folder):
-            if name == "classification_agent":
-                return self.classifier, ""
-            if name == "workbook_metadata":
-                return labels, ""
-            return original_loader(name, folder)
+
+        def profiles(*args, **kwargs):
+            prep.board_row(profile_mark, "variable and categories profile",
+                           "fixture")
+            if extra_row:
+                prep.board_row(*extra_row)
+
         with mock.patch.object(prep, "ensure_dependencies"), \
                 mock.patch.object(prep, "last_check_state", side_effect=lambda m, w: prep.CLEAN_STATE[w]), \
                 mock.patch.object(prep, "detect_model_backend", return_value="anthropic"), \
-                mock.patch.object(prep, "build_the_profiles", side_effect=lambda *a: prep.board_row(profile_mark, "variable and categories profile", "fixture")), \
-                mock.patch.object(prep, "_load_step_module", side_effect=load), \
-                mock.patch.object(prep, "_run_relationships", side_effect=AssertionError("no static assembly")), \
-                mock.patch.object(prep, "interpretation_pass", interpreter), \
-                mock.patch.object(prep, "verify_assembly_pass", verifier), \
+                mock.patch.object(prep, "build_the_profiles", side_effect=profiles), \
                 mock.patch.object(prep, "write_labels_to_workbook", self.workbook_writer), \
                 mock.patch.object(prep.subprocess, "run", return_value=mock.Mock(returncode=0)), \
                 contextlib.redirect_stdout(output):
-            args = [str(self.survey), "--no-labels", "--classify-live", "--no-install"]
+            args = [str(self.survey), "--no-labels", "--no-install"]
             code = prep.main(args + ([] if chat else ["--no-chat"]))
-        return code, output.getvalue(), interpreter, verifier
-
-    def empty_success(self, *args, **kwargs):
-        result = {"status": "classified", "classification": {
-            "datasets": [{"file": "persons.dta"}], "relationships": [{
-                "name": "Persons", "classification": "uncertain", "files": ["persons.dta"],
-                "basis": "Single person file"}], "summary": "One survey file"}}
-        (self.metadata / "relationship-classification.json").write_text(json.dumps(result))
-        return result
-
-    def test_failed_classification_removes_stale_and_partial_outputs_and_blocks_dependents(self):
-        self.seed_old_results()
-
-        def fail(*args, **kwargs):
-            (self.metadata / "relationship-classification.json").write_text("partial new output")
-            raise RuntimeError("synthetic classification failure")
-
-        code, screen, interpreter, verifier = self.run_main(fail)
-        self.assertEqual(1, code)
-        self.classifier.run_session.assert_called_once()
-        self.classifier.invalidate.assert_called_once()
-        interpreter.assert_not_called()
-        verifier.assert_not_called()
-        for name in (*prep.RELATIONSHIP_OUTPUTS, prep.INTERPRETATION_JSON,
-                     prep.INTERPRETATION_MD, prep.HYPOTHESES_JSON, *prep.CLASSIFICATION_OUTPUTS):
-            self.assertFalse((self.metadata / name).exists(), name)
-        self.assertTrue((self.metadata / "data_log.jsonl").read_text().startswith("history\n"))
-        self.assertEqual("cache", (self.metadata / "interpretation_answers.json").read_text())
-        self.assertIn("failed step", screen)
-        self.assertNotIn("Done.", screen)
-
-    def test_service_without_a_current_classification_is_a_failure(self):
-        self.seed_old_results()
-        code, _, interpreter, verifier = self.run_main(lambda *a, **k: {})
-        self.assertEqual(1, code)
-        self.classifier.run_session.assert_called_once()
-        self.assertFalse((self.metadata / "relationship-classification.json").exists())
-        interpreter.assert_not_called()
-        verifier.assert_not_called()
+        return code, output.getvalue()
 
     def test_profile_failure_survives_successful_later_steps_and_chat(self):
         for chat in (False, True):
             with self.subTest(chat=chat):
-                code, screen, _, _ = self.run_main(self.empty_success,
-                                                  profile_mark="FAIL", chat=chat)
+                code, screen = self.run_main(profile_mark="FAIL", chat=chat)
                 self.assertEqual(1, code)
                 self.assertIn("variable and categories profile", screen)
                 self.assertIn("1 failed step", screen)
@@ -638,23 +519,16 @@ class TestCurrentRunResults(unittest.TestCase):
     def test_failed_profile_refresh_does_not_offer_writes_into_retained_workbook(self):
         workbook = self.metadata.parent / "prior_workbook.xlsx"
         workbook.write_bytes(b"previous successful workbook")
-        code, screen, _, _ = self.run_main(self.empty_success, profile_mark="FAIL")
+        code, screen = self.run_main(profile_mark="FAIL")
         self.assertEqual(1, code)
         self.workbook_writer.assert_not_called()
         self.assertEqual(b"previous successful workbook", workbook.read_bytes())
         self.assertIn("existing workbook was left unchanged", screen)
 
     def test_review_and_declines_are_success_and_previous_run_failure_does_not_leak(self):
-        self.run_main(self.empty_success, profile_mark="FAIL")
-
-        def review(*args, **kwargs):
-            prep.board_row("skip", "optional step", "not confirmed")
-            result = self.empty_success()
-            result["status"] = "needs_review"
-            (self.metadata / "relationship-classification.json").write_text(json.dumps(result))
-            return result
-
-        code, screen, _, _ = self.run_main(review)
+        self.run_main(profile_mark="FAIL")
+        code, screen = self.run_main(
+            extra_row=("skip", "optional step", "not confirmed"))
         self.assertEqual(0, code)
         self.assertNotIn("failed step", screen)
         self.assertIn("need review", screen)
@@ -681,7 +555,7 @@ class TestCurrentRunResults(unittest.TestCase):
         with mock.patch.object(completeness, "check", side_effect=check), \
                 mock.patch.object(completeness, "write_reports"), \
                 mock.patch.object(completeness, "write_apply_labels_do", return_value=None):
-            code, screen, _, _ = self.run_main(self.empty_success)
+            code, screen = self.run_main()
         self.assertEqual(1, code)
         self.assertIn("1 failed", screen)
         self.assertIn("variable completeness", screen)
@@ -691,13 +565,16 @@ class TestCurrentRunResults(unittest.TestCase):
         module.build.return_value = {"status": "failed", "reason": "one file unreadable"}
         prep._PREP_BOARD.clear()
         with mock.patch.dict(sys.modules, {"build_profiles": module}), \
-                mock.patch.object(prep, "find_stata", return_value=(None, "")), \
                 contextlib.redirect_stdout(io.StringIO()):
             prep.build_the_profiles(self.survey, self.metadata.parent)
         self.assertEqual("FAIL", prep._PREP_BOARD[-1][0])
         self.assertIn("unreadable", prep._PREP_BOARD[-1][2])
 
     def test_profile_failure_never_discovers_or_falls_back_to_stata(self):
+        # Prep no longer knows how to find Stata at all. The assertion
+        # used to patch prep.find_stata; that name is gone with the
+        # assembly steps, so the guard is now structural.
+        self.assertFalse(hasattr(prep, "find_stata"))
         module = mock.Mock()
         module.build.return_value = {
             "status": "failed", "reason": "duplicate category identity",
@@ -706,7 +583,6 @@ class TestCurrentRunResults(unittest.TestCase):
         prep._PREP_BOARD.clear()
         output = io.StringIO()
         with mock.patch.dict(sys.modules, {"build_profiles": module}), \
-                mock.patch.object(prep, "find_stata", side_effect=AssertionError("no Stata discovery")), \
                 contextlib.redirect_stdout(output):
             prep.build_the_profiles(self.survey, self.metadata.parent)
 
@@ -725,1296 +601,12 @@ class TestCurrentRunResults(unittest.TestCase):
         durable = self.metadata.parent
         prep._PREP_BOARD.clear()
         with mock.patch.dict(sys.modules, {"build_profiles": module}), \
-                mock.patch.object(prep, "find_stata", side_effect=AssertionError("no Stata discovery")), \
                 contextlib.redirect_stdout(io.StringIO()):
             prep.build_the_profiles(self.survey, short, durable)
 
         module.build.assert_called_once_with(self.survey, short, "", engine="python",
                                              durable_out_root=durable)
         self.assertEqual("ok", prep._PREP_BOARD[-1][0])
-
-
-# ---------------------------------------------------------------------------
-# the agentic prep additions: the applicability pass, the assembly agent,
-# the four flags, the window gates, and the write-assembly amendment
-# ---------------------------------------------------------------------------
-
-import importlib.util  # noqa: E402
-import os  # noqa: E402
-import subprocess  # noqa: E402
-import time  # noqa: E402
-import types  # noqa: E402
-
-TESTS_DIR = Path(__file__).resolve().parent
-if str(TESTS_DIR) not in sys.path:
-    sys.path.insert(0, str(TESTS_DIR))
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
-BASE_COMMIT = "309d473"
-
-DO_TAIL = ("* When you agree with all of the above:\n"
-           '* save "assembled_survey.dta", replace\n')
-
-
-def _dummy_survey(root: Path, datasets: int) -> tuple[Path, Path]:
-    """A survey skeleton with N unreadable .dta and a metadata folder."""
-    survey = root / "AGT_2026_LFS"
-    stata = survey / "AGT_2026_LFS_V01_M" / "Data" / "Stata"
-    stata.mkdir(parents=True)
-    for i in range(datasets):
-        (stata / f"part{i}.dta").write_bytes(b"dta fixture; never read")
-    metadata = survey / "Work" / "harmonization-readiness" / "metadata"
-    metadata.mkdir(parents=True)
-    return survey, metadata
-
-
-def _log_entries(metadata: Path) -> list[dict]:
-    path = metadata / "data_log.jsonl"
-    if not path.is_file():
-        return []
-    return [json.loads(line)
-            for line in path.read_text(encoding="utf-8").splitlines()
-            if line.strip()]
-
-
-def _consents(metadata: Path) -> list[dict]:
-    return [e for e in _log_entries(metadata) if e.get("kind") == "consent"]
-
-
-def _board_rows(step: str) -> list[tuple]:
-    return [row for row in prep._PREP_BOARD if row[1] == step]
-
-
-class TestNewFlags(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.survey = Path(self.tmp.name) / "GEO_2024_LFS"
-        (self.survey / "Data" / "Stata").mkdir(parents=True)
-
-    def test_profiles_only_refuses_each_new_live_flag(self):
-        for flag in ("--applicability-live", "--assemble-live",
-                     "--write-assembly"):
-            with self.subTest(flag=flag), \
-                    mock.patch.object(prep, "ensure_dependencies") as setup, \
-                    contextlib.redirect_stderr(io.StringIO()) as errors:
-                with self.assertRaises(SystemExit) as caught:
-                    prep.main([str(self.survey), "--profiles-only", flag])
-                self.assertEqual(2, caught.exception.code)
-                self.assertIn("--profiles-only cannot be combined",
-                              errors.getvalue())
-                setup.assert_not_called()
-
-    def test_the_off_flags_are_compatible_with_profiles_only(self):
-        module = mock.Mock()
-        module.build.return_value = {"status": "built",
-                                     "datasets": ["raw.dta"],
-                                     "workbook": "new.xlsx"}
-        with mock.patch.dict(sys.modules, {"build_profiles": module}), \
-                mock.patch.object(prep, "ensure_dependencies"), \
-                contextlib.redirect_stdout(io.StringIO()):
-            code = prep.main([str(self.survey), "--profiles-only",
-                              "--no-applicability", "--no-assemble",
-                              "--no-install", "--no-short-paths"])
-        self.assertEqual(0, code)
-
-    def test_the_new_flags_are_tri_state_with_none_defaults(self):
-        captured = []
-
-        def grab(args, *rest):
-            captured.append(args)
-            return 0
-
-        cases = (
-            ([], None, None, False),
-            (["--applicability-live", "--assemble-live", "--write-assembly"],
-             True, True, True),
-            (["--no-applicability", "--no-assemble"], False, False, False),
-        )
-        for extra, applicability, assemble, write in cases:
-            with self.subTest(extra=extra), \
-                    mock.patch.object(prep, "_run_prep", side_effect=grab), \
-                    mock.patch.object(prep, "ensure_dependencies"), \
-                    contextlib.redirect_stdout(io.StringIO()):
-                prep.main([str(self.survey), "--no-install",
-                           "--no-short-paths", *extra])
-            args = captured[-1]
-            self.assertIs(applicability, args.applicability_live)
-            self.assertIs(assemble, args.assemble_live)
-            self.assertIs(write, args.write_assembly)
-
-
-class TestStageGates(unittest.TestCase):
-    """Both directions: the gate refuses below its sum and admits above."""
-
-    def test_agent_gate_refuses_below_its_sum_with_both_numbers(self):
-        """The approved window: 30 min session + 35 min emission + 1
-        min margin = 66 minutes. The old 61-minute assertion moved with
-        the approved caps; this is a declared test change."""
-        now = time.perf_counter()
-        refusal = prep.agent_budget_refusal(
-            now, environ={"GLD_RUN_TIMEOUT_SECONDS": "3600"})
-        self.assertEqual("59 minutes remain, the stage needs 66", refusal)
-
-    def test_agent_gate_admits_above_its_sum(self):
-        now = time.perf_counter()
-        self.assertEqual("", prep.agent_budget_refusal(
-            now, environ={"GLD_RUN_TIMEOUT_SECONDS": "4000"}))
-
-    def test_no_budget_variable_never_refuses(self):
-        now = time.perf_counter()
-        self.assertEqual("", prep.agent_budget_refusal(now, environ={}))
-        self.assertEqual("", prep.agent_budget_refusal(
-            now, environ={"GLD_RUN_TIMEOUT_SECONDS": "not a number"}))
-
-    def test_stage1_gate_needs_two_minutes_per_pending_call(self):
-        now = time.perf_counter()
-        refusal = prep.stage_budget_refusal(
-            now, 3 * prep.APPLICABILITY_SECONDS_PER_CALL,
-            environ={"GLD_RUN_TIMEOUT_SECONDS": "300"})
-        self.assertEqual("4 minutes remain, the stage needs 6", refusal)
-        self.assertEqual("", prep.stage_budget_refusal(
-            now, 3 * prep.APPLICABILITY_SECONDS_PER_CALL,
-            environ={"GLD_RUN_TIMEOUT_SECONDS": "800"}))
-
-
-class TestApplicabilitySweepPass(unittest.TestCase):
-    """The sweep pass: run_sweep replaces run_applicability, the pass
-    returns the triage, and the workbook write moved to the finalize
-    step. The consent tests keep their old assertions; the pass keeps
-    the same consent, gate and stale-removal behaviour."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.survey, self.metadata = _dummy_survey(Path(self.tmp.name), 2)
-        prep._PREP_BOARD.clear()
-
-    def seed_stale(self):
-        for name in prep.APPLICABILITY_OUTPUTS:
-            (self.metadata / name).write_text("stale", encoding="utf-8")
-
-    def fake_module(self, result):
-        return types.SimpleNamespace(
-            build_adapter=mock.Mock(return_value=object()),
-            run_sweep=mock.Mock(return_value=result),
-            run_applicability=mock.Mock(side_effect=AssertionError(
-                "the split mode must call run_sweep, not the one-shot")))
-
-    def ready_triage(self):
-        return {
-            "kind": "applicability_triage",
-            "status": "applicability_ready",
-            "counts": {"concepts": 5, "closed": 2, "provisional": 1,
-                       "open": 2, "datasets": 2},
-            "calls_made": 2, "cache_hits": 1,
-            "calls": [{"input_tokens": 100, "output_tokens": 20}],
-            "concepts": [
-                {"concept": "VAR-age", "status": "closed",
-                 "acceptance": {"dataset": "part0.dta", "variable": "age",
-                                "certainty": "sure", "companions": [],
-                                "also_plausible": []}},
-                {"concept": "VAR-wage", "status": "provisional",
-                 "acceptance": {"dataset": "part1.dta", "variable": "wage",
-                                "certainty": "unsure", "companions": [],
-                                "also_plausible": []}},
-                {"concept": "VAR-urban", "status": "open",
-                 "acceptance": None},
-            ],
-            "failures": [], "conflicts": [], "skipped_datasets": [],
-        }
-
-    def run_pass(self, *, live_flag, backend="anthropic", fake=None,
-                 ask=None, environ=None, run_started=None):
-        stack = contextlib.ExitStack()
-        with stack:
-            if fake is not None:
-                stack.enter_context(mock.patch.dict(
-                    sys.modules, {"variable_applicability": fake}))
-            if ask is None:
-                stack.enter_context(mock.patch.object(
-                    prep.ui, "ask",
-                    side_effect=AssertionError("no question expected")))
-            else:
-                stack.enter_context(mock.patch.object(
-                    prep, "_keyboard_available", return_value=True))
-                stack.enter_context(mock.patch.object(
-                    prep.ui, "ask", side_effect=ask))
-            self.panel = stack.enter_context(mock.patch.object(
-                prep.ui, "confirm_panel"))
-            stack.enter_context(mock.patch.dict(
-                os.environ, environ or {}, clear=False))
-            if environ is not None and "GLD_RUN_TIMEOUT_SECONDS" not in environ:
-                os.environ.pop("GLD_RUN_TIMEOUT_SECONDS", None)
-            output = stack.enter_context(
-                contextlib.redirect_stdout(io.StringIO()))
-            triage = prep.applicability_sweep_pass(
-                self.survey, self.metadata, backend,
-                live_flag=live_flag, label_gaps=[],
-                run_started=(run_started if run_started is not None
-                             else time.perf_counter()))
-        return triage, output.getvalue()
-
-    def test_no_applicability_skips_and_removes_stale_outputs(self):
-        self.seed_stale()
-        triage, _ = self.run_pass(live_flag=False)
-        self.assertIsNone(triage)
-        for name in prep.APPLICABILITY_OUTPUTS:
-            self.assertFalse((self.metadata / name).exists(), name)
-        rows = _board_rows(prep.APPLICABILITY_STEP)
-        self.assertEqual([("skip", "--no-applicability was given")],
-                         [(r[0], r[2]) for r in rows])
-
-    def test_the_stale_outputs_include_the_triage(self):
-        self.assertIn("applicability_triage.json",
-                      prep.APPLICABILITY_OUTPUTS)
-
-    def test_no_backend_is_a_skip_without_the_flag_and_a_fail_with_it(self):
-        triage, _ = self.run_pass(live_flag=None, backend=None)
-        self.assertIsNone(triage)
-        self.assertEqual("skip", _board_rows(prep.APPLICABILITY_STEP)[-1][0])
-        triage, _ = self.run_pass(live_flag=True, backend=None)
-        self.assertIsNone(triage)
-        self.assertEqual("FAIL", _board_rows(prep.APPLICABILITY_STEP)[-1][0])
-
-    def test_gate_refusal_prints_both_numbers_and_makes_no_call(self):
-        fake = self.fake_module(self.ready_triage())
-        triage, out = self.run_pass(
-            live_flag=True, fake=fake,
-            environ={"GLD_RUN_TIMEOUT_SECONDS": "100"},
-            run_started=time.perf_counter())
-        self.assertIsNone(triage)
-        self.assertIn("minutes remain, the stage needs 4", out)
-        row = _board_rows(prep.APPLICABILITY_STEP)[-1]
-        self.assertEqual("skip", row[0])
-        self.assertIn("the stage needs 4", row[2])
-        fake.run_sweep.assert_not_called()
-
-    def test_the_flag_is_the_consent_and_lands_in_the_runlog(self):
-        fake = self.fake_module(self.ready_triage())
-        triage, out = self.run_pass(live_flag=True, fake=fake)
-        fake.run_sweep.assert_called_once()
-        called = fake.run_sweep.call_args.args
-        self.assertEqual(self.metadata, called[1])
-        self.assertIs(fake.run_sweep.return_value, triage)
-        consents = _consents(self.metadata)
-        self.assertEqual(1, len(consents))
-        self.assertEqual("yes", consents[0]["answer"])
-        self.assertEqual("--applicability-live",
-                         consents[0].get("consent_source"))
-        self.assertIn("paid request", consents[0]["question"])
-        self.assertIn("suggest which survey variables can supply GLD fields",
-                      consents[0]["question"])
-        self.assertIn("2 dataset request(s) attempted; 1 saved answer(s) reused", out)
-        self.assertIn("tokens: 100 in, 20 out", out)
-        row = _board_rows(prep.APPLICABILITY_STEP)[-1]
-        self.assertEqual("review", row[0])
-        self.assertIn("2 matched, 1 uncertain, 2 without a match (5 checked)",
-                      row[2])
-
-    def test_a_typed_yes_is_logged_and_the_panel_explains_the_search(self):
-        fake = self.fake_module(self.ready_triage())
-        triage, _ = self.run_pass(live_flag=None, fake=fake, ask=["yes"])
-        fake.run_sweep.assert_called_once()
-        self.assertIsNotNone(triage)
-        consents = _consents(self.metadata)
-        self.assertEqual(["yes"], [c["answer"] for c in consents])
-        self.assertNotIn("consent_source", consents[0])
-        self.panel.assert_called_once()
-        body = "\n".join(str(line)
-                         for line in self.panel.call_args.args[1])
-        self.assertIn("suggest which survey variables can supply GLD fields", body)
-
-    def test_a_typed_no_is_a_logged_decline_and_removes_stale(self):
-        self.seed_stale()
-        fake = self.fake_module(self.ready_triage())
-        triage, _ = self.run_pass(live_flag=None, fake=fake, ask=["no"])
-        self.assertIsNone(triage)
-        fake.run_sweep.assert_not_called()
-        consents = _consents(self.metadata)
-        self.assertEqual(["no"], [c["answer"] for c in consents])
-        for name in prep.APPLICABILITY_OUTPUTS:
-            self.assertFalse((self.metadata / name).exists(), name)
-        self.assertEqual("skip", _board_rows(prep.APPLICABILITY_STEP)[-1][0])
-
-    def test_eof_is_an_unlogged_skip(self):
-        fake = self.fake_module(self.ready_triage())
-        triage, _ = self.run_pass(live_flag=None, fake=fake,
-                                  ask=EOFError())
-        self.assertIsNone(triage)
-        fake.run_sweep.assert_not_called()
-        self.assertEqual([], _consents(self.metadata))
-        row = _board_rows(prep.APPLICABILITY_STEP)[-1]
-        self.assertEqual(("skip", "no keyboard and no flag"),
-                         (row[0], row[2]))
-
-    def test_an_unattended_run_asks_no_question_at_all(self):
-        """The keyboard probe answers False under a captured stdin, so
-        the offer skips before ui.ask is called. The ask mock raises on
-        any call."""
-        fake = self.fake_module(self.ready_triage())
-        triage, _ = self.run_pass(live_flag=None, fake=fake)
-        self.assertIsNone(triage)
-        fake.run_sweep.assert_not_called()
-        self.assertEqual([], _consents(self.metadata))
-        self.assertEqual("no keyboard and no flag",
-                         _board_rows(prep.APPLICABILITY_STEP)[-1][2])
-
-    def test_all_calls_failed_is_a_board_fail_and_no_workbook_write(self):
-        result = self.ready_triage()
-        result["status"] = "all_calls_failed"
-        result["failures"] = [{"dataset": "part0.dta"},
-                              {"dataset": "part1.dta"}]
-        fake = self.fake_module(result)
-        with mock.patch.object(prep, "_write_applicability_workbook") as writer:
-            triage, _ = self.run_pass(live_flag=True, fake=fake)
-        # The sweep pass never writes the workbook; that belongs to
-        # the finalize step, after the emission.
-        writer.assert_not_called()
-        self.assertIsNotNone(triage)
-        row = _board_rows(prep.APPLICABILITY_STEP)[-1]
-        self.assertEqual("FAIL", row[0])
-        self.assertIn("failed on all 2 dataset(s)", row[2])
-
-    def test_a_ready_sweep_makes_no_workbook_write_here(self):
-        fake = self.fake_module(self.ready_triage())
-        with mock.patch.object(prep, "_write_applicability_workbook") as writer:
-            triage, _ = self.run_pass(live_flag=True, fake=fake)
-        writer.assert_not_called()
-        self.assertIsNotNone(triage)
-
-    def test_acceptance_entries_carry_concept_dataset_and_variable(self):
-        entries = prep._applicability_acceptances(self.ready_triage())
-        self.assertEqual(
-            [("VAR-age", "part0.dta", "age"),
-             ("VAR-wage", "part1.dta", "wage")],
-            [(e["concept"], e["dataset"], e["variable"]) for e in entries])
-
-
-class TestAssemblyAgentPass(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.survey, self.metadata = _dummy_survey(Path(self.tmp.name), 2)
-        prep._PREP_BOARD.clear()
-
-    def seed_stale(self):
-        stale = (*prep.AGENT_OUTPUTS, prep.INTERPRETATION_JSON,
-                 prep.INTERPRETATION_MD, prep.HYPOTHESES_JSON)
-        for name in stale:
-            (self.metadata / name).write_text("stale", encoding="utf-8")
-        return stale
-
-    def fake_module(self, result):
-        return types.SimpleNamespace(
-            AGENT_REQUEST_CAP=40, TEST_MERGE_CAP=40, ASSEMBLE_CAP=3,
-            AGENT_BUDGET_SECONDS=30 * 60,
-            run_session=mock.Mock(return_value=result))
-
-    def submitted_result(self):
-        return {
-            "status": "submitted", "reason": "", "salvaged": False,
-            "requests": 7,
-            "usage": {"input_tokens": 1000, "output_tokens": 50},
-            "relevance": {
-                "files": [
-                    {"file": "part0.dta", "ruling": "keep",
-                     "evidence": "carries GLD content"},
-                    {"file": "part1.dta", "ruling": "bridge",
-                     "evidence": "links the person rows"}],
-                "keep": ["part0.dta"], "bridge": ["part1.dta"],
-                "set_aside": []},
-            "hypotheses": [{
-                "kind": "merge", "left": "part0.dta", "right": "part1.dta",
-                "left_key": ["hhid"], "right_key": ["hhid"],
-                "expected": "m:1", "certainty": "sure",
-                "evidence": "tested"}],
-            "pins": {
-                "status": "submitted",
-                "pass_through": [{
-                    "concept": "VAR-age", "label": "Age",
-                    "dataset": "part0.dta", "column": "age",
-                    "post_assembly_column": "age",
-                    "evidence": "the label", "source": "sweep"}],
-                "pinned": [{
-                    "concept": "VAR-wage", "dataset": "part0.dta",
-                    "column": "wage", "post_assembly_column": "wage",
-                    "evidence": "the duplicate column survives",
-                    "source": "agent"}],
-                "unresolved": []},
-            "phases": [
-                {"phase": 1, "name": "relevance", "outcome": "ruled",
-                 "requests": 1},
-                {"phase": 2, "name": "assembly", "outcome": "submitted",
-                 "requests": 3},
-                {"phase": 3, "name": "pinning", "outcome": "pinned",
-                 "requests": 7}],
-        }
-
-    def measured_report(self):
-        return {
-            "datasets": [{"name": "part0.dta", "verdict": "CONSIDER"},
-                         {"name": "part1.dta", "verdict": "CONSIDER"}],
-            "merge_sets": [{"set": "A", "members": ["part0.dta",
-                                                    "part1.dta"]}],
-            "issues": [],
-            "hypotheses": {"confirmed": 1, "rejected": 0,
-                           "lines": ["the merge confirmed"]},
-        }
-
-    def run_pass(self, *, live_flag, backend="anthropic", fake=None,
-                 ask=None, environ=None, relationships=None,
-                 run_started=None, triage=None):
-        stack = contextlib.ExitStack()
-        with stack:
-            if fake is not None:
-                stack.enter_context(mock.patch.dict(
-                    sys.modules, {"assembly_agent": fake}))
-            if ask is None:
-                stack.enter_context(mock.patch.object(
-                    prep.ui, "ask",
-                    side_effect=AssertionError("no question expected")))
-            else:
-                stack.enter_context(mock.patch.object(
-                    prep, "_keyboard_available", return_value=True))
-                stack.enter_context(mock.patch.object(
-                    prep.ui, "ask", side_effect=ask))
-            self.panel = stack.enter_context(mock.patch.object(
-                prep.ui, "confirm_panel"))
-            stack.enter_context(mock.patch.dict(
-                os.environ, environ or {}, clear=False))
-            if not environ or "GLD_RUN_TIMEOUT_SECONDS" not in environ:
-                os.environ.pop("GLD_RUN_TIMEOUT_SECONDS", None)
-            self.relationships = stack.enter_context(mock.patch.object(
-                prep, "_run_relationships",
-                side_effect=relationships
-                or (lambda *a, **k: (0, self.measured_report()))))
-            self.recorder = stack.enter_context(mock.patch.object(
-                prep, "_record_investigations"))
-            output = stack.enter_context(
-                contextlib.redirect_stdout(io.StringIO()))
-            emitted, session = prep.assembly_agent_pass(
-                self.survey, self.metadata, backend,
-                live_flag=live_flag,
-                run_started=(run_started if run_started is not None
-                             else time.perf_counter()),
-                triage=triage)
-        return emitted, session, output.getvalue()
-
-    def test_no_assemble_removes_every_stale_file_and_takes_the_fallback(self):
-        stale = self.seed_stale()
-        emitted, session, _ = self.run_pass(live_flag=False)
-        self.assertFalse(emitted)
-        self.assertIsNone(session)
-        for name in stale:
-            self.assertFalse((self.metadata / name).exists(), name)
-        row = _board_rows(prep.AGENT_STEP)[-1]
-        self.assertEqual(("skip", "--no-assemble was given"),
-                         (row[0], row[2]))
-
-    def test_fewer_than_two_datasets_skips(self):
-        survey, metadata = _dummy_survey(Path(self.tmp.name) / "one", 1)
-        with contextlib.redirect_stdout(io.StringIO()):
-            emitted, session = prep.assembly_agent_pass(
-                survey, metadata, "anthropic", live_flag=None,
-                run_started=time.perf_counter())
-        self.assertFalse(emitted)
-        self.assertIsNone(session)
-        self.assertEqual("fewer than 2 datasets",
-                         _board_rows(prep.AGENT_STEP)[-1][2])
-
-    def test_gate_refuses_below_its_sum_with_the_printed_numbers(self):
-        fake = self.fake_module(self.submitted_result())
-        emitted, _, out = self.run_pass(
-            live_flag=True, fake=fake,
-            environ={"GLD_RUN_TIMEOUT_SECONDS": "3600"},
-            run_started=time.perf_counter())
-        self.assertFalse(emitted)
-        self.assertIn("59 minutes remain, the stage needs 66", out)
-        row = _board_rows(prep.AGENT_STEP)[-1]
-        self.assertEqual("skip", row[0])
-        self.assertEqual("59 minutes remain, the stage needs 66", row[2])
-        fake.run_session.assert_not_called()
-
-    def test_gate_admits_above_its_sum(self):
-        fake = self.fake_module(self.submitted_result())
-        emitted, _, out = self.run_pass(
-            live_flag=None, fake=fake, ask=EOFError(),
-            environ={"GLD_RUN_TIMEOUT_SECONDS": "4000"},
-            run_started=time.perf_counter())
-        self.assertFalse(emitted)
-        self.assertNotIn("the stage needs 66", out)
-        self.assertEqual("no keyboard and no flag",
-                         _board_rows(prep.AGENT_STEP)[-1][2])
-
-    def test_a_decline_is_logged_and_takes_the_fallback(self):
-        self.seed_stale()
-        fake = self.fake_module(self.submitted_result())
-        emitted, _, _ = self.run_pass(live_flag=None, fake=fake,
-                                      ask=["no"])
-        self.assertFalse(emitted)
-        fake.run_session.assert_not_called()
-        consents = _consents(self.metadata)
-        self.assertEqual(["no"], [c["answer"] for c in consents])
-        self.assertIn("assembly session", consents[0]["question"])
-        for name in prep.AGENT_OUTPUTS:
-            self.assertFalse((self.metadata / name).exists(), name)
-        self.assertEqual("not confirmed",
-                         _board_rows(prep.AGENT_STEP)[-1][2])
-
-    def test_the_consent_panel_states_the_session_caps(self):
-        fake = self.fake_module(self.submitted_result())
-        self.run_pass(live_flag=None, fake=fake, ask=["no"])
-        self.panel.assert_called_once()
-        body = "\n".join(str(line)
-                         for line in self.panel.call_args.args[1])
-        self.assertIn("40 model requests", body)
-        self.assertIn("30 minutes of session time", body)
-        self.assertIn("relevance, assembly, pinning", body)
-
-    def test_the_real_module_declares_the_approved_caps(self):
-        """The panel reads the module's own constants, so the approved
-        numbers must stand in the real assembly_agent."""
-        module, why_not = prep._load_step_module("assembly_agent",
-                                                 "relationships")
-        self.assertIsNotNone(module, why_not)
-        self.assertEqual(40, module.AGENT_REQUEST_CAP)
-        self.assertEqual(30 * 60, module.AGENT_BUDGET_SECONDS)
-        question = prep.agent_question(2, module)
-        self.assertIn("40 model requests in 30 minutes", question)
-
-    def test_a_submission_emits_and_records_with_the_agent_source(self):
-        fake = self.fake_module(self.submitted_result())
-        triage = {"concepts": [], "conflicts": []}
-        emitted, session, out = self.run_pass(live_flag=True, fake=fake,
-                                              triage=triage)
-        self.assertTrue(emitted)
-        self.assertIs(fake.run_session.return_value, session)
-        self.assertIn("7 model request(s) made", out)
-        self.assertIn("tokens: 1,000 in, 50 out", out)
-        fake.run_session.assert_called_once()
-        self.assertEqual("anthropic",
-                         fake.run_session.call_args.kwargs["provider"])
-        self.assertIs(triage,
-                      fake.run_session.call_args.kwargs["triage"])
-        hyp_file = self.metadata / prep.AGENT_HYPOTHESES_JSON
-        self.assertTrue(hyp_file.is_file())
-        payload = json.loads(hyp_file.read_text(encoding="utf-8"))
-        self.assertEqual(["agent"],
-                         [h["source"] for h in payload["hypotheses"]])
-        self.assertEqual(hyp_file,
-                         self.relationships.call_args.kwargs["hypotheses"])
-        self.assertEqual("agent",
-                         self.recorder.call_args.kwargs["source"])
-        consents = _consents(self.metadata)
-        self.assertEqual("--assemble-live",
-                         consents[0].get("consent_source"))
-        agent_entries = [e for e in _log_entries(self.metadata)
-                         if e.get("kind") == "assembly_agent"]
-        self.assertEqual(1, len(agent_entries))
-        self.assertEqual(7, agent_entries[0].get("requests"))
-        measured = _board_rows(prep.AGENT_MEASURE_STEP)
-        self.assertEqual(1, len(measured))
-        row = _board_rows(prep.AGENT_STEP)[-1]
-        self.assertEqual("ok", row[0])
-        self.assertEqual(
-            "2 file(s) kept (1 as bridge), 0 set aside; "
-            "1 link(s) proven, 1 confirmed, 0 rejected; "
-            "1 concept(s) pinned, 1 passed through, 0 unresolved",
-            row[2])
-
-    def test_a_set_aside_ruling_is_threaded_into_the_emission(self):
-        """The session's ruling reaches the emission as the excluded
-        mapping, file name to the agent's stated evidence, and the
-        emission board row names the set-aside count."""
-        result = self.submitted_result()
-        result["relevance"]["files"].append(
-            {"file": "part2.dta", "ruling": "set_aside",
-             "evidence": "no GLD content and no bridge role"})
-        result["relevance"]["set_aside"] = ["part2.dta"]
-
-        def relationships(*args, **kwargs):
-            report = self.measured_report()
-            report["datasets"].append(
-                {"name": "part2.dta", "verdict": "set_aside"})
-            report["set_aside"] = [
-                {"name": "part2.dta",
-                 "reason": "no GLD content and no bridge role"}]
-            return 0, report
-
-        fake = self.fake_module(result)
-        emitted, session, _ = self.run_pass(live_flag=True, fake=fake,
-                                            relationships=relationships)
-        self.assertTrue(emitted)
-        self.assertIsNotNone(session)
-        self.assertEqual(
-            {"part2.dta": "no GLD content and no bridge role"},
-            self.relationships.call_args.kwargs["excluded"])
-        row = _board_rows(prep.AGENT_MEASURE_STEP)[-1]
-        self.assertIn("1 set aside by the agent", row[2])
-
-    def test_an_empty_ruling_passes_no_exclusions(self):
-        """The other direction: a keep-everything session threads
-        nothing, so the emission takes exactly today's child-process
-        path."""
-        fake = self.fake_module(self.submitted_result())
-        emitted, _, _ = self.run_pass(live_flag=True, fake=fake)
-        self.assertTrue(emitted)
-        self.assertIsNone(self.relationships.call_args.kwargs["excluded"])
-
-    def test_an_unresolved_pin_marks_the_session_row_review(self):
-        result = self.submitted_result()
-        result["pins"]["unresolved"] = [{
-            "concept": "VAR-urban", "reason": "no surviving column",
-            "source": "agent"}]
-        fake = self.fake_module(result)
-        emitted, _, _ = self.run_pass(live_flag=True, fake=fake)
-        self.assertTrue(emitted)
-        row = _board_rows(prep.AGENT_STEP)[-1]
-        self.assertEqual("review", row[0])
-        self.assertIn("1 unresolved", row[2])
-
-    def test_agent_failed_takes_the_fallback_with_a_fail_row(self):
-        result = self.submitted_result()
-        result.update(status="agent_failed", hypotheses=[],
-                      reason="the provider failed after 2 retries")
-        fake = self.fake_module(result)
-        emitted, session, out = self.run_pass(live_flag=True, fake=fake)
-        self.assertFalse(emitted)
-        self.assertIsNone(session)
-        self.relationships.assert_not_called()
-        row = _board_rows(prep.AGENT_STEP)[-1]
-        self.assertEqual("FAIL", row[0])
-        self.assertIn("the provider failed", row[2])
-        self.assertIn("The static path runs instead", out)
-
-    def test_agent_empty_takes_the_fallback_without_a_fail(self):
-        result = self.submitted_result()
-        result.update(status="agent_empty", hypotheses=[],
-                      reason="the agent submitted an empty hypothesis list")
-        fake = self.fake_module(result)
-        emitted, session, _ = self.run_pass(live_flag=True, fake=fake)
-        self.assertFalse(emitted)
-        self.assertIsNone(session)
-        self.relationships.assert_not_called()
-        self.assertEqual("ok", _board_rows(prep.AGENT_STEP)[-1][0])
-
-    def test_no_relevance_takes_the_fallback_as_a_review(self):
-        result = self.submitted_result()
-        result.update(status="no_relevance", hypotheses=[],
-                      reason="capped out (time) before a relevance ruling")
-        fake = self.fake_module(result)
-        emitted, session, out = self.run_pass(live_flag=True, fake=fake)
-        self.assertFalse(emitted)
-        self.assertIsNone(session)
-        self.relationships.assert_not_called()
-        row = _board_rows(prep.AGENT_STEP)[-1]
-        self.assertEqual("review", row[0])
-        self.assertIn("before a relevance ruling", row[2])
-        self.assertIn("The static path runs instead", out)
-
-    def test_a_failed_emission_clears_the_hypotheses_and_stays_on_the_agent_path(self):
-        fake = self.fake_module(self.submitted_result())
-        emitted, session, out = self.run_pass(
-            live_flag=True, fake=fake,
-            relationships=lambda *a, **k: (5, {}))
-        self.assertTrue(emitted)
-        # No session comes back: no assembly stands, so the caller
-        # finalizes with an empty membership and no pins.
-        self.assertIsNone(session)
-        self.assertFalse(
-            (self.metadata / prep.AGENT_HYPOTHESES_JSON).exists())
-        row = _board_rows(prep.AGENT_STEP)[-1]
-        self.assertEqual("FAIL", row[0])
-        self.assertIn("exited with code 5", row[2])
-        self.recorder.assert_not_called()
-
-
-SEAM_SESSION = {
-    "status": "submitted",
-    "relevance": {"keep": ["a.dta"], "bridge": ["b.dta"],
-                  "set_aside": ["c.dta"], "files": []},
-    "hypotheses": [{"kind": "merge", "left": "a.dta", "right": "b.dta",
-                    "left_key": ["hhid"], "right_key": ["hhid"]}],
-    "pins": {
-        "status": "submitted",
-        "pass_through": [{"concept": "VAR-age", "dataset": "a.dta",
-                          "column": "age_orig",
-                          "post_assembly_column": "age",
-                          "evidence": "the label", "source": "sweep"}],
-        "pinned": [{"concept": "VAR-wage", "dataset": "a.dta",
-                    "column": "wage", "post_assembly_column": "wage",
-                    "evidence": "the duplicate survives",
-                    "source": "agent"}],
-        "unresolved": []},
-}
-
-
-class TestSessionHelpers(unittest.TestCase):
-    """Pure: the membership and the pins the seam derives."""
-
-    def test_static_membership_takes_multi_sets_and_appended_sets(self):
-        report = {
-            "merge_sets": [
-                {"set": "A", "members": ["hh.dta", "p1.dta"]},
-                {"set": "B", "members": ["p2.dta"]},
-                {"set": "C", "members": ["lone.dta"]}],
-            "appends": [{"sets": ["A", "B"]}],
-        }
-        self.assertEqual(["hh.dta", "p1.dta", "p2.dta"],
-                         prep.static_membership(report))
-
-    def test_static_membership_with_no_assembly_keeps_every_member(self):
-        report = {"merge_sets": [{"set": "A", "members": ["only.dta"]}],
-                  "appends": []}
-        self.assertEqual(["only.dta"], prep.static_membership(report))
-
-    def test_static_membership_of_an_empty_report_is_empty(self):
-        self.assertEqual([], prep.static_membership({}))
-
-    def test_session_membership_is_keep_plus_bridge_with_renames(self):
-        membership = prep.session_membership(SEAM_SESSION)
-        self.assertEqual(["a.dta", "b.dta"], membership["datasets"])
-        self.assertEqual([{"in": "a.dta", "from": "age_orig",
-                           "to": "age"}], membership["renames"])
-
-    def test_session_pins_are_the_agent_pins_under_post_names(self):
-        self.assertEqual(
-            [{"concept": "VAR-wage", "column": "wage",
-              "dataset": "a.dta", "evidence": "the duplicate survives"}],
-            prep.session_pins(SEAM_SESSION))
-
-    def test_session_row_names_the_three_phases(self):
-        mark, finding = prep.session_row(SEAM_SESSION, 1, 0)
-        self.assertEqual("ok", mark)
-        self.assertEqual(
-            "2 file(s) kept (1 as bridge), 1 set aside; "
-            "1 link(s) proven, 1 confirmed, 0 rejected; "
-            "1 concept(s) pinned, 1 passed through, 0 unresolved",
-            finding)
-
-    def test_session_row_needs_review_without_a_confirmed_link(self):
-        self.assertEqual("review", prep.session_row(SEAM_SESSION, 0, 1)[0])
-
-    def test_session_exclusions_map_each_set_aside_file_to_its_evidence(self):
-        session = {"relevance": {"files": [
-            {"file": "a.dta", "ruling": "keep",
-             "evidence": "carries GLD content"},
-            {"file": "c.dta", "ruling": "set_aside",
-             "evidence": "duplicate coverage"}],
-            "set_aside": ["c.dta"]}}
-        self.assertEqual({"c.dta": "duplicate coverage"},
-                         prep.session_exclusions(session))
-
-    def test_session_exclusions_cover_a_bare_name_with_a_plain_fallback(self):
-        # SEAM_SESSION's relevance carries the set_aside list but no
-        # files entries. The exclusion still happens, with an honest
-        # placeholder where the evidence should be.
-        self.assertEqual({"c.dta": "no recorded evidence"},
-                         prep.session_exclusions(SEAM_SESSION))
-
-    def test_session_exclusions_of_a_keep_everything_ruling_are_empty(self):
-        session = {"relevance": {"files": [
-            {"file": "a.dta", "ruling": "keep",
-             "evidence": "carries GLD content"}],
-            "set_aside": []}}
-        self.assertEqual({}, prep.session_exclusions(session))
-        self.assertEqual({}, prep.session_exclusions({}))
-
-
-class TestRelationshipsScreenSetAside(unittest.TestCase):
-    """The emission board row, in both directions: a set_aside verdict
-    is counted and named; without one the wording is today's, byte for
-    byte. A set-aside file never turns the mark to review, because the
-    session already decided it."""
-
-    def setUp(self):
-        prep._PREP_BOARD.clear()
-
-    @staticmethod
-    def report(*verdicts):
-        return {"datasets": [{"name": f"d{i}.dta", "verdict": verdict}
-                             for i, verdict in enumerate(verdicts)],
-                "issues": []}
-
-    def test_a_set_aside_verdict_lands_in_the_finding(self):
-        prep.relationships_screen(
-            0, self.report("CONSIDER", "CONSIDER", "set_aside"),
-            prep.AGENT_MEASURE_STEP)
-        row = _board_rows(prep.AGENT_MEASURE_STEP)[-1]
-        self.assertEqual("ok", row[0])
-        self.assertEqual("3 datasets, 0 to dismiss, 0 superseded, "
-                         "0 issue(s), 1 set aside by the agent", row[2])
-
-    def test_without_a_set_aside_the_wording_is_unchanged(self):
-        prep.relationships_screen(
-            0, self.report("CONSIDER", "DISMISS"),
-            "dataset relationships")
-        row = _board_rows("dataset relationships")[-1]
-        self.assertEqual("review", row[0])
-        self.assertEqual("2 datasets, 1 to dismiss, 0 superseded, "
-                         "0 issue(s)", row[2])
-
-
-class TestExcludedEmission(unittest.TestCase):
-    """_run_relationships with the session's set-aside mapping. With
-    the mapping the emission runs in process, because only analyze()
-    takes it; without the mapping the child process runs, exactly as
-    before (TestFlagsOffByteIdentity proves those bytes)."""
-
-    def test_the_mapping_reaches_the_report_and_the_do_files(self):
-        from prep_fixtures import make_mini_survey  # noqa: PLC0415
-
-        with tempfile.TemporaryDirectory() as tmp:
-            built = make_mini_survey(Path(tmp))
-            survey = built["survey"].resolve()
-            metadata = survey / "Work" / prep.OUT_DIRNAME / "metadata"
-            metadata.mkdir(parents=True, exist_ok=True)
-            with contextlib.redirect_stdout(io.StringIO()):
-                code, report = prep._run_relationships(
-                    survey, metadata,
-                    excluded={"persons_visit2.dta":
-                              "ruled duplicate coverage"})
-            self.assertEqual(0, code)
-            rows = {d["name"]: d for d in report["datasets"]}
-            self.assertEqual("set_aside",
-                             rows["persons_visit2.dta"]["verdict"])
-            self.assertEqual([{"name": "persons_visit2.dta",
-                               "reason": "ruled duplicate coverage"}],
-                             report["set_aside"])
-            for name in (prep.PROPOSED_DO_NAME, prep.VERIFY_DO_NAME):
-                text = (metadata / name).read_text(encoding="utf-8")
-                self.assertNotIn("persons_visit2", text, name)
-            # The report on disk is the returned one, and the run
-            # entry landed in the shared data log, as the child's does.
-            on_disk = json.loads(
-                (metadata / "dataset_relationships.json")
-                .read_text(encoding="utf-8"))
-            self.assertEqual(report, on_disk)
-            entries = [e for e in _log_entries(metadata)
-                       if e.get("check") == "Dataset relationships"]
-            self.assertEqual(1, len(entries))
-            self.assertEqual(3, entries[0].get("files"))
-            self.assertEqual(2, entries[0].get("considered"))
-
-    def test_the_seam_chooses_the_path_by_the_mapping(self):
-        """Both directions of the choice: without a mapping the child
-        process runs with exactly today's command line; with one the
-        in-process emission runs and no child is started."""
-        with tempfile.TemporaryDirectory() as tmp:
-            survey, metadata = _dummy_survey(Path(tmp), 2)
-            with mock.patch.object(prep, "run_step",
-                                   return_value=1) as child, \
-                    mock.patch.object(
-                        prep, "_emit_relationships_in_process",
-                        return_value=1) as in_process, \
-                    contextlib.redirect_stdout(io.StringIO()):
-                prep._run_relationships(survey, metadata)
-                prep._run_relationships(survey, metadata, excluded=None)
-                prep._run_relationships(survey, metadata, excluded={})
-            self.assertEqual(3, child.call_count)
-            in_process.assert_not_called()
-            expected_cmd = [
-                str(prep.CODES / "relationships"
-                    / "dataset_relationships.py"),
-                str(survey), "--out", str(metadata)]
-            for called in child.call_args_list:
-                self.assertEqual(expected_cmd, called.args[1])
-            with mock.patch.object(prep, "run_step") as child, \
-                    mock.patch.object(
-                        prep, "_emit_relationships_in_process",
-                        return_value=1) as in_process, \
-                    contextlib.redirect_stdout(io.StringIO()):
-                prep._run_relationships(
-                    survey, metadata, excluded={"part1.dta": "why"})
-            child.assert_not_called()
-            in_process.assert_called_once()
-
-
-class TestFinalizePass(unittest.TestCase):
-    """The finalize pass over a mocked module: the board row appears
-    when a concept was reopened or a pin was dropped, the workbook
-    phrase lands on the sweep row otherwise, and no triage means no
-    work."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.survey, self.metadata = _dummy_survey(Path(self.tmp.name), 2)
-        prep._PREP_BOARD.clear()
-
-    def finalized(self, *, reopened=(), dropped=(), pinned=0,
-                  status="applicability_ready"):
-        return {
-            "status": status,
-            "counts": {"concepts": 2, "closed": 1, "provisional": 0,
-                       "open": 0, "reopened": len(reopened),
-                       "pinned": pinned},
-            "concepts": [],
-            "membership": {
-                "mode": "fallback",
-                "datasets": ["part0.dta"],
-                "dropped_datasets": ["part1.dta"],
-                "renames": [],
-                "reopened_out_of_assembly": list(reopened),
-                "pins_applied": [], "pins_dropped": list(dropped)},
-        }
-
-    def run_finalize(self, triage, membership, pins, *, fake):
-        with mock.patch.dict(sys.modules,
-                             {"variable_applicability": fake}), \
-                contextlib.redirect_stdout(io.StringIO()) as output:
-            prep.finalize_applicability_pass(self.survey, self.metadata,
-                                             triage, membership, pins)
-        return output.getvalue()
-
-    def test_no_triage_means_no_work_and_no_board_row(self):
-        fake = types.SimpleNamespace(finalize=mock.Mock(
-            side_effect=AssertionError("no finalize without a triage")))
-        out = self.run_finalize(None, [], None, fake=fake)
-        self.assertEqual("", out)
-        self.assertEqual([], _board_rows(prep.FINALIZE_STEP))
-
-    def test_a_reopened_concept_makes_the_review_row(self):
-        reopened = [{"concept": "VAR-wage", "dataset": "part1.dta",
-                     "variable": "wage", "certainty": "sure",
-                     "evidence": "the label"}]
-        fake = types.SimpleNamespace(finalize=mock.Mock(
-            return_value=self.finalized(reopened=reopened)))
-        with mock.patch.object(prep, "_write_applicability_workbook",
-                               return_value=""):
-            out = self.run_finalize({"concepts": []}, ["part0.dta"],
-                                    None, fake=fake)
-        fake.finalize.assert_called_once()
-        args = fake.finalize.call_args.args
-        self.assertEqual(({"concepts": []}, ["part0.dta"], None,
-                          self.metadata), args)
-        self.assertIn("VAR-wage", out)
-        self.assertIn("reopened for review", out)
-        row = _board_rows(prep.FINALIZE_STEP)[-1]
-        self.assertEqual("review", row[0])
-        self.assertIn("1 concept(s) reopened out of the assembly",
-                      row[2])
-
-    def test_a_dropped_pin_is_named_and_reviewed(self):
-        dropped = [{"pin": "VAR-x -> nope",
-                    "note": "names an unknown concept"}]
-        fake = types.SimpleNamespace(finalize=mock.Mock(
-            return_value=self.finalized(dropped=dropped)))
-        with mock.patch.object(prep, "_write_applicability_workbook",
-                               return_value=""):
-            out = self.run_finalize({"concepts": []}, ["part0.dta"],
-                                    [{"concept": "VAR-x"}], fake=fake)
-        self.assertIn("pin dropped: VAR-x -> nope", out)
-        row = _board_rows(prep.FINALIZE_STEP)[-1]
-        self.assertEqual("review", row[0])
-        self.assertIn("1 pin(s) dropped", row[2])
-
-    def test_a_clean_finalize_amends_the_sweep_row_with_the_workbook(self):
-        prep.board_row("review", prep.APPLICABILITY_STEP,
-                       "2 closed, 0 provisional")
-        fake = types.SimpleNamespace(finalize=mock.Mock(
-            return_value=self.finalized(pinned=1)))
-        with mock.patch.object(prep, "_write_applicability_workbook",
-                               return_value="3 workbook row(s) filled"):
-            self.run_finalize({"concepts": []}, ["part0.dta"], [],
-                              fake=fake)
-        self.assertEqual([], _board_rows(prep.FINALIZE_STEP))
-        row = _board_rows(prep.APPLICABILITY_STEP)[-1]
-        self.assertEqual("2 closed, 0 provisional; "
-                         "3 workbook row(s) filled", row[2])
-
-    def test_a_failed_finalize_is_a_board_fail(self):
-        fake = types.SimpleNamespace(finalize=mock.Mock(
-            side_effect=OSError("disk full")))
-        out = self.run_finalize({"concepts": []}, [], None, fake=fake)
-        self.assertIn("FAILED: OSError", out)
-        row = _board_rows(prep.FINALIZE_STEP)[-1]
-        self.assertEqual("FAIL", row[0])
-
-
-class TestPrepSeamWiring(unittest.TestCase):
-    """Only a completed assembly can reach matching; failure never selects files."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.survey = Path(self.tmp.name) / "SVY"
-        (self.survey / "Data" / "Stata").mkdir(parents=True)
-        self.metadata = self.survey / "Work" / prep.OUT_DIRNAME / "metadata"
-
-    def run_seam(self, assembly, *, extra=(), static_code=0, reproduction_status="generated"):
-        events = []
-        labels, _ = prep._load_step_module("workbook_metadata", "varprofile")
-        if assembly and assembly.get("status") == "assembled":
-            assembly["_workbook_metadata"] = labels.load_metadata(self.survey)
-            assembly["_plan"] = {}
-        original_loader = prep._load_step_module
-        def note(name, result=None):
-            def call(*args, **kwargs):
-                events.append((name, args, kwargs))
-                if name == "assembly" and result and result.get("status") != "assembled":
-                    prep.board_row("FAIL", prep.ASSEMBLY_EXECUTE_STEP, "blocked")
-                return result
-            return call
-        report = {"datasets": [], "issues": [], "merge_sets": [], "appends": []}
-        def load(name, folder):
-            if name == "assembly_artifacts":
-                return mock.Mock(publish=note("reproduce", {"status": reproduction_status, "issues": []})), ""
-            return original_loader(name, folder)
-        with mock.patch.object(prep, "_load_step_module", side_effect=load), \
-                mock.patch.object(prep, "ensure_dependencies"), \
-                mock.patch.object(prep, "last_check_state", side_effect=lambda m, w: prep.CLEAN_STATE[w]), \
-                mock.patch.object(prep, "detect_model_backend", return_value="anthropic"), \
-                mock.patch.object(prep, "build_the_profiles"), \
-                mock.patch.object(prep, "classification_pass", side_effect=note("classification")), \
-                mock.patch.object(prep, "relationship_first_pass", side_effect=note("assembly", assembly)), \
-                mock.patch.object(prep, "assembled_applicability_pass", side_effect=note("matching")), \
-                mock.patch.object(prep, "applicability_sweep_pass", side_effect=AssertionError("raw matching forbidden")), \
-                mock.patch.object(prep, "assembly_agent_pass", side_effect=AssertionError("legacy agent forbidden")), \
-                mock.patch.object(prep, "_run_relationships", side_effect=note("static", (static_code, report))), \
-                mock.patch.object(prep, "interpretation_pass", side_effect=note("interpret")), \
-                mock.patch.object(prep, "verify_assembly_pass", side_effect=note("verify")), \
-                contextlib.redirect_stdout(io.StringIO()):
-            code = prep.main([str(self.survey), "--no-chat", "--no-labels",
-                              "--no-install", "--no-short-paths", *extra])
-        return code, events
-
-    def test_complete_assembly_precedes_matching_and_passes_actual_outputs(self):
-        assembly = {"status": "assembled", "outputs": [{"path": "persons.dta"}]}
-        code, events = self.run_seam(assembly, extra=("--assemble-live", "--applicability-live"))
-        self.assertEqual(0, code)
-        self.assertEqual(["assembly", "reproduce", "matching"], [e[0] for e in events])
-        self.assertIs(assembly, events[-1][1][3])
-        self.assertIs(True, events[0][2]["live_flag"])
-        self.assertIs(True, events[-1][2]["live_flag"])
-        self.assertEqual(self.metadata.parent.resolve(), events[0][2]["durable_out_root"].resolve())
-        self.assertEqual(self.metadata.resolve(), events[-1][2]["durable_metadata_dir"].resolve())
-
-    def test_blocked_plan_does_not_fall_back_to_heuristic_file_selection(self):
-        for status in ("blocked", "failed"):
-            with self.subTest(status=status):
-                code, events = self.run_seam({"status": status, "outputs": []}, extra=("--assemble-live",))
-                self.assertEqual(1, code)
-                self.assertEqual(["assembly", "matching"], [e[0] for e in events])
-                self.assertEqual(status, events[1][1][3]["status"])
-
-    def test_default_path_classifies_without_static_assembly_or_matching(self):
-        code, events = self.run_seam(None, extra=("--no-assemble",))
-        self.assertEqual(0, code)
-        self.assertEqual(["classification"], [e[0] for e in events])
-
-    def test_unavailable_explicit_assembly_does_not_fall_back_to_static_scan(self):
-        code, events = self.run_seam(None, extra=("--assemble-live",), static_code=7)
-        self.assertEqual(1, code)
-        self.assertEqual(["assembly", "matching"], [e[0] for e in events])
-        self.assertIsNone(events[-1][1][3])
-
-    def test_new_assembly_does_not_invoke_legacy_stata_verification(self):
-        code, events = self.run_seam({"status": "assembled", "outputs": [{}]},
-                                     extra=("--assemble-live", "--write-assembly", "--verify-assembly"))
-        self.assertEqual(0, code)
-        self.assertEqual(["assembly", "reproduce", "matching"], [e[0] for e in events])
-        self.assertIs(True, events[1][2]["verify"])
-
-    def test_failed_stata_reproduction_blocks_matching_input(self):
-        code, events = self.run_seam({"status": "assembled", "outputs": [{}]},
-                                     extra=("--assemble-live", "--verify-assembly", "--applicability-live"),
-                                     reproduction_status="failed")
-        self.assertEqual(1, code)
-        self.assertEqual("failed", events[-1][1][3]["status"])
-        self.assertEqual([], events[-1][1][3]["outputs"])
-
-    def test_explicit_workbook_selection_is_forwarded(self):
-        code, events = self.run_seam(None, extra=("--no-assemble", "--workbook", "chosen.xlsx"))
-        self.assertEqual(0, code)
-        self.assertEqual("chosen.xlsx", events[0][2]["workbook_path"])
-
-
-class TestWriteAssemblyAmendment(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.survey, self.metadata = _dummy_survey(Path(self.tmp.name), 2)
-        prep._PREP_BOARD.clear()
-        self.do_text = ("* fixture do-file\nversion 16.0\nclear all\n"
-                        "merge m:1 hhid using \"part1.dta\"\n\n" + DO_TAIL)
-        for name in (prep.PROPOSED_DO_NAME, prep.VERIFY_DO_NAME):
-            (self.metadata / name).write_text(self.do_text,
-                                              encoding="utf-8")
-
-    def run_verify(self, *, write_assembly):
-        with mock.patch.object(prep, "find_stata", return_value=(None, "")), \
-                contextlib.redirect_stdout(io.StringIO()) as output:
-            prep.verify_assembly_pass(
-                self.survey, self.metadata, consented_by_flag=False,
-                run_started=time.perf_counter(),
-                write_assembly=write_assembly)
-        return output.getvalue()
-
-    def test_without_the_flag_the_save_stays_commented_byte_for_byte(self):
-        self.run_verify(write_assembly=False)
-        for name in (prep.PROPOSED_DO_NAME, prep.VERIFY_DO_NAME):
-            self.assertEqual(self.do_text,
-                             (self.metadata / name).read_text(
-                                 encoding="utf-8"), name)
-        self.assertEqual([], _board_rows(prep.WRITE_ASSEMBLY_STEP))
-        self.assertFalse((self.metadata.parent / "assembly").exists())
-
-    def test_with_the_flag_both_do_files_carry_the_real_save(self):
-        out = self.run_verify(write_assembly=True)
-        target = prep.assembly_save_path(self.metadata)
-        real_line = f'save "{target.as_posix()}", replace'
-        for name in (prep.PROPOSED_DO_NAME, prep.VERIFY_DO_NAME):
-            text = (self.metadata / name).read_text(encoding="utf-8")
-            self.assertIn(real_line, text, name)
-            self.assertNotIn('* save "assembled_survey.dta", replace',
-                             text, name)
-        self.assertTrue(target.parent.is_dir())
-        self.assertIn("assembly", target.parent.name)
-        self.assertIn("the save now targets", out)
-        row = _board_rows(prep.WRITE_ASSEMBLY_STEP)[-1]
-        self.assertEqual("ok", row[0])
-        self.assertIn("2 do-file(s) carry the real save", row[2])
-        consents = _consents(self.metadata)
-        self.assertEqual(["--write-assembly"],
-                         [c.get("consent_source") for c in consents])
-
-    def test_the_amendment_is_idempotent(self):
-        self.run_verify(write_assembly=True)
-        first = {name: (self.metadata / name).read_text(encoding="utf-8")
-                 for name in (prep.PROPOSED_DO_NAME, prep.VERIFY_DO_NAME)}
-        out = self.run_verify(write_assembly=True)
-        for name, text in first.items():
-            self.assertEqual(text, (self.metadata / name).read_text(
-                encoding="utf-8"), name)
-        self.assertIn("already carries the real save", out)
-
-    def test_no_do_files_is_a_skip(self):
-        for name in (prep.PROPOSED_DO_NAME, prep.VERIFY_DO_NAME):
-            (self.metadata / name).unlink()
-        with contextlib.redirect_stdout(io.StringIO()):
-            prep.write_assembly_step(self.survey, self.metadata)
-        row = _board_rows(prep.WRITE_ASSEMBLY_STEP)[-1]
-        self.assertEqual(("skip", "no proposed assembly do-file"),
-                         (row[0], row[2]))
-
-
-class TestMatchingRequiresAssembly(unittest.TestCase):
-    def test_no_current_assembly_cannot_trigger_raw_variable_matching(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            survey, metadata = _dummy_survey(Path(tmp), 2)
-            for assembly in (None, {"status": "blocked", "outputs": []},
-                             {"status": "assembled", "outputs": []}):
-                prep._PREP_BOARD.clear()
-                with mock.patch.object(prep, "_load_step_module", side_effect=AssertionError("must not load model")), \
-                        contextlib.redirect_stdout(io.StringIO()):
-                    prep.assembled_applicability_pass(survey, metadata, "anthropic", assembly, live_flag=True)
-                self.assertEqual("FAIL", _board_rows(prep.ASSEMBLED_MAPPING_STEP)[-1][0])
-                self.assertFalse((metadata / "variable_applicability.json").exists())
-
-    def test_matching_receives_exact_planning_workbook_snapshot(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            survey, metadata = _dummy_survey(Path(tmp), 2)
-            snapshot = {"status": "ready", "fingerprint": {"sha256": "fixture"}}
-            helper = mock.Mock()
-            helper.run.return_value = {"status": "complete", "outputs": [{}], "issues": []}
-            matching = mock.Mock()
-            def load(name, folder):
-                return (helper if name == "assembled_applicability" else matching), ""
-            with mock.patch.object(prep, "_load_step_module", side_effect=load), \
-                    contextlib.redirect_stdout(io.StringIO()):
-                prep.assembled_applicability_pass(survey, metadata, "anthropic",
-                    {"status": "assembled", "outputs": [{}], "_workbook_metadata": snapshot}, live_flag=True)
-            self.assertIs(snapshot, helper.run.call_args.kwargs["workbook_metadata"])
-
-    def test_corrupt_prior_manifest_is_a_reported_failure(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            survey, metadata = _dummy_survey(Path(tmp), 2)
-            assembly = metadata.parent / "assembly"
-            assembly.mkdir()
-            (assembly / "assembly-manifest.json").write_text("broken")
-            prep._PREP_BOARD.clear()
-            with contextlib.redirect_stdout(io.StringIO()):
-                result = prep.relationship_first_pass(survey, metadata, "anthropic", live_flag=True,
-                                                       run_started=time.perf_counter())
-            self.assertEqual("failed", result["status"])
-            self.assertEqual("FAIL", _board_rows(prep.ASSEMBLY_EXECUTE_STEP)[-1][0])
-
-
-class TestFlagsOffByteIdentity(unittest.TestCase):
-    """Default prep retires old solution reports while preserving raw bytes."""
-
-    def build_fixture(self, root: Path):
-        from prep_fixtures import make_mini_survey  # noqa: PLC0415
-
-        built = make_mini_survey(root)
-        survey = built["survey"]
-        metadata = survey / "Work" / "harmonization-readiness" / "metadata"
-        metadata.mkdir(parents=True, exist_ok=True)
-        runlog.RunLog(metadata, "data", survey.name, run_id="r1").record(
-            "run", check="Data check", state="OK")
-        runlog.RunLog(metadata, "doc", survey.name, run_id="r1").record(
-            "run", check="Doc check", state="PROCEED")
-        return survey, metadata
-
-    def run_main(self, module, survey):
-        with mock.patch.object(module, "detect_model_backend",
-                               return_value=None), \
-                mock.patch.object(module, "find_stata",
-                                  return_value=(None, "")), \
-                contextlib.redirect_stdout(io.StringIO()) as output:
-            code = module.main([str(survey), "--no-chat", "--no-labels",
-                                "--no-install", "--no-short-paths"])
-        return code, output.getvalue()
-
-    def test_flags_off_retire_prior_reports_without_running_static_assembly(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            survey, metadata = self.build_fixture(Path(tmp))
-            for name in (*prep.APPLICABILITY_OUTPUTS, prep.AGENT_JSON,
-                         prep.AGENT_JOURNAL_JSON,
-                         prep.AGENT_HYPOTHESES_JSON):
-                (metadata / name).write_text("stale", encoding="utf-8")
-            raw_before = {path: path.read_bytes() for path in survey.rglob("*.dta")}
-            with mock.patch.object(prep, "_run_relationships", side_effect=AssertionError("no static assembly")):
-                code, _ = self.run_main(prep, survey)
-            self.assertEqual(0, code)
-            report = metadata / "dataset_relationships.json"
-            self.assertFalse(report.exists())
-            self.assertFalse((metadata / prep.PROPOSED_DO_NAME).exists())
-            for name in (*prep.APPLICABILITY_OUTPUTS, prep.AGENT_JSON,
-                         prep.AGENT_JOURNAL_JSON,
-                         prep.AGENT_HYPOTHESES_JSON):
-                self.assertFalse((metadata / name).exists(), name)
-            self.assertEqual(raw_before, {path: path.read_bytes() for path in survey.rglob("*.dta")})
-
-    def test_flags_off_retire_pristine_pipeline_reports_without_changing_raw_inputs(self):
-        probe = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "show",
-             f"{BASE_COMMIT}:Codes/readiness/run_harmonization_prep.py"],
-            capture_output=True, text=True)
-        if probe.returncode != 0:
-            self.skipTest("git history is not available here")
-        with tempfile.TemporaryDirectory() as tmp:
-            old_path = Path(tmp) / "run_harmonization_prep_309d473.py"
-            old_path.write_text(probe.stdout, encoding="utf-8")
-            spec = importlib.util.spec_from_file_location(
-                "prep_309d473", old_path)
-            old = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(old)
-            old.CODES = prep.CODES
-            survey, metadata = self.build_fixture(Path(tmp))
-            code, _ = self.run_main(old, survey)
-            self.assertEqual(0, code)
-            report = metadata / "dataset_relationships.json"
-            self.assertTrue(report.is_file())
-            self.assertTrue((metadata / prep.PROPOSED_DO_NAME).is_file())
-            raw_before = {path: path.read_bytes() for path in survey.rglob("*.dta")}
-            code, _ = self.run_main(prep, survey)
-            self.assertEqual(0, code)
-            self.assertFalse(report.exists())
-            self.assertFalse((metadata / prep.PROPOSED_DO_NAME).exists())
-            self.assertEqual(raw_before, {path: path.read_bytes() for path in survey.rglob("*.dta")})
 
 
 class TestMasterRootedEntry(unittest.TestCase):
@@ -2075,65 +667,3 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class TestAssemblyRetirementBeforeReportCleanup(unittest.TestCase):
-    """A failed cleanup must not leave either earlier completion current."""
-
-    def setUp(self):
-        import hashlib
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.survey = Path(self.temporary.name) / "TST_2020_LFS"
-        self.metadata = self.survey / "Work" / "metadata"
-        self.assembly = self.metadata.parent / "assembly"
-        self.metadata.mkdir(parents=True)
-        self.assembly.mkdir()
-        self.engine, why = prep._load_step_module("assembly_plan", "relationships")
-        self.assertIsNotNone(self.engine, why)
-        self.artifacts, why = prep._load_step_module("assembly_artifacts", "relationships")
-        self.assertIsNotNone(self.artifacts, why)
-        (self.assembly / "assembly-manifest.json").write_text(json.dumps({
-            "managed_by": self.engine.OWNER, "status": "assembled", "outputs": [], "groups": [], "issues": []}))
-        (self.assembly / "assembly-plan.md").write_text("# Earlier assembly\n")
-        script = self.assembly / self.artifacts.SCRIPT
-        script.write_text("* Previously generated script\n")
-        (self.assembly / self.artifacts.RECEIPT).write_text(json.dumps({
-            "managed_by": self.artifacts.OWNER, "status": "verified", "outputs": [], "issues": [],
-            "script_sha256": hashlib.sha256(script.read_bytes()).hexdigest()}))
-        (self.assembly / self.artifacts.REPORT).write_text("# Earlier verification\n")
-
-    def status(self, filename):
-        return json.loads((self.assembly / filename).read_text())["status"]
-
-    def run_pass(self):
-        with contextlib.redirect_stdout(io.StringIO()):
-            return prep.relationship_first_pass(self.survey, self.metadata, None,
-                live_flag=False, run_started=0)
-
-    def test_locked_report_cleanup_retires_both_owned_receipts(self):
-        with mock.patch.object(prep, "_remove_current_outputs", side_effect=PermissionError("report locked")):
-            result = self.run_pass()
-        self.assertEqual(result["status"], "failed")
-        self.assertEqual(self.status("assembly-manifest.json"), "not_run")
-        self.assertEqual(self.status(self.artifacts.RECEIPT), "not_run")
-        self.assertFalse((self.assembly / self.artifacts.SCRIPT).exists())
-
-    def test_edited_script_is_preserved_but_both_receipts_retire(self):
-        script = self.assembly / self.artifacts.SCRIPT
-        script.write_text("* Important manual change\n")
-        result = self.run_pass()
-        self.assertEqual(result["status"], "failed")
-        self.assertEqual(script.read_text(), "* Important manual change\n")
-        self.assertEqual(self.status("assembly-manifest.json"), "not_run")
-        self.assertEqual(self.status(self.artifacts.RECEIPT), "not_run")
-
-    def test_first_retirement_failure_does_not_preserve_other_stale_success(self):
-        outside = self.survey / "manual-notes.md"
-        outside.write_text("preserve this file")
-        report = self.assembly / "assembly-plan.md"
-        report.unlink()
-        report.symlink_to(outside)
-        result = self.run_pass()
-        self.assertEqual(result["status"], "failed")
-        self.assertEqual(self.status(self.artifacts.RECEIPT), "not_run")
-        self.assertEqual(outside.read_text(), "preserve this file")
-        self.assertTrue(report.is_symlink())

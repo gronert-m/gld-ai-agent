@@ -1,5 +1,5 @@
 @echo off
-rem The variable, category and dataset-relationship work for one survey.
+rem The variable and category profile work for one survey.
 rem A separate command from harmonization-readiness, run independently.
 rem Usage: harmonization-prep "C:\path\to\SURVEY_FOLDER"
 rem

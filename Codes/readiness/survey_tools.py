@@ -127,18 +127,6 @@ MERGE_INVESTIGATIONS_MD = "merge_investigations.md"
 MAX_HYPOTHESES_PER_PAIR = 3
 HYPOTHESIS_OUTCOMES = ("verified", "dead_end")
 PLAYBOOK_POINTER = "Environment Prepping/merge_investigation_playbook.md"
-# The source tag on an investigation entry the interpretation step wrote.
-# An entry with no source, or source "person", is person-recorded and
-# counts against the playbook bound; an interpretation entry does not.
-INTERPRETATION_SOURCE = "interpretation"
-# The source tag on an entry the assembly agent's measured hypotheses
-# wrote. An agent entry stays outside the playbook bound the same way an
-# interpretation entry does.
-AGENT_SOURCE = "agent"
-# The consent question for the interpret_datasets verb's decline entry.
-# Routed into the DATA log, like SPEND_QUESTION, because the doc screen
-# counts doc-log consent declines as declined actions.
-INTERPRET_SPEND_QUESTION = "billable model calls: dataset interpretation"
 
 
 def _load_doc_check():
@@ -199,53 +187,6 @@ def _load_survey_board():
         return survey_board
     except Exception:
         return None
-
-
-def _load_interpret_datasets():
-    """The interpretation module, or None when it is not there.
-
-    Imported late and guardedly, like the doc-review loaders: the
-    module lives in Codes/relationships and ships beside this one. A
-    chat on a machine without it still works, and the verb then says
-    so plainly.
-    """
-    try:
-        relationships = str(Path(__file__).resolve().parent.parent
-                            / "relationships")
-        if relationships not in sys.path:
-            sys.path.insert(0, relationships)
-        import interpret_datasets  # noqa: PLC0415
-
-        return interpret_datasets
-    except Exception:
-        return None
-
-
-def _load_dataset_relationships():
-    """The static relationships module, or None when it is not there."""
-    try:
-        relationships = str(Path(__file__).resolve().parent.parent
-                            / "relationships")
-        if relationships not in sys.path:
-            sys.path.insert(0, relationships)
-        import dataset_relationships  # noqa: PLC0415
-
-        return dataset_relationships
-    except Exception:
-        return None
-
-
-def _measure_with_static_check(stata_dir: Path, hypotheses: list[dict]):
-    """Measure the hypotheses with dataset_relationships.analyze.
-
-    Returns the report dict, or None when the module is not there. The
-    static check reads the named key columns and applies its native
-    bars; nothing here trusts the model's own claims.
-    """
-    module = _load_dataset_relationships()
-    if module is None:
-        return None
-    return module.analyze(Path(stata_dir), hypotheses=hypotheses)
 
 
 def _model_backend() -> str | None:
@@ -2660,11 +2601,11 @@ class SurveyTools:
         if home is None:
             home = {"pair": pair_key, "hypotheses": []}
             blob["investigations"].append(home)
-        # The playbook bound is a human budget. Entries the interpretation
-        # step recorded carry source="interpretation" and stay out of the
-        # count, so a model run never drains the hypotheses a person may
-        # still record for the pair. The number stays unique across all
-        # entries, because record_outcome looks an entry up by it.
+        # The playbook bound is a human budget, so only an entry a
+        # person recorded counts. An older record may carry a source tag
+        # from a step that no longer runs; such an entry stays out of the
+        # count. The number stays unique across all entries, because
+        # record_outcome looks an entry up by it.
         count = sum(1 for entry in home["hypotheses"]
                     if entry.get("source") in (None, "person"))
         if count >= MAX_HYPOTHESES_PER_PAIR and not _is_true(override):
@@ -2691,8 +2632,8 @@ class SurveyTools:
                        number=entry["number"],
                        hypothesis=entry["hypothesis"][:200],
                        evidence=entry["evidence"][:200])
-        # The number and the person position differ when interpretation
-        # entries share the pair. The reply then says both, so "4 of 3"
+        # The number and the person position differ when an older
+        # record shares the pair. The reply then says both, so "4 of 3"
         # never appears for a person whose budget still has room.
         if entry["number"] == count + 1:
             head = (f"recorded hypothesis {entry['number']} of "
@@ -2769,150 +2710,6 @@ class SurveyTools:
         return (f"hypothesis {number} for {pair_key} is {outcome}: "
                 f"{measurement[:200]}. Next: {step}.")
 
-    # -- the interpretation step (billable, its own typed yes) --------------
-
-    def interpret_datasets(self, confirm=input, module=None, adapter=None,
-                           analyze=None) -> str:
-        """Ask the model to propose merge or append keys, behind a typed yes.
-
-        The person-triggered second opinion: it runs on a connected
-        survey too. The model reads metadata and document text only,
-        never raw data values. Every proposal is measured by the free
-        static check before anything is recorded; the measurement
-        decides, never the model. The measured proposals land in
-        merge_investigations.json tagged source="interpretation", and
-        the data log gets one "interpretation" entry.
-
-        ``module``, ``adapter`` and ``analyze`` exist so tests can
-        inject fakes. No test makes a billable call.
-        """
-        if self.metadata_dir is None:
-            return _NO_LOG_HOME
-        stata_dir = find_stata_dir(self.root)
-        datasets = (sorted(path for path in stata_dir.glob("*.dta")
-                           if path.is_file()) if stata_dir is not None else [])
-        if len(datasets) < 2:
-            return (f"Data/Stata holds {len(datasets)} dataset(s), and a "
-                    "relationship needs two. Nothing ran and nothing was "
-                    "spent.")
-        if module is None:
-            module = _load_interpret_datasets()
-        if module is None:
-            return ("the interpretation module could not be loaded; "
-                    "nothing ran and nothing was spent.")
-        backend = None
-        if adapter is None:
-            backend = _model_backend()
-            if backend is None:
-                return ("no model backend is reachable (WB_TEAM_NAME is "
-                        "not set and ANTHROPIC_API_KEY is not set), so "
-                        "the interpretation cannot run. Nothing was "
-                        "spent.")
-        ui.confirm_panel("interpret datasets", [
-            "The chat proposes to ASK THE MODEL to read the documents "
-            "and propose merge or append keys:",
-            f"  {len(datasets)} dataset(s); the model sees metadata and "
-            "document text only, never raw data values.",
-            "  The ceiling is ONE billable packet call for the whole "
-            "survey, plus the adapter's own repair budget.",
-            "  Every proposal is measured by the free static check "
-            "before it is recorded; the measurement decides.",
-            "Yes, y or yeah all mean yes. Anything else means no, "
-            "including Enter.",
-        ])
-        try:
-            answer = confirm("  Type yes to spend the model call: ")
-        except EOFError:
-            # A run with no keyboard is a no, and a no is a decision
-            # the log keeps.
-            answer = ""
-        if not ui.is_yes(answer):
-            self._record_decline(INTERPRET_SPEND_QUESTION, "Data/x")
-            return ("the person at the keyboard did not confirm; nothing "
-                    "ran and nothing was spent.")
-        if adapter is None:
-            build = getattr(module, "build_adapter", None)
-            if build is None:
-                return ("the interpretation module has no build_adapter, "
-                        "so no adapter exists to call. Nothing ran and "
-                        "nothing was spent.")
-            try:
-                adapter = build(backend)
-            except Exception as exc:
-                return ("the adapter could not be built, so nothing ran: "
-                        f"{type(exc).__name__}: {exc}")
-        try:
-            outcome = module.run_interpretation(stata_dir,
-                                                self.metadata_dir,
-                                                adapter, self.root)
-        except Exception as exc:
-            return ("the interpretation failed before any result: "
-                    f"{type(exc).__name__}: {exc}")
-        outcome = outcome if isinstance(outcome, dict) else {}
-        status = str(outcome.get("status") or "")
-        calls = int(outcome.get("calls_made") or 0)
-        cache_hits = int(outcome.get("cache_hits") or 0)
-        hypotheses = [h for h in (outcome.get("hypotheses") or [])
-                      if isinstance(h, dict)]
-        sure = sum(1 for h in hypotheses
-                   if str(h.get("certainty")) == "sure")
-        unsure = len(hypotheses) - sure
-        log = self._run_log("Data/")
-        if log is not None:
-            log.record("interpretation", actor="chat", status=status,
-                       datasets=len(datasets),
-                       proposals=len(hypotheses), sure=sure,
-                       unsure=unsure, cache_hits=cache_hits,
-                       calls_made=calls)
-        if status == "no_readable_documents":
-            return ("no readable document was found, so the "
-                    "interpretation made zero model calls. Nothing was "
-                    "spent and the record is unchanged.")
-        if status == "model_call_failed":
-            return (f"the model call failed after {calls} call(s); "
-                    "nothing was applied and the shapes verdict stands.")
-        if status == "model_output_invalid":
-            return ("the model's answer did not fit the schema and was "
-                    f"refused whole after {calls} call(s); nothing was "
-                    "applied and the shapes verdict stands.")
-        if not hypotheses:
-            return (f"the model proposed nothing for {len(datasets)} "
-                    f"dataset(s) in {calls} call(s); the record is "
-                    "unchanged.")
-        if analyze is None:
-            analyze = _measure_with_static_check
-        try:
-            report = analyze(stata_dir, hypotheses)
-        except Exception as exc:
-            return (f"the measurement failed: {type(exc).__name__}: "
-                    f"{exc}. No proposal was recorded; the sidecars hold "
-                    "the unmeasured proposals.")
-        if report is None:
-            return (f"{len(hypotheses)} proposal(s) came back, but the "
-                    "static check module could not be loaded, so nothing "
-                    "was measured or recorded. The sidecars hold the "
-                    "unmeasured proposals.")
-        results = _measured_results(hypotheses, report)
-        recorded = record_interpretation_results(self.metadata_dir,
-                                                 results)
-        confirmed = sum(1 for r in results
-                        if r.get("outcome") == "confirmed")
-        rejected = len(results) - confirmed
-        parts = [
-            f"the interpretation proposed {len(hypotheses)} key(s) "
-            f"({sure} sure, {unsure} unsure) over {len(datasets)} "
-            "dataset(s).",
-            f"The static measurement confirmed {confirmed} and rejected "
-            f"{rejected}.",
-            recorded,
-            f"Model calls made: {calls}"
-            + (f"; {cache_hits} answer(s) came from the cache."
-               if cache_hits else "."),
-            "A confirmed proposal stays open until a Stata run proves "
-            "it. The detail is in dataset_interpretation.json and .md.",
-        ]
-        return _capped(" ".join(parts))
-
 
 def _normalize_pair(pair: str) -> str:
     """One canonical name for a pair, so 'a + b' and 'b + a' count together.
@@ -2963,20 +2760,12 @@ def _render_investigations_md(blob: dict, survey_id: str) -> str:
             lines.append(f"- hypothesis: {entry.get('hypothesis', '')}")
             lines.append(f"- evidence: {entry.get('evidence', '')}")
             lines.append(f"- recorded: {entry.get('recorded_utc', '')}")
-            if entry.get("source") == INTERPRETATION_SOURCE:
-                lines.append("- source: the interpretation step; the "
-                             "static check measured it, and it does not "
-                             "count against the per-pair bound")
-            elif entry.get("source") == AGENT_SOURCE:
-                lines.append("- source: the assembly agent; the static "
-                             "check measured it, and it does not count "
-                             "against the per-pair bound")
             if entry.get("override"):
                 lines.append("- recorded past the playbook bound, on an "
                              "explicit human override")
             if entry.get("measurement"):
-                # A confirmed interpretation entry carries a measurement
-                # but no outcome_utc yet: the note dates from the record.
+                # An entry can carry a measurement with no outcome_utc
+                # yet: the note then dates from the record.
                 when = (entry.get("outcome_utc")
                         or entry.get("recorded_utc", ""))
                 lines.append(f"- measured: {entry['measurement']} "
@@ -3054,223 +2843,6 @@ def _hypothesis_text(result: dict) -> str:
         text += f" (expected {expected})"
     return text
 
-
-def record_interpretation_results(metadata_dir, results,
-                                  source=INTERPRETATION_SOURCE) -> str:
-    """Write the model step's measured proposals into the record.
-
-    The module-level face of the investigation machinery, so the
-    pipeline can record without a chat session. Each item in
-    ``results`` is a hypothesis object (kind, left, right, left_key,
-    right_key, expected, certainty, evidence) plus what the static
-    measurement said about it: ``outcome`` is "confirmed" or
-    "rejected", and ``measurement`` is the honest report line.
-
-    ``source`` names the step that proposed the hypotheses:
-    "interpretation" (the default) or "agent". Every entry is stamped
-    with it, so a model entry never counts against the person's
-    per-pair bound. A rejected proposal closes as dead_end with the
-    measurement text. A confirmed one stays "not yet run" with the
-    measurement noted; only an F7 verify pass or a chat run closes it
-    verified. A confirmed_superseded proposal arrives here already
-    marked "confirmed" by _measured_results, so it is filed open. An
-    item with outcome "refused" (the running-id tripwire) is not
-    recorded and the reply routes it to a person. An item with no
-    measured outcome is not recorded, and the reply says how many were
-    left out.
-    """
-    metadata_dir = Path(metadata_dir)
-    source = str(source or INTERPRETATION_SOURCE)
-    items = [item for item in (results or []) if isinstance(item, dict)]
-    if not items:
-        return (f"the {source} had no measured proposals to record; "
-                f"{MERGE_INVESTIGATIONS_FILENAME} is unchanged.")
-    blob = _load_investigations_blob(
-        metadata_dir / MERGE_INVESTIGATIONS_FILENAME)
-    recorded = confirmed = rejected = skipped = refused = 0
-    for item in items:
-        outcome = str(item.get("outcome") or "").strip().lower()
-        pair_key = _normalize_pair(
-            f"{item.get('left') or ''} + {item.get('right') or ''}")
-        if outcome == "refused" and pair_key:
-            refused += 1
-            continue
-        if outcome not in ("confirmed", "rejected") or not pair_key:
-            skipped += 1
-            continue
-        home = None
-        for investigation in blob["investigations"]:
-            if investigation.get("pair") == pair_key:
-                home = investigation
-                break
-        if home is None:
-            home = {"pair": pair_key, "hypotheses": []}
-            blob["investigations"].append(home)
-        evidence = " ".join(str(item.get("evidence") or "").split())
-        measurement = " ".join(str(item.get("measurement") or "").split())
-        entry = {
-            "number": len(home["hypotheses"]) + 1,
-            "source": source,
-            "hypothesis": _hypothesis_text(item)[:600],
-            "evidence": (evidence or "the model cited no text")[:600],
-            "certainty": str(item.get("certainty") or "unsure"),
-            "recorded_utc": runlog.utc_now(),
-        }
-        if outcome == "rejected":
-            entry["outcome"] = "dead_end"
-            entry["measurement"] = (measurement
-                                    or "rejected by the static "
-                                       "measurement")[:600]
-            entry["outcome_utc"] = runlog.utc_now()
-            rejected += 1
-        else:
-            entry["outcome"] = "not yet run"
-            entry["measurement"] = (measurement
-                                    or "confirmed by the static "
-                                       "measurement; not yet proven by "
-                                       "a run")[:600]
-            confirmed += 1
-        home["hypotheses"].append(entry)
-        recorded += 1
-    if recorded:
-        _save_investigations_blob(metadata_dir, blob,
-                                  _survey_id_near(metadata_dir))
-    reply = (f"recorded {recorded} measured proposal(s) from the "
-             f"{source} in {MERGE_INVESTIGATIONS_FILENAME}: "
-             f"{confirmed} confirmed (open until a run proves them), "
-             f"{rejected} rejected (closed as dead ends).")
-    if refused:
-        reply += (f" {refused} proposal(s) were refused by the "
-                  "running-id tripwire and were not recorded; a person "
-                  "must decide.")
-    if skipped:
-        reply += (f" {skipped} item(s) carried no measured outcome and "
-                  "were not recorded.")
-    return reply
-
-
-def _short_name(value) -> str:
-    """One comparable dataset name: the file name, lower case, no .dta."""
-    name = Path(str(value or "")).name.lower()
-    return name[:-4] if name.endswith(".dta") else name
-
-
-CONTESTED_MEASUREMENT = ("confirmed by measurement; an edge on another "
-                         "key stands; a person must choose")
-REFUSED_MEASUREMENT = ("refused: the files look like append twins and "
-                       "the key looks like a running row number; a "
-                       "person must decide")
-
-
-def _key_words(value) -> list[str]:
-    """One comparable key list: each column name, lower case."""
-    return [str(column).strip().lower() for column in (value or [])]
-
-
-def _hyp_matches_listed(hypothesis: dict, listed: dict) -> bool:
-    """True when a contested or refused entry names this hypothesis.
-
-    The pair must match by short dataset name, and the key columns must
-    match case-insensitively, in either orientation. An entry with no
-    key on either side matches on the pair alone.
-    """
-    pair = {_short_name(hypothesis.get("left")),
-            _short_name(hypothesis.get("right"))}
-    if pair != {_short_name(listed.get("left")),
-                _short_name(listed.get("right"))}:
-        return False
-    hyp_left = _key_words(hypothesis.get("left_key"))
-    hyp_right = _key_words(hypothesis.get("right_key"))
-    listed_left = _key_words(listed.get("left_key"))
-    listed_right = _key_words(listed.get("right_key"))
-    if not (hyp_left or hyp_right or listed_left or listed_right):
-        return True
-    if _short_name(hypothesis.get("left")) == _short_name(
-            listed.get("left")):
-        return hyp_left == listed_left and hyp_right == listed_right
-    return hyp_left == listed_right and hyp_right == listed_left
-
-
-def _measured_results(hypotheses, report,
-                      accepted_sources=(INTERPRETATION_SOURCE,)
-                      ) -> list[dict]:
-    """Join each proposal with what the static measurement said.
-
-    Reads only what the interface contract promises: every edge in the
-    report carries found_by, and the report's hypotheses block carries
-    the honest lines. A proposal whose edge carries a found_by in
-    ``accepted_sources`` is confirmed; a proposal the block's
-    "contested" list records as confirmed_superseded is confirmed with
-    the note that another key stands; a proposal the "refused" list
-    records is marked "refused" and never rejected; every other
-    proposal is rejected. The line that names both files becomes the
-    measurement text, with an honest fallback when no line does.
-    """
-    if isinstance(accepted_sources, str):
-        accepted_sources = (accepted_sources,)
-    accepted = {str(source) for source in (accepted_sources or ())}
-    report = report if isinstance(report, dict) else {}
-    links = [link for link in (report.get("links") or [])
-             if isinstance(link, dict)]
-    appends = [entry for entry in (report.get("appends") or [])
-               if isinstance(entry, dict)]
-    block = report.get("hypotheses")
-    block = block if isinstance(block, dict) else {}
-    lines = [str(line) for line in (block.get("lines") or [])]
-    contested = [entry for entry in (block.get("contested") or [])
-                 if isinstance(entry, dict)
-                 and str(entry.get("result")) == "confirmed_superseded"]
-    refused = [entry for entry in (block.get("refused") or [])
-               if isinstance(entry, dict)]
-
-    def confirmed_by_edge(left: str, right: str) -> bool:
-        for link in links:
-            if str(link.get("found_by") or "") not in accepted:
-                continue
-            if {left, right} == {_short_name(link.get("a")),
-                                 _short_name(link.get("b"))}:
-                return True
-        for entry in appends:
-            if str(entry.get("found_by") or "") not in accepted:
-                continue
-            names = {_short_name(name)
-                     for name in (entry.get("members") or [])}
-            names |= {_short_name(entry.get(key))
-                      for key in ("a", "b") if entry.get(key)}
-            if {left, right} <= names:
-                return True
-        return False
-
-    results: list[dict] = []
-    for hypothesis in hypotheses or []:
-        if not isinstance(hypothesis, dict):
-            continue
-        left = _short_name(hypothesis.get("left"))
-        right = _short_name(hypothesis.get("right"))
-        named = next((line for line in lines
-                      if left in line.lower() and right in line.lower()),
-                     "")
-        entry = dict(hypothesis)
-        if any(_hyp_matches_listed(hypothesis, item) for item in refused):
-            entry["outcome"] = "refused"
-            entry["measurement"] = named or REFUSED_MEASUREMENT
-        elif any(_hyp_matches_listed(hypothesis, item)
-                 for item in contested):
-            # The contested-pair rule: a measured-qualifying key on a
-            # pair whose standing edge wins stays confirmed, so it is
-            # filed open and never as a dead end.
-            entry["outcome"] = "confirmed"
-            entry["measurement"] = CONTESTED_MEASUREMENT
-        else:
-            confirmed = confirmed_by_edge(left, right)
-            entry["outcome"] = "confirmed" if confirmed else "rejected"
-            entry["measurement"] = named or (
-                "confirmed by the static measurement; see "
-                "dataset_relationships.md" if confirmed else
-                "rejected by the static measurement; see "
-                "dataset_relationships.md")
-        results.append(entry)
-    return results
 
 
 def _summary_excerpt(text: str, limit: int = 6000) -> str:
@@ -3842,26 +3414,5 @@ def tool_schemas() -> list[dict]:
                 },
                 "required": ["pair", "number", "outcome", "measurement"],
             },
-        },
-        {
-            "name": "interpret_datasets",
-            "description": "Ask the model to read the survey's documents "
-                           "and propose merge or append keys, as a second "
-                           "opinion beside the static shape check. "
-                           "Billable: the person at the keyboard must "
-                           "type yes first, and the ceiling is one packet "
-                           "call for the whole survey plus the adapter's "
-                           "own repair budget. Every proposal is measured "
-                           "by the free static check before it is "
-                           "recorded; the measurement decides, never the "
-                           "model. Measured proposals land in "
-                           "merge_investigations.json tagged "
-                           "source=interpretation and never spend the "
-                           "person's per-pair hypothesis budget. Use only "
-                           "when the user explicitly asked for the "
-                           "interpretation or a second opinion on the "
-                           "dataset relationships.",
-            "input_schema": {"type": "object", "properties": {},
-                             "required": []},
         },
     ]

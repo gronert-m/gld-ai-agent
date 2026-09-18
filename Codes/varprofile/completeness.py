@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import category_labels
 import label_sources
 
 # Classification borrows the Stata profiler's name heuristics
@@ -142,7 +143,12 @@ def _refuses_value_labels(name: str) -> bool:
 
 
 def _normalise_values(mapping: dict) -> dict:
-    """Value-label keys as ints. SPSS hands them back as floats (9.0)."""
+    """Value-label keys as ints. SPSS hands them back as floats (9.0).
+
+    A label that only repeats its own value is dropped here, so the
+    variable counts as having no label for that category. See
+    :mod:`category_labels` for the rule.
+    """
     out = {}
     for key, text in (mapping or {}).items():
         try:
@@ -151,13 +157,14 @@ def _normalise_values(mapping: dict) -> dict:
             continue
         if number in (float("inf"), float("-inf")) or number != number:
             continue
-        if number == int(number):
+        if number == int(number) and not category_labels.is_value_as_label(
+                int(number), text):
             out[int(number)] = str(text)
     return out
 
 
 def _non_integer_keys(mapping: dict) -> list:
-    """The label keys `_normalise_values` cannot keep, as strings."""
+    """The label keys that are not integers, as strings."""
     out = []
     for key in (mapping or {}):
         try:
@@ -313,6 +320,8 @@ def profile_variables(frame: Any, meta: Any) -> list[VariableRecord]:
                 keys = {str(k).strip(): str(v)
                         for k, v in (raw_mapping or {}).items()
                         if not str(k).strip().lstrip("-").isdigit()}
+                # A string category labelled with its own text is unlabelled.
+                keys = category_labels.keep_real_labels(keys)
                 if keys:
                     string_map = keys
                     string_source = "the dataset's own value labels"
@@ -351,6 +360,8 @@ def _apply_exact(record: VariableRecord, var_label: str | None,
     higher in the order of trust.
     """
     gained = False
+    # A source that gives a category its own value back describes nothing.
+    mapping = category_labels.keep_real_labels(mapping)
 
     if record.needs_variable_label and var_label:
         record.proposed_variable_label = var_label

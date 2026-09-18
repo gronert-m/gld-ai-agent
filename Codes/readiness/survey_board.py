@@ -3,9 +3,8 @@
 
 The board answers "where does each survey stand" for one survey or for a
 contributor root that holds many. It reads the run logs, the doc-review
-reports, the completeness reports, and the relationships report. It makes
-no model call. It writes nothing into any survey. The only file it writes
-is board.md, into --out.
+reports and the completeness reports. It makes no model call. It writes
+nothing into any survey. The only file it writes is board.md, into --out.
 
 The board reads three kinds of state, and it names each honestly:
 
@@ -148,11 +147,11 @@ def last_run_entry(entries: list[dict[str, Any]],
                    check_name: str) -> dict[str, Any] | None:
     """The newest run entry of ONE named check, or None.
 
-    The data log holds run entries from two checks. "Data check" carries a
-    state and "Dataset relationships" carries none. The newest run entry
-    without the name filter can be a stateless relationships entry, which
-    would blank the data column. run_harmonization_prep.last_check_state
-    filters the same way for the same reason.
+    The data log holds run entries from more than one check, and an entry
+    can carry no state. The newest run entry without the name filter
+    would then blank the data column.
+    run_harmonization_prep.last_check_state filters the same way for the
+    same reason.
     """
     matches = [e for e in entries
                if e.get("kind") == "run" and e.get("check") == check_name]
@@ -225,27 +224,6 @@ def completeness_cell(metadata_dir: Path) -> str:
     if len(files) > 1:
         cell += f" across {len(files)} datasets"
     return cell
-
-
-def relationships_cell(metadata_dir: Path) -> str:
-    """Issues from the relationships report in the survey's metadata.
-
-    A relationships run asked through the mailbox writes its report into
-    the mailbox result folder, not into the survey. This cell therefore
-    shows the last local or prep run, and the column header says so.
-    """
-    status, report = load_json(metadata_dir / "dataset_relationships.json")
-    if status == "missing":
-        return "-"
-    if status == "unreadable":
-        return "unreadable right now"
-    issues = report.get("issues")
-    datasets = report.get("datasets")
-    n_issues = len(issues) if isinstance(issues, list) else 0
-    n_datasets = len(datasets) if isinstance(datasets, list) else 0
-    # "issue(s)" matches the run log's own counting style, "N file(s)".
-    return f"{n_issues} issue(s), {n_datasets} dataset(s)"
-
 
 
 def investigations_cell(metadata_dir: Path) -> str:
@@ -322,7 +300,6 @@ def newest_activity(metadata_dir: Path, docreview_dir: Path) -> str:
         return max(stamps)[:10]
     known = [
         metadata_dir / "data_check.json",
-        metadata_dir / "dataset_relationships.json",
         metadata_dir / "variable_completeness.json",
         metadata_dir / "waivers.json",
         docreview_dir / "doc_check_screen.json",
@@ -361,7 +338,6 @@ def read_survey(survey: Path) -> dict[str, str]:
         "doc": state_cell(doc_run),
         "actions": actions_cell(docreview_dir),
         "unresolved": completeness_cell(metadata_dir),
-        "relationships": relationships_cell(metadata_dir),
         "investigations": investigations_cell(metadata_dir),
         "waived": waived_cell(doc_run),
         "activity": newest_activity(metadata_dir, docreview_dir),
@@ -374,8 +350,8 @@ def build_board(paths: Iterable[Path | str]) -> list[dict[str, str]]:
 
     Each path can be one survey folder or a container that holds surveys,
     such as a contributor root. The rows are dicts with the keys survey,
-    data, doc, actions, unresolved, relationships, investigations,
-    waived, activity, and note. Every value is a string. This function only reads.
+    data, doc, actions, unresolved, investigations, waived, activity,
+    and note. Every value is a string. This function only reads.
     """
     rows: list[dict[str, str]] = []
     seen: set[Path] = set()
@@ -397,9 +373,8 @@ _COLUMNS = [
     ("doc", "doc"),
     ("actions", "doc actions"),
     ("unresolved", "labels"),
-    ("relationships", "relationships [1]"),
-    ("investigations", "merge inv. [3]"),
-    ("waived", "waived [2]"),
+    ("investigations", "merge inv. [2]"),
+    ("waived", "waived [1]"),
     ("activity", "last activity"),
 ]
 
@@ -412,12 +387,9 @@ _LEGEND = [
     '"unreadable right now" means a report file exists but does not parse. '
     "A run may be writing it. Look again after the run.",
     'A "-" cell means the file for that column does not exist.',
-    "[1] as of the last local or prep run. A relationships run asked "
-    "through the mailbox reports into the mailbox result folder, not "
-    "into the survey.",
-    "[2] as of the last doc run. A waiver whose file changed later is "
+    "[1] as of the last doc run. A waiver whose file changed later is "
     "void, and this count cannot see that.",
-    "[3] merge investigation pairs from merge_investigations.json. "
+    "[2] merge investigation pairs from merge_investigations.json. "
     '"open" means a recorded hypothesis has not yet run.',
 ]
 

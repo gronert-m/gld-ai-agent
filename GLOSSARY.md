@@ -33,44 +33,6 @@ report, a codebook. The document check names and files these.
 
 ## Keys and how datasets connect
 
-**Relationship classification.** A description of how named files relate,
-with evidence and questions for a human. It does not select keys or execute
-a dataset assembly. It can recommend a starting master and compare shared
-values using documented identifiers. Default prep stops at this review.
-
-- **Modular.** Files supply different parts of a questionnaire for the same
-  population, or supporting lookup information such as industry-code conversions
-  and geographic names. The report distinguishes these two kinds. This describes
-  a merge-type relationship without deciding how to perform the merge.
-- **Rotation panel.** Prep's repeat-interview category: documentation establishes
-  that the same people are interviewed more than once. The report must say when
-  an actual rotation schedule is unknown; repeated identifiers alone are not proof.
-- **Pooled cross-section.** Files contain distinct-person samples, such as separate
-  sex, age or interview-month samples. The split and its evidence must be stated;
-  different months alone do not prove that respondents differ.
-- **Combination.** More than one relationship type applies, with the member files
-  and evidence stated for each component. This can describe both merge-type and
-  append-type relationships without prescribing keys or an operation order.
-- **Uncertain.** Evidence is missing or conflicting. The report records what a
-  person needs to establish before deciding how to combine the files.
-
-**Recommended master.** The proposed starting dataset and the reason it was
-chosen: relevant content, comparable observation unit and population, then the
-stated variable-count, observation-count or period criterion. It is advisory;
-other samples and modules remain accounted for. Insufficient evidence means the
-choice is deferred.
-
-**Release flag.** A separate warning that a file may revise, duplicate or already
-combine other files. A documented release relationship is different from a
-measured check that all component records and variables were preserved. Neither
-flag automatically removes a source dataset.
-
-**Shared-variable comparison.** A local check of same-named columns after rows
-are aligned using documented identifiers. The report contains counts, definition
-conflicts and the scope of agreement, not individual values. Missing or ambiguous
-identifiers, unsupported alignment or limits leave the comparison unverified.
-Equal column names or labels alone do not establish agreement.
-
 **Key.** A column used to connect rows across datasets.
 
 - **Person id.** A key that is unique: one row per value. Example:
@@ -91,8 +53,8 @@ VALUES actually overlap. Every link carries its direction:
 side-by-side into one wider dataset.
 
 **Append group.** Datasets contributing additional observations, such as separate
-samples or interview periods. Their columns can differ. When assembly is requested,
-they stack into one longer dataset with the source of each observation retained.
+samples or interview periods. Their columns can differ. A person stacks them
+into one longer dataset and keeps the source of each observation.
 
 **Twin.** Two datasets with the same columns and the same people.
 A twin can represent either of these situations; answers help detect duplication,
@@ -108,14 +70,6 @@ renumbered panel). The evidence is who lives together: the ages and
 the yes-no codes of a household's members, taken as one picture.
 The warning never changes a verdict or a proposal. It adds one
 sentence, and a person decides.
-
-**Verdict.** What the legacy relationship scan proposes for each dataset.
-These are not the default classification categories:
-
-- **CONSIDER** — real survey content; keep it.
-- **SUPERSEDED** — a duplicate of a fuller file; set it aside.
-- **DISMISS** — not survey content (a code list, an extract).
-- **UNREADABLE** — the file could not be opened.
 
 **The GFFS.** The GLD Folder and File System, the naming convention
 every filed document follows: SURVEY_Prefix-Descriptor.extension
@@ -141,8 +95,8 @@ changes anything by itself; a person reads it and agrees or not.
   saved as `proposed_actions.json`, so "do proposed action 2" always
   means the same thing to the person and to the agent.
 - **The do-file proposal.** A Stata script the pipeline writes
-  (`DatasetAssembly_PROPOSED.do`, `apply_labels_PROPOSED.do`). The
-  saving line is switched off; a person runs it only after reading.
+  (`apply_labels_PROPOSED.do`, `apply_labels_FROM_DOCS_PROPOSED.do`).
+  The saving line is switched off; a person runs it only after reading.
 
 **Label choice.** The proposed workbook labels are offered as one
 numbered list, grouped per dataset. For each group a person types
@@ -210,6 +164,17 @@ run request rooted at a contributor folder.
 **The gate.** `harmonization-prep` refuses to run until the logs say
 the data check and the document check both ended clean. `--force`
 overrides it, on the person's responsibility.
+
+## What a label is
+
+**Variable label.** The one-line description of a column.
+
+**Category label.** The text that says what one coded value means. A label
+that only repeats its own value is not a label: the value `01` with the label
+`01` counts as MISSING, and so does the value `01` with the label `1`. The
+comparison strips the white space at both ends, ignores capitals, and reads
+both sides as numbers when both sides are numbers. Prep counts the categories
+with and without a label. It never asks a model to write one.
 
 ## The label sources, in order of trust
 
@@ -316,13 +281,6 @@ into real folders, and do-file chains are refused; the run is
 confined to a scratch folder under `Work`; the whole survey tree is
 inventoried before and after; and the log records everything.
 
-**Verification pass (legacy).** The earlier free step after the static
-relationship check: a twin do-file (`DatasetAssembly_VERIFY.do`) runs the proposed
-merges against the real data with all saves off and prints one
-`VERIFY` line per step. The pass reads those lines back and reports
-"verified: N matched, M master-only, K using-only", or the exact
-Stata error. Recorded in `assembly_verification.json`.
-
 **Merge investigation.** The bounded hunt for a connection the static
 check could not see. Each idea (a hypothesis) is written into
 `merge_investigations.json` BEFORE it runs, with evidence that is not
@@ -335,92 +293,3 @@ pair without an explicit human override.
 investigation (`Environment Prepping/merge_investigation_playbook.md`):
 when to start, what to measure first, how to record a hypothesis, and
 when to stop.
-
-
-## Dataset interpretation
-
-**Interpretation step (legacy).** One billable model call per survey: the
-model reads the survey's documents and the datasets' metadata (never
-a data value) and proposes what each dataset is and how the datasets
-relate. Recorded in `dataset_interpretation.json` and `.md`. Default prep now
-uses relationship classification instead; `--interpret-live` is a compatibility
-alias for that new step.
-
-**Hypothesis measurement.** The code's check of a proposed key: it
-reads only the named key columns, canonicalizes them, and applies
-the same bars as the shape check (overlap, uniqueness, measured
-cardinality). A proposal that fails creates no merge and leaves one
-honest line. The measured cardinality always wins over the model's
-expectation.
-
-**Provenance.** Every relationship edge names how it was found:
-`shapes` (the value-shape check), `suffix_stems` (the free pass over
-per-file suffixed names), or `interpretation` (proposed by the model,
-confirmed by measurement). The do-file comments carry the same words.
-
-## Dataset assembly and GLD variable matching
-
-**Relationship agent (assembly).** The separately requested model session that identifies each dataset's module,
-observation unit, population and period, then proposes how the files fit
-together. It can inspect profiles and documents and request local tests. It
-receives descriptions and aggregate results rather than respondent rows. Its
-plan and issues are recorded in `relationship-plan.json` and `.md`, and its
-session outcome is in `relationship-agent.json`.
-
-**Named group.** In classification, related files with a descriptive name,
-relationship type and evidence. In an explicit assembly plan, a named group is
-a merge, append or activity-reshape step. Its inputs
-can be raw files or earlier groups, so a plan can merge the modules for each
-month before appending the monthly results.
-
-**Assembly plan.** The ordered list of groups, source decisions and final
-outputs. A ready preview means the plan passed local checks; it is not proof
-that files were saved. The executor rechecks the plan and writes actual
-assembled datasets under Work, leaving raw data unchanged.
-
-**Assembly manifest.** `assembly-manifest.json` records publication status,
-output locations, rows and columns, merge counts, content hashes and source
-history. Only `assembled` means this run published checked outputs. A hash is
-a content fingerprint used to detect changes between reading and publication.
-
-**Source lineage.** The record of which raw files and columns contributed to
-an assembled column. An appended column can have several contributors; a
-renamed column retains its original name in this record.
-
-**Applicability pass.** The GLD variable search after assembly. Each output
-gets an independent search using its actual names, labels, category definitions
-and profile summaries, with completed workbook labels linked through source history. The proposals are recorded under
-`metadata/assembled-applicability/` and in a separate workbook for review.
-`assembled-applicability.md` summarizes all outputs. A match in one output does
-not end the search in another output or decide which raw datasets to retain.
-
-**Journal.** `relationship-agent-journal.json` records tool calls as they
-finish, preserving the investigation if planning stops. The agent must preview
-a complete plan successfully before submitting the unchanged plan. Unresolved
-or blocked plans remain visible and cannot feed GLD matching.
-
-The earlier `assembly_agent.json`, `assembly_agent_journal.json` and top-level
-`variable_applicability.json` belong to the legacy workflow. Default classification
-retires previous assembly success and excludes those reports from the current
-mailbox result and chat. It preserves existing assembled datasets and the
-assembly do-file; it does not run a fallback assembly scan.
-
-
-**Person-period identity.** The person identifier together with the actual month,
-wave or interview period needed to distinguish repeat observations of that person.
-
-**Population reconciliation.** A local check that the assembled identities match
-the union of the declared raw population sources, with no missing or extra people.
-
-**Activity reshape.** Putting multiple activity/job records into separate columns
-within each person or person-period, preserving the activity identifiers and values.
-
-**Combined-file coverage check.** Comparing each component's identities and required
-nonmissing values with a proposed combined export before replacing the component.
-
-**Workbook metadata overlay.** Using workbook labels, source and review status to
-interpret columns without writing those labels into the underlying datasets.
-
-**Stata reproduction receipt.** `assembly-stata.json` records whether the do-file
-was generated, actually verified against Python outputs, failed, or is no longer
-current. Generation alone is not verification.

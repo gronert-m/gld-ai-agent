@@ -29,14 +29,14 @@ in order. Nothing else belongs in it.
                      write tools (waive, rename, move) that each wait for a
                      typed yes
 
-VARIABLE COMPLETENESS, LABEL PROPOSALS AND DATASET RELATIONSHIPS ARE A
-SEPARATE COMMAND, harmonization-prep, run independently and by hand once
-this one has come out clear. A label gap or an unsettled merge plan is
-not an answer to the readiness question, and mixing the two meant a
-survey with perfect data and documents still read as unfinished because
-forty variables had no label. harmonization-prep reads this command's own
-logs to make sure it never profiles a dataset still mid-conversion or
-labels a survey whose documents were never filed.
+THE VARIABLE AND CATEGORY PROFILE, THE LABEL CHECK AND THE VARIABLE
+LABELS ARE A SEPARATE COMMAND, harmonization-prep, run independently and
+by hand once this one has come out clear. A label gap is not an answer to
+the readiness question, and mixing the two meant a survey with perfect
+data and documents still read as unfinished because forty variables had
+no label. harmonization-prep reads this command's own logs to make sure
+it never profiles a dataset still mid-conversion or labels a survey whose
+documents were never filed.
 
 Everything this run produces lands in ONE place inside the survey:
 
@@ -1078,8 +1078,9 @@ def closing_lines(doc_items: list[str], data_items: list[str],
     because the doc check gates more of the downstream work.
     """
     if not doc_items and not data_items:
-        return [(f"next: harmonization-prep {survey} for variable "
-                 "completeness, labels and dataset relationships", "dim")]
+        return [(f"next: harmonization-prep {survey} for the variable and "
+                 "category profile, the label check and the variable "
+                 "labels", "dim")]
     lines: list[tuple[str, str]] = []
     if doc_items:
         lines.append(("Not ready for harmonization-prep. Please review the "

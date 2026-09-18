@@ -134,7 +134,7 @@ class WatcherCase(unittest.TestCase):
                 with self.subTest(flag=flag, consent=consent):
                     status = watcher.run_request(self.write_request(
                         command="harmonization-prep", args=[flag],
-                        billable_ok=["labels", "interpretation"], file_changes_ok=consent),
+                        billable_ok=["labels"], file_changes_ok=consent),
                         runner=lambda *a, **k: self.fail("must not run"))
                     self.assertIn("file_changes_ok", status["refused"])
             seen = []

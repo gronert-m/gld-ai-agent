@@ -88,13 +88,13 @@ def test_non_windows_files_are_useful_without_sleep_or_process_claims(repo, monk
     status.write_text(json.dumps({"state": "running", "pid": 47700,
                                   "command": ["python", "--password=do-not-disclose"]}))
     console = status.with_name("console.log")
-    console.write_text("=== relationships ===\n", encoding="utf-8")
+    console.write_text("=== summary ===\n", encoding="utf-8")
     before = {path: (path.stat().st_size, path.stat().st_mtime_ns) for path in (log, status, console)}
     result = diagnostic.collect_snapshot(repo, RUN)
     assert result["exit_code"] == 0
     assert result["processes"]["availability"] == "unavailable"
     assert result["scheduled_task"] is None
-    assert "relationships" in result["console"]
+    assert "summary" in result["console"]
     watcher = next(item for item in result["files"] if item["path"] == "runs/watcher.log")
     assert watcher["text"].splitlines() == [f"line {i}" for i in range(40, 100)]
     assert watcher["truncated"]
@@ -200,15 +200,15 @@ def test_metadata_uses_validated_request_and_stats_only(repo, tmp_path, monkeypa
     survey = tmp_path / "AAA_2020_LFS"
     metadata = survey / "AAA_2020_LFS_V01_M_V01_A_GLD/Work/harmonization-readiness/metadata"
     metadata.mkdir(parents=True)
-    hypothesis = metadata / "interpretation_hypotheses.json"
-    hypothesis.write_text("private contents must not be read")
+    report = metadata / "variable_completeness.json"
+    report.write_text("private contents must not be read")
     (repo / "runs/requests" / f"{RUN}.json").write_text(json.dumps({"id": RUN, "survey": str(survey)}))
     result = diagnostic.collect_snapshot(repo, RUN, 0)
-    record = next(row for row in result["files"] if row["path"] == str(hypothesis))
-    assert record["available"] and record["bytes"] == hypothesis.stat().st_size
+    record = next(row for row in result["files"] if row["path"] == str(report))
+    assert record["available"] and record["bytes"] == report.stat().st_size
     assert "text" not in record
     assert "private contents" not in json.dumps(result)
-    assert not (metadata / "dataset_relationships.json").exists()
+    assert not (metadata / "label-summary.md").exists()
 
 
 def test_top_level_metadata_inventory_is_bounded(repo, tmp_path, monkeypatch):
@@ -396,7 +396,7 @@ def test_actual_powershell_script_runs_in_constrained_language_with_fixture_proc
     rows = [row(101, 100, own, "pythön日本語.exe"),
             row(100, 1, r"python Codes\remote\watch_and_run.py"),
             row(102, 101, r"StataMP-64.exe -b do verify.do", "StataMP-64.exe"),
-            row(103, 101, f'python "{repo}\\Codes\\relationships\\dataset_relationships.py"'),
+            row(103, 101, f'python "{repo}\\Codes\\varprofile\\build_profiles.py"'),
             row(200, 1, r"python C:\GLD\repo-extra\Codes\readiness\run_harmonization_prep.py"),
             row(201, 1, r"python C:\other\Codes\remote\watch_and_run.py"),
             row(202, 1, f'python "prefix{repo}\\Codes\\readiness\\run_harmonization_prep.py"'),

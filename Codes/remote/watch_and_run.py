@@ -125,9 +125,6 @@ def _launchers() -> dict[str, list[str]]:
         "harmonization-prep":
             [sys.executable,
              str(codes / "readiness" / "run_harmonization_prep.py")],
-        "dataset-relationships":
-            [sys.executable,
-             str(codes / "relationships" / "dataset_relationships.py")],
         "survey-board":
             [sys.executable,
              str(codes / "readiness" / "survey_board.py")],
@@ -153,13 +150,12 @@ MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts", "set-watch-interval", "setu
 
 # These commands have no chat, so --no-chat would be an unknown
 # argument and an instant error.
-NO_CHAT_EXEMPT = frozenset({"dataset-relationships", "survey-board", "verify-folder-alias", "profile-identity-check"}) \
-    | MAINTENANCE_COMMANDS
+NO_CHAT_EXEMPT = frozenset({"survey-board", "verify-folder-alias",
+                            "profile-identity-check"}) | MAINTENANCE_COMMANDS
 
 # These commands get an --out folder inside the result, so their own
 # reports ride back with the console.
-OUT_SUBDIR = {"dataset-relationships": "relationships",
-              "survey-board": "board"}
+OUT_SUBDIR = {"survey-board": "board"}
 
 # Under --status-only the --out folder goes under this name inside the
 # result. The .gitignore line runs/results/**/local_reports/ keeps it
@@ -180,16 +176,12 @@ NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board", "verify-fol
 # stays off this list. A flag with a value glued on ("--x=y") is
 # judged by the name before the "=".
 #
-# --verify-assembly is on prep's list because the verification run is
-# free and writes only reports under Work: no model call, no change to
-# the survey's data or documents. The same doctrine admits prep's
-# --force, which only overrides the readiness gate.
+# Prep's --force is on the list because it only overrides the readiness
+# gate: it makes no model call and changes nothing outside Work.
 ALLOWED_REQUEST_FLAGS = {
     "harmonization-readiness": frozenset({"--no-chat", "--no-docs"}),
     "harmonization-prep": frozenset({"--no-chat", "--force",
-                                     "--verify-assembly", "--profiles-only",
-                                     "--no-classify", "--no-interpret"}),
-    "dataset-relationships": frozenset(),
+                                     "--profiles-only", "--no-labels"}),
     "survey-board": frozenset(),
     "setup-shortcuts": frozenset(),
     "set-watch-interval": frozenset({"--minutes", "--check"}),
@@ -212,14 +204,9 @@ def _identity_args_error(request: dict, extra: list[str]) -> str | None:
 # author and a date the way a typed yes has a keyboard. These flags
 # never join ALLOWED_REQUEST_FLAGS; the recorded consent is the only
 # door.
-BILLABLE_FLAGS = {"--labels-live": "labels",
-                  "--classify-live": "classification",
-                  "--interpret-live": "interpretation",
-                  "--applicability-live": "applicability",
-                  "--assemble-live": "assembly"}
+BILLABLE_FLAGS = {"--labels-live": "labels"}
 WORKBOOK_CHANGE_FLAGS = {"--fresh-workbook": "fresh-workbook",
-                         "--apply-proposed-labels": "apply-proposed-labels",
-                         "--write-assembly": "write-assembly"}
+                         "--apply-proposed-labels": "apply-proposed-labels"}
 
 
 def _recorded_consents(request: dict, field: str) -> set[str]:
@@ -233,8 +220,6 @@ def _allowed_flags(request: dict) -> frozenset:
     consented = _recorded_consents(request, "billable_ok")
     extra = {flag for flag, kind in BILLABLE_FLAGS.items()
              if kind in consented}
-    if request.get("command") != "harmonization-prep":
-        extra.discard("--classify-live")
     if request.get("command") == "harmonization-prep":
         changes = _recorded_consents(request, "file_changes_ok")
         extra.update(flag for flag, kind in WORKBOOK_CHANGE_FLAGS.items() if kind in changes)
@@ -244,54 +229,17 @@ def _allowed_flags(request: dict) -> frozenset:
 # Reports worth carrying back beside the console output. Metadata about
 # the survey (names, counts, verdicts), never the data itself.
 ARTIFACT_NAMES = ("data_log.md", "doc_log.md", "data_check.md",
-                  "dataset_relationships.md", "variable_completeness.md",
+                  "variable_completeness.md",
                   "proposed_actions.json", "stata_input_preparation.md",
                   "review_table.md", "doc_check_screen.json",
                   "run_all.log", "variable_completeness.json",
-                  "dataset_relationships.json",
                   "document_label_proposals.json",
                   "document_label_proposals.md",
                   "label-summary.md",
                   "apply_labels_FROM_DOCS_PROPOSED.do",
                   "apply_labels_PROPOSED.do",
-                  "DatasetAssembly_PROPOSED.do",
-                  "assembly_verification.json",
-                  "assembly_verification.md",
-                  "DatasetAssembly_VERIFY.do",
                   "merge_investigations.json",
-                  "merge_investigations.md",
-                  "dataset_interpretation.json",
-                  "dataset_interpretation.md",
-                  "variable_applicability.json",
-                  "variable_applicability.md",
-                  "relationship-classification.json", "relationship-classification.md",
-                  "relationship-classification-journal.json",
-                  "relationship-plan.json", "relationship-plan.md",
-                  "relationship-agent.json", "relationship-agent-journal.json",
-                  "assembly-plan.json", "assembly-plan.md", "assembly-manifest.json", "DatasetAssembly.do", "assembly-stata.json", "assembly-stata.md",
-                  "assembled-applicability.json", "assembled-applicability.md",
-                  "assembly_lineage.md",
-                  "assembly_agent.json",
-                  "assembly_agent.md",
-                  "agent_hypotheses.json")
-
-# Default prep classifies relationships only. A prior assembly may remain in
-# the survey folder, but its reports must not travel as this request's work.
-ASSEMBLY_ARTIFACT_NAMES = frozenset({
-    "dataset_relationships.json", "dataset_relationships.md",
-    "DatasetAssembly_PROPOSED.do", "DatasetAssembly_VERIFY.do",
-    "assembly_verification.json", "assembly_verification.md",
-    "merge_investigations.json", "merge_investigations.md",
-    "dataset_interpretation.json", "dataset_interpretation.md",
-    "variable_applicability.json", "variable_applicability.md",
-    "relationship-plan.json", "relationship-plan.md",
-    "relationship-agent.json", "relationship-agent-journal.json",
-    "assembly-plan.json", "assembly-plan.md", "assembly-manifest.json",
-    "DatasetAssembly.do", "assembly-stata.json", "assembly-stata.md",
-    "assembled-applicability.json", "assembled-applicability.md",
-    "assembly_lineage.md", "assembly_agent.json", "assembly_agent.md",
-    "agent_hypotheses.json",
-})
+                  "merge_investigations.md")
 
 
 # ---------------------------------------------------------------------
@@ -1203,8 +1151,6 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
     launcher = _launchers().get(str(request.get("command") or ""))
     survey = Path(str(request.get("survey") or ""))
     extra = [str(a) for a in (request.get("args") or [])]
-    if request.get("command") == "harmonization-prep":
-        status["prep_mode"] = "assembly" if "--assemble-live" in extra else "classification"
     if launcher is None:
         status["exit_code"] = None
         status["refused"] = (f"{request.get('command')!r} is not a command "
@@ -1252,8 +1198,7 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
         try:
             # The child learns its whole time budget from the
             # environment, so a long step near the end of the window
-            # (the assembly verification) can skip itself honestly
-            # instead of being killed mid-run.
+            # can skip itself honestly instead of being killed mid-run.
             env = {**os.environ,
                    "GLD_RUN_TIMEOUT_SECONDS": str(timeout_seconds)}
             if streamed:
@@ -1294,16 +1239,14 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
                         observer({"stage": "collecting reports",
                                   "elapsed_seconds": time.monotonic() - capture_started})
                     collecting()
-                    _copy_artifacts(survey, out_dir, on_progress=collecting,
-                                    classification_only=status.get("prep_mode") == "classification")
+                    _copy_artifacts(survey, out_dir, on_progress=collecting)
                 else:
                     try:
                         write_status(out_dir, status)
                     except OSError as exc:
                         _say(f"{status['id']}: report-collection status could not be saved: "
                              f"{type(exc).__name__}: {exc}; keeping the observed child exit.", err=True)
-                    _copy_artifacts(survey, out_dir,
-                                    classification_only=status.get("prep_mode") == "classification")
+                    _copy_artifacts(survey, out_dir)
         else:
             local = out_dir / "console.local.log"
             if not streamed:
@@ -1315,27 +1258,21 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
                                    + str(reports))
 
 
-def _copy_artifacts(survey: Path, out_dir: Path, on_progress=None, *,
-                    classification_only: bool = False) -> None:
+def _copy_artifacts(survey: Path, out_dir: Path, on_progress=None) -> None:
     """Copy the run's own reports beside the console output."""
     # Prep has already released its temporary drive. Use a fresh mapping
     # so reports it wrote through short paths can still be read here.
     with short_output_path(survey) as source:
-        _copy_artifacts_from(source, out_dir, on_progress,
-                             classification_only=classification_only)
+        _copy_artifacts_from(source, out_dir, on_progress)
 
 
-def _copy_artifacts_from(survey: Path, out_dir: Path, on_progress=None, *,
-                         classification_only: bool = False) -> None:
+def _copy_artifacts_from(survey: Path, out_dir: Path, on_progress=None) -> None:
     artifacts = out_dir / "artifacts"
     copied: dict[Path, Path] = {}
     last_progress = time.monotonic()
     # Yield files as they are found; sorting first hides all progress until
     # the entire (possibly cloud-backed) survey has been traversed.
     for path in survey.rglob("*"):
-        if classification_only and (path.name in ASSEMBLY_ARTIFACT_NAMES
-                                    or "assembled-applicability" in path.relative_to(survey).parts):
-            continue
         if on_progress and time.monotonic() - last_progress >= 1:
             on_progress()
             last_progress = time.monotonic()

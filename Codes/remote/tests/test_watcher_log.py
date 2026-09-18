@@ -585,8 +585,7 @@ class StatusOnlyReportsCase(LogCase):
         def child(command, **kwargs):
             return mock.Mock(returncode=0, stdout="", stderr="")
 
-        for command, subdir in (("dataset-relationships", "relationships"),
-                                ("survey-board", "board")):
+        for command, subdir in (("survey-board", "board"),):
             with self.subTest(command=command):
                 local_id, pushed_id = f"{command}-local", f"{command}-pushed"
                 status = watcher.run_request(
@@ -704,11 +703,10 @@ class StatusOnlyLeakCase(unittest.TestCase):
             for name in ("status.json", "console.log", "watcher.log",
                          "console.local.log", "watcher.local.log"):
                 (result / name).write_text("x\n", encoding="utf-8")
-            for folder in (result / "relationships",
-                           result / watcher.LOCAL_REPORTS / "relationships"):
+            for folder in (result / "board",
+                           result / watcher.LOCAL_REPORTS / "board"):
                 folder.mkdir(parents=True)
-                (folder / "dataset_relationships.md").write_text(
-                    "x\n", encoding="utf-8")
+                (folder / "board.md").write_text("x\n", encoding="utf-8")
         git(repo, "add", str(repo / "runs" / "results"))
         return git(repo, "diff", "--cached", "--name-only").split()
 
@@ -717,7 +715,7 @@ class StatusOnlyLeakCase(unittest.TestCase):
                                   ids=("r1", "THA/r1"))
         for run_id in ("r1", "THA/r1"):
             for name in ("status.json", "console.log", "watcher.log",
-                         "relationships/dataset_relationships.md"):
+                         "board/board.md"):
                 self.assertIn(f"runs/results/{run_id}/{name}", staged)
             for name in ("console.local.log", "watcher.local.log"):
                 self.assertNotIn(f"runs/results/{run_id}/{name}", staged)
@@ -737,7 +735,7 @@ class StatusOnlyLeakCase(unittest.TestCase):
                              if watcher.LOCAL_REPORTS not in line) + "\n"
         staged = self.staged_with(stripped)
         self.assertIn(f"runs/results/r1/{watcher.LOCAL_REPORTS}/"
-                      "relationships/dataset_relationships.md", staged,
+                      "board/board.md", staged,
                       "the reports check has teeth")
 
     def test_git_add_of_the_results_folder_skips_the_local_logs(self):
@@ -1050,29 +1048,27 @@ class RealGitShippingCase(unittest.TestCase):
             if "--out" in command:
                 out = Path(command[command.index("--out") + 1])
                 out.mkdir(parents=True, exist_ok=True)
-                (out / "dataset_relationships.md").write_text(
+                (out / "board.md").write_text(
                     "| a.dta | 10 rows |\n", encoding="utf-8")
             return mock.Mock(returncode=0, stdout="child says hello\n",
                              stderr="")
 
-        self.mac_request("r1", command="dataset-relationships")
+        self.mac_request("r1", command="survey-board")
         self.assertEqual(0, self.tick("--status-only", child=writer))
         files = git(self.bare, "ls-tree", "-r", "--name-only",
                     "main").split()
         self.assertIn("runs/results/r1/status.json", files)
-        self.assertEqual([], [f for f in files
-                              if f.endswith("dataset_relationships.md")])
+        self.assertEqual([], [f for f in files if f.endswith("board.md")])
         self.assertTrue((self.laptop / "runs" / "results" / "r1"
-                         / watcher.LOCAL_REPORTS / "relationships"
-                         / "dataset_relationships.md").exists())
+                         / watcher.LOCAL_REPORTS / "board"
+                         / "board.md").exists())
 
         # A normal tick still pushes the reports.
-        self.mac_request("r2", command="dataset-relationships")
+        self.mac_request("r2", command="survey-board")
         self.assertEqual(0, self.tick(child=writer))
         files = git(self.bare, "ls-tree", "-r", "--name-only",
                     "main").split()
-        self.assertIn("runs/results/r2/relationships/"
-                      "dataset_relationships.md", files)
+        self.assertIn("runs/results/r2/board/board.md", files)
 
     def test_a_marker_that_cannot_be_replaced_makes_no_commit(self):
         self.break_pull()

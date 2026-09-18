@@ -186,8 +186,8 @@ class TestDocPendingItems(unittest.TestCase):
 
 
 class TestClosingLines(unittest.TestCase):
-    NEXT = ("next: harmonization-prep GEO_2024_LFS for variable "
-            "completeness, labels and dataset relationships")
+    NEXT = ("next: harmonization-prep GEO_2024_LFS for the variable and "
+            "category profile, the label check and the variable labels")
 
     def test_both_settled_prints_the_next_line_exactly_as_today(self):
         lines = run_readiness.closing_lines([], [], "GEO_2024_LFS")

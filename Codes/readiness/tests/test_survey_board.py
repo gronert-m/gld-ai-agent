@@ -107,10 +107,6 @@ class BoardTestCase(unittest.TestCase):
         (metadata / "variable_completeness.json").write_text(json.dumps({
             "counts": {"variables": 61, "unresolved": 5},
         }), encoding="utf-8")
-        (metadata / "dataset_relationships.json").write_text(json.dumps({
-            "datasets": [{"verdict": "CONSIDER"}, {"verdict": "DISMISS"}],
-            "issues": ["overlap", "supersession"],
-        }), encoding="utf-8")
         return survey
 
     def multi_dataset_survey(self) -> Path:
@@ -150,7 +146,6 @@ class TestThreeSurveys(BoardTestCase):
         self.assertEqual("PROCEED", full["doc"])
         self.assertEqual("2 proposed, 1 HR", full["actions"])
         self.assertEqual("5 unresolved", full["unresolved"])
-        self.assertEqual("2 issue(s), 2 dataset(s)", full["relationships"])
         self.assertEqual("3", full["waived"])
         self.assertEqual("2026-09-02", full["activity"])
 
@@ -163,8 +158,7 @@ class TestThreeSurveys(BoardTestCase):
         bare = by_name["ZWE_2019_LFS"]
         self.assertEqual("never run", bare["data"])
         self.assertEqual("never run", bare["doc"])
-        for key in ("actions", "unresolved", "relationships",
-                    "waived", "activity"):
+        for key in ("actions", "unresolved", "waived", "activity"):
             self.assertEqual("-", bare[key])
 
     def test_the_rendered_board_carries_every_survey(self) -> None:
@@ -241,15 +235,17 @@ class TestWorkResolver(BoardTestCase):
 class TestLogColumns(BoardTestCase):
     """The state columns filter run entries by check name."""
 
-    def test_a_relationships_entry_does_not_blank_the_data_state(self) -> None:
-        # The data log holds run entries from two checks, and the
-        # Dataset relationships entry carries no state. The newest run
-        # entry without the name filter would blank the data column.
+    def test_a_stateless_entry_does_not_blank_the_data_state(self) -> None:
+        # The data log holds run entries from more than one check, and an
+        # entry can carry no state. The newest run entry without the name
+        # filter would blank the data column. The stateless entry here is
+        # a conversion; it used to be a Dataset relationships entry,
+        # whose check no longer exists.
         survey = self.make_survey("THA_2003_LFS-Q1")
         metadata = self.metadata_dir(survey)
         write_jsonl(metadata / "data_log.jsonl", [
             run_entry("Data check", "2026-09-01T10:00:00Z", state="OK"),
-            run_entry("Dataset relationships", "2026-09-03T10:00:00Z",
+            run_entry("Nesstar conversion", "2026-09-03T10:00:00Z",
                       files=2, issues=1),
         ])
         row = survey_board.read_survey(survey)
@@ -322,13 +318,13 @@ class TestUnreadableFiles(BoardTestCase):
         row = survey_board.read_survey(survey)
         self.assertEqual("unreadable right now", row["unresolved"])
 
-    def test_a_truncated_relationships_file_reads_unreadable(self) -> None:
+    def test_a_truncated_investigations_file_reads_unreadable(self) -> None:
         survey = self.make_survey("THA_2003_LFS-Q1")
         metadata = self.metadata_dir(survey)
-        (metadata / "dataset_relationships.json").write_text(
+        (metadata / "merge_investigations.json").write_text(
             "[1, 2", encoding="utf-8")
         row = survey_board.read_survey(survey)
-        self.assertEqual("unreadable right now", row["relationships"])
+        self.assertEqual("unreadable right now", row["investigations"])
 
 
 class TestSurveyDetection(BoardTestCase):
@@ -403,7 +399,7 @@ class TestCli(BoardTestCase):
         self.assertEqual(["board.md"], [p.name for p in out.iterdir()])
         text = (out / "board.md").read_text(encoding="utf-8")
         self.assertIn("THA_2003_LFS-Q1", text)
-        self.assertIn("as of the last local or prep run", text)
+        self.assertIn("as of the last doc run", text)
         self.assertIn("as of the last doc run", text)
 
     def test_main_accepts_and_ignores_no_chat(self) -> None:
@@ -472,9 +468,9 @@ class TestInvestigationsColumn(BoardTestCase):
             ]}), encoding="utf-8")
         text = survey_board.render_board(
             survey_board.build_board([survey]))
-        self.assertIn("merge inv. [3]", text)
+        self.assertIn("merge inv. [2]", text)
         self.assertIn("1 verified", text)
-        self.assertIn("[3] merge investigation pairs", text)
+        self.assertIn("[2] merge investigation pairs", text)
 
 
 if __name__ == "__main__":

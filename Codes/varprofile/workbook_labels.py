@@ -137,6 +137,9 @@ def load_proposals(paths: Iterable[Path | str], *,
     datasets; an exact recovery must carry source evidence for the filled field.
     Source-backed string mappings are independent of resolution_kind because
     they describe categories without resolving the separate need for encoding.
+    A model report contributes variable labels only. A category label reaches
+    values from an exact source alone, so an old report that still carries
+    proposed_value_labels in a model bucket adds nothing.
     """
     exact_reports = _read_reports(exact_paths)
     model_reports = _read_reports(paths)
@@ -211,12 +214,9 @@ def load_proposals(paths: Iterable[Path | str], *,
                 label = entry.get("proposed_variable_label")
                 if label:
                     variables.setdefault((dataset, name), (str(label), certainty))
-                mapping = entry.get("proposed_value_labels")
-                if isinstance(mapping, dict):
-                    for code, value_label in mapping.items():
-                        if value_label:
-                            values.setdefault((dataset, name, _code(code)),
-                                              (str(value_label), certainty))
+                # A model proposes variable labels only. The proposal schema
+                # allows no category label, so a report that carries one comes
+                # from a run before that rule and this function ignores it.
     return {"variables": variables, "values": values,
             "collided_datasets": sorted(collided), "exact_sources": sources,
             "value_kinds": value_kinds}

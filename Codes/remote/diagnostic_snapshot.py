@@ -37,7 +37,6 @@ $roles = @{
  'Codes\remote\watch_and_run.py' = 'watcher'
  'Codes\readiness\run_harmonization_prep.py' = 'harmonization-prep'
  'Codes\readiness\run_readiness.py' = 'harmonization-readiness'
- 'Codes\relationships\dataset_relationships.py' = 'dataset-relationships'
 }
 Write-Output 'Reading process inventory'
 $all = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CommandLine,CreationDate,KernelModeTime,UserModeTime,WorkingSetSize)
@@ -246,7 +245,8 @@ def _metadata_files(repo: Path, run_id: str) -> tuple[list, list]:
         base = sorted(children)[-1] if children else survey
         relative = "Work/harmonization-readiness/metadata/"
         files = [_file(base, relative + name, metadata_only=True) for name in (
-            "interpretation_hypotheses.json", "dataset_relationships.json", "assembly_verification.json")]
+            "variable_completeness.json", "label-summary.md",
+            "document_label_proposals.json")]
         for record in files:
             record["scope"] = "survey metadata timestamps only"
             record["path"] = str(base / record["path"])

@@ -163,9 +163,21 @@ class TestCategoricalRows(unittest.TestCase):
         self.assertEqual({"yes", 'said "no"'}, values)
 
     def test_long_string_raw_value_is_complete(self) -> None:
-        rows = {r["value_label"]: r for r in self.rows_for("longcat")}
-        long_label = next(v for v in rows if len(v) == 100)
-        self.assertEqual(long_label, rows[long_label]["raw_value"])
+        """A 100-character string value reaches the row whole.
+
+        The assertion reads raw_value. It used to read value_label,
+        because the label was a copy of the value. The profiler no
+        longer copies a value into its label, so the label is blank and
+        only raw_value can carry this evidence.
+        """
+        values = [r["raw_value"] for r in self.rows_for("longcat")]
+        self.assertTrue(any(len(v) == 100 for v in values))
+
+    def test_a_string_category_has_no_label_of_its_own_value(self) -> None:
+        """The value is not a label. A string category with no label in
+        the file reads as unlabelled."""
+        labels = {r["value_label"] for r in self.rows_for("yesno")}
+        self.assertEqual({""}, labels)
 
     def test_a_long_value_label_is_complete(self) -> None:
         rows = {r["raw_value"]: r for r in self.rows_for("region")}

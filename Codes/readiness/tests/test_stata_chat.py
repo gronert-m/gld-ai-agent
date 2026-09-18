@@ -510,9 +510,9 @@ class TestChatWiring(unittest.TestCase):
         filename, _ = rc.CONTRACTS["merge_playbook"]
         self.assertTrue((rc.CONTRACTS_DIR / filename).is_file(),
                         "the playbook file the chat points at must exist")
-        sidecars = {"merge_investigations.json", "merge_investigations.md",
-                    "assembly_verification.json", "assembly_verification.md",
-                    "DatasetAssembly_VERIFY.do"}
+        # The assembly verification sidecars went with the assembly
+        # steps. The investigation record is the chat's own and stays.
+        sidecars = {"merge_investigations.json", "merge_investigations.md"}
         self.assertTrue(sidecars <= rc.DATA_REPORTS)
 
 

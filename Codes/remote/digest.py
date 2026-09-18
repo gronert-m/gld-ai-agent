@@ -15,21 +15,8 @@ The brief reads its facts in this order:
   2. The run's own report files in JSON form: doc_check_screen.json
      (the doc state word), proposed_actions.json (pending actions),
      variable_completeness.json (unresolved counts, both the flat
-     and the per-dataset layout), dataset_relationships.json
-     (issues), assembly_verification.json, merge_investigations.json,
-     dataset_interpretation.json, variable_applicability.json
-     (the finalized file's membership section gives accepted,
-     reopened, and not-used counts; the older one-shot shape gives
-     accepted against unmatched), and assembly_agent.json (the
-     status; a three-phase session summary adds files kept, links
-     proven, and concepts pinned, the older shape the hypothesis
-     count).
-     Default prep uses relationship-classification.json for dataset and
-     relationship counts. It does not summarize prior assembly or matches.
-     Explicit assembly runs use relationship-agent.json for
-     planning, assembly-manifest.json for published output counts, and
-     assembled-applicability.json for each output's matching status.
-     Intermediate and legacy mappings cannot replace a failed current pass.
+     and the per-dataset layout), and merge_investigations.json (the
+     pairs, counted verified, dead-ended and open).
   3. console.log, only for the stable lines the reports do not carry:
      "Data check for <survey>: <STATE>", "Doc check for <survey>:
      <STATE>", "readiness: <verdict>", and the first error line after
@@ -74,19 +61,7 @@ from run_progress import is_active
 # The report files whose numbers the brief may quote.
 HEADLINE_JSON_NAMES = ("doc_check_screen.json", "proposed_actions.json",
                        "variable_completeness.json",
-                       "dataset_relationships.json",
-                       "assembly_verification.json",
-                       "merge_investigations.json",
-                       "dataset_interpretation.json",
-                       "variable_applicability.json",
-                       "assembly_agent.json",
-                       "relationship-classification.json",
-                       "relationship-agent.json",
-                       "assembly-manifest.json", "assembly-stata.json",
-                       "assembled-applicability.json")
-RELATIONSHIP_REPORTS = frozenset({"relationship-agent.json",
-                                 "assembly-manifest.json", "assembly-stata.json",
-                                 "assembled-applicability.json"})
+                       "merge_investigations.json")
 
 # The digest's own outputs and the watcher's bookkeeping files. They
 # are not "files that rode back" and stay out of the file lists.
@@ -248,28 +223,14 @@ def _unresolved_count(data: dict):
     return None
 
 
-def _headline_lines(fresh_reports: list[tuple[Path, dict]], *,
-                    relationship_first: bool = False,
-                    classification_only: bool = False) -> list[str]:
+def _headline_lines(fresh_reports: list[tuple[Path, dict]]) -> list[str]:
     """One sentence per headline number, from this run's files only."""
     lines: list[str] = []
     unresolved_total = 0
     unresolved_files = 0
-    relationship_first = relationship_first or any(
-        path.name in RELATIONSHIP_REPORTS for path, _ in fresh_reports)
-    classification_only = classification_only or any(
-        path.name == "relationship-classification.json" for path, _ in fresh_reports)
-    if classification_only:
-        fresh_reports = [(path, data) for path, data in fresh_reports if path.name not in {
-                "dataset_relationships.json", "assembly_verification.json",
-                "merge_investigations.json", "dataset_interpretation.json",
-                "variable_applicability.json", "assembly_agent.json",
-                *RELATIONSHIP_REPORTS}]
     for path, data in fresh_reports:
         if path.name != "variable_completeness.json":
             continue
-        if "assembled-applicability" in path.parts:
-            continue  # These describe outputs, not another set of raw label gaps.
         count = _unresolved_count(data)
         if isinstance(count, int):
             unresolved_total += count
@@ -278,13 +239,6 @@ def _headline_lines(fresh_reports: list[tuple[Path, dict]], *,
         lines.append(f"- {unresolved_total} unresolved label(s) across "
                      f"{unresolved_files} dataset file(s).")
     for path, data in fresh_reports:
-        if relationship_first and path.name in {
-                "variable_applicability.json", "assembly_agent.json",
-                "dataset_interpretation.json"}:
-            # The aggregate below records the current per-output result, even
-            # when failed. Old raw mappings and intermediate matches cannot
-            # substitute for a failed or invalidated final matching pass.
-            continue
         if path.name == "doc_check_screen.json" and data.get("state"):
             lines.append(f"- Doc check screen state: {data['state']}.")
         elif path.name == "proposed_actions.json":
@@ -292,185 +246,11 @@ def _headline_lines(fresh_reports: list[tuple[Path, dict]], *,
             if isinstance(actions, list):
                 lines.append(f"- {len(actions)} proposed document "
                              "action(s).")
-        elif path.name == "dataset_relationships.json":
-            issues = data.get("issues")
-            if isinstance(issues, list):
-                lines.append(f"- {len(issues)} dataset relationship "
-                             "issue(s).")
-        elif path.name == "assembly_verification.json":
-            lines.append("- " + _verification_phrase(data))
         elif path.name == "merge_investigations.json":
             phrase = _investigations_phrase(data)
             if phrase:
                 lines.append("- " + phrase)
-        elif path.name == "dataset_interpretation.json":
-            phrase = _interpretation_phrase(data)
-            if phrase:
-                lines.append("- " + phrase)
-        elif path.name == "variable_applicability.json":
-            phrase = _applicability_phrase(data)
-            if phrase:
-                lines.append("- " + phrase)
-        elif path.name == "assembly_agent.json":
-            phrase = _agent_phrase(data)
-            if phrase:
-                lines.append("- " + phrase)
-        elif path.name == "relationship-classification.json":
-            lines.extend(_classification_lines(data))
-        elif path.name == "relationship-agent.json":
-            lines.extend(_relationship_lines(data))
-        elif path.name == "assembly-stata.json":
-            status = data.get("status", "unknown")
-            description = {"verified": "ran in Stata and matched the Python outputs",
-                           "generated": "do-file generated; Stata has not verified it",
-                           "failed": "generation or verification failed",
-                           "not_run": "no current Stata verification"}.get(status, "unknown verification state")
-            lines.append(f"- Stata assembly: {status}; {description}.")
-        elif path.name == "assembly-manifest.json":
-            lines.extend(_assembly_lines(data))
-        elif path.name == "assembled-applicability.json":
-            lines.extend(_assembled_applicability_lines(data))
     return lines
-
-
-def _classification_lines(data: dict) -> list[str]:
-    status = data.get("status", "unknown")
-    line = f"- Relationship classification: {status}."
-    classification = data.get("classification")
-    if status in {"classified", "needs_review"} and isinstance(classification, dict):
-        datasets = classification.get("datasets")
-        relationships = classification.get("relationships")
-        if isinstance(datasets, list) and isinstance(relationships, list):
-            line += f" {len(datasets)} dataset(s), {len(relationships)} relationship(s) described."
-    lines = [line + " Classification only; a person decides the assembly approach."]
-    if status in {"classified", "needs_review"} and isinstance(classification, dict):
-        judgment = classification.get("overall_judgment")
-        if isinstance(judgment, dict) and isinstance(judgment.get("classification"), str):
-            lines.append("- Overall relationship: " + judgment["classification"].replace("_", " ") + ".")
-        if classification.get("schema_version") == 2:
-            releases = classification.get("release_relationships", [])
-            groups = classification.get("relationships", [])
-            findings = classification.get("shared_variable_findings", [])
-            if all(isinstance(items, list) for items in (releases, groups, findings)):
-                masters = sum(isinstance(group.get("master_recommendation"), dict)
-                              and bool(group["master_recommendation"].get("file"))
-                              for group in groups if isinstance(group, dict))
-                differences = sum(item.get("status") == "different" for item in findings if isinstance(item, dict))
-                unverified = sum(item.get("status") == "unverified" for item in findings if isinstance(item, dict))
-                review = sum(item.get("recommendation") == "review" for item in findings if isinstance(item, dict))
-                lines.append(f"- File review: {len(releases)} release flag(s); {masters} advisory master(s). "
-                             f"Shared variables: {differences} differing, {unverified} unverified, {review} requiring review "
-                             "(counts may overlap).")
-    return lines
-
-
-def _issue_suffix(data: dict) -> str:
-    issues = data.get("issues")
-    if not isinstance(issues, list) or not issues:
-        return ""
-    return f" {len(issues)} issue(s) recorded."
-
-
-def _relationship_lines(data: dict) -> list[str]:
-    status = data.get("status")
-    if not status:
-        return []
-    line = f"- Relationship planner: {status}."
-    if status == "plan_ready":
-        line += " Plan measured; assembly is a separate step."
-    lines = [line + _issue_suffix(data)]
-    plan = data.get("plan")
-    if isinstance(plan, dict) and isinstance(plan.get("files"), list):
-        files = plan["files"]
-        counts = {decision: sum(isinstance(f, dict) and f.get("disposition") == decision
-                                for f in files)
-                  for decision in ("include", "exclude", "unresolved")}
-        lines.append(f"- File decisions: {counts['include']} included, "
-                     f"{counts['exclude']} excluded, {counts['unresolved']} unresolved.")
-    if isinstance(plan, dict) and isinstance(plan.get("groups"), list):
-        lines.append(f"- {len(plan['groups'])} named assembly group(s) proposed.")
-    return lines
-
-
-def _assembly_lines(data: dict) -> list[str]:
-    status = data.get("status")
-    if not status:
-        return []
-    outputs = data.get("outputs")
-    if status != "assembled" or not isinstance(outputs, list):
-        return [f"- Assembly: {status}; no completed publication confirmed."
-                + _issue_suffix(data)]
-    lines = [f"- Assembly: assembled, {len(outputs)} output dataset(s) published."]
-    for output in outputs:
-        if not isinstance(output, dict):
-            continue
-        rows, columns = output.get("rows"), output.get("columns")
-        details = []
-        if type(rows) is int:
-            details.append(f"{rows:,} rows")
-        if isinstance(columns, list):
-            details.append(f"{len(columns)} columns")
-        if details:
-            lines.append(f"- Assembled output {output.get('id', '(unnamed)')}: "
-                         + ", ".join(details) + ".")
-    return lines
-
-
-def _assembled_applicability_lines(data: dict) -> list[str]:
-    status = data.get("status")
-    if not status:
-        return []
-    outputs = data.get("outputs")
-    outputs = outputs if isinstance(outputs, list) else []
-    complete = (sum(isinstance(o, dict) and o.get("status") == "complete" for o in outputs)
-                if status in {"complete", "partial"} else 0)
-    line = f"- Matching assembled outputs: {status}"
-    if outputs:
-        line += f", {complete}/{len(outputs)} output(s) completed"
-    lines = [line + "." + _issue_suffix(data)]
-    for output in outputs:
-        if not isinstance(output, dict):
-            continue
-        state = output.get("status") or "unknown"
-        display_state = (f"not current (aggregate {status})"
-                         if state == "complete" and status not in {"complete", "partial"}
-                         else state)
-        line = f"- Output matching {output.get('id', '(unnamed)')}: {display_state}"
-        # Counts left in an invalidated output are historical, not usable matches.
-        if status in {"complete", "partial"} and state == "complete":
-            counts = output.get("counts")
-            if isinstance(counts, dict):
-                details = [f"{counts[key]} {label}" for key, label in
-                           (("closed", "matched"), ("provisional", "uncertain"),
-                            ("open", "without a match")) if type(counts.get(key)) is int]
-                if details:
-                    line += "; " + ", ".join(details) + " GLD concept(s)"
-        lines.append(line + ".")
-    if status in {"complete", "partial"} and complete:
-        lines.append("- GLD matches are proposals for review, not completed harmonization.")
-    return lines
-
-
-def _verification_phrase(data: dict) -> str:
-    """The assembly verification outcome, counted additively.
-
-    The verified steps keep their number even when a later step failed
-    or the run timed out, so the brief never hides work that did
-    complete.
-    """
-    steps = data.get("steps")
-    verified = len(steps) if isinstance(steps, list) else 0
-    outcome = str(data.get("outcome") or "")
-    phrase = f"Assembly verification: {verified} step(s) verified"
-    if outcome == "failed":
-        phrase += ", 1 failed"
-    elif outcome == "timed_out":
-        phrase += ", then not verified: timed out"
-    elif outcome == "error":
-        phrase += "; the runner failed"
-    elif outcome == "no_sentinel":
-        phrase += "; the do-file printed no VERIFY line"
-    return phrase + "."
 
 
 def _investigations_phrase(data: dict) -> str:
@@ -511,189 +291,6 @@ def _investigations_phrase(data: dict) -> str:
         parts.append(f"{open_count} open")
     return (f"Merge investigations: {total} pair(s), "
             + ", ".join(parts) + ".")
-
-
-def _interpretation_phrase(data: dict) -> str:
-    """The interpretation outcome, counted from the measured results.
-
-    A proposal counts as confirmed or rejected only when its own
-    measured outcome says so; a proposal the measurement never reached
-    stays in the total alone. An empty record returns "" and the brief
-    says nothing, because a sidecar with no proposals is not news.
-    """
-    proposals = data.get("hypotheses")
-    if not isinstance(proposals, list):
-        proposals = data.get("proposals")
-    if not isinstance(proposals, list) or not proposals:
-        return ""
-    confirmed = rejected = 0
-    for item in proposals:
-        if not isinstance(item, dict):
-            continue
-        outcome = str(item.get("outcome") or "")
-        if outcome == "confirmed":
-            confirmed += 1
-        elif outcome in ("rejected", "dead_end"):
-            rejected += 1
-    return (f"Interpretation: {len(proposals)} proposal(s), {confirmed} "
-            f"confirmed by measurement, {rejected} rejected.")
-
-
-def _applicability_count(data: dict, key: str, list_name: str):
-    """One applicability count, from either layout.
-
-    A counts dict entry wins. When the file carries no counts dict,
-    the length of the named top-level list stands in. None means the
-    file holds neither, and the caller decides what that means.
-    """
-    counts = data.get("counts")
-    if isinstance(counts, dict) and isinstance(counts.get(key), int):
-        return counts[key]
-    section = data.get(list_name)
-    if isinstance(section, list):
-        return len(section)
-    return None
-
-
-def _applicability_phrase(data: dict) -> str:
-    """The applicability outcome, from either era of the file.
-
-    A finalized file carries a "membership" dict, and the phrase then
-    gives the accepted, reopened, and not-used counts. A file without
-    that dict is read the build-one way: accepted concepts against
-    unmatched. Zero counts still render, because a pass that accepted
-    nothing is news. A record with no readable count returns "" and
-    the brief says nothing.
-    """
-    membership = data.get("membership")
-    if isinstance(membership, dict):
-        return _final_applicability_phrase(data, membership)
-    accepted = _applicability_count(data, "accepted", "acceptances")
-    unmatched = _applicability_count(data, "unmatched", "unmatched")
-    if accepted is None and unmatched is None:
-        return ""
-    return (f"Applicability: {accepted or 0} concept(s) accepted, "
-            f"{unmatched or 0} unmatched.")
-
-
-def _final_applicability_phrase(data: dict, membership: dict) -> str:
-    """The finalized file's counts: accepted, reopened, not used.
-
-    Accepted is closed plus provisional from the counts dict; when
-    either number is missing, the concept list's statuses stand in.
-    Reopened falls back to the membership's reopened_out_of_assembly
-    list, not used to the not_used dict. A half-shaped file with no
-    readable count returns "" and the brief says nothing.
-    """
-    counts = data.get("counts")
-    counts = counts if isinstance(counts, dict) else {}
-
-    accepted = None
-    closed = counts.get("closed")
-    provisional = counts.get("provisional")
-    if isinstance(closed, int) and isinstance(provisional, int):
-        accepted = closed + provisional
-    else:
-        concepts = data.get("concepts")
-        if isinstance(concepts, list):
-            accepted = sum(1 for c in concepts if isinstance(c, dict)
-                           and c.get("status") in ("closed",
-                                                   "provisional"))
-
-    reopened = counts.get("reopened")
-    if not isinstance(reopened, int):
-        reopened_list = membership.get("reopened_out_of_assembly")
-        reopened = len(reopened_list) \
-            if isinstance(reopened_list, list) else None
-
-    not_used = counts.get("not_used")
-    if not isinstance(not_used, int):
-        pool = data.get("not_used")
-        not_used = sum(len(v) for v in pool.values()
-                       if isinstance(v, list)) \
-            if isinstance(pool, dict) else None
-
-    if accepted is None and reopened is None and not_used is None:
-        return ""
-    return (f"Applicability: {accepted or 0} concept(s) accepted, "
-            f"{reopened or 0} reopened out of the assembly, "
-            f"{not_used or 0} variable(s) not used.")
-
-
-def _agent_phrase(data: dict) -> str:
-    """The assembly agent outcome, from either era of the file.
-
-    A three-phase session record (it carries a relevance, pins, or
-    phases key) reads as the status plus the phase results: files
-    kept, links proven, concepts pinned. A build-one record reads as
-    the status and the hypothesis count. A record with no status
-    returns "" and the brief says nothing.
-    """
-    status = str(data.get("status") or "").strip()
-    if not status:
-        return ""
-    head = f"Assembly agent: {status.replace('_', ' ')}"
-    proven = _hypothesis_count(data)
-    if not any(key in data for key in ("relevance", "pins", "phases")):
-        return f"{head}, {proven} hypothesis(es)."
-    parts = []
-    kept = _kept_file_count(data.get("relevance"))
-    if kept is not None:
-        parts.append(f"{kept} file(s) kept")
-    parts.append(f"{proven} link(s) proven")
-    pinned = _pinned_concept_count(data.get("pins"))
-    if pinned is not None:
-        parts.append(f"{pinned} concept(s) pinned")
-    return head + ", " + ", ".join(parts) + "."
-
-
-def _hypothesis_count(data: dict) -> int:
-    """The accepted hypotheses: the submission's list first, then a
-    top-level list. Each accepted hypothesis is one proven link."""
-    submission = data.get("submission")
-    hypotheses = submission.get("hypotheses") \
-        if isinstance(submission, dict) else None
-    if not isinstance(hypotheses, list):
-        hypotheses = data.get("hypotheses")
-    return len(hypotheses) if isinstance(hypotheses, list) else 0
-
-
-def _kept_file_count(relevance) -> int | None:
-    """The phase 1 result: how many files enter the assembly.
-
-    A keep ruling and a bridge ruling both count, because a bridge
-    file is kept to link the others. The keep and bridge lists win;
-    the files list with its per-file rulings stands in. None means
-    no ruling is readable, and the phrase skips the part.
-    """
-    if not isinstance(relevance, dict):
-        return None
-    keep = relevance.get("keep")
-    bridge = relevance.get("bridge")
-    if isinstance(keep, list) and isinstance(bridge, list):
-        return len(keep) + len(bridge)
-    files = relevance.get("files")
-    if isinstance(files, list):
-        return sum(1 for f in files if isinstance(f, dict)
-                   and f.get("ruling") in ("keep", "bridge"))
-    return None
-
-
-def _pinned_concept_count(pins) -> int | None:
-    """The phase 3 result: how many concepts ended pinned.
-
-    The agent's pins and the pass-through pins both count, because
-    both name one column of the assembled output. None means no pin
-    record is readable, and the phrase skips the part.
-    """
-    if not isinstance(pins, dict):
-        return None
-    total = None
-    for key in ("pinned", "pass_through"):
-        section = pins.get(key)
-        if isinstance(section, list):
-            total = (total or 0) + len(section)
-    return total
 
 
 def build_brief(result_dir: Path) -> str:
@@ -787,12 +384,7 @@ def build_brief(result_dir: Path) -> str:
         lines += [f"- {text}" for text in state_lines]
         lines.append("")
 
-    current_names = {path.name for path in files["this run"]}
-    headline = _headline_lines(
-        fresh_reports,
-        classification_only=(status.get("prep_mode") == "classification"
-                             or "relationship-classification.json" in current_names),
-        relationship_first=bool(current_names & (RELATIONSHIP_REPORTS | {"relationship-plan.json"})))
+    headline = _headline_lines(fresh_reports)
     if headline:
         lines.append("## Headline numbers")
         lines.append("The numbers come only from files this run wrote.")

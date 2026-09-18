@@ -73,8 +73,6 @@ class DigestCase(unittest.TestCase):
                             {"state": "PROCEED"}, fresh)
         self.write_artifact("docreview/proposed_actions.json",
                             {"actions": []}, fresh)
-        self.write_artifact("metadata/dataset_relationships.json",
-                            {"issues": [{"a": 1}]}, fresh)
         brief = digest.build_brief(self.result)
         self.assertIn("harmonization-readiness on THA_2003_LFS-Q1: "
                       "exit 0 on LAPTOP-1", brief)
@@ -84,7 +82,6 @@ class DigestCase(unittest.TestCase):
                       brief)
         self.assertIn("Doc check screen state: PROCEED.", brief)
         self.assertIn("0 proposed document action(s).", brief)
-        self.assertIn("1 dataset relationship issue(s).", brief)
         self.assertIn("This run wrote:", brief)
 
     def test_a_failed_runs_brief_carries_the_first_error_line(self):

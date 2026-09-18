@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""The remote admission of the two agentic prep stages.
+"""The remote admission of prep's billable and file-changing flags.
 
---applicability-live and --assemble-live are billable. They live ONLY
-in BILLABLE_FLAGS, never in ALLOWED_REQUEST_FLAGS: a request runs one
-of them only when the request records the person's consent for that
-exact kind. --write-assembly changes files, so it rides file_changes_ok
-the way --apply-proposed-labels does. The stage sidecars ride back with
-the other artifacts; the agent journal stays on the laptop. No test
-runs a real command or makes a model call; the runner is always a fake.
+--labels-live is billable. It lives ONLY in BILLABLE_FLAGS, never in
+ALLOWED_REQUEST_FLAGS: a request runs it only when the request records
+the person's consent for that exact kind. --apply-proposed-labels and
+--fresh-workbook change files, so they ride file_changes_ok. The prep
+reports ride back with the other artifacts. No test runs a real command
+or makes a model call; the runner is always a fake.
 """
 from __future__ import annotations
 
@@ -62,96 +61,91 @@ class WatchFlagCase(unittest.TestCase):
         return watcher.run_request(
             request, runner=lambda *a, **k: self.fail("must not run"))
 
-    # ---- the two billable flags -------------------------------------
+    # ---- the billable flag ------------------------------------------
 
-    def test_the_stage_flags_are_billable_and_never_plain(self):
-        self.assertEqual("applicability",
-                         watcher.BILLABLE_FLAGS["--applicability-live"])
-        self.assertEqual("assembly",
-                         watcher.BILLABLE_FLAGS["--assemble-live"])
+    def test_the_label_flag_is_billable_and_never_plain(self):
+        self.assertEqual("labels", watcher.BILLABLE_FLAGS["--labels-live"])
         for command, flags in watcher.ALLOWED_REQUEST_FLAGS.items():
-            for flag in ("--applicability-live", "--assemble-live"):
-                self.assertNotIn(
-                    flag, flags,
-                    f"{command} must not admit {flag} without consent")
+            self.assertNotIn(
+                "--labels-live", flags,
+                f"{command} must not admit --labels-live without consent")
 
-    def test_applicability_consent_admits_only_its_own_flag(self):
+    def test_label_consent_admits_the_flag_and_records_the_author(self):
         status, command = self.run_ok(self.write_request(
-            "ok", args=["--applicability-live"],
-            billable_ok=["applicability"], requested_by="angelo"))
+            "ok", args=["--labels-live"],
+            billable_ok=["labels"], requested_by="angelo"))
         self.assertEqual(0, status["exit_code"])
-        self.assertIn("--applicability-live", command)
-        self.assertEqual(["applicability"], status["billable_ok"])
+        self.assertIn("--labels-live", command)
+        self.assertEqual(["labels"], status["billable_ok"])
         self.assertEqual("angelo", status["requested_by"])
 
-        status = self.run_refused(self.write_request(
-            "cross", args=["--assemble-live"],
-            billable_ok=["applicability"]))
-        self.assertIn("look-and-report", status["refused"])
+    def test_empty_consent_admits_no_billable_flag(self):
+        for index, consent in enumerate((None, [])):
+            with self.subTest(consent=consent):
+                over = {} if consent is None else {"billable_ok": consent}
+                status = self.run_refused(self.write_request(
+                    f"empty{index}", args=["--labels-live"], **over))
+                self.assertIn("look-and-report", status["refused"])
+                self.assertIn("Billable steps require billable_ok",
+                              status["refused"])
 
-    def test_assembly_consent_admits_only_its_own_flag(self):
-        status, command = self.run_ok(self.write_request(
-            "ok", args=["--assemble-live"], billable_ok=["assembly"]))
-        self.assertEqual(0, status["exit_code"])
-        self.assertIn("--assemble-live", command)
-
-        status = self.run_refused(self.write_request(
-            "cross", args=["--applicability-live"],
-            billable_ok=["assembly"]))
-        self.assertIn("look-and-report", status["refused"])
-
-    def test_empty_consent_admits_neither_new_flag(self):
+    def test_a_removed_step_flag_is_refused_with_any_consent(self):
+        """The assembly and applicability steps are gone. Their flags are
+        not admitted, whatever a request claims to consent to."""
         for index, flag in enumerate(("--applicability-live",
-                                      "--assemble-live")):
-            for consent in (None, []):
-                with self.subTest(flag=flag, consent=consent):
-                    over = {} if consent is None else {"billable_ok": consent}
-                    status = self.run_refused(self.write_request(
-                        f"empty{index}{consent is None}",
-                        args=[flag], **over))
-                    self.assertIn("look-and-report", status["refused"])
-                    self.assertIn("Billable steps require billable_ok",
-                                  status["refused"])
+                                      "--assemble-live", "--classify-live",
+                                      "--interpret-live", "--write-assembly",
+                                      "--verify-assembly")):
+            with self.subTest(flag=flag):
+                status = self.run_refused(self.write_request(
+                    f"gone{index}", args=[flag],
+                    billable_ok=["labels", "applicability", "assembly"],
+                    file_changes_ok=["fresh-workbook", "write-assembly"]))
+                self.assertIn("look-and-report", status["refused"])
 
-    # ---- the file-changes flag --------------------------------------
+    # ---- the file-changes flags -------------------------------------
 
-    def test_write_assembly_rides_file_changes_ok(self):
-        self.assertEqual("write-assembly",
-                         watcher.WORKBOOK_CHANGE_FLAGS["--write-assembly"])
+    def test_apply_proposed_labels_rides_file_changes_ok(self):
+        self.assertEqual(
+            "apply-proposed-labels",
+            watcher.WORKBOOK_CHANGE_FLAGS["--apply-proposed-labels"])
         status, command = self.run_ok(self.write_request(
-            "wa", args=["--write-assembly"],
-            file_changes_ok=["write-assembly"], requested_by="angelo"))
+            "apl", args=["--apply-proposed-labels"],
+            file_changes_ok=["apply-proposed-labels"], requested_by="angelo"))
         self.assertEqual(0, status["exit_code"])
-        self.assertIn("--write-assembly", command)
-        self.assertEqual(["write-assembly"], status["file_changes_ok"])
+        self.assertIn("--apply-proposed-labels", command)
+        self.assertEqual(["apply-proposed-labels"], status["file_changes_ok"])
         self.assertEqual("angelo", status["requested_by"])
 
-    def test_write_assembly_without_its_consent_is_refused(self):
+    def test_a_file_change_without_its_consent_is_refused(self):
         # No consent at all, and billable consent alone, both refuse.
         # A model-call consent never authorizes a file change.
         for run_id, over in (("bare", {}),
-                             ("billable", {"billable_ok":
-                                           ["applicability", "assembly"]}),
+                             ("billable", {"billable_ok": ["labels"]}),
                              ("other", {"file_changes_ok":
-                                        ["apply-proposed-labels"]})):
+                                        ["fresh-workbook"]})):
             with self.subTest(over=over):
                 status = self.run_refused(self.write_request(
-                    run_id, args=["--write-assembly"], **over))
+                    run_id, args=["--apply-proposed-labels"], **over))
                 self.assertIn("file_changes_ok", status["refused"])
 
     # ---- the artifacts that ride back -------------------------------
 
-    def test_the_stage_sidecars_are_on_the_artifact_list(self):
-        for name in ("variable_applicability.json",
-                     "variable_applicability.md",
-                     "assembly_agent.json",
-                     "assembly_agent.md",
-                     "agent_hypotheses.json"):
+    def test_the_prep_reports_are_on_the_artifact_list(self):
+        for name in ("variable_completeness.json", "variable_completeness.md",
+                     "document_label_proposals.json",
+                     "document_label_proposals.md",
+                     "apply_labels_FROM_DOCS_PROPOSED.do",
+                     "label-summary.md"):
             self.assertIn(name, watcher.ARTIFACT_NAMES)
 
-    def test_the_agent_journal_stays_local(self):
-        self.assertNotIn("assembly_agent_journal.json",
-                         watcher.ARTIFACT_NAMES)
+    def test_a_removed_step_report_never_rides_back(self):
+        for name in ("variable_applicability.json", "assembly_agent.json",
+                     "dataset_relationships.json", "assembly_verification.json",
+                     "dataset_interpretation.json",
+                     "relationship-classification.json",
+                     "assembly-manifest.json"):
+            self.assertNotIn(name, watcher.ARTIFACT_NAMES)
 
 
 if __name__ == "__main__":

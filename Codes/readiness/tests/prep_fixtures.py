@@ -1,12 +1,10 @@
 """Fixture builders for the agentic prep tests.
 
 Every builder writes a small survey into a folder the caller owns and
-returns the paths a test needs. The datasets are tiny but they satisfy
-the real relationship bars: household.dta merges m:1 into
-persons_visit1.dta on hhid, and persons_visit1.dta appends to
-persons_visit2.dta as twins that hold different people. The self-test
-in test_prep_fixtures.py proves both claims by running the real
-analyzer on the built files.
+returns the paths a test needs. The datasets are tiny but they carry
+real shapes: household.dta holds one row per hhid, persons_visit1.dta
+holds several rows per hhid, and persons_visit2.dta holds different
+people under the same columns.
 
 The per-dataset variable_completeness.json files come from the real
 checker in Codes/varprofile/completeness.py, so their field set is the

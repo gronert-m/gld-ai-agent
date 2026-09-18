@@ -21,8 +21,7 @@ class ShortcutCase(unittest.TestCase):
 
     def test_one_bat_per_pipeline_command(self):
         written = setup_shortcuts.write_launchers(self.target)
-        self.assertEqual(["dataset-relationships.bat",
-                          "harmonization-prep.bat",
+        self.assertEqual(["harmonization-prep.bat",
                           "harmonization-readiness.bat",
                           "survey-board.bat"], written)
         text = (self.target / "harmonization-readiness.bat").read_text()

@@ -281,7 +281,7 @@ def sentence(entry: dict[str, Any]) -> str:
                     f"(hypothesis {get('number', '?')}) is a dead end: "
                     f"{get('why', 'no reason recorded')}.")
         code = get("r_code")
-        return (f"The assembly verification failed"
+        return (f"The merge failed"
                 + (f" with r({code})" if code is not None else "")
                 + (f", {get('meaning')}" if get("meaning") else "")
                 + (f": {get('error')}" if get("error") else "") + ".")
@@ -312,17 +312,6 @@ def sentence(entry: dict[str, Any]) -> str:
         return (f"Hypothesis {get('number', '?')} for "
                 f"{get('pair', '?')}: {get('hypothesis', '?')} "
                 f"Evidence: {get('evidence', 'none recorded')}")
-    if kind == "interpretation":
-        parts = [f"Interpretation over {get('datasets', 0)} dataset(s): "
-                 f"{get('proposals', 0)} proposal(s), "
-                 f"{get('sure', 0)} sure, {get('unsure', 0)} unsure."]
-        hits = get("cache_hits")
-        if hits:
-            parts.append(f"{hits} answer(s) came from the cache.")
-        parts.append(f"{get('calls_made', 0)} model call(s) made.")
-        if get("status") and get("status") != "proposals_ready":
-            parts.append(f"Status {get('status')}.")
-        return " ".join(parts)
     if kind == "conversion_failed":
         return (f"The Stata conversion failed"
                 + (f" (exit {get('returncode')})" if get("returncode") is not None else "")

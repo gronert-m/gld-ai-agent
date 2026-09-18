@@ -94,9 +94,6 @@ MAX_TOOL_ROUNDS = 24
 # writes the stata_input_preparation files; a person writes
 # manual_conversions.json.
 DATA_REPORTS = {
-    "dataset_relationships.json",
-    "dataset_relationships.md",
-    "DatasetAssembly_PROPOSED.do",
     "data_check.json",
     "data_check.md",
     "data_check.csv",
@@ -117,62 +114,12 @@ DATA_REPORTS = {
     "document_label_proposals.json",
     "document_label_proposals.md",
     "apply_labels_FROM_DOCS_PROPOSED.do",
-    "assembly_verification.json",
-    "assembly_verification.md",
-    "DatasetAssembly_VERIFY.do",
+    "label-summary.md",
     # The chat's own investigation record: every hypothesis, run, and
     # outcome, per the merge investigation playbook.
     "merge_investigations.json",
     "merge_investigations.md",
-    # The interpretation step's sidecars: the roles, every proposal
-    # verbatim, and what the static measurement said about each.
-    "dataset_interpretation.json",
-    "dataset_interpretation.md",
-    # The applicability pass: which raw variable supplies each GLD
-    # concept, and which variables are not used.
-    "variable_applicability.json",
-    "variable_applicability.md",
-    # The assembly agent: its submission, its tool-call journal, and the
-    # hypotheses the emission run measures.
-    "assembly_agent.json",
-    "assembly_agent.md",
-    "assembly_agent_journal.json",
-    "agent_hypotheses.json",
-    "relationship-classification.json",
-    "relationship-classification.md",
-    "relationship-classification-journal.json",
-    # Relationship-first planning and matching of the actual assembly outputs.
-    "relationship-plan.json",
-    "relationship-plan.md",
-    "relationship-agent.json",
-    "relationship-agent-journal.json",
-    "assembled-applicability.json",
-    "assembled-applicability.md",
 }
-ASSEMBLY_REPORTS = frozenset({
-    "assembly-manifest.json", "DatasetAssembly.do", "assembly-stata.json", "assembly-stata.md", "assembly-plan.json", "assembly-plan.md",
-})
-ASSEMBLED_OUTPUT_REPORTS = frozenset({
-    "variable_applicability.json", "variable_applicability.md",
-    "variable_completeness.json", "variable_completeness.md",
-    "variable_completeness.csv", "assembly_lineage.md",
-})
-ASSEMBLY_CONTEXT_REPORTS = frozenset({
-    "dataset_relationships.json", "dataset_relationships.md",
-    "DatasetAssembly_PROPOSED.do", "DatasetAssembly_VERIFY.do",
-    "assembly_verification.json", "assembly_verification.md",
-    "merge_investigations.json", "merge_investigations.md",
-    "dataset_interpretation.json", "dataset_interpretation.md",
-    "variable_applicability.json", "variable_applicability.md",
-    "assembly_agent.json", "assembly_agent.md", "assembly_agent_journal.json",
-    "agent_hypotheses.json", "relationship-plan.json", "relationship-plan.md",
-    "relationship-agent.json", "relationship-agent-journal.json",
-    "assembled-applicability.json", "assembled-applicability.md",
-})
-CLASSIFICATION_CHAT_TOOLS = frozenset({
-    "list_problems", "read_report", "read_contract", "list_files",
-    "read_document", "search_document", "file_hash",
-})
 DOC_REPORTS = {
     "review_table.md",
     "review_table.csv",
@@ -193,29 +140,12 @@ of each dataset and says whether harmonization can begin. Doc-review names and
 files the survey's documents and says which need a person. You help a
 harmonizer read those reports and act on them.
 
-Default prep produces relationship-classification reports describing how files
-relate, with status classified, needs_review or failed. They begin with a file
-inventory, then an overall judgment, revised/combined-release flags, an advisory
-master and shared-variable issues. A recommended master is a starting file, not
-permission to discard samples. Only local comparisons using documented identifiers
-can establish agreement of shared values; equal labels alone cannot. Read the
-comparison's matched/unmatched and missing counts and definition conflicts before
-explaining its scope. No values checked means unverified, not equal. A documented
-combined file is not proof of complete coverage of its source modules.
-Classification does not search for merge keys, execute assembly or match GLD variables. Unknown relationships
-are valid findings; a person decides the solution from the stated evidence.
-Modular questionnaire files contain different questions about respondents;
-supporting lookup files describe codes or other reference information. Rotation
-panels need documentation evidence, not just repeated identifiers. Distinct-person
-samples may be split by sex, age or month; combined classifications need an explicit
-basis for each relationship.
-
-Explicit assembly runs can also produce relationship-plan and relationship-agent reports, an
-assembly/assembly-manifest.json, and assembled-applicability.json with separate
-reports under assembled-applicability/ for each output. Read their current
-statuses: plan_ready means a measured proposal, not a completed assembly.
-The assembly manifest records the published outputs; applicability reports
-describe proposed GLD matches for those outputs, not completed harmonization.
+Harmonization-prep builds the variable and category profiles, counts the
+variables and the categories that carry a label, proposes VARIABLE labels
+from the survey's own documents, and writes the accepted ones into blank
+workbook cells. It proposes no category label: a category with no label is
+counted and reported, and a person supplies the label. Read
+variable_completeness.json and label-summary.md for those counts.
 Do not treat a missing, blocked, failed, or invalidated report as success.
 
 What you can and cannot do: you never delete anything. The tools you actually
@@ -344,10 +274,9 @@ conversion_history.json, and a provenance entry in manual_conversions.json
 that data-check reads and re-checks against the container's hash. Point the
 user at those files rather than describing the conversion from memory.
 
-The merge investigation loop. When dataset_relationships leaves a CONSIDER
-dataset in a singleton set, or a proposed merge failed verification, the
-playbook applies: read it FIRST with read_contract merge_playbook and
-follow its steps in order. The short shape: describe the candidate key
+The merge investigation loop. When a dataset cannot be joined to the
+others on its face, the playbook applies: read it FIRST with read_contract
+merge_playbook and follow its steps in order. The short shape: describe the candidate key
 columns in both files with run_stata before proposing anything; record
 every hypothesis with record_hypothesis BEFORE its run, with non-shape
 evidence (a label, questionnaire text, a lookup shape); run the merge with
@@ -355,17 +284,8 @@ run_stata and read the _merge tabulation; a person-level merge also needs
 its falsification measurement; close every hypothesis with record_outcome,
 verified or dead end alike. The bound is three hypotheses per pair;
 record_hypothesis refuses the fourth unless the person explicitly said to
-continue. A verified merge becomes a log_proposal for the assembly do-file
-with saves still off and the measured caveats; it never silently overrides
-the static check's verdicts.
-interpret_datasets is the billable second opinion in that loop: the model
-reads the survey's documents and metadata (never raw data values) and
-proposes merge or append keys, the free static check measures every
-proposal, and the measured results land in merge_investigations.json
-tagged source=interpretation without spending the person's per-pair
-budget. It costs one packet call plus the adapter's repair budget, the
-person at the keyboard must type yes first, and you never call it unless
-the user explicitly asked for the interpretation or a second opinion.
+continue. A verified merge becomes a log_proposal with the measured
+caveats.
 run_stata runs Stata in batch under the guard: the raw Data folders are
 set read-only for the run, the working folder is the Work scratch, the
 code is linted and every flagged line is named, and the person at the
@@ -449,38 +369,23 @@ def read_contract(which: str) -> str:
 
 # The merge-investigation verbs belong to harmonization-prep. A chat opened
 # from the readiness stage knows that stage exists and never starts its work:
-# readiness decides whether the survey can be harmonized. Default prep then
-# classifies relationships; key tests and assembly need explicit opt-in.
+# readiness decides whether the survey can be harmonized.
 PREP_STAGE_TOOLS = frozenset({
-    "run_stata", "record_hypothesis", "record_outcome", "interpret_datasets"})
+    "run_stata", "record_hypothesis", "record_outcome"})
 PREP_STAGE_REPLY = (
     "that belongs to harmonization-prep, the next stage. Readiness decides "
-    "whether this survey can be harmonized. Default prep classifies dataset "
-    "relationships for human review. Identifying keys, testing merges and "
-    "running Stata require a separate explicit assembly request in prep.")
+    "whether this survey can be harmonized. Identifying keys, testing "
+    "merges and running Stata belong to prep.")
 
 READINESS_STAGE_NOTE = """
 
 THE STAGE YOU ARE IN. This chat is the readiness stage. Its question is
 whether the survey can be harmonized: datasets readable, labels present,
-documents filed. The NEXT stage, harmonization-prep, classifies the dataset
-relationships for human review. An explicit assembly request can then identify
-keys and test a proposed assembly. You may tell a person what prep will do
-there; you never start that work here. When asked to inspect keys, test a
-merge, or run Stata on the datasets, say it belongs to prep and point the
-person to it."""
-
-CLASSIFICATION_STAGE_NOTE = """
-
-THE STAGE YOU ARE IN. This is the read-only relationship-classification chat.
-Use relationship-classification reports as the current prep result. Explain the
-file inventory, relationship judgment, release flags, recommended master and
-shared-variable checks. Preserve unverified states and the scope of measured
-agreement. A human decides the
-assembly solution. Earlier assembly and GLD-matching reports are not current
-results of this classification run. Key testing, execution and GLD matching need
-a separate explicitly requested assembly run; do not start them here."""
-
+documents filed. The NEXT stage, harmonization-prep, profiles the variables
+and the categories and fills the missing variable labels. You may tell a
+person what prep will do there; you never start that work here. When asked
+to inspect keys, test a merge, or run Stata on the datasets, say it belongs
+to prep and point the person to it."""
 
 def build_tools(data_dir: Path | None, docs_dir: Path | None,
                 survey_root: Path | None = None,
@@ -491,9 +396,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
     With ``survey_root`` set, the survey tools are added: read-only access to
     the files inside that folder, plus the proposals log. ``stage`` names the
     pipeline stage that opened the chat: "readiness" removes the
-    merge-investigation verbs and answers them with a pointer to prep, and
-    "prep-classification" exposes current classification reports and read-only
-    tools. "prep" retains the separately requested assembly chat.
+    merge-investigation verbs and answers them with a pointer to prep.
+    "prep" carries the full prep chat.
     """
 
     known: dict[str, Path] = {}
@@ -516,32 +420,17 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
     if data_dir:
         data_base = data_dir.resolve()
         for name in DATA_REPORTS:
-            if stage == "prep-classification" and name in ASSEMBLY_CONTEXT_REPORTS:
-                continue
             register(name, data_dir / name, data_base / name)
         # A survey with several datasets gets its variable-completeness
         # reports one folder per dataset under variable_completeness/, so
         # register those files too, keyed by their relative path.
-        for folder, names in (("variable_completeness", DATA_REPORTS),
-                              ("assembled-applicability", ASSEMBLED_OUTPUT_REPORTS)):
-            if stage == "prep-classification" and folder == "assembled-applicability":
-                continue
-            nested_root = data_dir / folder
-            if nested_root.is_dir() and nested_root.resolve() == data_base / folder:
-                for path in sorted(nested_root.rglob("*")):
-                    relative = path.relative_to(data_dir)
-                    if (path.is_file() and path.name in names
-                            and path.resolve() == data_base / relative):
-                        register(relative.as_posix(), path, data_base / relative)
-        # Executed assembly reports are siblings of metadata. Only these
-        # three names are exposed; the datasets/ directory is never scanned.
-        run_base = data_dir.parent.resolve()
-        for name in ASSEMBLY_REPORTS:
-            if stage == "prep-classification":
-                continue
-            relative = Path("assembly") / name
-            register(relative.as_posix(), data_dir.parent / relative,
-                     run_base / relative)
+        nested_root = data_dir / "variable_completeness"
+        if nested_root.is_dir() and nested_root.resolve() == data_base / "variable_completeness":
+            for path in sorted(nested_root.rglob("*")):
+                relative = path.relative_to(data_dir)
+                if (path.is_file() and path.name in DATA_REPORTS
+                        and path.resolve() == data_base / relative):
+                    register(relative.as_posix(), path, data_base / relative)
     if docs_dir:
         docs_base = docs_dir.resolve()
         for name in DOC_REPORTS:
@@ -704,12 +593,7 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
         else:
             ui.warn(f"GLD audit pack not mounted: no folder {TOOLS_DIR}")
 
-    if stage == "prep-classification":
-        tools = [tool for tool in tools if tool["name"] in CLASSIFICATION_CHAT_TOOLS]
-
     def dispatch(name: str, args: dict) -> str:
-        if stage == "prep-classification" and name not in CLASSIFICATION_CHAT_TOOLS:
-            return "This classification chat is read-only; assembly and GLD matching require a separate explicit request."
         if stage == "readiness" and name in PREP_STAGE_TOOLS:
             return PREP_STAGE_REPLY
         try:
@@ -819,8 +703,6 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                         str(args.get("measurement", "")),
                         str(args.get("code_sha256") or ""),
                     )
-                if name == "interpret_datasets":
-                    return survey.interpret_datasets()
             if registry is not None and registry.has(name):
                 return registry.execute(name, args)
             return f"unknown tool: {name}"
@@ -1079,7 +961,7 @@ GATED_TOOLS = frozenset({
     "waive", "revoke_waiver", "rename_file", "move_file", "create_folder",
     "convert_document", "split_pdf", "merge_pdfs", "apply_proposed_action",
     "promote_doc", "apply_label_proposals", "run_doc_check", "run_stata",
-    "interpret_datasets", "convert_nesstar_to_dta",
+    "convert_nesstar_to_dta",
 })
 
 
@@ -1193,12 +1075,12 @@ def main() -> None:
     parser.add_argument("--survey", type=Path, default=None,
                         help="the survey root folder; adds read-only tools "
                              "that open the survey's own files")
-    parser.add_argument("--stage", choices=("prep", "prep-classification", "readiness"),
+    parser.add_argument("--stage", choices=("prep", "readiness"),
                         default="prep",
                         help="which pipeline stage opened this chat. "
                              "readiness removes the merge-investigation "
                              "verbs and answers them with a pointer to "
-                             "harmonization-prep; prep-classification is read-only.")
+                             "harmonization-prep.")
     parser.add_argument("--provider", choices=("company", "anthropic"),
                         default="company")
     args = parser.parse_args()
@@ -1215,8 +1097,6 @@ def main() -> None:
     system_text = SYSTEM + (SURVEY_ADDENDUM if args.survey else "")
     if args.stage == "readiness":
         system_text += READINESS_STAGE_NOTE
-    elif args.stage == "prep-classification":
-        system_text += CLASSIFICATION_STAGE_NOTE
 
     if args.provider == "company":
         try:

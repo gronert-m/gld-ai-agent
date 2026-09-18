@@ -13,9 +13,13 @@ Everything here is a PROPOSAL, never a fact, and the outputs say so:
     model's certainty (``sure`` or ``unsure``) and the document each label
     came from.
   * ``apply_labels_FROM_DOCS_PROPOSED.do`` - only the ``sure`` proposals,
-    behind a header that names them as inferred. Nothing runs it, it does
-    not save the dataset, and a proposed value-label set keeps every label
-    the dataset or an exact source already carries.
+    behind a header that names them as inferred. Nothing runs it, and it
+    does not save the dataset.
+
+Only VARIABLE labels are proposed. The label check counts the categories
+that carry a label and the ones that do not, but no model is asked to
+write a category label: it costs a call per dataset for a guess a person
+still has to check one code at a time.
 
 The model backend is the doc-review adapter stack, so the step runs on the
 bank gateway (WB_TEAM_NAME) or the Anthropic API (ANTHROPIC_API_KEY), with
@@ -58,10 +62,12 @@ SYSTEM_SENTENCE = (
 PROMPT_TEXT = """You label variables in a labor force survey dataset.
 
 An NSO produced this survey. The dataset holds variables whose meaning the
-machine does not know: some lack a variable label (a one-line description),
-some are categorical and lack labels for the coded values you will see
-listed. The survey's own documents follow. Your job is to find what each
-variable and each code means, in those documents only.
+machine does not know: they lack a variable label, which is a one-line
+description of the column. The survey's own documents follow. Your job is
+to find what each variable means, in those documents only.
+
+You are not asked for the labels of the coded values inside a variable.
+Propose the variable label and nothing else.
 
 The rules:
 
@@ -69,18 +75,15 @@ The rules:
    knowledge of other surveys, and do not invent a label because it seems
    plausible. A wrong label written confidently is worse than a gap.
 2. Mark a proposal "sure" only when the document states the meaning
-   plainly for that variable or code. When you had to infer, mark it
-   "unsure". There is no middle value.
+   plainly for that variable. When you had to infer, mark it "unsure".
+   There is no middle value.
 3. Omit a variable entirely when the documents say nothing about it.
-4. In proposed_value_labels, give a list of {"code": ..., "label": ...}
-   pairs. Every code is one of the integer codes listed for that
-   variable, written as a string.
-5. In evidence, name the document and quote or closely paraphrase the
+4. In evidence, name the document and quote or closely paraphrase the
    line that supports the proposal. Keep it under 30 words. A "sure"
    proposal without evidence is invalid.
-6. Write labels in English. When the document states the label only in
+5. Write labels in English. When the document states the label only in
    another language, translate it and mark the proposal "unsure".
-7. Return exactly one JSON object matching the schema below. No prose
+6. Return exactly one JSON object matching the schema below. No prose
    before or after it.
 
 The output schema:
@@ -92,13 +95,6 @@ The output schema:
 The variables that need labels, and then the document excerpts, follow.
 """
 
-# Stata stores a value-label code as a long; a code past this aborts the
-# whole label define with r(198) when the person runs the proposal.
-STATA_MAX_CODE = 2_147_483_620
-
-# Value labels travel as an ARRAY of {code, label} pairs, not as an object
-# with dynamic keys: structured outputs cannot express "any key maps to a
-# string", and dynamic keys would silently disable the schema enforcement.
 PROPOSAL_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
@@ -109,22 +105,11 @@ PROPOSAL_SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["variable", "certainty", "evidence"],
+                "required": ["variable", "proposed_variable_label",
+                             "certainty", "evidence"],
                 "properties": {
                     "variable": {"type": "string"},
-                    "proposed_variable_label": {"type": ["string", "null"]},
-                    "proposed_value_labels": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "additionalProperties": False,
-                            "required": ["code", "label"],
-                            "properties": {
-                                "code": {"type": "string"},
-                                "label": {"type": "string"},
-                            },
-                        },
-                    },
+                    "proposed_variable_label": {"type": "string"},
                     "certainty": {"enum": ["sure", "unsure"]},
                     "evidence": {"type": "string"},
                 },
@@ -134,7 +119,7 @@ PROPOSAL_SCHEMA: dict[str, Any] = {
 }
 
 _ALLOWED_KEYS = {"variable", "proposed_variable_label",
-                 "proposed_value_labels", "certainty", "evidence"}
+                 "certainty", "evidence"}
 
 
 def validate_proposals(obj: Any) -> None:
@@ -159,31 +144,9 @@ def validate_proposals(obj: Any) -> None:
         if item["certainty"] == "sure" and not evidence.strip():
             raise ValueError("a sure proposal must cite its evidence")
         label = item.get("proposed_variable_label")
-        if label is not None and not isinstance(label, str):
-            raise ValueError("proposed_variable_label must be a string or null")
-        pairs = item.get("proposed_value_labels", [])
-        if not isinstance(pairs, list):
-            raise ValueError("proposed_value_labels must be a list of pairs")
-        for pair in pairs:
-            if not isinstance(pair, dict) or set(pair) != {"code", "label"}:
-                raise ValueError(
-                    "every value-label pair needs exactly code and label")
-            if not isinstance(pair["label"], str):
-                raise ValueError("every value label must be a string")
-            # A string of ASCII digits only. int() would also take floats,
-            # booleans, underscores and non-ASCII digits, and each of those
-            # would silently label a different code than the one written.
-            raw = pair["code"]
-            if not isinstance(raw, str) or not re.fullmatch(r"[+-]?[0-9]+", raw.strip()):
-                raise ValueError(
-                    f"value-label code {raw!r} is not an integer")
-            code = int(raw)
-            if abs(code) > STATA_MAX_CODE:
-                raise ValueError(
-                    f"value-label code {code} is outside Stata's range")
-        if not label and not pairs:
+        if not isinstance(label, str) or not label.strip():
             raise ValueError(
-                "a proposal needs a variable label or value labels")
+                "proposed_variable_label must be a non-empty string")
 
 
 class LabelContracts:
@@ -308,33 +271,24 @@ def gather_documents(survey_root: Path,
 
 
 def unresolved_records(summary: dict) -> list[dict]:
+    """The records that need a VARIABLE label.
+
+    Only the variable label is proposed. A missing category label is
+    counted and reported, never asked of a model, so a variable that has
+    its own label and only lacks category labels buys no model call.
+    """
     return [record for record in summary.get("variables", [])
-            if record.get("status") != completeness.STATUS_COMPLETE
-            # A string-coded variable needs ENCODING, a human decision;
-            # the proposal schema rejects non-digit codes anyway, so a
-            # packet for it would buy a model call that cannot return a
-            # usable answer.
-            and record.get("status") != completeness.STATUS_STRING_CODED]
+            if record.get("status") == completeness.STATUS_NO_VAR_LABEL]
 
 
 def _variable_block(record: dict) -> dict:
-    known = {**record.get("value_labels", {}),
-             **record.get("proposed_value_labels", {})}
-    block = {
+    return {
         "variable": record["variable"],
         "missing": record["status"],
         "current_label": (record.get("variable_label")
                           or record.get("proposed_variable_label")),
         "observed_values": record.get("observed_values", [])[:VALUE_SAMPLE],
     }
-    unlabelled = record.get("unlabelled_values", [])[:VALUE_SAMPLE]
-    if unlabelled:
-        block["values_missing_labels"] = unlabelled
-        if record.get("unlabelled_count", 0) > len(unlabelled):
-            block["values_missing_labels_total"] = record["unlabelled_count"]
-    if known:
-        block["already_labelled"] = known
-    return block
 
 
 def build_packets(summary: dict, unresolved: list[dict],
@@ -407,8 +361,8 @@ def cache_key(packet: dict, adapter: Any) -> str | None:
     """The key for one packet's answer, or None when it cannot be cached.
 
     ``packet["file_hash"]`` is a sha256 of the exact text sent: the
-    variables with their codes AND the document excerpts. So editing a
-    codebook, adding a variable, or resolving one from an exact source all
+    variables AND the document excerpts. So editing a codebook, adding a
+    variable, or resolving one from an exact source all
     change the key on their own, and none of them can serve a stale answer.
     """
     payload_hash = packet.get("file_hash")
@@ -568,8 +522,6 @@ def propose(survey_root: Path, summary: dict, out_dir: Path,
     answered: set[str] = set()
     cache = AnswerCache(out_dir / CACHE_NAME)
     for packet in build_packets(summary, unresolved, documents):
-        # answer_key, not key: a few lines down the value-label loop binds
-        # its own `key` to a value code, and the two must never be one name.
         answer_key = cache_key(packet, adapter)
         obj = cache.get(answer_key)
         if obj is not None:
@@ -623,23 +575,11 @@ def propose(survey_root: Path, summary: dict, out_dir: Path,
                      "note": "answered more than once; the first answer kept"})
                 continue
             answered.add(name)
-            values: dict[str, str] = {}
-            notes: list[str] = []
-            for pair in item.get("proposed_value_labels", []):
-                key = str(int(pair["code"]))
-                if key in values:
-                    notes.append(f"two proposed codes normalise to {key}; "
-                                 "the first kept")
-                    continue
-                values[key] = pair["label"]
             entry = {
                 "variable": name,
                 "proposed_variable_label": item.get("proposed_variable_label"),
-                "proposed_value_labels": values,
                 "evidence": item.get("evidence", ""),
             }
-            if notes:
-                entry["notes"] = notes
             if item.get("certainty") == "sure":
                 result["proposals_sure"].append(entry)
             else:
@@ -708,7 +648,6 @@ def write_proposals_dofile(result: dict, summary: dict, dataset: Path,
          else f'import spss using "{dataset}", clear'),
         "",
     ]
-    used_set_names: set[str] = set()
     for entry in sure:
         name = entry["variable"]
         record = by_name[name]
@@ -727,59 +666,6 @@ def write_proposals_dofile(result: dict, summary: dict, dataset: Path,
             else:
                 lines.append("* (the proposed variable label became empty "
                              "after the removals and was left out)")
-        additions: dict[str, str] = {}
-        code_notes: list[str] = []
-        for key, text in entry.get("proposed_value_labels", {}).items():
-            code = int(key)
-            if abs(code) > STATA_MAX_CODE:
-                # One code past Stata's long range aborts the whole define.
-                code_notes.append(f"code {code} is outside Stata's range; "
-                                  "its label was left out")
-                continue
-            additions[str(code)] = text
-        for note in code_notes:
-            lines.append(f"* ({note})")
-        if additions and record.get("needs_value_labels"):
-            # The model only ever ADDS: the dataset's own labels and the
-            # exact recoveries always win over an inference.
-            merged = {**additions,
-                      **record.get("proposed_value_labels", {}),
-                      **record.get("value_labels", {})}
-            base = f"{name[:28]}_lbl"
-            set_name, suffix = base, 2
-            while set_name in used_set_names:
-                set_name = f"{base[:32 - 1 - len(str(suffix))]}_{suffix}"
-                suffix += 1
-            used_set_names.add(set_name)
-            pair_parts = []
-            pair_notes: list[str] = []
-            proposed_survived = False
-            for value, text in sorted(merged.items(), key=lambda kv: int(kv[0])):
-                literal, notes = completeness._stata_literal(text)
-                if literal == '""':
-                    # An empty label is not a label. Stata would accept it
-                    # and the person would get a blank for a code the model
-                    # claimed to know.
-                    pair_notes.append(f"the label for code {int(value)} became "
-                                      "empty after the removals and was left out")
-                    continue
-                pair_parts.append(f"{int(value)} {literal}")
-                if value in additions:
-                    proposed_survived = True
-                for note in notes:
-                    if note not in pair_notes:
-                        pair_notes.append(note)
-            for note in pair_notes:
-                lines.append(f"* (in the value labels: {note})")
-            if proposed_survived:
-                lines.append(
-                    f"label define {set_name} {' '.join(pair_parts)}, replace")
-                lines.append(f"label values {name} {set_name}")
-            else:
-                # A define made only of the dataset's own labels would
-                # re-attach the variable to a new set name for no gain.
-                lines.append(f"* (every proposed value label for {name} was "
-                             "left out; nothing to define)")
         lines.append("")
 
     if dataset.suffix.lower() == ".dta":
@@ -829,20 +715,16 @@ def write_reports(result: dict, out_dir: Path) -> dict[str, Path]:
         entries = result.get(key, [])
         if entries:
             lines += [f"## {title}", "",
-                      "| Variable | Label | Value labels | Evidence |",
-                      "|---|---|---|---|"]
+                      "| Variable | Label | Evidence |",
+                      "|---|---|---|"]
             for entry in entries:
                 cell = lambda text: str(text).replace("|", "\\|")  # noqa: E731
-                values = ", ".join(
-                    f"{k}={cell(v)}" for k, v in sorted(
-                        entry.get("proposed_value_labels", {}).items(),
-                        key=lambda kv: int(kv[0])))
                 evidence = cell(" ".join(
                     str(entry.get("evidence", "")).split())[:120])
                 lines.append(
                     f"| `{entry['variable']}` | "
                     f"{cell(entry.get('proposed_variable_label') or '')} | "
-                    f"{values} | {evidence} |")
+                    f"{evidence} |")
             lines.append("")
     if result.get("dropped"):
         lines += ["## Dropped from the model's answer", ""]

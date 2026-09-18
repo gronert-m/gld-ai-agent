@@ -75,13 +75,39 @@ class WorkbookCase(unittest.TestCase):
             ])
 
     def proposals(self, sure=(), unsure=(), dataset="S_V01_M/Data/Stata/hh.dta"):
+        """Load one fixture's variable labels and category labels.
+
+        A model proposes variable labels only, so any proposed_value_labels
+        an entry carries here is written into a separate exact report with
+        source evidence. That is the one path a category label still takes
+        into the workbook.
+        """
         path = self.tmp / "document_label_proposals.json"
+        exact_entries = []
+
+        def model_entry(entry):
+            mapping = entry.get("proposed_value_labels")
+            if isinstance(mapping, dict) and mapping:
+                exact_entries.append({
+                    "variable": entry.get("variable"),
+                    "resolution_kind": "exact",
+                    "proposed_value_labels": mapping,
+                    "value_labels_source": "Data/Original/hh.sav",
+                })
+            return {key: value for key, value in entry.items()
+                    if key != "proposed_value_labels"}
+
         path.write_text(json.dumps({
             "dataset": dataset,
-            "proposals_sure": list(sure),
-            "proposals_unsure": list(unsure),
+            "proposals_sure": [model_entry(entry) for entry in sure],
+            "proposals_unsure": [model_entry(entry) for entry in unsure],
         }), encoding="utf-8")
-        return wl.load_proposals([path])
+        if not exact_entries:
+            return wl.load_proposals([path])
+        exact_path = self.tmp / "variable_completeness.json"
+        exact_path.write_text(json.dumps({
+            "dataset": dataset, "variables": exact_entries}), encoding="utf-8")
+        return wl.load_proposals([path], exact_paths=[exact_path])
 
     def profile(self):
         return read_sheet(self.book, wl.PROFILE_SHEET)
@@ -250,7 +276,10 @@ class TestExactRecoveries(WorkbookCase):
         self.assertEqual({}, rejected["variables"])
         self.assertEqual({}, rejected["values"])
 
-    def test_exact_precedes_model_even_when_numeric_code_spelling_differs(self):
+    def test_exact_wins_and_a_model_category_label_is_never_used(self):
+        """An old report can still carry proposed_value_labels in a model
+        bucket. The loader takes the variable label from the exact source
+        and takes no category label from the model at all."""
         exact = self.exact_report([self.exact_entry(proposed_value_labels={"1": "Exact male"})])
         model = self.tmp / "model.json"
         model.write_text(json.dumps({"dataset": "Data/Stata/hh.dta", "proposals_sure": [{
@@ -259,11 +288,14 @@ class TestExactRecoveries(WorkbookCase):
         }]}))
         loaded = wl.load_proposals([model], exact_paths=[exact])
         self.assertEqual(("Sex from source", wl.RECOVERED), loaded["variables"][("hh.dta", "sex")])
+        self.assertEqual({("hh.dta", "sex", "1")}, set(loaded["values"]),
+                         "only the exact category recovery is loaded")
         outcome = wl.apply(self.book, loaded)
         self.assertEqual(2, outcome["recovered_exact"])
         head, rows = self.values()
         self.assertEqual("Exact male", rows[0][head.index("value_label")])
-        self.assertEqual("Model unknown", rows[2][head.index("value_label")])
+        self.assertIsNone(rows[2][head.index("value_label")],
+                          "code 9 was named by the model alone, so it stays blank")
 
     def test_collisions_across_exact_and_model_reports_withhold_both(self):
         exact = self.exact_report([self.exact_entry()], dataset="Q1/hh.dta")

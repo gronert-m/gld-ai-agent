@@ -67,11 +67,14 @@ def write_report(target: Path, dataset: str, sure=(), unsure=()) -> None:
 
 
 class AcceptanceCase(unittest.TestCase):
-    """A two-dataset survey with five proposed labels.
+    """A two-dataset survey whose reports hold five proposed labels.
 
-    The numbered listing is fixed: hh.dta holds 1 age, 2 sex, 3 sex = 1,
-    4 sex = 2; ind.dta holds 5 job. region already carries a label, so
-    it is never offered, only marked raw when a write happens.
+    Three of them are VARIABLE labels and two are category labels. Only
+    the variable labels are ever offered and written, so the numbered
+    listing is hh.dta 1 age, 2 sex and ind.dta 3 job. The two category
+    proposals stay in the reports and reach no cell. region already
+    carries a label, so it is never offered, only marked raw when a
+    write happens.
     """
 
     def setUp(self) -> None:
@@ -132,6 +135,27 @@ class AcceptanceCase(unittest.TestCase):
                     self.metadata)
         return out.getvalue()
 
+    def exact_category_report(self, dataset="hh.dta", variable="sex",
+                              mapping=None, folder_name="exact") -> Path:
+        """An exact category recovery, with source evidence.
+
+        A model proposes no category label, so this report is the one way
+        a category label still reaches the plan. It sits in its own folder,
+        outside the label_gaps targets, so the offer flow never reads it.
+        """
+        folder = self.metadata / folder_name
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "variable_completeness.json"
+        path.write_text(json.dumps({
+            "dataset": f"S_V01_M/Data/Stata/{dataset}",
+            "variables": [{
+                "variable": variable, "resolution_kind": "exact",
+                "proposed_value_labels": mapping or {"1": "Male", "2": "Female"},
+                "value_labels_source": "Data/Original/hh.sav",
+            }],
+        }), encoding="utf-8")
+        return path
+
     # -- reading the results back -----------------------------------------
 
     def consent_entries(self) -> list[dict]:
@@ -170,27 +194,27 @@ class AcceptanceCase(unittest.TestCase):
 
 class TestChoosingNumbers(AcceptanceCase):
     def test_chosen_numbers_write_exactly_those(self) -> None:
-        self.run_flow(["1-2,4", "", "yes"])
+        self.run_flow(["1", "", "yes"])
         profile, values = self.read_cells()
         self.assertEqual(("Age of the person", wl.SURE),
                          profile[("hh.dta", "age")])
-        self.assertEqual(("Sex", wl.SURE), profile[("hh.dta", "sex")])
-        self.assertEqual(("Female", wl.UNSURE),
-                         values[("hh.dta", "sex", "2")])
-        # Number 3 was not chosen and ind.dta was skipped whole.
-        self.assertEqual((None, None), values[("hh.dta", "sex", "1")])
+        # Number 2 was not chosen and ind.dta was skipped whole.
+        self.assertEqual((None, None), profile[("hh.dta", "sex")])
         self.assertEqual((None, None), profile[("ind.dta", "job")])
+        # No category label is ever written, whatever the report holds.
+        self.assertEqual((None, None), values[("hh.dta", "sex", "1")])
+        self.assertEqual((None, None), values[("hh.dta", "sex", "2")])
         # The raw mark records a fact and writes no label.
         self.assertEqual(("Region name", wl.RAW),
                          profile[("hh.dta", "region")])
 
     def test_the_rest_is_one_decline_per_group_with_the_count(self) -> None:
-        self.run_flow(["1-2,4", "", "yes"])
+        self.run_flow(["1", "", "yes"])
         entries = self.consent_entries()
         approved = [e for e in entries if e["answer"] == "yes"]
         declined = [e for e in entries if e["answer"] == "no"]
         self.assertEqual(1, len(approved))
-        self.assertIn("3 of 5", approved[0]["question"])
+        self.assertIn("1 of 3", approved[0]["question"])
         self.assertIn(self.book.name, approved[0]["question"])
         self.assertNotIn("outcome", approved[0])
         by_dataset = {e["dataset"]: e for e in declined}
@@ -205,7 +229,7 @@ class TestChoosingNumbers(AcceptanceCase):
         # banana parses to nothing, 9 and 0 are outside the group, and
         # 3-1 is a reversed range. None of them is a decision, so each
         # one re-asks and none reaches the log.
-        out = self.run_flow(["banana", "9", "0", "3-1", "1-2,4", "", "yes"])
+        out = self.run_flow(["banana", "9", "0", "3-1", "1", "", "yes"])
         self.assertIn("Enter to skip", out)
         profile, _ = self.read_cells()
         self.assertEqual(("Age of the person", wl.SURE),
@@ -224,7 +248,7 @@ class TestSkippingAndDeclining(AcceptanceCase):
         entries = self.consent_entries()
         self.assertEqual(["no", "no"], [e["answer"] for e in entries])
         counts = {e["dataset"]: e["labels"] for e in entries}
-        self.assertEqual({"hh.dta": 4, "ind.dta": 1}, counts)
+        self.assertEqual({"hh.dta": 2, "ind.dta": 1}, counts)
 
     def test_the_final_no_writes_nothing_and_declines_every_group(self) -> None:
         # The chooser is a selection, not a consent. The typed yes at the
@@ -235,7 +259,7 @@ class TestSkippingAndDeclining(AcceptanceCase):
         entries = self.consent_entries()
         self.assertEqual(["no", "no"], [e["answer"] for e in entries])
         counts = {e["dataset"]: e["labels"] for e in entries}
-        self.assertEqual({"hh.dta": 4, "ind.dta": 1}, counts)
+        self.assertEqual({"hh.dta": 2, "ind.dta": 1}, counts)
 
 
 class TestWritingAll(AcceptanceCase):
@@ -247,14 +271,13 @@ class TestWritingAll(AcceptanceCase):
         self.assertEqual(("Sex", wl.SURE), profile[("hh.dta", "sex")])
         self.assertEqual(("Job of the person", wl.UNSURE),
                          profile[("ind.dta", "job")])
-        self.assertEqual(("Male", wl.SURE), values[("hh.dta", "sex", "1")])
-        self.assertEqual(("Female", wl.UNSURE),
-                         values[("hh.dta", "sex", "2")])
-        self.assertIn("5 label(s) written", out)
+        self.assertEqual((None, None), values[("hh.dta", "sex", "1")])
+        self.assertEqual((None, None), values[("hh.dta", "sex", "2")])
+        self.assertIn("3 label(s) written", out)
         entries = self.consent_entries()
         self.assertEqual(1, len(entries))
         self.assertEqual("yes", entries[0]["answer"])
-        self.assertIn("5 of 5", entries[0]["question"])
+        self.assertIn("3 of 3", entries[0]["question"])
 
 
 class TestNoKeyboard(AcceptanceCase):
@@ -297,17 +320,17 @@ class TestExplicitApply(AcceptanceCase):
         profile, values = self.read_cells()
         self.assertEqual(("Age of the person", wl.SURE), profile[("hh.dta", "age")])
         self.assertEqual(("Job of the person", wl.UNSURE), profile[("ind.dta", "job")])
-        self.assertEqual(("Male", wl.SURE), values[("hh.dta", "sex", "1")])
-        self.assertEqual(("Female", wl.UNSURE), values[("hh.dta", "sex", "2")])
+        self.assertEqual((None, None), values[("hh.dta", "sex", "1")])
+        self.assertEqual((None, None), values[("hh.dta", "sex", "2")])
         self.assertEqual(("Region name", wl.RAW), profile[("hh.dta", "region")])
         self.assertEqual(b"raw data must not be opened or changed", raw.read_bytes())
-        self.assertIn("5 label(s) written", output)
+        self.assertIn("3 label(s) written", output)
         self.assertEqual("ok", rows[-1].args[0])
-        self.assertIn("5 labels written (3 sure, 2 unsure", rows[-1].args[2])
+        self.assertIn("3 labels written (2 sure, 1 unsure", rows[-1].args[2])
         consent, = self.consent_entries()
         self.assertEqual("yes", consent["answer"])
         self.assertEqual("--apply-proposed-labels", consent["consent_source"])
-        self.assertEqual(5, consent["labels"])
+        self.assertEqual(3, consent["labels"])
 
     def test_existing_and_previously_proposed_cells_are_not_relabelled(self):
         self.apply_explicit()
@@ -334,8 +357,15 @@ class TestExplicitApply(AcceptanceCase):
             self.assertEqual(self.before, self.book.read_bytes())
 
     def test_missing_required_sheet_does_not_apply_a_partial_write(self):
+        # The sheet under test is the variable profile. It used to be the
+        # categorical values sheet, which no write needs any more. The
+        # values sheet keeps its header and loses its rows, because a
+        # value row with no profile row makes the whole book unreadable
+        # and that is a different failure.
         book = openpyxl.load_workbook(self.book)
-        del book[wl.VALUES_SHEET]
+        del book[wl.PROFILE_SHEET]
+        values = book[wl.VALUES_SHEET]
+        values.delete_rows(2, values.max_row)
         book.save(self.book)
         book.close()
         before = self.book.read_bytes()
@@ -392,19 +422,29 @@ class TestExplicitApply(AcceptanceCase):
         self.assertEqual(self.before, self.book.read_bytes())
 
     def test_string_codes_keep_leading_zero_identity(self):
+        # Prep writes no category label, so the identity rule is asserted
+        # on workbook_labels.apply itself, one level below the offer.
         build_workbook(self.book,
                        [["hh.dta", "code", None, "str2"]],
                        [["hh.dta", "code", None, "01", None, 1],
                         ["hh.dta", "code", None, "1", None, 1]])
-        target = self.label_gaps[0][1]
-        write_report(target, "hh.dta", sure=[{
-            "variable": "code", "proposed_value_labels": {"01": "Leading zero"}}],
-            unsure=[{"variable": "code", "proposed_value_labels": {"1": "Single digit"}}])
-        _, rows = self.apply_explicit(label_gaps=[self.label_gaps[0]])
+        exact = self.exact_category_report(
+            variable="code", mapping={"01": "Leading zero", "1": "Single digit"})
+        proposals = wl.load_proposals((), exact_paths=[exact])
+        written = wl.apply(self.book, proposals)
         _, values = self.read_cells()
-        self.assertEqual(("Leading zero", wl.SURE), values[("hh.dta", "code", "01")])
-        self.assertEqual(("Single digit", wl.UNSURE), values[("hh.dta", "code", "1")])
-        self.assertEqual("ok", rows[-1].args[0])
+        self.assertEqual(("Leading zero", wl.RECOVERED),
+                         values[("hh.dta", "code", "01")])
+        self.assertEqual(("Single digit", wl.RECOVERED),
+                         values[("hh.dta", "code", "1")])
+        self.assertEqual(2, written["filled"])
+
+    def test_no_category_label_reaches_the_workbook(self):
+        """The report carries two category proposals. Neither is written."""
+        self.apply_explicit()
+        _, values = self.read_cells()
+        self.assertEqual((None, None), values[("hh.dta", "sex", "1")])
+        self.assertEqual((None, None), values[("hh.dta", "sex", "2")])
 
     def test_exact_recovery_without_model_report_is_applied_with_own_marker(self):
         target = self.label_gaps[0][1]
@@ -461,7 +501,8 @@ class TestGrouping(AcceptanceCase):
     def plan_groups(self):
         reports = [target / "document_label_proposals.json"
                    for _, target in self.label_gaps]
-        proposals = wl.load_proposals(reports)
+        proposals = wl.load_proposals(
+            reports, exact_paths=[self.exact_category_report()])
         return prep.group_label_proposals(wl.plan(self.book, proposals))
 
     def test_numbers_are_stable_and_grouped_per_dataset(self) -> None:
@@ -486,8 +527,8 @@ class TestGrouping(AcceptanceCase):
         groups = self.plan_groups()
         texts = {item["n"]: item["text"] for g in groups for item in g["items"]}
         self.assertEqual('age: "Age of the person" (sure)', texts[1])
-        self.assertEqual('sex = 1: "Male" (sure)', texts[3])
-        self.assertEqual('sex = 2: "Female" (unsure)', texts[4])
+        self.assertEqual('sex = 1: "Male" (from exact source)', texts[3])
+        self.assertEqual('sex = 2: "Female" (from exact source)', texts[4])
         self.assertEqual('job: "Job of the person" (unsure)', texts[5])
 
     def test_exact_source_is_not_displayed_as_unsure(self) -> None:
@@ -501,8 +542,10 @@ class TestApplyWithKeys(AcceptanceCase):
     """The subset write in workbook_labels itself, below the chooser."""
 
     def proposals(self):
-        return wl.load_proposals([target / "document_label_proposals.json"
-                                  for _, target in self.label_gaps])
+        return wl.load_proposals(
+            [target / "document_label_proposals.json"
+             for _, target in self.label_gaps],
+            exact_paths=[self.exact_category_report()])
 
     def test_only_the_named_keys_are_written(self) -> None:
         written = wl.apply(self.book, self.proposals(),
@@ -529,7 +572,7 @@ class TestApplyWithKeys(AcceptanceCase):
         self.assertEqual(4, written["filled"])
         profile, values = self.read_cells()
         self.assertEqual(("Sex", wl.SURE), profile[("hh.dta", "sex")])
-        self.assertEqual(("Male", wl.SURE), values[("hh.dta", "sex", "1")])
+        self.assertEqual(("Male", wl.RECOVERED), values[("hh.dta", "sex", "1")])
 
 
 if __name__ == "__main__":

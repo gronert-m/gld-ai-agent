@@ -106,110 +106,30 @@ runs it anyway, and says so.
    many datasets have a gap, and then offer to write the proposals into the
    workbook. `--labels-live` authorizes the model calls; writing labels is a
    separate choice. Exact source recoveries and model proposals are applied
-   before the relationship stages when `--apply-proposed-labels` is given.
-   The result table separates proposals, no eligible gaps, nothing found,
-   unreadable documents and failures. Sure/unsure counts are variable
-   proposals; the later workbook write reports individual label cells.
-4. **classify dataset relationships** first presents each file's contents, role,
-   population, period and measured row/variable counts. It then gives an overall
-   relationship judgment, flags revised or combined releases, recommends a
-   starting master with its selection criterion, and reports shared-variable
-   issues, using workbook labels and available documentation.
-   `--classify-live` authorizes this paid classification step; `--no-classify`
-   skips it. Without either flag, an interactive run asks and an unattended
-   run skips. Legacy `--interpret-live` and `--no-interpret` are aliases on
-   this default path. The master is advisory: it does not remove other samples
-   or modules. Classification does not search for merge keys, build datasets,
-   or match GLD variables. Unknown relationships remain visible
-   so a person can decide the solution.
-5. **chat** explains the current classification and evidence in a read-only
-   session, unless `--no-chat` was given.
+   when `--apply-proposed-labels` is given. The result table separates
+   proposals, no eligible gaps, nothing found, unreadable documents and
+   failures. Only VARIABLE labels are proposed. A category with no label is
+   counted and reported; no model is asked to write one, because that costs a
+   call per dataset for a guess a person still has to check code by code.
+4. **labels into the variable profile** writes the accepted labels into blank
+   workbook cells only. A label the survey already carries is never
+   overwritten, and every row gets a `label_source` column. Raw `.dta` files
+   are not touched.
+5. **chat** explains the current reports in a read-only session, unless
+   `--no-chat` was given.
 
-Questionnaire modules contain different questions about respondents; supporting
-lookup files describe codes or other reference information. Rotation panels need
-documentation evidence: repeated identifiers alone do not establish repeated
-people. Distinct-person cross sections can be split by sex, age or month. A
-combination of relationships must state the basis for each component. The report
-distinguishes evidence, inference and unknowns. Documentation-based panel
-classification is part of this step; detailed rotation schedules and the human
-decision about assembly remain later work.
+A later build adds one more step after the labels, dataset classification. It
+names each dataset, marks one master and the using files, and says in a few
+words what each dataset holds.
 
-Master recommendations use the earlier agreed criteria among comparable respondent
-files: most variables for modules, most observations for pooled samples, or the
-earliest documented period for time-separated files. Employment content and population
-coverage are explicitly reviewed; comparable observation units constrain eligibility,
-and lookups cannot become the person master. Ties use a stable filename order. If the evidence does not support a
-choice, the report defers it instead of inventing one.
+### What a category label is
 
-Revised, duplicate and already combined files are flagged separately from survey
-design. A filename hint remains unverified. Documentation may establish that a
-combined release exists, but does not prove it preserves every original record or
-GLD-relevant variable; it does not authorize discarding the component files.
-
-Shared columns are listed even when their values have not been compared. A bounded,
-read-only local comparison is available only with identifiers supported by retrieved
-documentation. It reports alignment and missingness counts, value differences and
-metadata conflicts, including weights. Equal labels do not imply equal values.
-The report recommends retaining the master's shared column only when the measured
-comparison supports it; differences require review, and missing or ambiguous
-identifiers leave the comparison unverified. No respondent values leave the local
-comparison, and no raw data or weights are overwritten.
-
-Assembly is a separate, explicit `--assemble-live` opt-in. It retains these stages:
-
-1. **understand and group datasets** proposes an ordered plan with file roles,
-   named groups, keys and evidence, then tests the complete plan locally.
-2. **build dataset assembly** tests the complete plan locally, creates its
-   final datasets in Python, and reads them back to check values, labels,
-   formats, names and row counts. Raw files stay unchanged. An unresolved
-   file, unsafe join or conflicting category definitions blocks publication
-   and is reported for review. Separate valid groups can remain separate
-   outputs; the agent does not force an unsupported join between them.
-3. **reproduce assembly in Stata** writes a do-file. With `--verify-assembly`,
-   it runs Stata and compares every output value and its metadata.
-4. **find GLD variables in assembled data** searches each successfully built
-   output independently for fields such as age, sex and wages. Matching one
-   output never closes the search in another. Suggestions go into a separate
-   assembled-data workbook, with a record of every contributing raw file and
-   column. They remain suggestions for review. `--applicability-live`
-   authorizes this paid step; `--no-applicability` skips it.
-5. **chat** can explain the current plan, assembly checks and variable matches,
-   unless `--no-chat` was given.
-
-The assembly agent can read survey documents and receives profile metadata
-and aggregate test results. Respondent rows are processed locally. The session
-checks its 30-minute and 40-request budgets between turns and has bounded
-retries; an active model request or local operation can finish after a budget.
-Full-plan previews are limited to three. GLD matching allows one request per
-output, plus any retries; matching saved answers may avoid a new request.
-
-Every assembled output must have one row per person, or person per period for a panel.
-Activity records are reshaped into wide columns while retaining all activities.
-The complete declared population is reconciled against the output, including
-employed and non-employed respondents. Combined-file shortcuts require a measured
-coverage check for every component. Weights are preserved and pooling is flagged.
-
-An explicit assembly run also writes `assembly/DatasetAssembly.do`, using folder macros and temporary
-intermediates. `--verify-assembly` runs it in Stata and compares actual outputs with
-the Python assembly. `assembly-stata.json` distinguishes a generated script from
-successful verification. A requested verification failure blocks GLD matching.
-
-GLD matching uses output labels plus the raw profile workbook through source-column
-history. Original, reviewed, proposed and uncertain labels remain distinct. Conflicts
-or uncertain proposals make the GLD suggestion uncertain. No workbook labels are
-written into raw or assembled DTA files. A changed or ambiguous workbook blocks the
-step; `--workbook` selects an explicit raw profile workbook.
-
-The [assembly contracts and tools](../relationships/README.md) describe the schemas,
-local checks, prompts and output fields. Detailed rotation schedules and assembly
-design remain later work.
-
-`--applicability-live`, `--verify-assembly` and `--write-assembly` require
-`--assemble-live`. Classification and assembly run separately; `--classify-live`
-cannot be combined with `--assemble-live`. Assembly permission does not authorize
-paid classification. A default classification run does not run the earlier static
-assembly scan or present old assembly and matching reports as current results.
-An attempted but blocked assembly plan never falls back to heuristic file selection.
+A label that only repeats its own value is not a label. A category with the
+value `01` and the label `01` counts as MISSING, and the workbook leaves its
+`value_label` cell blank. The comparison strips the white space at both ends,
+ignores capitals, and reads both sides as numbers when both sides are numbers,
+so the value `01` and the label `1` are equal too. A real label, such as
+`Primary`, still counts as present.
 
 `harmonization-prep` writes into the SAME `<*_A_GLD>/Work/harmonization-readiness/`
 folder as readiness: one data log, one doc log, one metadata folder per
@@ -229,14 +149,14 @@ steps without keyboard prompts:
 
 ```sh
 harmonization-prep /path/to/GEO_2024_LFS --fresh-workbook --labels-live \
-  --apply-proposed-labels --classify-live --no-chat
+  --apply-proposed-labels --no-chat
 ```
 
 `--fresh-workbook` replaces the old workbook only after the new build validates.
 A failed build or a concurrent workbook edit keeps the old file. This option
 does not convert, rename or overwrite raw data, and cannot be combined with
 `--workbook`. For just the rebuild, use `--profiles-only --fresh-workbook`;
-profile-only mode excludes paid steps, label application, verification and chat.
+profile-only mode excludes the paid step, label application and chat.
 
 `--apply-proposed-labels` requires `--labels-live`. It fills eligible blank cells
 from the current completeness checks and model reports, without changing labels
@@ -248,69 +168,32 @@ Ambiguous dataset names or conflicting exact recoveries prevent the write.
 Without this explicit write flag, the interactive selection and confirmation
 remain in place; authorizing model calls alone does not authorize workbook edits.
 
-An explicitly requested model step with work to do reports `FAIL` if its backend
-is unavailable. Requested assembly verification reports `FAIL` when Stata or
-its guarded runner is unavailable, or the remaining mailbox time budget cannot
-accommodate verification. Failed steps produce a nonzero prep exit; the summary
+An explicitly requested model step with work to do reports `FAIL` if its
+backend is unavailable. Failed steps produce a nonzero prep exit; the summary
 separately reports work needing review and skipped steps.
 
-### Assembly checks and outputs
-
-A plan can say “merge January's persons and household modules, merge February's
-modules, then append both monthly outputs.” A period column distinguishes
-repeated person IDs. Equally, it can append separate men's and women's samples
-with different columns, then merge the combined roster with another module.
-Missing columns remain missing for the relevant sample. Shared household or
-lookup files can be reused across branches when the plan explicitly documents
-that use; respondent rows cannot be repeated across append branches merely by
-adding different tags.
-
-Merges use the declared keys and measured `1:1`, `m:1` or `1:m` uniqueness.
-Full outer joins retain unmatched records, and the report gives matched and
-unmatched counts. Many-to-many joins, missing keys, implicit string/numeric
-conversion, conflicting shared values and overwriting renames are refused.
-Appends require a unique observation key, including period/sample tags where
-needed, and compatible storage types and category definitions. Differing
-variable labels are flagged, with all source descriptions retained for review.
-An exclusion needs evidence; declaring a file a duplicate additionally requires
-identical bytes and the same population, period and observation unit.
-
-Plans are validated again when executed. Source hashes must stay unchanged
-through reading and publication. Each output is staged and read back before the
-completion manifest is written. A failed or skipped rerun retires the previous
-completion marker and mapping reports. Existing workbook reviews and paid-answer
-caches are preserved. The executor refuses Stata extended missing values
-(`.a`–`.z`) until it has a lossless policy; it never quietly converts them to
-ordinary missing. Configured row, cell and input-size limits also produce an
-explicit blocker.
+### What prep writes
 
 The survey's `Work/harmonization-readiness/` contains:
 
 | Location | What to review |
 | --- | --- |
-| `metadata/relationship-classification.json` and `.md` | Default prep: dataset roles, relationship descriptions, evidence and uncertainty |
-| `metadata/relationship-classification-journal.json` | Classification tool/request record |
-| `metadata/relationship-plan.md` | File roles, named groups, operations, evidence and unresolved issues |
-| `metadata/relationship-agent.json` | Planning outcome and request count |
-| `assembly/assembly-plan.json` | The explicit ordered plan |
-| `assembly/assembly-manifest.json` | Publication status, join counts, source/output hashes and column history |
-| `assembly/datasets/` | Actual assembled `.dta` files |
-| `assembly/DatasetAssembly.do` | Reproducible Stata merge/append/reshape steps |
-| `assembly/assembly-stata.json` and `.md` | Generated versus verified status and output comparison |
-| `metadata/assembled-applicability.md` | GLD matching results for each output |
-| `metadata/assembled-applicability/` | Per-output profiles, proposed mappings and source-column history |
-| `assembled-varprofile/` | Separate workbook for reviewing assembled-variable suggestions |
+| `varprofile/output/*_harmonizer_workbook.xlsx` | The variable profile and the categories profile, with the label cells |
+| `metadata/variable_completeness.json`, `.md` and `.csv` | Per variable: the label state, the categories with and without a label, and the sources that closed a gap |
+| `metadata/variable_completeness/<dataset>/` | The same reports per dataset when the survey holds more than one |
+| `metadata/document_label_proposals.json` and `.md` | Every proposed variable label, its certainty and the document it cites |
+| `metadata/apply_labels_FROM_DOCS_PROPOSED.do` | The sure proposals as a do-file nobody has run |
+| `metadata/label-summary.md` | One page: the gaps, the proposal results and the links to each dataset's reports |
 
-The default mailbox run returns classification reports and its journal, excluding
-earlier assembly and matching reports. Explicit assembly runs return the plan,
-manifest and matching reports, but never the assembled datasets. Saved paths use the permanent output folder even when a
-short Windows drive alias was used during the run.
+The mailbox run returns these reports with the console. Saved paths use the
+permanent output folder even when a short Windows drive alias was used during
+the run.
 
 ## Shared across both commands
 
 Each billable step asks its own question, so a yes never covers work several
-screens away. The classifying yes buys the model calls; filing a document is
-a second yes, typed on the screen doc-check prints.
+screens away. The label yes buys the model calls; filing a document is a
+second yes, typed on the screen doc-check prints.
 
 **What counts as yes.** `yes`, `y`, `ye`, `yeah`, `yea`, `yep`, `yup`, and the
 usual typos of those, in any case, with or without trailing punctuation. One

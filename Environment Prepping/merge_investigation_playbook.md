@@ -1,11 +1,9 @@
 # Merge investigation playbook
 
 This playbook tells the harmonization-prep agent, and any person, how to
-investigate a merge that the static relationships check could not settle.
-The rule behind every step: a merge verdict earned by RUNNING the merge
-replaces a verdict inferred from value shapes. The static check stays the
-fast first pass and the safety floor. The loop settles what the shapes
-could not, and it never silently overrides a static verdict.
+investigate a merge nobody has settled yet. The rule behind every step: a
+merge verdict earned by RUNNING the merge replaces a verdict guessed from
+value shapes or file names.
 
 This file lives beside the frozen contracts, but it is not one of them.
 `load_contracts` reads only its 11 named files, so this file joins no
@@ -14,23 +12,16 @@ against `Codes/docreview/contracts.py` before this file was created.
 
 ## When the loop starts
 
-Start an investigation in two cases, and in no other:
-
-1. A CONSIDER dataset sits in a singleton set in
-   `dataset_relationships.json`. The singleton itself is the trigger. Do
-   not wait for a note; the searched-candidates in the JSON are input,
-   not a precondition.
-2. A proposed merge failed the assembly verification pass. The failure
-   arrives with its r() line. That line is the first evidence.
-
-A dataset that is SUPERSEDED or dismissed is not investigated.
+Start an investigation when a person asks how two of the survey's datasets
+join, and the answer is not written down anywhere. A file the survey's
+documents already describe as a duplicate or an extract is not
+investigated.
 
 ## The steps, in order
 
 ### 1. Read what is already known
 
-Read `dataset_relationships.json`, its searched-candidates, and
-`merge_investigations.json`. An earlier session may have recorded the
+Read `merge_investigations.json`. An earlier session may have recorded the
 same hypothesis and its outcome. Never repeat a documented dead end.
 
 ### 2. Describe first
@@ -80,8 +71,8 @@ Close every hypothesis with `record_outcome`, whichever way it went:
 
 - **Verified.** Record the measured counts and caveats, for example
   "merges m:1 on fsu+segment+hhno; 3% of person rows unmatched, all in
-  one district". Then propose the addition to the assembly do-file with
-  `log_proposal`, saves still off, caveats included. A person decides.
+  one district". Then record the finding with `log_proposal`, caveats
+  included. A person decides what to do with it.
 - **Dead end.** Record what was tried and what the log said, so the next
   person does not repeat the hunt.
 

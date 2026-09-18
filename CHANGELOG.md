@@ -17,6 +17,71 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-17: Prep stops after the labels, and a value is no longer a label
+
+**Commit:** (stamped on the next push)
+
+**What changed.** Harmonization-prep now runs six steps and stops. It checks
+that data-check and doc-review are clean, builds the variable profile and the
+categories profile, counts the variables and the categories that carry a label,
+proposes VARIABLE labels from the survey's own documents, writes the accepted
+labels into blank workbook cells, and prints the summary board.
+
+Everything after the labels is gone. The removed steps are the relationship
+classification, the dataset interpretation, the static dataset-relationships
+scan, the assembly agent and its Stata verification, the applicability sweep
+that searched for GLD variables, and the finalize step that wrote its results
+into a workbook. Their modules, their flags, their reports, their board rows
+and their tests are removed with them. The whole `Codes/relationships` folder
+is gone, and so are `variable_applicability.py`, `assembled_applicability.py`
+and `workbook_applicability.py` in `Codes/varprofile`.
+
+The model no longer proposes CATEGORY labels. The count of categories with and
+without a label stays exactly as it was. An earlier run left label-proposal
+reports on disk that can still hold category labels. Those labels are now
+ignored everywhere, in the pipeline and in the chat, so a report already in a
+survey's metadata folder offers less than it used to. A category label that
+comes from a source file, and not from a model, still loads and still writes.
+
+A category label that only repeats its own value no longer counts as a label.
+The value `01` with the label `01` counts as MISSING, and so does the value
+`01` with the label `1`. The comparison strips the white space at both ends,
+ignores capitals, and reads both sides as numbers when both sides are numbers.
+
+**Why.** The steps after the labels spent money and a person's reading time on
+answers nobody used. A proposed category label costs a model call per dataset
+for a guess a person still has to check one code at a time, so it is counted
+and reported instead. The value-as-label bug was worse than a waste: the
+profiler copied each string value into its own label cell, so a string-coded
+variable read as fully labelled when nothing described it. Across the 21
+readable .dta files in this repository, that turned 54 of the 74 "labelled"
+category rows into what they are, unlabelled, out of 116 category rows in
+total. On the five fixtures under Codes/varprofile/tests/fixtures/dta the
+change is 5 of 25 labelled rows, out of 40.
+
+**What you will see.** Prep ends after the workbook write, and the board has
+four rows at most, one for each step that can report a finding. The closing
+line of a clean harmonization-readiness run no longer sends you to prep for
+dataset relationships. It names the profile, the label check and the variable
+labels. These flags are gone and now fail with an error:
+`--applicability-live`, `--no-applicability`, `--assemble-live`,
+`--no-assemble`, `--classify-live`, `--no-classify`, `--interpret-live`,
+`--no-interpret`, `--verify-assembly` and `--write-assembly`. The remote
+mailbox no longer accepts the `dataset-relationships` command, and the only
+billable consent it records for prep is `labels`. The chat no longer offers
+the `interpret_datasets` tool, and the survey board no longer has a
+relationships column. In the workbook, a category whose label was only its own
+value now shows an empty `value_label` cell, and the unresolved counts rise
+accordingly. Raw data are untouched, as before.
+
+**Coming next.** A later build adds a new step 6, dataset classification, right
+after the labels. The summary board becomes step 7. The new step prints one
+table: dataset name, a classification of at most twenty characters, the
+position (M for the one master, U for each using file), and notes on what the
+dataset holds.
+
+---
+
 ## 2026-09-17: Show the permanent Work location for prep outputs
 
 **Commit:** [f88b816](https://github.com/gronert-m/gld-ai-agent/commit/f88b816)

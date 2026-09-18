@@ -23,6 +23,12 @@ import sys
 from pathlib import Path
 from typing import Any, Callable
 
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import category_labels  # noqa: E402
+
 # ---------------------------------------------------------------------------
 # intentional differences from the historical Stata profiles
 # ---------------------------------------------------------------------------
@@ -385,9 +391,16 @@ def categorical_rows_for_variable(series, meta: Any, name: str,
         counts: dict[str, int] = {}
         for v in values:
             counts[v] = counts.get(v, 0) + 1
+        # A string category is labelled only when the file carries a real
+        # label for it. Copying the value into the label column made every
+        # string category read as labelled, which hid the gap.
+        raw_map = (meta.variable_value_labels or {}).get(name) or {}
+        string_labels = {str(k).strip(): str(v) for k, v in raw_map.items()}
         for v, n in counts.items():
             raw = v
-            lab = v
+            lab = string_labels.get(str(v).strip(), "")
+            if category_labels.is_value_as_label(v, lab):
+                lab = ""
             rows.append({"source_dataset": dataset_name,
                          "variable": name,
                          "variable_label": variable_label,
@@ -413,6 +426,9 @@ def categorical_rows_for_variable(series, meta: Any, name: str,
         if label_set_name:
             lab = value_labels.get(v, "")
         else:
+            lab = ""
+        # A label that gives the code back says nothing. Leave it blank.
+        if category_labels.is_value_as_label(v, lab):
             lab = ""
         rows.append({"source_dataset": dataset_name,
                      "variable": name,

@@ -29,17 +29,16 @@ import prep_fixtures as pf  # noqa: E402
 def load(name: str):
     """Import a pipeline module at call time, path re-inserted first.
 
-    run_harmonization_prep removes the relationships and varprofile
-    folders from sys.path after its own imports, and other tests in
-    this folder run that code. An import that trusts a module-level
-    insertion fails when those tests run first, so every test imports
-    through this helper instead.
+    run_harmonization_prep removes the varprofile folder from sys.path
+    after its own imports, and other tests in this folder run that code.
+    An import that trusts a module-level insertion fails when those
+    tests run first, so every test imports through this helper instead.
     """
     import importlib  # noqa: PLC0415
 
-    for folder in (CODES / "relationships", CODES / "varprofile"):
-        if str(folder) not in sys.path:
-            sys.path.insert(0, str(folder))
+    folder = CODES / "varprofile"
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
     return importlib.import_module(name)
 
 
@@ -117,40 +116,6 @@ class TestMiniSurvey(unittest.TestCase):
             for entry in report["variables"]:
                 self.assertEqual(set(pf.REAL_VARIABLE_KEYS), set(entry), path)
 
-    def test_the_pipeline_reader_finds_every_report(self):
-        interpret_datasets = load("interpret_datasets")
-        summaries = interpret_datasets.load_completeness(
-            self.fx["metadata_dir"])
-        self.assertEqual(3, len(summaries))
-        names = {Path(str(s["dataset"]).replace("\\", "/")).name
-                 for s in summaries}
-        self.assertEqual({"household.dta", "persons_visit1.dta",
-                          "persons_visit2.dta"}, names)
-
-    def test_the_real_analyzer_proves_the_merge_and_the_append(self):
-        dr = load("dataset_relationships")
-        report = dr.analyze(self.fx["stata_dir"])
-        verdicts = {d["name"]: d["verdict"] for d in report["datasets"]}
-        self.assertEqual({"household.dta": "CONSIDER",
-                          "persons_visit1.dta": "CONSIDER",
-                          "persons_visit2.dta": "CONSIDER"}, verdicts)
-        links = [link for link in report["links"]
-                 if {link["a"], link["b"]} == {"household.dta",
-                                               "persons_visit1.dta"}]
-        self.assertEqual(1, len(links), report["links"])
-        link = links[0]
-        self.assertEqual("hhid", link["on"])
-        self.assertEqual("1:m", link["cardinality"])
-        self.assertEqual("household.dta",
-                         link["a"] if link["one_side"] == "a" else link["b"])
-        self.assertGreaterEqual(link["overlap"], 0.5)
-        merged_set = next(s for s in report["merge_sets"]
-                          if "persons_visit1.dta" in s["members"])
-        self.assertIn("household.dta", merged_set["members"])
-        self.assertEqual(1, len(report["appends"]), report["appends"])
-        self.assertEqual(sorted([merged_set["set"], "persons_visit2.dta"]),
-                         sorted(report["appends"][0]["sets"]))
-
     def test_the_schema_tree_holds_six_concepts_with_one_derived(self):
         files = sorted(self.fx["schema_root"].rglob("VAR-*.md"))
         self.assertEqual(6, len(files))
@@ -195,7 +160,6 @@ class TestMiniSurveyVariants(unittest.TestCase):
 
 class TestLoneSurvey(unittest.TestCase):
     def test_one_dataset_with_the_flat_completeness_layout(self):
-        interpret_datasets = load("interpret_datasets")
         with tempfile.TemporaryDirectory() as tmp:
             fx = pf.make_lone_survey(Path(tmp))
             self.assertEqual(1, len(fx["datasets"]))
@@ -205,9 +169,6 @@ class TestLoneSurvey(unittest.TestCase):
             flat = fx["metadata_dir"] / "variable_completeness.json"
             self.assertEqual([flat], fx["completeness"])
             self.assertTrue(flat.is_file())
-            summaries = interpret_datasets.load_completeness(
-                fx["metadata_dir"])
-            self.assertEqual(1, len(summaries))
             self.assertIn(pf.SENTINEL_TEXT, set(frame["hh_note"]))
             self.assertEqual(float(pf.SENTINEL_NUMBER),
                              float(frame["income"].max()))

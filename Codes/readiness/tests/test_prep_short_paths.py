@@ -239,7 +239,6 @@ def test_completeness_error_in_saved_summary_uses_permanent_location(tmp_path, m
     monkeypatch.setattr(prep, "build_the_profiles", lambda *args, **kwargs: None)
     monkeypatch.setattr(prep, "detect_model_backend", lambda: None)
     monkeypatch.setattr(prep, "_find_stata_dir", lambda *args: raw)
-    monkeypatch.setattr(prep, "run_relationship_workflow", lambda *args, **kwargs: None)
     args = SimpleNamespace(force=True, labels_live=False, no_chat=True)
     assert prep._run_prep(args, survey, alias, durable) == 1
     alias.unlink()

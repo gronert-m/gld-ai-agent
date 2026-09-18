@@ -85,12 +85,20 @@ class TestProposalFlow(unittest.TestCase):
         names = {r["variable"] for r in pfd.unresolved_records(self.summary)}
         self.assertEqual(names, {"sex", "region"})
 
+    def test_a_category_gap_alone_asks_no_model(self):
+        """A variable with its own label and unlabelled categories buys
+        no model call. Category labels are counted, never proposed."""
+        summary = {"variables": [
+            {"variable": "sex", "status": completeness.STATUS_NO_VALUE_LABELS},
+            {"variable": "age", "status": completeness.STATUS_NO_VAR_LABEL},
+        ]}
+        self.assertEqual(["age"],
+                         [r["variable"] for r in pfd.unresolved_records(summary)])
+
     def test_sure_reaches_the_dofile_and_unsure_only_the_report(self):
         adapter = FakeAdapter([FakeOutcome({"proposals": [
             {"variable": "sex",
              "proposed_variable_label": "Sex of respondent",
-             "proposed_value_labels": [{"code": "2", "label": "Female"},
-                                       {"code": "9", "label": "Refused"}],
              "certainty": "sure",
              "evidence": "codebook.txt: sex: 1 Male, 2 Female, 9 Refused"},
             {"variable": "region",
@@ -109,9 +117,9 @@ class TestProposalFlow(unittest.TestCase):
         self.assertIn("INFERRED FROM SURVEY DOCUMENTS", text)
         self.assertIn("NOTHING HAS BEEN RUN", text)
         self.assertIn('label variable sex "Sex of respondent"', text)
-        # the dataset's own label for 1 survives; the model only adds
-        self.assertIn('1 "Male"', text)
-        self.assertIn('9 "Refused"', text)
+        # No category label is ever proposed, so no define is ever written.
+        self.assertNotIn("label define", text)
+        self.assertNotIn("label values", text)
         self.assertNotIn("region", text)
         self.assertNotIn("ghost", text)
         self.assertNotIn("\nsave ", text)
@@ -120,19 +128,6 @@ class TestProposalFlow(unittest.TestCase):
         self.assertIn("region", report)
         self.assertIn("Unsure", report)
         self.assertIn("ghost", report)   # dropped, and the report says so
-
-    def test_a_model_relabel_of_a_known_value_never_wins(self):
-        adapter = FakeAdapter([FakeOutcome({"proposals": [
-            {"variable": "sex",
-             "proposed_value_labels": [{"code": "1", "label": "HOMBRE"},
-                                       {"code": "9", "label": "Refused"}],
-             "certainty": "sure", "evidence": "codebook.txt"},
-        ]})])
-        out = self.tmp / "reports"
-        pfd.run(self.survey, self.json_path, out, adapter)
-        text = (out / "apply_labels_FROM_DOCS_PROPOSED.do").read_text()
-        self.assertIn('1 "Male"', text)
-        self.assertNotIn("HOMBRE", text)
 
     def test_a_repeated_variable_is_answered_once(self):
         # A model can answer the same variable in two chunked calls; the
@@ -150,22 +145,6 @@ class TestProposalFlow(unittest.TestCase):
         self.assertEqual(sure[0]["proposed_variable_label"], "First answer")
         self.assertTrue(any("more than once" in d["note"]
                             for d in result["dropped"]))
-
-    def test_two_codes_that_normalise_alike_keep_the_first(self):
-        # "1" and "01" are one Stata code. Silently overwriting one label
-        # with the other would lose a proposal with no trace.
-        adapter = FakeAdapter([FakeOutcome({"proposals": [
-            {"variable": "sex", "certainty": "sure", "evidence": "codebook",
-             "proposed_value_labels": [{"code": "1", "label": "Male"},
-                                       {"code": "01", "label": "Man"}]},
-        ]})])
-        result = pfd.propose(self.survey, self.summary, self.tmp / "r",
-                             adapter)
-        entry = [e for e in result["proposals_sure"]
-                 if e["variable"] == "sex"][0]
-        self.assertEqual(entry["proposed_value_labels"]["1"], "Male")
-        self.assertTrue(any("normalise" in note
-                            for note in entry.get("notes", [])))
 
     def test_an_adapter_that_skips_validation_is_still_guarded(self):
         # A fake or a future adapter that does not validate must not slip a
@@ -233,24 +212,20 @@ class TestProposalFlow(unittest.TestCase):
 
     def test_a_label_that_empties_out_is_left_out_and_said_so(self):
         # A label made only of characters the writer strips would become "",
-        # and Stata would happily define a blank label for that code.
+        # and Stata would happily attach a blank label to the variable.
         result = {"dataset": "d.dta", "proposed_at_utc": "now",
                   "proposals_sure": [{"variable": "sex",
                                       "proposed_variable_label": "`",
-                                      "proposed_value_labels": {"9": "$", "2": "Female"},
                                       "evidence": "codebook"}]}
-        summary = {"variables": [{"variable": "sex", "status": "no_value_labels",
-                                  "needs_variable_label": True,
-                                  "needs_value_labels": True,
-                                  "value_labels": {}, "proposed_value_labels": {}}]}
+        summary = {"variables": [{"variable": "sex",
+                                  "status": "no_variable_label",
+                                  "needs_variable_label": True}]}
         path = pfd.write_proposals_dofile(result, summary, self.tmp / "d.dta",
                                           self.tmp / "o")
         text = path.read_text()
         self.assertNotIn('""', text)
         self.assertNotIn("label variable sex", text)
         self.assertIn("became empty", text)
-        self.assertIn('2 "Female"', text)
-        self.assertNotIn("9 ", text.split("label define", 1)[1].split("\n", 1)[0])
 
     def test_nothing_to_propose_writes_nothing(self):
         for record in self.summary["variables"]:
@@ -300,24 +275,6 @@ class TestProposalFlow(unittest.TestCase):
         self.assertIn("model_call_failed",
                       (out / "document_label_proposals.md").read_text())
 
-    def test_no_define_when_only_the_datasets_own_labels_survive(self):
-        result = {"dataset": "d.dta", "proposed_at_utc": "now",
-                  "proposals_sure": [{"variable": "v2",
-                                      "proposed_variable_label": None,
-                                      "proposed_value_labels": {"2": "$$"},
-                                      "evidence": "codebook"}]}
-        summary = {"variables": [{"variable": "v2", "status": "partial_value_labels",
-                                  "needs_variable_label": False,
-                                  "needs_value_labels": True,
-                                  "value_labels": {"1": "one"},
-                                  "proposed_value_labels": {}}]}
-        path = pfd.write_proposals_dofile(result, summary, self.tmp / "d.dta",
-                                          self.tmp / "o")
-        text = path.read_text()
-        self.assertNotIn("label define", text)
-        self.assertNotIn("label values", text)
-        self.assertIn("nothing to define", text)
-
     def test_no_readable_documents_is_a_status_not_a_crash(self):
         (self.survey / "Doc" / "codebook.txt").unlink()
         summary = completeness.check(
@@ -343,7 +300,6 @@ class TestHostileModelOutput(unittest.TestCase):
     def test_comment_tokens_in_evidence_cannot_break_the_dofile(self):
         adapter = FakeAdapter([FakeOutcome({"proposals": [
             {"variable": "sex", "proposed_variable_label": "Sex",
-             "proposed_value_labels": [{"code": "9", "label": "Refused"}],
              "certainty": "sure",
              "evidence": "codebook says /* and ends with ///"},
         ]})])
@@ -354,9 +310,8 @@ class TestHostileModelOutput(unittest.TestCase):
         self.assertNotIn("/*", text)
         self.assertNotIn("*/", text)
         self.assertNotIn("///", text)
-        # The label statements are still present and intact.
+        # The label statement is still present and intact.
         self.assertIn('label variable sex "Sex"', text)
-        self.assertIn('9 "Refused"', text)
 
     def test_comment_safe_run_survives_real_stata(self):
         stata = Path("/Applications/Stata/StataMP.app/Contents/MacOS/stata-mp")
@@ -408,8 +363,7 @@ class TestValidator(unittest.TestCase):
     def test_the_schema_stays_closed_for_structured_outputs(self):
         # The Anthropic backend enforces the schema itself, and its decoder
         # takes additionalProperties only as false. A map-typed field (any
-        # key -> a string) is rejected with a 400, which no retry recovers,
-        # so value labels travel as a list of {code, label} pairs instead.
+        # key -> a string) is rejected with a 400, which no retry recovers.
         def offenders(node, path="/"):
             found = []
             if isinstance(node, dict):
@@ -423,14 +377,18 @@ class TestValidator(unittest.TestCase):
             return found
 
         self.assertEqual(offenders(pfd.PROPOSAL_SCHEMA), [])
-        pairs = (pfd.PROPOSAL_SCHEMA["properties"]["proposals"]["items"]
-                 ["properties"]["proposed_value_labels"])
-        self.assertEqual(pairs["type"], "array")
+
+    def test_the_schema_asks_for_no_category_label(self):
+        """A category label costs a call for a guess. The schema has no
+        room for one, so a model cannot return one."""
+        fields = (pfd.PROPOSAL_SCHEMA["properties"]["proposals"]["items"]
+                  ["properties"])
+        self.assertEqual({"variable", "proposed_variable_label",
+                          "certainty", "evidence"}, set(fields))
 
     def test_a_good_object_passes(self):
         pfd.validate_proposals({"proposals": [
             {"variable": "sex", "proposed_variable_label": "Sex",
-             "proposed_value_labels": [{"code": "1", "label": "Male"}],
              "certainty": "sure", "evidence": "codebook"}]})
 
     def test_bad_objects_raise(self):
@@ -438,21 +396,17 @@ class TestValidator(unittest.TestCase):
             {"proposals": [{"variable": "x", "certainty": "maybe",
                             "proposed_variable_label": "L",
                             "evidence": "e"}]},
-            # a non-integer value code
+            # a category label the model was never asked for
             {"proposals": [{"variable": "x", "certainty": "sure",
-                            "evidence": "e", "proposed_value_labels": [
-                                {"code": "a", "label": "NA"}]}]},
-            # spellings int() would take but Stata would not mean the same by
-            *[{"proposals": [{"variable": "x", "certainty": "sure",
-                              "evidence": "e", "proposed_value_labels": [
-                                  {"code": code, "label": "NA"}]}]}
-              for code in (3.7, True, "1_0", "1e3", "\uff11\uff12", "2.0")],
-            # a code past Stata's long range
+                            "proposed_variable_label": "L", "evidence": "e",
+                            "proposed_value_labels": [
+                                {"code": "1", "label": "Male"}]}]},
+            # no variable label at all
             {"proposals": [{"variable": "x", "certainty": "sure",
-                            "evidence": "e", "proposed_value_labels": [
-                                {"code": "9999999999999", "label": "big"}]}]},
-            # neither a label nor value labels
+                            "evidence": "e"}]},
+            # an empty variable label
             {"proposals": [{"variable": "x", "certainty": "sure",
+                            "proposed_variable_label": "  ",
                             "evidence": "e"}]},
             # a sure proposal with no evidence
             {"proposals": [{"variable": "x", "certainty": "sure",
@@ -599,17 +553,15 @@ class TestRealAdapterOffline(unittest.TestCase):
                 self.calls = []
                 self.messages = _Messages(self)
 
-        # The first reply breaks the contract (a code that is not an
-        # integer); the adapter must show the validator's words to the model
-        # and only then accept the corrected second reply. A validator that
-        # was not wired in would accept the first reply as it is.
+        # The first reply breaks the contract (no variable label); the
+        # adapter must show the validator's words to the model and only
+        # then accept the corrected second reply. A validator that was not
+        # wired in would accept the first reply as it is.
         bad = json.dumps({"proposals": [
-            {"variable": "sex", "proposed_variable_label": "Sex",
-             "proposed_value_labels": [{"code": "nine", "label": "Refused"}],
+            {"variable": "sex", "proposed_variable_label": "",
              "certainty": "sure", "evidence": "codebook"}]})
         reply = json.dumps({"proposals": [
             {"variable": "sex", "proposed_variable_label": "Sex",
-             "proposed_value_labels": [{"code": "9", "label": "Refused"}],
              "certainty": "sure", "evidence": "codebook"}]})
         client = FakeClient([FakeResponse(bad), FakeResponse(reply)])
         adapter = model_adapter.ModelAdapter(
@@ -620,22 +572,20 @@ class TestRealAdapterOffline(unittest.TestCase):
         summary = {"survey": "S", "dataset": "d.dta", "variables": []}
         packets = pfd.build_packets(
             summary,
-            [{"variable": "sex", "status": "no_value_labels",
-              "observed_values": [1, 2, 9], "unlabelled_values": [1, 2, 9],
-              "unlabelled_count": 3, "value_labels": {},
-              "proposed_value_labels": {}}],
+            [{"variable": "sex", "status": "no_variable_label",
+              "observed_values": [1, 2, 9]}],
             [{"file": "codebook.txt", "chars": 20, "note": "",
               "text": "sex: 1 Male 2 Female 9 Refused"}])
         self.assertEqual(len(packets), 1)
         outcome = adapter.classify(packets[0])
         self.assertTrue(outcome.valid)
         self.assertEqual(outcome.obj["proposals"][0]["variable"], "sex")
-        self.assertEqual(outcome.obj["proposals"][0]["proposed_value_labels"],
-                         [{"code": "9", "label": "Refused"}])
+        self.assertEqual(
+            outcome.obj["proposals"][0]["proposed_variable_label"], "Sex")
         # Two calls: the repair turn carried the validator's own message.
         self.assertEqual(len(client.calls), 2)
         repair = json.dumps(client.calls[1], default=str)
-        self.assertIn("not an integer", repair)
+        self.assertIn("proposed_variable_label", repair)
         # the first request carried the payload
         sent = json.dumps(client.calls[0], default=str)
         self.assertIn("codebook.txt", sent)

@@ -30,7 +30,7 @@ REQUESTS = REPO / "runs" / "requests"
 # The only commands a request may name. The watcher enforces the same
 # list; everything else is refused there too.
 COMMANDS = ("harmonization-readiness", "harmonization-prep",
-            "dataset-relationships", "survey-board",
+            "survey-board",
             "setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks",
             "verify-folder-alias", "profile-identity-check")
 
@@ -46,31 +46,22 @@ def main(argv: list[str] | None = None) -> int:
                         choices=COMMANDS)
     parser.add_argument("--arg", action="append", default=[],
                         help="Extra flag for the command (repeatable), "
-                             "e.g. --arg=--no-docs or --arg=--classify-live. "
-                             "Prep verification and GLD matching require "
-                             "a separate explicit --arg=--assemble-live.")
+                             "e.g. --arg=--no-docs or --arg=--profiles-only.")
     parser.add_argument("--note", default="", help="Why this run, in words.")
     parser.add_argument("--allow-billable", action="append", default=[],
-                        choices=["labels", "classification", "interpretation", "applicability",
-                                 "assembly"],
+                        choices=["labels"],
                         help="Record YOUR consent for a billable step in "
                              "the request itself (repeatable). The watcher "
                              "then accepts the matching flag; without this "
                              "the flag is refused there. 'labels' admits "
-                             "--labels-live, 'classification' admits "
-                             "--classify-live, 'interpretation' admits "
-                             "--interpret-live, 'applicability' admits "
-                             "--applicability-live, 'assembly' admits "
-                             "--assemble-live.")
+                             "--labels-live.")
     parser.add_argument("--allow-file-change", action="append", default=[],
-                        choices=["fresh-workbook", "apply-proposed-labels",
-                                 "write-assembly"],
+                        choices=["fresh-workbook", "apply-proposed-labels"],
                         help="record consent for the matching prep workbook flag. "
                              "fresh-workbook discards old workbook labels/reviews; "
                              "apply-proposed-labels fills empty workbook label cells "
-                             "while retaining proposal provenance; write-assembly "
-                             "saves the assembled dataset under the readiness "
-                             "folder. Never changes raw data")
+                             "while retaining proposal provenance. Never changes "
+                             "raw data")
     parser.add_argument("--no-push", action="store_true",
                         help="Write the request file only; commit and push "
                              "by hand.")

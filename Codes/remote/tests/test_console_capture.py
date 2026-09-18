@@ -92,14 +92,14 @@ print("=== labels ===")
 time.sleep(.1)
 print("waiting for a response")
 time.sleep(.1)
-print("=== relationships ===")
+print("=== summary ===")
 time.sleep(.1)
 print("still running")
 ''', events.append)
     assert any(event["stage"] == "labels" for event in events)
     assert any(event["last_output"] == "waiting for a response" and
                event["stage"] == "labels" for event in events)
-    assert events[-1]["stage"] == "relationships"
+    assert events[-1]["stage"] == "summary"
     assert events[-1]["last_output"] == "still running"
 
 

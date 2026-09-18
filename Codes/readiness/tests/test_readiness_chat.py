@@ -899,7 +899,7 @@ class TestGatedMountAssertion(unittest.TestCase):
     def test_plain_name_strings_work_too(self):
         rc.assert_no_gated_tools(["list_files", "compare_datasets"])
         with self.assertRaises(ValueError):
-            rc.assert_no_gated_tools(["interpret_datasets"])
+            rc.assert_no_gated_tools(["convert_nesstar_to_dta"])
 
     def test_the_full_survey_mount_is_refused(self):
         import survey_tools
@@ -916,122 +916,81 @@ class TestGatedMountAssertion(unittest.TestCase):
         self.assertEqual(rc.GATED_TOOLS - real, set())
 
 
-class TestNewDataReports(unittest.TestCase):
-    """The stage 1 and stage 2 artifacts are readable chat reports."""
+class TestPrepDataReports(unittest.TestCase):
+    """The prep artifacts a person reads after a run."""
 
-    NEW_NAMES = (
-        "variable_applicability.json", "variable_applicability.md",
-        "assembly_agent.json", "assembly_agent.md",
-        "assembly_agent_journal.json", "agent_hypotheses.json",
-    )
+    NAMES = ("variable_completeness.json", "variable_completeness.md",
+             "document_label_proposals.json", "document_label_proposals.md",
+             "apply_labels_FROM_DOCS_PROPOSED.do", "label-summary.md")
 
     def test_the_names_are_registered(self):
-        for name in self.NEW_NAMES:
+        for name in self.NAMES:
             self.assertIn(name, rc.DATA_REPORTS, name)
 
     def test_a_present_artifact_reads_and_an_absent_one_reports(self):
         with tempfile.TemporaryDirectory() as tmp:
             meta = make_metadata(Path(tmp))
-            (meta / "variable_applicability.json").write_text(
-                json.dumps({"acceptances": []}))
+            (meta / "variable_completeness.json").write_text(
+                json.dumps({"counts": {"variables": 3}}))
             _, dispatch = rc.build_tools(meta, None)
             text = dispatch("read_report",
-                            {"name": "variable_applicability.json"})
-            self.assertIn("acceptances", text)
+                            {"name": "variable_completeness.json"})
+            self.assertIn("counts", text)
             self.assertTrue(text.startswith(
-                '<report name="variable_applicability.json">'))
-            absent = dispatch("read_report", {"name": "assembly_agent.json"})
+                '<report name="variable_completeness.json">'))
+            absent = dispatch("read_report", {"name": "label-summary.md"})
             self.assertIn("was not produced", absent)
 
-
-class TestRelationshipReports(unittest.TestCase):
-    def test_current_plan_assembly_and_output_reports_are_readable(self):
+    def test_a_removed_step_report_is_not_a_report(self):
+        """The assembly and applicability steps are gone. Their old file
+        names must not reach the chat as current results."""
         with tempfile.TemporaryDirectory() as tmp:
             meta = make_metadata(Path(tmp))
-            expected = {
-                **{name: meta / name for name in (
-                    "relationship-plan.json", "relationship-plan.md",
-                    "relationship-agent.json", "relationship-agent-journal.json",
-                    "assembled-applicability.json")},
-                **{f"assembly/{name}": meta.parent / "assembly" / name
-                   for name in rc.ASSEMBLY_REPORTS},
-                **{f"assembled-applicability/person_month/{name}":
-                   meta / "assembled-applicability" / "person_month" / name
-                   for name in rc.ASSEMBLED_OUTPUT_REPORTS},
-            }
-            for name, path in expected.items():
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps({"report": name, "status": "blocked"}))
+            for name in ("variable_applicability.json", "assembly_agent.json",
+                         "dataset_relationships.json",
+                         "relationship-classification.json",
+                         "dataset_interpretation.json"):
+                self.assertNotIn(name, rc.DATA_REPORTS, name)
+                (meta / name).write_text("PRIVATE_STALE_SENTINEL")
             _, dispatch = rc.build_tools(meta, None)
-            available = json.loads(dispatch("list_problems", {}))["reports_available"]
-            for name in expected:
-                self.assertIn(name, available)
-                text = dispatch("read_report", {"name": name})
-                self.assertTrue(text.startswith(f'<report name="{name}">'))
-                self.assertIn('"status": "blocked"', text)
-
-    def test_raw_outputs_and_cache_are_not_reports(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            meta = make_metadata(Path(tmp))
-            raw = meta.parent / "assembly" / "datasets" / "people.dta"
-            cache = meta / "assembled-applicability" / "people" / "cache.json"
-            for path in (raw, cache):
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("PRIVATE_RAW_SENTINEL")
-            _, dispatch = rc.build_tools(meta, None)
-            available = dispatch("list_problems", {})
-            for name in ("assembly/datasets/people.dta",
-                         "assembled-applicability/people/cache.json",
-                         "../assembly/datasets/people.dta"):
-                self.assertNotIn(name, available)
+            for name in ("variable_applicability.json", "assembly_agent.json",
+                         "dataset_relationships.json"):
                 result = dispatch("read_report", {"name": name})
                 self.assertIn("is not a readiness report", result)
-                self.assertNotIn("PRIVATE_RAW_SENTINEL", result)
+                self.assertNotIn("PRIVATE_STALE_SENTINEL", result)
 
-    def test_assembly_and_nested_directory_symlinks_cannot_escape(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            meta = make_metadata(root)
-            outside = root / "outside"
-            outside.mkdir()
-            for name in ("assembly-manifest.json", "variable_applicability.json"):
-                (outside / name).write_text("PRIVATE_RAW_SENTINEL")
-            (meta.parent / "assembly").symlink_to(outside, target_is_directory=True)
-            (meta / "assembled-applicability").mkdir()
-            (meta / "assembled-applicability" / "people").symlink_to(
-                outside, target_is_directory=True)
-            _, dispatch = rc.build_tools(meta, None)
-            available = json.loads(dispatch("list_problems", {}))["reports_available"]
-            for name in ("assembly/assembly-manifest.json",
-                         "assembled-applicability/people/variable_applicability.json"):
-                self.assertNotIn(name, available)
-                self.assertNotIn("PRIVATE_RAW_SENTINEL",
-                                 dispatch("read_report", {"name": name}))
-
-    def test_report_swapped_for_raw_symlink_after_mount_is_refused(self):
+    def test_a_nested_completeness_report_reads(self):
         with tempfile.TemporaryDirectory() as tmp:
             meta = make_metadata(Path(tmp))
-            report = meta / "assembled-applicability" / "people" / "variable_applicability.json"
-            report.parent.mkdir(parents=True)
-            report.write_text('{"status": "complete"}')
+            nested = meta / "variable_completeness" / "hh"
+            nested.mkdir(parents=True)
+            (nested / "variable_completeness.json").write_text(
+                json.dumps({"dataset": "hh.dta"}))
+            _, dispatch = rc.build_tools(meta, None)
+            name = "variable_completeness/hh/variable_completeness.json"
+            available = json.loads(
+                dispatch("list_problems", {}))["reports_available"]
+            self.assertIn(name, available)
+            self.assertIn("hh.dta", dispatch("read_report", {"name": name}))
+
+    def test_a_report_swapped_for_raw_after_mount_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = make_metadata(Path(tmp))
+            nested = meta / "variable_completeness" / "hh"
+            nested.mkdir(parents=True)
+            report = nested / "variable_completeness.json"
+            report.write_text('{"dataset": "hh.dta"}')
             _, dispatch = rc.build_tools(meta, None)
             raw = meta / "raw.dta"
             raw.write_text("PRIVATE_RAW_SENTINEL")
             report.unlink()
             report.symlink_to(raw)
-            name = "assembled-applicability/people/variable_applicability.json"
+            name = "variable_completeness/hh/variable_completeness.json"
             result = dispatch("read_report", {"name": name})
             self.assertIn("expected report location", result)
             self.assertNotIn("PRIVATE_RAW_SENTINEL", result)
-            self.assertNotIn(name, json.loads(dispatch("list_problems", {}))["reports_available"])
-
-    def test_missing_assembly_does_not_claim_completion(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            meta = make_metadata(Path(tmp))
-            _, dispatch = rc.build_tools(meta, None)
-            result = dispatch("read_report", {"name": "assembly/assembly-manifest.json"})
-            self.assertIn("was not produced", result)
-            self.assertIn("plan_ready means a measured proposal", rc.SYSTEM)
+            self.assertNotIn(name, json.loads(
+                dispatch("list_problems", {}))["reports_available"])
 
 
 class TestTheStageScope(unittest.TestCase):

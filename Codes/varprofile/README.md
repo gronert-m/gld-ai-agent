@@ -80,6 +80,21 @@ source only **helped with**: a partially recovered variable stays in the
 unresolved list. Coverage is checked against every observed value; the
 50-value cap in the reports is a display limit only.
 
+### A label that repeats its own value is not a label
+
+A category with the value `01` and the label `01` counts as MISSING, in the
+count and in the workbook. The rule lives in `category_labels.py` and both
+`completeness.py` and `python_profiles.py` use it, so the count and the sheet
+always agree. The comparison strips the white space at both ends, ignores
+capitals, and reads both sides as numbers when both sides are numbers, so the
+value `01` and the label `1` are equal too. A real label, such as `Primary`,
+still counts as present.
+
+A string-coded variable used to read as fully labelled for this reason: the
+profiler copied each string value into its own `value_label` cell. It no longer
+does. A string category is labelled only when the file carries a real label for
+it.
+
 A variable that carries value labels is treated as categorical, full stop.
 Where it carries none, the check guesses from the name and the number of
 distinct values, borrowing the distinct-value threshold, token lists, and
@@ -166,8 +181,10 @@ with its evidence is still worth having as long as it is labelled unsure.
 
 ### How the step behaves
 
-It runs after label proposals and before relationship and assembly checks. By
-default, the person chooses proposals and confirms the write. For an unattended
+It runs after the label proposals, and it is the last step of prep. By
+default, the person chooses proposals and confirms the write. Only VARIABLE
+labels are written. A category label is counted and reported, never proposed
+and never filled in. For an unattended
 prep run, `--labels-live --apply-proposed-labels` explicitly authorizes paid label
 proposals and applying eligible results to empty workbook cells. The spend flag
 alone does not authorize the write.
@@ -213,9 +230,9 @@ cell is marked `reviewed`.
 
 `build_profiles.py` builds profiles in Python. Both the default and `auto`
 select Python, including on machines with Stata installed. Prep does not retry
-failed profiles in Stata. Explicit assembly verification remains separate.
+failed profiles in Stata.
 `harmonization-prep SURVEY --profiles-only` refreshes just the profiles and
-workbook, without models, relationship analysis, assembly verification or chat.
+the workbook, without a model call, a label write or the chat.
 
 Add `--fresh-workbook` to explicitly discard the previous workbook's labels,
 notes, approvals and custom sheets and rebuild from the raw datasets. The Python

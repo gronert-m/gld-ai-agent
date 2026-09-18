@@ -101,27 +101,66 @@ class ChatLabelCase(unittest.TestCase):
         self.assertIn("the list runs 1 to 2",
                       self.tools.apply_label_proposals("7"))
 
-    def test_category_menu_shows_raw_code_but_selects_by_typed_identity(self):
+    def add_a_blank_category_row(self):
         path = next(self.survey.rglob("*_harmonizer_workbook.xlsx"))
         book = openpyxl.load_workbook(path)
         book[wl.VALUES_SHEET].append(["lfs.dta", "sex", "Sex", 1, None, 4])
         book.save(path)
         book.close()
+        return path
+
+    def test_an_old_report_with_category_labels_offers_none_of_them(self):
+        """A run before the category filling was removed left reports that
+        still carry proposed_value_labels. The chat must ignore them, or
+        the last step of prep writes what the pipeline refuses to write."""
+        path = self.add_a_blank_category_row()
         proposal_path = self.meta / "document_label_proposals.json"
         report = json.loads(proposal_path.read_text())
-        report["proposals_sure"].append({"variable": "sex", "proposed_value_labels": {"1.0": "Male"}})
+        report["proposals_sure"].append(
+            {"variable": "sex", "proposed_value_labels": {"1.0": "Male"}})
         proposal_path.write_text(json.dumps(report))
-        menu, _, _, problem = self.tools._label_proposal_menu()
+        menu, proposals, _, problem = self.tools._label_proposal_menu()
         self.assertIsNone(problem)
-        position, (key, shown) = next((index, item) for index, item in enumerate(menu, 1)
-                                    if len(item[0]) == 3)
-        self.assertEqual(("lfs.dta", "sex", "numeric:1e0"), key)
-        self.assertEqual('lfs.dta sex 1: "Male"', shown)
-        self.assertIn("1 label(s) written", self.tools.apply_label_proposals(
-            str(position), confirm=lambda prompt: "yes"))
+        self.assertEqual({}, proposals["values"],
+                         "no category label is loaded from a model report")
+        self.assertEqual([], [key for key, _ in menu if len(key) == 3],
+                         "the menu offers no category label")
+        answer = self.tools.apply_label_proposals(
+            "all", confirm=lambda prompt: "yes")
+        self.assertIn("2 label(s) written", answer)
         book = openpyxl.load_workbook(path)
         self.addCleanup(book.close)
-        self.assertEqual("Male", book[wl.VALUES_SHEET].cell(2, 5).value)
+        self.assertIsNone(book[wl.VALUES_SHEET].cell(2, 5).value,
+                          "the category cell stays empty")
+
+    def test_an_exact_category_recovery_still_loads_and_keeps_its_identity(self):
+        """The source-backed path in workbook_labels is untouched.
+
+        A category label recovered exactly from a source file still loads,
+        still shows its raw code, and still selects by the typed identity.
+        No caller offers it today: prep empties the category labels before
+        the write, and the chat reads model reports only. The module keeps
+        the path, so this test holds the rule for whoever calls it next.
+        """
+        self.add_a_blank_category_row()
+        (self.meta / "variable_completeness.json").write_text(json.dumps({
+            "dataset": "Data/Stata/lfs.dta",
+            "variables": [{"variable": "sex", "resolution_kind": "exact",
+                           "proposed_value_labels": {"1.0": "Male"},
+                           "value_labels_source": "Data/Original/lfs.sav"}],
+        }))
+        reports = sorted(self.meta.rglob("variable_completeness.json"))
+        proposals = wl.load_exact_proposals(reports)
+        self.assertEqual({("lfs.dta", "sex", "1.0"): ("Male", wl.RECOVERED)},
+                         proposals["values"])
+        book_path = next(self.survey.rglob("*_harmonizer_workbook.xlsx"))
+        outline = wl.plan(book_path, proposals)
+        changes = [change for change in outline["sheets"][wl.VALUES_SHEET]["changes"]
+                   if change.get("label") is not None]
+        self.assertEqual(1, len(changes))
+        self.assertEqual(("lfs.dta", "sex", "numeric:1e0"),
+                         tuple(changes[0]["key"]))
+        self.assertEqual(1, changes[0]["raw_value"])
 
 
 if __name__ == "__main__":
