@@ -1,0 +1,344 @@
+"""Tests for the bounded key agent. No model and no network anywhere.
+
+Every test drives the REAL session, the real allowed-column rule, the
+real measurements and the real caps. Only the thing that would cost money
+is replaced: a scripted fake stands where the chat runner stands.
+
+The fake that matters is agent_fakes.GreedySearch. It grows a key one
+allowed column at a time until the key is unique, which is exactly what
+the prompt asks a model to do, so a test that passes with it proves the
+tools can FIND a key and not only refuse a bad one.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+
+import agent_fakes as fakes  # noqa: E402
+import assembly_fixtures as fixtures  # noqa: E402
+import key_agent  # noqa: E402
+import key_tools  # noqa: E402
+
+
+class Clock:
+    """A clock a test moves by hand."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def session_for(stata_dir, **options) -> key_agent.KeySession:
+    reader = key_tools.DatasetReader(stata_dir)
+    return key_agent.KeySession(reader, reader.names(), **options)
+
+
+class TestTheSearch(unittest.TestCase):
+    """The agent finds the key, whatever length it is."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        root = Path(cls._tmp.name)
+        cls.four = fixtures.build(root)
+        cls.wide = fixtures.build_four_columns(root)
+        cls.dup = fixtures.build_duplicated(root)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def run_agent(self, stata_dir, **options):
+        session = session_for(stata_dir, **options)
+        runner = fakes.GreedySearch(session)
+        result = key_agent.run_key_agent(session, runner, "TST")
+        return result, session, runner
+
+    def test_the_agent_finds_a_two_column_key(self):
+        result, _, _ = self.run_agent(fixtures.stata_dir(self.four))
+        found = {r["dataset"]: r for r in result["datasets"]}
+        self.assertEqual(["hhid", "pid"], found["persons_jan.dta"]["key"])
+        self.assertTrue(found["persons_jan.dta"]["unique"])
+        self.assertEqual("person", found["persons_jan.dta"]["level"])
+
+    def test_the_agent_finds_a_four_column_key(self):
+        """The household serial only counts inside its sampling unit, and
+        the file holds two months. Nothing shorter is unique."""
+        stata = self.wide / "FOU_2026_LFS_V01_M" / "Data" / "Stata"
+        result, _, _ = self.run_agent(stata)
+        record = result["datasets"][0]
+        self.assertEqual(["psu", "hhno", "line", "month"], record["key"])
+        self.assertTrue(record["unique"])
+        self.assertEqual("done", result["status"])
+
+    def test_the_keys_it_rejected_are_kept_with_their_counts(self):
+        stata = self.wide / "FOU_2026_LFS_V01_M" / "Data" / "Stata"
+        result, _, _ = self.run_agent(stata)
+        rejected = result["datasets"][0]["rejected"]
+        self.assertEqual([["psu"], ["psu", "hhno"], ["psu", "hhno", "line"]],
+                         [r["key"] for r in rejected])
+        self.assertTrue(all(r["duplicates"] > 0 for r in rejected))
+        self.assertEqual(300, rejected[0]["rows"])
+
+    def test_a_dataset_that_stays_duplicated_reports_its_duplicates(self):
+        """No allowed column can separate these rows, and the one column
+        that would is a wage. The record says so with the count instead
+        of claiming a key that is not one."""
+        stata = self.dup / "DUP_2026_LFS_V01_M" / "Data" / "Stata"
+        result, _, _ = self.run_agent(stata)
+        record = result["datasets"][0]
+        self.assertFalse(record["unique"])
+        self.assertEqual("duplicates_left", record["status"])
+        self.assertEqual(60, record["rows"])
+        self.assertEqual(20, record["distinct"])
+        self.assertEqual(40, record["duplicates"])
+
+    def test_the_session_stops_as_soon_as_every_dataset_has_a_key(self):
+        result, _, runner = self.run_agent(fixtures.stata_dir(self.four))
+        self.assertEqual("every dataset has a key", result["stop_reason"])
+        self.assertEqual(1, result["turns"])
+        self.assertEqual(4, len(result["datasets"]))
+
+    def test_a_dataset_it_cannot_solve_does_not_stop_the_rest(self):
+        session = session_for(fixtures.stata_dir(self.four))
+        runner = fakes.GreedySearch(
+            session, order={"hh.dta": ["region"]},
+            submit_when_not_unique=False)
+        result = key_agent.run_key_agent(session, runner, "TST")
+        found = {r["dataset"]: r for r in result["datasets"]}
+        self.assertEqual("no_key_found", found["hh.dta"]["status"])
+        self.assertEqual("incomplete", result["status"])
+        for name in ("persons_jan.dta", "persons_feb.dta", "educ.dta"):
+            self.assertTrue(found[name]["unique"], name)
+
+    def test_the_level_falls_back_when_the_agent_names_a_word_of_its_own(self):
+        session = session_for(fixtures.stata_dir(self.four))
+        session.dispatch("submit_key", {"dataset": "persons_jan.dta",
+                                        "columns": ["hhid", "pid"],
+                                        "level": "whatever"})
+        self.assertEqual("person",
+                         session.submissions["persons_jan.dta"]["level"])
+
+
+class TestTheRuleIsEnforcedInCode(unittest.TestCase):
+    """A prompt is advice. This is the part that cannot be talked past."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.survey = fixtures.build(Path(cls._tmp.name))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def setUp(self):
+        self.session = session_for(fixtures.stata_dir(self.survey))
+
+    def test_a_refused_column_is_never_measured(self):
+        answer = self.session.dispatch(
+            "measure_key", {"dataset": "persons_jan.dta",
+                            "columns": ["hhid", "age"]})
+        self.assertIn("age is refused", answer)
+        self.assertIn("age of the person", answer)
+        self.assertEqual(0, self.session.measurement_count)
+        self.assertEqual([], self.session.measurements["persons_jan.dta"])
+
+    def test_the_refusal_carries_the_whole_allowed_list(self):
+        answer = self.session.dispatch(
+            "measure_key", {"dataset": "persons_jan.dta",
+                            "columns": ["sex"]})
+        for role in ("sampling unit", "household", "person line", "period"):
+            self.assertIn(role, answer)
+        self.assertIn("hhid, pid, month", answer)
+
+    def test_a_refused_column_cannot_be_submitted_either(self):
+        answer = self.session.dispatch(
+            "submit_key", {"dataset": "persons_jan.dta",
+                           "columns": ["hhid", "sex"], "level": "person"})
+        self.assertIn("refused", answer)
+        self.assertEqual({}, self.session.submissions)
+
+    def test_a_column_the_dataset_does_not_hold_is_named(self):
+        answer = self.session.dispatch(
+            "measure_key", {"dataset": "hh.dta", "columns": ["ghost"]})
+        self.assertIn("ghost", answer)
+        self.assertEqual(0, self.session.measurement_count)
+
+    def test_a_dataset_outside_the_survey_is_refused(self):
+        answer = self.session.dispatch(
+            "measure_key", {"dataset": "/etc/passwd", "columns": ["hhid"]})
+        self.assertIn("not a dataset of this survey", answer)
+
+    def test_the_submitted_counts_are_measured_and_not_taken_on_trust(self):
+        """The agent submits a key it never measured. The record still
+        holds the real counts, because the code measures it again."""
+        self.session.dispatch("submit_key", {"dataset": "persons_jan.dta",
+                                             "columns": ["hhid"],
+                                             "level": "person"})
+        record = self.session.submissions["persons_jan.dta"]
+        self.assertEqual(0, self.session.measurement_count)
+        self.assertFalse(record["unique"])
+        self.assertEqual(90, record["duplicates"])
+
+    def test_the_refusals_are_kept_for_the_report(self):
+        self.session.dispatch("measure_key", {"dataset": "persons_jan.dta",
+                                              "columns": ["wage"]})
+        self.assertEqual([{"dataset": "persons_jan.dta", "column": "wage",
+                           "reason": "the name says it is a wage, a payment "
+                                     "or an income"}],
+                         self.session.refusals)
+
+
+class TestTheCaps(unittest.TestCase):
+    """Four bounds, because an agent that cannot finish must not be able
+    to spend without end."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.survey = fixtures.build(Path(cls._tmp.name))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_the_measurement_cap_holds(self):
+        session = session_for(fixtures.stata_dir(self.survey),
+                              max_measurements=4)
+        runner = fakes.NeverStops(session, "persons_jan.dta", ["hhid"])
+        result = key_agent.run_key_agent(session, runner, "TST",
+                                         max_requests=100)
+        self.assertEqual(4, result["measurements"])
+        self.assertEqual(4, session.measurement_count)
+        self.assertTrue(any("measurement cap" in answer
+                            for answer in runner.answers))
+
+    def test_the_request_cap_ends_the_session(self):
+        session = session_for(fixtures.stata_dir(self.survey))
+        runner = fakes.NeverStops(session, "persons_jan.dta", ["hhid"])
+        result = key_agent.run_key_agent(session, runner, "TST",
+                                         max_requests=5)
+        self.assertIn("request cap", result["stop_reason"])
+        self.assertEqual("incomplete", result["status"])
+
+    def test_the_deadline_ends_the_session(self):
+        clock = Clock()
+        session = session_for(fixtures.stata_dir(self.survey),
+                              deadline_seconds=10, clock=clock)
+
+        class Slow(fakes.SaysNothing):
+            def run_turn(inner, text):
+                clock.now += 11
+                return super().run_turn(text)
+
+        result = key_agent.run_key_agent(session, Slow(), "TST")
+        self.assertIn("time limit", result["stop_reason"])
+
+    def test_the_turn_cap_holds(self):
+        session = session_for(fixtures.stata_dir(self.survey))
+        result = key_agent.run_key_agent(session, fakes.SaysNothing(), "TST",
+                                         max_turns=1)
+        self.assertIn("turn cap", result["stop_reason"])
+        self.assertEqual(1, result["turns"])
+
+    def test_an_agent_that_stops_working_ends_the_session(self):
+        session = session_for(fixtures.stata_dir(self.survey))
+        runner = fakes.SaysNothing()
+        result = key_agent.run_key_agent(session, runner, "TST")
+        self.assertIn("stopped measuring", result["stop_reason"])
+        self.assertEqual(key_agent.MAX_IDLE_TURNS, len(runner.turns))
+
+    def test_a_failed_model_call_is_one_row_and_never_a_crash(self):
+        session = session_for(fixtures.stata_dir(self.survey))
+        result = key_agent.run_key_agent(session, fakes.Boom(), "TST")
+        self.assertEqual("failed", result["status"])
+        self.assertIn("the gateway said no", result["errors"][0])
+        self.assertEqual(4, len(result["datasets"]))
+
+    def test_the_caps_are_the_numbers_angelo_named(self):
+        self.assertEqual(40, key_agent.MAX_REQUESTS)
+        self.assertEqual(120, key_agent.MAX_MEASUREMENTS)
+        self.assertEqual(600, key_agent.DEADLINE_SECONDS)
+
+    def test_the_rounds_per_turn_matches_the_chat_loop(self):
+        """The consent box states the request cap plus one turn of tool
+        rounds. A drift here would understate what a person approves."""
+        sys.path.insert(0, str(HERE.parents[1] / "readiness"))
+        import readiness_chat  # noqa: PLC0415
+
+        self.assertEqual(readiness_chat.MAX_TOOL_ROUNDS,
+                         key_agent.MAX_TOOL_ROUNDS_PER_TURN)
+
+
+class TestTheBoundary(unittest.TestCase):
+    """No data value may reach a model, in the prompt or in an answer."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.survey = fixtures.build(Path(cls._tmp.name))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_no_sentinel_reaches_the_opening_prompt(self):
+        session = session_for(fixtures.stata_dir(self.survey))
+        text = key_agent.opening_prompt(session, "ASM_2026_LFS")
+        self.assertNotIn(fixtures.SENTINEL_TEXT, text)
+        self.assertNotIn(str(fixtures.SENTINEL_NUMBER), text)
+
+    def test_no_sentinel_reaches_a_tool_answer(self):
+        session = session_for(fixtures.stata_dir(self.survey))
+        answers = [
+            session.dispatch("measure_key", {"dataset": "persons_jan.dta",
+                                             "columns": ["hhid", "pid"]}),
+            session.dispatch("compare_columns", {"file_a": "persons_jan.dta",
+                                                 "file_b": "hh.dta",
+                                                 "column": "hhid"}),
+            session.dispatch("submit_key", {"dataset": "persons_jan.dta",
+                                            "columns": ["hhid", "pid"],
+                                            "level": "person"}),
+        ]
+        for answer in answers:
+            self.assertNotIn(fixtures.SENTINEL_TEXT, answer)
+            self.assertNotIn(str(fixtures.SENTINEL_NUMBER), answer)
+
+    def test_the_prompt_names_the_columns_and_their_roles_only(self):
+        session = session_for(fixtures.stata_dir(self.survey))
+        text = key_agent.opening_prompt(session, "ASM_2026_LFS")
+        self.assertIn("hhid [household]", text)
+        self.assertIn("pid [person line]", text)
+        self.assertIn("month [period]", text)
+        # A refused column is counted, never listed by name.
+        self.assertNotIn("empstat", text)
+        self.assertIn("refused as key columns", text)
+
+    def test_the_mount_carries_no_tool_that_waits_for_a_keyboard(self):
+        """The session is headless. A gated tool would hang the step."""
+        sys.path.insert(0, str(HERE.parents[1] / "readiness"))
+        import readiness_chat  # noqa: PLC0415
+
+        readiness_chat.assert_no_gated_tools(key_agent.TOOL_SCHEMAS)
+
+    def test_the_agent_has_exactly_three_tools(self):
+        self.assertEqual(["measure_key", "compare_columns", "submit_key"],
+                         [t["name"] for t in key_agent.TOOL_SCHEMAS])
+
+    def test_an_unknown_tool_is_answered_and_never_raises(self):
+        session = session_for(fixtures.stata_dir(self.survey))
+        self.assertIn("unknown tool", session.dispatch("read_file", {}))
+
+
+if __name__ == "__main__":
+    unittest.main()

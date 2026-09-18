@@ -17,6 +17,227 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-18: Two corrections to the assembly step
+
+**Commit:** (stamped on the next push)
+
+**What changed.** A review of the assembly step found two faults that give
+wrong data. Both are fixed, and each fix has a test that fails without it.
+
+1. Two 1:m merges in one plan multiplied the rows. Every merge was decided
+   against the master FILE on disk. A 1:m step makes the running master
+   repeat its key, so the next 1:m step was really m:m: it paired every
+   row of one side with every row of the other. A survey of 10 households,
+   30 persons and 60 job records assembled to 180 rows instead of 60, and
+   120 of those rows carried an age that belongs to a different person
+   than the line number on the same row. The screen said "assembled" and
+   "180 matched, 0 + 0 unmatched", and `assembly.do` stopped in Stata with
+   an error. Every step is now decided against the running master, which
+   is the dataset the earlier steps leave behind. The steps run from the
+   coarsest level to the finest, each one on the deepest key both sides
+   carry, so the job roster joins on the household AND the person. A step
+   that would still be m:m is not planned at all: the dataset is left out
+   with its reason, and the run stops such a step if the data turns out
+   worse than the keys the agent measured.
+2. The using file's columns disappeared without a word. A column the
+   master already carried was dropped from the using file before the
+   join. On a row both files hold that is right, because the master's
+   value wins. On a row that only the using file holds there is no master
+   value to win, so the cell was left empty although the source holds a
+   value. A household master of 20 households merged with 25 households of
+   persons left ten rows with no region. The using file now fills those
+   rows, `assembly.do` does the same thing through a renamed copy of the
+   column, and the note on the screen names the column and the rows.
+3. The fill for fault 2 could itself write wrong data. A column the two
+   files store differently, a number in one and text in the other, would
+   turn the whole column into text: every row of a master that held the
+   number 7 would read "7.0", and Stata refuses the same command with
+   r(109). Such a column is now left alone. The master keeps its own
+   values and its own type, a row that only the using file holds stays
+   empty in that column, and the note and the do-file say so.
+
+**Why it changed.** Both faults produce a saved dataset that looks finished
+and is wrong. The first one is the worse of the two: the row count is too
+big, the values are mismatched inside a household, and nothing on the
+screen asks a person to look. A note that says nothing is worse than no
+note at all.
+
+**What you will see differently.**
+
+- A survey with three levels assembles to one row per record of the finest
+  level. The step table shows the deeper key, for example `hhid pid`.
+- The merges run from the coarsest level to the finest, so a household
+  file is merged before a person file. The assembled dataset is the same.
+- A dataset that cannot be joined without inventing rows is listed as
+  `left out` with its reason, and the board row names it.
+- A row that only the using file holds keeps its own value in a column
+  both files carry, and a note says how many rows took it. When the two
+  files store that column differently, the column is left alone instead,
+  and the note says why the rows stay empty.
+
+---
+
+## 2026-09-17: Eight corrections to the assembly step
+
+**Commit:** (stamped on the next push)
+
+**What changed.** A review of the new assembly step found eight faults.
+All eight are fixed, and each fix has a test that fails without it.
+
+1. A join after a padded key matched nothing. A key column can be text
+   with leading zeros in one file and a number in another. The step makes
+   both sides text and puts the zeros back, and that changes the running
+   master. The width of the padding was measured against the master FILE,
+   so it was already wrong for every later join on the same column. Three
+   files on one household serial gave 0 matched rows out of 40, and the
+   saved dataset held the two files side by side with nothing joined. The
+   width is now measured on the two sides at the moment of the join, and
+   the plan carries the fix into every later step that touches the same
+   column.
+2. `assembly.do` could not reproduce that fix. The Stata block only
+   converted a number into text. A column that was text already was left
+   alone, so Stata joined `01001` against `1001` while the run matched
+   everything. The block now pads a text column to the same width as
+   well.
+3. A note said a number the run denied. The sentence "N distinct value(s)
+   then lined up" came from the plan's comparison of two files before
+   anything ran. On the failure above it said 20 while the join matched
+   nothing. The note now reports the rows the join really matched. When
+   the plan was not run, it says so and names the file comparison as a
+   file comparison.
+4. The plan could name a merge Stata refuses. The cardinality read only
+   which columns the two keys share. A master whose best key leaves 40
+   duplicate rows was still planned as `merge 1:1`, and Stata stops with
+   an error on that command. The plan now reads the measured unique flag
+   as well, so such a step is planned `m:1`.
+5. The mismatch a padded master meets was invisible. The check that runs
+   at the join compared the column types only. Two text sides where one
+   carries leading zeros passed that check and matched nothing. It now
+   reads the leading zeros as well.
+6. Three word forms slipped past the refused topics. A key column is
+   refused when its label says education, industry or occupation. The
+   patterns read whole words, so "years of schooling", "educational
+   attainment" and "occupational category" were allowed whenever the
+   column NAME looked like an identifier. The patterns now read the stem.
+7. The duplicates that remain after the best key were invisible when no
+   plan was built. A survey of one dataset that stays duplicated wrote
+   the finding to `assembly-plan.json` and nowhere else. The screen, the
+   Markdown and the summary board now carry it, because with no plan it
+   is the only thing there is to see.
+8. The do-file saved a dataset that was never assembled. It ended with
+   `save assembled.dta` even when the plan held no step, so it opened the
+   master and saved it under another name. It now says there is nothing
+   to assemble, and it saves nothing. A key that is not a number is never
+   padded either, because padding `AB12` would invent a value.
+
+**Why it changed.** Fault 1 is the one that matters most. The step reported
+0 matched rows and a saved dataset of the right size, and both numbers look
+like a data problem in the survey. A person would have gone looking for a
+coverage gap that does not exist. Faults 2 to 5 have the same shape: the
+screen, the do-file and the run have to agree, or the thing a person reads
+is not the thing the code did.
+
+**What you will see differently.**
+
+- A survey whose household serial is padded in one file only now assembles
+  correctly, and `assembly.do` reproduces it.
+- A note on a fixed key column ends with the rows the join matched.
+- A step whose master keeps duplicates is planned `m:1`, not `1:1`.
+- A run that builds no plan still prints what the key work found, and the
+  board row names it.
+
+---
+
+## 2026-09-17: The assembly step: one plan that puts the datasets together
+
+**Commit:** (stamped on the next push)
+
+**What changed.** `harmonization-prep` has a new step. It runs after the
+dataset classification and before the summary board, and it answers the
+question a person asks once they know what each file is: how do I put these
+files together, and what breaks when I do?
+
+The output is one table, by exception.
+
+| step | operation | input | key | result | note |
+|---|---|---|---|---|---|
+| 1 | append | `persons_feb.dta` | hhid pid month | 150 rows added, 300 rows now | |
+| 2 | merge | `educ.dta` | hhid pid month | 300 matched, 0 + 0 unmatched, 300 rows now | |
+| 3 | merge | `hh.dta` | hhid | 250 matched, 50 + 0 unmatched, 300 rows now | [1] |
+
+A step where the join held, nothing was unmatched, no duplicate was created
+and no type had to be fixed carries no note. A note on the screen means a
+person has to look. The same table and the same notes go into
+`assembly-plan.json` and `assembly-plan.md`.
+
+The step works in four parts.
+
+1. **The keys.** A key is the set of columns that identifies a row. Nothing
+   in a file says which columns those are, so a bounded agent session
+   proposes a key per dataset and the code measures it. The agent has three
+   tools and none of them returns a value: it proposes columns by name and
+   reads back counts. The session stops as soon as every dataset has a key,
+   and it cannot spend more than 40 model requests, 120 key measurements or
+   600 seconds. A dataset it cannot solve does not stop the rest.
+2. **The rule about key columns**, which is enforced in code and not in the
+   prompt. A key column must be a sampling or an identification variable:
+   the sampling unit, the stratum, the geography, the household serial, the
+   schedule or interview number, the visit or round, the period slice, or
+   the roster line number inside the household. Everything else is refused,
+   above all a characteristic of the person: sex, age, education,
+   employment, wages, industry, occupation, marital status and migration.
+   Each column is read from its name AND its label, so a survey that spells
+   its household serial `hhno` is read from the name and one that spells it
+   `v01` is read from the label. A column neither explains is refused.
+3. **The plan**, built in code. The period slices of the master's own module
+   are appended first, in period order, starting from the master. Then every
+   remaining dataset is merged onto the master on the columns its key shares
+   with the master's, at the level the keys imply. A dataset that cannot be
+   joined is left out with its reason.
+4. **The run and the do-file.** After a typed yes every step runs locally
+   with pandas, and the run measures the matched rows, the unmatched rows on
+   each side, the duplicates created, the rows lost to a missing key value,
+   and any type or leading-zero mismatch it had to fix. The assembled
+   dataset is written to `assembled.dta` beside the other prep outputs.
+   `assembly.do` reproduces exactly those steps in Stata, in the same order,
+   with the same keys, one comment per step.
+
+**Why it changed.** The classification step says which file is the master.
+It does not say how the other files attach to it, and that is the work a
+harmonizer actually has to do. Doing it by hand means guessing a key,
+running a merge, reading `_merge`, and starting again. The guessing is
+where the hours go and where the silent mistakes come from: a key that
+looks unique on one file and is not unique after an append, a code held as
+text on one side and as a number on the other so that every row reports
+unmatched while the data is fine, a household file that covers fewer
+households than the person file.
+
+The key columns are decided in code rather than by the prompt because a
+prompt is advice. A model that ignores advice builds a key out of age and
+sex, the key looks unique on the file in front of it, and the merge is
+wrong in a way nobody sees.
+
+**What you will see differently.**
+
+- A new step called `assembly` on the screen and one new row on the summary
+  board. It asks before it spends, like the classification step:
+  `--assemble-live` is the consent without a keyboard, and `--no-assemble`
+  skips the step.
+- The consent box states the worst case honestly: 64 sends. The request cap
+  of 40 is read before each turn, and the turn that crosses it can still run
+  up to 24 tool rounds before it ends. This loop makes no repair call and no
+  transport retry, so nothing multiplies that number.
+- A second question, after the plan is on the screen, asks to run the plan
+  and save the assembled dataset. That question spends nothing. Without the
+  yes the plan, the notes and `assembly.do` are still written, and no
+  dataset is saved.
+- Four new files in the survey's prep folder: `assembly-plan.json`,
+  `assembly-plan.md`, `assembly.do` and, after the yes, `assembled.dta`. A
+  run that skips the step removes all four, so a plan from an earlier run
+  can never read as today's.
+
+---
+
 ## 2026-09-17: Four corrections to the dataset classification step
 
 **Commit:** (stamped on the next push)

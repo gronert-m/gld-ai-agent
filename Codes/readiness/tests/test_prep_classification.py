@@ -212,7 +212,11 @@ class TestTheRun(unittest.TestCase):
                 contextlib.redirect_stdout(output):
             code = prep.main([str(self.survey), "--force", "--no-labels",
                               "--no-chat", "--no-install", "--no-short-paths",
-                              *extra])
+                              # The assembly step runs after this one and
+                              # asks its own question. These tests are
+                              # about the classification step, and a run
+                              # with no keyboard must not answer for it.
+                              "--no-assemble", *extra])
         return code, output.getvalue(), adapter
 
     def test_the_flag_runs_the_step_and_prints_the_table(self):

@@ -48,6 +48,21 @@ VALUES actually overlap. Every link carries its direction:
 - **1:1** — one row here matches one row there.
 - **m:1** — many rows here (people) match one row there (their
   household).
+- **1:m** — one row here matches many rows there.
+
+**Unique ID key.** The set of columns whose combination appears at most
+once in a dataset. It is what identifies a row. Nothing in a file says
+which columns those are, so the assembly step measures every candidate
+and keeps the counts.
+
+**Allowed key column.** A column a unique ID key may use. Only a sampling
+or an identification variable qualifies: the sampling unit, the stratum,
+the geography, the household serial, the schedule or interview number,
+the visit or round, the period slice, and the roster line number inside
+the household. A characteristic of the person is never allowed: sex, age,
+education, employment, wages, industry, occupation, marital status,
+migration. The rule reads the column name AND its label, and it refuses a
+column that neither explains.
 
 **Merge set.** A group of datasets connected by links. They join
 side-by-side into one wider dataset.
@@ -55,6 +70,43 @@ side-by-side into one wider dataset.
 **Append group.** Datasets contributing additional observations, such as separate
 samples or interview periods. Their columns can differ. A person stacks them
 into one longer dataset and keeps the source of each observation.
+
+**Assembly plan.** The ordered list of appends and merges that turns a
+survey's delivered files into one dataset. It starts from the master,
+appends the period slices of the master's own module in period order, and
+then merges every remaining dataset, from the coarsest level to the
+finest. A dataset the plan cannot join is **left out** with its reason.
+
+**Running master.** The dataset as the earlier steps leave it: the master
+after the appends and after every merge already done. It is not the
+master file on disk. Each step is decided against the running master,
+because a 1:m step makes the running master repeat its key, and a second
+step decided against the file would multiply rows. The key of the running
+master grows with every 1:m step, so a later step joins on the deepest
+key both sides carry. A household file, a person roster and a job roster
+assemble to one row per job, on hhid and then on hhid pid.
+
+**m:m.** A join where neither side identifies the shared columns. It
+pairs every row of one side with every row of the other and invents rows
+that neither file holds. Stata refuses such a merge. The plan never
+writes one: the dataset is left out with its reason, and if the data
+turns out worse than the keys the agent measured, the run stops that step
+and says so.
+
+**Column in both files.** A non-key column the master and the using file
+both carry. On a row both files hold, the master's value wins. On a row
+only the using file holds, the master has no value to win, so the using
+file's value is kept. The run and `assembly.do` do the same thing, and
+the note on the screen names the column and the rows.
+
+**Key fix.** The change a step makes to a key column so that the two
+sides of a join can match. A code held as text on one side and as a
+number on the other matches nothing, so both sides are made text. A code
+that carries leading zeros on one side only is padded on both sides to
+the same width. The plan predicts every fix before anything runs, the
+step applies it, and `assembly.do` carries it, so Stata gives the same
+result the run gave. A fix changes the running master, so a later step
+that joins on the same column **carries** the same fix.
 
 **Classification.** What one dataset IS, in at most 20 characters, from a
 fixed list of words: a module word (`labor`, `educ`), a subset word

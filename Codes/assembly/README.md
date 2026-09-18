@@ -1,8 +1,15 @@
 # Codes/assembly
 
-The steps that prepare a survey's datasets to be put together. Today the
-folder holds one step, the dataset classification. The next build adds the
-assembly step here.
+The steps that put a survey's datasets together. The folder holds two
+steps and the three modules the second one is built from.
+
+| file | what it does |
+|---|---|
+| `dataset_classification.py` | says what each dataset is and marks the master |
+| `key_columns.py` | the rule about what a key column may be |
+| `key_tools.py` | the two free measurements: `measure_key`, `compare_columns` |
+| `key_agent.py` | the bounded agent session that finds one key per dataset |
+| `assembly.py` | the plan, the run, the do-file and the screen |
 
 ## `dataset_classification.py`
 
@@ -119,10 +126,199 @@ python3 dataset_classification.py /path/to/GEO_2024_LFS --out /tmp/out
 The model backend is doc-review's adapter stack, so it runs on the bank
 gateway (`WB_TEAM_NAME`) or on the Anthropic API (`ANTHROPIC_API_KEY`).
 
+## `assembly.py`
+
+It answers the question a person asks next: how do I put these files
+together, and what breaks when I do? The output is one table.
+
+| step | operation | input | key | result | note |
+|---|---|---|---|---|---|
+| 1 | append | `persons_feb.dta` | hhid pid month | 150 rows added, 300 rows now | |
+| 2 | merge | `hh.dta` | hhid | 250 matched, 50 + 0 unmatched, 300 rows now | [1] |
+| 3 | merge | `educ.dta` | hhid pid month | 300 matched, 0 + 0 unmatched, 300 rows now | |
+
+The table is BY EXCEPTION. A step where the join held, nothing was
+unmatched, no duplicate was created and no type had to be fixed carries
+no note. A note on the screen means a person has to look.
+
+A note appears for unmatched rows, duplicates left after the best key,
+missing values in a key, a type or leading-zero mismatch, a cardinality
+that did not hold, and a dataset left out of the plan. The same table and
+the same notes go into `assembly-plan.json` and `assembly-plan.md`.
+
+A note about a key fix reports what the RUN measured, which is the number
+of rows the join matched. A run that was declined says so instead. When
+no plan is built at all there is no table, and the notes then carry the
+key work on their own: the duplicates that remain after the best key are
+what a person has to look at.
+
+### The key columns
+
+A key is the set of columns that identifies a row. Nothing in the file
+says which columns those are, and the answer differs from survey to
+survey, so the work is split: an agent proposes a key and the code
+measures it.
+
+`key_columns.py` decides what a key column may be, and the decision is
+enforced in code, not in the prompt. A key column must be a sampling or
+an identification variable:
+
+| role | examples |
+|---|---|
+| sampling unit | psu, fsu, cluster, enumeration area, segment |
+| stratum | stratum, sub-stratum |
+| geography | region, province, district, municipality, ward, village |
+| household | the household serial, the household identifier |
+| interview | the schedule, the questionnaire, the record, the interview number |
+| visit | the visit, the round |
+| period | month, quarter, wave, week, year |
+| person line | the roster line number inside the household |
+
+Everything else is refused, above all a characteristic of the person:
+sex, age, education, employment, wages, industry, occupation, marital
+status and migration.
+
+Each column is read from its NAME and its LABEL together. `hhno` is read
+from the name. `v01` with the label "Household serial number" is read
+from the label. A column that neither explains is refused, because a key
+built out of a column nobody can name is a key nobody can check. A
+refusal beats an allowance: `b4_q7` with the label "Education level" is
+refused, because the mistake in the other direction costs a wrong merge.
+
+The refusal names the column and the reason, and it carries the whole
+allowed list, so the agent can read the rule at any moment.
+
+### The two tools
+
+`measure_key(dataset, columns)` reads the .dta with pandas and returns
+the rows, the distinct combinations, the duplicate rows, the rows with a
+missing value in a key column, and the type of each key column.
+
+`compare_columns(file_a, file_b, column)` returns the type on each side,
+whether one side is text and the other a number, whether one side carries
+leading zeros, and how many distinct values the two sides share, as they
+sit and again read as text.
+
+COUNTS ONLY. No value is ever returned or logged. Both tools are
+deterministic and free: no model, no network, no billing.
+
+### The key agent
+
+One bounded session over the whole survey, on the chat loop the readiness
+agent uses (`readiness_chat.build_runner`), with the two tools above plus
+`submit_key`. For each dataset it proposes a key, measures it, and keeps
+going until the key is unique or the candidates run out. It submits the
+key columns, whether the key is unique, the duplicates left, the rows
+with a missing key value, the level the key implies, and every key it
+tried and rejected with the counts.
+
+The code measures a submitted key again before it records it, so the
+counts in the report are measured and not taken on trust.
+
+Four caps: at most 40 model requests, at most 120 key measurements, a
+wall-clock deadline of 600 seconds, and a stop as soon as every dataset
+has a key. A dataset the agent cannot solve does not stop the rest.
+
+### The plan
+
+Built in code from the classification and the keys.
+
+1. The period slices of the master's own module are appended first, in
+   period order, starting from the master. The order comes from the
+   classification word, or from a period column that is constant in each
+   file. When neither can be read the files are appended in file name
+   order and the screen says so.
+2. The appends can widen the key. Two month slices are each unique on the
+   household and the person, and after the append they are not, so the
+   constant period column joins the key.
+3. Then every remaining dataset is merged onto the master, one step at a
+   time, from the coarsest level to the finest. Each step joins on the
+   columns the using file's key shares with the key of the RUNNING
+   master, which is the dataset the earlier steps leave behind. The
+   cardinality comes from the keys: `1:1` when the shared columns are
+   both keys whole, `m:1` when they are the using file's key alone, `1:m`
+   when they are the running master's key alone. A side whose measured
+   key leaves duplicates does not count as unique, because Stata refuses
+   a `merge 1:1` whose master repeats a key.
+4. A 1:m step makes the running master repeat its key, and the key of the
+   running master then becomes the using file's key. A household file, a
+   person roster and a job roster give two 1:m steps: the first on
+   `hhid`, the second on `hhid pid`. Decided against the master FILE both
+   steps would join on `hhid`, the second one would be m:m, and the job
+   of one person would be paired with the age of another.
+5. A dataset that cannot be joined is left out of the plan with its
+   reason: no key was found for it, its key shares no column with the key
+   of the running master, or the shared columns identify neither side and
+   the join would be m:m. The plan never writes a step Stata refuses, and
+   nothing is ever saved from an m:m join.
+6. A non-key column both files carry is kept from the master on a row
+   both files hold. On a row that only the using file holds the master
+   has no value, so the using file's value is kept. The step names the
+   column, and the do-file does the same thing. One column is left
+   alone: when the two files store it differently, a number in one and
+   text in the other, filling it would rewrite the master's column as
+   text and Stata would refuse the same command. The master keeps its
+   values, the rows only the using file holds stay empty there, and the
+   note and the do-file say why.
+7. The plan carries a key fix into every later step that joins on the
+   same column. A fix changes the running master: once step 1 has made
+   `hhid` the text `01001`, step 2 has to make its own side text and pad
+   it the same way, or it matches nothing.
+
+### The run and the do-file
+
+Every step runs locally with pandas after a typed yes, and the run
+measures the matched rows, the unmatched rows on each side, the
+duplicates created, the rows with a missing key value, and any type or
+leading-zero mismatch it had to fix. The assembled dataset is saved to
+`assembled.dta` beside the other prep outputs. The raw datasets are never
+touched.
+
+The width of a leading-zero fix is measured on the two sides at the
+moment of the join, and not only in the plan. The plan compares each
+using file against the master FILE, so its width is stale as soon as an
+earlier step has padded the running master.
+
+A step that would be m:m does not run. The plan does not build one, and
+the run measures both sides again on the frames as they are at the moment
+of the join. When neither side identifies the shared columns there, the
+step stops, the dataset stays out of the assembled file, and the screen
+says why.
+
+`assembly.do` reproduces exactly those steps in the same order with the
+same keys, one comment per step. It is written whether or not the run is
+approved, because the plan is the product and a person may want to run it
+in Stata themselves. A key column that needs a type or a leading-zero fix
+gets a `tempfile` block that fixes both sides before the join. The block
+converts a number into padded text, and it pads a column that is text
+already to the same width, so Stata reproduces the run. A column both
+files carry is renamed in the same `tempfile` block, and after the join
+the do-file puts it back on the rows only the using file holds:
+
+```stata
+rename region _u1_region
+...
+merge 1:m hhid using "`using1'"
+replace region = _u1_region if _merge == 2
+drop _u1_region
+```
+
+Stata would otherwise leave those cells empty, and the do-file and the
+run would not agree. A plan with no step saves nothing, and the do-file
+says so.
+
+### Running it
+
+`harmonization-prep` runs this step after the classification and before
+the board, behind a typed yes. `--assemble-live` authorizes the model
+calls without a keyboard, and `--no-assemble` skips the step. The second
+question, the one that runs the plan and saves the dataset, always asks.
+
 ### The tests
 
 ```sh
 python3 -m pytest Codes/assembly -q
 ```
 
-Every test injects a fake adapter. No test reaches a model or a network.
+Every test injects a fake adapter for the classification and a scripted
+fake runner for the key agent. No test reaches a model or a network.

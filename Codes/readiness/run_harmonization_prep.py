@@ -30,7 +30,10 @@ The steps, in order:
   5. The accepted labels are written into blank workbook cells only.
   6. A billable model call says what each dataset is. It asks first. The
      code, not the model, marks one dataset the master.
-  7. The board prints what each step found.
+  7. A bounded agent session finds the unique ID key of each dataset. It
+     asks first. The code then builds the assembly plan, runs it, and
+     writes assembly.do. Saving the assembled dataset asks again.
+  8. The board prints what each step found.
 
 It writes into the SAME metadata folder harmonization-readiness uses, so
 both commands share one data log and one doc log per survey.
@@ -696,11 +699,14 @@ def classification_module():
 
 def classify_the_datasets(survey: Path, stata_dir: Path | None,
                           metadata_dir: Path, backend: str | None,
-                          args: argparse.Namespace) -> None:
+                          args: argparse.Namespace) -> dict | None:
     """Name every dataset, mark one master, and print the table.
 
     The model says what each dataset IS. The master is chosen by a rule
     in the code, so two runs on one survey give the same answer.
+
+    Returns the classification result, or None when the step did not
+    produce one. The assembly step needs the master this step chose.
     """
     # The table from an earlier run goes first, on every path. A report
     # left on disk reads as today's table, and it can name datasets this
@@ -722,7 +728,7 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
         print("   skipped: the module could not be imported.")
         board_row("FAIL" if explicit else "skip", "dataset classification",
                   "module could not be imported")
-        return
+        return None
     action, lines, short = classification_plan(
         enabled=enabled, explicit=explicit, backend=backend,
         datasets=len(datasets))
@@ -730,7 +736,7 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
     if not approved:
         board_row("FAIL" if explicit and backend is None else "skip",
                   "dataset classification", short or "not confirmed")
-        return
+        return None
 
     started = time.perf_counter()
     try:
@@ -740,14 +746,14 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
               f"{type(exc).__name__}: {exc}")
         board_row("FAIL", "dataset classification",
                   f"could not start: {type(exc).__name__}")
-        return
+        return None
     try:
         result = module.run(survey, stata_dir, metadata_dir, adapter)
     except Exception as exc:  # noqa: BLE001 - reported, never a crash
         print(f"   dataset classification FAILED: {type(exc).__name__}: {exc}")
         board_row("FAIL", "dataset classification",
                   f"failed: {type(exc).__name__}")
-        return
+        return None
     if result.get("status") == "classified":
         module.render(result, ui)
         if result.get("cache_hits"):
@@ -758,6 +764,201 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
             print(f"   {error}")
     mark, finding = classification_row(result)
     board_row(mark, "dataset classification", finding,
+              format_elapsed(time.perf_counter() - started))
+    return result
+
+
+# ---------------------------------------------------------------------------
+# the assembly step
+# ---------------------------------------------------------------------------
+
+# The four files the assembly step writes, named here as well as in the
+# step itself, for the same reason the classification outputs are: a run
+# that skips the step still has to remove them, and that has to work when
+# the step's own module will not import. A test holds the two lists
+# together.
+ASSEMBLY_OUTPUTS = ("assembly-plan.json", "assembly-plan.md", "assembly.do",
+                    "assembled.dta")
+
+# The model backend names and the chat provider names are different
+# words for the same two backends.
+CHAT_PROVIDER = {"wb_gateway": "company", "anthropic": "anthropic"}
+
+_ASSEMBLY_MODULE = None
+
+
+def assembly_module():
+    """The assembly module, imported once, or None."""
+    global _ASSEMBLY_MODULE
+    if _ASSEMBLY_MODULE is None:
+        assembly = str(CODES / "assembly")
+        if assembly not in sys.path:
+            sys.path.insert(0, assembly)
+        try:
+            import assembly as assembly_step  # noqa: PLC0415
+        except Exception:  # noqa: BLE001 - reported by the caller
+            return None
+        _ASSEMBLY_MODULE = assembly_step
+    return _ASSEMBLY_MODULE
+
+
+def assembly_plan(*, enabled: bool, explicit: bool, backend: str | None,
+                  datasets: int, classified: bool,
+                  max_requests: int = 40, max_measurements: int = 120,
+                  deadline_seconds: int = 600,
+                  rounds_per_turn: int = 24) -> tuple[str, list[str], str]:
+    """What the assembly step should do, and what to say first.
+
+    The same contract as classification_plan: the action is "skip", "ask"
+    or "run", where "run" means the flag was given by hand and that is
+    already the consent.
+    """
+    if not enabled:
+        return "skip", ["--no-assemble was given: no model call was made."], \
+            "--no-assemble was given"
+    if backend is None:
+        return "skip", ["no model backend, so this step is skipped."], \
+            "no model backend"
+    if not datasets:
+        return "skip", ["there is no .dta to assemble."], "no .dta to assemble"
+    if not classified:
+        return "skip", ["the dataset classification did not run, so there "
+                        "is no master to assemble onto."], \
+            "no classification, so no master"
+    lines = [
+        f"This step sends data to {backend} and the calls are BILLABLE.", "",
+        f"  1. One bounded agent session finds the unique ID key of each of "
+        f"the {datasets} dataset(s). It proposes a key, the code measures "
+        "it, and it reads back counts.",
+        "",
+        "Column names, column labels and counts only. No data value is "
+        "sent, and the agent has no tool that returns one.",
+        "",
+        f"The caps: at most {max_requests} model requests, at most "
+        f"{max_measurements} key measurements, and a time limit of "
+        f"{deadline_seconds} seconds. The session stops as soon as every "
+        "dataset has a key.",
+        "",
+        f"The worst case is {max_requests + rounds_per_turn} sends. The "
+        f"request cap is read before each turn, and the turn that crosses "
+        f"it can still run up to {rounds_per_turn} tool rounds before it "
+        "ends. This loop sends every request once: it makes no repair call "
+        "and no transport retry, so nothing multiplies that number.",
+        "",
+        "The plan itself is built in code from the classification and the "
+        "keys. Running the plan and saving the assembled dataset ask "
+        "again, and that second question spends nothing.",
+    ]
+    return ("run" if explicit else "ask"), lines, ""
+
+
+def assembly_row(result: dict) -> tuple[str, str]:
+    """The board row for the assembly step."""
+    status = result.get("status")
+    if status == "no_datasets":
+        return "skip", "no .dta to assemble"
+    if status == "no_classification":
+        return "skip", "no classification, so no master"
+    reason = result.get("review_reason") or ""
+    if status == "no_plan":
+        # The plan is empty, so the board is the only place the
+        # uniqueness work can still reach: it says which dataset keeps
+        # duplicates after the best key.
+        finding = result.get("reason") or "no plan was built"
+        return "review", (finding + "; " + reason) if reason else finding
+    steps = len(result.get("steps") or [])
+    finding = f"{steps} step(s), master {result.get('master')}"
+    if status == "planned":
+        finding += "; planned, not run"
+    elif status in ("assembled", "assembled_with_errors"):
+        run = result.get("run") or {}
+        finding += f"; ran, {run.get('rows', 0)} rows assembled"
+    elif status in ("run_failed", "save_failed"):
+        errors = result.get("errors") or [""]
+        return "FAIL", f"the plan ran but nothing was saved: {errors[0]}"
+    else:
+        return "FAIL", f"unexpected status {status}"
+    if reason:
+        return "review", finding + "; " + reason
+    return "ok", finding
+
+
+def assemble_the_datasets(survey: Path, stata_dir: Path | None,
+                          metadata_dir: Path, backend: str | None,
+                          args: argparse.Namespace,
+                          classification: dict | None) -> None:
+    """Find the keys, build the plan, run it, and write the do-file."""
+    try:
+        _remove_current_outputs(metadata_dir, ASSEMBLY_OUTPUTS)
+    except OSError as exc:
+        name = Path(getattr(exc, "filename", "") or "").name
+        print(f"   The assembly plan from an earlier run could not be "
+              f"removed: {type(exc).__name__} on {name or 'it'}.")
+
+    assemble_live = getattr(args, "assemble_live", None)
+    enabled = assemble_live is not False
+    explicit = assemble_live is True
+    module = assembly_module()
+    datasets = sorted(stata_dir.glob("*.dta")) if stata_dir else []
+    classified = bool(classification
+                      and classification.get("status") == "classified")
+    if module is None:
+        ui.step("assembly")
+        print("   skipped: the module could not be imported.")
+        board_row("FAIL" if explicit else "skip", "assembly",
+                  "module could not be imported")
+        return
+    caps = module.key_agent
+    action, lines, short = assembly_plan(
+        enabled=enabled, explicit=explicit, backend=backend,
+        datasets=len(datasets), classified=classified,
+        max_requests=caps.MAX_REQUESTS,
+        max_measurements=caps.MAX_MEASUREMENTS,
+        deadline_seconds=int(caps.DEADLINE_SECONDS),
+        rounds_per_turn=caps.MAX_TOOL_ROUNDS_PER_TURN)
+    approved = step_consent(action, lines, "assembly")
+    if not approved:
+        board_row("FAIL" if explicit and backend is None else "skip",
+                  "assembly", short or "not confirmed")
+        return
+
+    started = time.perf_counter()
+    session = None
+    try:
+        reader = module.key_tools.DatasetReader(stata_dir)
+        names = reader.names()
+        session = module.key_agent.KeySession(reader, names)
+        runner = module.key_agent.build_runner(
+            CHAT_PROVIDER.get(backend, "anthropic"),
+            module.key_agent.TOOL_SCHEMAS, session.dispatch)
+    except Exception as exc:  # noqa: BLE001 - a broken backend is one row
+        print(f"   assembly FAILED to start: {type(exc).__name__}: {exc}")
+        board_row("FAIL", "assembly", f"could not start: {type(exc).__name__}")
+        return
+
+    def confirm(question_lines: list[str]) -> bool:
+        return ask_to("run the plan and save the assembled dataset",
+                      question_lines, "run the assembly plan")
+
+    try:
+        result = module.run(survey.name, stata_dir, metadata_dir,
+                            classification, runner, confirm=confirm,
+                            reader=reader, session=session)
+    except Exception as exc:  # noqa: BLE001 - reported, never a crash
+        print(f"   assembly FAILED: {type(exc).__name__}: {exc}")
+        board_row("FAIL", "assembly", f"failed: {type(exc).__name__}")
+        return
+    module.render(result, ui)
+    for error in result.get("errors") or []:
+        print(f"   {error}")
+    if result.get("saved"):
+        ui.styled(f"   assembled dataset: {result['saved']}", "dim",
+                  wrap=False)
+    elif result.get("status") == "planned":
+        print("   nothing was run and nothing was saved. "
+              f"{module.DO_NAME} holds the same steps for Stata.")
+    mark, finding = assembly_row(result)
+    board_row(mark, "assembly", finding,
               format_elapsed(time.perf_counter() - started))
 
 
@@ -824,6 +1025,16 @@ def main(argv: list[str] | None = None) -> int:
                         action="store_false",
                         help="skip the dataset classification; makes no "
                              "model call")
+    parser.add_argument("--assemble-live", dest="assemble_live",
+                        action="store_true",
+                        help="find the ID keys against the live model "
+                             "backend and build the assembly plan. On by "
+                             "default, and it asks first because the calls "
+                             "are billable. Passing this flag IS the "
+                             "consent, so it does not ask")
+    parser.add_argument("--no-assemble", dest="assemble_live",
+                        action="store_false",
+                        help="skip the assembly step; makes no model call")
     parser.add_argument("--workbook", default=None,
                         help="the harmonizer workbook to write the proposed "
                              "labels into. Only needed when the survey holds "
@@ -836,12 +1047,14 @@ def main(argv: list[str] | None = None) -> int:
                         help="disable the temporary Windows output-folder drive alias")
     parser.add_argument("--provider", choices=("company", "anthropic"),
                         default="company", help="which model answers the agent")
-    parser.set_defaults(labels_live=None, classify_live=None)
+    parser.set_defaults(labels_live=None, classify_live=None,
+                        assemble_live=None)
     args = parser.parse_args(argv)
     if args.profiles_only and (args.labels_live or args.apply_proposed_labels
-                               or args.classify_live):
+                               or args.classify_live or args.assemble_live):
         parser.error("--profiles-only cannot be combined with --labels-live, "
-                     "--apply-proposed-labels or --classify-live")
+                     "--apply-proposed-labels, --classify-live or "
+                     "--assemble-live")
     if args.fresh_workbook and args.workbook:
         parser.error("--fresh-workbook cannot be combined with --workbook; "
                      "label completion must target the newly built workbook")
@@ -1112,8 +1325,13 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
                                  **write_options)
 
     # -- dataset classification (billable) ----------------------------------
-    classify_the_datasets(survey, _find_stata_dir(survey), metadata_dir,
-                          backend, args)
+    stata_dir = _find_stata_dir(survey)
+    classification = classify_the_datasets(survey, stata_dir, metadata_dir,
+                                           backend, args)
+
+    # -- assembly: the keys, the plan, the run (billable) -------------------
+    assemble_the_datasets(survey, stata_dir, metadata_dir, backend, args,
+                          classification)
 
     ui.step("summary")
     print_board()
