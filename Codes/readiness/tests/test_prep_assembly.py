@@ -156,6 +156,20 @@ class TestThePlan(unittest.TestCase):
 class TestTheBoardRow(unittest.TestCase):
     """Pure. One row, one mark, from the result the step returns."""
 
+    def test_clean_uniqueness_is_ok_and_duplicates_need_review(self):
+        mark, finding = prep.uniqueness_row({"keys": [
+            {"unique": True, "duplicates": 0},
+            {"unique": True, "duplicates": 0},
+        ]})
+        self.assertEqual("ok", mark)
+        self.assertIn("2 unique ID(s) confirmed", finding)
+        self.assertIn("0 duplicate case(s)", finding)
+        mark, finding = prep.uniqueness_row({"keys": [
+            {"unique": False, "duplicates": 1},
+        ]})
+        self.assertEqual("review", mark)
+        self.assertIn("1 duplicate case(s)", finding)
+
     def test_a_clean_run_is_ok_and_names_the_master_and_the_steps(self):
         """CHANGED. The row read "300 rows assembled" from the pandas
         run. It reads the rows and columns Stata saved now."""
@@ -342,12 +356,17 @@ class TestTheRun(unittest.TestCase):
         self.assertFalse(self.saved.exists())
         self.assertEqual("keep_not_chosen", self.plan_json()["status"])
 
-    def test_the_step_runs_after_the_classification_and_before_the_board(self):
+    def test_uniqueness_runs_after_classification_and_before_assembly(self):
         _, screen = self.run_prep(["--assemble-live"])
         self.assertLess(screen.index("=== dataset classification ==="),
+                        screen.index("=== uniqueness ==="))
+        self.assertLess(screen.index("=== uniqueness ==="),
                         screen.index("=== assembly ==="))
         self.assertLess(screen.index("=== assembly ==="),
                         screen.index("=== summary ==="))
+        for column in ("dataset name", "duplicate cases", "unique ID"):
+            self.assertIn(column, screen)
+        self.assertIn("persons_jan.dta", screen)
         board = screen.split("=== summary ===", 1)[1]
         self.assertIn("assembly", board)
         self.assertIn("master persons_jan.dta", board)
@@ -369,7 +388,9 @@ class TestTheRun(unittest.TestCase):
         Work/harmonization-readiness/assembly. It is the assembly folder
         of the prep folder, Work/harmonization-prep/assembly."""
         self.run_prep(["--assemble-live"])
-        for name in (assembly.JSON_NAME, assembly.MD_NAME, assembly.DO_NAME):
+        for name in (assembly.JSON_NAME, assembly.MD_NAME,
+                     assembly.UNIQUE_ID_JSON_NAME, assembly.UNIQUE_ID_MD_NAME,
+                     assembly.DO_NAME):
             self.assertTrue((self.metadata / name).is_file(), name)
         self.assertFalse((self.metadata / assembly.DATA_NAME).exists())
         self.assertTrue(self.saved.is_file())

@@ -370,8 +370,9 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
 # holds the two lists together. assembled.dta is in the list because an
 # older version saved it beside the reports from Python; nothing writes it
 # there now.
-ASSEMBLY_OUTPUTS = ("assembly-plan.json", "assembly-plan.md", "assembly.do",
-                    "assembled.dta")
+ASSEMBLY_OUTPUTS = ("assembly-plan.json", "assembly-plan.md",
+                    "unique-id-findings.json", "unique-id-findings.md",
+                    "assembly.do", "assembled.dta")
 # The folder, under the durable prep folder, where Stata saves the
 # assembled dataset (stata_run.SAVE_FOLDERS). A test holds the two
 # together.
@@ -443,6 +444,17 @@ def assembly_plan(*, enabled: bool, explicit: bool, backend: str | None,
         "Those questions spend nothing.",
     ]
     return ("run" if explicit else "ask"), lines, ""
+
+
+def uniqueness_row(result: dict) -> tuple[str, str]:
+    """The board row for the key findings shown before assembly."""
+    keys = result.get("keys") or []
+    confirmed = sum(bool(record.get("unique")) for record in keys)
+    duplicates = sum(int(record.get("duplicates") or 0) for record in keys)
+    finding = (f"{len(keys)} dataset(s); {confirmed} unique ID(s) confirmed; "
+               f"{duplicates} duplicate case(s)")
+    return ("ok" if keys and confirmed == len(keys) and duplicates == 0
+            else "review"), finding
 
 
 def assembly_row(result: dict) -> tuple[str, str]:
@@ -517,9 +529,9 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
     classified = bool(classification
                       and classification.get("status") == "classified")
     if module is None:
-        ui.step("assembly")
+        ui.step("uniqueness")
         print("   skipped: the module could not be imported.")
-        board_row("FAIL" if explicit else "skip", "assembly",
+        board_row("FAIL" if explicit else "skip", "uniqueness",
                   "module could not be imported")
         return
     save_dir = module.stata_run.durable_save_dir(survey)
@@ -538,10 +550,10 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
         max_measurements=caps.MAX_MEASUREMENTS,
         deadline_seconds=int(caps.DEADLINE_SECONDS),
         rounds_per_turn=caps.MAX_TOOL_ROUNDS_PER_TURN)
-    approved = step_consent(action, lines, "assembly")
+    approved = step_consent(action, lines, "uniqueness")
     if not approved:
         board_row("FAIL" if explicit and backend is None else "skip",
-                  "assembly", short or "not confirmed")
+                  "uniqueness", short or "not confirmed")
         return
 
     started = time.perf_counter()
@@ -584,6 +596,8 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
         board_row("FAIL", "assembly", f"failed: {type(exc).__name__}")
         return
     module.render(result, ui)
+    unique_mark, unique_finding = uniqueness_row(result)
+    board_row(unique_mark, "uniqueness", unique_finding)
     for error in result.get("errors") or []:
         print(f"   {error}")
     if stata is None and result.get("steps"):
