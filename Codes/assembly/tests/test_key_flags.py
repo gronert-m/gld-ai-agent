@@ -414,7 +414,13 @@ class TestOnlyMeasuredFactsBlock(unittest.TestCase):
         word on both sides. At 6fa9853 that refused the column, and the
         lookup was left out. The flag stops nothing: the join is measured
         and made, and the link names the flag with the model's universe
-        reason for each side."""
+        reason for each side.
+
+        CHANGED (2026-09-18, key report). The field that holds the
+        model's universe reason was model_reason, the name of the key
+        record's field for the model's reason for a flag. It is
+        universe_reason now, so the two reasons never read as one. The
+        test reads the new name and checks that the old one is gone."""
         built = self.run_case("match", code_label="Value of the area")
         link = self.link_to_codes(built)[0]
         self.assertEqual(key_agent.NAMES_MATCH, link["status"])
@@ -426,8 +432,9 @@ class TestOnlyMeasuredFactsBlock(unittest.TestCase):
                           for row in link["flags"]])
         for row in link["flags"]:
             self.assertIn("amount of money", row["flags"][0])
-            self.assertTrue(row["model_reason"].startswith(
+            self.assertTrue(row["universe_reason"].startswith(
                 "the label says area code"))
+            self.assertNotIn("model_reason", row)
 
     def test_i_a_key_that_repeats_is_never_a_key(self):
         for overrides in ((), ALL_OVERRIDES):

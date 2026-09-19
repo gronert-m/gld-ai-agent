@@ -1452,7 +1452,8 @@ def find_links(reader: key_tools.DatasetReader, records: list[dict],
     right side that is not unique, an m:m join, two sides that share no
     value, or a column with fractional values that no person allowed. A
     flag stops nothing: the link carries the flags of its columns, with
-    the model's universe reason for each. Counts, names and types only.
+    the model's universe reason for each (``universe_reason``). Counts,
+    names and types only.
     """
     roles = dict(roles or {})
     documented = dict(documented or {})
@@ -1563,11 +1564,15 @@ def find_links(reader: key_tools.DatasetReader, records: list[dict],
                              roles.get(dataset, key_columns.OBSERVATIONAL),
                              documented.get(column)))
                 if found.flags:
+                    # The model's reason for putting the column in its
+                    # universe. It is not a reason for the flag, so it
+                    # carries another name than the key record's
+                    # model_reason.
                     row = universes.get(dataset, {}).get(column) or {}
                     flagged.append({
                         "dataset": dataset, "column": column,
                         "flags": [flag.reason for flag in found.flags],
-                        "model_reason": str(row.get("reason") or "")})
+                        "universe_reason": str(row.get("reason") or "")})
         links.append({
             "left_dataset": left_dataset, "left_key": left_key,
             "right_dataset": right, "right_key": right_key,

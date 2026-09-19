@@ -517,7 +517,7 @@ def quantity_reading(profile: dict[str, Any] | None) -> str:
             and fill is not None and float(fill) < SPREAD_MAX_RANGE_FILL
             and round_share is not None
             and float(round_share) >= SPREAD_MIN_ROUND_SHARE):
-        return ("its values read as a continuous quantity: they span "
+        return ("the values read as a continuous quantity: they span "
                 f"{widths} digit widths, fill {float(fill):.0%} of their "
                 f"range, and {float(round_share):.0%} of them are round "
                 "multiples of ten, which is how reported amounts cluster")
@@ -767,7 +767,7 @@ def flags(name: str, label: str = "", purpose: str = PRIMARY_KEY,
 
     spread = quantity_reading(profile)
     if spread:
-        found.append(Flag(QUANTITY_FLAG, f"the values say {spread}"))
+        found.append(Flag(QUANTITY_FLAG, spread))
     return tuple(found)
 
 
@@ -895,17 +895,29 @@ def role_sentence(dataset_role: str) -> str:
             "code may key its rows")
 
 
-def describe_rule() -> str:
+def describe_rule(prep_chat: bool = False) -> str:
     """The rule, as the agent reads it.
 
     Every refusal carries this text, so the agent can see the rule at any
     moment without a tool of its own. It names the roles, the flags and
     the blocks. It names no column of the survey.
+
+    ``prep_chat`` True gives the text the prep chat reads. The prep chat
+    submits no universe: it reads the universe the key agent's model
+    submitted, and the gated panel shows the person each flag of a key
+    it sets. The roles, the flags and the blocks are the same text.
     """
-    lines = ["A key column must be a sampling or an identification "
-             "variable. You name these variables in the identification "
-             "universe of each dataset, and a key uses the columns of that "
-             "universe only. The roles a universe column may hold:"]
+    if prep_chat:
+        lines = ["A key column must be a sampling or an identification "
+                 "variable. The key agent's model named these variables in "
+                 "the identification universe of each dataset, with a role "
+                 "for each one, and describe_datasets shows that role. The "
+                 "roles a universe column may hold:"]
+    else:
+        lines = ["A key column must be a sampling or an identification "
+                 "variable. You name these variables in the identification "
+                 "universe of each dataset, and a key uses the columns of "
+                 "that universe only. The roles a universe column may hold:"]
     for role in UNIVERSE_ROLES:
         lines.append(f"  - {role}: {ROLE_EXAMPLES[role]}")
     lines.append("")
@@ -921,16 +933,27 @@ def describe_rule() -> str:
                  "gets this flag whatever its name says. The area type is a "
                  "design variable, and it gets no flag.")
     lines.append("  b. An industry, occupation or education code in the "
-                 "primary key of a survey file. Such a code may key a lookup "
-                 "table of its own kind, and it may join a survey file to "
-                 "that lookup.")
+                 "primary key of a survey file, or in the primary key of a "
+                 "lookup of another kind. Such a code may key a lookup table "
+                 "of its own kind, and it may join a survey file to that "
+                 "lookup.")
     lines.append("  c. Money, an amount or a rate, read from the name or the "
                  "label, in any key.")
     lines.append("  d. Values that read as a continuous quantity, in any key.")
-    lines.append("You may measure a flagged column. When you keep one in a "
-                 "key, explain the flag in one sentence. The key agent's "
-                 "submit_key refuses a key until each flag has that sentence "
-                 "in flag_reasons, and the person reads it.")
+    if prep_chat:
+        lines.append("You may measure a flagged column, and the answer names "
+                     "each flag. When a key of the plan keeps a flagged "
+                     "column, the person reads the flag with the key "
+                     "agent's reason for it before every typed yes. When "
+                     "you set a key that keeps a flagged column, the panel "
+                     "of set_assembly_step shows the person that flag, so "
+                     "say why the key needs the column.")
+    else:
+        lines.append("You may measure a flagged column. When you keep one in "
+                     "a key, explain the flag in one sentence. The key "
+                     "agent's submit_key refuses a key until each flag has "
+                     "that sentence in flag_reasons, and the person reads "
+                     "it.")
     lines.append("")
     lines.append("BLOCKS. Only facts that the code counts in the data stop a "
                  "key or a join:")
@@ -945,5 +968,11 @@ def describe_rule() -> str:
     return "\n".join(lines)
 
 
-# The name the prep chat calls. The text it returns is the rule above.
-describe_allowed = describe_rule
+def describe_allowed() -> str:
+    """The rule as the prep chat reads it: ``describe_rule(prep_chat=True)``.
+
+    The roles, the flags and the blocks are the key agent's text. Only
+    the first sentence about the universe and the sentence about a kept
+    flag speak to the prep chat.
+    """
+    return describe_rule(prep_chat=True)

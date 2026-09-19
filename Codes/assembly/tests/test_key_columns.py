@@ -430,7 +430,14 @@ class TestTheLevelAndTheList(unittest.TestCase):
         CHANGED (2026-09-18, flags). The text describes four flags and
         four blocks, so the test looks for each of them in place of the
         three vetoes. "wages" left the text: the money flag says "Money,
-        an amount or a rate"."""
+        an amount or a rate".
+
+        CHANGED (2026-09-18, key report). The last assertion held the two
+        names to one text. The prep chat submits no universe, so its text
+        now differs in two sentences: the first one, about the universe,
+        and the one about a kept flag. The test holds the roles, the four
+        flags and the four blocks to one text, and holds describe_allowed
+        to describe_rule(prep_chat=True)."""
         text = kc.describe_rule()
         for role in kc.UNIVERSE_ROLES:
             self.assertIn(role, text)
@@ -440,8 +447,22 @@ class TestTheLevelAndTheList(unittest.TestCase):
         self.assertIn("Money, an amount or a rate", text)
         self.assertIn("A flag never stops a column", text)
         self.assertIn("fractional part", text)
-        # The prep chat reads the rule under its old name.
-        self.assertEqual(text, kc.describe_allowed())
+        # The prep chat reads the rule under its old name, with the same
+        # roles, flags and blocks.
+        prep = kc.describe_allowed()
+        self.assertEqual(prep, kc.describe_rule(prep_chat=True))
+
+        def span(said, first, last):
+            start = said.index(first)
+            return said[start:said.index("\n", said.index(last, start))]
+
+        self.assertEqual(span(text, "  - ", "  d. "),
+                         span(prep, "  - ", "  d. "))
+        self.assertEqual(text[text.index("BLOCKS."):],
+                         prep[prep.index("BLOCKS."):])
+        self.assertIn("You name these variables", text)
+        self.assertNotIn("You name these variables", prep)
+        self.assertIn("panel of set_assembly_step", prep)
 
 
 if __name__ == "__main__":

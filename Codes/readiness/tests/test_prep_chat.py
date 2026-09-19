@@ -225,12 +225,23 @@ class TestTheStageRule(unittest.TestCase):
         self.assertEqual(len(prep_tools.GATED_NAMES), len(keyboard.prompts))
 
     def test_the_prep_prompt_names_the_tables_and_the_rules(self):
+        """CHANGED (2026-09-18, key report). The phrase "sampling and
+        household identification" came from the paragraph that said a
+        characteristic of the person is refused in code. That paragraph
+        is gone, because the code only flags such a column. The prompt
+        now carries key_columns.describe_rule(prep_chat=True), so the
+        test looks for its first sentence and for its flags and blocks,
+        and checks that the old refusal is not claimed any more."""
         note = rc.prep_stage_note()
         for phrase in ("dataset classification", "assembly plan",
-                       "sampling and household identification",
+                       "a sampling or an identification variable",
+                       "A flag never stops a column", "BLOCKS.",
                        "fixed rule", "MEASURE BEFORE YOU PROPOSE",
                        "m:m", "typed yes"):
             self.assertIn(phrase.lower(), note.lower(), phrase)
+        self.assertIn(key_columns.describe_rule(prep_chat=True), note)
+        self.assertNotIn("is never a key column: sex, age", note)
+        self.assertNotIn("refused in code", note)
 
     def test_the_prompt_is_added_only_outside_the_readiness_stage(self):
         self.assertNotIn(rc.prep_stage_note().strip()[:40], rc.SYSTEM)
@@ -317,8 +328,11 @@ class TestTheFreeTools(unittest.TestCase):
 
 
 class TestTheAllowedColumnRuleInsideTheChat(unittest.TestCase):
-    """A characteristic of the person can never enter a key, and the chat
-    enforces exactly the rule key_columns.py states."""
+    """A column with fractional values can never enter a key, and the
+    chat enforces exactly the rule key_columns.py states. A
+    characteristic of the person carries a flag, which never stops a
+    column. The tests here use wage and income, whose values have a
+    fractional part."""
 
     @classmethod
     def setUpClass(cls):

@@ -153,7 +153,9 @@ together, and what breaks when I do? The output is one table.
 
 The table is BY EXCEPTION. A step where the join held, nothing was
 unmatched, no duplicate was created and no type had to be fixed carries
-no note. A note on the screen means a person has to look.
+no note. A note on the screen means a person has to look. A step that
+joins on a link whose columns carry flags gets a note that names each
+flag with the model's universe reason.
 
 A note appears for unmatched rows, duplicates left after the best key,
 missing values in a key, a type or leading-zero mismatch, a cardinality
@@ -171,6 +173,54 @@ of rows the join matched. A run that was declined says so instead. When
 no plan is built at all there is no table, and the notes then carry the
 key work on their own: the duplicates that remain after the best key are
 what a person has to look at.
+
+### The report
+
+`assembly-plan.md` ends with a section on the keys, one part per
+dataset, also when no plan was built. Each part gives these things:
+
+- the key and its status;
+- each flagged key column next to the key, with its flag and the
+  model's reason, or "Flagged key columns: none.";
+- the reason there is no key, when there is none;
+- the identification universe as a table with the roles, the model's
+  reasons, the flags and the blocks, and then the test plan
+  (`key_agent.universe_lines`);
+- the path of every attempt, with the model's reason and the outcome in
+  counts (`key_agent.path_lines`).
+
+The owner asked for it: "every key attempt carries the LLM's reason, and
+the report shows the whole path". `assembly-plan.json` carries the same
+key records under `keys`, each with `universe`, `test_plan`, `path` and
+`flags`. The report holds names, counts, flags and the model's words
+only. It holds no data value.
+
+When a dataset has no key, the reason says what happened, by its status.
+The model submitted no identification universe for it
+(`no_universe_from_model`). The model submitted an empty universe, or a
+block stops every column of it (`no_allowed_candidate`). Keys were
+measured and none is unique, or nothing was measured. When the master
+has no key, the plan's reason and the comment at the top of
+`assembly.do` name the status.
+
+### The flags before a typed yes
+
+A flagged column in an accepted key is never hidden from the person.
+Every panel before a typed yes that approves a key, a merge, a keep rule
+or a Stata run lists each flagged key column of the steps it approves.
+The list starts with the line "Flagged key columns. A flag never stops a
+column. Read each flag and the reason before you type yes:". Each item
+names the dataset, the column, the flag and the model's reason from the
+key record. A link's flagged column carries the model's universe reason.
+A key with no flag adds no line.
+
+`assembly.flag_items(plan, keys, numbers)` builds the items. For the
+whole plan (the Stata runs and `write_assembly_do`) they are the flags of
+the master's key and of every step. For one merge step (a keep rule)
+they are the flags of the input's key, of its link, and of an earlier
+key whose flagged column is in the step's key on the master's side. For
+an append step they are the flags of the master and of the slice. The
+pipeline shows them before each Stata run and in each keep question.
 
 ### The key columns
 
@@ -211,9 +261,10 @@ roles are these:
 
 Key measurement works inside that universe only. A column outside it is
 refused before anything is measured. No word list chooses or filters a
-candidate, with one exception: the append step still adds the period
-column to the append key by its name (`dataset_classification.PERIOD_NAMES`).
-A later change makes that step read the period role from the universe. The view shows no role for any variable, so the model reads
+candidate. The append step reads the universe too: the period column of
+the key after the appends is a column the master's universe gives the
+role `period` (see the plan below). The view shows no role for any
+variable, so the model reads
 `hhid` and `v107` the same way and decides from what it reads. A word
 list cannot read `cwd` with 76 categories as a province code, or `area`
 with the categories Municipal and Non-municipal as a design variable. A
@@ -236,7 +287,8 @@ an inference too, so it gives a flag. Four kinds:
    categories Male and Female gets the flag. The area type is a design
    variable, and it gets no flag.
 2. An industry, occupation or education code in the primary key of a
-   survey file, or of a lookup of another kind. It may key a lookup table
+   survey file, or in the primary key of a lookup of another kind. It may
+   key a lookup table
    of its own kind, or a lookup, crosswalk or aggregate table that names no
    kind, and it may join a survey file to such a lookup, all with no flag.
    A column the model itself calls an industry code follows the same rule,
@@ -257,7 +309,9 @@ A column can carry more than one flag. The flag travels with the column:
 the view marks it `flag: <reason>`, `measure_key`, `explain_duplicates`
 and `compare_columns` name the flagged columns in their answers
 (`flagged_columns`), and a key that keeps a flagged column needs the
-model's reason for each flag (see the key agent below).
+model's reason for each flag (see the key agent below). The person reads
+each flagged key column with the model's reason in the report and in
+every panel before a typed yes (see "The flags before a typed yes").
 
 **Only measured facts block.** The code stops a key or a join only on
 facts it counts in the data:
@@ -266,7 +320,8 @@ facts it counts in the data:
    never as a key, whatever the model says.
 2. A join that would be m:m (`unsafe_many_to_many`) is never made.
 3. A join whose two sides share no value (`no_value_overlap`) is never
-   made.
+   made. The plan measures it on a link and on a merge on columns of the
+   same name.
 4. A column with fractional values is never a key column, for any purpose.
    A count of non-whole values is a measured fact, and a decimal key does
    not merge safely in Stata. This is the one block `key_columns.decide`
@@ -328,9 +383,9 @@ that share the key. The answer has five parts:
    `measure_key` gives for the wider key.
 5. Where they sit: the duplicates fall in N of M sampling units, when a
    universe column holds the sampling-unit role. It is a count, never a
-   unit code. Without a universe (the prep chat calls the tool that way)
-   no role is known, part 5 names no unit, and part 4 ranks every column
-   no block stops.
+   unit code. The prep chat passes the universe of the plan's key record,
+   so it names the unit too. Without a universe no role is known, part 5
+   names no unit, and part 4 ranks every column no block stops.
 
 The answer names the flags of the key columns (`flagged_columns`) and of
 each ranked column (`flags`). The three kinds in parts 2 and 3 and the
@@ -403,7 +458,8 @@ reason given", so an old caller still works. The key record carries
 a numbered list, with the reason before the result, in the order of the
 model's thinking, and `key_agent.universe_lines(record)` renders the
 universe as a table with the flags and the model's reasons, then the test
-plan. The report does not call them yet.
+plan. `assembly-plan.md` shows both under each dataset (see "The
+report").
 
 Four caps: at most 40 model requests, at most 120 key measurements
 (each `measure_key` and each `explain_duplicates` call counts one), a
@@ -451,9 +507,13 @@ measured with `measure_link`, and the data decides its status:
 `unsafe_many_to_many` when neither side is unique. A link carries
 `left_dataset`, `left_key`, `right_dataset`, `right_key`,
 `expected_cardinality`, its `evidence`, and `flags`: each flagged join
-column, with the flag and the model's universe reason. A flag never stops
-a link. A column with fractional values that no person allowed never
-joins.
+column, with the flag and the model's universe reason in
+`universe_reason`. That text is the reason the model put the column in
+its universe. It is not a flag reason, so it does not carry the key
+record's field name `model_reason`. A flag never stops a link. A column
+with fractional values that no person allowed never joins. A step that
+joins on a link copies the link's `flags`, and the step's note names
+each of them.
 
 ### The plan
 
@@ -466,7 +526,14 @@ Built in code from the classification and the keys.
    order and the screen says so.
 2. The appends can widen the key. Two month slices are each unique on the
    household and the person, and after the append they are not, so the
-   constant period column joins the key.
+   period column joins the key. The model chooses that column, and no
+   word list does. It is a column that the master's identification
+   universe gives the role `period`, with no block in its row, that
+   `key_tools.decide_column` allows on its values (so the block on
+   fractional values holds), and that every slice holds as one value.
+   When several columns pass, the one whose values tell every slice
+   apart comes first. A period column the model left out of the universe
+   is not added.
 3. Then every remaining dataset is merged onto the master, one step at a
    time, from the coarsest level to the finest. Each step joins on the
    columns the using file's key shares with the key of the RUNNING
@@ -492,9 +559,15 @@ Built in code from the classification and the keys.
 6. A dataset that cannot be joined is left out of the plan with its
    status and its reason: no key could be measured for it, its key shares
    no column with the key of the running master and nothing documents a
-   link, the link's two sides share no value, or the shared columns
-   identify neither side and the join would be m:m. The plan never writes
-   a step Stata refuses, and nothing is ever saved from an m:m join.
+   link, the two sides share no value, or the shared columns identify
+   neither side and the join would be m:m. The plan never writes a step
+   Stata refuses, and nothing is ever saved from an m:m join.
+   A merge on columns of the same name is measured before it becomes a
+   step. `key_tools.measure_link` counts the values the two sides share,
+   on each file whose rows the running master holds and that carries the
+   whole key. When none of them shares a value, the dataset is left out
+   with the status `no_value_overlap`, as a link is. When no such file
+   carries the whole key, nothing is measured and nothing is blocked.
 7. A non-key column both files carry is kept from the master on a row
    both files hold. On a row that only the using file holds the master
    has no value, so the using file's value is kept. The step names the
@@ -611,8 +684,8 @@ calls without a keyboard, and `--no-assemble` skips the step. Then:
    appropriate". Where the running master is the master file itself,
    Stata's counts are compared with the counts `measure_link` expected,
    and a note says when they differ.
-3. For each merge, the screen shows the three counts and a suggestion,
-   and you TYPE what to keep: `3`, `1 3`, `2 3` or `1 2 3`, in any
+3. For each merge, the screen shows the three counts, the flagged key
+   columns of the step, and a suggestion, and you TYPE what to keep: `3`, `1 3`, `2 3` or `1 2 3`, in any
    order, with spaces or commas. An m:1 join to a lookup suggests `1 3`.
    A suggestion is never applied without a typed answer. An empty or
    invalid answer is asked again once, and a second one stops without
@@ -670,7 +743,7 @@ Read and measure. Free, local, silent, never a data value:
 |---|---|
 | `read_classification` | what each dataset is, and which one the code marked the master |
 | `read_assembly_plan` | the ordered steps, their keys, what was left out, and whether the do-file and the dataset still match |
-| `describe_datasets` | the columns of each dataset, what each column is, and whether a key may use it |
+| `describe_datasets` | the columns of each dataset, what each column is, whether a key may use it, its role in the key agent's identification universe, and its flags |
 | `measure_key` | the rows, the distinct combinations and the duplicates of one candidate key |
 | `explain_duplicates` | why a key leaves duplicates: copies, missing keys, the column that would split them, and how many units they sit in |
 | `compare_columns` | what one join column looks like on each side, under one name or two |
@@ -680,12 +753,22 @@ Read and measure. Free, local, silent, never a data value:
 `measure_link` are `key_tools`' own functions behind `key_columns.decide`,
 so the block is the block the key step enforces: a decimal column never
 enters any key, whatever the counts would say. A flagged column is
-measured, as in the key step. The first two check a primary key, in the
-dataset's role from the classification. The last two check a join key.
-The chat does not read the model's universe yet, and it does not show a
-flag in its answers or its questions yet, except in
-`explain_duplicates`. The person in the chat decides, and each change
-still waits for a typed yes. `explain_duplicates` is free and silent like
+measured, as in the key step, and each of the four answers names it in
+`flagged_columns`, with the key agent's reason when the dataset's key
+keeps it. The first two read the flags of a primary key, in the
+dataset's role from the classification. The last two read the flags of a
+join key. `measure_link` also says `refused` when the two sides share no
+value.
+
+The chat reads the key agent's universe from the plan's key records.
+`describe_datasets` shows each column's universe role and flags, and
+`explain_duplicates` ranks the universe columns and names the sampling
+unit by its role. A key column that the chat measures outside the
+universe is still read. The prompt carries
+`key_columns.describe_rule(prep_chat=True)`: the key agent's roles,
+flags and blocks. It no longer says that a characteristic of the person
+is refused. The person in the chat decides, and each change still waits
+for a typed yes. `explain_duplicates` is free and silent like
 `measure_key`: it asks nothing and writes nothing.
 
 Change and write. Each one prints the exact change and waits for a typed
@@ -751,6 +834,12 @@ happens to be unique inside each household carries a flag and no block,
 so the chat measures it and asks the person, and nothing changes without
 the typed yes. An industry code still joins an industry lookup, because
 it keys the lookup.
+
+Each panel lists the flagged key columns of the steps it approves (see
+"The flags before a typed yes"). When the chat sets a key that keeps a
+flagged column, the panel of `set_assembly_step` lists that column with
+its flag and says that no model gave a reason for it, so the person
+reads the flag before the typed yes. No new model request is made.
 
 Each panel states only what its own tool does. The panel of
 `run_assembly_do` says whether the run is a check run that saves nothing

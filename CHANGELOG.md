@@ -17,6 +17,115 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-18: You read every flag before you type yes, and the report shows the key path
+
+**Commit:** not committed yet. The work is on the branch
+`feat/key-report`, on top of e12fc20.
+
+**What changed.**
+
+1. **The flags before every typed yes.** Every panel that asks you to
+   type yes before a key, a merge, a keep rule or a Stata run now lists
+   each flagged key column of the steps it approves. Each line names the
+   dataset, the column, the [flag](GLOSSARY.md) and the model's reason
+   for keeping the column. A flagged column of a link shows the model's
+   reason for putting the column in its universe. A key with no flag
+   adds no line. This holds for the pipeline's panels before each Stata
+   run, for each keep question, and for the four gated tools of the prep
+   chat: `set_assembly_step`, `set_merge_keep`, `write_assembly_do` and
+   `run_assembly_do`. When the prep chat sets a key that keeps a flagged
+   column, its panel lists the flag and says that no model gave a reason
+   for it. No model request is added.
+2. **The report shows the whole path.** `assembly-plan.md` ends with a
+   section on the keys, one part per dataset, also when no plan was
+   built. Each part gives the key and its status, each flagged key column
+   next to the key with its flag and the model's reason, the
+   identification universe as a table, the test plan, and the
+   [key path](GLOSSARY.md): every attempt in order, with the model's
+   reason and the outcome in counts. `assembly-plan.json` carries the
+   same records.
+3. **Link flags.** A merge step that joins on a link now keeps the flags
+   of the link, and the step's note names them. The link field that
+   holds the model's universe reason is now called `universe_reason`, so
+   it no longer carries the same name as the key record's flag reason,
+   `model_reason`.
+4. **A merge on columns of the same name is measured before it becomes
+   a step.** When the two sides share no value, the dataset is left out
+   with the status `no_value_overlap`, as a link already was. Before this
+   change the plan could write a merge that matched no row. A merge whose
+   sides share a value still plans as before.
+5. **The period column of the appends comes from the model.** The key
+   after the appends takes a period column only when the master's
+   identification universe gives it the role `period`, no block stops
+   it, and every slice holds it as one value. The block on fractional
+   values now holds here too. No word list chooses a key column any
+   more: the append step no longer adds `month` by its name, and a
+   period column with another name, such as `ronda`, is added when the
+   model gives it the role.
+6. **The status words.** A dataset with no universe from the model now
+   says "the model submitted no identification universe for it, and no
+   rule filled in". A dataset whose universe is empty no longer says
+   that every column of it was refused. When the master has no key, the
+   plan's reason and the comment at the top of `assembly.do` name its
+   status, such as `no_universe_from_model`.
+7. **The prep chat's text and tools.** The prompt no longer says that a
+   characteristic of the person is refused in code. It carries the key
+   rule as the key agent reads it: the roles, the four flags and the four
+   measured blocks. `describe_datasets` shows each column's role in the
+   universe and its flags. `measure_key`, `explain_duplicates`,
+   `compare_columns` and `measure_link` name the flagged columns.
+   `explain_duplicates` ranks the columns of the universe and names the
+   sampling unit by its role. `measure_link` also says when the two sides
+   share no value.
+8. **Small text fixes.** Flag (b) now says that a domain code in the key
+   of a lookup of another kind is flagged too. The quantity flag reads
+   "the values read as a continuous quantity" where it said "the values
+   say its values read as a continuous quantity".
+
+**Why.** The owner's rules: word checks are flags, and only measured
+facts block; "every key attempt carries the LLM's reason, and the report
+shows the whole path"; a flagged column in an accepted key is never
+hidden from the person. The checker of the flags change listed these
+gaps.
+
+**What you will see differently.** Panels and keep questions for a plan
+whose keys keep a flagged column have a block that starts "Flagged key
+columns. A flag never stops a column." `assembly-plan.md` is longer: it
+ends with a "Keys" section. A merge that would match no row is left out
+with `no_value_overlap`. On 33 test surveys the plans are the plans of
+e12fc20. The one text that changed is the reason of a dataset whose
+universe is empty (point 6). Survey data values still never reach a
+model, a panel or a report.
+
+**A note on the tests.** 40 tests were added in
+`Codes/assembly/tests/test_key_report.py`. 28 of them fail at e12fc20.
+12 pass there by design: they are guards, or they test the direction that
+must not block correct work (a key with no flag adds no line, a normal
+merge still plans, a named period column with the role is still added).
+One of the 40 runs the THA survey end to end in real Stata and is
+skipped on a machine without Stata.
+
+3 existing tests changed what they assert, and each says why in a note
+that starts with "CHANGED (2026-09-18, key report)":
+
+- `test_the_rule_can_be_read_at_any_time` in
+  `Codes/assembly/tests/test_key_columns.py` held `describe_allowed` to
+  the key agent's text. The prep chat's text now differs in two
+  sentences, so the test holds the roles, the flags and the blocks to
+  one text.
+- `test_a_flag_never_stops_a_join_and_the_link_carries_it` in
+  `Codes/assembly/tests/test_key_flags.py` read the link field
+  `model_reason`. It reads `universe_reason` and checks that the old
+  name is gone.
+- `test_the_prep_prompt_names_the_tables_and_the_rules` in
+  `Codes/readiness/tests/test_prep_chat.py` looked for the phrase
+  "sampling and household identification" from the removed paragraph.
+  It looks for the rule text that replaced it, and checks that the old
+  refusal is not claimed.
+
+One sentence left the entry of 6fa9853 below: it said that one exception
+remained and that a later change would fix it. This change fixes it.
+
 ## 2026-09-18: Stata does every merge, and you type what each merge keeps
 
 **Commit:** (stamped on the next push)
@@ -227,9 +336,7 @@ measured.
 on the branch `feat/looser-key-rules`.
 
 **What changed.** The assembly step no longer uses a word list to choose
-the columns a key may use. The key agent's model chooses them. One
-exception remains: the append step still adds the period column, such as
-`month`, to the append key by its name. A later change fixes that.
+the columns a key may use. The key agent's model chooses them.
 
 - The model now reads every variable of every dataset before it measures
   anything: the name, the label, the Stata storage type, whether the
