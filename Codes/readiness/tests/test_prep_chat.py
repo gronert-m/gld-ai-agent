@@ -225,12 +225,23 @@ class TestTheStageRule(unittest.TestCase):
         self.assertEqual(len(prep_tools.GATED_NAMES), len(keyboard.prompts))
 
     def test_the_prep_prompt_names_the_tables_and_the_rules(self):
+        """CHANGED (2026-09-18, key report). The phrase "sampling and
+        household identification" came from the paragraph that said a
+        characteristic of the person is refused in code. That paragraph
+        is gone, because the code only flags such a column. The prompt
+        now carries key_columns.describe_rule(prep_chat=True), so the
+        test looks for its first sentence and for its flags and blocks,
+        and checks that the old refusal is not claimed any more."""
         note = rc.prep_stage_note()
         for phrase in ("dataset classification", "assembly plan",
-                       "sampling and household identification",
+                       "a sampling or an identification variable",
+                       "A flag never stops a column", "BLOCKS.",
                        "fixed rule", "MEASURE BEFORE YOU PROPOSE",
                        "m:m", "typed yes"):
             self.assertIn(phrase.lower(), note.lower(), phrase)
+        self.assertIn(key_columns.describe_rule(prep_chat=True), note)
+        self.assertNotIn("is never a key column: sex, age", note)
+        self.assertNotIn("refused in code", note)
 
     def test_the_prompt_is_added_only_outside_the_readiness_stage(self):
         self.assertNotIn(rc.prep_stage_note().strip()[:40], rc.SYSTEM)
@@ -317,8 +328,11 @@ class TestTheFreeTools(unittest.TestCase):
 
 
 class TestTheAllowedColumnRuleInsideTheChat(unittest.TestCase):
-    """A characteristic of the person can never enter a key, and the chat
-    enforces exactly the rule key_columns.py states."""
+    """A column with fractional values can never enter a key, and the
+    chat enforces exactly the rule key_columns.py states. A
+    characteristic of the person carries a flag, which never stops a
+    column. The tests here use wage and income, whose values have a
+    fractional part."""
 
     @classmethod
     def setUpClass(cls):
@@ -335,11 +349,8 @@ class TestTheAllowedColumnRuleInsideTheChat(unittest.TestCase):
         cls._tmp.cleanup()
 
     def test_measure_key_refuses_a_characteristic_of_the_person(self):
-        for dataset, column in (("persons_jan.dta", "age"),
-                                ("persons_jan.dta", "sex"),
-                                ("persons_jan.dta", "wage"),
-                                ("hh.dta", "income"),
-                                ("educ.dta", "educy")):
+        for dataset, column in (("persons_jan.dta", "wage"),
+                                ("hh.dta", "income")):
             answer = self.chat.dispatch("measure_key",
                                    {"dataset": dataset, "columns": [column]})
             self.assertIn(f"{column} is refused as a key column", answer)
@@ -348,11 +359,15 @@ class TestTheAllowedColumnRuleInsideTheChat(unittest.TestCase):
             self.assertNotIn('"rows"', answer)
 
     def test_compare_columns_refuses_the_same_columns(self):
+        """CHANGED. The column was age. The owner's veto (a) keeps a
+        characteristic of the person out of the PRIMARY key of a survey
+        file, and compare_columns reads a join column, so age is no longer
+        refused here. wage is refused for every purpose, by veto (c)."""
         answer = self.chat.dispatch("compare_columns",
                                {"file_a": "persons_jan.dta",
                                 "file_b": "persons_feb.dta",
-                                "column": "age"})
-        self.assertIn("age is refused as a key column", answer)
+                                "column": "wage"})
+        self.assertIn("wage is refused as a key column", answer)
 
     def test_set_assembly_step_refuses_the_same_columns(self):
         with redirect_stdout(io.StringIO()):
@@ -367,7 +382,8 @@ class TestTheAllowedColumnRuleInsideTheChat(unittest.TestCase):
         checked = 0
         for dataset in self.reader.names():
             for column, label in self.reader.columns(dataset):
-                allowed = key_columns.decide(column, label).allowed
+                allowed = key_tools.decide_column(self.reader, dataset,
+                                                  column).allowed
                 answer = self.chat.dispatch("measure_key",
                                        {"dataset": dataset,
                                         "columns": [column]})
@@ -424,8 +440,8 @@ class TestExplainDuplicatesInThePrepChat(unittest.TestCase):
         _, dispatch = self.tools("prep")
         answer = dispatch("explain_duplicates",
                           {"dataset": "persons_jan.dta",
-                           "key": ["hhid", "age"]})
-        self.assertIn("age is refused as a key column of persons_jan.dta",
+                           "key": ["hhid", "wage"]})
+        self.assertIn("wage is refused as a key column of persons_jan.dta",
                       answer)
         self.assertIn("A key column must be a sampling or an "
                       "identification variable", answer)

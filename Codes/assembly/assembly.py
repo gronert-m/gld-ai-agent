@@ -39,6 +39,13 @@ The step runs in four parts.
      keep after each merge. The keep rules go into assembly.do, and after
      one more typed yes Stata runs it again and saves the dataset.
 
+Every panel before a typed yes, and every keep question, lists each
+flagged key column of the steps it approves, with the flag and the
+model's reason (``flag_lines``). A flagged column in an accepted key is
+never hidden from the person. The report, assembly-plan.md, ends with
+the keys: under each dataset the universe, the test plan, the path of
+every attempt and the flags (``key_report_lines``).
+
 No model call happens here. The one model session is the key agent's, and
 the pipeline asks before it starts.
 """
@@ -175,33 +182,93 @@ def master_group(entries: list[dict], master: str) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def _shared_period_column(members: list[dict], reader) -> str:
+def _constant_value(reader, dataset: str, column: str):
+    """(True, the one value) when a column holds one value, else (False, None).
+
+    Missing values are left out. The value stays in code: it tells the
+    slices apart and it never reaches a text.
+    """
+    try:
+        values = reader.frame(dataset)[column].dropna().unique()
+    except Exception:  # noqa: BLE001 - a file Stata will report
+        return False, None
+    if len(values) != 1:
+        return False, None
+    value = values[0]
+    return True, (value.item() if hasattr(value, "item") else value)
+
+
+def period_values(members: list[dict], reader, column: str) -> list | None:
+    """The constant value of ``column`` in each member, or None.
+
+    None when a member does not hold the column as one value.
+    """
+    if not column:
+        return None
+    values = []
+    for member in members:
+        constant, value = _constant_value(reader, member["file"], column)
+        if not constant:
+            return None
+        values.append(value)
+    return values
+
+
+def _shared_period_column(members: list[dict], reader,
+                          master_record: dict | None = None) -> str:
     """The period column every member carries as a constant, or "".
 
     Two month slices of one file are each unique on the household and the
     person. After the append they are not, because the same person is in
-    both months. The period column is what separates them, and it is an
-    allowed key column, so the key of the appended master carries it.
-    Without this the plan would claim a 1:1 merge that is really m:1.
+    both months. The period column is what separates them, so the key of
+    the appended master carries it. Without this the plan would claim a
+    1:1 merge that is really m:1.
+
+    The model chooses the column, and no word list does. A column is a
+    candidate only when the universe of the master's key record holds it
+    with the role ``key_columns.PERIOD`` and no block, and
+    ``key_tools.decide_column`` allows it on the values, so the block on
+    fractional values holds here too. A person's decision in that row
+    lifts the block, as everywhere else. A candidate must be in every
+    member and hold one value in each. When several candidates pass, the
+    ones whose values tell every slice apart come first, then the
+    universe order.
     """
-    names = set()
-    for member in members:
-        if not member["facts"].get("period_is_constant"):
-            return ""
-        name = member.get("period_variable")
-        if not name:
-            return ""
-        names.add(str(name))
-    if len(names) != 1:
+    universe = (master_record or {}).get("universe") or []
+    if not master_record or not members:
         return ""
-    name = names.pop()
-    for member in members:
-        labels = dict(reader.columns(member["file"]))
-        if name not in labels:
-            return ""
-        if not key_columns.decide(name, labels.get(name, "")).allowed:
-            return ""
-    return name
+    master = str(master_record.get("dataset") or members[0]["file"])
+    role = str(master_record.get("dataset_role")
+               or key_columns.OBSERVATIONAL)
+    passed: list[tuple[str, list]] = []
+    for row in universe:
+        column = str(row.get("variable") or "")
+        if not column or row.get("role") != key_columns.PERIOD:
+            continue
+        if row.get("block"):
+            continue
+        try:
+            found = key_tools.decide_column(
+                reader, master, column, key_columns.PRIMARY_KEY, role,
+                role=key_columns.PERIOD, reason=str(row.get("reason") or ""),
+                overridden=bool(row.get("person_decision")
+                                or row.get("source") == key_agent.FROM_PERSON))
+        except Exception:  # noqa: BLE001 - a column the reader cannot read
+            continue
+        if not found.allowed:
+            continue
+        if not all(column in dict(reader.columns(member["file"]))
+                   for member in members):
+            continue
+        values = period_values(members, reader, column)
+        if values is None:
+            continue
+        passed.append((column, values))
+    if not passed:
+        return ""
+    apart = [column for column, values in passed
+             if len(set(values)) == len(values)]
+    return apart[0] if apart else passed[0][0]
 
 
 def step_keys(step: dict) -> tuple[list[str], list[str]]:
@@ -417,9 +484,15 @@ def no_key_reason(record: dict | None) -> str:
     if not record:
         return "the key agent did not report on it"
     status = key_agent.key_status(record)
+    if status == key_agent.NO_UNIVERSE:
+        return ("the model submitted no identification universe for it, "
+                "and no rule filled in")
     if status == key_agent.NO_CANDIDATE:
         refused = [str(entry.get("column")) for entry in
                    record.get("refused_before_measurement") or []]
+        if not record.get("universe") and not refused:
+            return ("the model submitted an empty identification universe "
+                    "for it, so it holds no column to measure")
         said = ("every column of it was refused as a key column before "
                 "anything was measured, so no key could be measured")
         if refused:
@@ -552,8 +625,65 @@ def _decide_merge(record: dict, running_key: list[str], running_unique: bool,
                   "would multiply rows")
 
 
+def _no_shared_value(reader, name: str, key: list[str], placed: list[str],
+                     cache: dict | None = None,
+                     right: list[str] | None = None) -> str:
+    """Why a same-name merge would match no row, or "".
+
+    The merge joins ``name`` on ``key``, a list of columns both sides hold
+    under the same names. The running master's rows come from the files
+    in ``placed``: the master, the appended slices and the merged files.
+    Each of them that holds every key column is measured against ``name``
+    with ``key_tools.measure_link``, counts only. When none of them shares
+    one value of the key with ``name``, the join matches no row. That is
+    the third measured block, and the answer says so in counts. When no
+    placed file holds the whole key, nothing can be measured on one file,
+    and nothing is blocked: only a measured fact blocks.
+
+    ``right`` names the key columns in ``name`` when they differ from the
+    master's names in ``key``. They pair by position.
+    """
+    right = list(right or key)
+    holders = []
+    for placed_file in placed:
+        try:
+            held = dict(reader.columns(placed_file))
+        except Exception:  # noqa: BLE001 - a file Stata will report
+            continue
+        if all(column in held for column in key):
+            holders.append(placed_file)
+    if not holders:
+        return ""
+    here = (name, tuple(key), tuple(right), tuple(holders))
+    if cache is not None and here in cache:
+        return cache[here]
+    said = ""
+    counted = []
+    for holder in holders:
+        try:
+            measured = key_tools.measure_link(reader, holder, key, name, right)
+        except (KeyError, ValueError):
+            counted = []
+            break
+        if measured["distinct_shared"]:
+            counted = []
+            break
+        counted.append((holder, measured))
+    if counted:
+        rows = int(counted[0][1]["rows_b"])
+        said = (f"it would merge on {' '.join(key)}, and the two sides "
+                "share no value of it. Measured against "
+                f"{', '.join(held for held, _ in counted)}, 0 distinct "
+                "values are on both sides, so the merge would match none "
+                f"of its {rows} row(s)")
+    if cache is not None:
+        cache[here] = said
+    return said
+
+
 def _appended_is_unique(master_record: dict, ordered: list[dict],
-                        by_key: dict, period_column: str) -> bool:
+                        by_key: dict, period_column: str,
+                        values: list | None = None) -> bool:
     """Whether the master still holds one row per key after the appends.
 
     The appends run before any merge, so this is the first thing the
@@ -564,6 +694,10 @@ def _appended_is_unique(master_record: dict, ordered: list[dict],
     master that is in fact unique still runs and still gives the right
     rows, and a merge planned 1:1 onto a master that repeats the key
     stops Stata with an error.
+
+    ``values`` are the constant values of the period column in each
+    member, in the order of ``ordered``, read by ``period_values``. They
+    stay in code.
     """
     if not bool(master_record.get("unique")):
         return False
@@ -578,7 +712,8 @@ def _appended_is_unique(master_record: dict, ordered: list[dict],
             return False
         if list(record["key"]) != master_key:
             return False
-    values = [member.get("period_value") for member in ordered]
+    if values is None or len(values) != len(ordered):
+        return False
     if any(value is None for value in values):
         return False
     return len(set(values)) == len(values)
@@ -618,14 +753,17 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
         return plan
     master_key_record = by_key.get(master)
     if not master_key_record or not master_key_record["key"]:
-        if key_agent.key_status(master_key_record) == key_agent.NO_CANDIDATE:
-            plan["reason"] = (f"the master {master} has no key: "
+        status = key_agent.key_status(master_key_record)
+        if status == key_agent.NO_CANDIDATE:
+            plan["reason"] = (f"the master {master} has no key, status "
+                              f"{status}: "
                               + no_key_reason(master_key_record)
-                              + ", so nothing can be joined onto it")
+                              + ". Nothing can be joined onto it")
         else:
-            plan["reason"] = (f"no key was found for the master {master}: "
+            plan["reason"] = (f"no key was found for the master {master}, "
+                              f"status {status}: "
                               + no_key_reason(master_key_record)
-                              + ", so nothing can be joined onto it")
+                              + ". Nothing can be joined onto it")
         plan["master"] = master
         return plan
 
@@ -646,9 +784,12 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
                    + [m for m in ordered if m["file"] != master])
 
     append_key = list(plan["master_key"])
+    slice_values = None
     if len(ordered) > 1:
-        period_column = _shared_period_column(ordered, reader)
+        period_column = _shared_period_column(ordered, reader,
+                                              master_key_record)
         plan["shared_period_column"] = period_column
+        slice_values = period_values(ordered, reader, period_column)
         if period_column and period_column not in append_key:
             append_key.append(period_column)
     plan["append_key"] = append_key
@@ -686,7 +827,12 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
 
     running_key = list(append_key)
     running_unique = _appended_is_unique(master_key_record, ordered, by_key,
-                                         plan["shared_period_column"])
+                                         plan["shared_period_column"],
+                                         slice_values)
+    # The files whose rows the running master holds. A same-name merge is
+    # measured against them before it becomes a step.
+    placed = [master] + [member["file"] for member in ordered[1:]]
+    overlap_cache: dict[tuple, str] = {}
 
     waiting = []
     for record in records:
@@ -710,13 +856,19 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
     while waiting:
         chosen = None
         refused: dict[str, str] = {}
+        disjoint: dict[str, str] = {}
         for found in sorted(waiting, key=_merge_order):
             decided, reason = _decide_merge(found, running_key,
                                             running_unique, bool(plan["steps"]))
             if decided:
                 shared, expected = decided
-                chosen = (found, shared, shared, expected, None)
-                break
+                apart = _no_shared_value(reader, found["dataset"], shared,
+                                         placed, overlap_cache)
+                if not apart:
+                    chosen = (found, shared, shared, expected, None)
+                    break
+                disjoint[found["dataset"]] = apart
+                reason = apart
             link = _usable_link(found["dataset"], links, source_of)
             if link:
                 left = list(link["left_key"])
@@ -728,6 +880,14 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
             refused[found["dataset"]] = reason
         if chosen is None:
             for found in sorted(waiting, key=_merge_order):
+                if found["dataset"] in disjoint:
+                    # The third measured block: a join whose two sides
+                    # share no value matches no row.
+                    plan["left_out"].append({
+                        "dataset": found["dataset"],
+                        "status": key_agent.NO_OVERLAP,
+                        "reason": disjoint[found["dataset"]]})
+                    continue
                 plan["left_out"].append(_left_out_entry(
                     found, refused[found["dataset"]], links, source_of))
             break
@@ -759,6 +919,8 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
             step["link"] = {k: link[k] for k in (
                 "left_dataset", "left_key", "right_dataset", "right_key",
                 "expected_cardinality", "evidence", "status", "measured")}
+            step["link"]["flags"] = [dict(row) for row in
+                                     link.get("flags") or []]
             step["reason"] = (f"it is {key_columns.with_article(grain)} "
                               "table keyed on "
                               + " ".join(right) + ", and it joins "
@@ -767,6 +929,7 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
                                  == master else "from "
                                  + link["left_dataset"]))
         plan["steps"].append(step)
+        placed.append(name)
         if expected == ONE_TO_MANY:
             # The running master now holds one row per row of the using
             # file, so its key is the using file's key.
@@ -857,13 +1020,15 @@ def measure_plan(plan: dict, reader, keys: list[dict] | None = None
     using file, and the master side on the files the master's rows come
     from, until a 1:m step multiplies them. After that the running key
     decides, as in build_plan. A step where neither side is unique is m:m.
-    A step whose key column is missing on one side is broken.
+    A step whose key column is missing on one side is broken. A step whose
+    two sides share no value of the key matches no row, as build_plan
+    measures it with ``_no_shared_value``.
 
     Every merge step's ``expected`` becomes the cardinality the counts
     give, and its expected _merge counts are measured again. Returns
-    ``{"m_to_m", "broken", "changed_expectations"}``.
+    ``{"m_to_m", "no_overlap", "broken", "changed_expectations"}``.
     """
-    out: dict[str, Any] = {"m_to_m": [], "broken": [],
+    out: dict[str, Any] = {"m_to_m": [], "no_overlap": [], "broken": [],
                            "changed_expectations": []}
     master = str(plan.get("master") or "")
     if not master:
@@ -895,6 +1060,7 @@ def measure_plan(plan: dict, reader, keys: list[dict] | None = None
             reader, stacked[:place], running_key)
     running_unique = _stacked_unique(reader, stacked, running_key)
     multiplied = False
+    placed = list(stacked)
     for step in steps:
         if step.get("operation") != "merge":
             continue
@@ -938,6 +1104,11 @@ def measure_plan(plan: dict, reader, keys: list[dict] | None = None
                           "on " + key_cell(step) + ", so the join would be "
                           "m:m and would invent rows")})
             continue
+        apart = _no_shared_value(reader, name, left, placed, right=right)
+        if apart:
+            out["no_overlap"].append({"input": name, "error": apart})
+            continue
+        placed.append(name)
         if step.get("expected") != word:
             out["changed_expectations"].append(
                 f"{name} is {word}, not {step.get('expected')}")
@@ -1158,6 +1329,10 @@ def do_file_text(plan: dict, stata_dir: Path, save_dir: Path,
         lines += ["* There is no plan: " + (plan.get("reason") or "no master"),
                   ""]
         return "\n".join(lines)
+    if not plan.get("master_key") and plan.get("reason"):
+        # The reason names the status of the master's key record, such
+        # as no_universe_from_model, so the do-file says why too.
+        lines += ["* There is no plan: " + plan["reason"] + ".", ""]
     lines += [
         f"* The master is {master}. Its key is "
         + (" ".join(plan.get("master_key") or []) or "(none)") + ".",
@@ -1266,6 +1441,29 @@ def link_sentence(step: dict) -> str:
     names = ", ".join(f"{r} becomes {l}" for r, l in renamed)
     said += (f" The using file's key is renamed before the merge: {names}.")
     return said
+
+
+def link_flags_sentence(step: dict) -> str:
+    """The flags of a link's columns, for the step note, or "".
+
+    A flag never stops a join, so the link was made, and the person reads
+    each flag with the model's reason for putting the column in its
+    universe. Names and the model's words only.
+    """
+    rows = (step.get("link") or {}).get("flags") or []
+    if not rows:
+        return ""
+    parts = []
+    for row in rows:
+        part = (f"{row.get('column')} in {row.get('dataset')}: "
+                + "; ".join(str(f) for f in row.get("flags") or []))
+        reason = str(row.get("universe_reason") or row.get("model_reason")
+                     or "").strip().rstrip(".")
+        if reason:
+            part += f" (the model's universe reason: {reason})"
+        parts.append(part)
+    return ("The join key carries flags, and a flag never stops a join: "
+            + "; ".join(parts) + ".")
 
 
 def dropped_column_sentence(step: dict, column: str) -> str:
@@ -1829,6 +2027,9 @@ def _step_sentences(plan: dict, step: dict, outcome: dict | None,
     counts = run_counts(outcome, step["n"])
     if step.get("operation") == "merge" and renamed_keys(step):
         said.append(link_sentence(step))
+    flagged = link_flags_sentence(step)
+    if flagged:
+        said.append(flagged)
     for column in step.get("using_columns_dropped") or []:
         said.append(dropped_column_sentence(step, column))
     for fix in step.get("fixes") or []:
@@ -2107,6 +2308,7 @@ def _markdown(result: dict) -> str:
             for number, note in enumerate(notes, 1):
                 lines.append(f"{number}. {cell(note)}")
             lines.append("")
+        lines += key_report_lines(result.get("keys") or [])
         return "\n".join(lines)
     lines += ["| " + " | ".join(COLUMNS) + " |",
               "|" + "|".join(["---"] * len(COLUMNS)) + "|"]
@@ -2129,7 +2331,63 @@ def _markdown(result: dict) -> str:
         for number, note in enumerate(notes, 1):
             lines.append(f"{number}. {cell(note)}")
         lines.append("")
+    lines += key_report_lines(result.get("keys") or [])
     return "\n".join(lines)
+
+
+def _blocks(text_lines: list[str]) -> list[str]:
+    """Lines with a blank line after a table, so Markdown ends the table."""
+    out: list[str] = []
+    for line in text_lines:
+        if out and out[-1].startswith("|") and not line.startswith("|"):
+            out.append("")
+        out.append(line)
+    return out
+
+
+def key_report_lines(keys: list[dict]) -> list[str]:
+    """The Markdown section on the keys: one part per dataset.
+
+    Each part gives the key and its status, each flagged key column with
+    its flag and the model's reason, the identification universe with
+    the test plan (``key_agent.universe_lines``), and the path of every
+    attempt with the model's reason and the outcome in counts
+    (``key_agent.path_lines``). Names, counts, flags and the model's
+    words only. "Every key attempt carries the LLM's reason, and the
+    report shows the whole path."
+    """
+    if not keys:
+        return []
+
+    def cell(text: Any) -> str:
+        return " ".join(str(text).split()).replace("|", "\\|")
+
+    lines = ["## Keys", "",
+             "For each dataset: the key, each flagged key column with its "
+             "flag and the model's reason, the identification universe the "
+             "model submitted, its test plan, and the path. The path lists "
+             "every attempt in order, with the model's reason and the "
+             "outcome in counts. A flag never stops a column.", ""]
+    for record in keys:
+        name = str(record.get("dataset") or "")
+        key = " ".join(record.get("key") or []) or "(none)"
+        lines += [f"### `{cell(name)}`", "",
+                  f"- Key: `{cell(key)}`, status "
+                  f"`{key_agent.key_status(record)}`."]
+        flagged = record.get("flags") or []
+        if not flagged:
+            lines.append("- Flagged key columns: none.")
+        for row in flagged:
+            lines.append("- " + cell(key_flag_item(name, row)))
+        if not record.get("key"):
+            lines.append("- Why there is no key: "
+                         + cell(no_key_reason(record)) + ".")
+        lines += ["", "Identification universe:", ""]
+        lines += _blocks(key_agent.universe_lines(record))
+        lines += ["", "Path:", ""]
+        lines += [cell(line) for line in key_agent.path_lines(record)]
+        lines.append("")
+    return lines
 
 
 def _keep_rule_lines(result: dict, outcome: dict | None) -> list[str]:
@@ -2208,6 +2466,106 @@ def remove_stale_outputs(out_dir: Path) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+# The head of the flag lines in a panel before a typed yes.
+FLAGS_HEAD = ("  Flagged key columns. A flag never stops a column. Read each "
+              "flag and the reason before you type yes:")
+
+
+def _sentence_end(text: Any) -> str:
+    """One piece of text as the end of a sentence, with one stop."""
+    said = " ".join(str(text or "").split()).rstrip(".")
+    return said + "." if said else ""
+
+
+def key_flag_item(dataset: str, row: dict,
+                  no_reason: str = "The model gave no reason for it.") -> str:
+    """One flagged column of a key record, as a panel item.
+
+    The dataset, the column, what the code read, and the model's reason
+    from ``submit_key`` (``row["model_reason"]``). ``no_reason`` is said
+    when there is none. Names and the model's words only.
+    """
+    flags = "; ".join(str(f) for f in row.get("flags") or []) or "a flag"
+    said = f"{dataset}, key column {row.get('column')}: flag, {flags}."
+    reason = _sentence_end(row.get("model_reason"))
+    return said + (f" The model's reason: {reason}" if reason else
+                   f" {no_reason}")
+
+
+def link_flag_item(number, row: dict) -> str:
+    """One flagged column of a link, as a panel item.
+
+    A link is proposed by the code, so its reason is the model's reason
+    for putting the column in the universe (``universe_reason``).
+    """
+    flags = "; ".join(str(f) for f in row.get("flags") or []) or "a flag"
+    said = (f"{row.get('dataset')}, join key column {row.get('column')} of "
+            f"step {number}: flag, {flags}.")
+    reason = _sentence_end(row.get("universe_reason")
+                           or row.get("model_reason"))
+    return said + (f" The model's universe reason: {reason}" if reason
+                   else "")
+
+
+def flag_items(plan: dict, keys: list[dict] | None,
+               numbers=None) -> list[str]:
+    """The flagged key columns of the steps ``numbers``, one item each.
+
+    ``numbers`` None means the whole plan: the master and every step. For
+    one merge step the items are the flags of its input's key record, the
+    flags of its link, and the flags of an earlier key record whose
+    flagged column is in the step's key on the master's side. For one
+    append step they are the flags of the master and of the slice. A key
+    with no flag adds no item, so a plan with no flag gives [].
+    """
+    by_key = {str(record.get("dataset")): record for record in keys or []}
+    master = str(plan.get("master") or "")
+    steps = list(plan.get("steps") or [])
+    wanted = None if numbers is None else {int(n) for n in numbers}
+    items: list[str] = []
+
+    def add(item: str) -> None:
+        if item not in items:
+            items.append(item)
+
+    def record_items(dataset: str, columns=None) -> None:
+        for row in (by_key.get(dataset) or {}).get("flags") or []:
+            if columns is None or row.get("column") in columns:
+                add(key_flag_item(dataset, row))
+
+    if wanted is None:
+        record_items(master)
+    placed = [master]
+    for step in steps:
+        number = int(step.get("n") or 0)
+        if wanted is None or number in wanted:
+            if step.get("operation") == "append":
+                record_items(master)
+                record_items(step["input"])
+            else:
+                left, _ = step_keys(step)
+                for earlier in placed:
+                    record_items(earlier, set(left))
+                record_items(step["input"])
+                for row in (step.get("link") or {}).get("flags") or []:
+                    add(link_flag_item(number, row))
+        placed.append(step["input"])
+    return items
+
+
+def flag_block(items: list[str], indent: str = "    ") -> list[str]:
+    """Panel items under their head, or [] when there is none."""
+    if not items:
+        return []
+    return [FLAGS_HEAD] + [f"{indent}- {item}" for item in items]
+
+
+def flag_lines(plan: dict, keys: list[dict] | None, numbers=None,
+               indent: str = "    ") -> list[str]:
+    """The panel lines of ``flag_items``, with their head, or []."""
+    return flag_block(flag_items(plan, keys, numbers), indent)
+
+
 def recount_lines(plan: dict, outcome: dict | None, number) -> list[str]:
     """Why Stata counts again before it asks about merge step ``number``."""
     dropping = rules_that_drop(plan, outcome, number)
@@ -2222,13 +2580,17 @@ def recount_lines(plan: dict, outcome: dict | None, number) -> list[str]:
 
 def stata_run_lines(plan: dict, do_path: Path, do_text: str, *,
                     survey_id: str = "", save_path: Path | None = None,
-                    recount: list[str] | None = None) -> list[str]:
+                    recount: list[str] | None = None,
+                    keys: list[dict] | None = None) -> list[str]:
     """What the person is asked before Stata runs assembly.do.
 
     The check run saves nothing. The final run saves the assembled
     dataset at ``save_path``, in the survey's durable Work folder.
     ``recount`` holds the lines of a check run that counts again after a
-    keep rule dropped rows (``recount_lines``).
+    keep rule dropped rows (``recount_lines``). ``keys`` are the key
+    records: each flagged key column of the plan is listed with its flag
+    and the model's reason (``flag_lines``), because a flagged column in
+    an accepted key is never hidden from the person.
     """
     digest = hashlib.sha256(do_text.encode("utf-8")).hexdigest()
     head = ("RUN the final assembly.do IN STATA and SAVE the assembled "
@@ -2245,6 +2607,9 @@ def stata_run_lines(plan: dict, do_path: Path, do_text: str, *,
                      f"on {key_cell(step)} ({step['expected']})"
                      + (f", keep {keep_text(keep)}"
                         if step["operation"] == "merge" and keep else ""))
+    flagged = flag_lines(plan, keys)
+    if flagged:
+        lines += [""] + flagged
     if recount:
         lines += [""] + list(recount)
     lines += [
@@ -2274,9 +2639,13 @@ def stata_run_lines(plan: dict, do_path: Path, do_text: str, *,
     return lines
 
 
-def keep_question(step: dict, counts: dict, roles: dict[str, str] | None
-                  ) -> tuple[list[str], str]:
-    """(the lines shown before one keep question, the prompt)."""
+def keep_question(step: dict, counts: dict, roles: dict[str, str] | None,
+                  flags: list[str] | None = None) -> tuple[list[str], str]:
+    """(the lines shown before one keep question, the prompt).
+
+    ``flags`` are the step's flag lines (``flag_lines``), shown before
+    the suggestion. A step with no flagged key column has none.
+    """
     suggested, why = suggest_keep(step, roles)
     width = max(len(str(counts.get(name, ""))) for name in
                 ("merge1", "merge2", "merge3"))
@@ -2289,6 +2658,7 @@ def keep_question(step: dict, counts: dict, roles: dict[str, str] | None
         f"row(s) of {step['input']} with no match",
         f"  _merge == 3: {str(counts.get('merge3', '')).rjust(width)}  "
         "matched row(s)",
+        *(flags or []),
         f"  Suggested: {keep_text(suggested)}. {why}",
     ]
     prompt = (f"  Type what to keep after step {step['n']} "
@@ -2297,14 +2667,14 @@ def keep_question(step: dict, counts: dict, roles: dict[str, str] | None
 
 
 def ask_keep(step: dict, counts: dict, roles: dict[str, str] | None, ask,
-             say) -> tuple[int, ...] | None:
+             say, flags: list[str] | None = None) -> tuple[int, ...] | None:
     """Ask for one step's keep rule. An invalid answer is asked again once.
 
     ``ask(prompt)`` returns what the person typed. ``say(line)`` shows a
     line. Returns the rule, or None after two answers that are not one of
     the four forms. A suggestion is never taken without a typed answer.
     """
-    lines, prompt = keep_question(step, counts, roles)
+    lines, prompt = keep_question(step, counts, roles, flags)
     for line in lines:
         say(line)
     for attempt in (1, 2):
@@ -2341,7 +2711,8 @@ def _outcome_record(outcome: dict, plan: dict) -> dict:
 
 def run_in_stata(plan: dict, stata, do_path: Path, *, survey_id: str,
                  save_path: Path, stata_dir: Path, confirm, ask, say,
-                 roles: dict[str, str] | None, show_table) -> dict[str, Any]:
+                 roles: dict[str, str] | None, show_table,
+                 keys: list[dict] | None = None) -> dict[str, Any]:
     """The check runs, the keep questions and the final run.
 
     Returns ``{"status", "check_run", "check_runs", "final_run",
@@ -2357,12 +2728,15 @@ def run_in_stata(plan: dict, stata, do_path: Path, *, survey_id: str,
     question therefore shows the counts the final run will have. Each
     rule keeps the counts it was typed from (``keep_counts``), and the
     final run is compared with them.
+
+    ``keys`` are the key records. Each panel before a typed yes and each
+    keep question lists the flagged key columns of the steps involved.
     """
     state: dict[str, Any] = {"status": "declined", "check_run": None,
                              "check_runs": 0, "final_run": None, "saved": ""}
     do_text = do_path.read_text(encoding="utf-8")
     if not confirm(stata_run_lines(plan, do_path, do_text,
-                                   survey_id=survey_id)):
+                                   survey_id=survey_id, keys=keys)):
         return state
     check = _outcome_record(stata_run.run_do_file(stata, do_text), plan)
     state["check_run"] = check
@@ -2390,7 +2764,7 @@ def run_in_stata(plan: dict, stata, do_path: Path, *, survey_id: str,
             do_text = write_do()
             if not confirm(stata_run_lines(plan, do_path, do_text,
                                            survey_id=survey_id,
-                                           recount=reason)):
+                                           recount=reason, keys=keys)):
                 say(f"  Stata did not count step {step['n']} again, so no "
                     "keep rule is asked for it and nothing is saved.")
                 state["status"] = "keep_not_chosen"
@@ -2409,7 +2783,8 @@ def run_in_stata(plan: dict, stata, do_path: Path, *, survey_id: str,
             continue
         say("")
         counts = run_counts(check, step["n"])
-        keep = ask_keep(step, counts, roles, ask, say)
+        keep = ask_keep(step, counts, roles, ask, say,
+                        flag_lines(plan, keys, [step["n"]]))
         if keep is None:
             say(f"  No keep rule was typed for step {step['n']}, so Stata "
                 "does not run again and nothing is saved.")
@@ -2434,7 +2809,7 @@ def run_in_stata(plan: dict, stata, do_path: Path, *, survey_id: str,
         say(f"  {DO_NAME} now carries the keep rule of every merge.")
     if not confirm(stata_run_lines(plan, do_path, do_text,
                                    survey_id=survey_id,
-                                   save_path=save_path)):
+                                   save_path=save_path, keys=keys)):
         state["status"] = "keep_chosen"
         return state
     final = _outcome_record(stata_run.run_do_file(stata, do_text,
@@ -2592,7 +2967,7 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
             plan, stata, do_path, survey_id=survey_id,
             save_path=save_dir / DATA_NAME, stata_dir=Path(stata_dir),
             confirm=confirm, ask=ask, say=say, roles=roles,
-            show_table=show_table)
+            show_table=show_table, keys=agent["datasets"])
         _copy_plan(plan, result)
         result["stata"] = {"status": state["status"],
                            "check_run": state["check_run"],

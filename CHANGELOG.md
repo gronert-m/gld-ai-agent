@@ -101,6 +101,118 @@ tests `Codes/readiness/tests/test_gateway_only.py` and
 of them fails if a non-test file under `Codes` or `wba` imports the
 Anthropic SDK, reads its key, or offers that provider again.
 
+## 2026-09-18: You read every flag before you type yes, and the report shows the key path
+
+**Commit:** not committed yet. The work is on the branch
+`feat/key-report`, on top of e12fc20.
+
+**What changed.**
+
+1. **The flags before every typed yes.** Every panel that asks you to
+   type yes before a key, a merge, a keep rule or a Stata run now lists
+   each flagged key column of the steps it approves. Each line names the
+   dataset, the column, the [flag](GLOSSARY.md) and the model's reason
+   for keeping the column. A flagged column of a link shows the model's
+   reason for putting the column in its universe. A key with no flag
+   adds no line. This holds for the pipeline's panels before each Stata
+   run, for each keep question, and for the four gated tools of the prep
+   chat: `set_assembly_step`, `set_merge_keep`, `write_assembly_do` and
+   `run_assembly_do`. When the prep chat sets a key that keeps a flagged
+   column, its panel lists the flag and says that no model gave a reason
+   for it. No model request is added.
+2. **The report shows the whole path.** `assembly-plan.md` ends with a
+   section on the keys, one part per dataset, also when no plan was
+   built. Each part gives the key and its status, each flagged key column
+   next to the key with its flag and the model's reason, the
+   identification universe as a table, the test plan, and the
+   [key path](GLOSSARY.md): every attempt in order, with the model's
+   reason and the outcome in counts. `assembly-plan.json` carries the
+   same records.
+3. **Link flags.** A merge step that joins on a link now keeps the flags
+   of the link, and the step's note names them. The link field that
+   holds the model's universe reason is now called `universe_reason`, so
+   it no longer carries the same name as the key record's flag reason,
+   `model_reason`.
+4. **A merge on columns of the same name is measured before it becomes
+   a step.** When the two sides share no value, the dataset is left out
+   with the status `no_value_overlap`, as a link already was. Before this
+   change the plan could write a merge that matched no row. A merge whose
+   sides share a value still plans as before. The prep chat applies the
+   same block: a change that makes a merge match no row, such as putting
+   such a dataset back with `set_assembly_step`, is refused before any
+   question, and the plan stays as it was.
+5. **The period column of the appends comes from the model.** The key
+   after the appends takes a period column only when the master's
+   identification universe gives it the role `period`, no block stops
+   it, and every slice holds it as one value. The block on fractional
+   values now holds here too. No word list chooses a key column any
+   more: the append step no longer adds `month` by its name, and a
+   period column with another name, such as `ronda`, is added when the
+   model gives it the role.
+6. **The status words.** A dataset with no universe from the model now
+   says "the model submitted no identification universe for it, and no
+   rule filled in". A dataset whose universe is empty no longer says
+   that every column of it was refused. When the master has no key, the
+   plan's reason and the comment at the top of `assembly.do` name its
+   status, such as `no_universe_from_model`.
+7. **The prep chat's text and tools.** The prompt no longer says that a
+   characteristic of the person is refused in code. It carries the key
+   rule as the key agent reads it: the roles, the four flags and the four
+   measured blocks. `describe_datasets` shows each column's role in the
+   universe and its flags. `measure_key`, `explain_duplicates`,
+   `compare_columns` and `measure_link` name the flagged columns.
+   `explain_duplicates` ranks the columns of the universe and names the
+   sampling unit by its role. `measure_link` also says when the two sides
+   share no value.
+8. **Small text fixes.** Flag (b) now says that a domain code in the key
+   of a lookup of another kind is flagged too. The quantity flag reads
+   "the values read as a continuous quantity" where it said "the values
+   say its values read as a continuous quantity".
+
+**Why.** The owner's rules: word checks are flags, and only measured
+facts block; "every key attempt carries the LLM's reason, and the report
+shows the whole path"; a flagged column in an accepted key is never
+hidden from the person. The checker of the flags change listed these
+gaps.
+
+**What you will see differently.** Panels and keep questions for a plan
+whose keys keep a flagged column have a block that starts "Flagged key
+columns. A flag never stops a column." `assembly-plan.md` is longer: it
+ends with a "Keys" section. A merge that would match no row is left out
+with `no_value_overlap`. On 33 test surveys the plans are the plans of
+e12fc20. The one text that changed is the reason of a dataset whose
+universe is empty (point 6). Survey data values still never reach a
+model, a panel or a report.
+
+**A note on the tests.** 40 tests were added in
+`Codes/assembly/tests/test_key_report.py`. 28 of them fail at e12fc20.
+12 pass there by design: they are guards, or they test the direction that
+must not block correct work (a key with no flag adds no line, a normal
+merge still plans, a named period column with the role is still added).
+One of the 40 runs the THA survey end to end in real Stata and is
+skipped on a machine without Stata.
+
+3 existing tests changed what they assert, and each says why in a note
+that starts with "CHANGED (2026-09-18, key report)":
+
+- `test_the_rule_can_be_read_at_any_time` in
+  `Codes/assembly/tests/test_key_columns.py` held `describe_allowed` to
+  the key agent's text. The prep chat's text now differs in two
+  sentences, so the test holds the roles, the flags and the blocks to
+  one text.
+- `test_a_flag_never_stops_a_join_and_the_link_carries_it` in
+  `Codes/assembly/tests/test_key_flags.py` read the link field
+  `model_reason`. It reads `universe_reason` and checks that the old
+  name is gone.
+- `test_the_prep_prompt_names_the_tables_and_the_rules` in
+  `Codes/readiness/tests/test_prep_chat.py` looked for the phrase
+  "sampling and household identification" from the removed paragraph.
+  It looks for the rule text that replaced it, and checks that the old
+  refusal is not claimed.
+
+One sentence left the entry of 6fa9853 below: it said that one exception
+remained and that a later change would fix it. This change fixes it.
+
 ## 2026-09-18: Stata does every merge, and you type what each merge keeps
 
 **Commit:** (stamped on the next push)
@@ -188,6 +300,200 @@ reports. Stata saves it in
 `assembled.dta` of the earlier run there, with the plan it was made from,
 as it removed the old one beside the reports. A run without Stata on the
 machine writes the plan and `assembly.do` and runs nothing.
+
+## 2026-09-18: Word checks become flags, only measured facts block, and the model reasons its way to a key
+
+**Commit:** not committed yet. The work is on the branch
+`feat/looser-key-rules`, on top of 6fa9853.
+
+**What changed.**
+
+- The code no longer stops a key column because of its words. What the
+  code reads from the name, the label, the role or the category texts of
+  a column, and the spread test on its values, is now a
+  [flag](GLOSSARY.md). A flag never stops a column. There are four kinds:
+  a characteristic of the person, an industry, occupation or education
+  code, money or an amount or a rate, and values that read as a quantity.
+  The code also reads the category texts now: an unlabelled column with
+  the categories Male and Female gets the flag for a characteristic of
+  the person.
+- A flag is always visible. The view that the model reads marks it
+  "flag: <reason>". `measure_key`, `explain_duplicates` and
+  `compare_columns` name the flagged columns in their answers. The key
+  record, its universe table and each link carry the flags.
+- A key that keeps a flagged column needs a [flag reason](GLOSSARY.md).
+  `submit_key` has a new input, `flag_reasons`: one sentence for each
+  flagged column. Without it, `submit_key` refuses the key, names each
+  flagged column with its flag, and asks for the sentence. The key record
+  keeps each flag with the model's sentence, so a person reads both.
+- Only [measured blocks](GLOSSARY.md) stop a key or a join: a key that
+  repeats is recorded as not unique, a join that would be
+  [m:m](GLOSSARY.md) is never made, a join whose two sides share no value
+  is never made, and a column with fractional values is never a key
+  column. A [person's decision](GLOSSARY.md) lifts only the last one.
+- The model reasons its way to a key. `submit_universe` has a new input,
+  the [test plan](GLOSSARY.md): the key sets that the model plans to
+  test, in order, and why. `measure_key` and `explain_duplicates` have a
+  new input, `reason`: why the set is worth testing, or what the last
+  result taught. The session keeps the [key path](GLOSSARY.md) of each
+  dataset: every attempt in order, with the tool, the columns, the
+  reason, the flags and the outcome in counts. A refused attempt is on
+  the path too. A missing reason is recorded as "no reason given", so an
+  old caller still works. The key record carries `test_plan` and `path`.
+- Two new functions, `key_agent.path_lines` and
+  `key_agent.universe_lines`, give the path and the universe as plain
+  text for the report. Each line of the path gives the model's reason
+  before the result, in the order of its thinking. The report does not
+  call them yet.
+- The prompt tells the model how to work: give the test plan with the
+  universe, test the smallest set first, call `explain_duplicates` when a
+  key repeats and reason again, give a reason with every attempt, and
+  explain each flag it keeps. It also tells the model to test the design
+  variables first. When a design variable and a flagged column both make
+  the key unique, the model keeps the design variable. This is advice,
+  and the code refuses nothing for it. The prompt is shorter: 627 words,
+  where it had 740.
+- The rule text speaks to the model as "you". It says that the money flag
+  reads the name as well as the label.
+- The prep chat asks the same code for its rule, so it follows the same
+  rule now. It refuses a column with fractional values, and it measures
+  a flagged column. It does not show the flag in its answers or its
+  questions yet. Every change in the prep chat still waits for a typed
+  yes.
+
+**A decision for Angelo: the fourth block.** You named three measured
+facts that block: a key that is not unique, an m:m join, and a join whose
+two sides share no value. This change keeps a fourth one: a column with
+fractional values is never a key column. The number of values with a
+fractional part is counted in the data, and a decimal key does not merge
+safely in Stata. A person's decision still lifts it. If you want it to be
+a flag, the change is in `key_columns.block`.
+
+**Why.** Angelo wrote: "a lot of this involves semantics, and the code,
+idk the safety checks could just cancel out a lot of valuable things
+because it didnt understand it". He also wrote: "the LLM also reasons
+whats the path for identifying the set... what it would test and if the
+test fails with duplicates, LLM reasons again". He approved the proposal:
+word checks become flags, only measured facts block, and every key
+attempt carries the model's reason.
+
+**What you will see.** The key agent's first message says "flag: ..."
+where it said "never a key" or "never in the primary key". A column such
+as "Household ID received", "Value of the stratum" or "jobno | Job number"
+can now key a file, and the key record says why. The report files do not
+show the path yet. On 22 test surveys the plans are the same as at
+6fa9853. Survey data values still never reach a model. Only names,
+labels, category texts and counts do.
+
+**A note on the tests.** 35 tests were added: 32 in the new
+`Codes/assembly/tests/test_key_flags.py`, 2 in the new
+`Codes/assembly/tests/test_key_plans.py`, and
+`test_a_characteristic_is_measured_now` in
+`wba/tests/test_wba_borrowed_tools.py`. 29 of them fail at 6fa9853. Six
+pass there by design: five guard the blocks that 6fa9853 already had,
+and one checks that the 22 plans are the plans of 6fa9853.
+
+54 existing tests changed what they assert. 50 are in
+`Codes/assembly/tests` and one is in `wba/tests`. Each of these 51 says
+why in a note that starts with "CHANGED (2026-09-18". Most of them
+asserted a refusal read from a word, and they now assert a flag with the
+same words. Three tests of the prep chat in
+`test_primary_and_join_keys.py` now expect a question to the person where
+they expected a refusal.
+
+The other 3 changed tests are in `Codes/readiness/tests/test_prep_chat.py`,
+which another build owns, so they carry no note there. Two of them now
+check `wage` and `income`, whose decimal values the block stops, where
+they checked `age`, `sex` and `educy`. The third compares the chat with
+`key_tools.decide_column`, which reads the values, where it compared the
+chat with `key_columns.decide`, which does not.
+
+wba borrows the prep chat's `measure_key`. Its test
+`test_a_characteristic_is_still_refused_as_a_key` expected `age` to be
+refused. It is now `test_a_decimal_column_is_still_refused_as_a_key`,
+and it asks for `wage`, whose decimal values the block stops. The new
+wba test `test_a_characteristic_is_measured_now` checks that `age` is
+measured.
+
+---
+
+## 2026-09-18: The model chooses the key candidates, and three vetoes stay in code
+
+**Commit:** [6fa9853](https://github.com/gronert-m/gld-ai-agent/commit/6fa9853),
+on the branch `feat/looser-key-rules`.
+
+**What changed.** The assembly step no longer uses a word list to choose
+the columns a key may use. The key agent's model chooses them.
+
+- The model now reads every variable of every dataset before it measures
+  anything: the name, the label, the Stata storage type, whether the
+  values are whole numbers, the distinct count, the missing count, and
+  the text of each category, such as 1 = "Municipal" and 2 =
+  "Non-municipal". All of it is metadata. No data value goes to the
+  model. The view shows no role for any variable, so the model decides
+  from what it reads.
+- The model's first job is the [identification universe](GLOSSARY.md) of
+  each dataset. It submits it with a new tool, `submit_universe`: the
+  variables that identify or locate a record in the sample design, each
+  with a role and a one-line reason. There is a new role, "area type",
+  for municipal or non-municipal and urban or rural. The model then
+  measures keys inside that universe only.
+- No rule fills in. When the model is unavailable, or it submits no
+  universe for a dataset, that dataset gets the new status
+  `no_universe_from_model` and no key.
+- Three [hard vetoes](GLOSSARY.md) stay in code as a last safety check.
+  A characteristic of the person (sex, age, education, employment, wages,
+  industry, occupation, marital status, migration) is never part of the
+  primary key of a survey file. A column whose values are not codes is
+  never a key. A label that speaks of money, an amount or a rate refuses
+  the column. A veto never adds a column and never picks one. The view
+  marks a vetoed variable "never a key" or "never in the primary key".
+  The key tools run the vetoes themselves before they measure, also when
+  a caller hands in its own list of columns, so no caller can pass a
+  vetoed column into a measurement.
+- A characteristic of the dwelling (rooms, roof, tenure) and a sampling
+  weight are no longer vetoes of their own. The model leaves them out, and
+  a decimal weight is stopped by its values.
+- A person can overrule a veto on one column of one dataset. The code
+  takes these decisions as `overrides` on `KeySession` and on
+  `run_key_agent`, and every place that uses one says
+  "[person's decision](GLOSSARY.md)".
+- Each dataset's key record, and so `assembly-plan.json`, carries the
+  universe table: the variable, the role, the reason, the source (model
+  or person), the veto if one stops it, and the person's decision if one
+  overruled it.
+- The links read the universe too. A column outside a universe never
+  joins another dataset.
+
+**Why.** Angelo wrote that the identification rules were too strong. The
+word list refused real identifiers, such as an "Area" variable with the
+categories Municipal and Non-municipal, and an agent asked to do the
+same work by hand found them without the rules. He asked that the model
+read the variable list and choose "the universe of variables for
+candidate".
+
+**What you will see.** The key agent's first message is longer: it lists
+every variable, with its counts and categories, where it listed only the
+columns the word list let through. On the test surveys, the plans are the
+same as before when the model chooses what a careful reader would. On
+a survey whose household number counts inside each area, the key now
+holds the area, where before no key of that file was unique. A dataset
+the model skips is left out of the plan with the status
+`no_universe_from_model`. The universe comes from the key agent's own
+turns, so the step makes no new paid call.
+
+**A note on the tests.** 57 tests were added: 37 in the new
+`Codes/assembly/tests/test_key_universe.py`, and 20 in the key test
+files. 28 existing tests changed what they assert, and each one says why
+in a note that starts with "CHANGED". Most of them asserted the role a
+word list read from a name; the role now comes from the model. Others
+asserted a refusal that is no longer a veto: an unlabelled `v37`, a
+"Household size" column, a dwelling characteristic, a sampling weight
+named `weight`, and the province code `cwd` in the prep chat without a
+do-file line. One of the 28 is in
+`Codes/readiness/tests/test_prep_chat.py`: `compare_columns` reads a join
+column, and veto (a) guards the primary key, so the test checks `wage`
+there in place of `age`.
 
 ---
 

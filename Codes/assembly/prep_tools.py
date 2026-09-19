@@ -16,15 +16,20 @@ READ AND MEASURE. Free, local and silent. ``read_classification`` and
 what columns each dataset holds and what one of its rows is.
 ``measure_key``, ``explain_duplicates``, ``compare_columns`` and
 ``measure_link`` are the counting tools of ``key_tools``, behind the
-allowed-column rule of ``key_columns``. No data value is ever returned by
-any of them.
+allowed-column rule of ``key_columns``. They read the key agent's
+identification universe from the plan's key records, and each answer
+names the flagged columns. No data value is ever returned by any of
+them.
 
 CHANGE AND WRITE. Each one prints the exact change and waits for the
 person at the keyboard to type yes. ``set_assembly_step`` changes a key,
 changes the order, drops a dataset from the plan or puts one back.
 ``set_merge_keep`` sets what one merge keeps: _merge == 3 alone, or with
 the rows of one side or both. ``write_assembly_do`` writes or refreshes
-assembly.do.
+assembly.do. Each panel, and the panel of ``run_assembly_do``, lists the
+flagged key columns of the steps it approves, with the flag and the
+model's reason, so a flagged column in an accepted key is never hidden
+from the person.
 
 RUN IN STATA. ``run_assembly_do`` is the one place Stata runs. Behind one
 typed yes it runs assembly.do through the guard in ``stata_exec``, reads
@@ -89,6 +94,11 @@ ACTIONS = ("set_key", "set_order", "drop", "restore")
 # The time limit of one Stata run. On expiry the guard stops Stata.
 STATA_TIME_LIMIT_MINUTES = stata_run.TIME_LIMIT_MINUTES
 
+# What an answer adds when a column it names carries a flag.
+FLAG_NOTE = ("A flag never stops a column. When a key of the plan keeps a "
+             "flagged column, the person reads the flag with the reason "
+             "before every typed yes. Say why the key needs the column.")
+
 _NO_METADATA = ("no metadata folder was given to this chat, so the "
                 "assembly plan cannot be read or changed. Start the chat "
                 "with --data pointing at the survey's metadata folder.")
@@ -119,26 +129,24 @@ THE TWO TABLES the prep run already wrote, and what they mean:
   expects to do to the row count: 1:1, m:1, 1:m, or rows add. A dataset
   the plan could not join is in left_out with the reason.
 
-A KEY MAY USE SAMPLING AND HOUSEHOLD IDENTIFICATION COLUMNS ONLY. The
-sampling unit, the stratum, the geography, the household serial, the
-schedule or interview number, the visit or round, the period slice, and
-the roster line number inside the household. A characteristic of the
-person is never a key column: sex, age, education, employment, wages,
-industry, occupation, marital status, migration. An amount of money, a
-rate, a characteristic of the dwelling and a number column with
-fractional values are refused too, whatever the column name says. A
-column that neither its name nor its label explains is refused too. The
-rule is enforced in code, not by you. A refused column comes back with
-the reason and the whole allowed list, so read the refusal instead of
-guessing again.
+THE KEY RULE. The code states it, and the key agent read the same rule:
+
+""" + key_columns.describe_rule(prep_chat=True) + """
+
+A refused column comes back with the reason and this rule, so read the
+refusal instead of guessing again. measure_key, explain_duplicates,
+compare_columns and measure_link name each flagged column in
+flagged_columns. A flag is advice: say it to the person, and never
+treat it as a refusal.
 
 A PRIMARY KEY AND A JOIN KEY ARE TWO THINGS. A primary key identifies the
 rows of one dataset. A join key connects two datasets and may repeat on
-the master's side. An industry, occupation or education code never
-identifies a person, but it may key a lookup table of its kind and join a
-survey file to that lookup. measure_key and explain_duplicates check a
-primary key, in the dataset's role from the classification.
-compare_columns and measure_link check a join key.
+the master's side. An industry, occupation or education code rarely
+identifies a person, so in the primary key of a survey file it carries
+flag (b). It may key a lookup table of its kind and join a survey file to
+that lookup with no flag. measure_key and explain_duplicates read the
+flags of a primary key, in the dataset's role from the classification.
+compare_columns and measure_link read the flags of a join key.
 
 A JOIN KEY MAY CARRY ANOTHER NAME ON EACH SIDE. The plan shows such a step
 as "dist_code = subnatid2": the master's column, then the using file's. The
@@ -167,7 +175,8 @@ propose a key you have not measured on both sides of the join. When a
 person asks why a key leaves duplicates, or before you propose a deeper
 key, call explain_duplicates: it counts the rows that repeat another row
 whole, the rows that share the key only because a key column is missing,
-and which allowed column would split the rest.
+and which column of the key agent's identification universe would split
+the rest.
 
 WHAT M:M MEANS. A join where neither side identifies the shared columns
 pairs every row of one side with every row of the other and invents rows
@@ -193,7 +202,10 @@ Work folder, and only Stata writes it.
 YOU NEVER RUN ANYTHING THE PERSON DID NOT ASK FOR. set_assembly_step,
 set_merge_keep, write_assembly_do and run_assembly_do each print the
 exact change or run and wait for a typed yes at the keyboard. Propose
-first, act when told. A typed no changes nothing on disk.
+first, act when told. A typed no changes nothing on disk. Each of those
+panels lists every flagged key column of the steps involved, with its
+flag and the model's reason, so the person reads the flags before the
+yes.
 
 AFTER A CHANGE the do-file and the Stata counts are stale until they are
 refreshed. read_assembly_plan says so. Offer write_assembly_do, then
@@ -379,12 +391,85 @@ class PrepTools:
                 self._documented = {}
         return self._documented
 
+    def key_records(self) -> dict[str, dict]:
+        """The key records of the assembly plan on disk, by dataset.
+
+        Read again only when the file changes. Each record carries the
+        model's identification universe, its test plan, its path and the
+        flags of its key with the model's reasons. {} when there is no
+        plan.
+        """
+        path = self._path(assembly.JSON_NAME)
+        try:
+            stamp = path.stat().st_mtime_ns if path else None
+        except OSError:
+            stamp = None
+        cached = getattr(self, "_keys_cache", None)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+        blob, _ = self._load_report(assembly.JSON_NAME)
+        records = {str(record.get("dataset")): record
+                   for record in (blob or {}).get("keys") or []
+                   if isinstance(record, dict)}
+        self._keys_cache = (stamp, records)
+        return records
+
+    def universe_rows(self, dataset: str) -> dict[str, dict] | None:
+        """The universe of one dataset's key record, by variable.
+
+        None when the plan holds no key record with a universe for the
+        dataset. An empty universe gives {}.
+        """
+        record = self.key_records().get(dataset)
+        if not record or not isinstance(record.get("universe"), list):
+            return None
+        return {str(row.get("variable")): row
+                for row in record["universe"] if isinstance(row, dict)}
+
     def decide(self, dataset: str, column: str,
                purpose: str = key_columns.PRIMARY_KEY):
-        """The key rule for one column, as the key step applies it."""
+        """The key rule for one column, as the key step applies it.
+
+        The role comes from the key agent's universe, when the column is
+        in it, so the flags read what the key step read. The role never
+        changes whether a block stops the column.
+        """
+        row = (self.universe_rows(dataset) or {}).get(column) or {}
         return key_tools.decide_column(self.reader(), dataset, column,
                                        purpose, self.role(dataset),
-                                       self.documented().get(column))
+                                       self.documented().get(column),
+                                       role=str(row.get("role") or ""))
+
+    def flagged(self, dataset: str, columns,
+                purposes=(key_columns.PRIMARY_KEY,)) -> list[dict]:
+        """The flagged columns among ``columns``, as the answers name them.
+
+        ``[{"column", "flags": [reason, ...]}]``, with the key agent's
+        reason when the dataset's key keeps the column
+        (``key_agent_reason``). The flags of every purpose in
+        ``purposes``, each once. A column the dataset does not hold is
+        left out. Names and the model's words only.
+        """
+        present = {name for name, _ in self.reader().columns(dataset)}
+        kept = {str(row.get("column")): row for row in
+                (self.key_records().get(dataset) or {}).get("flags") or []}
+        out = []
+        for column in columns:
+            if column not in present:
+                continue
+            reasons: list[str] = []
+            for purpose in purposes:
+                for flag in self.decide(dataset, column, purpose).flags:
+                    if flag.reason not in reasons:
+                        reasons.append(flag.reason)
+            if not reasons:
+                continue
+            entry: dict[str, Any] = {"column": column, "flags": reasons}
+            said = str((kept.get(column) or {}).get("model_reason") or "")
+            if said:
+                entry["key_agent_reason"] = said
+            out.append(entry)
+        return out
 
     def reader(self):
         if self._reader is None:
@@ -607,7 +692,11 @@ class PrepTools:
         The columns and their labels come from the same reader the
         variable profile uses. The level and the key come from the
         assembly plan's own key records, which the key step measured.
-        No data value is returned.
+        So do the role the model gave each column in its identification
+        universe, its reason for it, and the flags the code read on it.
+        A column outside the universe has the role "" and the flags the
+        code reads for either purpose. A flagged key column carries the
+        model's reason for keeping it. No data value is returned.
         """
         try:
             names = self.datasets()
@@ -627,20 +716,42 @@ class PrepTools:
         for name in names:
             frame = self.reader().frame(name)
             record = by_key.get(name) or {}
+            universe = {str(row.get("variable")): row
+                        for row in record.get("universe") or []
+                        if isinstance(row, dict)}
+            kept = {str(row.get("column")): row
+                    for row in record.get("flags") or []}
             columns = []
             for column, label in self.reader().columns(name)[:MAX_COLUMNS_SHOWN]:
                 found = self.decide(name, column)
                 joins = self.decide(name, column, key_columns.JOIN_KEY)
+                row = universe.get(column)
+                if row is not None:
+                    flags = [str(flag.get("reason")) for flag in
+                             row.get("flags") or []]
+                else:
+                    flags = []
+                    for flag in found.flags + joins.flags:
+                        if flag.reason not in flags:
+                            flags.append(flag.reason)
                 entry_column = {
                     "column": column,
                     "label": label,
                     "dtype": str(frame[column].dtype),
                     "a_key_may_use_it": found.allowed,
                     "a_join_key_may_use_it": joins.allowed,
+                    "in_the_identification_universe": row is not None,
+                    "role": str((row or {}).get("role") or ""),
+                    "flags": flags,
                 }
-                if found.allowed:
-                    entry_column["role"] = found.role
-                else:
+                if row is not None:
+                    entry_column["universe_reason"] = str(row.get("reason")
+                                                          or "")
+                said = str((kept.get(column) or {}).get("model_reason")
+                           or "")
+                if said:
+                    entry_column["key_agent_reason"] = said
+                if not found.allowed:
                     entry_column["why_not"] = found.reason
                 if joins.allowed:
                     entry_column["concept"] = joins.concept
@@ -657,6 +768,8 @@ class PrepTools:
                 "key": record.get("key") or [],
                 "key_is_unique": record.get("unique"),
                 "duplicates_on_the_key": record.get("duplicates"),
+                "key_status": key_agent.key_status(record) if record
+                else "no key record",
                 "columns_shown": columns,
             }
             if len(frame.columns) > MAX_COLUMNS_SHOWN:
@@ -705,8 +818,10 @@ class PrepTools:
 
         The same rule the key step enforces: ``key_columns.decide`` on the
         name, the label and the values of every column, for the purpose
-        of the key and in the dataset's role. A characteristic of the
-        person can never enter a key, whatever the counts would say.
+        of the key and in the dataset's role. Only a measured fact
+        refuses a column here: values with a fractional part. What the
+        code reads from the words is a flag, and a flag never refuses a
+        column (``flagged``).
         """
         labels = dict(self.reader().columns(dataset))
         unknown = [c for c in columns if c not in labels]
@@ -738,7 +853,42 @@ class PrepTools:
         if problem:
             return problem
         answer = key_tools.measure_key(self.reader(), dataset, columns)
+        flagged = self.flagged(dataset, columns)
+        if flagged:
+            answer["flagged_columns"] = flagged
+            answer["flag_note"] = FLAG_NOTE
         return json.dumps(answer, indent=2, default=str)
+
+    def _universe_decisions(self, dataset: str,
+                            key: list[str]) -> list | None:
+        """The candidate decisions explain_duplicates ranks, or None.
+
+        The universe of the dataset's key record, with the model's roles,
+        so the answer names the sampling unit and ranks universe columns
+        only. A key column the chat measures outside the universe joins
+        the list, so the key itself can be read. None when the plan
+        holds no universe for the dataset: then every column no block
+        stops is a candidate, as before.
+        """
+        rows = self.universe_rows(dataset)
+        if rows is None:
+            return None
+        present = {name for name, _ in self.reader().columns(dataset)}
+        decisions = []
+        for column, row in rows.items():
+            if column not in present:
+                continue
+            decisions.append(key_tools.decide_column(
+                self.reader(), dataset, column, key_columns.PRIMARY_KEY,
+                self.role(dataset), self.documented().get(column),
+                role=str(row.get("role") or ""),
+                reason=str(row.get("reason") or ""),
+                overridden=bool(row.get("person_decision")
+                                or row.get("source") == key_agent.FROM_PERSON)))
+        for column in key:
+            if column not in rows:
+                decisions.append(self.decide(dataset, column))
+        return decisions
 
     def explain_duplicates(self, dataset: str, key: list[str]) -> str:
         """Look into the duplicates one key leaves. Counts only."""
@@ -753,7 +903,12 @@ class PrepTools:
             return problem
         answer = key_tools.explain_duplicates(
             self.reader(), dataset, key, dataset_role=self.role(dataset),
-            documented=self.documented())
+            documented=self.documented(),
+            allowed=self._universe_decisions(dataset, key))
+        flagged = self.flagged(dataset, key)
+        if flagged:
+            answer["flagged_columns"] = flagged
+            answer["flag_note"] = FLAG_NOTE
         return _capped(json.dumps(answer, indent=2, default=str))
 
     def compare_columns(self, file_a: str, file_b: str, column: str,
@@ -774,6 +929,13 @@ class PrepTools:
                 return problem
         answer = key_tools.compare_columns(self.reader(), file_a, file_b,
                                            str(column), column_b)
+        flagged = [dict(row, dataset=name) for name, one in
+                   ((file_a, str(column)), (file_b, column_b))
+                   for row in self.flagged(name, [one],
+                                           (key_columns.JOIN_KEY,))]
+        if flagged:
+            answer["flagged_columns"] = flagged
+            answer["flag_note"] = FLAG_NOTE
         return json.dumps(answer, indent=2, default=str)
 
     def measure_link(self, file_a: str, columns_a, file_b: str,
@@ -804,6 +966,17 @@ class PrepTools:
         if answer["cardinality"] == "m:m":
             answer["refused"] = ("neither side is unique on the key, so the "
                                  "join is m:m and the plan never makes it")
+        elif not answer["distinct_shared"]:
+            answer["refused"] = ("the two sides share no value of the key, "
+                                 "so the join would match no row and the "
+                                 "plan never makes it")
+        flagged = [dict(row, dataset=name) for name, columns in
+                   ((file_a, columns_a), (file_b, columns_b))
+                   for row in self.flagged(name, columns,
+                                           (key_columns.JOIN_KEY,))]
+        if flagged:
+            answer["flagged_columns"] = flagged
+            answer["flag_note"] = FLAG_NOTE
         return _capped(json.dumps(answer, indent=2, default=str))
 
     # -- change ------------------------------------------------------------
@@ -1011,6 +1184,11 @@ class PrepTools:
                     "pair every row of one side with every row of the other "
                     "and invent rows that neither file holds. Nothing "
                     "changed. Measure a deeper key and try again.")
+        if measured["no_overlap"]:
+            said = "; ".join(f"{step['input']}: {step['error']}"
+                             for step in measured["no_overlap"])
+            return ("refused: after that change a merge matches no row. "
+                    + said + ". Nothing changed.")
         if measured["broken"]:
             said = "; ".join(f"{step['input']}: {step['error']}"
                              for step in measured["broken"])
@@ -1065,6 +1243,10 @@ class PrepTools:
                       "assembled dataset would be the master "
                       f"{plan.get('master')} alone, which holds "
                       f"{master_rows} row(s) and {master_columns} column(s)."]
+        flagged = self._change_flag_lines(result, plan, action, dataset,
+                                          columns, using)
+        if flagged:
+            lines += [""] + flagged
         if cleared:
             lines += ["",
                       "  The keep rules of step(s) "
@@ -1125,6 +1307,54 @@ class PrepTools:
                 + (" The keep rules were cleared; set them again with "
                    "set_merge_keep after the next Stata run." if cleared
                    else ""))
+
+    def _change_flag_lines(self, result: dict, plan: dict, action: str,
+                           dataset: str, columns: list[str],
+                           using: list[str]) -> list[str]:
+        """The flag lines of the panel of one plan change, or [].
+
+        The step the change touches is the step of ``dataset`` in the
+        changed plan. Its flagged key columns come from the key records,
+        with the model's reasons (``assembly.flag_items``). A key this
+        chat sets is read again column by column: each of its columns
+        that carries a flag is listed, on the using file's side and on
+        the side of the file that brings the column into the master. No
+        model reason exists for a key the chat set, and the item says so.
+        """
+        step = next((one for one in plan.get("steps") or []
+                     if one.get("input") == dataset), None)
+        if step is None:
+            return []
+        items = assembly.flag_items(plan, result.get("keys") or [],
+                                    [step["n"]])
+        if action in ("set_key", "restore") and columns:
+            holders = [plan.get("master") or ""] + [
+                one["input"] for one in plan.get("steps") or []
+                if one["n"] < step["n"]]
+            pairs = [(dataset, column) for column in (using or columns)]
+            for column in columns:
+                source = next((name for name in holders if name and column
+                               in dict(self.reader().columns(name))), "")
+                if source and (source, column) not in pairs:
+                    pairs.append((source, column))
+            records = {str(record.get("dataset")): record
+                       for record in result.get("keys") or []}
+            for name, column in pairs:
+                listed = {str(row.get("column")) for row in
+                          (records.get(name) or {}).get("flags") or []}
+                if column in listed:
+                    # The key record's own item, with the model's reason,
+                    # is in the list already.
+                    continue
+                for row in self.flagged(name, [column], key_columns.PURPOSES):
+                    item = assembly.key_flag_item(
+                        name, {"column": column, "flags": row["flags"],
+                               "model_reason": row.get("key_agent_reason")},
+                        no_reason="This chat sets the key, and no model "
+                                  "gave a reason for the flag.")
+                    if item not in items:
+                        items.append(item)
+        return assembly.flag_block(items)
 
     def _check_master_side(self, result: dict, columns: list[str],
                            purpose: str = key_columns.JOIN_KEY) -> str:
@@ -1217,6 +1447,9 @@ class PrepTools:
                  "runs nothing and writes no dataset.",
                  f"  When Stata runs it, Stata saves the assembled dataset to "
                  f"{self.save_path()}."]
+        flagged = assembly.flag_lines(plan, result.get("keys") or [])
+        if flagged:
+            lines += [""] + flagged
         if not ui.gate_confirm(f"write {assembly.DO_NAME}", lines, confirm):
             self._record_decline(f"write {assembly.DO_NAME}")
             return ("the person at the keyboard did not confirm; "
@@ -1316,6 +1549,8 @@ class PrepTools:
                       "it stands. run_assembly_do runs a check run",
                       "  that counts it and saves nothing. Then type the "
                       "rule again from those counts."]
+        lines += assembly.flag_lines(plan, result.get("keys") or [],
+                                     [number])
         lines += [f"  Suggested: {assembly.keep_text(suggested)}. {why}", "",
                   f"  {assembly.DO_NAME}, {assembly.JSON_NAME} and "
                   f"{assembly.MD_NAME} are rewritten with the rule. Stata "
@@ -1481,7 +1716,8 @@ class PrepTools:
         waiting = sorted(n for n in problems if n not in blind)
         save_to = None if unset or problems else self.save_path()
         lines = assembly.stata_run_lines(plan, do_path, text,
-                                         survey_id=survey, save_path=save_to)
+                                         survey_id=survey, save_path=save_to,
+                                         keys=result.get("keys") or [])
         if unset:
             lines += ["",
                       "  Step(s) " + ", ".join(str(n) for n in unset)
@@ -1802,9 +2038,10 @@ def tool_schemas() -> list[dict]:
             "name": "describe_datasets",
             "description": (
                 "The columns of each dataset with their labels and types, "
-                "whether a key may use each column and why, and the level "
-                "and key the key step measured. Row and column counts only, "
-                "never a data value."),
+                "whether a key may use each column and why, the role the "
+                "key agent's model gave it in the identification universe, "
+                "its flags, and the level and key the key step measured. "
+                "Row and column counts only, never a data value."),
             "input_schema": {
                 "type": "object",
                 "properties": {"dataset": {
@@ -1819,9 +2056,10 @@ def tool_schemas() -> list[dict]:
                 "Count the rows, the distinct combinations, the duplicate "
                 "rows and the rows with a missing key value for one "
                 "candidate key in one dataset. Counts and column types "
-                "only, never a value. Free and local. A key column must be "
-                "a sampling or identification variable; a characteristic of "
-                "the person is refused in code."),
+                "only, never a value. Free and local. The answer names each "
+                "flagged column in flagged_columns. A flag never stops a "
+                "column: only a measured fact blocks one, such as values "
+                "with a fractional part."),
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -1838,14 +2076,14 @@ def tool_schemas() -> list[dict]:
                 "the sizes of the duplicate groups, how many duplicate rows "
                 "repeat another row whole (a record to drop, which no "
                 "column can split), how many share the key only because a "
-                "key column is missing or blank in them, which allowed "
-                "column not in the key yet would split the rest (in how "
-                "many groups it varies and how many duplicates would "
-                "remain, best first, at most 10), and in how many sampling "
-                "units the duplicates sit. Counts only, never a value or a "
-                "unit code. Free and local. A key column must be a sampling "
-                "or identification variable; a characteristic of the person "
-                "is refused in code."),
+                "key column is missing or blank in them, which column of "
+                "the key agent's identification universe not in the key "
+                "yet would split the rest (in how many groups it varies and "
+                "how many duplicates would remain, best first, at most 10), "
+                "and in how many sampling units the duplicates sit. Counts "
+                "only, never a value or a unit code. Free and local. The "
+                "answer names each flagged key column. A flag never stops a "
+                "column: only a measured fact blocks one."),
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -1862,9 +2100,10 @@ def tool_schemas() -> list[dict]:
                 "Compare one join column across two datasets, under one "
                 "name, or under column in file_a and column_b in file_b: "
                 "the type on each side, whether one side is text and the "
-                "other a number, whether one side keeps leading zeros, and "
-                "how many distinct values the two sides share. Counts only, "
-                "never a value. Free and local."),
+                "other a number, whether one side keeps leading zeros, how "
+                "many distinct values the two sides share, and the flags of "
+                "the two columns. Counts only, never a value. Free and "
+                "local."),
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -1889,9 +2128,10 @@ def tool_schemas() -> list[dict]:
                 "each side is unique, the rows with a missing key value, "
                 "the combinations the two sides share, the matched and "
                 "unmatched rows of each side, the columns whose types or "
-                "leading zeros differ, and the cardinality: 1:1, m:1, 1:m "
-                "or m:m. The plan never makes an m:m join. Counts only, "
-                "never a value. Free and local."),
+                "leading zeros differ, the cardinality: 1:1, m:1, 1:m "
+                "or m:m, and the flags of the key columns. The plan never "
+                "makes an m:m join. Counts only, never a value. Free and "
+                "local."),
             "input_schema": {
                 "type": "object",
                 "properties": {

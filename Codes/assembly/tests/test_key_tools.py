@@ -16,7 +16,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
+import agent_fakes as fakes  # noqa: E402
 import assembly_fixtures as fixtures  # noqa: E402
+import key_agent  # noqa: E402
+import key_columns as kc  # noqa: E402
 import key_tools  # noqa: E402
 
 
@@ -156,6 +159,11 @@ class TestExplainDuplicates(unittest.TestCase):
     psu hhno line, 36 whole copies of the first 36 of them, and 5 rows of
     one unit and line 1 with no hhno. So psu hhno line leaves 40
     duplicates: 36 copies and 4 missing-key collisions.
+
+    CHANGED, for the class. ``explain`` passes the universe the scripted
+    agent submits for the roster (psu, hhno, line, month, region), as the
+    key session does. At 1b1a186 the allow list chose those columns
+    inside the tool. The counts the tests assert are the same.
     """
 
     FULL = ["psu", "hhno", "line"]
@@ -167,13 +175,19 @@ class TestExplainDuplicates(unittest.TestCase):
         survey = fixtures.build_explained(Path(cls._tmp.name))
         cls.reader = key_tools.DatasetReader(
             survey / "EXP_2026_LFS_V01_M" / "Data" / "Stata")
+        session = key_agent.KeySession(cls.reader, cls.reader.names())
+        session.dispatch("submit_universe", {
+            "dataset": "roster.dta",
+            "variables": fakes.careful_universe(session, "roster.dta")})
+        cls.universe = session.candidates("roster.dta")[0]
 
     @classmethod
     def tearDownClass(cls):
         cls._tmp.cleanup()
 
     def explain(self, key):
-        return key_tools.explain_duplicates(self.reader, "roster.dta", key)
+        return key_tools.explain_duplicates(self.reader, "roster.dta", key,
+                                            allowed=self.universe)
 
     # -- part 1: the group sizes -------------------------------------------
 
@@ -348,12 +362,65 @@ class TestExplainDuplicates(unittest.TestCase):
             self.assertIn(f"{column} is refused as a key column",
                           str(caught.exception))
 
+    def test_without_a_universe_no_unit_is_named_and_no_block_is_passed(self):
+        """The prep chat calls the tool without a universe. Then no role
+        is known, so part 5 names no sampling unit, and part 4 ranks every
+        column no block stops. A blocked column is still refused.
+
+        CHANGED (2026-09-18, flags). Was
+        test_without_a_universe_no_unit_is_named_and_no_veto_is_passed.
+        It asserted that age and wage were not ranked and that a key with
+        age was refused. Their words are flags now, which never stop a
+        column: both are ranked with their flags (this roster's wage holds
+        whole numbers), and a key with age is measured and names the
+        flag. The refusal is asserted on a column with fractional values,
+        the one block the tool keeps, in a small file of its own."""
+        import pandas as pd
+        import pyreadstat
+
+        found = key_tools.explain_duplicates(self.reader, "roster.dta",
+                                             self.SHORT)
+        self.assertIsNone(found["where_they_sit"]["sampling_unit_column"])
+        ranked = {entry["column"]: entry
+                  for entry in found["columns_that_would_split_them"]}
+        self.assertIn("the name says it is the age of the person",
+                      ranked["age"]["flags"])
+        self.assertIn("the name says it is a wage, a payment or an income",
+                      ranked["wage"]["flags"])
+        with_age = key_tools.explain_duplicates(self.reader, "roster.dta",
+                                                ["psu", "age"])
+        self.assertEqual(["age"], [row["column"] for row
+                                   in with_age["flagged_columns"]])
+        folder = Path(self._tmp.name) / "decimals"
+        folder.mkdir()
+        pyreadstat.write_dta(pd.DataFrame({"hhid": [1, 1, 2],
+                                           "share": [0.5, 1.0, 2.0]}),
+                             str(folder / "d.dta"))
+        reader = key_tools.DatasetReader(folder)
+        ranked = key_tools.explain_duplicates(reader, "d.dta", ["hhid"])[
+            "columns_that_would_split_them"]
+        self.assertEqual([], [e for e in ranked if e["column"] == "share"])
+        with self.assertRaises(ValueError) as caught:
+            key_tools.explain_duplicates(reader, "d.dta", ["hhid", "share"])
+        self.assertIn("fractional part", str(caught.exception))
+
+    def test_a_key_column_outside_the_universe_is_refused(self):
+        with self.assertRaises(ValueError) as caught:
+            self.explain(["psu", "note"])
+        self.assertIn("not a usable column of the identification universe",
+                      str(caught.exception))
+
     def test_a_unique_key_has_nothing_to_explain(self):
+        """CHANGED. The sampling unit came from the label "Primary
+        sampling unit" through the allow list. It comes from the role the
+        model gives in its universe now, so the test hands that role in.
+        The counts asserted are the same."""
         import pandas as pd
 
         frame = pd.DataFrame({"hhid": [1, 2, 3], "psu": [7, 7, 8]})
         found = key_tools.explain_frame(
-            frame, ["hhid"], {"psu": "Primary sampling unit"})
+            frame, ["hhid"], {"psu": "Primary sampling unit"},
+            allowed=[kc.Decision("psu", True, kc.SAMPLING_UNIT, "model")])
         self.assertTrue(found["unique"])
         self.assertEqual(0, found["duplicates"])
         self.assertEqual(2, found["where_they_sit"]["units"])
@@ -370,6 +437,76 @@ class TestExplainDuplicates(unittest.TestCase):
                             ["line"], ["region"], ["month"])])
         self.assertNotIn(fixtures.SENTINEL_TEXT, text)
         self.assertNotIn(str(fixtures.SENTINEL_NUMBER), text)
+
+
+class TestTheVariableView(unittest.TestCase):
+    """What the model reads before it submits a universe. Metadata and
+    counts only."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.survey = fixtures.build(Path(cls._tmp.name))
+        cls.reader = key_tools.DatasetReader(fixtures.stata_dir(cls.survey))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def view(self, dataset):
+        return {entry["variable"]: entry
+                for entry in key_tools.variable_view(self.reader, dataset)}
+
+    def test_every_variable_is_in_the_view_in_file_order(self):
+        found = key_tools.variable_view(self.reader, "persons_jan.dta")
+        self.assertEqual(list(self.reader.frame("persons_jan.dta").columns),
+                         [entry["variable"] for entry in found])
+
+    def test_the_view_holds_the_metadata_and_the_counts(self):
+        view = self.view("persons_jan.dta")
+        self.assertEqual("Sex of the person", view["sex"]["label"])
+        self.assertEqual(["1 = Male", "2 = Female"], view["sex"]["categories"])
+        self.assertEqual(0, view["sex"]["categories_cut"])
+        self.assertEqual(2, view["sex"]["distinct"])
+        self.assertEqual(0, view["sex"]["missing"])
+        self.assertTrue(view["sex"]["whole_numbers"])
+        self.assertFalse(view["wage"]["whole_numbers"])
+        self.assertIsNone(view["contact"]["whole_numbers"])
+        self.assertFalse(view["contact"]["numeric"])
+        self.assertEqual(60, view["hhid"]["distinct"])
+        self.assertTrue(view["contact"]["storage_type"].startswith("str"))
+
+    def test_the_categories_are_capped_with_a_note(self):
+        import pandas as pd
+        import pyreadstat
+
+        folder = Path(self._tmp.name) / "wide"
+        folder.mkdir()
+        labels = {code: f"Category {code}" for code in range(1, 31)}
+        pyreadstat.write_dta(pd.DataFrame({"q": list(range(1, 31))}),
+                             str(folder / "a.dta"),
+                             variable_value_labels={"q": labels})
+        entry = key_tools.variable_view(key_tools.DatasetReader(folder),
+                                        "a.dta")[0]
+        self.assertEqual(key_tools.MAX_CATEGORIES_SHOWN,
+                         len(entry["categories"]))
+        self.assertEqual(30 - key_tools.MAX_CATEGORIES_SHOWN,
+                         entry["categories_cut"])
+
+    def test_the_view_carries_no_value(self):
+        text = json.dumps([key_tools.variable_view(self.reader, name)
+                           for name in self.reader.names()])
+        self.assertNotIn(fixtures.SENTINEL_TEXT, text)
+        self.assertNotIn(str(fixtures.SENTINEL_NUMBER), text)
+        # A household identifier is a value. Its count is not.
+        self.assertNotIn("1001", text)
+
+    def test_a_missing_value_is_counted_for_numbers_and_text(self):
+        import pandas as pd
+
+        frame = pd.DataFrame({"a": [1.0, None, 3.0], "b": ["x", " ", None]})
+        self.assertEqual(1, key_tools.column_profile(frame, "a")["missing"])
+        self.assertEqual(2, key_tools.column_profile(frame, "b")["missing"])
 
 
 if __name__ == "__main__":

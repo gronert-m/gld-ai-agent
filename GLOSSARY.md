@@ -75,22 +75,94 @@ confirmed only by a measurement. Every link carries its direction:
 
 **Unique ID key.** The set of columns whose combination appears at most
 once in a dataset. It is what identifies a row. Nothing in a file says
-which columns those are, so the assembly step measures every candidate
-and keeps the counts.
+which columns those are, so the assembly step measures the candidates of
+the **identification universe** and keeps the counts.
 
-**Allowed key column.** A column a unique ID key may use. Only a sampling
-or an identification variable qualifies: the sampling unit, the stratum,
-the geography, the household serial, the schedule or interview number,
-the visit or round, the period slice, and the roster line number inside
-the household. A characteristic of the person is never allowed: sex, age,
-education, employment, wages, industry, occupation, marital status,
-migration. An amount of money, a rate and a characteristic of the
-dwelling are never allowed either, whatever the column name says. The
-rule reads the column name, its label AND its values: a number column
-with a fractional value is refused, and so is one whose values read as a
-continuous quantity. It refuses a column that nothing explains. In a
-lookup table, an industry, occupation or education code of the table's
-own kind may be the key.
+**Identification universe.** The variables of one dataset that identify
+or locate a record in the sample design: the sampling unit, the stratum,
+the area type (municipal or non-municipal, urban or rural) when the
+design uses it, the geography, the household serial, the schedule or
+interview number, the visit or round, the period slice, and the roster
+line number inside the household. It also holds a code that joins the
+dataset to a lookup table of its kind, such as an industry code. The
+MODEL chooses the universe. It reads the name, the label, the storage
+type, the counts and the value labels of every variable, which are all
+metadata, and gives each chosen variable a role and a one-line reason.
+No word list chooses it, and no rule fills in a dataset the model skips:
+such a dataset gets the status `no_universe_from_model`. A key uses only
+columns of the universe. The append step reads the universe too: it adds
+a column to the **key after the appends** only when the master's universe
+gives it the role `period` and no **measured block** stops it.
+
+**Allowed key column.** A column of the identification universe that no
+**measured block** stops, or that a **person's decision** allows. A
+column with a **flag** is allowed.
+
+**Flag.** What the code reads from a column's name, label, role or
+category texts, or from the spread of its values. A flag is advice: it
+never stops a column, because a word can mislead the code. There are four
+kinds.
+
+1. A characteristic of the person (sex, age, the date of birth,
+   employment, marital status, migration, the relationship to the head)
+   in the primary key of a survey file. The code reads the name, the label
+   and the category texts: a column with the categories Male and Female
+   gets this flag whatever its name says.
+2. An industry, occupation or education code in the primary key of a
+   survey file, or in the primary key of a lookup of another kind. Such
+   a code may key a lookup table of its own kind, and it may join a
+   survey file to that lookup, with no flag.
+3. Money, an amount or a rate, read from the name or the label, in any
+   key.
+4. Values that read as a continuous quantity, in any key.
+
+The view, the tool answers, the key record, the link record, the report
+and every panel before a typed yes show every flag of a key. A key that
+keeps a flagged column needs a **flag reason**. The panel lists each
+flagged key column of the steps it approves, with the flag and the flag
+reason, so a flagged column in an accepted key is never hidden from the
+person.
+
+**Flag reason.** The model's one sentence on why a flagged column belongs
+in the key it submits. The key agent refuses a key until each flag has
+one, and the key record keeps the flag with the reason (`model_reason`),
+so a person reads both. A link's flagged column carries another text,
+the model's reason for putting the column in its universe
+(`universe_reason`), because the code and not the model proposed the
+link.
+
+**Measured block.** One of four facts the code counts in the data. Only a
+measured block stops a key or a join.
+
+1. A key that repeats is recorded as not unique, never as a key.
+2. A join that would be **m:m** is never made.
+3. A join whose two sides share no value is never made. This holds for a
+   **link** and for a merge on columns of the same name: the plan leaves
+   such a dataset out with the status `no_value_overlap`.
+4. A column with fractional values is never a key column, because a
+   decimal key does not merge safely in Stata. A **person's decision**
+   lifts this block and no other.
+
+**Person's decision.** A person's decision to lift the block on
+fractional values for one column of one dataset. A flagged column needs
+no decision. Every place that uses a decision says "person's decision".
+
+**Hard veto.** The old name for a check in code that stopped a column
+whatever the model said. It was used until the 2026-09-18 change, and
+older entries in the change log use it. The **flags** and the **measured
+blocks** replaced it.
+
+**Test plan.** The key sets the model plans to test for one dataset, in
+order, each with one line on why. It gives the plan with the
+identification universe, the smallest set that the design says identifies
+a row first.
+
+**Key path.** Every key attempt on one dataset, in order: the tool, the
+columns, the model's reason, the flags, and the outcome in counts. A
+refused attempt is part of the path. The key record carries it, and
+`assembly-plan.md` shows it under each dataset with the identification
+universe and the test plan, so a person sees how the model reached the
+key.
 
 **Merge set.** A group of datasets connected by links. They join
 side-by-side into one wider dataset.
@@ -106,8 +178,11 @@ then merges every remaining dataset, from the coarsest level to the
 finest. A dataset the plan cannot join is **left out** with its reason.
 
 **Key after the appends.** The one key every append step of a plan runs
-on. The plan stores it once, and the run counts the rows that repeat it
-with that stored key. A person who changes the key of an append step in
+on. It is the master's key, plus the period column when the master's
+identification universe gives a column the role `period`, no measured
+block stops it, and every slice holds it as one value. No word list
+chooses that column. The plan stores the key once, and the run counts
+the rows that repeat it with that stored key. A person who changes the key of an append step in
 the prep agent therefore changes the key of every append step and this
 stored key together, so the report cannot state a count that was
 measured on another key.

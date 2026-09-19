@@ -9,7 +9,8 @@ column, and what type each key column has.
 how the duplicate groups are sized, how many duplicate rows repeat a
 whole row, how many share the key only because a key column is missing,
 which allowed column would split the rest, and in how many sampling units
-the duplicates sit.
+the duplicates sit. It names the flags of the key columns and of the
+columns it ranks.
 
 ``compare_columns`` reads one column in each of two files, under one name
 or under two different names, and says what type each side holds, whether
@@ -24,15 +25,23 @@ share, how many rows match and how many do not, where the types or the
 leading zeros differ, and what the cardinality is. An m:m cardinality is
 reported as such, and the callers refuse it.
 
-``column_profile`` reads the values of one column for the rule in
-``key_columns``: whether they are numbers, how many have a fractional
-part, and how they spread. Counts and ratios only.
+``column_profile`` reads the values of one column for the block and the
+flags in ``key_columns``: whether they are numbers, how many have a
+fractional part, how they spread, and how many are missing. Counts and
+ratios only.
+
+``variable_view`` is what the key agent's model reads before it submits
+the identification universe of a dataset: for every variable, the name,
+the label, the storage type, whether the values are whole numbers, the
+distinct count, the missing count and the value labels. All of it is
+metadata. The value labels are the category texts the file itself
+defines, such as 1 = "Municipal", and never a value read from a row.
 
 NO VALUE IS EVER RETURNED. Every field of every answer is a count, a
-column name, a type name or a yes/no. The agent decides a key from
-counts alone, which is all a key question needs, and the survey's data
-never leaves the laptop. A boundary test greps every answer and every
-prompt for the fixture's sentinels.
+column name, a type name, a label text or a yes/no. The agent decides a
+key from counts alone, which is all a key question needs, and the
+survey's data never leaves the laptop. A boundary test greps every answer
+and every prompt for the fixture's sentinels.
 
 The tools are deterministic and free. No model, no network, no
 billing. Reading a .dta is the expensive part, so ``DatasetReader`` keeps
@@ -74,14 +83,17 @@ class DatasetReader:
     """Every .dta of one folder, read at most once.
 
     ``frame(name)`` returns the pandas frame. ``columns(name)`` returns
-    the (name, label) pairs, which is what the allowed-column rule reads.
-    Nothing here returns a data value.
+    the (name, label) pairs, which is what the flags read.
+    ``value_labels(name)`` and ``storage_type(name, column)`` return the
+    file's own metadata. Nothing here returns a data value.
     """
 
     def __init__(self, stata_dir: Path | str) -> None:
         self.stata_dir = Path(stata_dir)
         self._frames: dict[str, Any] = {}
         self._labels: dict[str, dict[str, str]] = {}
+        self._value_labels: dict[str, dict[str, dict]] = {}
+        self._storage: dict[str, dict[str, str]] = {}
 
     def names(self) -> list[str]:
         return sorted(p.name for p in self.stata_dir.glob("*.dta"))
@@ -100,6 +112,10 @@ class DatasetReader:
                               meta.column_labels or []))
             self._labels[name] = {str(k): str(v or "")
                                   for k, v in labels.items()}
+            self._value_labels[name] = {
+                str(k): dict(v or {}) for k, v in
+                (getattr(meta, "variable_value_labels", None) or {}).items()}
+            self._storage[name] = _storage_types(meta, list(frame.columns))
         return self._frames[name]
 
     def columns(self, name: str) -> list[tuple[str, str]]:
@@ -110,6 +126,21 @@ class DatasetReader:
 
     def labels(self, name: str) -> dict[str, str]:
         return dict(self.columns(name))
+
+    def value_labels(self, name: str) -> dict[str, dict]:
+        """{column: {code: category text}}, as the file defines them.
+
+        The label set is metadata in the file header. A code in it may
+        never occur in a row, and a value in a row may have no label.
+        """
+        self.frame(name)
+        return dict(self._value_labels.get(name, {}))
+
+    def storage_type(self, name: str, column: str) -> str:
+        """The Stata storage type of one column: byte, double, str12."""
+        frame = self.frame(name)
+        found = self._storage.get(name, {}).get(str(column))
+        return found or str(frame[column].dtype)
 
     def profile(self, name: str, column: str) -> dict[str, Any]:
         """The counts ``key_columns`` reads from one column's values."""
@@ -125,6 +156,29 @@ class DatasetReader:
             cache.pop(key, None)
 
 
+def _storage_types(meta, columns: list) -> dict[str, str]:
+    """{column: Stata storage type}, through the profiler's own mapping.
+
+    The same mapping the variable profile uses. A column the mapping
+    cannot name keeps no entry, and the reader falls back to the pandas
+    type.
+    """
+    varprofile = str(CODES / "varprofile")
+    if varprofile not in sys.path:
+        sys.path.insert(0, varprofile)
+    try:
+        import python_profiles  # noqa: PLC0415
+    except Exception:  # noqa: BLE001 - the pandas type is the fallback
+        return {}
+    out: dict[str, str] = {}
+    for column in columns:
+        try:
+            out[str(column)] = python_profiles.storage_type(meta, column)
+        except Exception:  # noqa: BLE001 - one odd column is one fallback
+            continue
+    return out
+
+
 # ---------------------------------------------------------------------------
 # the values of one column, and the decision that reads them
 # ---------------------------------------------------------------------------
@@ -138,22 +192,26 @@ def column_profile(frame, column: str) -> dict[str, Any]:
     values have, ``range_fill`` says what share of the whole numbers
     between the smallest and the largest value occur, and ``round_share``
     says what share of the nonzero values are multiples of ten.
+    ``missing`` counts the rows with no usable value: a missing number,
+    or an empty or blank text.
     """
     import numpy as np  # noqa: PLC0415
     import pandas as pd  # noqa: PLC0415
 
     series = frame[column]
     rows = int(len(series))
+    missing = int(_missing_series(series).sum()) if rows else 0
     numeric = bool(pd.api.types.is_numeric_dtype(series)
                    and not pd.api.types.is_bool_dtype(series))
     if not numeric:
-        return {"numeric": False, "rows": rows,
+        return {"numeric": False, "rows": rows, "missing": missing,
                 "distinct": int(series.dropna().nunique())}
     values = pd.to_numeric(series, errors="coerce").dropna().to_numpy(
         dtype="float64")
     values = values[np.isfinite(values)]
     answer: dict[str, Any] = {"numeric": True, "rows": rows,
                               "nonmissing": int(len(values)),
+                              "missing": missing,
                               "fractional_values": 0, "distinct": 0,
                               "digit_widths": 0, "range_fill": None,
                               "round_share": None}
@@ -173,24 +231,35 @@ def column_profile(frame, column: str) -> dict[str, Any]:
     return answer
 
 
+def category_texts(reader: "DatasetReader", dataset: str,
+                   column: str) -> list[str]:
+    """The category texts of one column's value labels, or [].
+
+    The label set is metadata in the file header, never a row value.
+    """
+    labels = reader.value_labels(dataset).get(str(column)) or {}
+    return [str(text) for text in labels.values()]
+
+
 def decide_column(reader: "DatasetReader", dataset: str, column: str,
                   purpose: str = key_columns.PRIMARY_KEY,
                   dataset_role: str = key_columns.OBSERVATIONAL,
-                  documented=None) -> key_columns.Decision:
-    """The rule of ``key_columns`` for one column, with its values read.
+                  documented=None, *, role: str = "", reason: str = "",
+                  overridden: bool = False) -> key_columns.Decision:
+    """The block and the flags of ``key_columns`` for one column.
 
-    The name and the label decide first. A column they refuse is refused
-    without a read, and only a column they allow has its values read,
-    because a wide file would otherwise be profiled whole for nothing.
+    The name, the label and the category texts give the flags. The counts
+    of the values give the block, when there are fractional values, and
+    the spread flag. ``role`` and ``reason`` are the model's, from the
+    universe. ``overridden`` is the person's decision to lift the block.
     """
     label = reader.labels(dataset).get(column, "")
-    first = key_columns.decide(column, label, purpose, dataset_role,
-                               documented=documented)
-    if not first.allowed:
-        return first
     return key_columns.decide(column, label, purpose, dataset_role,
                               profile=reader.profile(dataset, column),
-                              documented=documented)
+                              documented=documented, role=role,
+                              reason=reason, overridden=overridden,
+                              categories=category_texts(reader, dataset,
+                                                        column))
 
 
 def split_dataset(reader: "DatasetReader", dataset: str,
@@ -199,10 +268,12 @@ def split_dataset(reader: "DatasetReader", dataset: str,
                   documented: dict | None = None
                   ) -> tuple[list[key_columns.Decision],
                              list[key_columns.Decision]]:
-    """(the columns of one dataset a key may use, the ones it may not).
+    """(the columns of one dataset no block stops, the ones a block stops).
 
     ``documented`` maps a column name to its documented partners, as
-    ``link_evidence.partners`` builds it.
+    ``link_evidence.partners`` builds it. Each decision carries its flags.
+    The first list is not a list of candidates. The key session reads the
+    model's universe for those.
     """
     documented = documented or {}
     allowed, refused = [], []
@@ -257,6 +328,17 @@ def measure_frame(frame, columns: list[str]) -> dict[str, Any]:
         "dtypes": {str(column): str(frame[column].dtype)
                    for column in columns},
     }
+
+
+def duplicate_groups(frame, columns: list[str]) -> int:
+    """How many groups of rows share one value of the key. A count only.
+
+    A group holds two or more rows. A unique key has none, so the frame is
+    read a second time only when the key repeats.
+    """
+    part = frame.loc[:, list(columns)]
+    repeated = part[part.duplicated(keep=False)]
+    return int(len(repeated.drop_duplicates()))
 
 
 def measure_key(reader: DatasetReader, dataset: str,
@@ -424,9 +506,12 @@ def explain_frame(frame, key: list[str], labels: dict | None = None, *,
 
     ``split`` False leaves out part 4, the one part that reads the
     candidate columns. The plan's own record needs parts 2 and 3 only.
-    ``allowed`` is the list of allowed decisions for the dataset, when the
-    caller has decided them with the dataset's role and its values; the
-    default decides from the names and the labels alone.
+    ``allowed`` is the list of candidate decisions for the dataset. The
+    key session passes the usable columns of the model's universe, with
+    the model's roles and flags, and part 5 finds the sampling unit among
+    them. A ranked column that carries a flag names it. The default is
+    every column of the frame, read from the names and the labels alone,
+    and it names no sampling unit, because no role is known.
     """
     import numpy as np  # noqa: PLC0415
     import pandas as pd  # noqa: PLC0415
@@ -532,12 +617,15 @@ def explain_frame(frame, key: list[str], labels: dict | None = None, *,
                                                  in_group))
             distinct, per_group = _distinct_pairs(groups, group_count,
                                                   codes, width)
-            measured.append({
+            entry = {
                 "column": found.column,
                 "role": found.role,
                 "varies_in_groups": int((per_group > 1).sum()),
                 "duplicates_left_if_added": int(len(in_group) - distinct),
-            })
+            }
+            if getattr(found, "flags", ()):
+                entry["flags"] = [flag.reason for flag in found.flags]
+            measured.append(entry)
         # Fewest duplicates left first, then the most groups split. The
         # sort is stable, so a tie keeps the order of the file.
         measured.sort(key=lambda entry: (entry["duplicates_left_if_added"],
@@ -561,12 +649,23 @@ def explain_frame(frame, key: list[str], labels: dict | None = None, *,
 def explain_duplicates(reader: DatasetReader, dataset: str, key: list[str],
                        *, split: bool = True,
                        dataset_role: str = key_columns.OBSERVATIONAL,
-                       documented: dict | None = None) -> dict[str, Any]:
+                       documented: dict | None = None,
+                       allowed: list | None = None) -> dict[str, Any]:
     """Look into the duplicates one key leaves in one dataset. Counts only.
 
-    The allowed-column rule is checked here as well as in the two agents'
-    guards, so a refused column cannot enter this measurement from any
-    caller. The rule is the one for a primary key, in the dataset's role.
+    The block is checked here as well as in the agents' guards, so a
+    blocked column cannot enter this measurement from any caller. The
+    flags are read for a primary key, in the dataset's role, and the
+    answer names every flagged key column under ``flagged_columns``. A
+    flag never stops the measurement.
+
+    ``allowed`` is the list of candidate decisions the caller holds: the
+    key session passes the usable columns of the model's universe, a
+    person's decision included. A key column outside that list is
+    refused. The block still runs on every key column, because a caller
+    can build that list by hand. Only an entry that carries the person's
+    decision (``person_decision``) passes the block. Without ``allowed``,
+    every column no block stops is a candidate.
     """
     frame = reader.frame(dataset)
     key = [str(column) for column in key]
@@ -576,21 +675,101 @@ def explain_duplicates(reader: DatasetReader, dataset: str, key: list[str],
                        + ", ".join(sorted(missing)))
     labels = dict(reader.columns(dataset))
     documented = documented or {}
+    held: dict[str, key_columns.Decision] = {}
+    if allowed is not None:
+        allowed = [found for found in allowed if found.allowed]
+        held = {found.column: found for found in allowed}
+        for column in key:
+            if column not in held:
+                raise ValueError(f"{column} is refused as a key column of "
+                                 f"{dataset}: it is not a usable column of "
+                                 "the identification universe.")
+    flagged = []
     for column in key:
-        found = decide_column(reader, dataset, column,
-                              key_columns.PRIMARY_KEY, dataset_role,
-                              documented.get(column))
+        entry = held.get(column)
+        found = decide_column(
+            reader, dataset, column, key_columns.PRIMARY_KEY, dataset_role,
+            documented.get(column), role=entry.role if entry else "",
+            overridden=bool(entry and entry.person_decision))
         if not found.allowed:
             raise ValueError(f"{column} is refused as a key column of "
                              f"{dataset}: {found.reason}.")
-    allowed = None
-    if split:
+        if found.flags:
+            flagged.append({"column": column,
+                            "flags": [flag.reason for flag in found.flags]})
+    if allowed is None and split:
         allowed, _ = split_dataset(reader, dataset, key_columns.PRIMARY_KEY,
                                    dataset_role, documented)
     answer: dict[str, Any] = {"dataset": dataset, "key": key}
     answer.update(explain_frame(frame, key, labels, split=split,
                                 allowed=allowed))
+    if flagged:
+        answer["flagged_columns"] = flagged
     return answer
+
+
+# ---------------------------------------------------------------------------
+# variable_view: the metadata the model reads before it submits a universe
+# ---------------------------------------------------------------------------
+
+# How many categories of one variable the view shows. A variable with
+# more carries a note that says how many were cut, so the model knows
+# the list is not whole.
+MAX_CATEGORIES_SHOWN = 12
+# How long one category text or one variable label may be in the view.
+MAX_TEXT = 80
+
+
+def _short(text: Any, limit: int = MAX_TEXT) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
+def _code_text(code: Any) -> str:
+    """A category code as the label set defines it: 1, not 1.0."""
+    if isinstance(code, float) and code.is_integer():
+        return str(int(code))
+    return str(code)
+
+
+def variable_view(reader: DatasetReader, dataset: str, *,
+                  max_categories: int = MAX_CATEGORIES_SHOWN
+                  ) -> list[dict[str, Any]]:
+    """One entry per variable of one dataset, in the order of the file.
+
+    Each entry holds the name, the label, the storage type, whether the
+    values are whole numbers (None for a text column), the distinct count,
+    the missing count, the categories the file's value labels define
+    (at most ``max_categories``, as "code = text"), and how many
+    categories were cut. Metadata and counts only. No value of a row is
+    read into the answer: the counts come from ``column_profile``, and
+    the categories come from the label set in the file header.
+    """
+    frame = reader.frame(dataset)
+    labels = reader.labels(dataset)
+    value_labels = reader.value_labels(dataset)
+    out: list[dict[str, Any]] = []
+    for column in frame.columns:
+        name = str(column)
+        profile = reader.profile(dataset, name)
+        whole = None
+        if profile.get("numeric"):
+            whole = (None if not profile.get("nonmissing")
+                     else not int(profile.get("fractional_values") or 0))
+        categories = [f"{_code_text(code)} = {_short(text, 40)}"
+                      for code, text in (value_labels.get(name) or {}).items()]
+        out.append({
+            "variable": name,
+            "label": _short(labels.get(name, "")),
+            "storage_type": reader.storage_type(dataset, name),
+            "numeric": bool(profile.get("numeric")),
+            "whole_numbers": whole,
+            "distinct": int(profile.get("distinct") or 0),
+            "missing": int(profile.get("missing") or 0),
+            "categories": categories[:max_categories],
+            "categories_cut": max(0, len(categories) - max_categories),
+        })
+    return out
 
 
 # ---------------------------------------------------------------------------
