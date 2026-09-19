@@ -505,6 +505,76 @@ class TestASameNameMergeWithNoSharedValueIsLeftOut(unittest.TestCase):
         self.assertEqual([], result["left_out"])
 
 
+class TestTheChatCannotRestoreAMergeWithNoSharedValue(unittest.TestCase):
+    """measure_plan applies the third measured block too. So the prep chat
+    refuses a change that makes a merge match no row, before it asks for a
+    yes, and the plan on disk stays as it was. At f9a7f2c the chat showed
+    the panel and restored the disjoint merge. A change to a merge whose
+    sides share values still reaches the typed yes."""
+
+    def built(self, disjoint: bool) -> dict:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        survey = build_same_name(Path(tmp.name), disjoint=disjoint)
+        return run_prep(Path(tmp.name), survey,
+                        survey / "SAM_2026_LFS_V01_M" / "Data" / "Stata",
+                        SAME_NAME_ANSWER)
+
+    def change(self, built: dict, action: str) -> tuple[str, list]:
+        asked = []
+
+        def gate(title, lines, confirm):
+            asked.append(title)
+            return True
+
+        with mock.patch.object(prep_tools.ui, "gate_confirm", gate), \
+                redirect_stdout(io.StringIO()):
+            answer = chat(built).set_assembly_step(
+                action, "persons.dta", key=["hhid"], confirm=Keyboard("yes"))
+        return answer, asked
+
+    def test_restoring_a_disjoint_merge_is_refused_before_any_question(self):
+        built = self.built(disjoint=True)
+        plan_file = built["out"] / assembly.JSON_NAME
+        before = plan_file.read_bytes()
+        answer, asked = self.change(built, "restore")
+        self.assertIn("refused: after that change a merge matches no row",
+                      answer)
+        self.assertIn("0 distinct values are on both sides", answer)
+        self.assertIn("Nothing changed", answer)
+        self.assertEqual([], asked)
+        self.assertEqual(before, plan_file.read_bytes())
+        self.assertNotIn("5001", answer)
+
+    def test_a_merge_that_shares_values_still_reaches_the_yes(self):
+        """The direction that must not block correct work: drop the normal
+        merge, then restore it. Both changes reach the typed yes."""
+        built = self.built(disjoint=False)
+        dropped, asked = self.change(built, "drop")
+        self.assertNotIn("refused", dropped)
+        restored, asked_again = self.change(built, "restore")
+        self.assertNotIn("refused", restored)
+        self.assertEqual(["change the assembly plan"], asked)
+        self.assertEqual(["change the assembly plan"], asked_again)
+
+
+class TestAnEmptyUniverseReadsApartFromAMissingOne(unittest.TestCase):
+    """The report's universe line and the reason agree. An empty list is
+    an empty universe; no list at all is no universe. At f9a7f2c both
+    read "no identification universe"."""
+
+    def test_the_two_cases_read_apart(self):
+        empty = {"dataset": "x.dta", "key": [],
+                 "status": key_agent.NO_CANDIDATE, "universe": []}
+        missing = {"dataset": "x.dta", "key": [],
+                   "status": key_agent.NO_UNIVERSE}
+        self.assertEqual(
+            "The model submitted an empty identification universe.",
+            key_agent.universe_lines(empty)[0])
+        self.assertEqual("The model submitted no identification universe.",
+                         key_agent.universe_lines(missing)[0])
+
+
 # ---------------------------------------------------------------------------
 # point 5: the period column comes from the universe role
 # ---------------------------------------------------------------------------

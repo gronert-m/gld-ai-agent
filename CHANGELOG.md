@@ -53,7 +53,10 @@ written for a person, not for a programmer. The rules:
    a step.** When the two sides share no value, the dataset is left out
    with the status `no_value_overlap`, as a link already was. Before this
    change the plan could write a merge that matched no row. A merge whose
-   sides share a value still plans as before.
+   sides share a value still plans as before. The prep chat applies the
+   same block: a change that makes a merge match no row, such as putting
+   such a dataset back with `set_assembly_step`, is refused before any
+   question, and the plan stays as it was.
 5. **The period column of the appends comes from the model.** The key
    after the appends takes a period column only when the master's
    identification universe gives it the role `period`, no block stops

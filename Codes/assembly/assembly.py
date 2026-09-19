@@ -626,7 +626,8 @@ def _decide_merge(record: dict, running_key: list[str], running_unique: bool,
 
 
 def _no_shared_value(reader, name: str, key: list[str], placed: list[str],
-                     cache: dict | None = None) -> str:
+                     cache: dict | None = None,
+                     right: list[str] | None = None) -> str:
     """Why a same-name merge would match no row, or "".
 
     The merge joins ``name`` on ``key``, a list of columns both sides hold
@@ -638,7 +639,11 @@ def _no_shared_value(reader, name: str, key: list[str], placed: list[str],
     the third measured block, and the answer says so in counts. When no
     placed file holds the whole key, nothing can be measured on one file,
     and nothing is blocked: only a measured fact blocks.
+
+    ``right`` names the key columns in ``name`` when they differ from the
+    master's names in ``key``. They pair by position.
     """
+    right = list(right or key)
     holders = []
     for placed_file in placed:
         try:
@@ -649,14 +654,14 @@ def _no_shared_value(reader, name: str, key: list[str], placed: list[str],
             holders.append(placed_file)
     if not holders:
         return ""
-    here = (name, tuple(key), tuple(holders))
+    here = (name, tuple(key), tuple(right), tuple(holders))
     if cache is not None and here in cache:
         return cache[here]
     said = ""
     counted = []
     for holder in holders:
         try:
-            measured = key_tools.measure_link(reader, holder, key, name, key)
+            measured = key_tools.measure_link(reader, holder, key, name, right)
         except (KeyError, ValueError):
             counted = []
             break
@@ -753,12 +758,12 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
             plan["reason"] = (f"the master {master} has no key, status "
                               f"{status}: "
                               + no_key_reason(master_key_record)
-                              + ", so nothing can be joined onto it")
+                              + ". Nothing can be joined onto it")
         else:
             plan["reason"] = (f"no key was found for the master {master}, "
                               f"status {status}: "
                               + no_key_reason(master_key_record)
-                              + ", so nothing can be joined onto it")
+                              + ". Nothing can be joined onto it")
         plan["master"] = master
         return plan
 
@@ -1015,13 +1020,15 @@ def measure_plan(plan: dict, reader, keys: list[dict] | None = None
     using file, and the master side on the files the master's rows come
     from, until a 1:m step multiplies them. After that the running key
     decides, as in build_plan. A step where neither side is unique is m:m.
-    A step whose key column is missing on one side is broken.
+    A step whose key column is missing on one side is broken. A step whose
+    two sides share no value of the key matches no row, as build_plan
+    measures it with ``_no_shared_value``.
 
     Every merge step's ``expected`` becomes the cardinality the counts
     give, and its expected _merge counts are measured again. Returns
-    ``{"m_to_m", "broken", "changed_expectations"}``.
+    ``{"m_to_m", "no_overlap", "broken", "changed_expectations"}``.
     """
-    out: dict[str, Any] = {"m_to_m": [], "broken": [],
+    out: dict[str, Any] = {"m_to_m": [], "no_overlap": [], "broken": [],
                            "changed_expectations": []}
     master = str(plan.get("master") or "")
     if not master:
@@ -1053,6 +1060,7 @@ def measure_plan(plan: dict, reader, keys: list[dict] | None = None
             reader, stacked[:place], running_key)
     running_unique = _stacked_unique(reader, stacked, running_key)
     multiplied = False
+    placed = list(stacked)
     for step in steps:
         if step.get("operation") != "merge":
             continue
@@ -1096,6 +1104,11 @@ def measure_plan(plan: dict, reader, keys: list[dict] | None = None
                           "on " + key_cell(step) + ", so the join would be "
                           "m:m and would invent rows")})
             continue
+        apart = _no_shared_value(reader, name, left, placed, right=right)
+        if apart:
+            out["no_overlap"].append({"input": name, "error": apart})
+            continue
+        placed.append(name)
         if step.get("expected") != word:
             out["changed_expectations"].append(
                 f"{name} is {word}, not {step.get('expected')}")

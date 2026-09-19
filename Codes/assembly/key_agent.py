@@ -1792,8 +1792,10 @@ def universe_lines(record: dict | None) -> list[str]:
     """
     record = record or {}
     universe = record.get("universe") or []
-    if not universe:
+    if not universe and key_status(record) == NO_UNIVERSE:
         lines = ["The model submitted no identification universe."]
+    elif not universe:
+        lines = ["The model submitted an empty identification universe."]
     else:
         kept = {str(row.get("column")): row
                 for row in record.get("flags") or []}

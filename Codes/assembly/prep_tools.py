@@ -1181,6 +1181,11 @@ class PrepTools:
                     "pair every row of one side with every row of the other "
                     "and invent rows that neither file holds. Nothing "
                     "changed. Measure a deeper key and try again.")
+        if measured["no_overlap"]:
+            said = "; ".join(f"{step['input']}: {step['error']}"
+                             for step in measured["no_overlap"])
+            return ("refused: after that change a merge matches no row. "
+                    + said + ". Nothing changed.")
         if measured["broken"]:
             said = "; ".join(f"{step['input']}: {step['error']}"
                              for step in measured["broken"])
