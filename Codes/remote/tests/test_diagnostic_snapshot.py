@@ -198,7 +198,10 @@ def test_symlink_paths_do_not_disclose_external_files(repo, tmp_path, monkeypatc
 def test_metadata_uses_validated_request_and_stats_only(repo, tmp_path, monkeypatch):
     successful_git(monkeypatch)
     survey = tmp_path / "AAA_2020_LFS"
-    metadata = survey / "AAA_2020_LFS_V01_M_V01_A_GLD/Work/harmonization-readiness/metadata"
+    # CHANGED (2026-09-19, one folder for prep): the label reports are in
+    # the prep folder, Work/harmonization-prep, where they were in the
+    # readiness metadata folder, and the snapshot reads their dates there.
+    metadata = survey / "AAA_2020_LFS_V01_M_V01_A_GLD/Work/harmonization-prep"
     metadata.mkdir(parents=True)
     report = metadata / "variable_completeness.json"
     report.write_text("private contents must not be read")

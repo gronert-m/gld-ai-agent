@@ -7,8 +7,14 @@ CHANGED (2026-09-18, no workbook). Every test here used to read a
 harmonizer workbook, because the tool wrote blank workbook cells. The
 owner removed the workbook ("No we dont need it. Just give the agent a
 tool to do this"), so the tool now writes
-Work/harmonization-readiness/labels/variable_labels.do and the tests read
+Work/harmonization-prep/labels/variable_labels.do and the tests read
 that file. Each test that kept its name says what its assertion checks now.
+
+CHANGED (2026-09-19, one folder for prep). The label reports, the label
+do-file and the record of each consent moved from
+Work/harmonization-readiness to the prep folder, Work/harmonization-prep.
+The fixture writes the reports there, the do-file is expected there, and
+the consent is read from the prep log, prep_log.jsonl.
 The test of workbook_labels' exact category path is gone with the module;
 no caller writes a category label.
 
@@ -70,10 +76,15 @@ def sha(path: Path) -> str:
 
 
 def tree(folder: Path) -> dict[str, str]:
-    """Every file under the folder by checksum, the run logs left out."""
+    """Every file under the folder by checksum, the run logs left out.
+
+    CHANGED (2026-09-19): the prep log is a run log too, and a consent is
+    recorded there, so it is left out with the other two.
+    """
     return {str(p.relative_to(folder)): sha(p)
             for p in sorted(folder.rglob("*"))
-            if p.is_file() and not p.name.startswith(("data_log", "doc_log"))}
+            if p.is_file() and not p.name.startswith(("data_log", "doc_log",
+                                                       "prep_log"))}
 
 
 class ChatLabelCase(unittest.TestCase):
@@ -91,16 +102,20 @@ class ChatLabelCase(unittest.TestCase):
                       "sex": [1, 2, 1], "age": [34, 31, 50]}).to_stata(
             self.dta, write_index=False, version=118,
             variable_labels={"sex": "Sex (already labelled)"})
-        work = self.survey / HARMONIZED / "Work" / "harmonization-readiness"
-        self.meta = work / "metadata"
+        work = self.survey / HARMONIZED / "Work"
+        self.meta = work / "harmonization-readiness" / "metadata"
         self.meta.mkdir(parents=True)
-        self.dofile = work / "labels" / "variable_labels.do"
+        # The prep folder holds the label reports, the do-file and the
+        # prep log.
+        self.prep = work / "harmonization-prep"
+        self.prep.mkdir(parents=True)
+        self.dofile = self.prep / "labels" / "variable_labels.do"
         self.write_reports()
         self.tools = survey_tools.SurveyTools(self.survey,
                                               metadata_dir=self.meta)
 
     def write_reports(self, extra_sure=()):
-        (self.meta / "variable_completeness.json").write_text(json.dumps({
+        (self.prep / "variable_completeness.json").write_text(json.dumps({
             "dataset": DATASET,
             "variables": [
                 {"variable": "hhid", "needs_variable_label": True},
@@ -111,7 +126,7 @@ class ChatLabelCase(unittest.TestCase):
                  "proposed_variable_label": LABELS["age"],
                  "variable_label_source": "Data/import.do:10"},
             ]}))
-        (self.meta / "document_label_proposals.json").write_text(json.dumps({
+        (self.prep / "document_label_proposals.json").write_text(json.dumps({
             "dataset": DATASET,
             "proposals_sure": [
                 {"variable": "hhid",
@@ -153,7 +168,7 @@ class TestListing(ChatLabelCase):
     def test_a_listing_with_no_reports_says_so(self):
         for name in ("variable_completeness.json",
                      "document_label_proposals.json"):
-            (self.meta / name).unlink()
+            (self.prep / name).unlink()
         self.assertIn("no label proposals to write",
                       self.tools.apply_label_proposals(""))
 
@@ -179,11 +194,11 @@ class TestWriting(ChatLabelCase):
 
     def test_a_backtick_or_a_dollar_cannot_expand_a_macro(self):
         self.write_reports(extra_sure=[])
-        report = json.loads((self.meta / "document_label_proposals.json")
+        report = json.loads((self.prep / "document_label_proposals.json")
                             .read_text())
         report["proposals_sure"][0]["proposed_variable_label"] = \
             "Household `id' in $US"
-        (self.meta / "document_label_proposals.json").write_text(
+        (self.prep / "document_label_proposals.json").write_text(
             json.dumps(report))
         self.apply("2")
         (line,) = self.label_lines()
@@ -192,12 +207,13 @@ class TestWriting(ChatLabelCase):
         self.assertIn("backtick was removed", self.dofile.read_text())
 
     def test_the_file_is_in_the_durable_work_folder_never_the_alias(self):
-        # The metadata folder is reached through another path, the way
-        # prep's short drive alias reaches it on Windows.
+        # CHANGED (2026-09-19): the prep folder is reached through another
+        # path, the way prep's short drive alias reaches it on Windows. It
+        # was the metadata folder, which holds no label report now.
         alias = self.root / "Z_drive"
-        alias.symlink_to(self.meta.parent, target_is_directory=True)
-        tools = survey_tools.SurveyTools(self.survey,
-                                         metadata_dir=alias / "metadata")
+        alias.symlink_to(self.prep, target_is_directory=True)
+        tools = survey_tools.SurveyTools(self.survey, metadata_dir=self.meta,
+                                         prep_dir=alias)
         with contextlib.redirect_stdout(io.StringIO()):
             reply = tools.apply_label_proposals("all",
                                                 confirm=lambda p: "yes")
@@ -228,8 +244,12 @@ class TestWriting(ChatLabelCase):
         self.assertIn("label variable pid", self.label_lines()[0])
 
     def test_the_consent_is_recorded_in_the_data_log(self):
+        """CHANGED (2026-09-19, one folder for prep). The consent was read
+        from the data log of the readiness folder. The label do-file is a
+        prep output, so the consent is in the prep log beside it."""
         self.apply("1-2")
-        log = (self.meta / "data_log.jsonl").read_text()
+        self.assertFalse((self.meta / "data_log.jsonl").exists())
+        log = (self.prep / "prep_log.jsonl").read_text()
         self.assertIn("variable_labels.do", log)
         self.assertIn('"yes"', log)
 
@@ -242,7 +262,9 @@ class TestRefusing(ChatLabelCase):
         self.assertIn("did not confirm", reply)
         self.assertFalse(self.dofile.exists())
         self.assertFalse(self.dofile.parent.exists())
-        log = (self.meta / "data_log.jsonl").read_text()
+        # CHANGED (2026-09-19): the decline is in the prep log, where it
+        # was in the data log of the readiness folder.
+        log = (self.prep / "prep_log.jsonl").read_text()
         self.assertIn('"declined"', log)
 
     def test_a_decline_leaves_an_earlier_file_as_it_was(self):

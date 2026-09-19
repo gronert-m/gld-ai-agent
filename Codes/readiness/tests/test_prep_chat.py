@@ -117,8 +117,12 @@ class Keyboard:
 
 
 # The run log is append-only and a typed no is an entry in it, so a
-# snapshot that means "nothing changed" leaves the two logs out.
-LOGS = ("data_log.jsonl", "data_log.md", "doc_log.jsonl", "doc_log.md")
+# snapshot that means "nothing changed" leaves the logs out.
+# CHANGED (2026-09-19, one folder for prep). The prep agent writes its
+# records into the prep log, prep_log.jsonl, in the prep folder. The
+# snapshot leaves it out for the same reason it left out the data log.
+LOGS = ("data_log.jsonl", "data_log.md", "doc_log.jsonl", "doc_log.md",
+        "prep_log.jsonl", "prep_log.md")
 
 
 def snapshot(folder: Path) -> dict[str, str]:
@@ -153,8 +157,12 @@ class TestTheStageRule(unittest.TestCase):
         cls._tmp.cleanup()
 
     def tools(self, stage: str):
+        # CHANGED (2026-09-19, one folder for prep). The chat reads the
+        # prep reports from the prep folder, prep_dir, and never from the
+        # readiness folder. The fixture's out folder is both here.
         return rc.build_tools(self.built["out"], None,
-                              survey_root=self.built["survey"], stage=stage)
+                              survey_root=self.built["survey"], stage=stage,
+                              prep_dir=self.built["out"])
 
     def test_the_two_name_lists_are_the_same(self):
         self.assertEqual(tuple(rc.ASSEMBLY_TOOLS), prep_tools.TOOL_NAMES)
@@ -261,9 +269,10 @@ class TestTheFreeTools(unittest.TestCase):
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.built = assemble(Path(cls._tmp.name))
+        # CHANGED (2026-09-19): the prep reports are in prep_dir.
         tools, dispatch = rc.build_tools(
             cls.built["out"], None, survey_root=cls.built["survey"],
-            stage="prep")
+            stage="prep", prep_dir=cls.built["out"])
         cls.chat = SimpleNamespace(tools=tools, dispatch=dispatch)
 
     @classmethod
@@ -338,9 +347,10 @@ class TestTheAllowedColumnRuleInsideTheChat(unittest.TestCase):
     def setUpClass(cls):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.built = assemble(Path(cls._tmp.name))
+        # CHANGED (2026-09-19): the prep reports are in prep_dir.
         _, dispatch = rc.build_tools(
             cls.built["out"], None, survey_root=cls.built["survey"],
-            stage="prep")
+            stage="prep", prep_dir=cls.built["out"])
         cls.chat = SimpleNamespace(dispatch=dispatch)
         cls.reader = key_tools.DatasetReader(cls.built["stata"])
 
@@ -409,8 +419,10 @@ class TestExplainDuplicatesInThePrepChat(unittest.TestCase):
         cls._tmp.cleanup()
 
     def tools(self, stage: str):
+        # CHANGED (2026-09-19): the prep reports are in prep_dir.
         return rc.build_tools(self.out, None,
-                              survey_root=self.built["survey"], stage=stage)
+                              survey_root=self.built["survey"], stage=stage,
+                              prep_dir=self.out)
 
     CALL = {"dataset": "persons_jan.dta", "key": ["hhid"]}
 
@@ -552,9 +564,10 @@ class TestNothingWritesWithoutAYes(unittest.TestCase):
     def test_the_read_tools_write_nothing_at_all(self):
         """The six free tools are asked nothing and change nothing, not
         even the run log."""
+        # CHANGED (2026-09-19): the prep reports are in prep_dir.
         _, dispatch = rc.build_tools(self.out, None,
                                      survey_root=self.built["survey"],
-                                     stage="prep")
+                                     stage="prep", prep_dir=self.out)
         every = {str(path): hashlib.sha256(path.read_bytes()).hexdigest()
                  for path in sorted(self.out.rglob("*")) if path.is_file()}
         for name in prep_tools.TOOL_NAMES:
@@ -580,10 +593,14 @@ class TestNothingWritesWithoutAYes(unittest.TestCase):
             rc.assert_no_gated_tools(prep_tools.tool_schemas())
 
     def test_a_declined_change_is_recorded_in_the_run_log(self):
+        """CHANGED (2026-09-19, one folder for prep). The decline was read
+        from data_log.jsonl. The prep agent records it in its own log,
+        prep_log.jsonl, in the prep folder, and the assertion reads that
+        file."""
         with redirect_stdout(io.StringIO()):
             self.prep.set_assembly_step("drop", "hh.dta",
                                         confirm=Keyboard("no"))
-        text = (self.out / "data_log.jsonl").read_text()
+        text = (self.out / "prep_log.jsonl").read_text()
         self.assertIn('"outcome": "declined"', text)
 
 
@@ -902,8 +919,10 @@ class TestNoValueLeaves(unittest.TestCase):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.built = assemble(Path(cls._tmp.name))
         cls.out = cls.built["out"]
+        # CHANGED (2026-09-19): the prep reports are in prep_dir.
         _, dispatch = rc.build_tools(
-            cls.out, None, survey_root=cls.built["survey"], stage="prep")
+            cls.out, None, survey_root=cls.built["survey"], stage="prep",
+            prep_dir=cls.out)
         cls.chat = SimpleNamespace(dispatch=dispatch)
 
     @classmethod
@@ -1167,9 +1186,10 @@ class TestThePanelPromisesOnlyWhatItDoes(unittest.TestCase):
         self.assertIn("No step is left", answer)
         self.assertIn(f"{len(frame)} row(s)", answer)
         # The run log keeps the same number, because it is the record of
-        # what the person approved.
+        # what the person approved. CHANGED (2026-09-19): the record is in
+        # the prep log, prep_log.jsonl, where it was in data_log.jsonl.
         entries = [json.loads(line) for line
-                   in (self.out / "data_log.jsonl").read_text().splitlines()]
+                   in (self.out / "prep_log.jsonl").read_text().splitlines()]
         last = [e for e in entries
                 if e.get("kind") == "assembly_plan_changed"][-1]
         self.assertEqual(0, last["steps"])

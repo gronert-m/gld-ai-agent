@@ -16,8 +16,9 @@ record (stata_loop_proposal.md):
 2. Detection. A before and after inventory of the whole survey tree minus
    the Work folder, plus the Data/Stata file listing, both in the result.
 3. Confinement. The run's working directory and STATATMP both point at
-   Work/<scratch_name>, so tempfile saves and crash debris land where
-   cleanup sees them.
+   Work/harmonization-prep/<scratch_name>, so tempfile saves, the Stata
+   logs and crash debris land in prep's own folder, where cleanup sees
+   them.
 4. Lint. The cheap escape vectors are refused before anything runs:
    shell escapes, package installation, do-file chains, embedded language
    blocks, cd, and the file verbs. A do-file path input is read, linted as
@@ -55,6 +56,10 @@ from pathlib import Path
 DEFAULT_TIMEOUT_SECONDS = 1200
 
 DEFAULT_SCRATCH_NAME = "stata_scratch"
+# The scratch folder sits in harmonization-prep's own folder under Work
+# (prep_paths.PREP_DIRNAME). Stata runs only for prep, so its logs and its
+# scratch are prep outputs. A test holds the two names together.
+SCRATCH_PARENT = "harmonization-prep"
 
 # How much of the end of the log the result carries inline.
 LOG_TAIL_CHARS = 6000
@@ -114,7 +119,7 @@ def scratch_folder(survey_root: str | Path,
     A caller shows this path in its confirmation panel before the typed
     yes, so the question itself must not create a folder.
     """
-    return _work_path(Path(survey_root).resolve()) / scratch_name
+    return _work_path(Path(survey_root).resolve()) / SCRATCH_PARENT / scratch_name
 
 
 def _work_path(survey_root: Path) -> Path:
@@ -545,7 +550,7 @@ def run_guarded(survey_root: str | Path, code_or_path: str | Path,
         return _refusal(flagged, code_sha256)
 
     work = _work_folder(survey_root)
-    scratch = work / scratch_name
+    scratch = work / SCRATCH_PARENT / scratch_name
     scratch.mkdir(parents=True, exist_ok=True)
     stem = f"guarded_{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
     n = 0

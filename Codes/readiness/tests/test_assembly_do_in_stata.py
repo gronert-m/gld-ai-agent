@@ -81,11 +81,16 @@ def sha(path: Path) -> str:
 
 
 def tree(folder: Path) -> dict[str, str]:
-    """Every file under a folder by its checksum, the run log left out."""
+    """Every file under a folder by its checksum, the run log left out.
+
+    CHANGED (2026-09-19, one folder for prep): the prep agent writes its
+    records into the prep log, so it is left out with the other two.
+    """
     out = {}
     for path in sorted(Path(folder).rglob("*")):
         if path.is_file() and not path.name.startswith(("data_log",
-                                                         "doc_log")):
+                                                         "doc_log",
+                                                         "prep_log")):
             out[str(path.relative_to(folder))] = sha(path)
     return out
 
@@ -132,12 +137,16 @@ class Base(unittest.TestCase):
     def scratch(self) -> Path:
         return stata_exec.scratch_folder(self.survey)
 
+    # CHANGED (2026-09-19, one folder for prep). The prep agent records
+    # its runs, its keep rules and its declines in the prep log,
+    # prep_log.jsonl, in the prep folder. The two helpers read it where
+    # they read data_log.jsonl, so every assertion on the log reads it.
     def log_text(self) -> str:
-        return "".join(path.read_text() for path in self.out.glob("data_log*"))
+        return "".join(path.read_text() for path in self.out.glob("prep_log*"))
 
     def last_entry(self) -> dict:
         return [json.loads(line) for line in
-                (self.out / "data_log.jsonl").read_text().splitlines()][-1]
+                (self.out / "prep_log.jsonl").read_text().splitlines()][-1]
 
 
 # ---------------------------------------------------------------------------
@@ -148,8 +157,10 @@ class Base(unittest.TestCase):
 class TestTheStageRule(Base):
 
     def tools(self, stage: str):
+        # CHANGED (2026-09-19): the chat reads the prep reports from its
+        # prep folder, prep_dir.
         return rc.build_tools(self.out, None, survey_root=self.survey,
-                              stage=stage)
+                              stage=stage, prep_dir=self.out)
 
     def test_the_retired_verbs_are_mounted_in_neither_stage(self):
         for stage in ("readiness", "prep"):
@@ -247,32 +258,46 @@ class TestTheRefusals(Base):
                             "write_assembly_do")
 
     def test_a_do_file_that_reads_another_folder(self):
+        """CHANGED (2026-09-19, the template's locals). The raw folder was
+        the `raw' local. It is the template's path_in_stata now, so the
+        test points that local at another folder. The assertions are the
+        same, and the answer now also names the folder rule."""
         do_path = self.out / assembly.DO_NAME
         other = self.tmp / "elsewhere"
         other.mkdir()
         text = do_path.read_text()
-        raw = prep_tools._do_file_folders(text)["raw"]
-        do_path.write_text(text.replace(f'local raw "{raw}"',
-                                        f'local raw "{other.as_posix()}"'))
+        line = next(one for one in text.splitlines()
+                    if one.startswith("local path_in_stata "))
+        do_path.write_text(text.replace(
+            line, f'local path_in_stata "{other.as_posix()}"'))
         before = tree(self.tmp)
         reply, keyboard = self.run_tool()
         self.assert_refused(reply, keyboard, before,
-                            "no longer matches the assembly plan")
+                            "no longer matches the assembly plan",
+                            "not this survey's Data/Stata folder")
 
     def test_a_do_file_that_saves_on_another_folder(self):
         """NEW. A do-file whose save names another folder, the short drive
-        alias for one, is refused before anything runs."""
+        alias for one, is refused before anything runs.
+
+        CHANGED (2026-09-19, the template's locals). The save folder was
+        the `out' local. It is "`path_prep'/assembly" now, so the test
+        points path_prep at another folder. The refusal names the durable
+        Work/harmonization-prep folder, where it named the durable Work
+        folder."""
         do_path = self.out / assembly.DO_NAME
         other = self.tmp / "Y"
         other.mkdir()
         text = do_path.read_text()
-        out = prep_tools._do_file_folders(text)["out"]
-        do_path.write_text(text.replace(f'local out "{out}"',
-                                        f'local out "{other.as_posix()}"'))
+        line = next(one for one in text.splitlines()
+                    if one.startswith("local path_prep "))
+        do_path.write_text(text.replace(
+            line, f'local path_prep "{other.as_posix()}"'))
         before = tree(self.tmp)
         reply, keyboard = self.run_tool()
         self.assert_refused(reply, keyboard, before,
-                            "not this survey's durable Work folder")
+                            "not this survey's durable "
+                            "Work/harmonization-prep folder")
 
     def test_a_do_file_written_for_an_older_plan(self):
         report = json.loads((self.out / assembly.JSON_NAME).read_text())
@@ -374,7 +399,10 @@ class TestTheRun(Base):
         self.assertIn(f"saved: {saved}", reply)
         self.assertTrue(saved.is_file())
         self.assertEqual(stata_run.durable_save_dir(self.survey), saved.parent)
-        self.assertEqual("harmonization-readiness",
+        # CHANGED (2026-09-19, one folder for prep): the save folder sits in
+        # the prep folder, harmonization-prep, where it sat in
+        # harmonization-readiness.
+        self.assertEqual("harmonization-prep",
                          saved.parent.parent.name)
         self.assertIn("The assembled dataset holds 300 row(s) and 17 "
                       "column(s).", reply)
@@ -401,15 +429,23 @@ class TestTheRun(Base):
         staged = (self.scratch() / "fake_stata_ran.txt").read_text()
         text = (self.out / assembly.DO_NAME).read_text()
         target = self.prep.save_path()
-        taken_out = [stata_run.FINAL_SAVE,
-                     *stata_run.mkdir_lines(target.parent)]
-        for line in text.splitlines():
+        # CHANGED (2026-09-19, the template's locals). The mkdir lines name
+        # the template's locals, where the last one named the `out' local,
+        # and OUT_MKDIR is gone. The do-file's own block is three lines:
+        # the Work folder, "`path_prep'" and "`path_prep'/assembly". The
+        # guard takes all three out, so the same two checks hold for each.
+        lines = text.splitlines()
+        at = lines.index(stata_run.FINAL_SAVE)
+        own = lines[at - 3:at]
+        self.assertEqual(stata_run.mkdir_lines(), own[1:])
+        self.assertTrue(own[0].startswith('capture mkdir "`server'))
+        taken_out = [stata_run.FINAL_SAVE, *own]
+        for line in lines:
             if line not in taken_out:
                 self.assertIn(line, staged)
         self.assertNotIn(stata_run.FINAL_SAVE, staged)
-        self.assertNotIn(stata_run.OUT_MKDIR, staged)
-        for line in stata_run.mkdir_lines(target.parent):
-            self.assertIn(line, text)
+        for line in own:
+            self.assertNotIn(line, staged)
         self.assertIn(f'capture mkdir "{target.parent.as_posix()}"\n'
                       f'save "{target.as_posix()}", replace', staged)
         self.assertIn(f'save "{target.as_posix()}", replace', staged)
@@ -503,8 +539,10 @@ class TestTheKeepRuleInTheChat(Base):
         lines = text.splitlines()
         at = lines.index("keep if inlist(_merge, 2, 3)")
         self.assertEqual("drop _merge", lines[at + 1])
+        # CHANGED (2026-09-19): the raw file is read through the
+        # template's path_in_stata, where it was read through `raw'.
         self.assertLess(lines.index("merge m:1 hhid using "
-                                    "\"`raw'/hh.dta\""), at)
+                                    "\"`path_in_stata'/hh.dta\""), at)
         read = json.loads(self.prep.read_assembly_plan()
                           .split("\n", 1)[1].rsplit("\n", 1)[0])
         self.assertTrue(read["assembly_do_matches_the_plan"])

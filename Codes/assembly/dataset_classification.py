@@ -1235,16 +1235,31 @@ def _markdown(result: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _durable(text: str) -> str:
+    """``text`` with a live drive alias shown as the durable folder.
+
+    The prep run may write through a short drive alias of its folder.
+    A report outlives the alias, so it names the durable folder
+    (short_paths.durable_text). Run on its own, without the readiness
+    folder on the path, this module has no alias and changes nothing.
+    """
+    try:
+        from short_paths import durable_text  # noqa: PLC0415
+    except ImportError:
+        return text
+    return durable_text(text)
+
+
 def write_reports(result: dict[str, Any], out_dir: Path) -> dict[str, Path]:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     written: dict[str, Path] = {}
     json_path = out_dir / JSON_NAME
-    json_path.write_text(json.dumps(result, indent=2, default=str),
+    json_path.write_text(_durable(json.dumps(result, indent=2, default=str)),
                          encoding="utf-8")
     written["json"] = json_path
     md_path = out_dir / MD_NAME
-    md_path.write_text(_markdown(result), encoding="utf-8")
+    md_path.write_text(_durable(_markdown(result)), encoding="utf-8")
     written["md"] = md_path
     return written
 

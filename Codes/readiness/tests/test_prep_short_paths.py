@@ -18,7 +18,10 @@ def test_prep_keeps_alias_alive_until_pipeline_returns(tmp_path, monkeypatch, ca
     survey.mkdir()
     alias = tmp_path / "short"
     active = []
-    canonical = survey.resolve() / "Work" / prep.OUT_DIRNAME
+    # CHANGED (2026-09-19, one folder for prep). The alias maps the prep
+    # folder, Work/harmonization-prep, where it mapped
+    # Work/harmonization-readiness.
+    canonical = survey.resolve() / "Work" / prep.PREP_DIRNAME
 
     @contextmanager
     def mapping(root, *, enabled):
@@ -49,7 +52,12 @@ def test_prep_keeps_alias_alive_until_pipeline_returns(tmp_path, monkeypatch, ca
         assert prep.main([str(survey), "--no-chat"]) == 7
     assert not active
     output = capsys.readouterr().out
-    assert "Files stay in the Work folder" in output
+    # CHANGED (2026-09-19). The sentence said "Files stay in the Work
+    # folder shown below". It names the durable prep folder itself now,
+    # as the owner asked: "Files stay in <durable Work/harmonization-prep
+    # path>."
+    assert ("Windows long-path protection is on. Files stay in "
+            f"{canonical}.") in output
     assert str(alias) not in output
 
 
@@ -70,7 +78,8 @@ def test_metadata_remains_in_harmonized_work_after_alias_closes(tmp_path, monkey
     survey = tmp_path / "IND_1999_EUS"
     harmonized = survey / "IND_1999_EUS_V01_M_V06_A_GLD"
     harmonized.mkdir(parents=True)
-    durable = harmonized / "Work" / prep.OUT_DIRNAME
+    # CHANGED (2026-09-19): the durable root is the prep folder.
+    durable = harmonized / "Work" / prep.PREP_DIRNAME
     alias = tmp_path / "short"
 
     @contextmanager
@@ -90,8 +99,10 @@ def test_metadata_remains_in_harmonized_work_after_alias_closes(tmp_path, monkey
     # alias was build_the_profiles, run with --profiles-only. Both are
     # gone, so the dataset classification step writes the file now, and
     # the run skips the model steps. The assertions are the same.
+    # CHANGED (2026-09-19): the classification step writes into the prep
+    # folder itself, alias, where it wrote into alias / "metadata".
     def classify(survey_root, stata_dir, metadata_dir, backend, args):
-        assert metadata_dir == alias / "metadata"
+        assert metadata_dir == alias
         (metadata_dir / "example.json").write_text('{"status": "built"}')
         prep.board_row("ok", "dataset classification", "built")
 
@@ -103,7 +114,7 @@ def test_metadata_remains_in_harmonized_work_after_alias_closes(tmp_path, monkey
     assert prep.main([str(harmonized), "--force", "--no-labels",
                       "--no-chat"]) == 0
     assert not alias.exists()
-    assert (durable / "metadata" / "example.json").is_file()
+    assert (durable / "example.json").is_file()
     assert not (survey / "Work").exists()
     output = capsys.readouterr().out
     assert str(durable) in output
@@ -152,7 +163,9 @@ def test_chat_preserves_report_alias_and_canonical_survey_guard(tmp_path):
 
 def test_completeness_error_in_saved_summary_uses_permanent_location(tmp_path, monkeypatch):
     survey = tmp_path / "survey"
-    durable = survey / "Work" / prep.OUT_DIRNAME
+    # CHANGED (2026-09-19, one folder for prep): the durable root is the
+    # prep folder, and the summary sits in it, where it sat in metadata.
+    durable = survey / "Work" / prep.PREP_DIRNAME
     durable.mkdir(parents=True)
     alias = tmp_path / "short"
     try:
@@ -178,7 +191,7 @@ def test_completeness_error_in_saved_summary_uses_permanent_location(tmp_path, m
     args = SimpleNamespace(force=True, labels_live=False, no_chat=True)
     assert prep._run_prep(args, survey, alias, durable) == 1
     alias.unlink()
-    saved = (durable / "metadata" / "label-summary.md").read_text().replace("\\_", "_")
+    saved = (durable / "label-summary.md").read_text().replace("\\_", "_")
     assert "PermissionError" in saved
-    assert str(durable / "metadata") in saved
+    assert str(durable) in saved
     assert str(alias) not in saved

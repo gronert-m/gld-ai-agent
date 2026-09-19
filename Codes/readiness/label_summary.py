@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import ui
+from short_paths import durable_text
 
 
 # The screen shows this much of an error. The summary file keeps all of it.
@@ -250,7 +251,10 @@ class LabelSummary:
     def _save(self, *, announce: bool = True) -> None:
         try:
             self.report_path.parent.mkdir(parents=True, exist_ok=True)
-            self.report_path.write_text(self._report(), encoding="utf-8")
+            # The summary outlives a drive alias of the prep folder, so it
+            # names the durable folder in every path and error it holds.
+            self.report_path.write_text(durable_text(self._report()),
+                                        encoding="utf-8")
         except OSError as exc:
             _say(f"Warning: could not save label summary: {exc}")
             for entry in self.entries.values():
@@ -269,5 +273,7 @@ class LabelSummary:
             _say(f"Full filenames, variable names and details: {self._location()}")
 
     def _location(self) -> str:
-        return (f"metadata/{self.report_path.name}"
-                if self.report_path.parent.name == "metadata" else self.report_path.name)
+        shown = Path(durable_text(self.report_path))
+        return (f"{shown.parent.name}/{shown.name}"
+                if shown.parent.name in ("metadata", "harmonization-prep")
+                else shown.name)

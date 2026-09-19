@@ -17,6 +17,86 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-19: Prep keeps everything in Work/harmonization-prep, and assembly.do uses the template's locals
+
+**Commits:** This change is not committed yet. The owner commits it, and
+the hash is stamped in the next push.
+
+**What changed.** Three things change.
+
+1. **One folder for prep.** Every file that harmonization-prep and its
+   agent write goes into the survey's **prep folder**,
+   `Work/harmonization-prep`, in the same Work folder readiness uses. That
+   covers the classification table and its kept answers, the assembly plan
+   with the key records, `assembly.do`, the label reports and
+   `label-summary.md`, the new **prep log** (`prep_log.jsonl`), the Stata
+   logs and scratch (`stata_scratch`), the assembled dataset
+   (`assembly/assembled.dta`) and the label do-file
+   (`labels/variable_labels.do`). The readiness outputs stay in
+   `Work/harmonization-readiness`, and prep only reads them there, for the
+   gate. The prep agent, wba, the survey board, the remote collector and
+   the remote diagnostic read the new folder.
+2. **No drive letter on the screen or in a file.** On Windows, prep still
+   gives the prep folder a temporary drive letter such as `X:`, because a
+   OneDrive survey path can pass 260 characters. Only Python's own reads
+   and writes use it. Every panel before a typed yes, every screen line,
+   every agent answer and every file names the real folder. One function,
+   `short_paths.durable_text`, maps the drive letter back to the real
+   folder everywhere. When the drive letter is on, prep says once:
+   "Windows long-path protection is on. Files stay in <the prep folder>."
+3. **The template's locals in assembly.do.** `assembly.do` opens with the
+   GLD template's section 1.1 (`clear`, `set more off`, `set mem 800m`,
+   `set varabbrev off`) and section 1.2, with the template's local names in
+   the template's order and the survey's real folders as values. Then comes
+   the "1.3: Database assembly" header, the one new local `path_prep` (the
+   survey's `Work/harmonization-prep`, built from the same chunks), and the
+   steps. Every raw file is read as `"`path_in_stata'/<file>.dta"`. The
+   locals `raw` and `out` are gone. The save goes to
+   `"`path_prep'/assembly/assembled.dta"`, and the `capture mkdir` lines
+   use the locals too. A harmonizer can paste section 1.3 into a template
+   do-file unchanged. A survey whose folders do not fit the template (no
+   country folder above it, a name that does not split into
+   `CCC_YYYY_SURV`, no `_A_GLD` folder yet) keeps the local names, and a
+   one-line comment says why a value changed. The guard reads the locals
+   back the way Stata expands them. It refuses a do-file whose
+   `path_in_stata` is not the survey's `Data/Stata` or whose `path_prep` is
+   not the durable prep folder, a drive letter included, before Stata
+   starts.
+
+**Why.** The owner, from the Windows laptop: "why is data being merged on
+X: directory? Wth is that? it should just be in harmonization-prep in
+Work". Prep wrote into the readiness folder through the drive letter, and
+the panel before the Stata run showed `X:\metadata\assembly.do`. The owner
+also asked that `assembly.do` use the template's directory locals: "the
+directory name is a local called path in stata right? I think that is
+what we should use not raw".
+
+**What you will see.**
+
+- The prep outputs are in `Work/harmonization-prep`. Nothing new appears
+  in `Work/harmonization-readiness`.
+- The panel before each Stata run says
+  `do-file: <survey>\...\Work\harmonization-prep\assembly.do`, never a
+  drive letter.
+- `assembly.do` reads like the start of a GLD harmonization do-file.
+- A survey that has prep outputs only in the old place,
+  `Work/harmonization-readiness/metadata`, gets one plain sentence from
+  `--chat-only`, the prep agent, wba and the survey board: run
+  harmonization-prep again to write them in the new folder. Nothing moves
+  or deletes the old files.
+- The first prep run after this change does not find the kept model
+  answers of the old place, so the classification and the label proposals
+  ask again, and each is billable once.
+- The prep agent's changes, keep rules, Stata runs and label do-file writes
+  are in the prep log. The survey's data log and doc log keep the
+  readiness records only. The agent reads the prep log with
+  `read_run_log`, which now offers `prep` beside `data` and `doc`, in the
+  prep agent and in wba. A survey whose prep outputs are only in the old
+  place gets the old-place sentence there too, and the agent is told that
+  the older prep entries are in the data log.
+
+---
+
 ## 2026-09-18: The integrate branch joins harmonization-prep-2
 
 **Commits:** This entry covers the merge of `integrate/2026-09-17` at

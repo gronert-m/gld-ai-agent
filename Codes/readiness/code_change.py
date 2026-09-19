@@ -679,10 +679,15 @@ class CodeChangeTools:
                  git_exe: str | None = None, repository: str | None = None,
                  github=None, opener=None, confirm=None,
                  test_seconds: int | None = None,
-                 allow_main: bool | None = None) -> None:
+                 allow_main: bool | None = None,
+                 log_kind: str = "data") -> None:
         self.repo_root = _plain_resolve(repo_root or pipeline_source.REPO_ROOT)
         self.avoid = tuple(Path(p) for p in avoid if p)
+        # The folder of the survey log a consent is recorded in, and which
+        # log it is: the data log of the readiness folder for wba, and the
+        # prep log of Work/harmonization-prep for the prep agent.
         self.metadata_dir = Path(metadata_dir) if metadata_dir else None
+        self.log_kind = log_kind
         self.survey_id = survey_id
         self._work_dir_arg = Path(work_dir) if work_dir else None
         self.ledger_path = Path(ledger_path) if ledger_path else None
@@ -847,7 +852,8 @@ class CodeChangeTools:
             try:
                 # One RunLog per session, so the entries share one run id.
                 if self._survey_log is None:
-                    self._survey_log = runlog.RunLog(self.metadata_dir, "data",
+                    self._survey_log = runlog.RunLog(self.metadata_dir,
+                                                     self.log_kind,
                                                      self.survey_id)
                 self._survey_log.record(
                     "consent", actor="person via chat", outcome=outcome,

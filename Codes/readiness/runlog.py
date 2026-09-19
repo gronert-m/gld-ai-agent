@@ -1,9 +1,14 @@
 """The append-only record of what a run did to one survey.
 
-Two files per process, in the survey's own metadata folder:
+Two files per log. The data log and the doc log sit in the survey's
+readiness metadata folder, Work/harmonization-readiness/metadata. The
+prep log sits in harmonization-prep's own folder, Work/harmonization-prep:
 
     data_log.jsonl / data_log.md      data-check and the conversions
     doc_log.jsonl  / doc_log.md       doc-check, the filing and the renames
+    prep_log.jsonl / prep_log.md      the prep agent's changes to the
+                                      assembly plan, its Stata runs, and
+                                      the label do-file
 
 The .jsonl is the record. The .md is REBUILT from it on every append and is
 never edited or appended to on its own, because two files appended
@@ -39,8 +44,21 @@ from typing import Any, Iterator
 
 SCHEMA = 1
 
-# The two logs. The value is what the Markdown calls itself.
-KINDS = {"data": "Data log", "doc": "Document log"}
+# The three logs. The value is what the Markdown calls itself.
+KINDS = {"data": "Data log", "doc": "Document log", "prep": "Prep log"}
+
+
+def _durable(text: str) -> str:
+    """An entry with a live drive alias shown as the durable folder.
+
+    The log outlives the alias of a prep run, so an entry names the real
+    folder (short_paths.durable_text). With no alias the text is as it is.
+    """
+    try:
+        from short_paths import durable_text  # noqa: PLC0415
+    except ImportError:
+        return text
+    return durable_text(text)
 
 
 def utc_now() -> str:
@@ -120,7 +138,8 @@ class RunLog:
                     "note": f"append only; {self.markdown_path.name} is rendered "
                             "from this file",
                 }, ensure_ascii=False) + "\n")
-            handle.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
+            handle.write(_durable(json.dumps(entry, ensure_ascii=False,
+                                             default=str)) + "\n")
 
     # -- reading ----------------------------------------------------------
 

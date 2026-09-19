@@ -465,8 +465,18 @@ class WorkspaceTools:
         # log, the proposals and the report diff read the survey's metadata
         # folder, so it is found here when the workspace holds exactly one.
         self.metadata_dir = find_metadata_dir(self.root)
+        # harmonization-prep's own folder, where the classification, the
+        # assembly plan, assembly.do and the label reports are.
+        self.prep_dir = find_prep_dir(self.root)
+        if self.prep_dir is None and self.metadata_dir is not None:
+            # The survey's prep folder, beside its readiness folder, even
+            # before prep wrote into it: the prep tools then say where the
+            # outputs are.
+            self.prep_dir = (self.metadata_dir.parent.parent
+                             / "harmonization-prep")
         self.survey = survey_tools.SurveyTools(self.root,
-                                               metadata_dir=self.metadata_dir)
+                                               metadata_dir=self.metadata_dir,
+                                               prep_dir=self.prep_dir)
         self._prep = None
         self._code = None
 
@@ -489,7 +499,7 @@ class WorkspaceTools:
         if self._prep is None:
             import prep_tools  # noqa: PLC0415 - Codes/assembly, see _prep_module
             self._prep = prep_tools.PrepTools(self.root,
-                                              metadata_dir=self.metadata_dir)
+                                              prep_dir=self.prep_dir)
         return self._prep
 
     # -- confinement ------------------------------------------------------
@@ -1003,6 +1013,24 @@ def find_metadata_dir(root: Path) -> Path | None:
     for depth in range(0, 4):
         pattern = "/".join(["*"] * depth + ["Work", "harmonization-readiness",
                                             "metadata"])
+        found += [path for path in root.glob(pattern) if path.is_dir()]
+        if len(found) > 1:
+            return None
+    return found[0] if len(found) == 1 else None
+
+
+def find_prep_dir(root: Path) -> Path | None:
+    """The one Work/harmonization-prep folder under the root.
+
+    The same search as find_metadata_dir: None when there is none or more
+    than one, and at most four folders down. Prep keeps every output there
+    since 2026-09-19. A survey whose prep outputs are only in the old
+    place, Work/harmonization-readiness/metadata, gets a plain sentence
+    from the prep tools that says so.
+    """
+    found = []
+    for depth in range(0, 4):
+        pattern = "/".join(["*"] * depth + ["Work", "harmonization-prep"])
         found += [path for path in root.glob(pattern) if path.is_dir()]
         if len(found) > 1:
             return None

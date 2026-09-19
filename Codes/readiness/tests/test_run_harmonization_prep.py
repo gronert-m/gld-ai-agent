@@ -172,11 +172,19 @@ class TestTheCLIRefuses(unittest.TestCase):
 
     def test_it_writes_into_the_same_metadata_folder_readiness_uses(self) -> None:
         """This fixture has no .dta, so nothing is analyzed and nothing
-        is logged. This test only proves the FOLDER is the one readiness
-        already uses."""
+        is logged. This test only proves the FOLDER.
+
+        CHANGED (2026-09-19, one folder for prep). The test proved that
+        prep wrote into readiness's own metadata folder. The owner wants
+        every prep output in Work/harmonization-prep, so the test now
+        proves that folder, and that prep creates nothing under
+        Work/harmonization-readiness. The test keeps its name, so the
+        history of the rule stays readable."""
         self.run_prep(["--force"])
-        out_root = self.survey / "Work" / "harmonization-readiness"
-        self.assertTrue((out_root / "metadata").is_dir())
+        self.assertTrue((self.survey / "Work" / "harmonization-prep")
+                        .is_dir())
+        self.assertFalse((self.survey / "Work" / "harmonization-readiness")
+                         .exists())
 
 
 # CHANGED (2026-09-18, no workbook). TestProfilesOnly stood here: four
@@ -207,8 +215,12 @@ class TestFullLabelCompletion(unittest.TestCase):
         self.stata.mkdir(parents=True)
         for name in ("exact.dta", "gapped.dta"):
             (self.stata / name).write_bytes(b"synthetic fixture; never read")
-        self.out = self.survey / "Work" / prep.OUT_DIRNAME
-        self.metadata = self.out / "metadata"
+        # CHANGED (2026-09-19, one folder for prep). The label reports are
+        # in the prep folder, Work/harmonization-prep, where they were in
+        # Work/harmonization-readiness/metadata. out and metadata are that
+        # one folder now, and every assertion reads it.
+        self.out = self.survey / "Work" / prep.PREP_DIRNAME
+        self.metadata = self.out
         self.targets = {name: self.metadata / "variable_completeness" / name
                         for name in ("exact", "gapped")}
         self.events = []
@@ -527,7 +539,10 @@ class TestMasterRootedEntry(unittest.TestCase):
         seen, text = self.start(self.container)
         self.assertNotIn("as the survey folder", text)
         self.assertEqual(self.container, seen["survey"])
-        self.assertEqual(self.harm / "Work" / prep.OUT_DIRNAME,
+        # CHANGED (2026-09-19): the durable output root of prep is its own
+        # folder, Work/harmonization-prep, where it was
+        # Work/harmonization-readiness.
+        self.assertEqual(self.harm / "Work" / prep.PREP_DIRNAME,
                          seen["durable"])
 
 

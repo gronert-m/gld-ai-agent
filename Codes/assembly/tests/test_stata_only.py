@@ -344,13 +344,25 @@ class TestNothingPythonWritesDuringARun(unittest.TestCase):
 
     def test_nothing_is_saved_on_the_alias(self):
         """The reports went to Y, which stands for the alias. No dataset
-        is there, and the do-file does not name it."""
+        is there, and the do-file does not name it.
+
+        CHANGED (2026-09-19, the template's locals). The do-file named the
+        save folder in `local out'. It names the prep folder in path_prep,
+        built from the GLD template's chunks, and saves in
+        "`path_prep'/assembly". The assertion reads path_prep the way Stata
+        expands it."""
+        import template_locals  # noqa: PLC0415
+
         alias = (self.root / "Y").resolve()
         self.assertEqual(set(), {path for path in self.after_chat
                                  if alias in path.parents})
         text = (self.built["out"] / assembly.DO_NAME).read_text()
         self.assertNotIn("/Y/", text)
-        self.assertIn(f'local out "{self.durable().parent.as_posix()}"', text)
+        found, problem = template_locals.folders(text)
+        self.assertEqual("", problem)
+        self.assertEqual(self.durable().parent.parent.as_posix(),
+                         found["path_prep"])
+        self.assertIn(stata_run.FINAL_SAVE, text)
 
     def test_every_other_new_file_is_a_report_a_do_file_or_a_log(self):
         new = self.files_after - self.built["before_files"]
@@ -432,7 +444,9 @@ class TestTheThaCaseInRealStata(unittest.TestCase):
         self.assertEqual(stata_run.durable_save_dir(self.built["survey"])
                          / assembly.DATA_NAME, saved)
         self.assertEqual(lf.THA_HARMONIZED, saved.parents[3].name)
-        self.assertEqual(["Work", "harmonization-readiness", "assembly"],
+        # CHANGED (2026-09-19, one folder for prep): the save folder is
+        # Work/harmonization-prep/assembly.
+        self.assertEqual(["Work", "harmonization-prep", "assembly"],
                          [saved.parents[2].name, saved.parents[1].name,
                           saved.parents[0].name])
         final = self.result["stata"]["final_run"]

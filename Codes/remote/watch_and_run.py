@@ -224,7 +224,11 @@ def _allowed_flags(request: dict) -> frozenset:
 
 
 # Reports worth carrying back beside the console output. Metadata about
-# the survey (names, counts, verdicts), never the data itself.
+# the survey (names, counts, verdicts), never the data itself. The prep
+# results come from harmonization-prep's own folder, Work/harmonization-
+# prep: the label reports, the classification table, the assembly plan,
+# assembly.do, the label do-file and the prep log. They hold names,
+# counts, keys and Stata code, never a data value.
 ARTIFACT_NAMES = ("data_log.md", "doc_log.md", "data_check.md",
                   "variable_completeness.md",
                   "proposed_actions.json", "stata_input_preparation.md",
@@ -236,7 +240,9 @@ ARTIFACT_NAMES = ("data_log.md", "doc_log.md", "data_check.md",
                   "apply_labels_FROM_DOCS_PROPOSED.do",
                   "apply_labels_PROPOSED.do",
                   "merge_investigations.json",
-                  "merge_investigations.md")
+                  "merge_investigations.md",
+                  "dataset-classification.md", "assembly-plan.md",
+                  "assembly.do", "variable_labels.do", "prep_log.md")
 
 
 # ---------------------------------------------------------------------

@@ -4,9 +4,10 @@ harmonization-prep proposes VARIABLE labels from the survey's own
 documents, and the label check recovers some labels exactly from source
 files. apply_label_proposals, the agent's tool, offers them as one
 numbered list. After one typed yes it writes the chosen labels into one
-do-file in the survey's durable Work folder:
+do-file in harmonization-prep's own folder, in the survey's durable Work
+folder:
 
-    Work/harmonization-readiness/labels/variable_labels.do
+    Work/harmonization-prep/labels/variable_labels.do
 
 The file has a comment for each dataset, then one ``label variable``
 line for each accepted label. Nothing here opens a dataset, and the
@@ -42,7 +43,7 @@ if str(HERE) not in sys.path:
 import completeness  # noqa: E402 - the one Stata quoting rule
 from propose_from_documents import _comment_safe  # noqa: E402
 
-DOFILE_FOLDERS = ("harmonization-readiness", "labels")
+DOFILE_FOLDERS = ("harmonization-prep", "labels")
 DOFILE_NAME = "variable_labels.do"
 
 RECOVERED = "recovered (exact)"

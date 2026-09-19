@@ -224,7 +224,11 @@ class GuardedRunFakeStataTests(unittest.TestCase):
         result = self.run_code("display 1\n", scratch_name="my_scratch")
         # run_guarded resolves the survey path, and macOS resolves the
         # temp folder symlink with it, so the comparison resolves too.
-        scratch = str((self.survey / "Work" / "my_scratch").resolve())
+        # CHANGED (2026-09-19, one folder for prep): the scratch folder
+        # sits in the prep folder, Work/harmonization-prep, where it sat
+        # in Work itself.
+        scratch = str((self.survey / "Work" / "harmonization-prep"
+                       / "my_scratch").resolve())
         self.assertIn(f"STATATMP={scratch}", result["log_tail"])
         self.assertIn(f"CWD={scratch}", result["log_tail"])
 

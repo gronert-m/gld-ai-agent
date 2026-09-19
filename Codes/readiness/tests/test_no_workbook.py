@@ -58,8 +58,12 @@ class PrepRunCase(unittest.TestCase):
         pd.DataFrame({"hhid": [1, 2, 3], "sex": [1, 2, 1]}).to_stata(
             self.stata / "persons.dta", write_index=False, version=118,
             variable_labels={"sex": "Sex"})
-        self.out = self.survey / "Work" / prep.OUT_DIRNAME
-        self.metadata = self.out / "metadata"
+        # CHANGED (2026-09-19, one folder for prep). Prep writes into its
+        # own folder, Work/harmonization-prep, where it wrote into
+        # Work/harmonization-readiness/metadata. out and metadata are that
+        # one folder now; each assertion on them reads the new folder.
+        self.out = self.survey / "Work" / prep.PREP_DIRNAME
+        self.metadata = self.out
 
     def run_prep(self, *flags: str, backend=None) -> tuple[int, str]:
         screen = io.StringIO()
@@ -188,8 +192,9 @@ class TestTheProposalsStillRun(PrepRunCase):
         self.assertEqual("ok", rows["label proposals"][0])
         self.assertIn("1 sure", rows["label proposals"][2])
         folded = " ".join(screen.split())
+        # CHANGED (2026-09-19): the do-file is in the prep folder.
         self.assertIn("apply_label_proposals lists them and writes the "
-                      "chosen ones into Work/harmonization-readiness/labels/"
+                      "chosen ones into Work/harmonization-prep/labels/"
                       "variable_labels.do after a typed yes", folded)
         self.assertFalse((self.out / "labels").exists(),
                          "prep itself writes no label")
@@ -203,8 +208,11 @@ class TestTheConsentBox(unittest.TestCase):
             text = " ".join(" ".join(prep.prep_agent_lines(Path(tmp))).split())
         self.assertIn("variable_profile sends what the old profile workbook "
                       "held", text)
+        # CHANGED (2026-09-19): the box names the do-file with its prep
+        # folder, Work/harmonization-prep/labels/variable_labels.do.
         self.assertIn("apply_label_proposals writes the variable labels you "
-                      "accept into labels/variable_labels.do", text)
+                      "accept into Work/harmonization-prep/labels/"
+                      "variable_labels.do", text)
 
 
 if __name__ == "__main__":

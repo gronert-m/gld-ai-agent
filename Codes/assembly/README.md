@@ -13,6 +13,7 @@ harmonization-prep agent uses to read and change what they wrote.
 | `link_evidence.py` | reads the survey's own do-files, read-only, for lines that map one column to another |
 | `key_agent.py` | the bounded agent session: the model's identification universe and test plan, one key per dataset with the reasoned path, and the code that proposes the links |
 | `assembly.py` | the plan, the run, the do-file and the screen |
+| `template_locals.py` | the GLD template's sections 1.1 and 1.2 at the top of `assembly.do`, with the survey's folders in the template's locals, and the reader the guard uses to check them |
 | `prep_tools.py` | the tools the harmonization-prep agent has and readiness does not |
 
 ## `dataset_classification.py`
@@ -590,6 +591,68 @@ Python plans and Stata merges. No code of this step appends, merges or
 saves a dataset in Python: the owner wants the Stata code tested in
 Stata, and nothing saved from Python.
 
+`assembly.do` opens with the GLD harmonization template's section 1.1
+and section 1.2 (`Support/C - Templates/GLD_Harmonization_Template.do` in
+the gld repository), with the same local names in the same order, filled
+in with the survey's real folders (`template_locals.py`):
+
+```stata
+*----------1.1: Initial commands------------------------------*
+
+clear
+set more off
+set mem 800m
+set varabbrev off
+
+*----------1.2: Set directories------------------------------*
+
+* Define path sections
+local server  "C:/.../GLD"
+local country "THA"
+local year    "2004"
+local survey  "LFS"
+local vermast "V01"
+local veralt  "V01"
+
+* From the definitions, set path chunks
+local level_1      "`country'_`year'_`survey'"
+local level_2_mast "`level_1'_`vermast'_M"
+local level_2_harm "`level_1'_`vermast'_M_`veralt'_A_GLD"
+
+* From chunks, define path_in, path_output folder
+local path_in_stata "`server'/`country'/`level_1'/`level_2_mast'/Data/Stata"
+local path_in_other "`server'/`country'/`level_1'/`level_2_mast'/Data/Original"
+local path_output   "`server'/`country'/`level_1'/`level_2_harm'/Data/Harmonized"
+
+* Define Output file name
+local out_file "`level_2_harm'_ALL.dta"
+
+*----------1.3: Database assembly------------------------------*
+
+local path_prep "`server'/`country'/`level_1'/`level_2_harm'/Work/harmonization-prep"
+```
+
+`server` is the folder above the country folder. `country`, `year` and
+`survey` come from the survey folder name `CCC_YYYY_SURV`, `vermast` from
+the `_M` folder and `veralt` from the `_A_GLD` folder. A survey whose
+folders do not fit the template keeps the local names, and the values are
+the ones that give the real folders, each change with a one-line comment
+above it: a folder above the survey that is not named by the country
+code (the paths leave the country folder out), a survey folder name that does not split into
+`CCC_YYYY_SURV` (`level_1` is the folder name), and no `_A_GLD` folder yet
+(`veralt` is `V01` and `path_prep` is `<survey>/Work/harmonization-prep`).
+The code expands every local it writes and compares each path with the
+real folder; a path that does not match is written in full. Batch Stata
+19 runs all four lines of section 1.1; `set mem 800m` prints a note and
+is not an error.
+
+Section 1.3 opens with the one local the template does not have,
+`path_prep`, the survey's durable `Work/harmonization-prep`, built from
+the template's chunks. It sits in section 1.3 so that a harmonizer can
+paste the whole section into section 1.3 of a template do-file
+unchanged. Then come the steps. Every raw file is read as
+`"`path_in_stata'/<file>.dta"`.
+
 `assembly.do` holds every step of the plan, in the same order with the
 same keys, one comment per step. It is written whether or not Stata
 runs, because the plan is the product and a person may want to run it in
@@ -613,7 +676,7 @@ name in the using file renames it to the master's name inside the same
 `tempfile` block, before the merge:
 
 ```stata
-use "`raw'/changwad_subnatid2_prev.dta", clear
+use "`path_in_stata'/changwad_subnatid2_prev.dta", clear
 rename subnatid2 cwd
 save "`using1'"
 restore
@@ -643,23 +706,29 @@ display "GLD_STEP 1 KEPT " string(_N, "%20.0f")
 ```
 
 An append writes the rows it added and the rows after it. The do-file
-ends with `save "`out'/assembled.dta", replace`, where `out` is the
-survey's durable Work folder:
-`<harmonized folder>/Work/harmonization-readiness/assembly`. It is never
-the short drive alias prep may use for its reports on Windows, because
-the alias exists only while prep runs.
+ends with `save "`path_prep'/assembly/assembled.dta", replace`, where
+`path_prep` is the survey's durable prep folder:
+`<harmonized folder>/Work/harmonization-prep`. It is never the short
+drive alias prep may use for its own reads and writes on Windows,
+because the alias exists only while prep runs.
 
 `stata_run.py` runs the do-file through `stata_exec.run_guarded`: the raw
-Data folders are read-only, the run stays in the scratch folder under
-Work, the time limit is 20 minutes, and Windows starts Stata with `/e`.
+Data folders are read-only, the run stays in the scratch folder
+`Work/harmonization-prep/stata_scratch`, the time limit is 20 minutes,
+and Windows starts Stata with `/e`. Before anything runs, the guard reads
+the locals back the way Stata expands them (`template_locals.folders`).
+`path_in_stata` must be the survey's own `Data/Stata` folder and
+`path_prep` the survey's durable `Work/harmonization-prep`, by their
+spelling. A do-file that names another folder, or a drive alias of
+either folder, is refused and Stata does not start.
 The guard's save rule refuses a save to a folder, so the final save line
 is taken out and the runner adds a save of its own to the durable path,
 after it checks that the path sits inside Work. Stata creates the save
-folder, and Python does not. `assembly.do` holds one `capture mkdir`
-line for each level of the durable folder (Work,
-Work/harmonization-readiness and the `out` folder), right before the
+folder, and Python does not. `assembly.do` holds two `capture mkdir`
+lines, `"`path_prep'"` and `"`path_prep'/assembly"`, right before the
 final save, so a person can run it by hand before any final run created
-the folder (`stata_run.mkdir_lines`). The guard refuses mkdir, so
+the folder (`stata_run.mkdir_lines`). The Work folder above them exists,
+because `assembly.do` sits in it. The guard refuses mkdir, so
 `stata_run.code_to_run` takes out exactly that block with the final save.
 A mkdir in any other place stays in, and the guard refuses the file. The
 runner then adds its own `capture mkdir` lines for the levels that are

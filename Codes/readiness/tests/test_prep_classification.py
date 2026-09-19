@@ -193,7 +193,12 @@ class TestTheRun(unittest.TestCase):
         cls._tmp.cleanup()
 
     def setUp(self):
-        self.metadata = (self.survey / "Work" / prep.OUT_DIRNAME / "metadata")
+        # CHANGED (2026-09-19, one folder for prep). The classification
+        # table and its kept answers are in the prep folder,
+        # Work/harmonization-prep, where they were in
+        # Work/harmonization-readiness/metadata. Every assertion on
+        # self.metadata reads that folder now.
+        self.metadata = self.survey / "Work" / prep.PREP_DIRNAME
         for name in dc.OUTPUT_NAMES + (dc.CACHE_NAME,):
             (self.metadata / name).unlink(missing_ok=True)
 

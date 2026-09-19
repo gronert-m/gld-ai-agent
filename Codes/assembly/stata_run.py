@@ -45,10 +45,10 @@ import stata_exec  # noqa: E402
 
 DATA_NAME = "assembled.dta"
 # The folder of the assembled dataset, under the survey's Work folder.
-# The first part is the output folder of harmonization-readiness and
-# harmonization-prep (run_readiness.OUT_DIRNAME). A test holds the two
+# The first part is harmonization-prep's own folder (prep_paths
+# .PREP_DIRNAME) and the second its assembly folder. A test holds the
 # names together.
-SAVE_FOLDERS = ("harmonization-readiness", "assembly")
+SAVE_FOLDERS = ("harmonization-prep", "assembly")
 
 # The time limit of one Stata run. On expiry the guard stops Stata.
 TIME_LIMIT_MINUTES = 20
@@ -56,9 +56,15 @@ TIME_LIMIT_MINUTES = 20
 MAX_ERROR_LINES = 10
 MAX_ERROR_LINE_CHARS = 200
 
-FINAL_SAVE = f'save "`out\'/{DATA_NAME}", replace'
-# The last level of the save folder, as assembly.do creates it.
-OUT_MKDIR = 'capture mkdir "`out\'"'
+# The final save of assembly.do. It names the path_prep local, the
+# survey's durable Work/harmonization-prep folder, which the do-file
+# builds from the GLD template's chunks (template_locals.py).
+FINAL_SAVE = (f'save "`path_prep\'/{SAVE_FOLDERS[-1]}/{DATA_NAME}", '
+              'replace')
+# The lines that create the save folder when it is missing, one level per
+# line, right above the final save.
+MKDIR_LINES = ('capture mkdir "`path_prep\'"',
+               f'capture mkdir "`path_prep\'/{SAVE_FOLDERS[-1]}"')
 
 _STEP = re.compile(r"GLD_STEP (\d+) (BEGIN|APPEND|MERGE1|MERGE2|MERGE3|"
                    r"ROWS|KEPT)(?: (\d+))?")
@@ -81,35 +87,51 @@ _FIELD = {"APPEND": "added", "MERGE1": "merge1", "MERGE2": "merge2",
 def durable_save_dir(survey_root: Path | str) -> Path:
     """The folder Stata saves the assembled dataset in.
 
-    The survey's REAL Work folder: the harmonized folder's
-    Work/harmonization-readiness/assembly, found from the survey folder.
-    It is never the short drive alias that prep may use for its reports
-    on Windows. The alias exists only while prep runs, so a do-file that
-    saved there would name a drive that is gone the next day.
+    The survey's REAL Work folder: Work/harmonization-prep/assembly, found
+    from the survey folder. It is never the short drive alias that prep
+    may use for its own reads and writes on Windows. The alias exists only
+    while prep runs, so a do-file that saved there would name a drive that
+    is gone the next day.
     """
     work = stata_exec._work_path(Path(survey_root).resolve())
     return work.joinpath(*SAVE_FOLDERS)
 
 
-def mkdir_lines(save_dir: Path | str) -> list[str]:
+def mkdir_lines(work: str = "") -> list[str]:
     """The lines of assembly.do that create its save folder, top first.
 
     A person can run assembly.do by hand before any final run created the
-    folder, and Stata's save does not create a folder. The durable save
-    folder is Work/harmonization-readiness/assembly, and each of its three
-    levels can be missing, so each level gets one "capture mkdir". capture
-    hides the error of a level that exists. A save folder with another
-    layout gets one line, for itself. The last line names the `out' local.
-    The guard takes these lines out with the final save (``code_to_run``),
+    folder, and Stata's save does not create a folder. The save folder is
+    "`path_prep'/assembly", so Stata creates the Work folder, then
+    harmonization-prep, then assembly, one "capture mkdir" per level.
+    ``work`` is the Work folder above path_prep, written in the same
+    locals as path_prep (template_locals.lines); without it the Work line
+    is left out. capture hides the error of a level that exists. The
+    guard takes these lines out with the final save (``code_to_run``),
     and the runner adds its own for the levels that are missing.
     """
-    folder = Path(save_dir).absolute()
-    levels: list[Path] = []
-    if folder.parts[-len(SAVE_FOLDERS):] == SAVE_FOLDERS:
-        levels = [folder.parents[index]
-                  for index in range(len(SAVE_FOLDERS) - 1, -1, -1)]
-    return ([f'capture mkdir "{level.as_posix()}"' for level in levels]
-            + [OUT_MKDIR])
+    return ([f'capture mkdir "{work}"'] if work else []) + list(MKDIR_LINES)
+
+
+def _is_work_mkdir(line: str, do_text: str) -> bool:
+    """Whether ``line`` is the do-file's own line that creates Work.
+
+    It must be one "capture mkdir" whose folder, expanded with the
+    do-file's locals, is the folder right above path_prep. Any other
+    mkdir stays in the code, and the lint refuses it.
+    """
+    import template_locals  # noqa: PLC0415
+
+    match = re.fullmatch(r'capture mkdir "([^"]*)"', line.strip())
+    if not match:
+        return False
+    found, problem = template_locals.folders(do_text)
+    prep = found.get(template_locals.PREP_LOCAL)
+    if problem or not prep:
+        return False
+    return template_locals.same_path(
+        template_locals.expand(match.group(1), found),
+        str(Path(prep).parent))
 
 
 def data_roots(survey_root: Path | str, stata_dir: Path | str | None
@@ -295,37 +317,42 @@ class GuardedStata:
             save_to=save_to)
 
 
-def _out_folder(lines: list[str]) -> str | None:
-    """The folder the first ``local out`` line of assembly.do names."""
-    for line in lines:
-        match = re.fullmatch(r'local out "(.*)"', line.strip())
-        if match:
-            return match.group(1)
-    return None
-
-
-def code_to_run(do_text: str) -> tuple[str, str]:
+def code_to_run(do_text: str, *, stata_dir: Path | str | None = None,
+                prep_dir: Path | str | None = None) -> tuple[str, str]:
     """(the code Stata runs, the refusal) for one assembly.do text.
 
-    The final save of assembly.do names the `out' folder, which the
-    guard's save rule refuses. That line is taken out, and the runner
-    adds a save of its own when the run is to save. The "capture mkdir"
-    lines right above the final save go too, because the guard refuses
-    mkdir: they must be the lines ``mkdir_lines`` gives for the `out'
-    folder, and nothing else. The runner creates the folder of its own
-    save. Every other line runs as it is on disk, so a mkdir in any other
-    place stays in and the lint refuses it.
+    The final save of assembly.do names the `path_prep' folder, which the
+    guard's save rule refuses. That line is taken out, and the runner adds
+    a save of its own when the run is to save. The "capture mkdir" lines
+    right above the final save go too, because the guard refuses mkdir:
+    they must be the lines ``mkdir_lines`` gives, and the Work line must
+    name the folder right above path_prep. The runner creates the folder
+    of its own save. Every other line runs as it
+    is on disk, so a mkdir in any other place stays in and the lint
+    refuses it.
+
+    With ``stata_dir`` and ``prep_dir`` the folders are checked first.
+    The do-file's path_in_stata must be ``stata_dir``, the survey's
+    Data/Stata folder, and its path_prep must be ``prep_dir``, the
+    survey's durable Work/harmonization-prep folder, both by their
+    spelling. A drive alias of either folder is refused like any other
+    folder.
     """
+    if stata_dir is not None or prep_dir is not None:
+        refusal = folder_refusal(do_text, stata_dir, prep_dir)
+        if refusal:
+            return "", refusal
     lines = do_text.split("\n")
     if lines.count(FINAL_SAVE) > 1:
         return "", ("assembly.do holds more than one final save, so the "
                     "save cannot be sent to the Work folder")
     if FINAL_SAVE in lines:
         at = lines.index(FINAL_SAVE)
-        out = _out_folder(lines[:at])
-        block = mkdir_lines(out) if out is not None else []
+        block = mkdir_lines()
         start = at - len(block)
-        if block and start >= 0 and lines[start:at] == block:
+        if start >= 0 and lines[start:at] == block:
+            if start >= 1 and _is_work_mkdir(lines[start - 1], do_text):
+                start -= 1
             lines = lines[:start] + lines[at:]
     code = "\n".join(line for line in lines if line != FINAL_SAVE)
     flagged = stata_exec.lint(code)
@@ -335,14 +362,44 @@ def code_to_run(do_text: str) -> tuple[str, str]:
     return code + "\n", ""
 
 
-def run_do_file(stata, do_text: str, *, save_to: Path | None = None
-                ) -> dict[str, Any]:
+def folder_refusal(do_text: str, stata_dir: Path | str | None,
+                   prep_dir: Path | str | None) -> str:
+    """Why the do-file's folders are refused, or "" when they are right.
+
+    The do-file's locals are read and expanded the way Stata expands them
+    (``template_locals.folders``). path_in_stata must name ``stata_dir``
+    and path_prep must name ``prep_dir``, by their spelling.
+    """
+    import template_locals  # noqa: PLC0415 - it imports this module's peers
+
+    found, problem = template_locals.folders(do_text)
+    if problem:
+        return f"the guard refuses assembly.do: {problem}"
+    if stata_dir is not None and not template_locals.same_path(
+            found.get("path_in_stata"), stata_dir):
+        return ("the guard refuses assembly.do: its path_in_stata is "
+                f"{found.get('path_in_stata') or '(empty)'}, and this "
+                f"survey's Data/Stata folder is {Path(stata_dir).as_posix()}")
+    if prep_dir is not None and not template_locals.same_path(
+            found.get(template_locals.PREP_LOCAL), prep_dir):
+        return ("the guard refuses assembly.do: its path_prep is "
+                f"{found.get(template_locals.PREP_LOCAL) or '(empty)'}, and "
+                "this survey's durable Work/harmonization-prep folder is "
+                f"{Path(prep_dir).as_posix()}")
+    return ""
+
+
+def run_do_file(stata, do_text: str, *, save_to: Path | None = None,
+                stata_dir: Path | str | None = None,
+                prep_dir: Path | str | None = None) -> dict[str, Any]:
     """Run one assembly.do text in Stata and read its log.
 
     ``stata`` is any object with ``run(code, save_to)`` that returns the
     result dict of ``stata_exec.run_guarded``: the guard in the pipeline,
     a fake in the tests. With ``save_to`` the run saves the assembled
     dataset there. Without it the run is a check run and saves nothing.
+    ``stata_dir`` and ``prep_dir`` are the folders the do-file's
+    path_in_stata and path_prep must name (``code_to_run``).
 
     The answer holds counts, codes, error messages and paths. It never
     holds a data value.
@@ -356,7 +413,8 @@ def run_do_file(stata, do_text: str, *, save_to: Path | None = None
         "changed_outside_work": [], "readonly_applied": None,
         "error": "",
     }
-    code, refusal = code_to_run(do_text)
+    code, refusal = code_to_run(do_text, stata_dir=stata_dir,
+                                prep_dir=prep_dir)
     if refusal:
         outcome["refused"] = refusal
         return outcome

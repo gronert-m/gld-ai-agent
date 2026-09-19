@@ -44,8 +44,9 @@ Everything this run produces lands in ONE place inside the survey:
         metadata/    data-check reports and the chat's proposals log
         docreview/   doc-review outputs, when that step ran
 
-harmonization-prep writes into the SAME metadata folder, so both commands
-share one data log and one doc log per survey.
+harmonization-prep reads the data log and the doc log here, for its gate,
+and writes nothing here. It keeps every output of its own in the
+survey's Work/harmonization-prep folder.
 
 If the survey folder has no Work folder yet, it is created. Data and Doc
 change only on a typed yes: the conversion writes .dta files into

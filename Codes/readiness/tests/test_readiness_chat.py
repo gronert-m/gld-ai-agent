@@ -853,22 +853,33 @@ class TestGatedMountAssertion(unittest.TestCase):
 
 
 class TestPrepDataReports(unittest.TestCase):
-    """The prep artifacts a person reads after a run."""
+    """The prep artifacts a person reads after a run.
+
+    CHANGED (2026-09-19, one folder for prep). The label reports are prep
+    outputs, in Work/harmonization-prep. They moved from DATA_REPORTS to
+    PREP_REPORTS, and the chat reads them from its prep folder, prep_dir.
+    The tests pass the one fixture folder as prep_dir. The assertions
+    about what reads and what is refused are the same.
+    """
 
     NAMES = ("variable_completeness.json", "variable_completeness.md",
              "document_label_proposals.json", "document_label_proposals.md",
              "apply_labels_FROM_DOCS_PROPOSED.do", "label-summary.md")
 
     def test_the_names_are_registered(self):
+        """CHANGED (2026-09-19). The names were asserted in DATA_REPORTS.
+        They are in PREP_REPORTS now, and no longer in DATA_REPORTS, so a
+        copy in the old readiness folder is not read."""
         for name in self.NAMES:
-            self.assertIn(name, rc.DATA_REPORTS, name)
+            self.assertIn(name, rc.PREP_REPORTS, name)
+            self.assertNotIn(name, rc.DATA_REPORTS, name)
 
     def test_a_present_artifact_reads_and_an_absent_one_reports(self):
         with tempfile.TemporaryDirectory() as tmp:
             meta = make_metadata(Path(tmp))
             (meta / "variable_completeness.json").write_text(
                 json.dumps({"counts": {"variables": 3}}))
-            _, dispatch = rc.build_tools(meta, None)
+            _, dispatch = rc.build_tools(meta, None, prep_dir=meta)
             text = dispatch("read_report",
                             {"name": "variable_completeness.json"})
             self.assertIn("counts", text)
@@ -902,7 +913,7 @@ class TestPrepDataReports(unittest.TestCase):
             nested.mkdir(parents=True)
             (nested / "variable_completeness.json").write_text(
                 json.dumps({"dataset": "hh.dta"}))
-            _, dispatch = rc.build_tools(meta, None)
+            _, dispatch = rc.build_tools(meta, None, prep_dir=meta)
             name = "variable_completeness/hh/variable_completeness.json"
             available = json.loads(
                 dispatch("list_problems", {}))["reports_available"]
@@ -916,7 +927,7 @@ class TestPrepDataReports(unittest.TestCase):
             nested.mkdir(parents=True)
             report = nested / "variable_completeness.json"
             report.write_text('{"dataset": "hh.dta"}')
-            _, dispatch = rc.build_tools(meta, None)
+            _, dispatch = rc.build_tools(meta, None, prep_dir=meta)
             raw = meta / "raw.dta"
             raw.write_text("PRIVATE_RAW_SENTINEL")
             report.unlink()
@@ -960,13 +971,19 @@ class TestTheStageScope(unittest.TestCase):
 
     def test_the_prep_stage_still_reaches_the_verbs(self) -> None:
         """The default mount is today's behaviour: the verb itself answers,
-        never the stage pointer."""
+        never the stage pointer.
+
+        CHANGED (2026-09-19, one folder for prep). The answer said "no
+        metadata folder". The prep tools now find the survey's own prep
+        folder, Work/harmonization-prep, without a folder argument, so the
+        answer says the plan is not in the prep folder yet."""
         with tempfile.TemporaryDirectory() as tmp:
             survey = self._survey(Path(tmp))
             _, dispatch = rc.build_tools(None, None, survey_root=survey)
             answer = dispatch("read_assembly_plan", {})
             self.assertNotEqual(answer, rc.PREP_STAGE_REPLY)
-            self.assertIn("no metadata folder", answer)
+            self.assertIn("assembly-plan.json is not in the prep folder",
+                          answer)
 
     def test_the_stage_note_is_added_only_for_readiness(self) -> None:
         self.assertIn("harmonization-prep", rc.READINESS_STAGE_NOTE)

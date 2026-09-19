@@ -75,6 +75,19 @@ class BoardTestCase(unittest.TestCase):
         target.mkdir(parents=True, exist_ok=True)
         return target
 
+    def prep_dir(self, survey: Path) -> Path:
+        """The prep folder, where the label completeness reports are.
+
+        CHANGED (2026-09-19, one folder for prep). The fixtures wrote the
+        completeness reports into the readiness metadata folder. Prep
+        writes them into Work/harmonization-prep now, and the board reads
+        them there, so the fixtures write them there.
+        """
+        work = survey_board.resolve_work_folder(survey)
+        target = work / survey_board.PREP_DIRNAME
+        target.mkdir(parents=True, exist_ok=True)
+        return target
+
     def docreview_dir(self, survey: Path) -> Path:
         work = survey_board.resolve_work_folder(survey)
         target = work / survey_board.OUT_DIRNAME / "docreview"
@@ -104,9 +117,9 @@ class BoardTestCase(unittest.TestCase):
             "rows": [{"file": "a.pdf", "action": "HR"},
                      {"file": "b.pdf", "action": "AF"}],
         }), encoding="utf-8")
-        (metadata / "variable_completeness.json").write_text(json.dumps({
-            "counts": {"variables": 61, "unresolved": 5},
-        }), encoding="utf-8")
+        (self.prep_dir(survey) / "variable_completeness.json").write_text(
+            json.dumps({"counts": {"variables": 61, "unresolved": 5}}),
+            encoding="utf-8")
         return survey
 
     def multi_dataset_survey(self) -> Path:
@@ -117,7 +130,7 @@ class BoardTestCase(unittest.TestCase):
             run_entry("Data check", "2026-08-15T09:00:00Z",
                       state="REVIEW", files=2),
         ])
-        nested = metadata / "variable_completeness"
+        nested = self.prep_dir(survey) / "variable_completeness"
         for stem, unresolved in (("lfs461", 27), ("lfs462", 3)):
             target = nested / "Data" / "Stata" / stem
             target.mkdir(parents=True)
@@ -312,8 +325,8 @@ class TestUnreadableFiles(BoardTestCase):
 
     def test_a_truncated_completeness_file_reads_unreadable(self) -> None:
         survey = self.make_survey("THA_2003_LFS-Q1")
-        metadata = self.metadata_dir(survey)
-        (metadata / "variable_completeness.json").write_text(
+        # CHANGED (2026-09-19): the report is in the prep folder.
+        (self.prep_dir(survey) / "variable_completeness.json").write_text(
             '{"counts": {"unre', encoding="utf-8")
         row = survey_board.read_survey(survey)
         self.assertEqual("unreadable right now", row["unresolved"])

@@ -112,7 +112,7 @@ surveys would mix their label sets.
 
 ## Outputs
 
-Written to the report folder (the pipeline passes its metadata folder; the
+Written to the report folder (the pipeline passes its prep folder; the
 command line defaults to `variable_completeness/` inside the survey), and
 never into `Data` or `Programs`:
 
@@ -160,7 +160,7 @@ recoveries of the label check (`recovered (exact)`). A person names the
 numbers, and after one typed yes the tool writes the chosen labels into
 
 ```
-<*_A_GLD>/Work/harmonization-readiness/labels/variable_labels.do
+<*_A_GLD>/Work/harmonization-prep/labels/variable_labels.do
 ```
 
 in the survey's durable Work folder, never on prep's short drive alias. The

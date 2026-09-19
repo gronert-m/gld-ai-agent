@@ -435,7 +435,9 @@ class TestTheThaCaseEndToEnd(unittest.TestCase):
 
     def test_the_do_file_renames_the_using_key_before_the_merge(self):
         lines = commands(self.text)
-        use = lines.index(f'use "`raw\'/{lf.THA_CROSSWALK}", clear')
+        # CHANGED (2026-09-19, the template's locals): the raw file is read
+        # through path_in_stata, where it was read through `raw'.
+        use = lines.index(f'use "`path_in_stata\'/{lf.THA_CROSSWALK}", clear')
         rename = lines.index("rename subnatid2 cwd")
         save = lines.index('save "`using1\'"')
         merge = lines.index('merge m:1 cwd using "`using1\'"')
@@ -451,13 +453,19 @@ class TestTheThaCaseEndToEnd(unittest.TestCase):
 
         CHANGED. The third argument was the reports folder, where the
         pandas run saved the dataset. It is the durable Work folder now,
-        where Stata saves it."""
+        where Stata saves it.
+
+        CHANGED (2026-09-19, the template's locals). The second argument is
+        the raw folder in its resolved spelling, which assembly.run writes
+        into path_in_stata, the same spelling as the save folder. The
+        assertion is the same."""
         import prep_tools  # noqa: PLC0415
+        from short_paths import resolved  # noqa: PLC0415
 
         self.assertIn("rename subnatid2 cwd", self.text)
         plan = prep_tools.plan_of(json.loads(
             (self.built["out"] / assembly.JSON_NAME).read_text()))
-        expected = assembly.do_file_text(plan, self.built["stata"],
+        expected = assembly.do_file_text(plan, resolved(self.built["stata"]),
                                          Path(self.result["save_dir"]),
                                          self.result["survey"], stamp="-")
         self.assertEqual(prep_tools._without_stamp(expected),
@@ -476,7 +484,9 @@ class TestTheThaCaseEndToEnd(unittest.TestCase):
         import stata_exec  # noqa: PLC0415
         import stata_run  # noqa: PLC0415
 
-        final_save = f'save "`out\'/{assembly.DATA_NAME}", replace'
+        # CHANGED (2026-09-19): the final save names "`path_prep'/assembly",
+        # where it named `out'. It is stata_run.FINAL_SAVE.
+        final_save = stata_run.FINAL_SAVE
         code, refusal = stata_run.code_to_run(self.text)
         self.assertEqual("", refusal)
         self.assertEqual(1, self.text.split("\n").count(final_save))
@@ -1125,7 +1135,8 @@ class TestTheSameNameJoinsAreUnchanged(unittest.TestCase):
             self.assertNotIn("link", step)
         text = Path(result["do_file"]).read_text()
         self.assertNotIn("rename", text)
-        self.assertIn('merge m:1 hhid using "`raw\'/hh.dta"', text)
+        # CHANGED (2026-09-19): path_in_stata, where it was `raw'.
+        self.assertIn('merge m:1 hhid using "`path_in_stata\'/hh.dta"', text)
         import prep_tools  # noqa: PLC0415
 
         plan = prep_tools.plan_of(result)

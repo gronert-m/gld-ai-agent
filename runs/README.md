@@ -48,9 +48,13 @@ The request stores `billable_ok: ["labels"]`, and the watcher copies this
 consent into the returned status. `--force` only overrides the readiness
 gate; it supplies no consent.
 
-The returned artifacts are `variable_completeness.json` and
+The returned artifacts come from the survey's prep folder,
+`Work/harmonization-prep`: `variable_completeness.json` and
 `.md`, `document_label_proposals.json` and `.md`,
-`apply_labels_FROM_DOCS_PROPOSED.do` and `label-summary.md`. The brief counts
+`apply_labels_FROM_DOCS_PROPOSED.do`, `label-summary.md`,
+`dataset-classification.md`, `assembly-plan.md`, `assembly.do`,
+`variable_labels.do` and `prep_log.md`. The assembled dataset, the kept
+model answers and the Stata logs stay on the laptop. The brief counts
 the unresolved labels across the dataset files. Only VARIABLE labels are
 proposed. A category with no label is counted and reported, never proposed.
 
@@ -61,7 +65,7 @@ Prep builds no workbook and writes no label since 2026-09-18. The flags
 `--apply-proposed-labels` are gone, the watcher refuses them whatever a
 request records, and `request_run.py` has no `--allow-file-change` option.
 The labels a person accepts go into
-`Work/harmonization-readiness/labels/variable_labels.do` through the agent's
+`Work/harmonization-prep/labels/variable_labels.do` through the agent's
 `apply_label_proposals` tool, behind a typed yes. A remote run has no keyboard,
 so it never writes that file.
 

@@ -140,12 +140,22 @@ def script_for_run(script: dict, index: int) -> dict:
 
 
 def _master_of(text: str) -> str:
-    """The master file a do-file opens, from its raw folder and its use."""
-    raw = re.search(r'^local raw "(.*)"$', text, re.M)
-    use = re.search(r'^use "`raw\'/([^"]+)", clear$', text, re.M)
-    if not raw or not use:
+    """The master file a do-file opens, from its raw folder and its use.
+
+    CHANGED (2026-09-19, the template's locals). The raw folder was the
+    `raw' local. It is the template's path_in_stata now, built from the
+    locals of section 1.2, so the fake expands the locals in file order,
+    the way Stata does.
+    """
+    known: dict[str, str] = {}
+    for match in re.finditer(r'^local\s+(\w+)\s+"([^"]*)"\s*$', text, re.M):
+        known[match.group(1)] = re.sub(
+            r"`(\w+)'", lambda ref: known.get(ref.group(1), ""),
+            match.group(2))
+    use = re.search(r'^use "`path_in_stata\'/([^"]+)", clear$', text, re.M)
+    if not known.get("path_in_stata") or not use:
         return ""
-    path = Path(raw.group(1)) / use.group(1)
+    path = Path(known["path_in_stata"]) / use.group(1)
     return str(path) if path.is_file() else ""
 
 

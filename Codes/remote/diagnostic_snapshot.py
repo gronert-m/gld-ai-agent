@@ -243,7 +243,8 @@ def _metadata_files(repo: Path, run_id: str) -> tuple[list, list]:
                     if candidate.is_dir():
                         children.append(candidate)
         base = sorted(children)[-1] if children else survey
-        relative = "Work/harmonization-readiness/metadata/"
+        # The label reports are harmonization-prep's, in its own folder.
+        relative = "Work/harmonization-prep/"
         files = [_file(base, relative + name, metadata_only=True) for name in (
             "variable_completeness.json", "label-summary.md",
             "document_label_proposals.json")]

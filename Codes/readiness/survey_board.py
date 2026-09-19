@@ -3,8 +3,11 @@
 
 The board answers "where does each survey stand" for one survey or for a
 contributor root that holds many. It reads the run logs, the doc-review
-reports and the completeness reports. It makes no model call. It writes
-nothing into any survey. The only file it writes is board.md, into --out.
+reports and the completeness reports. The readiness logs and reports are
+in Work/harmonization-readiness. The label completeness reports and the
+prep log are harmonization-prep's, in Work/harmonization-prep. It makes
+no model call. It writes nothing into any survey. The only file it writes
+is board.md, into --out.
 
 The board reads three kinds of state, and it names each honestly:
 
@@ -38,6 +41,12 @@ import runlog  # noqa: E402
 # The same folder name run_readiness.OUT_DIRNAME declares. Spelled here so
 # an import of this module never runs run_readiness's setup code.
 OUT_DIRNAME = "harmonization-readiness"
+# harmonization-prep's own folder (prep_paths.PREP_DIRNAME), spelled here
+# for the same reason. A test holds the names together.
+PREP_DIRNAME = "harmonization-prep"
+# A file that only prep writes (prep_paths.PREP_MARKERS).
+PREP_MARKERS = ("dataset-classification.json", "assembly-plan.json",
+                "assembly.do", "label-summary.md")
 
 # A contributor root is two levels deep: root/<country>/<survey>. The cap
 # stops a walk into an unrelated deep tree.
@@ -121,6 +130,22 @@ def stale_work_note(survey: Path, work: Path) -> str:
     return ""
 
 
+def old_prep_note(work: Path) -> str:
+    """A note when prep outputs sit only in the old place.
+
+    Until 2026-09-19 prep wrote into Work/harmonization-readiness/metadata.
+    It writes into Work/harmonization-prep now, and the board reads the
+    label counts there. The old files stay, and the board says so.
+    """
+    def has(folder: Path) -> bool:
+        return any((folder / name).is_file() for name in PREP_MARKERS)
+
+    if has(work / PREP_DIRNAME) or not has(work / OUT_DIRNAME / "metadata"):
+        return ""
+    return (f"prep outputs only in the old place, Work/{OUT_DIRNAME}/metadata; "
+            f"run harmonization-prep again to write them in Work/{PREP_DIRNAME}")
+
+
 # --- reading one file, three honest outcomes ------------------------------
 
 def load_json(path: Path) -> tuple[str, dict[str, Any] | None]:
@@ -190,9 +215,10 @@ def actions_cell(docreview_dir: Path) -> str:
 def completeness_cell(metadata_dir: Path) -> str:
     """Unresolved label counts, summed across BOTH layouts.
 
-    One dataset puts the report at metadata/variable_completeness.json.
-    Several datasets put one report per dataset under
-    metadata/variable_completeness/<mirrored dataset path>/. A board that
+    The folder is harmonization-prep's own, Work/harmonization-prep. One
+    dataset puts the report at variable_completeness.json there. Several
+    datasets put one report per dataset under
+    variable_completeness/<mirrored dataset path>/. A board that
     reads only the flat file shows a multi-dataset survey as having no
     completeness data, so this reads both and sums counts["unresolved"].
     """
@@ -281,8 +307,12 @@ def waived_cell(doc_run: dict[str, Any] | None) -> str:
     return str(waived) if waived else "0"
 
 
-def newest_activity(metadata_dir: Path, docreview_dir: Path) -> str:
-    """The newest UTC "at" across the two logs, as a date.
+def newest_activity(metadata_dir: Path, docreview_dir: Path,
+                    prep_dir: Path | None = None) -> str:
+    """The newest UTC "at" across the logs, as a date.
+
+    The data log and the doc log of the readiness folder, and the prep log
+    of the prep folder when ``prep_dir`` is given.
 
     Log entries carry a reliable UTC stamp. Tree mtimes do not: sync
     clients rewrite them, and a whole-tree scan is slow over OneDrive. So
@@ -290,8 +320,11 @@ def newest_activity(metadata_dir: Path, docreview_dir: Path) -> str:
     report files only when both logs are absent. No survey-wide walk.
     """
     stamps: list[str] = []
-    for which in ("data", "doc"):
-        for entry in runlog.read_entries(metadata_dir / f"{which}_log.jsonl"):
+    logs = [metadata_dir / f"{which}_log.jsonl" for which in ("data", "doc")]
+    if prep_dir is not None:
+        logs.append(prep_dir / "prep_log.jsonl")
+    for log in logs:
+        for entry in runlog.read_entries(log):
             at = entry.get("at")
             if isinstance(at, str) and at:
                 stamps.append(at)
@@ -300,7 +333,7 @@ def newest_activity(metadata_dir: Path, docreview_dir: Path) -> str:
         return max(stamps)[:10]
     known = [
         metadata_dir / "data_check.json",
-        metadata_dir / "variable_completeness.json",
+        (prep_dir or metadata_dir) / "variable_completeness.json",
         metadata_dir / "waivers.json",
         docreview_dir / "doc_check_screen.json",
         docreview_dir / "proposed_actions.json",
@@ -326,6 +359,7 @@ def read_survey(survey: Path) -> dict[str, str]:
     out_root = work / OUT_DIRNAME
     metadata_dir = out_root / "metadata"
     docreview_dir = out_root / "docreview"
+    prep_dir = work / PREP_DIRNAME
 
     data_entries = list(runlog.read_entries(metadata_dir / "data_log.jsonl"))
     doc_entries = list(runlog.read_entries(metadata_dir / "doc_log.jsonl"))
@@ -337,11 +371,12 @@ def read_survey(survey: Path) -> dict[str, str]:
         "data": state_cell(data_run),
         "doc": state_cell(doc_run),
         "actions": actions_cell(docreview_dir),
-        "unresolved": completeness_cell(metadata_dir),
+        "unresolved": completeness_cell(prep_dir),
         "investigations": investigations_cell(metadata_dir),
         "waived": waived_cell(doc_run),
-        "activity": newest_activity(metadata_dir, docreview_dir),
-        "note": stale_work_note(survey, work),
+        "activity": newest_activity(metadata_dir, docreview_dir, prep_dir),
+        "note": "; ".join(note for note in (stale_work_note(survey, work),
+                                            old_prep_note(work)) if note),
     }
 
 

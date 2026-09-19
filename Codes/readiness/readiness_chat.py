@@ -34,10 +34,14 @@ from pathlib import Path
 
 import code_change
 import gld_settings
+import prep_paths
 import survey_tools as survey_tools_mod
 import ui
 import usage_ledger
 import wb_auth
+from short_paths import (display_path_text, durable_screen, durable_text,
+                         shown_as)
+from survey_paths import survey_folder_of
 
 MAX_REPORT_CHARS = 40_000
 # Where the mountable tool packs live. A module constant so a test can point
@@ -103,6 +107,17 @@ DATA_REPORTS = {
     "nesstar_conversion.md",
     "dataset_profiles.json",
     "manual_conversions.json",
+    # The investigation record an earlier chat wrote with the retired
+    # record_hypothesis and record_outcome verbs. Nothing writes it now,
+    # but an old record stays readable so no finding is lost.
+    "merge_investigations.json",
+    "merge_investigations.md",
+}
+# The label reports harmonization-prep writes into its own folder,
+# Work/harmonization-prep. The chat reads them there and nowhere else: a
+# copy in the old place, Work/harmonization-readiness/metadata, is from a
+# run before 2026-09-19 and is not read.
+PREP_REPORTS = {
     "variable_completeness.json",
     "variable_completeness.md",
     "variable_completeness.csv",
@@ -111,11 +126,6 @@ DATA_REPORTS = {
     "document_label_proposals.md",
     "apply_labels_FROM_DOCS_PROPOSED.do",
     "label-summary.md",
-    # The investigation record an earlier chat wrote with the retired
-    # record_hypothesis and record_outcome verbs. Nothing writes it now,
-    # but an old record stays readable so no finding is lost.
-    "merge_investigations.json",
-    "merge_investigations.md",
 }
 DOC_REPORTS = {
     "review_table.md",
@@ -140,7 +150,7 @@ harmonizer read those reports and act on them.
 Harmonization-prep counts the variables and the categories that carry a
 label and proposes VARIABLE labels from the survey's own documents. It
 builds no workbook. apply_label_proposals writes the accepted labels into
-a Stata do-file, Work/harmonization-readiness/labels/variable_labels.do,
+a Stata do-file, Work/harmonization-prep/labels/variable_labels.do,
 after a typed yes; it opens no dataset and saves none. Prep proposes no
 category label: a category with no label is counted and reported, and a
 person supplies the label. Read variable_completeness.json and
@@ -252,10 +262,14 @@ of a dataset, use describe_dataset and value_shapes. For a sneak peek at
 real rows, when the person wants one, use preview_rows. Do not open a
 dataset with read_document, search_document or inspect_file. Use another
 tool that sends values only when the question needs a value.
-read_run_log reads the survey's own memory as plain sentences, newest
-first: every run, waiver, decline, rename and conversion, with its reason.
-Use it for questions like "what happened on the last run" and "why is this
-file marked WA". survey_board renders one row per survey when the chat is
+read_run_log reads the survey's three logs as plain sentences, newest
+first. The data log and the doc log hold every readiness run, waiver,
+decline, rename and conversion, with its reason. Use them for questions
+like "what happened on the last run" and "why is this file marked WA".
+The prep log, in Work/harmonization-prep, holds the prep agent's records:
+the changes to the assembly plan, the keep rules, the assembly.do writes,
+the Stata runs, the label do-file writes and each yes or no to them. Use
+it for questions like "what keep rule did we type". survey_board renders one row per survey when the chat is
 rooted at a folder that holds many surveys; it writes nothing.
 Refreshing: rerun_check re-runs data-check (report-only), and
 run_doc_check re-runs the document check and reads back the fresh state.
@@ -562,8 +576,16 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                 survey_root: Path | None = None,
                 doc_dir: Path | None = None,
                 stage: str = "prep",
-                code_changes: bool = False):
+                code_changes: bool = False,
+                prep_dir: Path | None = None):
     """Tool schemas plus a dispatch function, scoped to the given folders.
+
+    ``data_dir`` is the readiness metadata folder. ``prep_dir`` is
+    harmonization-prep's own folder, Work/harmonization-prep, or the drive
+    alias a prep run reads it through: the label reports, the
+    classification, the assembly plan, assembly.do and the prep log are
+    there. Without it and with ``survey_root``, the survey's durable prep
+    folder is used.
 
     With ``survey_root`` set, the survey tools are added: read-only access to
     the files inside that folder, plus the proposals log. ``stage`` names the
@@ -594,20 +616,28 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
         except (OSError, RuntimeError):
             return False
 
+    durable_prep = (prep_paths.prep_folder(survey_folder_of(Path(survey_root)))
+                    if survey_root is not None else None)
+    if prep_dir is None and durable_prep is not None and durable_prep.is_dir():
+        prep_dir = durable_prep
     if data_dir:
         data_base = data_dir.resolve()
         for name in DATA_REPORTS:
             register(name, data_dir / name, data_base / name)
+    if prep_dir:
+        prep_base = Path(prep_dir).resolve()
+        for name in PREP_REPORTS:
+            register(name, Path(prep_dir) / name, prep_base / name)
         # A survey with several datasets gets its variable-completeness
         # reports one folder per dataset under variable_completeness/, so
         # register those files too, keyed by their relative path.
-        nested_root = data_dir / "variable_completeness"
-        if nested_root.is_dir() and nested_root.resolve() == data_base / "variable_completeness":
+        nested_root = Path(prep_dir) / "variable_completeness"
+        if nested_root.is_dir() and nested_root.resolve() == prep_base / "variable_completeness":
             for path in sorted(nested_root.rglob("*")):
-                relative = path.relative_to(data_dir)
-                if (path.is_file() and path.name in DATA_REPORTS
-                        and path.resolve() == data_base / relative):
-                    register(relative.as_posix(), path, data_base / relative)
+                relative = path.relative_to(prep_dir)
+                if (path.is_file() and path.name in PREP_REPORTS
+                        and path.resolve() == prep_base / relative):
+                    register(relative.as_posix(), path, prep_base / relative)
     if docs_dir:
         docs_base = docs_dir.resolve()
         for name in DOC_REPORTS:
@@ -750,17 +780,21 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
     if code_changes and stage != "readiness":
         # The code-change tools. They touch nothing until a tool is called.
         # The working copy must lie outside every folder of this survey.
+        # The prep agent records its consent in the prep log, in
+        # Work/harmonization-prep, beside the other prep outputs.
         code = code_change.CodeChangeTools(
-            avoid=tuple(p for p in (survey_root, data_dir, docs_dir, doc_dir)
+            avoid=tuple(p for p in (survey_root, data_dir, docs_dir, doc_dir,
+                                    prep_dir)
                         if p is not None),
-            metadata_dir=data_dir,
-            survey_id=(survey_tools_mod._survey_id_near(data_dir)
-                       if data_dir else ""))
+            metadata_dir=prep_dir or data_dir,
+            log_kind="prep" if prep_dir else "data",
+            survey_id=(survey_tools_mod._survey_id_near(prep_dir or data_dir)
+                       if (prep_dir or data_dir) else ""))
         tools = tools + code_change.tool_schemas()
     if survey_root is not None:
         survey = survey_tools_mod.SurveyTools(
             survey_root, metadata_dir=data_dir, docs_dir=docs_dir,
-            doc_dir=doc_dir,
+            doc_dir=doc_dir, prep_dir=prep_dir,
         )
         schemas = survey_tools_mod.tool_schemas()
         if stage == "readiness":
@@ -793,7 +827,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                 sys.path.insert(0, str(ASSEMBLY_DIR))
             import prep_tools as prep_tools_mod  # noqa: PLC0415
 
-            prep = prep_tools_mod.PrepTools(survey_root, metadata_dir=data_dir)
+            prep = prep_tools_mod.PrepTools(survey_root,
+                                            prep_dir=prep_dir or durable_prep)
             prep_names = frozenset(prep_tools_mod.TOOL_NAMES)
             tools = tools + prep_tools_mod.tool_schemas()
 
@@ -931,7 +966,30 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
         except Exception as exc:  # surfaced to the model, never crashes the chat
             return f"tool {name} failed: {type(exc).__name__}: {exc}"
 
-    return tools, dispatch
+    shown = _durable_view(prep_dir, durable_prep)
+    return tools, (lambda name, args: shown(dispatch(name, args)))
+
+
+def _durable_view(prep_dir: Path | None, durable_prep: Path | None):
+    """The function that shows a tool answer the way a person reads it.
+
+    The chat may read and write the prep folder through the drive alias of
+    a prep run. Every answer then names the durable Work/harmonization-prep
+    folder instead, and so does every path of a live alias in this process
+    (short_paths.durable_text). A prep folder that is not the durable one
+    under another name keeps its own name.
+    """
+    alias = (prep_dir is not None and durable_prep is not None
+             and str(prep_dir) != str(durable_prep)
+             and prep_paths.same_folder(prep_dir, durable_prep))
+
+    def shown(answer):
+        if not isinstance(answer, str):
+            return answer
+        text = durable_text(answer)
+        return (display_path_text(text, prep_dir, durable_prep) if alias
+                else text)
+    return shown
 
 
 # ---------------------------------------------------------------------------
@@ -1389,6 +1447,12 @@ def main() -> None:
     parser.add_argument("--data", type=Path, default=None,
                         help="the data-check metadata folder "
                              "(<survey>/Work/harmonization-readiness/metadata)")
+    parser.add_argument("--prep", type=Path, default=None,
+                        help="harmonization-prep's own folder "
+                             "(<survey>/Work/harmonization-prep), or the "
+                             "drive alias a prep run reads it through. "
+                             "With --survey and no --prep, the survey's own "
+                             "prep folder is used")
     parser.add_argument("--doc-dir", type=Path, default=None,
                         help="The survey Doc folder the pipeline run used, "
                              "so apply_proposed_action acts on the same one.")
@@ -1417,7 +1481,7 @@ def main() -> None:
     if not args.data and not args.docs and not args.survey:
         parser.error("give at least one of --data / --docs / --survey")
     for label, folder in (("--data", args.data), ("--docs", args.docs),
-                          ("--survey", args.survey)):
+                          ("--survey", args.survey), ("--prep", args.prep)):
         if folder and not folder.is_dir():
             parser.error(f"{label}: not a folder: {folder}")
 
@@ -1430,9 +1494,24 @@ def main() -> None:
     # chat as before, but the code-change tools need --stage prep by name.
     stage = args.stage or "prep"
     code_changes = args.stage == "prep"
+    # A prep run hands over its prep folder through the drive alias it
+    # holds. The alias serves this chat's reads and writes, and every line
+    # on the screen names the durable folder instead.
+    if args.prep and args.survey:
+        durable = prep_paths.prep_folder(survey_folder_of(args.survey))
+        if (str(args.prep) != str(durable)
+                and prep_paths.same_folder(args.prep, durable)):
+            with shown_as(args.prep, durable), durable_screen():
+                return _chat(args, stage, code_changes)
+    return _chat(args, stage, code_changes)
+
+
+def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
+    """The chat loop, with the tools of the given folders."""
     tools, dispatch = build_tools(args.data, args.docs, survey_root=args.survey,
                                   doc_dir=args.doc_dir, stage=stage,
-                                  code_changes=code_changes)
+                                  code_changes=code_changes,
+                                  prep_dir=args.prep)
     system_text = system_text_for(stage, bool(args.survey), code_changes)
 
     try:

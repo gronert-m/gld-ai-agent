@@ -32,7 +32,11 @@ The step runs in four parts.
      the type and leading-zero fixes and the renames. After each merge it
      writes the three _merge counts and the rows to the log on GLD_STEP
      lines, applies the keep rule the person typed, and drops _merge. It
-     ends with a save to the survey's durable Work folder.
+     opens with the GLD template's sections 1.1 and 1.2, with the
+     survey's own folders in the template's locals, and every raw file is
+     read as "`path_in_stata'/<file>.dta" (``template_locals.py``). It
+     ends with a save to "`path_prep'/assembly", the survey's durable
+     Work/harmonization-prep/assembly folder.
   4. STATA. After a typed yes, Stata runs assembly.do once as a check run
      that saves nothing. The pipeline reads the counts back from the log
      (``stata_run.py``), shows them, and asks the person to TYPE what to
@@ -65,6 +69,8 @@ import key_columns
 import key_tools
 import link_evidence
 import stata_run
+import template_locals
+from short_paths import durable_text, resolved
 
 HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
@@ -72,12 +78,14 @@ CODES = HERE.parent
 JSON_NAME = "assembly-plan.json"
 MD_NAME = "assembly-plan.md"
 DO_NAME = "assembly.do"
-# The name Stata saves the assembled dataset under, in the durable Work
-# folder (stata_run.durable_save_dir).
+# The name Stata saves the assembled dataset under, in the durable
+# Work/harmonization-prep/assembly folder (stata_run.durable_save_dir).
 DATA_NAME = stata_run.DATA_NAME
-# The files of this step in the metadata folder. assembled.dta is in the
-# list for one reason: the pandas run of an older version saved it there,
-# and a stale copy would read as current. Nothing writes it there now.
+# The files of this step in the prep folder, Work/harmonization-prep.
+# assembled.dta is in the list for one reason: the pandas run of an older
+# version saved it beside the reports, and a stale copy would read as
+# current. Nothing writes it there now: Stata saves it one level down, in
+# the assembly folder.
 OUTPUT_NAMES = (JSON_NAME, MD_NAME, DO_NAME, DATA_NAME)
 
 # What the plan expects one step to do to the row count.
@@ -1280,15 +1288,6 @@ def _using_names(number: int, columns: list[str]) -> dict[str, str]:
     return names
 
 
-def _quoted(path: Path | str) -> str:
-    """A folder as the do-file names it: absolute, with forward slashes.
-
-    Stata runs in the scratch folder, so a relative folder would point
-    somewhere else there.
-    """
-    return Path(path).absolute().as_posix()
-
-
 def _count(expression: str) -> str:
     """A Stata count as whole-number text, however large it is."""
     return f'string({expression}, "%20.0f")'
@@ -1298,31 +1297,42 @@ def do_file_text(plan: dict, stata_dir: Path, save_dir: Path,
                  survey_id: str = "", stamp: str = "") -> str:
     """The Stata do-file that runs the plan, step by step.
 
-    One comment per step, saying what it does and why. The keys and the
-    order are the plan's. Each step writes its counts to the log on a
-    GLD_STEP line, and each merge applies its keep rule before it drops
-    _merge. The last line saves the assembled dataset in ``save_dir``,
-    which is the survey's durable Work folder. The lines right before it
-    create that folder, so a person can run the file by hand before any
-    final run did (``stata_run.mkdir_lines``).
+    It opens with the GLD template's section 1.1 and section 1.2, filled
+    in with the survey's real folders, with the template's local names in
+    the template's order (``template_locals``). Section 1.3 follows: the
+    path_prep local, then one comment per step, saying what it does and
+    why, and the step's code. Every raw file is read as
+    "`path_in_stata'/<file>.dta". The keys and the order are the plan's.
+    Each step writes its counts to the log on a GLD_STEP line, and each
+    merge applies its keep rule before it drops _merge. The last line
+    saves the assembled dataset in "`path_prep'/assembly", which is
+    ``save_dir``, the survey's durable Work/harmonization-prep/assembly.
+    The lines right before it create that folder, so a person can run the
+    file by hand before any final run did (``stata_run.mkdir_lines``).
+    A harmonizer can paste section 1.3 into a template do-file unchanged.
     """
     stamp = stamp or datetime.now().strftime("%Y-%m-%d %H:%M")
     master = plan.get("master") or ""
+    section, prep_lines, work = template_locals.lines(stata_dir, save_dir)
     lines = [
         "* " + "=" * 68,
         f"* assembly.do - {survey_id or 'this survey'}",
         f"* Written by harmonization-prep on {stamp}.",
-        "* It holds the assembly plan: every append and merge, in plan",
-        "* order, with the plan's keys. Each step writes its counts to the",
-        "* log on a line that starts with GLD_STEP. After each merge it",
-        "* counts _merge == 1, 2 and 3, applies the keep rule the person",
-        "* typed, and drops _merge. Stata saves the assembled dataset in",
-        "* the survey's Work folder, and first creates that folder when it",
-        "* is missing.",
+        "* Sections 1.1 and 1.2 are the GLD harmonization template's, with",
+        "* this survey's folders. Section 1.3 holds the assembly plan: every",
+        "* append and merge, in plan order, with the plan's keys. Each step",
+        "* writes its counts to the log on a line that starts with GLD_STEP.",
+        "* After each merge it counts _merge == 1, 2 and 3, applies the keep",
+        "* rule the person typed, and drops _merge. Stata saves the assembled",
+        "* dataset in the survey's Work/harmonization-prep/assembly folder,",
+        "* and first creates that folder when it is missing.",
         "* " + "=" * 68,
         "",
-        f'local raw "{_quoted(stata_dir)}"',
-        f'local out "{_quoted(save_dir)}"',
+        *section,
+        "",
+        template_locals.HEAD_13,
+        "",
+        *prep_lines,
         "",
     ]
     if not master:
@@ -1336,7 +1346,7 @@ def do_file_text(plan: dict, stata_dir: Path, save_dir: Path,
     lines += [
         f"* The master is {master}. Its key is "
         + (" ".join(plan.get("master_key") or []) or "(none)") + ".",
-        f'use "`raw\'/{master}", clear',
+        f'use "`path_in_stata\'/{master}", clear',
         f'display "GLD_MASTER ROWS " {_count("_N")}',
         "",
     ]
@@ -1365,7 +1375,7 @@ def do_file_text(plan: dict, stata_dir: Path, save_dir: Path,
               "* Stata creates the output folder when it is missing, one "
               "level per line.",
               "* capture hides the error of a level that exists.",
-              *stata_run.mkdir_lines(save_dir),
+              *stata_run.mkdir_lines(work),
               stata_run.FINAL_SAVE, ""]
     return "\n".join(lines)
 
@@ -1531,7 +1541,7 @@ def _do_step(step: dict) -> list[str]:
     if fixes or both or renamed or dropped or unfilled:
         lines.append(f"tempfile using{number}")
         lines.append("preserve")
-        lines.append(f'use "`raw\'/{step["input"]}", clear')
+        lines.append(f'use "`path_in_stata\'/{step["input"]}", clear')
         if dropped or unfilled:
             lines.append("drop " + " ".join(dropped + unfilled))
         if renamed:
@@ -1546,7 +1556,7 @@ def _do_step(step: dict) -> list[str]:
             lines.append(_tostring(fix))
         source = f"\"`using{number}'\""
     else:
-        source = f'"`raw\'/{step["input"]}"'
+        source = f'"`path_in_stata\'/{step["input"]}"'
     if step["operation"] == "append":
         lines.append("local gld_rows = _N")
         lines.append(f"append using {source}")
@@ -2431,15 +2441,22 @@ def _keep_rule_lines(result: dict, outcome: dict | None) -> list[str]:
 
 
 def write_reports(result: dict, out_dir: Path) -> dict[str, Path]:
+    """Write assembly-plan.json and assembly-plan.md into ``out_dir``.
+
+    ``out_dir`` may be a drive alias of the prep folder. Every path the two
+    files name is the durable one (``durable_text``), because the files
+    outlive the alias.
+    """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     written: dict[str, Path] = {}
     json_path = out_dir / JSON_NAME
-    json_path.write_text(json.dumps(result, indent=2, default=str),
+    json_path.write_text(durable_text(json.dumps(result, indent=2,
+                                                 default=str)),
                          encoding="utf-8")
     written["json"] = json_path
     md_path = out_dir / MD_NAME
-    md_path.write_text(_markdown(result), encoding="utf-8")
+    md_path.write_text(durable_text(_markdown(result)), encoding="utf-8")
     written["md"] = md_path
     return written
 
@@ -2447,8 +2464,8 @@ def write_reports(result: dict, out_dir: Path) -> dict[str, Path]:
 def remove_stale_outputs(out_dir: Path) -> list[str]:
     """Remove this step's files from an earlier run. Returns what went.
 
-    An assembled.dta that an older version saved in the metadata folder
-    goes too. A dataset left by an earlier run reads as today's, and it
+    An assembled.dta that an older version saved beside the reports goes
+    too. A dataset left by an earlier run reads as today's, and it
     can hold datasets the survey no longer has.
     """
     out_dir = Path(out_dir)
@@ -2598,8 +2615,10 @@ def stata_run_lines(plan: dict, do_path: Path, do_text: str, *,
             "RUN assembly.do IN STATA again, as a check run with the keep "
             "rules typed so far" if recount else
             "RUN assembly.do IN STATA as a check run")
+    # durable_text: the panel names the survey's real folder. A drive
+    # alias that serves Python's own reads during the run is never shown.
     lines = [f"{head} for {survey_id or 'this survey'}:",
-             f"  do-file: {do_path}",
+             f"  do-file: {durable_text(do_path)}",
              f"  sha256 : {digest}", ""]
     for step in plan.get("steps") or []:
         keep = step_keep(step)
@@ -2621,7 +2640,8 @@ def stata_run_lines(plan: dict, do_path: Path, do_text: str, *,
         "_merge == 3 and the rows after it. No data value is read.",
     ]
     if save_path:
-        lines += [f"  Stata saves the assembled dataset to {save_path}.",
+        lines += [f"  Stata saves the assembled dataset to "
+                  f"{durable_text(save_path)}.",
                   "  An earlier file of that name is removed first. Python "
                   "writes no dataset."]
     elif recount:
@@ -2738,7 +2758,11 @@ def run_in_stata(plan: dict, stata, do_path: Path, *, survey_id: str,
     if not confirm(stata_run_lines(plan, do_path, do_text,
                                    survey_id=survey_id, keys=keys)):
         return state
-    check = _outcome_record(stata_run.run_do_file(stata, do_text), plan)
+    # The folders the do-file must name: the survey's Data/Stata folder,
+    # and the durable Work/harmonization-prep above the save folder.
+    folders = {"stata_dir": stata_dir, "prep_dir": save_path.parent.parent}
+    check = _outcome_record(stata_run.run_do_file(stata, do_text, **folders),
+                            plan)
     state["check_run"] = check
     state["check_runs"] = 1
     first = check
@@ -2771,8 +2795,8 @@ def run_in_stata(plan: dict, stata, do_path: Path, *, survey_id: str,
                 state["stopped_at_step"] = step["n"]
                 state["recount_declined"] = True
                 return state
-            check = _outcome_record(stata_run.run_do_file(stata, do_text),
-                                    plan)
+            check = _outcome_record(stata_run.run_do_file(stata, do_text,
+                                                          **folders), plan)
             state["check_run"] = check
             state["check_runs"] += 1
             if not check["ok"]:
@@ -2813,7 +2837,8 @@ def run_in_stata(plan: dict, stata, do_path: Path, *, survey_id: str,
         state["status"] = "keep_chosen"
         return state
     final = _outcome_record(stata_run.run_do_file(stata, do_text,
-                                                  save_to=save_path), plan)
+                                                  save_to=save_path,
+                                                  **folders), plan)
     state["final_run"] = final
     if final["ok"]:
         state["status"] = "saved"
@@ -2851,10 +2876,13 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
     returns whether Stata may run; it is asked before each run.
     ``ask(prompt)`` reads the keep rule a person types after each merge.
 
-    ``save_dir`` is where Stata saves the assembled dataset. It is the
-    survey's durable Work folder (``stata_run.durable_save_dir``), found
-    from the survey folder when it is not given, and never ``out_dir``,
-    which may be a short drive alias.
+    ``out_dir`` is the prep folder, Work/harmonization-prep, where the
+    plan, the reports and assembly.do go. It may be a short drive alias
+    that serves Python's own writes during the run. ``save_dir`` is where
+    Stata saves the assembled dataset: the survey's durable
+    Work/harmonization-prep/assembly (``stata_run.durable_save_dir``),
+    found from the survey folder when it is not given. It is never on
+    the alias.
 
     ``session`` is the key session the runner was built around. The
     runner needs the session's tools before the first request, so a
@@ -2927,14 +2955,22 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
     _copy_plan(plan, result)
 
     if save_dir is None:
+        # Without a survey folder, the prep folder itself holds the
+        # assembly folder, by its durable name.
         save_dir = (stata_run.durable_save_dir(root) if root
-                    else out_dir.parent / stata_run.SAVE_FOLDERS[-1])
+                    else Path(durable_text(out_dir))
+                    / stata_run.SAVE_FOLDERS[-1])
     save_dir = Path(save_dir)
-    result["save_dir"] = str(save_dir)
+    result["save_dir"] = durable_text(save_dir)
+    # The raw folder in the resolved spelling, which is the spelling of
+    # the save folder too. The do-file's path_in_stata and the guard's
+    # check of it then read the same text.
+    raw_dir = resolved(stata_dir)
     do_path = out_dir / DO_NAME
-    do_path.write_text(do_file_text(plan, Path(stata_dir), save_dir,
+    do_path.write_text(do_file_text(plan, raw_dir, save_dir,
                                     survey_id), encoding="utf-8")
-    result["do_file"] = str(do_path)
+    # out_dir may be a drive alias. The report names the durable path.
+    result["do_file"] = durable_text(do_path)
 
     outcome = None
     if not plan["steps"]:
@@ -2965,7 +3001,7 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
 
         state = run_in_stata(
             plan, stata, do_path, survey_id=survey_id,
-            save_path=save_dir / DATA_NAME, stata_dir=Path(stata_dir),
+            save_path=save_dir / DATA_NAME, stata_dir=raw_dir,
             confirm=confirm, ask=ask, say=say, roles=roles,
             show_table=show_table, keys=agent["datasets"])
         _copy_plan(plan, result)

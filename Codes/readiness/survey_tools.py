@@ -757,7 +757,8 @@ class SurveyTools:
 
     def __init__(self, survey_root: Path, metadata_dir: Path | None = None,
                  docs_dir: Path | None = None,
-                 doc_dir: Path | None = None) -> None:
+                 doc_dir: Path | None = None,
+                 prep_dir: Path | None = None) -> None:
         self.root = Path(survey_root).resolve()
         self._logs: dict[str, object] = {}
         if not self.root.is_dir():
@@ -765,7 +766,12 @@ class SurveyTools:
         # These are caller-supplied report roots, including prep's temporary
         # Windows drive. Preserve that spelling for I/O; model-supplied
         # survey paths still pass the canonical confinement check in _inside.
+        # metadata_dir is the readiness folder. prep_dir is harmonization-
+        # prep's own folder, Work/harmonization-prep, where the label
+        # proposals are read and the label do-file is written. Without it,
+        # the survey's durable prep folder is used.
         self.metadata_dir = Path(metadata_dir).absolute() if metadata_dir else None
+        self.prep_dir = Path(prep_dir).absolute() if prep_dir else None
         self.docs_dir = Path(docs_dir).absolute() if docs_dir else None
         # The Doc folder the pipeline run actually used, when the caller
         # names it. _doc_dir() guesses otherwise, and a container with a
@@ -2135,31 +2141,82 @@ class SurveyTools:
         return label_dofile
 
     def _label_dofile_path(self) -> Path:
-        """Work/harmonization-readiness/labels/variable_labels.do.
+        """Work/harmonization-prep/labels/variable_labels.do.
 
         In the survey's durable Work folder, found from the survey folder.
-        It is never the metadata folder, which sits on prep's short drive
-        alias on Windows, a drive that is gone after the run.
+        It is never on prep's short drive alias on Windows, a drive that is
+        gone after the run.
         """
         import stata_exec  # noqa: PLC0415 - the Work folder rule
 
         work = stata_exec._work_path(survey_folder_of(self.root))
         return self._label_dofile_module().dofile_path(work)
 
+    def _prep_folder(self) -> Path:
+        """The prep folder the label reports are read from.
+
+        The folder the chat was given, which may be prep's drive alias, or
+        else the survey's durable Work/harmonization-prep.
+        """
+        if self.prep_dir is not None:
+            return self.prep_dir
+        import prep_paths  # noqa: PLC0415
+
+        return prep_paths.prep_folder(survey_folder_of(self.root))
+
+    def _prep_log_old_place(self, answer: str) -> str:
+        """``answer``, and where the older prep entries are, for an old-place
+        survey.
+
+        Before 2026-09-19 prep wrote its outputs into the readiness
+        metadata folder and its entries into the data log. A survey whose
+        prep outputs are only in that old place gets the plain old-place
+        sentence and a pointer to the data log. Any other survey gets
+        ``answer`` as it is.
+        """
+        import prep_paths  # noqa: PLC0415
+
+        old_place = prep_paths.old_place_sentence(
+            prep_paths.prep_folder(survey_folder_of(self.root)),
+            self._prep_folder())
+        if not old_place:
+            return answer
+        return (f"{answer.split('.')[0]}. {old_place} Before prep moved to "
+                "its own folder, it recorded its entries in the data log, "
+                "so read_run_log with data shows them.")
+
+    def _prep_log(self):
+        """The prep log, in the prep folder, or None. One per session."""
+        try:
+            if "prep" not in self._logs:
+                self._logs["prep"] = runlog.RunLog(self._prep_folder(), "prep",
+                                                   self._survey_id())
+            return self._logs["prep"]
+        except Exception:
+            return None
+
     def _label_proposal_menu(self):
         """The numbered label proposals the do-file can take, and the held back.
 
-        Built by label_dofile.offer from prep's reports: the model's
-        proposals and the exact recoveries of the label check. A model
-        proposal is offered only for a variable the label check found
-        with no label, so a number always names a label for a variable
-        the dataset holds. The order is fixed.
+        Built by label_dofile.offer from prep's reports in the prep folder:
+        the model's proposals and the exact recoveries of the label check.
+        A model proposal is offered only for a variable the label check
+        found with no label, so a number always names a label for a
+        variable the dataset holds. The order is fixed. A survey whose
+        label reports are only in the old place gets the plain sentence
+        that says so.
         """
-        if self.metadata_dir is None:
-            return None, [], _NO_LOG_HOME
+        folder = self._prep_folder()
         menu, held = self._label_dofile_module().offer(
-            sorted(self.metadata_dir.rglob("document_label_proposals.json")),
-            sorted(self.metadata_dir.rglob("variable_completeness.json")))
+            sorted(folder.rglob("document_label_proposals.json")),
+            sorted(folder.rglob("variable_completeness.json")))
+        if not menu:
+            import prep_paths  # noqa: PLC0415
+
+            old_place = prep_paths.old_place_sentence(
+                prep_paths.prep_folder(survey_folder_of(self.root)), folder)
+            if old_place:
+                return None, [], old_place
         return menu, held, None
 
     def apply_label_proposals(self, numbers="", confirm=input) -> str:
@@ -2167,9 +2224,10 @@ class SurveyTools:
 
         With no numbers: the numbered listing, read-only. With numbers
         ("1,3", "1-4", or "all"): the chosen labels go into
-        Work/harmonization-readiness/labels/variable_labels.do behind one
+        Work/harmonization-prep/labels/variable_labels.do behind one
         typed yes, one ``label variable`` line per label. The tool opens
-        no dataset and saves none; a second write replaces the file.
+        no dataset and saves none; a second write replaces the file. The
+        consent and the decline go into the prep log.
         """
         menu, held, problem = self._label_proposal_menu()
         if problem:
@@ -2221,13 +2279,16 @@ class SurveyTools:
               if target.exists() else []),
         ])
         answer = confirm("  Type yes to write the chosen labels: ")
+        log = self._prep_log()
         if not ui.is_yes(str(answer).strip().lower()):
-            self._record_decline(
-                f"write {len(picked)} chosen label(s) into {name}", "Data/x")
+            if log is not None:
+                log.record("consent", actor="person", outcome="declined",
+                           answer="no",
+                           question=(f"write {len(picked)} chosen label(s) "
+                                     f"into {name}")[:120])
             return ("the person at the keyboard did not confirm; "
                     "nothing was written.")
         outcome = self._label_dofile_module().write(target, picked)
-        log = self._run_log("Data/x")
         if log is not None:
             log.record("consent", actor="person via chat", answer="yes",
                        question=(f"write {len(picked)} chosen label(s) "
@@ -2523,20 +2584,29 @@ class SurveyTools:
         """The survey's run log as plain sentences, newest first. Read-only.
 
         Each line is runlog.sentence over one jsonl entry, so the words
-        match data_log.md and doc_log.md exactly, gate state words
-        included. The jsonl is safe to read while a run appends to it:
+        match data_log.md, doc_log.md and prep_log.md exactly, gate state
+        words included. The data log and the doc log are in the readiness
+        metadata folder. The prep log is in the prep folder,
+        Work/harmonization-prep, so it is read with no metadata folder
+        too. The jsonl is safe to read while a run appends to it:
         read_entries skips a partial line.
         """
-        if self.metadata_dir is None:
-            return "no metadata folder was given, so there is no log to read."
         which = str(which or "").strip().lower()
         if which not in runlog.KINDS:
             return "give one of: " + ", ".join(sorted(runlog.KINDS)) + "."
-        entries = list(runlog.read_entries(
-            self.metadata_dir / f"{which}_log.jsonl"))
+        if which == "prep":
+            folder = self._prep_folder()
+        elif self.metadata_dir is None:
+            return "no metadata folder was given, so there is no log to read."
+        else:
+            folder = self.metadata_dir
+        entries = list(runlog.read_entries(folder / f"{which}_log.jsonl"))
         if not entries:
-            return (f"the {which} log has no entries yet. Nothing has "
-                    "been recorded for this survey.")
+            answer = (f"the {which} log has no entries yet. Nothing has "
+                      "been recorded for this survey.")
+            if which == "prep":
+                answer = self._prep_log_old_place(answer)
+            return answer
         try:
             count = (int(last_n) if last_n is not None
                      else RUN_LOG_DEFAULT_ENTRIES)
@@ -4273,20 +4343,29 @@ def tool_schemas() -> list[dict]:
         },
         {
             "name": "read_run_log",
-            "description": "Read the survey's run log as plain sentences, "
-                           "newest first: the data log or the doc log, "
-                           "the same words data_log.md and doc_log.md "
-                           "carry. Use it for questions like 'what "
-                           "happened on the last run' and 'why is this "
-                           "file marked WA': every run, waiver, decline, "
-                           "rename and conversion is in here with its "
-                           "reason. Read-only and free.",
+            "description": "Read one of the survey's run logs as plain "
+                           "sentences, newest first, in the same words "
+                           "data_log.md, doc_log.md and prep_log.md carry. "
+                           "The data log and the doc log hold the "
+                           "readiness records: every run, waiver, decline, "
+                           "rename and conversion, with its reason. Use "
+                           "them for questions like 'what happened on the "
+                           "last run' and 'why is this file marked WA'. "
+                           "The prep log, in Work/harmonization-prep, "
+                           "holds the prep agent's records: the changes to "
+                           "the assembly plan, the keep rules, the "
+                           "assembly.do writes, the Stata runs, the label "
+                           "do-file writes and each yes or no to them. Use "
+                           "it for questions like 'what keep rule did we "
+                           "type' and 'did the last Stata run save'. "
+                           "Read-only and free.",
             "input_schema": {
                 "type": "object",
                 "properties": {
                     "which": {"type": "string",
-                              "enum": ["data", "doc"],
-                              "description": "which log to read"},
+                              "enum": ["data", "doc", "prep"],
+                              "description": "which log to read: data, "
+                                             "doc or prep"},
                     "last_n": {"type": "integer",
                                "description": "how many entries, newest "
                                               f"first; default "
@@ -4335,7 +4414,7 @@ def tool_schemas() -> list[dict]:
             "name": "apply_label_proposals",
             "description": "List the variable label proposals for this "
                            "survey, or write a chosen subset into a Stata "
-                           "do-file, Work/harmonization-readiness/labels/"
+                           "do-file, Work/harmonization-prep/labels/"
                            "variable_labels.do. Call with no numbers to see "
                            "the numbered list; call with numbers like 1-3,7 "
                            "or all to write those labels behind one typed "

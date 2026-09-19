@@ -12,7 +12,7 @@ label.
 
 So this command does not run inside readiness, and it does not re-run
 readiness either. It reads readiness's OWN LOGS, data_log.jsonl and
-doc_log.jsonl in the survey's existing metadata folder, for the last
+doc_log.jsonl in the survey's Work/harmonization-readiness/metadata, for the last
 recorded state of data-check and doc-review. Both must be clean, or it
 refuses and says which one is not, because there is no point checking
 the labels of a dataset that is still going to be converted, or labelling
@@ -41,7 +41,7 @@ The steps, in order:
      Stata, each behind a typed yes. Its variable_profile tool gives the
      variable profile of one dataset on demand, and its
      apply_label_proposals tool writes the accepted variable labels into
-     Work/harmonization-readiness/labels/variable_labels.do after a typed
+     Work/harmonization-prep/labels/variable_labels.do after a typed
      yes. Pass --chat-only to open it again later on a survey that
      already has the reports, without running a single step.
 
@@ -49,8 +49,19 @@ This command builds no variable profile workbook and writes no label into
 one. The owner removed that step on 2026-09-18: no agent read the
 workbook, and the agent's tools give the same numbers on demand.
 
-It writes into the SAME metadata folder harmonization-readiness uses, so
-both commands share one data log and one doc log per survey.
+ONE FOLDER FOR PREP. Every file this command and its agent write goes
+into the survey's durable Work/harmonization-prep folder (prep_paths.py):
+the reports, assembly.do, the prep log, the Stata logs and scratch, the
+assembled dataset in assembly/ and the label do-file in labels/. The
+readiness outputs stay in Work/harmonization-readiness, and this command
+only reads them there, for the gate. Until 2026-09-19 prep wrote into
+Work/harmonization-readiness/metadata. It never moves or deletes a file
+there, and --chat-only says so when a survey has prep outputs only there.
+
+On Windows a survey path can pass 260 characters, so the prep folder gets
+a temporary drive alias (short_paths.py) for Python's own reads and writes
+during the run. The alias is never shown and never written into a file:
+every path on the screen and in every file names the durable folder.
 """
 from __future__ import annotations
 
@@ -68,7 +79,10 @@ sys.path.insert(0, str(HERE))
 import runlog  # noqa: E402
 import ui  # noqa: E402
 from label_summary import LabelSummary  # noqa: E402
-from short_paths import ShortPathError, display_path_text, short_output_path  # noqa: E402
+from prep_paths import PREP_DIRNAME, old_place_sentence  # noqa: E402
+from short_paths import (  # noqa: E402
+    ShortPathError, durable_screen, durable_text, short_output_path, shown_as,
+)
 from survey_paths import survey_folder_of  # noqa: E402
 from survey_tools import PREVIEW_COLS, PREVIEW_ROWS  # noqa: E402
 from wb_auth import NO_TEAM_SENTENCE  # noqa: E402
@@ -275,7 +289,7 @@ def classification_module():
 
 
 def classify_the_datasets(survey: Path, stata_dir: Path | None,
-                          metadata_dir: Path, backend: str | None,
+                          prep_dir: Path, backend: str | None,
                           args: argparse.Namespace) -> dict | None:
     """Name every dataset, mark one master, and print the table.
 
@@ -289,7 +303,7 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
     # left on disk reads as today's table, and it can name datasets this
     # survey no longer holds.
     try:
-        _remove_current_outputs(metadata_dir, CLASSIFICATION_OUTPUTS)
+        _remove_current_outputs(prep_dir, CLASSIFICATION_OUTPUTS)
     except OSError as exc:
         name = Path(getattr(exc, "filename", "") or "").name
         print(f"   The classification table from an earlier run could not "
@@ -325,7 +339,7 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
                   f"could not start: {type(exc).__name__}")
         return None
     try:
-        result = module.run(survey, stata_dir, metadata_dir, adapter)
+        result = module.run(survey, stata_dir, prep_dir, adapter)
     except Exception as exc:  # noqa: BLE001 - reported, never a crash
         print(f"   dataset classification FAILED: {type(exc).__name__}: {exc}")
         board_row("FAIL", "dataset classification",
@@ -349,15 +363,16 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
 # the assembly step
 # ---------------------------------------------------------------------------
 
-# The files the assembly step leaves in the metadata folder, named here as
+# The files the assembly step leaves in the prep folder, named here as
 # well as in the step itself, for the same reason the classification
 # outputs are: a run that skips the step still has to remove them, and
 # that has to work when the step's own module will not import. A test
 # holds the two lists together. assembled.dta is in the list because an
-# older version saved it there from Python; nothing writes it there now.
+# older version saved it beside the reports from Python; nothing writes it
+# there now.
 ASSEMBLY_OUTPUTS = ("assembly-plan.json", "assembly-plan.md", "assembly.do",
                     "assembled.dta")
-# The folder, under the durable Work output root, where Stata saves the
+# The folder, under the durable prep folder, where Stata saves the
 # assembled dataset (stata_run.SAVE_FOLDERS). A test holds the two
 # together.
 ASSEMBLY_SAVE_FOLDER = "assembly"
@@ -477,17 +492,18 @@ def assembly_row(result: dict) -> tuple[str, str]:
 
 
 def assemble_the_datasets(survey: Path, stata_dir: Path | None,
-                          metadata_dir: Path, backend: str | None,
+                          prep_dir: Path, backend: str | None,
                           args: argparse.Namespace,
                           classification: dict | None) -> None:
     """Find the keys, build the plan, write the do-file, and run it in Stata.
 
-    Stata saves the assembled dataset in the survey's durable Work
-    folder, found from the survey folder. It is never ``metadata_dir``,
-    which sits on the short drive alias when prep runs on one.
+    ``prep_dir`` is the prep folder, Work/harmonization-prep, and it
+    may sit on the short drive alias. Stata saves the assembled dataset in
+    the durable Work/harmonization-prep/assembly, found from the survey
+    folder, never on the alias.
     """
     try:
-        _remove_current_outputs(metadata_dir, ASSEMBLY_OUTPUTS)
+        _remove_current_outputs(prep_dir, ASSEMBLY_OUTPUTS)
     except OSError as exc:
         name = Path(getattr(exc, "filename", "") or "").name
         print(f"   The assembly plan from an earlier run could not be "
@@ -558,7 +574,7 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
     stata = (module.stata_run.GuardedStata(survey, exe, stata_dir=stata_dir)
              if exe else None)
     try:
-        result = module.run(survey.name, stata_dir, metadata_dir,
+        result = module.run(survey.name, stata_dir, prep_dir,
                             classification, runner, confirm=confirm,
                             ask=ask, stata=stata, save_dir=save_dir,
                             reader=reader, session=session,
@@ -579,7 +595,7 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
               format_elapsed(time.perf_counter() - started))
 
 
-def prep_agent_lines(metadata_dir: Path) -> list[str]:
+def prep_agent_lines(prep_dir: Path) -> list[str]:
     """What the prep agent can do, said before it opens.
 
     A pure function so the words can be tested without a survey, a model
@@ -589,7 +605,7 @@ def prep_agent_lines(metadata_dir: Path) -> list[str]:
     """
     present = [name for name in ("dataset-classification.json",
                                  "assembly-plan.json")
-               if (Path(metadata_dir) / name).is_file()]
+               if (Path(prep_dir) / name).is_file()]
     lines = [
         "OPEN the harmonization-prep agent over what this command wrote.",
         "",
@@ -631,8 +647,8 @@ def prep_agent_lines(metadata_dir: Path) -> list[str]:
         "  assembly.do, and run assembly.do in Stata. Stata does every merge",
         "  and saves the assembled dataset; Python saves no dataset.",
         "  apply_label_proposals writes the variable labels you accept into",
-        "  labels/variable_labels.do, a do-file that opens and saves no",
-        "  dataset.",
+        "  Work/harmonization-prep/labels/variable_labels.do, a do-file that",
+        "  opens and saves no dataset.",
         "  Every change prints first and waits for a typed yes of its own,",
         "  and each one is written to the run log. Nothing is deleted.",
         "",
@@ -654,24 +670,35 @@ def prep_agent_lines(metadata_dir: Path) -> list[str]:
 
 def build_chat_command(metadata_dir: Path, docreview_dir: Path, survey: Path,
                        provider: str = "company", *,
-                       stage: str = "prep") -> list[str]:
+                       stage: str = "prep",
+                       prep_dir: Path | None = None) -> list[str]:
     """The prep agent's command line. The World Bank gateway is its only
-    route, so ``provider`` can only be "company"."""
+    route, so ``provider`` can only be "company".
+
+    ``metadata_dir`` and ``docreview_dir`` are the readiness folders, each
+    passed when it exists. ``prep_dir`` is the prep folder the chat reads
+    and writes through, which may be the drive alias of the run. The chat
+    shows every path under it as the durable prep folder.
+    """
     if provider != "company":
         raise ValueError(f"unknown provider: {provider!r}. The only model "
                          "route is the World Bank gateway (company).")
-    command = [sys.executable, str(HERE / "readiness_chat.py"),
-               "--data", str(metadata_dir), "--survey", str(survey),
-               "--provider", "company", "--stage", stage]
+    command = [sys.executable, str(HERE / "readiness_chat.py")]
+    if Path(metadata_dir).is_dir():
+        command += ["--data", str(metadata_dir)]
+    command += ["--survey", str(survey), "--provider", "company",
+                "--stage", stage]
+    if prep_dir is not None and Path(prep_dir).is_dir():
+        command += ["--prep", str(prep_dir)]
     if docreview_dir.is_dir():
         command += ["--docs", str(docreview_dir)]
     return command
 
 
-def _remove_current_outputs(metadata_dir: Path, names) -> None:
+def _remove_current_outputs(prep_dir: Path, names) -> None:
     """Invalidate only replaceable results; keep caches and append-only logs."""
     for name in names:
-        (Path(metadata_dir) / name).unlink(missing_ok=True)
+        (Path(prep_dir) / name).unlink(missing_ok=True)
 
 
 def _find_stata_dir(survey: Path) -> Path | None:
@@ -740,7 +767,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-install", action="store_true",
                         help="fail on a missing package instead of installing it")
     parser.add_argument("--no-short-paths", action="store_true",
-                        help="disable the temporary Windows output-folder drive alias")
+                        help="disable the temporary Windows drive alias of "
+                             "the prep folder")
     # One choice left. The option stays so a command line that already
     # says --provider company keeps working.
     parser.add_argument("--provider", choices=("company",),
@@ -756,7 +784,7 @@ def main(argv: list[str] | None = None) -> int:
                          "the agent. variable_profile gives the variable "
                          "profile of a dataset, and apply_label_proposals "
                          "writes the accepted labels into "
-                         "labels/variable_labels.do.")
+                         "Work/harmonization-prep/labels/variable_labels.do.")
     if args.chat_only and args.no_chat:
         parser.error("--chat-only cannot be combined with --no-chat")
     survey = args.survey_dir.resolve()
@@ -773,30 +801,45 @@ def main(argv: list[str] | None = None) -> int:
 
     ensure_dependencies(auto_install=not args.no_install)
 
-    durable_out_root = find_work_folder(survey) / OUT_DIRNAME
+    # The prep folder, Work/harmonization-prep. The readiness folder beside
+    # it is only read.
+    durable_out_root = find_work_folder(survey) / PREP_DIRNAME
     try:
         with short_output_path(durable_out_root,
-                               enabled=not args.no_short_paths) as out_root:
+                               enabled=not args.no_short_paths) as out_root, \
+                shown_as(out_root, durable_out_root), durable_screen():
             if out_root != durable_out_root:
                 print("Windows long-path protection is on. Files stay in "
-                      "the Work folder shown below.", flush=True)
+                      f"{durable_out_root}.", flush=True)
             return _run_prep(args, survey, out_root, durable_out_root)
     except ShortPathError as exc:
-        print(f"Preparation failed: {exc}", file=sys.stderr)
+        print(f"Preparation failed: {durable_text(exc)}", file=sys.stderr)
         return 1
-
 
 
 def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
               durable_out_root: Path) -> int:
+    """The steps. ``out_root`` is the prep folder as Python reads and
+    writes it, which may be a drive alias; ``durable_out_root`` is the
+    real Work/harmonization-prep. Every path shown and every path written
+    into a file is the durable one (short_paths.durable_text)."""
+    with shown_as(out_root, durable_out_root):
+        return _run_steps(args, survey, out_root, durable_out_root)
+
+
+def _run_steps(args: argparse.Namespace, survey: Path, out_root: Path,
+               durable_out_root: Path) -> int:
     run_started = time.perf_counter()
     _PREP_BOARD.clear()
-    metadata_dir = out_root / "metadata"
-    docreview_dir = out_root / "docreview"
-    metadata_dir.mkdir(parents=True, exist_ok=True)
+    # prep_dir is where every prep output goes. The readiness folders are
+    # read, for the gate and for the agent, and never written.
+    prep_dir = out_root
+    readiness_root = durable_out_root.parent / OUT_DIRNAME
+    metadata_dir = readiness_root / "metadata"
+    docreview_dir = readiness_root / "docreview"
 
     def error_text(error):
-        return display_path_text(error, out_root, durable_out_root)
+        return durable_text(error)
 
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     ui.styled(f"harmonization prep · {survey.name} · {stamp}", "bold cyan")
@@ -807,16 +850,21 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
         # Nothing is checked, nothing is rebuilt and nothing is removed;
         # the agent reads what is on disk.
         print("\n=== harmonization-prep agent ===")
+        old_place = old_place_sentence(durable_out_root, prep_dir)
+        if old_place:
+            # Said before anything else, and the old files stay.
+            ui.styled("   " + old_place, "yellow")
         if detect_model_backend() is None:
             # Stopped before the agent starts: without the team name there
             # is no model route, and nothing is sent.
             print(f"   not opened: {NO_TEAM_SENTENCE}")
             return 1
-        for line in prep_agent_lines(metadata_dir):
+        for line in prep_agent_lines(prep_dir):
             print("   " + line if line else "")
         print()
         return subprocess.run(build_chat_command(
-            metadata_dir, docreview_dir, survey, args.provider)).returncode
+            metadata_dir, docreview_dir, survey, args.provider,
+            prep_dir=prep_dir)).returncode
 
     data_state = last_check_state(metadata_dir, "data")
     doc_state = last_check_state(metadata_dir, "doc")
@@ -828,6 +876,7 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
         return 1
     if reason and args.force:
         ui.styled(f"--force given, proceeding anyway: {reason}.", "yellow")
+    prep_dir.mkdir(parents=True, exist_ok=True)
 
     backend = detect_model_backend()
     if backend is None:
@@ -839,7 +888,7 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
     # -- variable and category completeness ---------------------------------
     ui.step("variable completeness")
     try:
-        _remove_current_outputs(metadata_dir, ("label-summary.md",))
+        _remove_current_outputs(prep_dir, ("label-summary.md",))
     except OSError as exc:
         print(f"   Previous label summary could not be removed: {error_text(exc)}")
     varcomplete = None
@@ -873,9 +922,9 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
         if not datasets:
             print("   skipped: no .dta in Data/Stata yet.")
             board_row("skip", "variable completeness", "no .dta in Data/Stata yet")
-        completeness_root = (metadata_dir / "variable_completeness"
-                             if len(datasets) > 1 else metadata_dir)
-        label_view = LabelSummary(datasets, metadata_dir / "label-summary.md", survey.name)
+        completeness_root = (prep_dir / "variable_completeness"
+                             if len(datasets) > 1 else prep_dir)
+        label_view = LabelSummary(datasets, prep_dir / "label-summary.md", survey.name)
         for dataset in datasets:
             try:
                 summary = varcomplete.check(survey, dataset)
@@ -1005,7 +1054,7 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
                 # accepted ones into a do-file, behind a typed yes.
                 print("   To write the accepted labels, ask the agent: "
                       "apply_label_proposals lists them and writes the "
-                      "chosen ones into Work/harmonization-readiness/labels/"
+                      "chosen ones into Work/harmonization-prep/labels/"
                       "variable_labels.do after a typed yes.")
             mark, finding = proposals_row(sure, unsure, failed, len(label_gaps),
                                           unreadable, empty)
@@ -1014,11 +1063,11 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
 
     # -- dataset classification (billable) ----------------------------------
     stata_dir = _find_stata_dir(survey)
-    classification = classify_the_datasets(survey, stata_dir, metadata_dir,
+    classification = classify_the_datasets(survey, stata_dir, prep_dir,
                                            backend, args)
 
     # -- assembly: the keys, the plan, the run (billable) -------------------
-    assemble_the_datasets(survey, stata_dir, metadata_dir, backend, args,
+    assemble_the_datasets(survey, stata_dir, prep_dir, backend, args,
                           classification)
 
     ui.step("summary")
@@ -1040,11 +1089,12 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
     if backend is None:
         print(f"   not opened: {NO_TEAM_SENTENCE}")
         return status
-    for line in prep_agent_lines(metadata_dir):
+    for line in prep_agent_lines(prep_dir):
         print("   " + line if line else "")
     print()
     chat_code = subprocess.run(build_chat_command(
-        metadata_dir, docreview_dir, survey, args.provider)).returncode
+        metadata_dir, docreview_dir, survey, args.provider,
+        prep_dir=prep_dir)).returncode
     return status or chat_code
 
 

@@ -57,7 +57,6 @@ them.
 from __future__ import annotations
 
 import json
-import os
 import re
 import sys
 from datetime import datetime, timezone
@@ -80,8 +79,11 @@ import link_evidence  # noqa: E402
 import runlog  # noqa: E402
 import stata_exec  # noqa: E402
 import stata_run  # noqa: E402
+import prep_paths  # noqa: E402
+import template_locals  # noqa: E402
 import ui  # noqa: E402
-from survey_paths import find_stata_dir  # noqa: E402
+from short_paths import display_path_text, durable_text, resolved  # noqa: E402
+from survey_paths import find_stata_dir, survey_folder_of  # noqa: E402
 
 # How much of one answer may reach the model. A survey with 800 columns
 # would otherwise fill a turn with column names.
@@ -99,9 +101,10 @@ FLAG_NOTE = ("A flag never stops a column. When a key of the plan keeps a "
              "flagged column, the person reads the flag with the reason "
              "before every typed yes. Say why the key needs the column.")
 
-_NO_METADATA = ("no metadata folder was given to this chat, so the "
+_NO_METADATA = ("no prep folder was given to this chat, so the "
                 "assembly plan cannot be read or changed. Start the chat "
-                "with --data pointing at the survey's metadata folder.")
+                "with --prep pointing at the survey's "
+                "Work/harmonization-prep folder.")
 
 
 # ---------------------------------------------------------------------------
@@ -201,7 +204,18 @@ run_assembly_do.
 PYTHON PLANS AND STATA MERGES. No tool of this chat appends, merges or
 saves a dataset in Python. assembly.do holds every append and merge, and
 Stata runs it. Stata saves the assembled dataset in the survey's durable
-Work folder, and only Stata writes it.
+Work/harmonization-prep/assembly folder, and only Stata writes it.
+
+ASSEMBLY.DO FOLLOWS THE GLD TEMPLATE. It opens with the template's section
+1.1 and section 1.2, with the template's locals (server, country, year,
+survey, vermast, veralt, level_1, level_2_mast, level_2_harm,
+path_in_stata, path_in_other, path_output, out_file) and this survey's
+real folders as values. Section 1.3 adds path_prep, the survey's
+Work/harmonization-prep folder, then the steps. Every raw file is read as
+"`path_in_stata'/<file>.dta", and the save goes to "`path_prep'/assembly".
+A harmonizer can paste section 1.3 into a template do-file unchanged.
+Every prep output is in Work/harmonization-prep; the readiness reports
+stay in Work/harmonization-readiness.
 
 YOU NEVER RUN ANYTHING THE PERSON DID NOT ASK FOR. set_assembly_step,
 set_merge_keep, write_assembly_do and run_assembly_do each print the
@@ -341,13 +355,20 @@ class PrepTools:
     """The prep chat's own tools for one survey. Construct once per session."""
 
     def __init__(self, survey_root: Path, metadata_dir: Path | None = None,
-                 stata_dir: Path | None = None, reader=None) -> None:
+                 stata_dir: Path | None = None, reader=None, *,
+                 prep_dir: Path | None = None) -> None:
+        """``prep_dir`` is the folder of the prep reports, the survey's
+        Work/harmonization-prep, or a drive alias of it. ``metadata_dir``
+        is its old name and means the same folder; the tools read no
+        readiness report."""
         self.root = Path(survey_root).resolve()
         if not self.root.is_dir():
             raise NotADirectoryError(f"not a folder: {self.root}")
-        self.metadata_dir = Path(metadata_dir).absolute() if metadata_dir \
-            else None
-        self.stata_dir = Path(stata_dir) if stata_dir \
+        folder = prep_dir if prep_dir is not None else metadata_dir
+        self.prep_dir = Path(folder).absolute() if folder else None
+        # The raw folder in the resolved spelling, like the survey folder,
+        # so assembly.do's path_in_stata and the guard's check agree.
+        self.stata_dir = resolved(stata_dir) if stata_dir \
             else find_stata_dir(self.root)
         self._reader = reader
         self._log = None
@@ -493,12 +514,12 @@ class PrepTools:
         return match.group(1) if match else self.root.name
 
     def _run_log(self):
-        """The survey's data log, which is where an assembly change belongs."""
-        if self.metadata_dir is None:
+        """The prep log, in the prep folder, where an assembly change belongs."""
+        if self.prep_dir is None:
             return None
         if self._log is None:
             try:
-                self._log = runlog.RunLog(self.metadata_dir, "data",
+                self._log = runlog.RunLog(self.prep_dir, "prep",
                                           self._survey_id())
             except Exception:  # noqa: BLE001 - a log never stops the work
                 return None
@@ -516,16 +537,49 @@ class PrepTools:
                        answer="no", question=question[:120])
 
     def _path(self, name: str) -> Path | None:
-        if self.metadata_dir is None:
+        if self.prep_dir is None:
             return None
-        return self.metadata_dir / name
+        return self.prep_dir / name
+
+    def durable_prep_dir(self) -> Path:
+        """The survey's durable Work/harmonization-prep folder.
+
+        The folder the tools were given when it carries that name, or else
+        the one found from the survey folder.
+        """
+        if (self.prep_dir is not None
+                and self.prep_dir.name == prep_paths.PREP_DIRNAME):
+            return self.prep_dir
+        return prep_paths.prep_folder(survey_folder_of(self.root))
+
+    def shown(self, value) -> str:
+        """``value`` as a person reads it: every path under the prep folder
+        names the durable folder, never a drive alias of it.
+
+        The prep folder is mapped only when it IS the durable folder under
+        another name. A folder elsewhere keeps its own name.
+        """
+        text = durable_text(value)
+        if self.prep_dir is None:
+            return text
+        durable = self.durable_prep_dir()
+        if (str(self.prep_dir) != str(durable)
+                and prep_paths.same_folder(self.prep_dir, durable)):
+            text = display_path_text(text, self.prep_dir, durable)
+        return text
 
     def _load_report(self, name: str) -> tuple[dict | None, str]:
         path = self._path(name)
         if path is None:
-            return None, _NO_METADATA
+            old_place = prep_paths.old_place_sentence(self.durable_prep_dir())
+            return None, (f"{name} is not in the prep folder. {old_place}"
+                          if old_place else _NO_METADATA)
         if not path.is_file():
-            return None, (f"{name} is not in the metadata folder. The step "
+            old_place = prep_paths.old_place_sentence(self.durable_prep_dir(),
+                                                      self.prep_dir)
+            if old_place:
+                return None, f"{name} is not in the prep folder. {old_place}"
+            return None, (f"{name} is not in the prep folder. The step "
                           "that writes it has not run for this survey yet.")
         try:
             return json.loads(path.read_text(encoding="utf-8")), ""
@@ -1112,7 +1166,7 @@ class PrepTools:
         using file's, when they carry other names there; the two pair by
         position. Both follow the join-key rule.
         """
-        if self.metadata_dir is None:
+        if self.prep_dir is None:
             return _NO_METADATA
         result, problem = self._load_report(assembly.JSON_NAME)
         if result is None:
@@ -1283,7 +1337,7 @@ class PrepTools:
             "at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         }]
         result["prep_chat"] = stamp
-        assembly.write_reports(result, self.metadata_dir)
+        assembly.write_reports(result, self.prep_dir)
         said = ""
         master_rows = None
         if not plan["steps"]:
@@ -1427,7 +1481,7 @@ class PrepTools:
 
     def write_assembly_do(self, confirm=input) -> str:
         """Write or refresh assembly.do from the plan, after a typed yes."""
-        if self.metadata_dir is None:
+        if self.prep_dir is None:
             return _NO_METADATA
         result, problem = self._load_report(assembly.JSON_NAME)
         if result is None:
@@ -1436,13 +1490,13 @@ class PrepTools:
             return ("this survey has no Data/Stata folder, so the do-file "
                     "would name no dataset to open.")
         plan = plan_of(result)
-        path = self.metadata_dir / assembly.DO_NAME
+        path = self.prep_dir / assembly.DO_NAME
         text = assembly.do_file_text(plan, Path(self.stata_dir),
                                      self.save_path().parent,
                                      str(result.get("survey") or ""))
         lines = [f"WRITE {assembly.DO_NAME} for "
                  f"{result.get('survey') or 'this survey'}:",
-                 f"  to  : {path}",
+                 f"  to  : {self.shown(path)}",
                  f"  from: the plan as it stands, "
                  f"{len(plan.get('steps') or [])} step(s) on the master "
                  f"{plan.get('master') or '(none)'}",
@@ -1459,13 +1513,13 @@ class PrepTools:
             return ("the person at the keyboard did not confirm; "
                     f"{assembly.DO_NAME} was not written.")
         path.write_text(text, encoding="utf-8")
-        result["do_file"] = str(path)
-        result["save_dir"] = str(self.save_path().parent)
+        result["do_file"] = self.shown(path)
+        result["save_dir"] = self.shown(self.save_path().parent)
         result["prep_chat"] = self._stamp(result, plan, do_file=True)
-        assembly.write_reports(result, self.metadata_dir)
-        self._record("assembly_do_written", path=str(path),
+        assembly.write_reports(result, self.prep_dir)
+        self._record("assembly_do_written", path=self.shown(path),
                      steps=len(plan.get("steps") or []))
-        return (f"written: {path}. It holds "
+        return (f"written: {self.shown(path)}. It holds "
                 f"{len(plan.get('steps') or [])} step(s) in the plan's own "
                 "order, with the plan's own keys and keep rules.")
 
@@ -1479,7 +1533,7 @@ class PrepTools:
         counts of the last Stata run for that step, when that run ran
         this plan, and the suggestion. Nothing runs in Stata.
         """
-        if self.metadata_dir is None:
+        if self.prep_dir is None:
             return _NO_METADATA
         result, problem = self._load_report(assembly.JSON_NAME)
         if result is None:
@@ -1574,21 +1628,21 @@ class PrepTools:
         else:
             target.pop("keep_counts", None)
         target.pop("first_check_counts", None)
-        path = self.metadata_dir / assembly.DO_NAME
+        path = self.prep_dir / assembly.DO_NAME
         path.write_text(assembly.do_file_text(plan, Path(self.stata_dir),
                                               self.save_path().parent,
                                               survey), encoding="utf-8")
         for name in PLAN_FIELDS:
             result[name] = plan[name]
-        result["do_file"] = str(path)
-        result["save_dir"] = str(self.save_path().parent)
+        result["do_file"] = self.shown(path)
+        result["save_dir"] = self.shown(self.save_path().parent)
         rows, notes = assembly.screen(plan, None, result.get("keys") or [])
         result["rows"] = rows
         result["notes"] = notes
         result["review_reason"] = assembly.needs_review(result)
         result["prep_chat"] = self._stamp(result, plan, was=was,
                                           do_file=True)
-        assembly.write_reports(result, self.metadata_dir)
+        assembly.write_reports(result, self.prep_dir)
         self._record("merge_keep_set", step=number, dataset=target["input"],
                      keep=assembly.keep_text(rule),
                      was=assembly.keep_text(before) if before else None)
@@ -1634,25 +1688,29 @@ class PrepTools:
 
         The do-file is written from the plan, so the plan gives its text
         back. Only the line with the date it was written may differ. The
-        folder it reads the datasets from must be this survey's own
-        Data/Stata folder, and the folder it saves in must be this
-        survey's durable Work folder, whatever path form the file uses.
+        folders come first, read from the template's locals the way Stata
+        expands them (``template_locals.folders``): path_in_stata must be
+        this survey's own Data/Stata folder, and path_prep must be this
+        survey's durable Work/harmonization-prep folder, by their
+        spelling. A drive alias of either folder is refused.
         """
-        folders = _do_file_folders(text)
-        raw, out = folders.get("raw"), folders.get("out")
-        if raw is None or out is None:
-            return "it does not name the folders it reads and writes"
-        # The folders come first. The lines that create the save folder
-        # follow the `out' folder, so a do-file with another `out' folder
-        # also has another text, and the folder is the plainer reason.
-        if not _same_folder(raw, self.stata_dir):
+        found, problem = _do_file_folders(text)
+        if problem:
+            return problem
+        # The folders come first. The locals of section 1.2 follow the
+        # folders, so a do-file with other folders also has another text,
+        # and the folder is the plainer reason.
+        if not template_locals.same_path(found.get("path_in_stata"),
+                                         self.stata_dir):
             return ("it reads the datasets from a folder that is not this "
                     "survey's Data/Stata folder")
-        if Path(out) != self.save_path().parent \
-                and not _same_folder(out, self.save_path().parent):
+        if not template_locals.same_path(
+                found.get(template_locals.PREP_LOCAL),
+                self.save_path().parent.parent):
             return ("it saves the assembled dataset in a folder that is not "
-                    "this survey's durable Work folder")
-        expected = assembly.do_file_text(plan, Path(raw), Path(out), survey,
+                    "this survey's durable Work/harmonization-prep folder")
+        expected = assembly.do_file_text(plan, Path(self.stata_dir),
+                                         self.save_path().parent, survey,
                                          stamp="-")
         if _without_stamp(text) != _without_stamp(expected):
             return "its text is not the text the plan gives"
@@ -1669,7 +1727,7 @@ class PrepTools:
         typed before Stata counted its step never reaches a save. The
         answer holds counts, codes and paths, never a data value.
         """
-        if self.metadata_dir is None:
+        if self.prep_dir is None:
             return _NO_METADATA
         result, problem = self._load_report(assembly.JSON_NAME)
         if result is None:
@@ -1680,7 +1738,7 @@ class PrepTools:
             return ("the plan holds no step, so assembly.do assembles "
                     "nothing and there is nothing to run. "
                     + (plan.get("reason") or ""))
-        do_path = self.metadata_dir / assembly.DO_NAME
+        do_path = self.prep_dir / assembly.DO_NAME
         if not do_path.is_file():
             return (f"there is no {assembly.DO_NAME} yet. Write it first "
                     "with write_assembly_do, then ask again.")
@@ -1695,7 +1753,9 @@ class PrepTools:
                     f"{why}. It was changed after write_assembly_do wrote "
                     "it, or the plan changed. Refresh it with "
                     "write_assembly_do, then ask again. Nothing ran.")
-        _, refusal = stata_run.code_to_run(text)
+        folders = {"stata_dir": self.stata_dir,
+                   "prep_dir": self.save_path().parent.parent}
+        _, refusal = stata_run.code_to_run(text, **folders)
         if refusal:
             return (f"{refusal}\nRefresh it with write_assembly_do. Nothing "
                     "ran.")
@@ -1719,7 +1779,8 @@ class PrepTools:
                        if assembly.typed_before_count(problem))
         waiting = sorted(n for n in problems if n not in blind)
         save_to = None if unset or problems else self.save_path()
-        lines = assembly.stata_run_lines(plan, do_path, text,
+        lines = assembly.stata_run_lines(plan, Path(self.shown(do_path)),
+                                         text,
                                          survey_id=survey, save_path=save_to,
                                          keys=result.get("keys") or [])
         if unset:
@@ -1751,7 +1812,8 @@ class PrepTools:
         stata = stata_run.GuardedStata(self.root, exe,
                                        stata_dir=self.stata_dir)
         outcome = assembly._outcome_record(
-            stata_run.run_do_file(stata, text, save_to=save_to), plan)
+            stata_run.run_do_file(stata, text, save_to=save_to, **folders),
+            plan)
         record = dict(result.get("stata") or {})
         if save_to is None:
             record.update({"check_run": outcome, "final_run": None})
@@ -1768,7 +1830,7 @@ class PrepTools:
         result["rows"] = rows
         result["notes"] = notes
         result["review_reason"] = assembly.needs_review(result)
-        assembly.write_reports(result, self.metadata_dir)
+        assembly.write_reports(result, self.prep_dir)
         self._record(
             "assembly_do_ran", outcome="done" if outcome["ok"] else "failed",
             which_run="final run" if save_to else "check run",
@@ -1846,14 +1908,18 @@ def _eof_is_no(confirm):
     return ask
 
 
-def _do_file_folders(text: str) -> dict[str, str]:
-    """The raw and out folders the do-file names in its two local lines."""
-    found: dict[str, str] = {}
-    for line in text.splitlines():
-        match = re.fullmatch(r'local (raw|out) "(.*)"', line.strip())
-        if match and match.group(1) not in found:
-            found[match.group(1)] = match.group(2)
-    return found
+def _do_file_folders(text: str) -> tuple[dict[str, str], str]:
+    """(the do-file's expanded locals, the problem) for the guard.
+
+    The folders are path_in_stata, where Stata reads the raw files, and
+    path_prep, above the folder Stata saves in. Both are read from the
+    template's locals, expanded the way Stata expands them. The problem
+    is "" when each is defined once.
+    """
+    found, problem = template_locals.folders(text)
+    if problem:
+        return found, problem + ", the way the GLD template's locals do"
+    return found, ""
 
 
 # The one line of assembly.do that changes on every write. It must match in
@@ -1880,16 +1946,6 @@ def _without_stamp(text: str) -> list[str]:
             continue
         kept.append(line)
     return kept
-
-
-def _same_folder(one, two) -> bool:
-    """Whether two path forms name one folder, a drive alias included."""
-    if not one or not two:
-        return False
-    try:
-        return os.path.samefile(str(one), str(two))
-    except OSError:
-        return Path(str(one)).resolve() == Path(str(two)).resolve()
 
 
 def run_sentences(plan: dict, outcome: dict) -> list[str]:
@@ -2232,7 +2288,8 @@ def tool_schemas() -> list[dict]:
                 "the step and the file. When every merge has a keep rule "
                 "and every rule was typed from counts that still hold, "
                 "Stata saves the assembled dataset in the survey's durable "
-                "Work folder; otherwise it is a check run that saves "
+                "Work/harmonization-prep/assembly folder; otherwise it is a "
+                "check run that saves "
                 "nothing and names each step whose counts changed. It "
                 "needs an assembly.do that matches the plan. "
                 "The person at the keyboard must type yes. Never a value."),

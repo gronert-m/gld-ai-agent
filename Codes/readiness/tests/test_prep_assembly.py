@@ -251,7 +251,11 @@ class TestTheRun(unittest.TestCase):
         cls._tmp.cleanup()
 
     def setUp(self):
-        self.metadata = self.survey / "Work" / prep.OUT_DIRNAME / "metadata"
+        # CHANGED (2026-09-19, one folder for prep). The plan, the reports
+        # and assembly.do are in the prep folder, Work/harmonization-prep,
+        # where they were in Work/harmonization-readiness/metadata. Every
+        # assertion on self.metadata reads that folder now.
+        self.metadata = self.survey / "Work" / prep.PREP_DIRNAME
         self.saved = stata_run.durable_save_dir(self.survey) / \
             assembly.DATA_NAME
         for name in (assembly.OUTPUT_NAMES + dc.OUTPUT_NAMES
@@ -359,13 +363,17 @@ class TestTheRun(unittest.TestCase):
         """CHANGED. Every name of OUTPUT_NAMES was asked for in the
         metadata folder, assembled.dta included. The reports and the
         do-file are there; the dataset is not, because Stata saves it in
-        the durable Work folder and Python saves none."""
+        the durable Work folder and Python saves none.
+
+        CHANGED (2026-09-19, one folder for prep). The save folder was
+        Work/harmonization-readiness/assembly. It is the assembly folder
+        of the prep folder, Work/harmonization-prep/assembly."""
         self.run_prep(["--assemble-live"])
         for name in (assembly.JSON_NAME, assembly.MD_NAME, assembly.DO_NAME):
             self.assertTrue((self.metadata / name).is_file(), name)
         self.assertFalse((self.metadata / assembly.DATA_NAME).exists())
         self.assertTrue(self.saved.is_file())
-        self.assertEqual((self.survey / "Work" / prep.OUT_DIRNAME
+        self.assertEqual((self.survey / "Work" / prep.PREP_DIRNAME
                           / "assembly" / assembly.DATA_NAME).resolve(),
                          self.saved.resolve())
         self.assertEqual("persons_jan.dta", self.plan_json()["master"])

@@ -190,9 +190,11 @@ class TestThePrepChatCountsBeforeItSaves(unittest.TestCase):
             cls.saved_after_blind = cls.durable.exists()
             cls.blob_after_blind = json.loads(
                 (cls.out / assembly.JSON_NAME).read_text())
+            # CHANGED (2026-09-19, one folder for prep): the prep agent
+            # records its runs in the prep log, where it used the data log.
             cls.entry_after_blind = [
                 json.loads(line) for line in
-                (cls.out / "data_log.jsonl").read_text().splitlines()][-1]
+                (cls.out / "prep_log.jsonl").read_text().splitlines()][-1]
             cls.said.update(chat_calls(chat, (
                 ("keep2 again", lambda: chat.set_merge_keep(
                     2, "3", confirm=Keyboard("yes"))),
@@ -280,29 +282,48 @@ def four_do_text(save_dir: Path, raw: Path = Path("/raw")) -> str:
 
 
 class TestTheDoFileCreatesItsSaveFolder(unittest.TestCase):
-    """The lines of assembly.do, and what the guard does with them."""
+    """The lines of assembly.do, and what the guard does with them.
 
-    save_dir = Path("/surveys/ASM/ASM_A_GLD/Work/harmonization-readiness/"
+    CHANGED (2026-09-19, one folder for prep and the template's locals).
+    The save folder is Work/harmonization-prep/assembly, where it was
+    Work/harmonization-readiness/assembly. The do-file names it through
+    the path_prep local, built from the GLD template's chunks, where it
+    named it through the `out' local. So each of the three levels gets a
+    capture mkdir in the locals: the Work folder, path_prep and
+    path_prep/assembly. Each test says what its assertion checks now.
+    """
+
+    save_dir = Path("/surveys/ASM/ASM_A_GLD/Work/harmonization-prep/"
                     "assembly")
 
     def test_each_level_gets_a_capture_mkdir_right_before_the_save(self):
-        lines = four_do_text(self.save_dir).splitlines()
+        import template_locals  # noqa: PLC0415
+
+        text = four_do_text(self.save_dir)
+        lines = text.splitlines()
         at = lines.index(stata_run.FINAL_SAVE)
         self.assertEqual(
-            ['capture mkdir "/surveys/ASM/ASM_A_GLD/Work"',
-             'capture mkdir "/surveys/ASM/ASM_A_GLD/Work/'
-             'harmonization-readiness"',
-             "capture mkdir \"`out'\""], lines[at - 3:at])
-        self.assertIn('local out "/surveys/ASM/ASM_A_GLD/Work/'
-                      'harmonization-readiness/assembly"', lines)
+            ["capture mkdir \"`server'/`level_1'/`level_2_harm'/Work\"",
+             "capture mkdir \"`path_prep'\"",
+             "capture mkdir \"`path_prep'/assembly\""], lines[at - 3:at])
+        # The three levels, as Stata expands the locals.
+        found, problem = template_locals.folders(text)
+        self.assertEqual("", problem)
+        self.assertEqual("/surveys/ASM/ASM_A_GLD/Work/harmonization-prep",
+                         found["path_prep"])
+        self.assertEqual("/surveys/ASM/ASM_A_GLD/Work", template_locals.expand(
+            "`server'/`level_1'/`level_2_harm'/Work", found))
         self.assertEqual(3, sum("mkdir" in line and not line.startswith("*")
                                 for line in lines))
 
     def test_a_folder_outside_the_work_layout_gets_one_mkdir(self):
+        """CHANGED (2026-09-19). A save folder outside a Work layout had one
+        mkdir, for `out'. It has the two of path_prep and path_prep/
+        assembly now, and still no Work line."""
         lines = four_do_text(Path("/elsewhere/assembly")).splitlines()
         at = lines.index(stata_run.FINAL_SAVE)
-        self.assertEqual("capture mkdir \"`out'\"", lines[at - 1])
-        self.assertFalse(lines[at - 2].startswith("capture mkdir"))
+        self.assertEqual(stata_run.mkdir_lines(), lines[at - 2:at])
+        self.assertFalse(lines[at - 3].startswith("capture mkdir"))
 
     def test_the_guard_takes_the_lines_out_and_the_rest_lints_clean(self):
         code, refusal = stata_run.code_to_run(four_do_text(self.save_dir))
@@ -330,9 +351,12 @@ class TestTheDoFileCreatesItsSaveFolder(unittest.TestCase):
                           refusal)
 
     def test_a_block_that_names_another_folder_is_refused(self):
+        # CHANGED (2026-09-19): the Work line is written in the template's
+        # locals, so the test replaces that line with another folder.
         text = four_do_text(self.save_dir).replace(
-            'capture mkdir "/surveys/ASM/ASM_A_GLD/Work"\n',
+            'capture mkdir "`server\'/`level_1\'/`level_2_harm\'/Work"\n',
             'capture mkdir "/surveys/other"\n')
+        self.assertIn('capture mkdir "/surveys/other"', text)
         code, refusal = stata_run.code_to_run(text)
         self.assertEqual("", code)
         self.assertIn("mkdir creates folders outside the scratch", refusal)
@@ -359,10 +383,18 @@ class TestTheRunnerCreatesTheSaveFolderInStata(unittest.TestCase):
         the run was made by Python."""
         ran, target, staged = self.run_guarded({"no_mkdir": True})
         self.assertFalse(target.parent.exists())
-        self.assertFalse(target.parent.parent.exists())
         self.assertIsNone(ran["saved_to"])
-        self.assertIn(f'capture mkdir "{target.parent.parent.as_posix()}"\n'
-                      f'capture mkdir "{target.parent.as_posix()}"\n'
+        # CHANGED (2026-09-19, one folder for prep). The test also asserted
+        # that the level above the save folder did not exist, and the
+        # runner created the two missing levels, harmonization-readiness
+        # and assembly. The level above is harmonization-prep now, the
+        # folder of every prep output. The Stata scratch sits in it, so the
+        # guard creates it before Stata starts, as the prep run itself
+        # does. The save folder, assembly, is still created by Stata alone,
+        # and the runner writes its one line.
+        self.assertTrue(target.parent.parent.is_dir())
+        self.assertIn(f'* The runner adds this save.', staged)
+        self.assertIn(f'capture mkdir "{target.parent.as_posix()}"\n'
                       f'save "{target.as_posix()}", replace\n', staged)
 
     def test_stata_creates_the_folder_and_saves(self):
@@ -466,7 +498,9 @@ class TestAByHandRunInRealStata(unittest.TestCase):
         self.assertIsNone(re.search(r"(?m)^r\(\d+\);$", self.log), self.log)
         self.assertIn("GLD_FINAL ROWS 300 COLUMNS 17", self.log)
         self.assertTrue((self.save_dir / assembly.DATA_NAME).is_file())
-        self.assertEqual(["Work", "harmonization-readiness", "assembly"],
+        # CHANGED (2026-09-19, one folder for prep): the save folder is
+        # Work/harmonization-prep/assembly.
+        self.assertEqual(["Work", "harmonization-prep", "assembly"],
                          list(self.save_dir.parts[-3:]))
 
     def test_the_guarded_runs_pass_the_lint_and_run_through(self):
@@ -483,13 +517,20 @@ class TestAByHandRunInRealStata(unittest.TestCase):
     def test_stata_created_the_folder_of_the_guarded_save(self):
         """The check run saves nothing and creates no save folder. The
         final run's staged file holds the runner's mkdir lines, and holds
-        none of the do-file's own, which name the `out' local."""
+        none of the do-file's own, which name the `out' local.
+
+        CHANGED (2026-09-19): the do-file's own lines name the path_prep
+        local and the Work folder in the template's locals, where they
+        named `out'. None of the three reaches the staged file."""
         self.assertFalse(self.folder_after_check)
         final_staged = self.staged[-1]
         self.assertIn(f'capture mkdir "{self.guarded_target.parent.as_posix()}"'
                       f'\nsave "{self.guarded_target.as_posix()}", replace',
                       final_staged)
-        self.assertNotIn("capture mkdir \"`out'\"", final_staged)
+        for line in stata_run.mkdir_lines():
+            self.assertNotIn(line, final_staged)
+        self.assertNotIn("/Work\"\n", final_staged.split(
+            "* The runner adds this save.")[0])
         self.assertNotIn("capture mkdir", self.staged[0])
 
 

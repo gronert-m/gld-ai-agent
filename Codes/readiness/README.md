@@ -57,14 +57,27 @@ chat opens. `--no-chat` runs the checks and stops.
 
 ## `harmonization-prep`
 
-On Windows, prep temporarily gives its report folder an unused drive letter,
-such as `Z:\`. Python and Stata use that short path while the files remain
-in the survey's original `Work/harmonization-readiness` folder. No survey
-folder or dataset is renamed or moved. Prep uses the same Work folder as
-readiness and creates the report folders when needed. The console and the
-saved reports show the permanent Work location; the drive shortcut is used
-internally for file access. The mailbox
-uses a fresh alias to collect reports after prep exits.
+Every file prep and its agent write goes into ONE folder, the survey's
+`Work/harmonization-prep` (the Work folder of the newest `_A_GLD` folder, or
+`<survey>/Work`): the classification table, the assembly plan, `assembly.do`,
+the label reports and `label-summary.md`, the prep log, the Stata logs and
+scratch in `stata_scratch`, the assembled dataset in
+`assembly/assembled.dta`, and the label do-file in `labels`. The readiness
+outputs stay in `Work/harmonization-readiness`, and prep only reads them
+there, for the gate. Until 2026-09-19 prep wrote into
+`Work/harmonization-readiness/metadata`. Prep never moves or deletes those
+old files, and `--chat-only` says so when a survey has prep outputs only
+there.
+
+On Windows, prep temporarily gives its prep folder an unused drive letter,
+such as `X:\`, because a OneDrive survey path can pass 260 characters. Only
+Python's own reads and writes use that short path, while the files remain in
+the survey's `Work/harmonization-prep`. No survey folder or dataset is
+renamed or moved. Prep says once "Windows long-path protection is on. Files
+stay in <the prep folder>." The console, every panel before a typed yes, the
+agent's answers and every saved file show the permanent folder, never the
+drive letter. Stata never uses the drive letter either. The mailbox uses a
+fresh alias to collect reports after prep exits.
 
 Existing drive letters, including disconnected saved network drives, are
 reserved. A mapping that cannot be verified makes prep fail clearly. The
@@ -78,7 +91,7 @@ it does not change raw dataset paths or fix unrelated profile errors.
 Run it independently, by hand, once `harmonization-readiness` has come out
 clear. It never runs readiness for you and it never chains from it; instead
 it **reads readiness's own logs** (`data_log.jsonl` and `doc_log.jsonl`, in
-the same survey's metadata folder) for the last recorded state of data-check
+the survey's `Work/harmonization-readiness/metadata`) for the last recorded state of data-check
 and doc-review. Both must read clean, `OK` and `PROCEED`, or it refuses and
 names which one is not:
 
@@ -115,7 +128,7 @@ says so.
    to check code by code. Prep writes no label. In the agent,
    `apply_label_proposals` lists the proposals and the exact recoveries of
    the label check, and after a typed yes it writes the chosen ones into
-   `Work/harmonization-readiness/labels/variable_labels.do`: a comment per
+   `Work/harmonization-prep/labels/variable_labels.do`: a comment per
    dataset, then one `label variable` line per label. The tool opens no
    dataset and the file saves none; you run it in Stata after `use`. A
    second write replaces the file. Only a variable the label check found
@@ -144,6 +157,9 @@ says so.
 4. **assembly** asks whether to spend, then runs a bounded agent session
    that finds the unique ID key of each dataset, builds the plan in code
    from the classification and those keys, and writes `assembly.do`.
+   `assembly.do` opens with the GLD template's section 1.1 and section
+   1.2, with the survey's own folders in the template's locals, and every
+   raw file is read as `"`path_in_stata'/<file>.dta"`.
    Python plans and Stata merges. After a typed yes Stata runs
    `assembly.do` as a check run, and the screen shows the `_merge` counts
    of each merge. You type what each merge keeps (`3`, `1 3`, `2 3` or
@@ -151,7 +167,7 @@ says so.
    that merge again first, after its own typed yes, so each question
    shows the counts of the final run. After one more typed yes Stata
    saves the assembled
-   dataset in `Work/harmonization-readiness/assembly`, and creates that
+   dataset in `Work/harmonization-prep/assembly`, and creates that
    folder when it is missing. `assembly.do` creates it too, so you can
    run the file by hand in Stata. Python saves no dataset.
    `--assemble-live` authorizes the model calls; `--no-assemble` skips
@@ -165,8 +181,7 @@ says so.
    counted its merge never reaches a save: the next Stata run only
    counts. Each of those four prints the exact
    change or run and waits for a typed yes at the keyboard, and each one
-   goes into the survey's
-   data log. Nothing is deleted. The master is chosen by a rule in the
+   goes into the prep log, `Work/harmonization-prep/prep_log.jsonl`. Nothing is deleted. The master is chosen by a rule in the
    code, and the agent cannot change it in the session. When you ask for
    a code change, the agent can propose one as a pull request. See
    "Changing the pipeline's code" below.
@@ -188,11 +203,11 @@ ignores capitals, and reads both sides as numbers when both sides are numbers,
 so the value `01` and the label `1` are equal too. A real label, such as
 `Primary`, still counts as present.
 
-`harmonization-prep` writes into the SAME `<*_A_GLD>/Work/harmonization-readiness/`
-folder as readiness: one data log, one doc log, one metadata folder per
-survey, whichever command you happen to run.
+`harmonization-prep` writes into its own `<*_A_GLD>/Work/harmonization-prep/`
+folder, beside readiness's `harmonization-readiness` folder, which it only
+reads.
 
-`metadata/label-summary.md` keeps the full dataset filenames, variable-level
+`harmonization-prep/label-summary.md` keeps the full dataset filenames, variable-level
 gaps, proposal results, errors and links to each dataset's reports. The console
 uses shortened names to avoid repeated wrapped paragraphs. The mailbox carries
 this summary back with the console. Existing detailed reports remain
@@ -204,16 +219,26 @@ separately reports work needing review and skipped steps.
 
 ### What prep writes
 
-The survey's `Work/harmonization-readiness/` contains:
+The survey's `Work/harmonization-prep/` contains:
 
 | Location | What to review |
 | --- | --- |
-| `metadata/variable_completeness.json`, `.md` and `.csv` | Per variable: the label state, the categories with and without a label, and the sources that closed a gap |
-| `metadata/variable_completeness/<dataset>/` | The same reports per dataset when the survey holds more than one |
-| `metadata/document_label_proposals.json` and `.md` | Every proposed variable label, its certainty and the document it cites |
-| `metadata/apply_labels_FROM_DOCS_PROPOSED.do` | The sure proposals as a do-file nobody has run |
-| `metadata/label-summary.md` | One page: the gaps, the proposal results and the links to each dataset's reports |
+| `dataset-classification.json` and `.md` | What each dataset is, and which one is the master |
+| `classification_answers.json` | The kept model answer of the classification, so a second run does not pay again |
+| `assembly-plan.json` and `.md` | The appends and merges in plan order, with the keys; the `.json` also holds the key records |
+| `assembly.do` | The assembly plan as Stata code, in the template's sections 1.1 to 1.3 |
+| `assembly/assembled.dta` | The assembled dataset, saved by Stata after the final run |
+| `stata_scratch/` | The Stata logs and the staged do-files of each run |
+| `variable_completeness.json`, `.md` and `.csv` | Per variable: the label state, the categories with and without a label, and the sources that closed a gap |
+| `variable_completeness/<dataset>/` | The same reports per dataset when the survey holds more than one |
+| `document_label_proposals.json` and `.md` | Every proposed variable label, its certainty and the document it cites |
+| `apply_labels_FROM_DOCS_PROPOSED.do` | The sure proposals as a do-file nobody has run |
+| `label-summary.md` | One page: the gaps, the proposal results and the links to each dataset's reports |
 | `labels/variable_labels.do` | The labels you accepted in the agent, one `label variable` line each; written only by `apply_label_proposals` after a typed yes |
+| `prep_log.jsonl` and `prep_log.md` | The prep log: the agent's plan changes, keep rules, `assembly.do` writes, Stata runs and label do-file writes. The agent reads it with `read_run_log prep` |
+
+The readiness outputs stay in `Work/harmonization-readiness/`. Prep reads
+them there for its gate and writes nothing there.
 
 The mailbox run returns these reports with the console. Saved paths use the
 permanent output folder even when a short Windows drive alias was used during

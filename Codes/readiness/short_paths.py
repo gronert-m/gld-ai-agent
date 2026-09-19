@@ -86,6 +86,82 @@ def display_path_text(value: object, active_root, durable_root) -> str:
     return text
 
 
+# The aliases that are live in this process, each with its durable root.
+# durable_text maps every one of them back. The owner never sees an alias:
+# an alias serves Python's own reads and writes during a run and nothing
+# else, so every path a person reads, and every path written into a file
+# that outlives the run, goes through durable_text.
+_LIVE: list[tuple[str, str]] = []
+
+
+@contextmanager
+def shown_as(active, durable):
+    """Show ``active`` as ``durable`` while the context is open.
+
+    ``active`` is the folder a run reads and writes through, a drive alias
+    on Windows. ``durable`` is the real folder it names. The same folder
+    given twice adds nothing.
+    """
+    pair = (str(active), str(durable))
+    live = pair[0] != pair[1]
+    if live:
+        _LIVE.append(pair)
+    try:
+        yield
+    finally:
+        if live and pair in _LIVE:
+            _LIVE.remove(pair)
+
+
+def durable_text(value: object) -> str:
+    """``value`` as text, with every live alias replaced by its durable root.
+
+    The one function that maps an alias path back to the durable path. It
+    works on a path, a sentence, a JSON text or a whole report, in every
+    spelling display_path_text knows. With no live alias the text is
+    returned as it is.
+    """
+    text = str(value)
+    for active, durable in reversed(_LIVE):
+        text = display_path_text(text, active, durable)
+    return text
+
+
+class _DurableStream:
+    """A text stream that writes through durable_text.
+
+    It stands in for sys.stdout and sys.stderr while an alias is live, so
+    a line printed by any module shows the durable path. Everything else
+    is the wrapped stream's own.
+    """
+
+    def __init__(self, stream) -> None:
+        self._stream = stream
+
+    def write(self, text):
+        return self._stream.write(durable_text(text) if _LIVE else text)
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+@contextmanager
+def durable_screen():
+    """Send sys.stdout and sys.stderr through durable_text for the context."""
+    import sys  # noqa: PLC0415 - the streams of this moment
+
+    saved = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = _DurableStream(saved[0]), _DurableStream(saved[1])
+    try:
+        yield
+    finally:
+        sys.stdout, sys.stderr = saved
+
+
 def _extended(path: Path) -> str:
     text = str(path)
     if not text.startswith("\\\\?\\"):

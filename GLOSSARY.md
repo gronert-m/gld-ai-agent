@@ -11,8 +11,27 @@ year. Example: `THA_2003_LFS-Q1`. It contains data files, document
 files, and program files.
 
 **Folder alias.** A shorter name for the same folder. On Windows, prep
-temporarily assigns an unused drive letter to its report folder so Python
-and Stata can reach deeply nested reports. Files stay in the original folder.
+temporarily assigns an unused drive letter, such as `X:`, to its prep
+folder, so Python can reach deeply nested reports while the run lasts.
+Files stay in the original folder. The alias serves Python's own reads and
+writes and nothing else: no screen, panel, chat answer or file names it.
+Every path a person reads names the durable folder, and Stata never uses
+the alias. When the alias is on, prep says once: "Windows long-path
+protection is on. Files stay in <the prep folder>."
+
+**Prep folder.** `Work/harmonization-prep` in the survey's durable Work
+folder: the Work folder of the newest `_A_GLD` folder, or `<survey>/Work`
+when there is none. Every file harmonization-prep and its agent write goes
+there: the classification table and its kept answers, the assembly plan
+with the key records, `assembly.do`, the label reports and
+`label-summary.md`, the **prep log**, the Stata logs and scratch in
+`stata_scratch`, the assembled dataset in `assembly/assembled.dta`, and
+the **label do-file** in `labels`. The readiness outputs stay in
+`Work/harmonization-readiness`, and prep only reads them there, for **the
+gate**. Until 2026-09-19 prep wrote into
+`Work/harmonization-readiness/metadata`. Those old files stay where they
+are. When a survey has prep outputs only there, the prep agent, wba and
+the survey board say so and ask for a new prep run.
 
 **Dataset.** One data file inside the survey, in Stata format
 (`.dta`). A survey often has several: a person file, a household file,
@@ -329,11 +348,11 @@ the exact recoveries of the label check. A person names `all` or some
 numbers (like `1-3,7`). The one typed yes covers exactly the chosen
 labels, and the tool writes them into the **label do-file**. A label not
 chosen stays a proposal, and a later call offers it again. A typed no is
-recorded in the data log as a decline. Until 2026-09-18 prep offered the
+recorded in the prep log as a decline. Until 2026-09-18 prep offered the
 labels itself and wrote them into the harmonizer workbook.
 
-**Label do-file.** `Work/harmonization-readiness/labels/variable_labels.do`
-in the survey's durable Work folder. `apply_label_proposals` writes it
+**Label do-file.** `Work/harmonization-prep/labels/variable_labels.do`
+in the survey's **prep folder**. `apply_label_proposals` writes it
 after a typed yes: a comment that names each dataset, then one
 `label variable` line per accepted label, with a comment that says where
 the label came from. The tool opens no dataset, and the file saves none. A
@@ -388,19 +407,27 @@ decision remains readable in the archive. Prep builds no workbook since
 2026-09-18, so only a workbook built before then holds this sheet.
 
 **Run log.** The survey's memory: one line per decision and per
-change, kept in two files that are never rewritten, only added to.
+change, kept in three files that are never rewritten, only added to.
+The agent reads each of them with `read_run_log` (`data`, `doc` or
+`prep`).
 
 - **Data log** (`data_log.jsonl`) — everything about the datasets:
   checks, conversions, refusals.
 - **Document log** (`doc_log.jsonl`) — everything about the
   documents: filings, conversions, declines, waivers, agent actions.
+- **Prep log** (`prep_log.jsonl`, in the **prep folder**): the prep
+  agent's changes to the assembly plan, its keep rules, its writes of
+  `assembly.do`, its Stata runs, the label do-file, and the consents and
+  declines of those.
 
 A decline is recorded like an action, because a survey where somebody
 said "no" must not look like a survey nobody opened.
 
-**Metadata folder.** The one place the shared records live: the two
-run logs, the waivers, the reports. Both commands and the chat agent
-read and write the same folder, so nothing they know can drift apart.
+**Metadata folder.** `Work/harmonization-readiness/metadata`, the place
+the readiness records live: the data log and the doc log, the waivers,
+the readiness reports. harmonization-readiness and the chat agent read
+and write it. harmonization-prep only reads it, for **the gate**, and
+keeps its own outputs in the **prep folder**.
 
 **Survey board.** One table with one row per survey: the recorded
 check states, the pending document actions, the unresolved labels,
@@ -527,7 +554,7 @@ document macros are switched off during the conversion.
 protect the delivered data: the raw data files are made read-only by the
 operating system for the run; the code is screened as text and shell
 escapes, saves into real folders, and do-file chains are refused; the run
-is confined to a scratch folder under `Work`; the whole survey tree is
+is confined to a scratch folder in the **prep folder**; the whole survey tree is
 inventoried before and after; and the log records everything. A guarded
 run starts in one place only: the Stata run of assembly.do.
 
@@ -538,10 +565,26 @@ never appends, merges or saves a dataset. The pipeline reads the log
 back: whether the run succeeded, and for each merge the rows with
 `_merge == 1`, `_merge == 2` and `_merge == 3` and the rows after it. A
 check run saves nothing. The final run saves the assembled dataset in the
-survey's durable Work folder, `Work/harmonization-readiness/assembly`,
-and never on the short drive alias. Stata creates that folder when it is
-missing, in a guarded run and in a run by hand, and Python does not. It
-never shows a data value.
+survey's **prep folder**, `Work/harmonization-prep/assembly`, and never on
+the short drive alias. Stata creates that folder when it is missing, in a
+guarded run and in a run by hand, and Python does not. It never shows a
+data value. The Stata logs and scratch are in
+`Work/harmonization-prep/stata_scratch`.
+
+**Template locals.** The locals of section 1.2 of the GLD harmonization
+template, `GLD_Harmonization_Template.do`: `server`, `country`, `year`,
+`survey`, `vermast`, `veralt`, `level_1`, `level_2_mast`, `level_2_harm`,
+`path_in_stata`, `path_in_other`, `path_output` and `out_file`.
+`assembly.do` opens with the template's section 1.1 and section 1.2, with
+these names in this order and the survey's real folders as values. Its
+section 1.3 adds one local, `path_prep`, the survey's prep folder, built
+from the same chunks. The steps read every raw file as
+`"`path_in_stata'/<file>.dta"` and save in `"`path_prep'/assembly"`. A
+survey whose folders do not fit the template keeps the names, and a
+one-line comment above a changed value says why. The guard reads the
+locals back and refuses a do-file whose `path_in_stata` is not the
+survey's `Data/Stata` or whose `path_prep` is not the durable prep folder.
+A harmonizer can paste section 1.3 into a template do-file unchanged.
 
 **Keep rule.** What one merge keeps, typed by a person after the check
 run: `3` keeps the matched rows, `1 3` also the master's rows with no

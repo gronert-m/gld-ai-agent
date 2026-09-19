@@ -259,17 +259,23 @@ class TestTheDoFile(unittest.TestCase):
         """Same steps, same order, same keys. The master is opened, the
         slice appended, the household file and the education file
         merged, and the dataset saved last."""
-        wanted = ['use "`raw\'/persons_jan.dta", clear',
-                  'append using "`raw\'/persons_feb.dta"',
-                  'merge m:1 hhid using "`raw\'/hh.dta"',
-                  'merge 1:1 hhid pid month using "`raw\'/educ.dta"',
-                  'save "`out\'/assembled.dta", replace']
+        # CHANGED (2026-09-19, the template's locals). The raw files were
+        # read through `raw' and the save named `out'. They are read
+        # through the template's path_in_stata, and the save names
+        # "`path_prep'/assembly". The order and the steps are the same.
+        wanted = ['use "`path_in_stata\'/persons_jan.dta", clear',
+                  'append using "`path_in_stata\'/persons_feb.dta"',
+                  'merge m:1 hhid using "`path_in_stata\'/hh.dta"',
+                  'merge 1:1 hhid pid month using '
+                  '"`path_in_stata\'/educ.dta"',
+                  'save "`path_prep\'/assembly/assembled.dta", replace']
         found = commands(self.text)
         for line in wanted:
             self.assertIn(line, found)
         self.assertEqual([found.index(line) for line in wanted],
                          sorted(found.index(line) for line in wanted))
-        self.assertEqual('save "`out\'/assembled.dta", replace', found[-1])
+        self.assertEqual('save "`path_prep\'/assembly/assembled.dta", '
+                         'replace', found[-1])
 
     def test_every_step_has_a_comment_that_says_what_it_does(self):
         for step in self.result["steps"]:
@@ -314,7 +320,9 @@ class TestTheDoFile(unittest.TestCase):
     def test_the_guard_accepts_the_do_file_once_the_final_save_is_out(self):
         code, refusal = stata_run.code_to_run(self.text)
         self.assertEqual("", refusal)
-        self.assertNotIn("save \"`out'", code)
+        # CHANGED (2026-09-19): the final save names `path_prep', where it
+        # named `out'.
+        self.assertNotIn("save \"`path_prep'", code)
         self.assertEqual([], stata_exec.lint(code))
 
 
@@ -641,10 +649,19 @@ class TestTheSavePath(unittest.TestCase):
         """The reports go to ``out``, which stands for the short drive
         alias here: a link to the durable folder under another name. The
         do-file and Stata's save still name the durable folder."""
+        # CHANGED (2026-09-19, one folder for prep and the template's
+        # locals). The alias stood for Work/harmonization-readiness and the
+        # reports went to alias/metadata. It stands for the prep folder,
+        # Work/harmonization-prep, and the reports go to the alias itself.
+        # The do-file named the save folder in `local out'. It names the
+        # prep folder in the template-style path_prep, read back here the
+        # way Stata expands it.
+        import template_locals  # noqa: PLC0415
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             durable = root / fixtures.SURVEY_NAME / "Work" / \
-                "harmonization-readiness"
+                "harmonization-prep"
             alias = root / "Y"
             durable.mkdir(parents=True)
             os.symlink(durable, alias)
@@ -653,11 +670,13 @@ class TestTheSavePath(unittest.TestCase):
                                       fixtures.MASTER_FOLDER,
                                       fixtures.CLASSIFICATION_ANSWER,
                                       stata=fake, keeps=("1 3", "1 3"),
-                                      out=alias / "metadata")
+                                      out=alias)
             text = Path(result["do_file"]).read_text()
             wanted = stata_run.durable_save_dir(root / fixtures.SURVEY_NAME)
             self.assertEqual(wanted, durable.resolve() / "assembly")
-            self.assertIn(f'local out "{wanted.as_posix()}"', text)
+            found, problem = template_locals.folders(text)
+            self.assertEqual("", problem)
+            self.assertEqual(wanted.parent.as_posix(), found["path_prep"])
             self.assertNotIn(alias.as_posix(), text)
             self.assertEqual(wanted / assembly.DATA_NAME, Path(fake.saves[1]))
             self.assertNotIn("/Y/", str(fake.saves[1]))
@@ -675,11 +694,15 @@ class TestTheSavePath(unittest.TestCase):
                                                "/no/stata", save_to=bad)
 
     def test_the_two_folder_names_are_one_name(self):
-        import run_readiness  # noqa: PLC0415
+        """CHANGED (2026-09-19, one folder for prep). The save folder sat
+        in the readiness folder, run_readiness.OUT_DIRNAME. It sits in the
+        prep folder, prep_paths.PREP_DIRNAME, which the prep command
+        names too."""
+        import prep_paths  # noqa: PLC0415
         import run_harmonization_prep as prep  # noqa: PLC0415
 
-        self.assertEqual(run_readiness.OUT_DIRNAME,
-                         stata_run.SAVE_FOLDERS[0])
+        self.assertEqual(prep_paths.PREP_DIRNAME, stata_run.SAVE_FOLDERS[0])
+        self.assertEqual(prep.PREP_DIRNAME, stata_run.SAVE_FOLDERS[0])
         self.assertEqual(prep.ASSEMBLY_SAVE_FOLDER,
                          stata_run.SAVE_FOLDERS[1])
 
@@ -1067,7 +1090,10 @@ class TestTheCardinalityTheDataHolds(unittest.TestCase):
         self.assertEqual("m:1", step["expected"])
 
     def test_the_do_file_carries_a_merge_stata_accepts(self):
-        self.assertIn('use "`raw\'/hh.dta", clear', self.text)
+        # CHANGED (2026-09-19, the template's locals): the raw files are
+        # read through the GLD template's path_in_stata, where they were
+        # read through `raw'.
+        self.assertIn('use "`path_in_stata\'/hh.dta", clear', self.text)
         self.assertIn('merge m:1 hhid using "`using1\'"', self.text)
         self.assertNotIn("merge 1:1", self.text)
 
@@ -1113,7 +1139,10 @@ class TestADatasetThatCannotBeJoined(unittest.TestCase):
                 order={"hh.dta": ["region"]})
             text = Path(result["do_file"]).read_text()
         self.assertIn("* hh.dta is left out of the plan", text)
-        self.assertNotIn('using "`raw\'/hh.dta"', text)
+        # CHANGED (2026-09-19, the template's locals): the raw files are
+        # read through the GLD template's path_in_stata, where they were
+        # read through `raw'.
+        self.assertNotIn('using "`path_in_stata\'/hh.dta"', text)
 
 
 DUPLICATED_ANSWER = {"datasets": [
@@ -1184,7 +1213,10 @@ class TestWhenNoPlanIsBuilt(unittest.TestCase):
         text = Path(self.result["do_file"]).read_text()
         self.assertNotIn("save ", text)
         self.assertIn("nothing to assemble and nothing to save", text)
-        self.assertIn('use "`raw\'/people.dta", clear', text)
+        # CHANGED (2026-09-19, the template's locals): the raw files are
+        # read through the GLD template's path_in_stata, where they were
+        # read through `raw'.
+        self.assertIn('use "`path_in_stata\'/people.dta", clear', text)
 
 
 class TestTheNoteSaysWhyTheDuplicatesAreThere(unittest.TestCase):
@@ -1332,10 +1364,12 @@ class TestThreeLevelsInOnePlan(unittest.TestCase):
         self.assertEqual("", self.result["review_reason"])
 
     def test_the_do_file_merges_on_the_same_keys_in_the_same_order(self):
-        wanted = ['use "`raw\'/hh.dta", clear',
-                  'merge 1:m hhid using "`raw\'/persons.dta"',
-                  'merge 1:m hhid pid using "`raw\'/jobs.dta"',
-                  'save "`out\'/assembled.dta", replace']
+        # CHANGED (2026-09-19, the template's locals): path_in_stata where
+        # it was `raw', and "`path_prep'/assembly" where it was `out'.
+        wanted = ['use "`path_in_stata\'/hh.dta", clear',
+                  'merge 1:m hhid using "`path_in_stata\'/persons.dta"',
+                  'merge 1:m hhid pid using "`path_in_stata\'/jobs.dta"',
+                  'save "`path_prep\'/assembly/assembled.dta", replace']
         found = commands(self.text)
         for line in wanted:
             self.assertIn(line, found)
@@ -1383,9 +1417,13 @@ class TestAStepThatWouldBeManyToMany(unittest.TestCase):
 
     def test_the_do_file_holds_no_step_stata_refuses(self):
         self.assertEqual(1, self.text.count("merge 1:m"))
-        self.assertIn('merge 1:m hhid using "`raw\'/dwell.dta"', self.text)
+        # CHANGED (2026-09-19, the template's locals): the raw files are
+        # read through the GLD template's path_in_stata, where they were
+        # read through `raw'.
+        self.assertIn('merge 1:m hhid using "`path_in_stata\'/dwell.dta"',
+                      self.text)
         self.assertIn("* persons.dta is left out of the plan", self.text)
-        self.assertNotIn('using "`raw\'/persons.dta"', self.text)
+        self.assertNotIn('using "`path_in_stata\'/persons.dta"', self.text)
 
     def test_the_screen_and_the_board_say_which_dataset_is_left_out(self):
         row = next(r for r in self.result["rows"]
