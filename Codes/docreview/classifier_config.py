@@ -101,7 +101,7 @@ DEFAULTS: dict[str, Any] = {
     "version": CONFIG_VERSION,
     "mode": "fixture",
     "fixture.responses_path": "fixtures/responses.json",
-    "model.id": "claude-opus-5",
+    "model.id": "gpt-5.6-sol",
     # Where the classifier sends a request. "wb_gateway" is the World Bank
     # maifactory gateway, which speaks the OpenAI Responses protocol and
     # signs in with the bank's own token. It is the only model route: no

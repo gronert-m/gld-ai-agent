@@ -244,10 +244,13 @@ class TestRequestShape(AdapterTestBase):
         self.assertNotIn('"top_p"', blob)
         self.assertNotIn('"top_k"', blob)
 
-    def test_default_model_id_is_opus_5_with_no_date_suffix(self):
+    def test_default_model_id_is_the_gateway_default(self):
+        # CHANGED (2026-09-18, gateway only): the default model id is the
+        # bank gateway's default. The gateway is the only model route. The
+        # first assertion reads the fake config's own id and is unchanged.
         adapter, _ = self.make_adapter()
         self.assertEqual(adapter.build_request(FakePacket())["model"], "claude-opus-5")
-        self.assertEqual(model_adapter.DEFAULT_MODEL_ID, "claude-opus-5")
+        self.assertEqual(model_adapter.DEFAULT_MODEL_ID, "gpt-5.6-sol")
 
     def test_model_id_is_passed_through_verbatim(self):
         config = FakeConfig(model={"model_id": "claude-sonnet-5"})
@@ -748,7 +751,9 @@ class TestAgainstTheRealConfigAndHandover(AdapterTestBase):
 
     def test_the_frozen_config_is_read_correctly(self):
         adapter, _ = self.real_adapter()
-        self.assertEqual(adapter.model_id, "claude-opus-5")     # model.id
+        # CHANGED (2026-09-18, gateway only): the frozen config names the
+        # bank gateway's default model.
+        self.assertEqual(adapter.model_id, "gpt-5.6-sol")     # model.id
         self.assertTrue(adapter.thinking_enabled)               # "adaptive"
         self.assertEqual(adapter.effort, self.real_config.model.effort)
         self.assertEqual(adapter.max_output_tokens, self.real_config.model.max_tokens)

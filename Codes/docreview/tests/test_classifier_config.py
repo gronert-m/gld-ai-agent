@@ -70,8 +70,11 @@ class TestDefaults(unittest.TestCase):
     def test_default_values(self):
         c = default_config()
         self.assertEqual(c.version, 1)
-        self.assertEqual(c.model.id, "claude-opus-5")
-        self.assertEqual(c.model.model_id, "claude-opus-5")
+        # CHANGED (2026-09-18, gateway only): the default model id is the
+        # bank gateway's default, not a Claude id. The gateway is the only
+        # model route, and it does not serve claude-opus-5.
+        self.assertEqual(c.model.id, "gpt-5.6-sol")
+        self.assertEqual(c.model.model_id, "gpt-5.6-sol")
         self.assertEqual(c.model.max_tokens, 16000)
         self.assertEqual(c.model.thinking, "adaptive")
         self.assertTrue(c.model.thinking_enabled())
@@ -120,7 +123,7 @@ class TestDefaults(unittest.TestCase):
             attribution,
             {
                 "mode": "fixture",
-                "model_id": "claude-opus-5",
+                "model_id": "gpt-5.6-sol",  # CHANGED (2026-09-18): the gateway default
                 "thinking": "adaptive",
                 "effort": "medium",
                 "prompt_version": "p2",
@@ -263,7 +266,9 @@ class TestOverrides(unittest.TestCase):
             c = load_classifier_config(path)
         self.assertEqual(c.mode, "live")
         self.assertEqual(c.model.effort, "high")
-        self.assertEqual(c.model.id, "claude-opus-5")
+        # CHANGED (2026-09-18, gateway only): the default model id is the
+        # bank gateway's default. See the test of the defaults above.
+        self.assertEqual(c.model.id, "gpt-5.6-sol")
         self.assertEqual(c.model.max_tokens, 16000)
         self.assertEqual(c.pages.max_pages, 12)
         self.assertEqual(c.cost.max_files_per_run, 50)

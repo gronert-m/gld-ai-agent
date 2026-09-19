@@ -50,9 +50,9 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 # --- defaults -------------------------------------------------------------
-# The exact model id string. No date suffix: current Claude ids are complete as
-# published.
-DEFAULT_MODEL_ID = "claude-opus-5"
+# The exact model id string. It is the model the bank gateway serves by
+# default, wb_auth.DEFAULT_MODEL. The gateway is the only model route.
+DEFAULT_MODEL_ID = "gpt-5.6-sol"
 DEFAULT_MAX_OUTPUT_TOKENS = 16000
 DEFAULT_EFFORT = "high"
 # Matches the SDK's own default. A non-streaming Opus 5 call with adaptive

@@ -78,8 +78,13 @@ written for a person, not for a programmer. The rules:
    as raw text, a dataset included. The prompts, the tool descriptions,
    the READMEs and SECURITY.md say the same, and the prompts send the
    model to the two new tools for a dataset. These tools still do what
-   they did. The owner decides whether any of them must stop sending
-   values.
+   they did. The owner checked them and keeps them as they are.
+7. The gateway client does not follow a redirect. The openai library
+   follows redirects by default, so a redirect from the gateway could
+   send a request to another host. Now the request stops at the gateway.
+8. The doc-check classifier's default model is the gateway's default,
+   `gpt-5.6-sol`. It was `claude-opus-5`, which the gateway does not
+   serve.
 
 **Why it changed.** The owner's company is strict about a model reading
 survey data. He asked to remove the personal-key option "so that never

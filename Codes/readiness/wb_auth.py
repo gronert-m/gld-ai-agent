@@ -150,7 +150,7 @@ def company_client():
             "machine. The pipeline has no other model route."
         ) from exc
     try:
-        from openai import OpenAI
+        from openai import DefaultHttpxClient, OpenAI
     except ImportError as exc:
         raise CompanyAuthError(
             "the openai package is not installed (pip install openai). The "
@@ -179,9 +179,13 @@ def company_client():
         raise CompanyAuthError(
             "the bank sign-in returned no token, so no model call was made.")
 
+    # The SDK follows redirects by default. A redirect from the gateway
+    # would send the request body to another host, so the client refuses
+    # every redirect and the request fails at the gateway instead.
     client = OpenAI(
         base_url=base_url,
         api_key=token,
+        http_client=DefaultHttpxClient(follow_redirects=False),
         default_headers={
             "x-source-type": "interactive",
             "x-team-name": team,

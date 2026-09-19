@@ -34,10 +34,11 @@ model:
   # key is ever read.
   provider: wb_gateway
 
-  # str. Default "claude-opus-5". The exact model id, used verbatim and
+  # str. Default "gpt-5.6-sol", the bank gateway's default model
+  # (wb_auth.DEFAULT_MODEL). The exact model id, used verbatim and
   # recorded in the run attribution. A floating alias (an id ending in
   # "-latest") is rejected, because an unpinned model makes a run unreproducible.
-  id: claude-opus-5
+  id: gpt-5.6-sol
 
   # int, 2000..128000. Default 16000. Cap on the response. Generous on purpose:
   # thinking tokens share this budget and a truncated reply costs a repair round.

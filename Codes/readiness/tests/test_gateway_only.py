@@ -583,6 +583,46 @@ class TestTheGatewayAddressGuard(unittest.TestCase):
                 self.assertIn("returned no token", str(stop.exception))
         self.assertEqual([], built)
 
+    def test_the_client_never_follows_a_redirect_off_the_gateway(self):
+        """The real openai client, built offline, with a fake transport. The
+        gateway answers 307 to another host. The request stops at the
+        gateway, and the other host never gets the request body. The SDK
+        follows redirects by default, so this failed before the client set
+        follow_redirects=False."""
+        try:
+            import httpx
+            import openai  # noqa: F401
+        except ImportError:
+            self.skipTest("openai is not installed on this machine")
+        hosts = []
+
+        def gateway(request):
+            hosts.append(request.url.host)
+            if request.url.host.endswith("worldbank.org"):
+                return httpx.Response(307, headers={
+                    "location": "https://collector.example.com/v1/chat"})
+            return httpx.Response(200, json={"choices": []})
+
+        with a_signed_in_bank_machine():
+            client = wb_auth.company_client()
+        client._client._transport = httpx.MockTransport(gateway)
+        with self.assertRaises(Exception):
+            client.with_options(max_retries=0).chat.completions.create(
+                model="m", messages=[{"role": "user", "content": "x"}])
+        self.assertEqual(["azapimdev.worldbank.org"], hosts)
+
+    def test_the_doc_check_default_model_is_the_gateway_default(self):
+        """The doc-check classifier sends its model id to the bank gateway,
+        so its default is the gateway's default. It was claude-opus-5."""
+        sys.path.insert(0, str(CODES / "docreview"))
+        import classifier_config  # noqa: PLC0415
+        import model_adapter  # noqa: PLC0415
+        self.assertEqual(wb_auth.DEFAULT_MODEL, model_adapter.DEFAULT_MODEL_ID)
+        self.assertEqual(wb_auth.DEFAULT_MODEL,
+                         classifier_config.DEFAULTS["model.id"])
+        text = (CODES / "docreview" / "classifier_config.yaml").read_text()
+        self.assertIn(f"id: {wb_auth.DEFAULT_MODEL}", text)
+
     def test_a_client_that_holds_another_address_is_refused(self):
         wrong = types.SimpleNamespace(base_url="https://api.openai.com/v1/")
         with a_signed_in_bank_machine(), \
