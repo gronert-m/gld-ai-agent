@@ -561,3 +561,19 @@ every other character stays. A run of
 four or more is written with its length, so `0012345` is `9{7}` and
 `2024-01-15` is `9{4}-99-99`. A shape seen in fewer than 5 rows is not shown
 on its own; it is counted in one "other shapes" line.
+
+**Row preview.** What `preview_rows` sends: the first rows of a dataset
+with their actual values, at most 15 rows and 25 columns. It is the sneak
+peek at real rows. It sends values, so a chat uses it when the person wants
+to see real rows, and uses `describe_dataset` and `value_shapes` for the
+shape of a dataset.
+
+**Tools that send values.** The chat tools whose answers hold data values.
+`preview_rows` sends the first rows of a dataset. `tabulate_column` sends
+a column's values with their counts, and `analyze_gld_classification`
+sends the ISIC or ISCO codes that match no code list. `profile_dataset` and
+`compare_datasets` send the smallest, largest, mean and median of a column.
+`read_document` and `search_document` send the rows of a .csv, .tsv or .txt
+dataset. wba's `read_file` sends any file as raw text, and its
+`run_command` sends what a command prints. The reports the chats read hold
+values too. `describe_dataset` and `value_shapes` send no data value.

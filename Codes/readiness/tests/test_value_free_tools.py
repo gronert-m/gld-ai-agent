@@ -1,13 +1,17 @@
-"""describe_dataset and value_shapes send no data value; preview_rows is gone.
+"""describe_dataset and value_shapes send no data value; preview_rows stays.
 
-The owner's rule (2026-09-18): the model may see the shape of the data, never
-a value of it. These tests plant text and number markers in a .dta and a
-.sav and prove that no marker, no digit run and no letter run of the data
-reaches any answer of the two tools. They also prove that the two tools
-still say what the data looks like: names, types, labels, value labels,
-shapes and counts. And they prove that preview_rows is in no tool list, no
-prompt, no consent text and no README, and that a call by that name gets a
-plain answer.
+The owner's rule (2026-09-18): the two new tools show the shape of the
+data, never a value of it. These tests plant text and number markers in a
+.dta and a .sav and prove that no marker, no digit run and no letter run of
+the data reaches any answer of the two tools. They also prove that the two
+tools still say what the data looks like: names, types, labels, value
+labels, shapes and counts.
+
+The owner also keeps preview_rows, the sneak peek at real rows (his words:
+"Pls dont remove the tool that will get a sneakpeek of the data"). These
+tests prove that it is in every tool list, that a call returns real rows
+capped at PREVIEW_ROWS rows and PREVIEW_COLS columns, and that the consent
+text, the prompts and the docs name it among the tools that send values.
 
 Every value below is made up for the test.
 """
@@ -332,73 +336,163 @@ class TestWhatTheToolsDoSay(_Planted):
         self.assertNotIn("Zorblaxq", answer)
 
 
-class TestPreviewRowsIsGone(unittest.TestCase):
+# CHANGED (2026-09-18, preview_rows stays). This class was
+# TestPreviewRowsIsGone. Its tests asserted the removal of preview_rows:
+# test_no_tool_list_holds_it, test_a_call_by_name_gets_the_plain_answer,
+# test_no_prompt_and_no_consent_text_names_it and test_no_readme_names_it.
+# The owner keeps the tool, so each test now asserts the tool, as the
+# comment on each one says. test_the_consent_text_names_the_tools_that_
+# still_send_values keeps its assertions and gains one for preview_rows.
+class TestPreviewRowsStays(unittest.TestCase):
+
+    # The fixture is longer and wider than the caps (15 rows, 25 columns),
+    # so the caps show. Every cell is made up for the test and names its
+    # own row and column.
+    ROWS = 20
+    COLS = 30
 
     def setUp(self):
+        import pandas as pd
+
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name) / "TST_2020_LFS_V01_M"
-        (self.root / "Data" / "Stata").mkdir(parents=True)
-        (self.root / "Data" / "Stata" / "a.csv").write_text(
-            "hhid,respname\n0087654321,Zorblaxq\n")
+        stata = self.root / "Data" / "Stata"
+        stata.mkdir(parents=True)
+        (stata / "a.csv").write_text("hhid,respname\n0087654321,Zorblaxq\n")
+        wide = pd.DataFrame({f"v{c:02d}": [self.cell(r, c)
+                                           for r in range(self.ROWS)]
+                             for c in range(self.COLS)})
+        wide.to_csv(stata / "wide.csv", index=False)
+        wide.to_stata(stata / "wide.dta", write_index=False)
+
+    @staticmethod
+    def cell(row: int, col: int) -> str:
+        return f"R{row:02d}C{col:02d}"
 
     def names(self, tools) -> list[str]:
         return [tool["name"] for tool in tools]
 
-    def test_no_tool_list_holds_it(self):
+    def assert_capped_rows(self, answer: str, filename: str, where) -> None:
+        rows, cols = survey_tools.PREVIEW_ROWS, survey_tools.PREVIEW_COLS
+        self.assertIn(f"first {rows} rows of {filename}", answer, where)
+        for r in range(self.ROWS):
+            for c in range(self.COLS):
+                if r < rows and c < cols:
+                    self.assertIn(self.cell(r, c), answer, (where, r, c))
+                else:
+                    self.assertNotIn(self.cell(r, c), answer, (where, r, c))
+        self.assertIn(f"[{self.COLS - cols} more columns not shown]", answer,
+                      where)
+        self.assertIn(f"v{cols - 1:02d}", answer, where)
+        self.assertNotIn(f"v{cols:02d}", answer, where)
+
+    # CHANGED (2026-09-18, preview_rows stays). Was
+    # test_no_tool_list_holds_it, with assertNotIn on each list. The same
+    # five lists must now hold the tool.
+    def test_every_tool_list_holds_it(self):
         import wba
 
         for stage in ("readiness", "prep"):
             tools, _ = rc.build_tools(None, None, survey_root=self.root,
                                       stage=stage)
-            self.assertNotIn("preview_rows", self.names(tools), stage)
-        self.assertNotIn("preview_rows", self.names(survey_tools.tool_schemas()))
-        self.assertNotIn("preview_rows", wba.LOOK_TOOLS)
-        self.assertNotIn("preview_rows", self.names(wba.tool_schemas()))
+            self.assertIn("preview_rows", self.names(tools), stage)
+        self.assertIn("preview_rows", self.names(survey_tools.tool_schemas()))
+        self.assertIn("preview_rows", wba.LOOK_TOOLS)
+        self.assertIn("preview_rows", self.names(wba.tool_schemas()))
 
-    def test_a_call_by_name_gets_the_plain_answer(self):
+    # CHANGED (2026-09-18, preview_rows stays). Was
+    # test_a_call_by_name_gets_the_plain_answer, which asserted that every
+    # dispatch returned REMOVED_PREVIEW_REPLY. That reply is gone. The
+    # three dispatches now return real rows, capped.
+    def test_a_call_returns_real_rows_capped(self):
         import wba
 
+        dispatches = {}
         for stage in ("readiness", "prep"):
-            _, dispatch = rc.build_tools(None, None, survey_root=self.root,
-                                         stage=stage)
-            self.assertEqual(survey_tools.REMOVED_PREVIEW_REPLY,
-                             dispatch("preview_rows", {"path": "Data/Stata/a.csv"}))
-        _, dispatch = rc.build_tools(None, None)
-        self.assertEqual(survey_tools.REMOVED_PREVIEW_REPLY,
-                         dispatch("preview_rows", {}))
-        answer = wba.build_dispatch(wba.WorkspaceTools(self.root))(
-            "preview_rows", {"path": "Data/Stata/a.csv"})
-        self.assertEqual(survey_tools.REMOVED_PREVIEW_REPLY, answer)
-        for text in ("was removed", "describe_dataset", "value_shapes",
-                     "neither sends a data value"):
-            self.assertIn(text, answer)
-        self.assertNotIn("Zorblaxq", answer)
+            _, dispatches[stage] = rc.build_tools(
+                None, None, survey_root=self.root, stage=stage)
+        dispatches["wba"] = wba.build_dispatch(wba.WorkspaceTools(self.root))
+        for where, dispatch in dispatches.items():
+            for name in ("wide.csv", "wide.dta"):
+                answer = dispatch("preview_rows",
+                                  {"path": f"Data/Stata/{name}"})
+                self.assert_capped_rows(answer, name, (where, name))
+            answer = dispatch("preview_rows", {"path": "Data/Stata/a.csv"})
+            self.assertIn("first 1 rows of a.csv", answer, where)
+            self.assertIn("Zorblaxq", answer, where)
+            self.assertNotIn("removed", answer, where)
 
-    def test_no_prompt_and_no_consent_text_names_it(self):
+    def test_no_refusal_by_that_name_is_left(self):
+        self.assertFalse(hasattr(survey_tools, "REMOVED_PREVIEW_REPLY"))
+        self.assertFalse(hasattr(survey_tools, "REMOVED_TOOLS"))
+        # A chat with no survey has no survey tools, so the name is
+        # unknown there, the same as every other survey tool.
+        _, dispatch = rc.build_tools(None, None)
+        self.assertEqual("unknown tool: preview_rows",
+                         dispatch("preview_rows", {}))
+        self.assertEqual("unknown tool: tabulate_column",
+                         dispatch("tabulate_column", {}))
+
+    def test_the_caps_are_the_ones_the_texts_state(self):
+        # The prompts, the consent box and the docs say "15 rows and 25
+        # columns". A change of a cap must change the texts too.
+        self.assertEqual(15, survey_tools.PREVIEW_ROWS)
+        self.assertEqual(25, survey_tools.PREVIEW_COLS)
+
+    # CHANGED (2026-09-18, preview_rows stays). Was
+    # test_no_prompt_and_no_consent_text_names_it, with assertNotIn on
+    # seven texts. The prompts, the prep note and the consent box must now
+    # name the tool, and the ones that give its caps must give the right
+    # caps. code_change.PROMPT_NOTE and run_readiness.py left the list:
+    # they did not name the tool at 0a1fccc either, and they have no
+    # reason to.
+    def test_the_prompts_and_the_consent_text_name_it(self):
         import prep_tools
         import run_harmonization_prep as prep
         import wba
 
+        caps = (f"{survey_tools.PREVIEW_ROWS} rows and "
+                f"{survey_tools.PREVIEW_COLS} columns")
         texts = {
             "readiness prompt": rc.system_text_for("readiness", True),
-            "prep prompt": rc.system_text_for("prep", True, True),
-            "prep note": prep_tools.SYSTEM_NOTE,
-            "code note": code_change.PROMPT_NOTE,
+            "prep prompt": rc.system_text_for("prep", True),
+            "prep prompt with code changes": rc.system_text_for("prep", True,
+                                                                True),
             "wba prompt": wba.build_system_text(self.root, set()),
             "prep consent": "\n".join(prep.prep_agent_lines(self.root)),
-            "readiness run": (READINESS / "run_readiness.py").read_text(),
         }
         for where, text in texts.items():
-            self.assertNotIn("preview_rows", text, where)
+            folded = " ".join(text.split())
+            self.assertIn("preview_rows", folded, where)
+            self.assertIn(caps, folded, where)
+            self.assertIn("sneak peek at real rows", folded, where)
+        self.assertIn("preview_rows", prep_tools.SYSTEM_NOTE)
+        # The prompts say when each look fits.
+        for where in ("readiness prompt", "prep prompt", "wba prompt"):
+            folded = " ".join(texts[where].split())
+            self.assertIn("For the shape of a dataset, use describe_dataset "
+                          "and value_shapes", folded, where)
+            self.assertIn("For a sneak peek at real rows, when the person "
+                          "wants one, use preview_rows", folded, where)
 
-    def test_no_readme_names_it(self):
+    # CHANGED (2026-09-18, preview_rows stays). Was test_no_readme_names_it,
+    # which asserted that no README named the tool. The readiness README and
+    # the wba README must now say that it sends rows, and no README may say
+    # that it is gone.
+    def test_the_readmes_name_it(self):
         readmes = [REPO / "README.md", *sorted(CODES.rglob("README.md")),
                    *sorted((REPO / "wba").rglob("README.md"))]
         self.assertGreater(len(readmes), 5)
+        for path in (READINESS / "README.md", REPO / "wba" / "README.md"):
+            text = path.read_text(encoding="utf-8")
+            self.assertTrue(says_it_sends(text, "preview_rows", "first rows",
+                                          "15 rows and 25"), path.name)
         for path in readmes:
-            self.assertNotIn("preview_rows", path.read_text(encoding="utf-8"),
-                             str(path.relative_to(REPO)))
+            folded = " ".join(path.read_text(encoding="utf-8").lower().split())
+            for claim in REMOVAL_CLAIMS:
+                self.assertNotIn(claim, folded,
+                                 (str(path.relative_to(REPO)), claim))
 
     def test_the_consent_text_names_the_tools_that_still_send_values(self):
         import run_harmonization_prep as prep
@@ -414,14 +508,22 @@ class TestPreviewRowsIsGone(unittest.TestCase):
                       "smallest, largest, mean and median", text)
         self.assertIn("describe_dataset and value_shapes send no data value",
                       text)
+        # ADDED (2026-09-18, preview_rows stays): the box says what the row
+        # preview sends, with its caps.
+        self.assertIn("preview_rows sends the first rows of a dataset, "
+                      "actual values, at most 15 rows and 25 columns", text)
 
 
 # The tools that send data values, by what they send. A text that tells a
 # person or a model what leaves the laptop must name each of them.
+# CHANGED (2026-09-18, preview_rows stays): PREVIEW_TOOLS joins
+# VALUE_TOOLS, so every check below that loops over VALUE_TOOLS now also
+# requires preview_rows. That makes those checks stricter, not weaker.
+PREVIEW_TOOLS = ("preview_rows",)
 COLUMN_VALUE_TOOLS = ("tabulate_column", "analyze_gld_classification")
 SUMMARY_TOOLS = ("profile_dataset", "compare_datasets")
 ROW_TOOLS = ("read_document", "search_document")
-VALUE_TOOLS = COLUMN_VALUE_TOOLS + SUMMARY_TOOLS + ROW_TOOLS
+VALUE_TOOLS = PREVIEW_TOOLS + COLUMN_VALUE_TOOLS + SUMMARY_TOOLS + ROW_TOOLS
 # wba also reads any file raw and runs commands.
 WBA_VALUE_TOOLS = VALUE_TOOLS + ("read_file", "run_command")
 
@@ -432,6 +534,15 @@ FALSE_CLAIMS = ("no tool shows the rows", "no tool sends the rows",
                 "no tool shows a row", "two tools do send values",
                 "two tools still send values", "only two tools send",
                 "the two that still send values")
+
+# ADDED (2026-09-18, preview_rows stays). Sentences that say the row tool
+# is gone. They are false, because the owner keeps preview_rows. Each is
+# checked lowercase, with the spaces folded.
+REMOVAL_CLAIMS = ("preview_rows was removed", "preview_rows is removed",
+                  "preview_rows is gone", "row tool is gone",
+                  "row tool was removed", "raw-row tool already is",
+                  "raw rows of a dataset was removed",
+                  "removed tool", "a call by that name gets")
 
 # The planted rows. Every value is made up for the test.
 ROW_ID = "000734912"
@@ -503,10 +614,9 @@ class TestTheTextsNameTheToolsThatSendValues(unittest.TestCase):
             "prep note": prep_tools.SYSTEM_NOTE,
             "wba prompt": wba.build_system_text(self.root, mounted),
             "prep consent": "\n".join(prep.prep_agent_lines(self.root)),
-            # test_a_call_by_name_gets_the_plain_answer pins the reply
-            # itself; here only its words are checked.
-            "removed-tool reply": getattr(survey_tools,
-                                          "REMOVED_PREVIEW_REPLY", ""),
+            # CHANGED (2026-09-18, preview_rows stays): the entry
+            # "removed-tool reply" left this dict, because
+            # REMOVED_PREVIEW_REPLY is gone with the refusal it held.
             "survey_tools docstring": survey_tools.__doc__,
             "tool descriptions": "\n".join(s["description"] for s in schemas),
             "readiness README": (READINESS / "README.md").read_text(
@@ -570,7 +680,10 @@ class TestTheTextsNameTheToolsThatSendValues(unittest.TestCase):
         self.assertTrue(says_it_sends(texts["wba prompt"], "read_file",
                                       "dataset"))
         # The prep note names the value tools the prep agent is told about.
-        for tool in SUMMARY_TOOLS + ROW_TOOLS + ("tabulate_column",):
+        # CHANGED (2026-09-18, preview_rows stays): preview_rows joins the
+        # list, so the check is stricter.
+        for tool in (PREVIEW_TOOLS + SUMMARY_TOOLS + ROW_TOOLS
+                     + ("tabulate_column",)):
             self.assertTrue(says_it_sends(texts["prep note"], tool), tool)
 
     def test_the_read_tool_descriptions_say_what_they_send(self):
@@ -583,6 +696,14 @@ class TestTheTextsNameTheToolsThatSendValues(unittest.TestCase):
             self.assertIn("describe_dataset", described[tool], tool)
         self.assertIn("dataset", described["read_file"])
         self.assertIn("send", described["read_file"])
+        # ADDED (2026-09-18, preview_rows stays).
+        preview = " ".join(described["preview_rows"].split())
+        self.assertIn("actual values", preview)
+        self.assertIn(f"{survey_tools.PREVIEW_ROWS} rows and "
+                      f"{survey_tools.PREVIEW_COLS} columns", preview)
+        self.assertIn("sends", preview)
+        self.assertIn("sneak peek at real rows", preview)
+        self.assertIn("describe_dataset", preview)
 
     def test_the_docs_name_the_tools_that_send_rows(self):
         texts = self.texts()
@@ -595,11 +716,23 @@ class TestTheTextsNameTheToolsThatSendValues(unittest.TestCase):
         security = texts["SECURITY.md"]
         for tool in VALUE_TOOLS + ("read_file", "dataset_profiles.json"):
             self.assertIn(tool, security, tool)
+        # ADDED (2026-09-18, preview_rows stays): every text that lists the
+        # tools that send values says what preview_rows sends.
+        for where in ("readiness README", "wba README", "SECURITY.md",
+                      "GLOSSARY.md", "CHANGELOG entry",
+                      "survey_tools docstring"):
+            self.assertTrue(says_it_sends(texts[where], "preview_rows",
+                                          "first rows"), where)
+        glossary = " ".join(texts["GLOSSARY.md"].split())
+        for tool in VALUE_TOOLS + ("read_file",):
+            self.assertIn(tool, glossary, tool)
 
     def test_no_text_says_that_no_tool_sends_a_row(self):
+        # CHANGED (2026-09-18, preview_rows stays): REMOVAL_CLAIMS joins
+        # FALSE_CLAIMS here, so the check is stricter.
         for where, text in self.texts().items():
             folded = " ".join(text.lower().split())
-            for claim in FALSE_CLAIMS:
+            for claim in FALSE_CLAIMS + REMOVAL_CLAIMS:
                 self.assertNotIn(claim, folded, (where, claim))
 
     def test_the_sentence_check_finds_a_claim_and_misses_a_gap(self):

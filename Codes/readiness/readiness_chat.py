@@ -215,23 +215,26 @@ SURVEY_ADDENDUM = """
 
 This session also carries survey tools. Read-only, confined to the survey
 folder: list_files, describe_dataset, value_shapes, profile_dataset,
-compare_datasets, tabulate_column, read_document, search_document,
-read_proposals, diff_reports, read_run_log, survey_board.
+compare_datasets, tabulate_column, preview_rows, read_document,
+search_document, read_proposals, diff_reports, read_run_log, survey_board.
 describe_dataset and value_shapes show the shape of the data and never a
 data value. describe_dataset reads one file's header, like Stata's
 describe: the names, the storage types, the variable labels and the value
 labels. value_shapes shows what a column holds as shapes, where a letter is
 A and a digit is 9, with counts. Use the two first for the format of an ID
 or a date, for codes against free text, for broken encodings, and for what
-a column holds. Other tools do send values. tabulate_column sends a
-column's values with their counts, and analyze_gld_classification sends
-the ISIC or ISCO codes of a column that match no code list.
-profile_dataset and compare_datasets send the smallest, largest, mean and
-median of a column. read_document sends a plain-text file as it is and
-search_document sends the text around each match, so on a .csv, .tsv or
-.txt dataset they send its rows. For a dataset, use describe_dataset and
-value_shapes, and do not open it with read_document or search_document.
-Use a tool that sends values only when the question needs a value.
+a column holds. Other tools do send values. preview_rows sends the first
+rows of a dataset with actual values, at most 15 rows and 25 columns.
+tabulate_column sends a column's values with their counts, and
+analyze_gld_classification sends the ISIC or ISCO codes of a column that
+match no code list. profile_dataset and compare_datasets send the
+smallest, largest, mean and median of a column. read_document sends a
+plain-text file as it is and search_document sends the text around each
+match, so on a .csv, .tsv or .txt dataset they send its rows. For the shape
+of a dataset, use describe_dataset and value_shapes. For a sneak peek at
+real rows, when the person wants one, use preview_rows. Do not open a
+dataset with read_document or search_document. Use another tool that
+sends values only when the question needs a value.
 read_run_log reads the survey's own memory as plain sentences, newest
 first: every run, waiver, decline, rename and conversion, with its reason.
 Use it for questions like "what happened on the last run" and "why is this
@@ -714,8 +717,6 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
     def dispatch(name: str, args: dict) -> str:
         if name in RETIRED_STATA_TOOLS:
             return RETIRED_STATA_REPLY
-        if name in survey_tools_mod.REMOVED_TOOLS:
-            return survey_tools_mod.REMOVED_TOOLS[name]
         if stage == "readiness" and name in PREP_STAGE_TOOLS:
             return PREP_STAGE_REPLY
         if name in code_change.TOOL_NAMES:
@@ -818,6 +819,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                     return survey.tabulate_column(
                         str(args.get("path", "")), str(args.get("column", ""))
                     )
+                if name == "preview_rows":
+                    return survey.preview_rows(str(args.get("path", "")))
                 if name == "search_document":
                     return survey.search_document(
                         str(args.get("path", "")), str(args.get("phrase", ""))

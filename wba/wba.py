@@ -66,8 +66,8 @@ NOT_CONTRACTS = {"Workplan AI Assisted Document Review.md"}
 # same confinement, same caps. Only their names are listed here.
 LOOK_TOOLS = ("read_document", "search_document", "describe_dataset",
               "value_shapes", "profile_dataset", "tabulate_column",
-              "compare_datasets", "survey_board", "file_hash",
-              "read_run_log", "read_proposals", "diff_reports",
+              "preview_rows", "compare_datasets", "survey_board",
+              "file_hash", "read_run_log", "read_proposals", "diff_reports",
               "read_pipeline_file", "search_pipeline")
 
 # The prep chat's free tools, reused as they are. They read the dataset
@@ -128,22 +128,25 @@ For documents and data, use the reading tools rather than read_file:
 read_document extracts the text of a PDF with page numbers (a page range on
 request), a Word file, or a text file; search_document finds a phrase and
 says on which page; describe_dataset, value_shapes, profile_dataset,
-tabulate_column and compare_datasets open datasets without changing them.
-describe_dataset and value_shapes send no data value: describe_dataset
-reads a file's header (names, storage types, variable labels, value
-labels), and value_shapes shows what a column holds as shapes, where a
-letter is A and a digit is 9, with counts. Use them first for the format of
-an ID or a date, for codes against free text, for broken encodings, and for
-what a column holds. Other tools do send values. tabulate_column sends a
-column's values with their counts. profile_dataset and compare_datasets
-send the smallest, largest, mean and median of a column. read_document
-sends a plain-text file as it is and search_document sends the text around
-each match, so on a .csv, .tsv or .txt dataset they send its rows.
-read_file sends any file's raw text, a dataset included, and run_command
-sends what a command prints. For a dataset, use describe_dataset and
-value_shapes, and use a tool that sends values only when the question
-needs a value. merge_pdfs joins PDFs into one new file in the workspace,
-behind the typed yes, and never overwrites.
+tabulate_column, preview_rows and compare_datasets open datasets without
+changing them. describe_dataset and value_shapes send no data value:
+describe_dataset reads a file's header (names, storage types, variable
+labels, value labels), and value_shapes shows what a column holds as
+shapes, where a letter is A and a digit is 9, with counts. Use them first
+for the format of an ID or a date, for codes against free text, for broken
+encodings, and for what a column holds. Other tools do send values.
+preview_rows sends the first rows of a dataset with actual values, at most
+15 rows and 25 columns. tabulate_column sends a column's values with their
+counts. profile_dataset and compare_datasets send the smallest, largest,
+mean and median of a column. read_document sends a plain-text file as it
+is and search_document sends the text around each match, so on a .csv,
+.tsv or .txt dataset they send its rows. read_file sends any file's raw
+text, a dataset included, and run_command sends what a command prints. For
+the shape of a dataset, use describe_dataset and value_shapes. For a sneak
+peek at real rows, when the person wants one, use preview_rows. Use
+another tool that sends values only when the question needs a value.
+merge_pdfs joins PDFs into one new file in the workspace, behind the typed
+yes, and never overwrites.
 
 Three read-only references ship with this agent. gld_folder_rules returns
 the GLD Folder and File System rules (the GFFS): the folder tree of a
@@ -1038,7 +1041,8 @@ def tool_schemas() -> list[dict]:
                {"path": {"type": "string"}}, []),
         schema("read_file", "Read one file's raw text, bounded. It sends "
                "what the file holds, the values of a dataset included; for "
-               "a dataset, use describe_dataset and value_shapes.",
+               "a dataset, use describe_dataset and value_shapes for its "
+               "shape, and preview_rows for its first rows.",
                path_arg, ["path"]),
         schema("search_files",
                "Find files by name pattern (glob), optionally containing a "
@@ -1137,8 +1141,6 @@ def mount_packs(names: list[str], workspace: Path):
 
 def build_dispatch(tools: WorkspaceTools, registry=None):
     def dispatch(name: str, args: dict) -> str:
-        if name in survey_tools.REMOVED_TOOLS:
-            return survey_tools.REMOVED_TOOLS[name]
         try:
             if name == "list_dir":
                 return tools.list_dir(str(args.get("path", ".")))
@@ -1185,6 +1187,8 @@ def build_dispatch(tools: WorkspaceTools, registry=None):
             if name == "tabulate_column":
                 return tools.survey.tabulate_column(str(args.get("path", "")),
                                                     str(args.get("column", "")))
+            if name == "preview_rows":
+                return tools.survey.preview_rows(str(args.get("path", "")))
             if name == "compare_datasets":
                 return tools.survey.compare_datasets(
                     str(args.get("path_a", "")), str(args.get("path_b", "")))

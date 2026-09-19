@@ -17,7 +17,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## 2026-09-18: The World Bank gateway is the only model route, and the row tool is gone
+## 2026-09-18: The World Bank gateway is the only model route, and two new tools show the shape of the data
 
 **Commit:** (stamped on the next push)
 
@@ -46,11 +46,7 @@ written for a person, not for a programmer. The rules:
    stop the run. The client gets the gateway address and the bank token
    explicitly, so `OPENAI_BASE_URL` and `OPENAI_API_KEY` in the environment
    change nothing. An empty token stops the run too.
-4. `preview_rows` is removed from the readiness chat, the prep agent and
-   wba. A model that still asks for it gets a plain answer: the tool was
-   removed, and `describe_dataset` and `value_shapes` show the shape of the
-   data without a value.
-5. Two new tools send no data value. `describe_dataset` reads a dataset's
+4. Two new tools send no data value. `describe_dataset` reads a dataset's
    header only, like Stata's describe: the row count, and each variable's
    name, storage type, format, variable label, value-label set and value
    labels. For a .csv, .tsv or .xlsx it reads the header row only, and a
@@ -65,8 +61,16 @@ written for a person, not for a programmer. The rules:
    whole and fractional numbers, negatives, zeros, digit widths and
    Stata's `.a` to `.z` codes. It never gives a value, a minimum, a
    maximum, a mean or a median.
-6. The prep agent's consent box says truthfully which tools still send
-   values. `tabulate_column` sends a column's values with their counts, and
+5. `preview_rows` stays in the readiness chat, the prep agent and wba. It
+   sends the first rows of a dataset with actual values, at most 15 rows
+   and 25 columns: the **row preview** (see [GLOSSARY.md](GLOSSARY.md)),
+   a sneak peek at real rows. The prompts say when each look fits:
+   `describe_dataset` and `value_shapes` for the shape of a dataset without
+   a value, and `preview_rows` for a sneak peek at real rows when the
+   person wants one.
+6. The prep agent's consent box says truthfully which tools send values.
+   `preview_rows` sends the first rows of a dataset with actual values.
+   `tabulate_column` sends a column's values with their counts, and
    `analyze_gld_classification` sends the ISIC or ISCO codes that match no
    code list. `profile_dataset` and `compare_datasets` send the smallest,
    largest, mean and median of a column. `read_document` sends a
@@ -76,9 +80,9 @@ written for a person, not for a programmer. The rules:
    each column, and the `variable_completeness` reports hold the distinct
    values of the categorical columns. In wba, `read_file` sends any file
    as raw text, a dataset included. The prompts, the tool descriptions,
-   the READMEs and SECURITY.md say the same, and the prompts send the
-   model to the two new tools for a dataset. These tools still do what
-   they did. The owner checked them and keeps them as they are.
+   the READMEs, SECURITY.md and GLOSSARY.md say the same. These tools
+   still do what they did. The owner checked them and keeps them as they
+   are.
 7. The gateway client does not follow a redirect. The openai library
    follows redirects by default, so a redirect from the gateway could
    send a request to another host. Now the request stops at the gateway.
@@ -88,18 +92,22 @@ written for a person, not for a programmer. The rules:
 
 **Why it changed.** The owner's company is strict about a model reading
 survey data. He asked to remove the personal-key option "so that never
-happens", and to remove the row tool while the agent keeps tools that show
-the shape of the data.
+happens", and he asked for tools that show the shape of the data without
+a value. He checked the data policy himself, and he keeps the tools that
+send values, `preview_rows` included, so that the agent can do what it
+did before.
 
 **What you will see differently.** A machine without `WB_TEAM_NAME` gets
 the sentence above and no model step, no agent and no chat. A command line
-that says `--provider anthropic` is refused. In the chats, the model asks
-`describe_dataset` and `value_shapes` where it used to ask for rows. The
-prep agent's consent box lists the tools that still send values. The
-tests `Codes/readiness/tests/test_gateway_only.py` and
-`Codes/readiness/tests/test_value_free_tools.py` hold these rules, and one
-of them fails if a non-test file under `Codes` or `wba` imports the
-Anthropic SDK, reads its key, or offers that provider again.
+that says `--provider anthropic` is refused. In the chats, the model uses
+`describe_dataset` and `value_shapes` for the shape of a dataset, and
+`preview_rows` when you ask to see real rows. The prep agent's consent box
+lists every tool that sends values, `preview_rows` first. The tests
+`Codes/readiness/tests/test_gateway_only.py` and
+`Codes/readiness/tests/test_value_free_tools.py` hold these rules. One of
+them fails if a non-test file under `Codes` or `wba` imports the
+Anthropic SDK, reads its key, or offers that provider again, and another
+fails if `preview_rows` leaves a tool list or stops sending its rows.
 
 ## 2026-09-18: You read every flag before you type yes, and the report shows the key path
 

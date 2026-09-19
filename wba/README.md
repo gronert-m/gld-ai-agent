@@ -48,13 +48,15 @@ refused.
   reused as they are. `read_document` extracts the text of a PDF with every
   page numbered and a page range on request, a Word file, or a text file;
   `search_document` finds a phrase and says which page; `describe_dataset`,
-  `value_shapes`, `profile_dataset`, `tabulate_column` and
+  `value_shapes`, `profile_dataset`, `tabulate_column`, `preview_rows` and
   `compare_datasets` open a dataset without changing it. All of them are
   confined to the workspace and capped. `describe_dataset` (the header:
   names, storage types, labels, value labels) and `value_shapes` (every
   letter as A and every digit as 9, with counts) send no data value.
-  Other tools do send values. `tabulate_column` sends a column's values
-  with their counts. `profile_dataset` and `compare_datasets` send the
+  Other tools do send values. `preview_rows` sends the first rows of a
+  dataset with actual values, at most 15 rows and 25 columns: the sneak
+  peek at real rows. `tabulate_column` sends a column's values with their
+  counts. `profile_dataset` and `compare_datasets` send the
   smallest, largest, mean and median of a column. `read_document` sends a
   plain-text file as it is and `search_document` sends the text around
   each match, so on a .csv, .tsv or .txt dataset they send its rows.

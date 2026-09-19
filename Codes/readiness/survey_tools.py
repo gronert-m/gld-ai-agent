@@ -3,17 +3,19 @@
 These are the hands the chat gets when it is given a survey root: list the
 files, describe a dataset from its header, show the shapes of a column's
 values, open a dataset's profile, compare two datasets, read a document's
-text, tabulate a column, search documents, and run the review loop.
+text, tabulate a column, preview the first rows of a dataset, search
+documents, and run the review loop.
 
 describe_dataset and value_shapes send no data value. describe_dataset reads
 the file header only; value_shapes turns every letter into A and every digit
-into 9 and sends shapes and counts. preview_rows was removed, and a call by
-that name gets a plain answer that names the two tools above. Other tools
-here do send values. tabulate_column sends a column's values with their
-counts. profile_dataset and compare_datasets send the smallest, largest,
-mean and median of a column. read_document sends a plain-text file as it
-is, so a .csv, .tsv or .txt dataset goes with its rows, and search_document
-sends the text around each match in such a file.
+into 9 and sends shapes and counts. Other tools here do send values.
+preview_rows sends the first rows of a dataset, actual values, at most
+PREVIEW_ROWS rows and PREVIEW_COLS columns: the sneak peek at real rows.
+tabulate_column sends a column's values with their counts. profile_dataset
+and compare_datasets send the smallest, largest, mean and median of a
+column. read_document sends a plain-text file as it is, so a .csv, .tsv or
+.txt dataset goes with its rows, and search_document sends the text around
+each match in such a file.
 
 Some tools write into the metadata folder: log_proposal appends to the
 proposals log, waive records a human-confirmed dismissal in waivers.json,
@@ -75,6 +77,10 @@ MAX_PDF_PAGES = 10
 MAX_SEARCH_PAGES = 500
 MAX_SEARCH_MATCHES = 12
 MAX_TAB_VALUES = 30
+# preview_rows' ceilings. It sends actual values, so one answer holds at
+# most this many rows and columns of a dataset.
+PREVIEW_ROWS = 15
+PREVIEW_COLS = 25
 # describe_dataset's ceilings. A survey file can carry thousands of
 # variables and hundreds of value-label sets; one answer stays readable.
 DESCRIBE_MAX_VARIABLES = 300
@@ -214,8 +220,8 @@ def _read_frame(target: Path, columns: list[str] | None = None, nrows: int | Non
     """Read one dataset into a DataFrame, bounded where the format allows.
 
     A small reader of its own on purpose: dataset_profile's readers are
-    internal to the comparison engine, and tabulate_column needs column and
-    row bounds the engine never wants.
+    internal to the comparison engine, and tabulate_column and preview_rows
+    need column and row bounds the engine never wants.
     """
     import pandas as pd  # noqa: PLC0415
 
@@ -2277,6 +2283,31 @@ class SurveyTools:
             lines.append(f"  ... only the top {MAX_TAB_VALUES} values shown")
         return _capped("\n".join(lines))
 
+    def preview_rows(self, path: str) -> str:
+        """The first rows of a dataset, actual values: a sneak peek.
+
+        This sends raw microdata values to the World Bank gateway. The
+        owner keeps this tool, and he checked the data policy himself.
+        The answer holds at most PREVIEW_ROWS rows and PREVIEW_COLS
+        columns. For the shape of a dataset without a value, the model
+        has describe_dataset and value_shapes.
+        """
+        target = self._inside(path)
+        if not target.is_file():
+            return f"{path!r} is not a file in this survey."
+        try:
+            frame = _read_frame(target, nrows=PREVIEW_ROWS)
+        except Exception as exc:
+            return f"could not read {path!r}: {type(exc).__name__}: {exc}"
+        clipped = frame.iloc[:PREVIEW_ROWS, :PREVIEW_COLS]
+        note = ""
+        if len(frame.columns) > PREVIEW_COLS:
+            note = f"\n[{len(frame.columns) - PREVIEW_COLS} more columns not shown]"
+        return _capped(
+            f"first {len(clipped)} rows of {target.name}:\n"
+            + clipped.to_string(max_colwidth=24) + note
+        )
+
     # -- the shape of the data, with no data value ------------------------
     def describe_dataset(self, path: str) -> str:
         """One dataset described from its file header, like Stata's describe.
@@ -2533,15 +2564,6 @@ def _capped(text: str) -> str:
 # ---------------------------------------------------------------------------
 # describe_dataset and value_shapes: the shape of the data, never a value
 # ---------------------------------------------------------------------------
-
-# The answer a model gets when it asks for a tool that was removed. An old
-# habit of the model must meet a plain sentence that names what to use.
-REMOVED_PREVIEW_REPLY = (
-    "preview_rows was removed. describe_dataset shows the names, the "
-    "storage types, the variable labels and the value labels, and "
-    "value_shapes shows the shape of the values with counts; neither sends "
-    "a data value. Use the two for the shape of a dataset.")
-REMOVED_TOOLS = {"preview_rows": REMOVED_PREVIEW_REPLY}
 
 # readstat's numeric types, in Stata's own words.
 _STATA_TYPES = {"int8": "byte", "int16": "int", "int32": "long",
@@ -3195,7 +3217,8 @@ def tool_schemas() -> list[dict]:
                            "a range such as 3-9. A plain-text file comes "
                            "back as it is, so a .csv, .tsv or .txt dataset "
                            "sends its rows and values. For a dataset, use "
-                           "describe_dataset and value_shapes.",
+                           "describe_dataset and value_shapes for its "
+                           "shape, and preview_rows for its first rows.",
             "input_schema": {
                 "type": "object",
                 "properties": {"path": {"type": "string"},
@@ -3552,6 +3575,22 @@ def tool_schemas() -> list[dict]:
             },
         },
         {
+            "name": "preview_rows",
+            "description": "The first rows of a dataset with actual values, "
+                           f"capped at {PREVIEW_ROWS} rows and "
+                           f"{PREVIEW_COLS} columns. It sends those raw "
+                           "microdata values to the World Bank gateway. "
+                           "Use it "
+                           "when the person wants a sneak peek at real "
+                           "rows. For the shape of a dataset without a "
+                           "value, use describe_dataset and value_shapes.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+        },
+        {
             "name": "search_document",
             "description": "Find a phrase inside a document, with page "
                            "numbers for PDFs. Scans far more than "
@@ -3559,7 +3598,9 @@ def tool_schemas() -> list[dict]:
                            "file was searched. Each match comes with the "
                            "text around it, so a match in a .csv, .tsv or "
                            ".txt dataset sends part of its rows. For a "
-                           "dataset, use describe_dataset and value_shapes.",
+                           "dataset, use describe_dataset and value_shapes "
+                           "for its shape, and preview_rows for its first "
+                           "rows.",
             "input_schema": {
                 "type": "object",
                 "properties": {

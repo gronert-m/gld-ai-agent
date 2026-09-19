@@ -365,14 +365,18 @@ class TestReviewLoopTools(unittest.TestCase):
         self.assertIn("100.0%", out)
         self.assertIn("no column", self.tools.tabulate_column("Data/Stata/c.csv", "nope"))
 
-    # REMOVED AND REPLACED (2026-09-18, no preview_rows): test_preview_rows
-    # asserted that the first rows came back with their values ("10").
-    # The tool is removed. These tests hold its replacements to the
-    # opposite rule: the names come back, and no value does.
-    def test_preview_rows_is_gone(self):
-        self.assertFalse(hasattr(self.tools, "preview_rows"))
-        self.assertNotIn("preview_rows",
-                         [t["name"] for t in survey_tools.tool_schemas()])
+    # RESTORED (2026-09-18, preview_rows stays). d408cfe replaced this test
+    # with test_preview_rows_is_gone, which asserted that the method and
+    # its schema were absent. The owner keeps the tool, so the assertions
+    # of 0a1fccc come back: the first rows come back with their values
+    # ("10"). The schema must be listed too.
+    def test_preview_rows(self):
+        out = self.tools.preview_rows("Data/Stata/a.csv")
+        self.assertIn("first 3 rows", out)
+        self.assertIn("wage", out)
+        self.assertIn("10", out)
+        self.assertIn("preview_rows",
+                      [t["name"] for t in survey_tools.tool_schemas()])
 
     def test_describe_dataset_on_a_csv_gives_the_header_only(self):
         out = self.tools.describe_dataset("Data/Stata/a.csv")
@@ -569,13 +573,18 @@ class TestReviewFixes(unittest.TestCase):
         out = self.tools.search_document("Doc/note.txt", "questionnaire")
         self.assertIn("the whole file", out)
 
-    # CHANGED (2026-09-18, no preview_rows). This test read a zero-row .dta
-    # through preview_rows. That tool is removed, so the bounded reader it
-    # used is called directly, and the two new tools read the same file.
+    # CHANGED (2026-09-18, preview_rows stays). d408cfe took the
+    # preview_rows call out of this test and read the file with the
+    # bounded reader and the two new tools. The preview_rows call and its
+    # assertion of 0a1fccc ("first 0 rows") come back; the other checks
+    # stay.
     def test_zero_row_dta_reads_instead_of_erroring(self):
         import pandas as pd
         empty = self.survey / "Data" / "Stata" / "empty.dta"
         pd.DataFrame({"id": pd.Series(dtype="int32")}).to_stata(empty, write_index=False)
+        out = self.tools.preview_rows("Data/Stata/empty.dta")
+        self.assertNotIn("could not read", out)
+        self.assertIn("first 0 rows", out)
         frame = survey_tools._read_frame(empty, nrows=15)
         self.assertEqual(0, len(frame))
         out = self.tools.value_shapes("Data/Stata/empty.dta", "id")

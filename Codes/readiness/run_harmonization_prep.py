@@ -68,6 +68,7 @@ import ui  # noqa: E402
 from label_summary import LabelSummary  # noqa: E402
 from short_paths import ShortPathError, display_path_text, short_output_path  # noqa: E402
 from survey_paths import survey_folder_of  # noqa: E402
+from survey_tools import PREVIEW_COLS, PREVIEW_ROWS  # noqa: E402
 from wb_auth import NO_TEAM_SENTENCE  # noqa: E402
 from run_readiness import (  # noqa: E402
     CONSENT_CONTRACT, OUT_DIRNAME, ask_to, detect_model_backend,
@@ -1036,6 +1037,9 @@ def prep_agent_lines(metadata_dir: Path) -> list[str]:
         "  value_shapes send no data value: they show the names, types,",
         "  labels and value labels, and the shapes of the values with",
         "  counts. Other tools do send values:",
+        "  - preview_rows sends the first rows of a dataset, actual values,",
+        f"    at most {PREVIEW_ROWS} rows and {PREVIEW_COLS} columns: the "
+        "sneak peek at real rows.",
         "  - tabulate_column sends a column's values with their counts,",
         "    and analyze_gld_classification sends the ISIC or ISCO codes",
         "    of a column that match no code list.",

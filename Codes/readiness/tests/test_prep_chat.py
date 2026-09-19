@@ -1042,13 +1042,15 @@ class TestStartingTheAgentAgainLater(unittest.TestCase):
         # send values are named.
         self.assertNotIn("It never sees a data value.", text)
         self.assertIn("never a data value", text)
-        # ASSERTION CHANGED (2026-09-18, no preview_rows). It required the
-        # name preview_rows, one of the tools that sent values then.
-        # preview_rows is removed. ASSERTION CHANGED again (second round):
-        # it required "Two tools do send values", which was false, because
-        # read_document and search_document send the rows of a .csv. The
-        # box now names those two, and the false sentence must be absent.
-        self.assertNotIn("preview_rows", text)
+        # ASSERTION CHANGED (2026-09-18, second round): it required "Two
+        # tools do send values", which was false, because read_document
+        # and search_document send the rows of a .csv. The box now names
+        # those two, and the false sentence must be absent.
+        # ASSERTION CHANGED (2026-09-18, preview_rows stays). d408cfe made
+        # this assertNotIn("preview_rows"), because the tool was taken
+        # out. The owner keeps the tool, so the box must name it again,
+        # as it did at 0a1fccc.
+        self.assertIn("preview_rows", text)
         self.assertNotIn("Two tools do send values", text)
         self.assertNotIn("No tool shows the rows", " ".join(text.split()))
         self.assertIn("tabulate_column", text)

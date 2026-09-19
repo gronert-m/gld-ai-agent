@@ -334,20 +334,22 @@ confined to the survey folder and size-capped:
 
 - **look**: `list_files`, `describe_dataset`, `value_shapes`,
   `profile_dataset`, `compare_datasets` (data-check's own six-criteria
-  engine), `tabulate_column`, `read_document`, `search_document`.
+  engine), `tabulate_column`, `preview_rows` (raw values, capped),
+  `read_document`, `search_document`.
   `describe_dataset` reads a dataset's header only, like Stata's describe:
   the row count, and each variable's name, storage type, format, variable
   label and value labels. `value_shapes` shows what up to 10 columns hold as
   shapes, where every letter is A and every digit is 9 (`0012345` is
   `9{7}`), with counts; a shape seen in fewer than 5 rows is pooled. The two
-  send no data value. Other look tools do send values. `tabulate_column`
-  sends a column's values with their counts. `profile_dataset` and
-  `compare_datasets` send the smallest, largest, mean and median of a
-  column. `read_document` sends a plain-text file as it is and
-  `search_document` sends the text around each match, so on a .csv, .tsv or
-  .txt dataset they send its rows. The row tool was removed on 2026-09-18,
-  and a model that still asks for it gets a plain answer that names
-  `describe_dataset` and `value_shapes`.
+  send no data value. Other look tools do send values. `preview_rows` sends
+  the first rows of a dataset with actual values, at most 15 rows and 25
+  columns: the sneak peek at real rows. `tabulate_column` sends a column's
+  values with their counts. `profile_dataset` and `compare_datasets` send
+  the smallest, largest, mean and median of a column. `read_document` sends
+  a plain-text file as it is and `search_document` sends the text around
+  each match, so on a .csv, .tsv or .txt dataset they send its rows. The
+  chat uses `describe_dataset` and `value_shapes` for the shape of a
+  dataset, and `preview_rows` when you ask to see real rows.
 - **review loop**: `rerun_check` re-runs data-check; `diff_reports` shows what
   a rerun cleared or added; `read_proposals` recalls earlier sessions
 - **record**: `log_proposal` appends to `chat_proposals.md`; `waive` records a
