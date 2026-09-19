@@ -196,10 +196,18 @@ key records under `keys`, each with `universe`, `test_plan`, `path` and
 `flags`. The report holds names, counts, flags and the model's words
 only. It holds no data value.
 
-The same prep run also writes `unique-id-findings.md` and
-`unique-id-findings.json`. They give one compact finding per dataset: the
-selected candidate key, rows, distinct combinations, duplicate rows,
-missing-key rows and verdict. They count the distinct candidate key
+After the keys are measured and before the assembly plan is built or Stata
+runs, PowerShell shows a **uniqueness** section. Its table has dataset name,
+duplicate cases and unique ID. Every cell in a zero-duplicate row is green;
+a positive duplicate count is yellow and also says `FLAGGED`, so plain or
+redirected output keeps the warning without colour. The **assembly** section
+starts only after this table.
+
+At that same boundary the prep run writes `unique-id-findings.md` and
+`unique-id-findings.json`. The Markdown starts with the same three-column
+summary table, then gives one compact finding per dataset: the selected
+candidate key, rows, distinct combinations, duplicate rows, missing-key rows
+and verdict. They count the distinct candidate key
 combinations explored before selection and in total. Repeated measurements
 of the same combination count once. A per-variable table covers every
 variable in the identification universe and says whether it is in the

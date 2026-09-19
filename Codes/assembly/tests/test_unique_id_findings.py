@@ -102,10 +102,26 @@ class TestUniqueIdFindings(unittest.TestCase):
             self.assertEqual("persons.dta", blob["datasets"][0]["dataset"])
             text = written["unique_id_md"].read_text()
             self.assertIn("# Unique-ID findings", text)
+            self.assertIn("| Dataset name | Duplicate cases | Unique ID |", text)
+            self.assertIn("| persons.dta | 0 | `psu hhid line` |", text)
             self.assertIn("| Candidate key | `psu hhid line` |", text)
             self.assertIn("| Candidate combinations explored before selection | 1 |",
                           text)
             self.assertIn("| `month` | no | period | yes |", text)
+
+    def test_screen_table_colors_zero_green_and_marks_duplicates(self):
+        report = assembly.unique_id_findings(self.result)
+        duplicate = dict(report["datasets"][0])
+        duplicate.update({"dataset": "visits.dta",
+                          "duplicate_rows_on_key": 1})
+        report["datasets"].append(duplicate)
+        rows = assembly.unique_id_table_cells(report)
+        self.assertEqual(("persons.dta", "green"), rows[0][0])
+        self.assertEqual(("0", "green"), rows[0][1])
+        self.assertEqual(("psu hhid line", "green"), rows[0][2])
+        self.assertEqual(("visits.dta", "yellow"), rows[1][0])
+        self.assertEqual(("1 FLAGGED", "yellow"), rows[1][1])
+        self.assertEqual(("psu hhid line", "yellow"), rows[1][2])
 
     def test_repeated_measurement_of_same_candidate_counts_once(self):
         repeated = dict(self.result)

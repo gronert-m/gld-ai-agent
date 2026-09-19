@@ -86,6 +86,9 @@ class RecordingUI:
         self.notes: list[tuple] = []
         self.lines: list[str] = []
 
+    def step(self, title):
+        self.lines.append(f"step: {title}")
+
     def flat_table(self, columns, rows, justify=None, title=None):
         self.tables.append((list(columns), rows, justify, title))
 
@@ -626,7 +629,8 @@ class TestTheStataRun(unittest.TestCase):
         assemble(self.root, fixtures.build, fixtures.MASTER_FOLDER,
                  fixtures.CLASSIFICATION_ANSWER, stata=self.fake,
                  keeps=("1 3", "3"), ui=ui)
-        columns, cells, _, _ = ui.tables[0]
+        self.assertEqual(assembly.UNIQUE_ID_COLUMNS, ui.tables[0][0])
+        columns, cells, _, _ = ui.tables[1]
         self.assertEqual(["step", "operation", "input", "key", "_merge==1",
                           "_merge==2", "_merge==3", "rows after", "keep",
                           "note"], columns)
