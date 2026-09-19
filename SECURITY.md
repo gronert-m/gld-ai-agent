@@ -46,12 +46,13 @@ a personal API key. Two checks run before any client is built:
 | Content | Which tool | Notes |
 |---|---|---|
 | Quality-check report text | readiness and prep chats (`read_report`, `list_problems`) | Findings, counts, file names. `dataset_profiles.json` holds each column's smallest, largest, mean and median, the data-check reasons quote those summaries where two files differ, and the `variable_completeness` reports hold the distinct values of the categorical columns |
-| Survey documents, in full | doc-review | PDFs are sent as base64 for classification |
+| Survey documents, in full | doc-review | PDFs are sent as base64 for classification. The other formats that read are sent as text, cut at 40,000 characters: a DDI `.xml` codebook, `.tsv`, `.md`, `.html`, `.asc`, `.rtf`, `.odt`, `.pptx`, `.json`, `.yaml` and the syntax files |
 | Dataset shapes | readiness and prep chats, wba (`describe_dataset`, `value_shapes`) | No data value: header metadata (names, types, labels, value labels), and value shapes where every letter is A and every digit is 9, with counts; a shape seen in fewer than 5 rows is pooled |
 | **Raw microdata rows** | readiness and prep chats, wba (`preview_rows`) | The first rows of a dataset with actual values, capped at 15 rows and 25 columns |
 | Dataset summaries | readiness and prep chats, wba (`profile_dataset`, `compare_datasets`) | Smallest, largest, means, medians, counts, missing counts. `compare_datasets` sends them where two files differ |
 | Column values | readiness and prep chats, wba (`tabulate_column`, `analyze_gld_classification`) | A column's values with their counts, top 30; the ISIC or ISCO codes that match no code list, with their counts |
-| Document and text-file contents | readiness and prep chats, wba (`read_document`, `search_document`) | `read_document` sends the text of a PDF, a Word file or a plain-text file as it is, so a .csv, .tsv or .txt dataset sends its rows. `search_document` sends the text around each match |
+| Document and text-file contents | readiness and prep chats, wba (`read_document`, `search_document`) | `read_document` sends the text of a PDF, a Word file or a plain-text file as it is, so a .csv, .tsv or .txt dataset sends its rows. It also sends the text of a DDI `.xml` codebook, a `.pptx`, an `.odt`, an `.rtf`, an `.html`, a `.yaml` and a syntax file, so an `.asc` dataset sends its rows. `search_document` sends the text around each match |
+| File facts and first bytes | readiness and prep chats (`inspect_file`) | The type, the size and the checksum of one file. For a text file or a document outside a `Data` folder, also its first bytes, so a .csv or .txt dataset kept outside `Data` sends its first rows. A file under `Data`, a file with a survey data extension such as `.dta`, and every other binary file send only their type, size and checksum |
 | Arbitrary file contents | wba (`read_file`) | `read_file` sends whatever file the user asks it to read, as raw text, so a dataset sends its values too |
 | Dataset and variable names | Nesstar conversion | Names from inside the container, in the tool's result |
 | Command output | wba | Whatever a confirmed command printed |
@@ -63,7 +64,10 @@ shape of the data without a value. Other tools send values, as the table
 above shows. `preview_rows` sends the first rows of a dataset with actual
 values, at most 15 rows and 25 columns. `read_document` and
 `search_document` send the rows of a .csv, .tsv or .txt dataset, because
-they send a plain-text file as it is. wba's `read_file` sends any file as
+they send a plain-text file as it is, and `read_document` sends the rows of
+an .asc dataset too. `inspect_file` sends the first bytes of a text file
+outside a `Data` folder, so a .csv or .txt dataset kept outside `Data`
+sends its first rows. wba's `read_file` sends any file as
 raw text. `profile_dataset` and `compare_datasets` send the smallest,
 largest, mean and median of a column, and `tabulate_column` and
 `analyze_gld_classification` send a column's values or codes with their

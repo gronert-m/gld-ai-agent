@@ -64,10 +64,64 @@ Programs/
 |-----------|----------|
 | `Data/Original` | Files as received from the data sharer, if not already in Stata `.dta` format. |
 | `Data/Stata` | The survey microdata in Stata `.dta` format. |
+| `Data/Archive` | Data files retired from the survey's current delivery. It sits directly inside `Data`. Created on demand by a person. The pipeline files nothing there. Do not create an archive folder inside `Data/Original` or `Data/Stata`. See the [data archive folder](#the-data-archive-folder) section below. |
 | `Doc/Questionnaires` | The questionnaire and all documents needed to understand questionnaire design and survey flow. See the [Doc folder](#the-doc-folder) section below for the full naming convention. |
 | `Doc/Technical` | All other supporting documentation: reports, classification schemes, and the mandatory `Where is this data from - ReadMe.txt` file. See the [Doc folder](#the-doc-folder) section below for the full naming convention. |
-| `Doc/archive` | Originals of documents that were converted into a readable format. Created on demand, never a filing destination. See the [archive folder](#the-archive-folder) section below. |
+| `Doc/Archive` | Originals of documents that were converted into a readable format. Created on demand, never a filing destination. See the [archive folder](#the-archive-folder) section below. |
 | `Programs` | Any code that operates on the raw data — for example, code that reads from `Data/Original`, converts the files, and writes to `Data/Stata`. |
+
+### The data archive folder
+
+`Data/Archive` holds data files retired from the survey's current delivery, such
+as an earlier delivery or a previous year's `.dta`. It sits directly inside
+`Data` of the master folder, beside `Data/Original` and `Data/Stata`. A person
+creates it when it is needed. The pipeline never files anything there.
+
+**The checks never read it.** Nothing in it is inventoried, profiled, or
+compared. The label and profile steps skip it, and so do the prep steps that find Data/Stata through find_stata_dir,
+and `Doc/Archive` too. The data check reports its file count on a line of its
+own, and the folder does not put the survey in review.
+
+**`Data/Archive` is the only data archive.** Do not create an archive folder
+inside `Data/Original` or `Data/Stata`. A folder named `archive`, in any
+capitals, inside one of those two folders, at any depth, is a misplaced archive.
+`Data/Stata/archive` and `Data/Stata/2022/archive` are both misplaced. Its
+subfolders are part of it. A `Data/Archive` inside a copy of a survey folder
+below `Data/Original` or `Data/Stata` is misplaced too. The rule applies in the
+harmonized folder too.
+
+- The data check does not look in a misplaced archive. It counts the files, and
+  the line of the folder tells the person to move them: "Archive folders belong
+  directly in Data. Move these files to Data/Archive." A skipped folder with
+  another name that holds a misplaced archive deeper down names that folder on
+  its line. The line does not put the survey in review.
+- The chat refuses to move a file into a misplaced archive or rename a file
+  inside one. It also refuses to create one, to convert, split, or merge a file
+  into one, and to convert a Nesstar container into one. For a Nesstar
+  conversion without an output folder, the chat judges the default folder,
+  `Data/Stata` beside the source. The refusal asks no
+  question and changes nothing. A move refusal names the file and says:
+  "Archive folders belong directly in Data. The convention place is
+  `<master>/Data/Archive`." The chat does not
+  convert a document at any depth below `Data/Original` or `Data/Stata`,
+  because it keeps the original in an archive folder beside the file. A person
+  converts that file by hand and moves the original to `Data/Archive`.
+- The chat has no free-form Stata. Its one Stata run, `run_assembly_do` in
+  harmonization-prep, saves only under `Work`, so no Stata run from the chat
+  puts a file in a misplaced archive.
+- The label steps do not skip a misplaced archive. Until its files move, it is
+  an ordinary folder for them, and they can read its files. One exception applies. They skip a `Data/Archive` inside a survey copy below
+  those folders, because their skip rule matches any `Archive` folder directly
+  inside a folder named `Data`. Move the files to
+  `Data/Archive` to take them out of the run. The chat can move them after a
+  typed yes.
+
+**A folder spelled with other capitals still counts.** A `Data/archive` folder is
+this folder. The data check counts its files and adds a note that asks a person
+to rename it to `Data/Archive`. The note does not put the survey in review.
+
+The folder belongs to the master folder only, because the harmonized folder's
+`Data` holds outputs, not deliveries.
 
 ---
 
@@ -102,7 +156,7 @@ Work/
 | `Data/Additional Data` | Any auxiliary data files used during harmonization that are not part of the raw microdata. See note below. |
 | `Doc/Questionnaires` | A copy of the master `Doc/Questionnaires` folder. See note below. |
 | `Doc/Technical` | A copy of the master `Doc/Technical` folder. See note below. |
-| `Doc/archive` | As in the master folder. Created on demand. See the [archive folder](#the-archive-folder) section below. |
+| `Doc/Archive` | As in the master folder. Created on demand. See the [archive folder](#the-archive-folder) section below. |
 | `Programs` | The harmonization code (`.do` file) that reads from the master `Data/Stata` folder and writes to `Data/Harmonized`. |
 | `Work` | Intermediate or exploratory outputs produced during harmonization. Only finalised files belong in `Data/Harmonized`; everything else goes here. |
 
@@ -223,6 +277,8 @@ The `[Further-Details]` segment must begin with one of the standardised short-co
 | `Occ-Class-` | Any other occupation classification not based on ISCO (used in GLD `occup*` variables). |
 | `Subnat-Class-` | Any subnational geographic or administrative classification (used in GLD `subnatid*` variables). |
 
+> **Conversion tables:** A conversion or correspondence table between classifications takes the prefix of its domain, `Occ-Class-` for occupation and `Ind-Class-` for industry. It never takes a versioned `ISIC-R#-` or `ISCO-[0-9]{4}-` prefix, because it maps between versions and names no single one.
+
 > **Extensibility note:** The list of short-code prefixes above is not exhaustive. Additional prefixes will be added as new classification types or document categories are encountered. Any new prefix should follow the same `[A-Za-z0-9-]` character constraint and end with a hyphen (`-`) to clearly delimit it from the free-form descriptive text that follows.
 
 **Examples:**
@@ -234,10 +290,11 @@ The `[Further-Details]` segment must begin with one of the standardised short-co
 | `ETH_2022_LFS_ISCO-2008-OccupationCodes.pdf` | ISCO 2008 occupation classification reference |
 | `ETH_2022_LFS_Subnat-Class-RegionCodes.xlsx` | Subnational region classification codes |
 | `ETH_2022_LFS_Ind-Class-NationalSectors.pdf` | National (non-ISIC) industry classification |
+| `ETH_2022_LFS_Occ-Class-NCO1968-NCO2004.pdf` | Conversion table between the 1968 and 2004 editions of a national occupation classification (NCO) |
 
 ### The archive folder
 
-`Doc/archive` holds the originals of documents that were converted into a
+`Doc/Archive` holds the originals of documents that were converted into a
 readable format. A `.doc` cannot be read by the pipeline, so a `.docx` is made
 from it; the `.doc` itself is then moved here rather than left at the top of
 `Doc`, where every later run would report it as unreadable again.
@@ -252,14 +309,20 @@ no to the second leaves the originals where they are.
 **It is never a filing destination.** A document that belongs to the survey
 belongs in `Questionnaires` or `Technical`. `doc_filing_destinations` in
 `gffs_folder_schema.yaml` deliberately lists only those two, so the classifier
-can never choose `archive` as a home for a document.
+can never choose `Archive` as a home for a document.
 
 **Nothing in it is deleted, and nothing in it is overwritten.** An original whose
 name is already taken here stays where it was and is reported instead, because
 deciding which of two copies to keep is a person's job.
 
 **The review does not read it.** A document that has been archived is out of the
-run, and the folder check names it as a place the run did not look.
+run. The folder check counts the files in the folder on a line of its own, and
+the folder does not put the survey in review.
+
+A survey archived before the name took its capital A holds a lowercase
+`Doc/archive` folder. The pipeline uses that folder and never makes a second one
+beside it. The folder check adds a note that asks a person to rename it to
+`Doc/Archive`, and the note does not put the survey in review.
 
 ### Agent Guidance: Auto-Classification of Unassigned Doc Files
 

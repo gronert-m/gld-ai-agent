@@ -17,6 +17,68 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-18: The integrate branch joins harmonization-prep-2
+
+**Commits:** This entry covers the merge of `integrate/2026-09-17` at
+[49ac64f](https://github.com/gronert-m/gld-ai-agent/commit/49ac64f), which
+holds 15 commits after `71ff534`. The merge commit gets its hash in the
+next push.
+
+**What changed.** harmonization-prep-2 now holds the work of the branch
+`integrate/2026-09-17`. Each part has its own entry below, dated
+2026-09-17:
+
+- The chat has `inspect_file` in the readiness stage and in the prep
+  stage.
+- The doc check and the chat's `read_document` read a DDI `.xml`
+  codebook and 16 more formats, and every unreadable file says why.
+- `Data/Archive` is the only data archive. The chat refuses to put a file
+  or a folder into an archive folder inside `Data/Original` or
+  `Data/Stata`.
+- The chat answers every model tool call before the next request.
+- A crosswalk is filed as `Occ-Class-` or `Ind-Class-`, the conversion
+  step no longer calls the data ready, and Stata starts with `/e` on
+  Windows.
+
+Three parts did not come across, because harmonization-prep-2 removed the
+code they changed. That code stays removed.
+
+1. The assembly agent's retries of its journal and its report files. The
+   assembly agent, the relationship agent and the dataset interpretation
+   stay deleted.
+2. The Anthropic half of the tool-call repair. The World Bank gateway is
+   the only model route, so the repair runs on the Responses and the chat
+   completions transports only.
+3. The `run_stata` notice about a file added to a misplaced archive.
+   `run_stata` is retired, and `run_assembly_do` saves only under `Work`.
+
+**What the chat sends.** Two tools send more than before, and every text
+that says what leaves the laptop now says so. `read_document` also sends
+the text of a DDI `.xml` codebook, a `.pptx`, an `.odt`, an `.rtf`, an
+`.html`, a `.yaml` and a syntax file, so on an `.asc` dataset it sends its
+rows. `inspect_file` sends the first bytes of a text file or a document
+outside a `Data` folder, so a `.csv` or `.txt` dataset kept outside `Data`
+sends its first rows. A file under `Data`, a file with a survey data
+extension such as `.dta`, and every other binary file give only their
+type, their size and their checksum. The texts are the consent box of the
+readiness data agent, the consent box of the prep agent, the chat
+prompts, the prep note, the tool descriptions, the readiness README,
+`SECURITY.md`, `GLOSSARY.md`, and the wba prompt and README. The box of
+the readiness data agent named no tool before. It now names the tools that
+send values.
+
+**Why.** The owner decided to merge the integrate branch into
+harmonization-prep-2. His standing rules hold: keep every agent tool, and
+make every consent text say truthfully what sends values.
+
+**What you will see.** Ask the chat what a file really is, and it gives
+the type, the size and the checksum. For a file under `Data` it gives
+nothing more. A tool that fails no longer leaves a model call without an
+answer, so the next request does not fail with the gateway's 400. The box
+before the readiness data agent opens lists the tools that send values.
+
+---
+
 ## 2026-09-18: The World Bank gateway is the only model route, and two new tools show the shape of the data
 
 **Commits:** [d408cfe](https://github.com/gronert-m/gld-ai-agent/commit/d408cfe), [d13543b](https://github.com/gronert-m/gld-ai-agent/commit/d13543b), [e29160a](https://github.com/gronert-m/gld-ai-agent/commit/e29160a)
@@ -1458,6 +1520,278 @@ that fails or stops before submitting a report is not reported as completed.
 
 ---
 
+## 2026-09-17: The chat can ask what a file really is, and a data file answers with facts only
+
+**Commits:** [55d98d1](https://github.com/gronert-m/gld-ai-agent/commit/55d98d1), [49ac64f](https://github.com/gronert-m/gld-ai-agent/commit/49ac64f)
+
+**What changed.** The chat has a new tool, `inspect_file`. You can ask it
+about one file inside the survey, and it answers with the facts of that
+file: the size, the checksum, the kind of file the bytes show, whether the
+content is text or binary, and a short look at the content itself. You can
+ask for the text, for the bytes in hexadecimal, for the readable pieces
+inside a binary file, or for the facts alone. The tool only reads. It never
+writes, renames, converts or unpacks anything, and it asks no question,
+because there is nothing to approve.
+
+One rule sits on top of it. You see the content of a text file and of a
+document: a PDF, a Word, Excel or PowerPoint file, an OpenDocument file, an
+RTF file or an image. Every other binary file answers with the facts alone:
+its type, its size and its checksum, with a note that says why. The rule
+names what may show its content, and not what may not, because a list of
+data formats is never complete. `.sas7bdat`, Parquet, Feather, RDS and
+dBase files hold survey values too, and a renamed one carries no extension
+and no folder to give it away.
+
+Three more kinds of file answer with the facts alone, whatever you ask
+for, and the answer says why:
+
+1. A file under a `Data` folder, at any depth and in any spelling of the
+   name, a trailing dot or space included.
+2. A file with a survey data format in its name: `.dta`, `.sav`, `.por`,
+   `.sas7bdat`, `.xpt`, `.rds`, `.rdata`, `.parquet`, `.feather`,
+   `.nesstar`, `.nsdstat`, `.dbf`, `.tab`, `.dat`.
+3. A link that points at either of the first two. The tool reads the
+   place the link really goes, and not the name of the link.
+
+A document under `Doc` still answers in every form.
+
+**Why it changed.** A survey often holds a file that no reader in this
+pipeline opens, or a file whose name does not match its content. Until now
+the chat could only guess at such a file. The rule exists because survey
+data values stay on this computer. A dump of the bytes of a `.dta` would
+carry the answers of real people to a model, so the tool refuses to produce
+one, and the refusal is in the tool and not in the model's instructions.
+
+Points 3 and 4 of the rule are there because a name is not proof. The tool
+was built to answer a question about a file whose name may be wrong, so a
+rule that trusts the name would fail on exactly the files the tool is for.
+The tool now checks the answer it got back, after it opened the file, and
+not only the name you typed.
+
+**What you will see.** Ask the chat what a file is, and it tells you,
+with the checksum you can check by hand. Ask it about a dataset, and it
+gives you the same facts plus one sentence that says no content was
+returned because the file holds survey data. Ask it about a file that is
+really a dataset in disguise, and you get the facts, the name of the real
+format, and the same sentence. A file outside the survey, a path that
+climbs out of a folder, and a link that points out of the survey are all
+refused with a plain sentence. The two planning agents that read a survey
+without a person at the keyboard do not have this tool at all.
+
+---
+
+## 2026-09-17: The doc check reads DDI codebooks and 16 more formats, and says why a file is unreadable
+
+**Commits:** [4808cd0](https://github.com/gronert-m/gld-ai-agent/commit/4808cd0), [cd9dbdd](https://github.com/gronert-m/gld-ai-agent/commit/cd9dbdd)
+
+**What changed.** The doc check now reads the content of these formats:
+`.xml` (for example a DDI codebook), `.tsv`, `.md`, `.html`, `.htm`,
+`.asc`, `.rtf`, `.odt`, `.pptx`, `.json`, `.yaml`, `.yml`, and the
+syntax files `.do`, `.ado`, `.dct`, `.sps` and `.sas`. Before, it rated
+each of them unsupported and never opened them. The reader is
+`Codes/docreview/doc_readers.py`. It gives each piece of text its place
+in the file, such as an XML path, a slide number, or a row and a column.
+Images still are not read, because the doc check does not run OCR.
+
+Every unreadable file now carries a reason. The reason says what the
+check found: the parser error of a damaged file, the lock of an
+encrypted file, the missing package, the size limit or the format
+behind an unsupported file, or that a file holds no text. The formats
+the doc check read before (`.pdf`, `.txt`, `.csv`, `.dcf`, `.xlsx`,
+`.xlsm`, `.xls` and `.docx`) get reasons too. Their statuses do not
+change.
+
+`.doc` and `.ppt` stay unsupported, because no reader on this machine
+opens them. They now get their own reason. The doc check still offers
+to convert a `.doc` to `.docx` and a `.ppt` to a PDF.
+
+A valid `.rtf` or `.odt` now reads, so the doc check no longer offers to
+convert it. It still offers to convert a damaged one. An encrypted `.odt`
+is not offered either, because no converter knows the password. At
+6b92710 the doc check offered to convert every `.odt`, the encrypted ones
+included. The chat's `convert_document` still converts any `.rtf` or
+`.odt` when a person asks. A `.rtf` or `.odt` original that a failed
+tidy-up left beside its `.docx` is no longer offered for the archive,
+because the original now reads. Both copies are then classified, and
+their proposed names differ by extension.
+
+A file above 50,000,000 bytes still rates unsupported in every new
+format, a DDI `.xml` codebook included. The reason now gives the size,
+for example "Unsupported: the file is 55,000,164 bytes, above this
+reader's limit of 50,000,000 bytes."
+
+The chat's `read_document` reads `.xml`, `.html`, `.htm`, `.asc`,
+`.rtf`, `.odt`, `.pptx`, `.yaml`, `.yml` and the syntax files through
+the same reader. Each piece of text starts with its place. When a file
+does not read, the answer gives the status and the reason. For a `.doc`
+or a `.ppt` it names `convert_document`. `.txt`, `.csv`, `.tsv`, `.md`,
+`.log` and `.json` still show their raw text, exactly as at 6b92710. The
+reader leaves out the values true, false and null, and every location
+uses characters of the reply, so the raw text is the better view of a
+flag file such as `proposed_actions.json` or of a long table. A first
+piece of text that is longer than the whole reply, such as 40 very long
+syntax lines, now shows its start instead of an empty reply.
+
+**Why.** The doc check reported a DDI `.xml` codebook as unreadable, and
+it said only "unsupported". A person could not tell a damaged file from
+a locked file, or from a format the check did not read. Angelo asked
+for the content of these formats to be read, with OCR left out.
+
+**What goes to the model, and what it costs.** A file in a new format
+that reads now goes to the classifier as text, the same way a `.docx`
+does. That is a billable model call the first time, because no earlier
+run asked about that file. These formats send text to the model:
+`.xml`, `.tsv`, `.md`, `.html`, `.htm`, `.asc`, `.rtf`, `.odt`, `.pptx`,
+`.json`, `.yaml`, `.yml`, `.do`, `.ado`, `.dct`, `.sps` and `.sas`. The
+text is cut at the same `text_max_chars` limit as every other converted
+format (40,000 characters). A `.tsv` also keeps the sheet limit of the
+first 30 rows and 20 columns, so it sends no more cells than a `.csv` of
+the same table. (The one exception is a table whose cells hold many quote
+characters, which a `.csv` writes twice.) A `partial` file, where some parts did not parse,
+goes to the model too, and the notes say what did not parse. `.doc`,
+`.ppt` and every unreadable file still go to nobody.
+
+The formats read before send exactly the same text as before. A test
+builds their packets and compares each packet digest with the value
+that commit 6b92710 computed. The saved classifier answers stay valid,
+because nothing in their key changed: the file hash, the model, the
+prompt version, the page policy and the contracts are the same. A
+survey whose Doc folder holds many files in the new formats sends more
+files per run, and the run limit `cost.max_files_per_run` (50) still
+refuses a run above it.
+
+The rating runs on every file on every run, so its reading has a byte
+limit. For a file in a new format, the rating reads at most the first
+2,000,000 bytes of the file, or of the unpacked parts of an `.odt` or a
+`.pptx`. A `.yaml` or `.yml` file gets 250,000 bytes, because the YAML
+reader is slow. The rating also stops after 200 pieces of text or 20,000
+characters, whichever comes first. A file that holds no text within its
+bytes rates `partial`, which is not an unreadable status, and its note
+says where the reading stopped. The packet for the model and the chat's
+`read_document` read the same bytes, so a file whose text starts after
+them gets no packet. Its screen note then says "no substantive text
+extracted (0 non-whitespace characters, minimum 40); the reader stopped
+after scanning 2,000,000 bytes (max_scan_bytes=2000000), so the file
+holds more than it read", and a person reviews it. An XML element whose
+text is longer than the limit still gives the start of its text.
+
+Without this limit, a hostile or odd file cost a lot. On this Mac, with
+made-up test files just under the 50 MB size limit, one rating of a file
+of empty XML elements took 38 seconds, a JSON file of empty lists took
+40 seconds and 3.1 GB of memory, a zipped `.odt` of 119 KB that unpacks
+to many spaces took 3.2 GB, and a `.pptx` whose slide list repeats one
+slide ran for more than 60 seconds. With the limit, the same 69 made-up
+files, among them these, a 45 MB data `.tsv`, a 45 MB SDMX `.xml` and
+syntax files in Windows code pages, rated in 15 seconds together. The
+slowest single rating took 1.05 seconds (49 MB of opening `<p>` tags
+in an `.htm`). The largest memory use was 155 MB (a `.pptx` with 50,000
+slides, where the zip directory itself takes most of it). The rating
+and the packet of one file together took at most 2.11 seconds and
+170 MB. These numbers come from made-up files on one Mac, and a slower
+laptop takes longer.
+
+The place in front of each piece of text has a length limit too. A key,
+a tag or a name keeps at most 80 characters of the place, and the whole
+place keeps at most 512 characters. A cut shows "...". A long place keeps
+its end, which is nearest the text, and a JSON or YAML place also keeps
+its start, such as `$`. Before this limit, every piece of text held its
+own copy of its place. On this Mac, a made-up JSON file with one key of
+1.5 MB above 20,000 values took more than 2.4 GB of memory to build its
+packet, and a made-up XML file of 250 nested tags of 3,500 characters
+took 19.9 seconds and 2.3 GB. With the limit, each of the four made-up
+files of this kind (one long JSON key, deep long JSON keys, a long YAML
+key and deep long XML tags) rated, built its packet and read in the chat
+in at most 0.3 seconds and 80 MB each. Because the places are shorter,
+a packet now holds more pieces of text within its 40,000 characters. A
+file whose place was so long that it left no room for its text now sends
+its text to the model. For example, a made-up XML file whose first
+element has a `name` of 1.5 MB built no packet before, and now it builds
+one.
+
+A short place stays a place a person can use. Two long keys, tags, names
+or values that are the same for their first 80 characters would get the
+same place. The second one, and every later one in the same object or
+element, now carries a number. An XML tag or attribute name gets `[2]`,
+and a JSON or YAML key gets `['the cut key' #2]`. The number of a key
+goes inside the brackets, because `[2]` after a key already means item 2
+of the list under that key. Before this change, 4,111 pieces of text of
+one made-up JSON file carried one place, and a reviewer could not tell
+two cited fields apart. Now all 4,111 places differ.
+
+An `.odt` or a `.pptx` with more than 120,000 zip members, or with a zip
+directory larger than 16,000,000 bytes, now rates unsupported. The reason
+gives the count or the size and the limit, for example "the zip package
+lists 565,463 members, above this reader's limit of 120,000 members".
+The check reads only the end of the zip file and the headers of the zip
+directory, and it also counts the members when the zip directory states a
+smaller count than it holds. A real Office or OpenDocument file has a few
+hundred members. Before the check, a made-up `.pptx` of 48.5 MB with
+565,463 empty members and one slide took 385 MB of memory to rate and
+451 MB to build its packet. Now it takes at most 0.05 seconds and 55 MB
+in the rating, the packet and the chat. A made-up `.pptx` with 120,000
+members still reads, in 0.73 seconds and 145 MB for the packet. The
+`.docx` path did not change, because a test pins its packets to 6b92710.
+A made-up `.docx` with 565,463 empty members still takes about 350 MB of
+memory to rate, which is a known limit.
+
+A zip entry also carries an extra field, and an entry whose extra field is
+larger than 4,096 bytes now makes the package unsupported. Python's
+`zipfile` copies the rest of an extra field once for every record in it,
+so the cost grows with the square of the length of the field. A made-up
+`.pptx` of 248 members with 243 extra fields of 65,532 bytes stays under
+the member limit and under the directory limit. It took 2.90 seconds to
+rate and 5.81 seconds to build its packet, and an `.odt` of the same
+shape cost the same. Now each of them takes at most 0.07 seconds in the
+rating, the packet and the chat. A real zip entry has an extra field of a
+few dozen bytes, and a made-up package with entries of exactly 4,096
+bytes still reads.
+
+The check reads every end record that can state the size of the zip
+directory: the end record, the zip64 record that lies before the locator,
+and the zip64 record at the offset the locator gives. It takes the largest
+count and the largest size, and it walks the entry headers from each start
+that one of them gives. A made-up `.pptx` of 200,005 entries put the truth
+only in the record at the locator's offset. The Python of this machine
+(3.12.8) reads the record before the locator, so it refused the file with
+an error, but a Python that reads the record at the locator's offset
+would have built 200,005 member objects. The verdict no longer depends on
+the Python version.
+
+The encoding check got faster too. A text file that is valid UTF-8 no
+longer runs the encoding detectors at all. The result is the same,
+because UTF-8 was always tried first. For a file in an old code page,
+the detectors now read a 100 KB sample of a large file instead of 1 MB.
+A made-up 3.7 MB Spanish `.sps` in Windows-1252 took 4.2 seconds to rate
+and now takes 0.6 seconds. The rating of the older `.txt` and `.csv`
+files uses the same check, so a UTF-8 `.txt` or `.csv` no longer runs
+the detectors either, and its status is the same. A test still proves that the packets of
+the older formats did not change.
+
+**What you will see.** The review table, the audit log, the screen note
+and `doc_check_screen.json` give the reason, for example:
+"cut.xml: file unreadable. Corrupted: the XML does not parse: no element
+found: line 1, column 36." or "Industry_code.doc: file unreadable.
+Unsupported: a legacy Word file (.doc), and no reader on this machine
+opens it. Save it as .docx and run again." The readiness summary table
+shows the reason beside `file_unreadable`. A DDI codebook shows in the
+table as a readable file with a type, for example `Codebook`, and a
+proposed name such as `GEO_2024_LFS_Codebook-Main.xml`. The column names
+of the review table and the keys of the screen JSON did not change. A
+reason names the kind of error and its place, and it does not quote the
+text of the file. A damaged YAML file gives, for example, "the YAML does
+not parse: mapping values are not allowed here (line 2, column 17)". A
+YAML value that does not match its tag gives "the YAML does not parse: a
+value does not convert to its type: ValueError (line 1, column 4)". An
+XML file that declares an unknown encoding gives "the XML does not parse:
+the XML declaration names an encoding that this reader does not know
+(LookupError)". A damaged HTML file gives, for example, "the HTML stops
+parsing: unknown status keyword in marked section (line 1, column 1)".
+Before, these reasons could quote a value, a tag, an encoding name or a
+keyword from the file, and the reason goes into the evidence and the
+readiness summary.
+
+---
+
 ## 2026-09-17: Check complete person records and produce a reproducible assembly do-file
 
 **Commits:** [9915351](https://github.com/gronert-m/gld-ai-agent/commit/9915351), [e0a8a19](https://github.com/gronert-m/gld-ai-agent/commit/e0a8a19)
@@ -1481,6 +1815,212 @@ A failed rerun cannot reuse a previous success. Requested Stata verification
 reports a failure if the watcher's remaining time cannot accommodate it, while
 keeping the generated do-file. Rotation-design documentation analysis remains
 a later step.
+
+---
+
+## 2026-09-17: Data/Archive is the place for retired data files
+
+**Commits:** [8672731](https://github.com/gronert-m/gld-ai-agent/commit/8672731), [9964824](https://github.com/gronert-m/gld-ai-agent/commit/9964824)
+
+**What changed.** The folder convention now names `Data/Archive` in the
+master folder, directly inside `Data`, beside `Data/Original` and
+`Data/Stata`. It matches `Doc/Archive`. It holds data files retired
+from the current delivery, such as an earlier delivery or last year's
+`.dta`. A person creates it when it is needed, and the chat can create
+it after a typed yes. The pipeline files nothing into it. The data
+check never reads its files. It counts them and writes the count on
+one line. A folder spelled with other capitals, such as `Data/archive`,
+still counts.
+
+`Data/Archive` is the only data archive. A folder named archive, in
+any capitals, inside `Data/Original` or `Data/Stata`, at any depth, is
+a misplaced archive. `Data/Stata/archive` and `Data/Stata/2022/archive`
+are both misplaced. The data check now tells the person to move its
+files to `Data/Archive`. The chat refuses to move a file into such a
+folder or rename a file inside one. It also refuses to create one, to
+convert, split, or merge a file into one, and to convert a Nesstar
+container into one. For a Nesstar conversion without an output folder,
+the chat judges the default folder, `Data/Stata` beside the source.
+
+**Why.** Retired data had no agreed place, so people made folders such
+as `Data/Stata/archive` by hand. The data check did not see a folder
+beside `Data/Original` and `Data/Stata` at all, so a reader could not
+tell that one was there. Angelo decided that the archive folder belongs
+directly inside `Data`, and not inside `Data/Original` or `Data/Stata`.
+The steps do not skip a folder named archive inside `Data/Original` or
+`Data/Stata`, so its files stay in the run until a person moves them. One place for retired data keeps every step
+and every person in agreement about what is retired.
+
+**What you will see.** When the folder exists, the data check screen
+and `data_check.md` show one line: "Data/Archive holds 3 archived
+file(s). This check does not read them." (The number 3 is an example.)
+A folder with other capitals adds "Data/archive should be named
+Data/Archive. Rename the folder when convenient." `data_check.json`
+gains `archived_data`, with the folder name and the file count, or
+null when there is no folder. A folder named archive inside
+`Data/Original` or `Data/Stata` is still not looked in and still
+counted, and its line now ends with "Archive folders belong directly
+in Data. Move these files to Data/Archive." A subfolder with another
+name, such as `Archive_2022`, keeps the plain line. A skipped folder
+with a folder named archive deeper inside names it on its line, for
+example "It holds the archive folder 2022/archive. Archive folders
+belong directly in Data. Move the files of that folder to
+Data/Archive." `data_check.json` lists those folders under
+`archives_inside`. When a row carries an archive instruction, the table
+introduction in `data_check.md` adds "Move the files of a folder named
+archive to Data/Archive instead." None of these lines puts the survey
+in REVIEW. A survey without the folder gets the same report as before.
+
+When a person asks the chat to move a file into a misplaced archive,
+the chat asks no question and changes nothing. It answers, for
+example: "refusing: GEO_2024_LFS_V01_M/Data/Stata/hh.dta would land in
+GEO_2024_LFS_V01_M/Data/Stata/archive. Archive folders belong directly
+in Data. The convention place is GEO_2024_LFS_V01_M/Data/Archive.
+Nothing changed." (The survey name is an example.) A move into
+`Data/Archive` works after a typed yes, and so does a move out of a
+misplaced archive into `Data/Archive`. The chat no longer converts a
+document at any depth below `Data/Original` or `Data/Stata`, such as a
+corrupted `.xls` at the top of `Data/Original`, because it would keep
+the original in an archive folder beside the file. A person saves a
+readable copy by hand and moves the original to `Data/Archive`. The
+chat also refuses to create a folder path that puts a master or
+harmonized folder inside a `Data` or `Doc` folder, such as
+`Data/Stata/GEO_2024_LFS_V01_M/Data/Archive` in a chat opened on the
+master folder. A Stata run from the chat cannot be refused by folder
+before it runs. If the run adds a file inside a
+misplaced archive, the answer names the file and says where it
+belongs. The chat instructions now carry the rule, so the chat tells
+the person to move such files and never proposes an archive folder for
+data anywhere else.
+
+The other steps skip the archives too. The label search, the
+completeness check, the profiles, the relationship step, and the
+interpretation step never read or list `Data/Archive` or
+`Doc/Archive`. When the survey has more than one `Data/Stata` folder,
+the steps use the one nearest the master folder, and never one inside
+an archive. A folder named archive inside `Data/Original` or
+`Data/Stata` is not skipped by these steps. Until its files move, it is
+an ordinary folder for the label steps. The steps skip a `Data/Archive`
+inside a survey copy below those folders, because their skip rule
+matches any `Archive` folder directly inside a folder named `Data`.
+Move its files to `Data/Archive` to take them out of the run. The chat refuses to create
+`Data/Archive` inside the harmonized folder, because that folder holds
+outputs.
+
+## 2026-09-17: The assembly agent no longer fails with a 400 after a file lock
+
+**Commit:** [4a157f3](https://github.com/gronert-m/gld-ai-agent/commit/4a157f3)
+
+**What changed.** Every tool call from the model now gets an answer,
+even when the tool or the step after the model reply fails. Before a
+retry, the chat answers each call that the failed attempt left open.
+The assembly agent's journal and its two report files,
+`assembly_agent.json` and `assembly_agent.md`, get three write
+attempts each. A write that still fails is reported and does not stop
+the session. When a phase is already finished, a failed reply is not
+sent again. The failure text now names the first error and the last
+error, and the report lists every provider error, also the ones that a
+retry recovered from.
+
+**Why.** On the laptop, OneDrive locked the journal file. The write
+failed after the model had asked for a tool, so that call never got an
+answer. The model gateway refuses a request that holds an unanswered
+call, so every retry failed with "BadRequestError: Error code: 400 ...
+No tool output found for function call". The report showed only that
+400, and the lock that caused it was lost. The same gap existed for
+the other two providers. After a pause at the round limit, a Claude
+session also sent two user messages in a row, which the API refuses.
+
+**What you will see.** A locked file no longer ends the session. If the
+journal cannot be saved, the prep screen shows one line with the count
+and the error. If a report file cannot be saved, the screen shows
+"assembly_agent.json could not be saved: ..." and the session result
+stays the same. When a session does fail, the reason reads "First
+error: ...; last error: ...".
+
+## 2026-09-17: The Doc archive folder is now named Archive
+
+**Commit:** [36e6bc1](https://github.com/gronert-m/gld-ai-agent/commit/36e6bc1)
+
+**What changed.** The folder that holds the originals of converted
+documents is now `Doc/Archive`, with a capital A. The pipeline creates
+it under that name, and the screens, the chat, the READMEs, and the
+folder convention all name it that way. A survey that already has a
+lowercase `Doc/archive` folder keeps it. The pipeline moves files into
+that folder and never makes a second folder beside it.
+
+**Why.** The other two Doc subfolders, Questionnaires and Technical,
+start with a capital letter. The archive folder now matches them.
+
+**What you will see.** A new archive folder appears as `Doc/Archive`.
+If a survey has a lowercase folder, the doc check counts its files as
+before and adds one note: "Doc/archive is named in lowercase; the
+convention is Doc/Archive. Rename the folder when convenient." The
+note does not put the survey in REVIEW.
+
+## 2026-09-17: A code correspondence table is filed as a classification
+
+**Commit:** [5c27567](https://github.com/gronert-m/gld-ai-agent/commit/5c27567)
+
+**What changed.** A correspondence table is a table that maps the codes
+of one classification to another. The classifier prompt now tells the
+model to file it as a classification. A table of occupation codes gets
+an `Occ-Class-` name, and a table of industry codes gets an
+`Ind-Class-` name, even when one side is ISCO or ISIC. It never gets an
+`ISCO-####-` or `ISIC-R#-` name. A table that maps occupation codes to
+industry codes still gets an `Other-` name. The classifier prompt is
+now version p4.
+
+**Why.** The old prompt told the model that such a table is "other".
+The GFFS naming convention has no `Other-` prefix. It says that
+`Occ-Class-` and `Ind-Class-` hold any occupation or industry
+classification not based on ISCO or ISIC. Because of the old rule,
+India's table from NCO 1968 to NCO 2004 was renamed
+`IND_1999_EUS_Other-01.pdf`. A versioned ISCO or ISIC name is still
+wrong for such a table, because the table maps between versions and
+names no single one.
+
+**What you will see.** A table of this kind gets a name like
+`IND_1999_EUS_Occ-Class-NCO1968-NCO2004.pdf` in Doc/Technical. The
+GFFS convention file and the list of document types now say the same
+thing. Saved model answers from the old prompt are not used again.
+The next live run pays once more for each document it sends to the
+model.
+
+## 2026-09-17: The conversion step no longer calls the data ready
+
+**Commit:** [08863c7](https://github.com/gronert-m/gld-ai-agent/commit/08863c7)
+
+**What changed.** When nothing is left to convert, the readiness run now
+says "every source file already has its .dta." It used to say "the data
+is ready." When data-check has already flagged something, the next line
+names that finding in the same words the summary board uses.
+
+**Why.** The old line came from the conversion plan alone. It did not
+read the data-check findings. A survey with unreadable files was told
+the data was ready, and the verdict at the end of the same run said a
+person was needed. Both screens read the same report, so one of them
+was wrong.
+
+**What you will see.** No readiness claim at the conversion step. Open
+data-check findings appear there in yellow, and the verdict at the end
+of the run stays the only place that calls the data ready.
+
+## 2026-09-17: A Stata run no longer waits for a click to finish
+
+**Commit:** [ce1171a](https://github.com/gronert-m/gld-ai-agent/commit/ce1171a)
+
+**What changed.** The data conversion in harmonization-readiness and the
+Stata profile builder now start Stata with `/e` on Windows. They used
+`-b`, which is Windows batch mode with a closing dialog. The Stata tool,
+the assembly verification, and the folder alias check already used `/e`.
+
+**Why.** Under `-b`, Stata finishes the do-file and then shows a dialog.
+Stata does not exit until someone clicks OK, so PowerShell waited too.
+The run looked frozen after every conversion.
+
+**What you will see.** A conversion finishes and the run moves straight
+on to the next step. Nothing changes on the Mac, where Stata keeps `-b`.
 
 ---
 

@@ -60,6 +60,7 @@ refused.
   smallest, largest, mean and median of a column. `read_document` sends a
   plain-text file as it is and `search_document` sends the text around
   each match, so on a .csv, .tsv or .txt dataset they send its rows.
+  `read_document` also sends the rows of an .asc dataset.
   `read_file` sends any file's raw text, a dataset included, and
   `run_command` sends what a confirmed command prints.
 - **Borrows the pipeline's free tools**: `survey_board` gives one row per

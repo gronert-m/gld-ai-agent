@@ -200,20 +200,25 @@ def folder_report(doc_dir: Path, contracts: Any) -> FolderReport:
 
     # Every subfolder of Doc that is neither Questionnaires nor Technical. The
     # run does not read them, and a reader who is not told will assume it did.
-    # Doc/archive is different: this pipeline itself puts byte-identical
+    # Doc/Archive is different: this pipeline itself puts byte-identical
     # copies there, and the log records each one. Counting it as unread
     # would hold a survey in REVIEW for the check's own action, so it is
-    # reported on its own line instead.
+    # reported on its own line instead. A survey archived before the name
+    # took its capital A holds a lowercase folder. That folder is the
+    # archive too, and it gets a note, never a REVIEW reason.
     expected = {Path(QUESTIONNAIRES).name, Path(TECHNICAL).name}
     unread: list[tuple[str, int]] = []
     archived = 0
     if doc_dir.is_dir():
+        archive_name = archive_dir(doc_dir).name
         for child in sorted(doc_dir.iterdir()):
             if not child.is_dir() or child.name in expected:
                 continue
             count = sum(1 for p in child.iterdir() if p.is_file())
-            if child.name == ARCHIVE_DIRNAME:
+            if child.name == archive_name:
                 archived = count
+                if child.name != ARCHIVE_DIRNAME:
+                    notes.append(archive_case_note(child.name))
             else:
                 unread.append((child.name, count))
 
@@ -659,7 +664,7 @@ def rename_table(rows: list[dict[str, Any]],
 def filed_file_hashes(doc_dir: Path | str) -> dict[str, str]:
     """sha256 -> "Subfolder/name" for the files already filed in Doc.
 
-    Only the two destination subfolders count, never archive/. On a tie
+    Only the two destination subfolders count, never Archive/. On a tie
     (two filed files with the same bytes) the first in sorted order wins
     (Questionnaires before Technical, then by name), so the keep a
     proposal names is the same on every run.
@@ -994,7 +999,7 @@ def step_stale(step: dict[str, Any], doc_dir: Path | str) -> str:
             return ("the step does not name a plain file; run doc-check "
                     "again for a fresh list")
         if not (doc_dir / name).is_file():
-            if (doc_dir / ARCHIVE_DIRNAME / name).is_file():
+            if (archive_dir(doc_dir) / name).is_file():
                 return f"{name} is already in the archive"
             return f"{name} is not at the top of Doc any more"
         if kind == "archive_duplicate" \
@@ -1064,7 +1069,7 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
     file must not hold the other actions hostage.
     """
     doc_dir = Path(doc_dir)
-    archive = doc_dir / ARCHIVE_DIRNAME
+    archive = archive_dir(doc_dir)
     outcome: dict[str, Any] = {"converted": [], "archived": [], "failed": []}
 
     def to_archive(source: Path, why: str) -> str:
@@ -1083,7 +1088,7 @@ def execute_plan(plan: list[dict[str, Any]], doc_dir: Path | str,
                 existed = archive.is_dir()
                 archive.mkdir(parents=True, exist_ok=True)
                 if not existed and log is not None:
-                    # Every other path that makes Doc/archive records
+                    # Every other path that makes Doc/Archive records
                     # the folder's appearance (archive_originals, the
                     # move_readme branch). Without the same record here
                     # the doc log never shows when or why the archive
@@ -1584,10 +1589,12 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
 # can never be read here, so every .doc is offered; a .xls usually reads
 # fine and is offered only when THAT file does not. One rule for all of
 # them: if the pipeline cannot read it and an Office app could, upgrade.
-# .ppt deliberately upgrades to .pdf, not .pptx: the pipeline reads
-# PDFs and classifies them, while a .pptx would rate unsupported forever
-# and park the survey in review. The rule is "turn it into something the
-# next check can read", and for slides that is a PDF.
+# .ppt deliberately upgrades to .pdf, not .pptx. A .pptx reads since
+# 2026-09-17, but only its text reaches the model, while a PDF goes to the
+# model whole, slide layout and pictures included. The rule is "turn it
+# into something the next check can read", and for slides that is a PDF.
+# A valid .rtf or .odt reads since 2026-09-17 too, so the readability rule
+# below leaves it alone, and only a damaged one is offered.
 CONVERTIBLE = {".doc": ".docx", ".rtf": ".docx", ".odt": ".docx",
                ".xls": ".xlsx", ".ppt": ".pdf"}
 # Which Office application owns which source, for the COM drivers.
@@ -1854,8 +1861,9 @@ def convertible_documents(doc_dir: Path) -> list[tuple[Path, Path]]:
             continue
         # One rule for every format: offer the upgrade when THIS file
         # cannot be read. A .doc never can, so every .doc is offered; a
-        # healthy .xls reads fine and is left alone; a corrupted one is
-        # offered, because Excel opens files the Python readers cannot.
+        # healthy .xls, .rtf or .odt reads fine and is left alone; a
+        # corrupted one is offered, because Office opens files the Python
+        # readers cannot.
         # Empty and encrypted files are excluded: no Office app fills an
         # empty file or knows a password the person did not give.
         if readability.rate(child) in _UNCONVERTIBLE_STATES:
@@ -2034,7 +2042,45 @@ def convert_one(source: Path, target: Path, converter: tuple[str, str]) -> str:
     return ""
 
 
-ARCHIVE_DIRNAME = "archive"
+ARCHIVE_DIRNAME = "Archive"
+
+
+def archive_dir(doc_dir: Path | str) -> Path:
+    """The archive folder under ``doc_dir``, found without regard to case.
+
+    Every place that joins the archive path calls this. A survey archived
+    before the name took its capital A holds a lowercase ``archive``
+    folder. Windows NTFS and default macOS APFS ignore case, but a
+    case-sensitive disk would make a second folder beside the old one.
+
+    An existing child folder with the name in any case is returned. If
+    two exist, the exact name wins. With none, the result is
+    ``doc_dir / ARCHIVE_DIRNAME``, which the caller creates when it needs
+    it.
+    """
+    doc_dir = Path(doc_dir)
+    exact = doc_dir / ARCHIVE_DIRNAME
+    wanted = ARCHIVE_DIRNAME.casefold()
+    try:
+        matches = sorted(child for child in doc_dir.iterdir()
+                         if child.name.casefold() == wanted
+                         and child.is_dir())
+    except OSError:
+        return exact
+    if not matches or any(child.name == ARCHIVE_DIRNAME for child in matches):
+        return exact
+    return matches[0]
+
+
+def archive_case_note(name: str) -> str:
+    """The folder-check note for an archive folder with the wrong capitals.
+
+    It is a note only. The folder holds the pipeline's own moves, so it
+    must never put a survey in REVIEW.
+    """
+    how = "in lowercase" if name.islower() else "with other capitals"
+    return (f"Doc/{name} is named {how}; the convention is "
+            f"Doc/{ARCHIVE_DIRNAME}. Rename the folder when convenient.")
 
 
 def _ask(ui: Any, lines: list[str], title: str, prompt: str,
@@ -2062,18 +2108,17 @@ def _ask(ui: Any, lines: list[str], title: str, prompt: str,
 
 def archive_originals(doc_dir: Path, originals: list[Path],
                       confirm: Any = None, log: Any = None) -> dict[str, Any]:
-    """Move the originals of converted documents into ``Doc/archive``.
+    """Move the originals of converted documents into ``Doc/Archive``.
 
     Asked SEPARATELY from the conversion. Writing a new file beside an old
     one changes nothing that was there; creating a folder inside the
     survey's Doc and moving delivered files into it is a different thing,
     and it deserves its own yes.
 
-    ON THE CONTRACT: ``gffs_folder_schema.yaml`` lists Doc/Questionnaires
-    and Doc/Technical as the only fixed names under Doc, so this folder is
-    outside that list. It is created only on a typed yes, nothing is ever
-    filed into it, and the folder check reports it as a place the run did
-    not look. Nothing here treats it as part of the standard.
+    ON THE CONTRACT: ``gffs_folder_schema.yaml`` names Doc/Archive in
+    fixed_folder_names and leaves it out of doc_filing_destinations. It is
+    created only on a typed yes, nothing is ever filed into it, and the
+    folder check counts its files on a line of its own.
 
     A no leaves every original exactly where it is. Nothing is overwritten
     and nothing is deleted: an original whose name is already taken in the
@@ -2085,7 +2130,7 @@ def archive_originals(doc_dir: Path, originals: list[Path],
     if not originals:
         return result
     ui = _ui()
-    archive = doc_dir / ARCHIVE_DIRNAME
+    archive = archive_dir(doc_dir)
     result["asked"] = True
     lines = [f"CREATE {doc_dir.name}/{ARCHIVE_DIRNAME} and move "
              f"{len(originals)} original(s) into it.", ""]
@@ -2485,7 +2530,7 @@ def promotion_manifest(doc_dir: Path | str, target: Path | str,
 
     WHAT COPIES, precisely: regular files at the top of
     Doc/Questionnaires and Doc/Technical, plus waived regular files at
-    the top of Doc. Doc/archive stays behind. A nested folder inside
+    the top of Doc. Doc/Archive stays behind. A nested folder inside
     the two subfolders holds content nobody reviewed, and a symlink can
     pull in bytes from outside the reviewed tree, so both are held and
     reported by name, never followed and never copied.

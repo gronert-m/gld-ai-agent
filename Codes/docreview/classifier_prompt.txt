@@ -1,5 +1,5 @@
 GLD DOCUMENT REVIEW - DOCUMENT CLASSIFIER
-Prompt version: p1
+Prompt version: p4
 
 =====================================================================
 1. YOUR JOB
@@ -140,8 +140,19 @@ the runner-up in alternative_classification instead of calling it a tie.
     value codes and labels, so a person can read the data file, is a codebook.
     When one file honestly does both, prefer data_layout, and say in evidence
     that it also serves as a codebook.
-  - A correspondence or concordance table between two classifications is not a
-    code list. Do not classify it as the ISIC or ISCO type. It is other.
+  - A correspondence, concordance or conversion table between classifications
+    is classification material. It never takes a versioned type,
+    industry_classification_isic or occupation_classification_isco, because
+    it maps between versions or schemes and names no single version. A table
+    that maps occupation codes is occupation_classification_other, and a table
+    that maps industry codes is industry_classification_other, even when one
+    side is ISCO or ISIC. classification_version stays null, as section 9
+    says. The descriptor names both sides, for example NCO1968-NCO2004. The
+    years in those names belong to the classifications. They are not the
+    survey year that 7.4 keeps out. Write an ISCO or ISIC side as a plain name
+    such as ISCO2008, never as a classification token. A table that maps
+    between different kinds of classification, such as occupation codes to
+    industry codes, is other.
   - If the file is not survey documentation at all, for example a statistical
     data file, a program or syntax file, or an archive of the microdata, then
     no document type fits it. Return type_code unknown, raise

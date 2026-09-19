@@ -131,6 +131,29 @@ class TestConversionHistory(unittest.TestCase):
         self.assertIn("target_mtime_utc", record)
 
 
+class TestTheConversionBatchCommand(unittest.TestCase):
+    """The conversion must never launch Windows /b, which stops on a
+    dialog and holds the readiness run until a person clicks OK."""
+
+    def test_windows_exits_unattended(self) -> None:
+        self.assertEqual(["stata.exe", "/e", "do", "convert.do"],
+                         ensure_stata_inputs.stata_batch_command(
+                             "stata.exe", "convert.do", platform="nt"))
+
+    def test_other_platforms_keep_dash_b(self) -> None:
+        self.assertEqual(["stata", "-b", "do", "convert.do"],
+                         ensure_stata_inputs.stata_batch_command(
+                             "stata", "convert.do", platform="posix"))
+
+    def test_the_conversion_call_uses_the_rule(self) -> None:
+        """A static guard. No runtime test drives the Stata conversion,
+        so the source must route the call through the rule and carry no
+        literal batch flag."""
+        source = Path(ensure_stata_inputs.__file__).read_text(encoding="utf-8")
+        self.assertIn("stata_batch_command(stata_exe, conversion_dofile)", source)
+        self.assertNotIn('"-b", "do"', source)
+
+
 if __name__ == "__main__":
     unittest.main()
 

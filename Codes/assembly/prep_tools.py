@@ -169,8 +169,10 @@ value. They ask the person nothing, so use them as often as the question
 needs. preview_rows sends the first rows of a dataset with actual values;
 use it when the person wants a sneak peek at real rows. tabulate_column,
 profile_dataset and compare_datasets send values, and read_document and
-search_document send the rows of a .csv, .tsv or .txt dataset; use them
-on a dataset only when the question needs a value.
+search_document send the rows of a .csv, .tsv or .txt dataset. read_document
+also sends the rows of an .asc dataset, and inspect_file sends the first
+bytes of a text file outside a Data folder. Use them on a dataset only when
+the question needs a value.
 read_pipeline_file shows how a step works. Say what you measured.
 Do not describe what the data says, do not guess a row count, and do not
 propose a key you have not measured on both sides of the join. When a

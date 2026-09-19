@@ -1,0 +1,160 @@
+"""Tests for the Doc archive folder name in the chat verbs.
+
+The convention names the folder Doc/Archive. Surveys archived before that
+change hold a lowercase Doc/archive folder. convert_document and
+create_folder must use that folder and never make a second one beside
+it, and a fresh action must create Doc/Archive.
+
+Windows NTFS and default macOS APFS ignore case, so a second folder
+cannot appear on those disks at all. The tests therefore also read the
+path the verb recorded, which shows the folder it chose on any disk.
+Every test runs without a real converter. A stub writes the target file.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import survey_tools  # noqa: E402
+from survey_tools import SurveyTools  # noqa: E402
+
+
+def stub_convert(source, target, converter):
+    """A converter that always succeeds: it writes the target file."""
+    target.write_text("a converted copy")
+    return ""
+
+
+@contextlib.contextmanager
+def stubbed_converter():
+    dc = survey_tools._load_doc_check()
+    assert dc is not None, "the docreview half of the repo is missing"
+    with mock.patch.object(dc, "converter_for",
+                           return_value=("stubconv", None)), \
+         mock.patch.object(dc, "convert_one", new=stub_convert):
+        yield dc
+
+
+def archive_like(doc: Path) -> list[str]:
+    """The on-disk names of every child of Doc that reads as archive."""
+    return sorted(name for name in os.listdir(doc)
+                  if name.casefold() == "archive")
+
+
+class ArchiveChatCase(unittest.TestCase):
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        base = Path(self._tmp.name)
+        self.root = base / "GEO_2024_LFS_V01_M"
+        self.doc = self.root / "Doc"
+        self.doc.mkdir(parents=True)
+        self.meta = base / "meta"
+        self.meta.mkdir()
+        self.source = self.doc / "report.rtf"
+        self.source.write_text(r"{\rtf1\ansi A labour force report.}")
+        self.tools = SurveyTools(self.root, metadata_dir=self.meta)
+
+    def changes(self) -> list[dict]:
+        path = self.meta / survey_tools.CHANGES_FILENAME
+        if not path.exists():
+            return []
+        return json.loads(path.read_text())["changes"]
+
+    def archived_to(self) -> str:
+        return next(c["to"] for c in self.changes()
+                    if c["action"] == "archive original")
+
+
+class TestConvertDocumentUsesTheLowercaseFolder(ArchiveChatCase):
+    """(c) A Doc that already holds a lowercase archive folder."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.doc / "archive").mkdir()
+
+    def test_the_original_moves_into_the_lowercase_folder(self) -> None:
+        with stubbed_converter():
+            out = self.tools.convert_document("Doc/report.rtf",
+                                              confirm=lambda _: "yes")
+        self.assertIn("converted", out)
+        self.assertEqual("Doc/archive/report.rtf",
+                         self.archived_to().replace("\\", "/"))
+        self.assertEqual(["archive"], archive_like(self.doc),
+                         "a second archive folder appeared")
+        self.assertIn("report.rtf", os.listdir(self.doc / "archive"))
+
+    def test_a_taken_name_in_the_lowercase_folder_is_refused(self) -> None:
+        (self.doc / "archive" / "report.rtf").write_text("an older one")
+        asked: list[str] = []
+
+        def yes(prompt: str) -> str:
+            asked.append(prompt)
+            return "yes"
+
+        with stubbed_converter():
+            out = self.tools.convert_document("Doc/report.rtf", confirm=yes)
+        self.assertIn("refusing", out)
+        self.assertIn("already exists", out)
+        self.assertEqual([], asked)
+        self.assertEqual("an older one",
+                         (self.doc / "archive" / "report.rtf").read_text())
+
+
+class TestConvertDocumentCreatesArchive(ArchiveChatCase):
+    """(d) With no archive folder, the verb creates Doc/Archive."""
+
+    def test_a_fresh_conversion_creates_archive(self) -> None:
+        with stubbed_converter():
+            out = self.tools.convert_document("Doc/report.rtf",
+                                              confirm=lambda _: "yes")
+        self.assertIn("converted", out)
+        self.assertIn("Doc/Archive/report.rtf", out)
+        self.assertEqual(["Archive"], archive_like(self.doc))
+        self.assertEqual("Doc/Archive/report.rtf",
+                         self.archived_to().replace("\\", "/"))
+
+
+class TestCreateFolderAndTheArchive(ArchiveChatCase):
+    """create_folder must not make Doc/Archive beside a lowercase one."""
+
+    def test_an_existing_lowercase_folder_answers(self) -> None:
+        (self.doc / "archive").mkdir()
+        asked: list[str] = []
+
+        def yes(prompt: str) -> str:
+            asked.append(prompt)
+            return "yes"
+
+        out = self.tools.create_folder("Doc/Archive", confirm=yes)
+        self.assertIn("already exists", out)
+        # The answer names the folder on disk, which proves the lookup
+        # ran even on a disk that ignores case.
+        self.assertIn("Doc/archive", out)
+        self.assertEqual([], asked)
+        self.assertEqual(["archive"], archive_like(self.doc))
+
+    def test_a_missing_archive_is_created_with_a_capital_a(self) -> None:
+        """The other direction: the guard does not block a real create."""
+        out = self.tools.create_folder("Doc/Archive", confirm=lambda _: "yes")
+        self.assertIn("created", out)
+        self.assertEqual(["Archive"], archive_like(self.doc))
+
+    def test_the_lowercase_name_is_not_a_contract_folder(self) -> None:
+        out = self.tools.create_folder("Doc/archive", confirm=lambda _: "yes")
+        self.assertIn("refusing", out)
+        self.assertIn("Doc/Archive", out)
+        self.assertEqual([], archive_like(self.doc))
+
+
+if __name__ == "__main__":
+    unittest.main()

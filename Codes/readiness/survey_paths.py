@@ -1,6 +1,7 @@
 """Resolve the raw dataset folder consistently for preparation and chat."""
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -10,6 +11,12 @@ from pathlib import Path
 # dependency-free for the scripts that import it alone.
 _MASTER_OR_HARMONIZED = re.compile(
     r"[A-Za-z]{3}_\d{4}_[A-Za-z0-9-]+_V\d+_M(?:_V\d+_A_GLD)?")
+
+# GFFS keeps retired data in Data/Archive and the originals of converted
+# documents in Doc/Archive. Neither is the current delivery, so no dataset
+# folder is ever chosen from them. Names are compared in any capitals.
+ARCHIVE_DIRNAME = "archive"
+ARCHIVE_PARENTS = ("data", "doc")
 
 
 def survey_folder_of(path: Path | str) -> Path:
@@ -27,27 +34,93 @@ def survey_folder_of(path: Path | str) -> Path:
     return given
 
 
-def find_stata_dir(survey_root: Path | str) -> Path | None:
-    """Find the first populated Data/Stata under a raw folder or container.
+def is_archived(root: Path | str, path: Path | str) -> bool:
+    """True when ``path`` lies inside a Data/Archive or Doc/Archive folder.
 
-    Keep the pipeline's sorted selection when several raw folders exist.
-    A candidate and its datasets must resolve inside the survey: readers
-    consume the entire selected directory, so an external link cannot be
-    treated as another survey dataset.
+    A folder below ``root`` counts when it is named archive in any capitals
+    and its parent is named Data or Doc in any capitals. The parent can be
+    ``root`` itself. Every part of ``path`` below ``root`` is tested, the
+    last part too, so a caller can pass a folder or a file. A path outside
+    ``root`` is never archived.
+
+    This is a deliberate copy of is_archived in varprofile/label_sources.py,
+    kept here because this module must stay dependency-free. The folder
+    lookups archive_dir in docreview/doc_check.py, find_data_archive in
+    datacheck/data_check.py and _existing_archive_folder in
+    readiness/survey_tools.py match the same name. Change them together.
+    """
+    root = Path(root)
+    try:
+        rel = Path(path).relative_to(root)
+    except ValueError:
+        return False
+    names = [root.name, *rel.parts]
+    return any(names[i].casefold() == ARCHIVE_DIRNAME
+               and names[i - 1].casefold() in ARCHIVE_PARENTS
+               for i in range(1, len(names)))
+
+
+def _stata_candidates(root: Path):
+    """Data/Stata folders below ``root``, shallowest first.
+
+    ``root``/Data/Stata and ``root``/<folder>/Data/Stata come first. They
+    are the master folder's own Data/Stata when ``root`` is the master
+    folder or the survey folder. Only when none of them answers does a walk
+    look deeper. The walk removes archived folders before it lists them,
+    and it sorts by depth and then by path, which keeps the pipeline's
+    sorted selection among raw folders at the same depth.
+    """
+    seen: set[Path] = set()
+    for pattern in ("Data/Stata", "*/Data/Stata"):
+        for candidate in sorted(root.glob(pattern)):
+            seen.add(candidate)
+            yield candidate
+    same = os.path.normcase
+    deeper: list[Path] = []
+    for dirpath, dirnames, _ in os.walk(root):
+        here = Path(dirpath)
+        dirnames[:] = [name for name in dirnames
+                       if not is_archived(root, here / name)]
+        if here == root or same(here.name) != same("Data"):
+            continue
+        deeper.extend(here / name for name in dirnames
+                      if same(name) == same("Stata"))
+    deeper.sort(key=lambda path: (len(path.relative_to(root).parts), path))
+    for candidate in deeper:
+        if candidate not in seen:
+            yield candidate
+
+
+def find_stata_dir(survey_root: Path | str) -> Path | None:
+    """Find the populated Data/Stata of a raw folder or its container.
+
+    The master folder's own Data/Stata is preferred, and a shallower folder
+    wins over a deeper one (see _stata_candidates). A candidate inside
+    Data/Archive or Doc/Archive is never returned, even when no other
+    Data/Stata exists. An earlier delivery copied to
+    Data/Archive/<name>/Data/Stata is retired data, not the survey.
+
+    A candidate and its datasets must resolve inside the survey, and not
+    into an archive: readers consume the entire selected directory, so an
+    external link cannot be treated as another survey dataset.
     """
     from short_paths import resolved as _plain_resolve
     root = Path(survey_root)
     # One spelling on both sides: a long path resolves with the Windows
     # \\?\ prefix and the survey root without it.
     resolved_root = _plain_resolve(root)
-    for candidate in sorted(root.rglob("Data/Stata")):
-        if not candidate.is_dir():
+
+    def current(path: Path) -> bool:
+        resolved = _plain_resolve(path)
+        return (resolved.is_relative_to(resolved_root)
+                and not is_archived(resolved_root, resolved))
+
+    for candidate in _stata_candidates(root):
+        if is_archived(root, candidate) or not candidate.is_dir():
             continue
-        resolved = _plain_resolve(candidate)
-        if not resolved.is_relative_to(resolved_root):
+        if not current(candidate):
             continue
         datasets = [path for path in candidate.glob("*.dta") if path.is_file()]
-        if datasets and all(_plain_resolve(path).is_relative_to(resolved_root)
-                            for path in datasets):
+        if datasets and all(current(path) for path in datasets):
             return candidate
     return None

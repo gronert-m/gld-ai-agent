@@ -4,7 +4,7 @@ These are the hands the chat gets when it is given a survey root: list the
 files, describe a dataset from its header, show the shapes of a column's
 values, open a dataset's profile, compare two datasets, read a document's
 text, tabulate a column, preview the first rows of a dataset, search
-documents, and run the review loop.
+documents, inspect what a file really is, and run the review loop.
 
 describe_dataset and value_shapes send no data value. describe_dataset reads
 the file header only; value_shapes turns every letter into A and every digit
@@ -15,16 +15,24 @@ tabulate_column sends a column's values with their counts. profile_dataset
 and compare_datasets send the smallest, largest, mean and median of a
 column. read_document sends a plain-text file as it is, so a .csv, .tsv or
 .txt dataset goes with its rows, and search_document sends the text around
-each match in such a file.
+each match in such a file. read_document also sends the text of the formats
+doc_readers reads, such as a DDI .xml codebook or a syntax file, so an .asc
+dataset goes with its rows too. inspect_file sends the first bytes of a text
+file or a document outside a Data folder, so a .csv or .txt dataset kept
+outside Data sends its first rows. A file under Data, a file with a survey
+data extension, and every other binary file give only their type, size and
+checksum (see THE DATA RULE below).
 
 Some tools write into the metadata folder: log_proposal appends to the
 proposals log, waive records a human-confirmed dismissal in waivers.json,
 assess_readiness writes readiness_assessment.json, and rerun_check snapshots
 the old report into history/ before refreshing it. The gated file verbs
 (rename, move, convert, create a folder, split, merge) change survey files,
-each behind its own typed yes; nothing is ever deleted or overwritten. Every
-change and every decline lands in the run log (doc_log or data_log, by the
-path it touches), so the survey's memory holds what the chat did. A chat
+each behind its own typed yes; nothing is ever deleted or overwritten. No file
+verb puts a file or a folder inside an archive folder at any depth in
+Data/Original or Data/Stata; see _misplaced_data_archive. Every change and
+every decline lands in the run log (doc_log or data_log, by the path it
+touches), so the survey's memory holds what the chat did. A chat
 opened without a metadata folder refuses the file verbs: a change with no
 place to record it is a change the next reader cannot explain.
 
@@ -60,6 +68,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+import file_inspect
 import gld_settings
 import pipeline_source
 import runlog
@@ -127,6 +136,8 @@ _NO_LOG_HOME = ("no metadata folder was given, so this change could not be "
 # container that holds them and on one of them directly.
 _MASTER_OR_HARMONIZED = re.compile(
     r"[A-Za-z]{3}_\d{4}_[A-Za-z0-9-]+_V\d+_M(?:_V\d+_A_GLD)?")
+# The part a harmonized folder adds to its master folder's name.
+_HARMONIZED_SUFFIX = re.compile(r"_V\d+_A_GLD$")
 
 # The folders GFFS names, relative to a master or harmonized folder.
 # create_folder makes these and refuses everything else: a survey folder
@@ -136,16 +147,91 @@ _MASTER_OR_HARMONIZED = re.compile(
 # as invalid.
 GFFS_FOLDERS = (
     "Data", "Data/Original", "Data/Stata", "Data/Harmonized",
-    "Data/Additional Data", "Doc", "Doc/Questionnaires", "Doc/Technical",
+    "Data/Additional Data",
+    # Created on demand by a person, for data files retired from the current
+    # delivery. The pipeline files nothing there, and data-check only counts
+    # its files.
+    "Data/Archive",
+    "Doc", "Doc/Questionnaires", "Doc/Technical",
     # Created on demand for the originals of converted documents. Never a
     # filing destination: doc_filing_destinations stays at two entries.
-    "Doc/archive",
+    "Doc/Archive",
     "Programs", "Work",
 )
 ASSESSMENT_FILENAME = "readiness_assessment.json"
 HISTORY_DIRNAME = "history"
 
 DATA_EXTENSIONS = {".dta", ".sav", ".csv", ".tsv", ".tab", ".txt", ".xlsx", ".xls"}
+
+# --- inspect_file ---------------------------------------------------------
+# The bounds this chat gives file_inspect.inspect_file. The JSON of a result
+# stays inside max_output_chars plus file_inspect.OUTPUT_ENVELOPE_CHARS, so
+# 16,000 leaves room under MAX_TEXT_CHARS for the note the data rule adds.
+INSPECT_MAX_BYTES = file_inspect.DEFAULT_MAX_BYTES
+INSPECT_MAX_OUTPUT_CHARS = file_inspect.DEFAULT_MAX_OUTPUT_CHARS
+
+# THE DATA RULE, half one: the extension. inspect_file answers a file with
+# one of these extensions in metadata mode, in whatever folder the file
+# sits, because the file holds survey data values and those values never
+# leave this computer. A hex or strings view of a .dta shows the values of
+# real people, so the rule is on the tool and not on the model's manners.
+#
+# The list holds the survey data formats this repo already knows, plus the
+# other formats a statistics office delivers: .dta and .sav from
+# datacheck/ensure_stata_inputs.SUPPORTED_EXTENSIONS, .nesstar from
+# datacheck/data_check.UNCONVERTIBLE_HINTS, and .dat and .por from the
+# KNOWN_DATA_EXTENSIONS that data_check.py records as removed.
+#
+# .csv, .tsv, .txt, .xlsx and .xls are NOT here, although a dataset arrives
+# in them too. They are document formats as well: read_document already
+# sends the text of a .csv or a .txt, and a questionnaire under Doc is
+# often an .xlsx. Under a Data folder they are gated anyway, because the
+# folder half of the rule holds whatever the extension is.
+INSPECT_DATA_EXTENSIONS = frozenset({
+    ".dta", ".sav", ".por", ".sas7bdat", ".xpt", ".rds", ".rdata",
+    ".parquet", ".feather", ".nesstar", ".nsdstat", ".dbf", ".tab", ".dat"})
+
+# THE DATA RULE, half two: the folder. A file below a folder with this
+# name, in any capitals and at any depth, holds data. The master folder and
+# the harmonized folder both keep their datasets under Data. The compare
+# runs on the NFKC form of the name, so a lookalike spelling of Data, such
+# as the fullwidth letters, does not walk past the rule.
+INSPECT_DATA_DIRNAME = "data"
+
+# THE DATA RULE, half three: the bytes. The first two halves read the path
+# the model wrote, and a path lies in two ways. A link inside Doc can point
+# at a dataset under Data, and a dataset can carry any name at all: a .dta
+# renamed .txt, a hard link, a file with no extension, a .sav named .bak.
+# This half runs on the ANSWER, after file_inspect has opened the file, so
+# it sees the real path behind a link and the type the first bytes show.
+#
+# The rule here names what MAY show its content, and not what may not. A
+# text file may, and a binary file may only when its type is a document
+# format this pipeline already reads and already sends to a model. Every
+# other binary answers in metadata mode. The reason: a list of data
+# formats is never complete. SAS7BDAT, Parquet, Feather, RDS and dBase
+# hold survey values too, and a renamed one carries no extension and no
+# folder to gate it. A document list is short, and this repository knows
+# it, because the document check reads exactly these formats.
+INSPECT_DOCUMENT_TYPES = frozenset({
+    "application/pdf",
+    "application/rtf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.oasis.opendocument.text",
+    "application/vnd.oasis.opendocument.spreadsheet",
+    "application/vnd.oasis.opendocument.presentation",
+    "image/png", "image/jpeg", "image/gif", "image/tiff", "image/bmp"})
+
+# The keys file_inspect adds to an answer when it returns content. A gated
+# answer carries none of them. The tool asks file_inspect again in metadata
+# mode, which returns none of these, and then drops them anyway, so a key
+# added to file_inspect later cannot ride out through this tool.
+# test_inspect_file_tool.py compares a content answer with a metadata answer
+# and fails when this list stops covering the difference.
+INSPECT_CONTENT_KEYS = ("text", "hex", "strings", "encoding",
+                        "encoding_basis", "strings_truncated", "warning")
 
 
 def _load_doc_check():
@@ -161,6 +247,217 @@ def _load_doc_check():
         return doc_check
     except Exception:
         return None
+
+
+def _load_document_readers():
+    """(doc_readers, readability), or None when docreview is not there.
+
+    Imported late for the same reason as _load_doc_check.
+    """
+    try:
+        docreview = str(Path(__file__).resolve().parent.parent / "docreview")
+        if docreview not in sys.path:
+            sys.path.insert(0, docreview)
+        import doc_readers  # noqa: PLC0415
+        import readability  # noqa: PLC0415
+
+        return doc_readers, readability
+    except Exception:
+        return None
+
+
+# The plain-text formats read_document decodes as raw bytes. .tsv, .md and
+# .json stay here although doc_readers reads them for the doc check: the raw
+# text shows every value, true, false and null included, and every row of a
+# table within the read cap. The chat reads these files to check facts, and a
+# located reading drops booleans and nulls and spends characters on
+# locations.
+_RAW_TEXT_EXTENSIONS = {".txt", ".csv", ".tsv", ".md", ".log", ".json"}
+# readability.READER_EXTENSIONS without .tsv, .md and .json, plus .doc and
+# .ppt. The set is written out because the chat imports without docreview;
+# a test keeps the two in step. These formats go through _located_document.
+_LOCATED_EXTENSIONS = {
+    ".xml", ".html", ".htm", ".asc", ".rtf", ".odt", ".pptx",
+    ".yaml", ".yml", ".do", ".ado", ".dct", ".sps", ".sas",
+    ".doc", ".ppt",
+}
+# The statuses that still give text to show. partial shows what parsed.
+_SHOWN_STATUSES = ("machine_readable", "partial")
+# Room for the brackets and the closing notes of a render, in characters.
+_RENDER_NOTE_ROOM = 400
+
+
+def _located_document(target: Path, shown: str) -> tuple[bool, str]:
+    """(True, located text) or (False, why nothing can be shown).
+
+    The text comes from doc_readers, one "[location] text" line per unit,
+    within MAX_TEXT_CHARS. A file that does not read gives its status and
+    reason. A .doc or a .ppt has no reader on this machine, so the answer
+    names convert_document, which makes a readable copy after a typed yes.
+    """
+    readers = _load_document_readers()
+    if readers is None:
+        return False, "the document readers could not be loaded; nothing was read."
+    doc_readers, readability = readers
+    ext = target.suffix.lower()
+    if ext in readability.LEGACY_OFFICE_EXTENSIONS:
+        status, reason = readability.explain(target)
+        doc_check = _load_doc_check()
+        converts_to = (doc_check.CONVERTIBLE.get(ext)
+                       if doc_check is not None else None)
+        advice = (f" convert_document converts it to {converts_to} after a "
+                  "typed yes; read that copy afterwards."
+                  if converts_to and status == "unsupported" else "")
+        return False, f"{shown!r} cannot be read: {status}: {reason}.{advice}"
+
+    # The scan budget of the doc check's rating, so a large file without
+    # early text costs the chat bounded work too.
+    extraction = doc_readers.extract(target, max_chars=MAX_TEXT_CHARS,
+                                     max_scan_bytes=readability.SCAN_MAX_BYTES)
+    if extraction.status not in _SHOWN_STATUSES:
+        why = f"{extraction.status}: {extraction.reason}"
+        return False, f"{shown!r} cannot be read: {why}."
+    header = f"[{extraction.status}: {extraction.reason}"
+    stopped = ("; the reading stopped at its limit, so the file holds more "
+               "text than this")
+    # The wrapper that read_document adds counts toward MAX_TEXT_CHARS too,
+    # so the render keeps room for it and its own closing note survives.
+    room = max(MAX_TEXT_CHARS - len(header) - len(stopped) - 1
+               - len(target.name) - 64, 0)
+    # render keeps whole units only. A first unit that fills the whole room,
+    # such as 40 long syntax lines or one long XML text, would not fit, and
+    # nothing would show. It is cut to fit, as handover.located_text cuts it.
+    if extraction.units:
+        first = extraction.units[0]
+        fits = max(room - len(first.location) - _RENDER_NOTE_ROOM, 0)
+        if len(first.text) > fits:
+            extraction.units[0] = doc_readers.Unit(first.location, first.text[:fits])
+            extraction.truncated = True
+    if extraction.truncated:
+        header += stopped
+    header += "]"
+    return True, header + "\n" + doc_readers.render(extraction, room)
+
+
+def _existing_archive_folder(parent: Path) -> Path | None:
+    """An existing child folder of ``parent`` named Archive in any case.
+
+    The exact name Archive wins when two exist; otherwise the first in
+    sorted order answers. None means no such folder exists. It makes the
+    same lookup as find_data_archive in datacheck/data_check.py, done here
+    without importing data_check, which needs pandas. Change the two
+    together.
+    """
+    try:
+        matches = sorted(child for child in parent.iterdir()
+                         if child.name.casefold() == "archive"
+                         and child.is_dir())
+    except OSError:
+        return None
+    for child in matches:
+        if child.name == "Archive":
+            return child
+    return matches[0] if matches else None
+
+
+# The two Data subfolders that must never hold an archive folder, compared
+# in any capitals.
+_NO_ARCHIVE_INSIDE = ("original", "stata")
+# The first sentence of every refusal and notice about a misplaced archive.
+ARCHIVE_RULE = "Archive folders belong directly in Data."
+
+
+def _find_misplaced_archive(root: Path,
+                            folder: Path) -> tuple[Path, Path] | None:
+    """The misplaced archive that holds ``folder`` and its Data folder.
+
+    The answer is None, or the pair (archive, data). ``archive`` is the
+    misplaced archive folder, and ``data`` is the Data folder whose
+    Original or Stata folder holds it. _misplaced_data_archive states the
+    rule. The path is read from left to right, and the first Data folder
+    that is followed by Archive, Original or Stata decides.
+    """
+    root = Path(root)
+    try:
+        rel = Path(folder).relative_to(root)
+    except ValueError:
+        return None
+    names = [root.name, *rel.parts]
+    for i in range(len(names) - 1):
+        if names[i].casefold() != "data":
+            continue
+        below = names[i + 1].casefold()
+        if below == "archive":
+            return None
+        if below not in _NO_ARCHIVE_INSIDE:
+            continue
+        for j in range(i + 2, len(names)):
+            if names[j].casefold() == "archive":
+                data = root if i == 0 else root.joinpath(*names[1:i + 1])
+                return root.joinpath(*names[1:j + 1]), data
+        return None
+    return None
+
+
+def _misplaced_data_archive(root: Path, folder: Path) -> Path | None:
+    """The misplaced data archive that holds ``folder``, or None.
+
+    The rule: the only data archive is Data/Archive, directly inside Data
+    of the master folder. A folder named archive in any capitals at any
+    depth below Data/Original or Data/Stata is misplaced, in the master
+    folder and in the harmonized folder. Data/Stata/archive and
+    Data/Stata/2022/archive are both misplaced. ``folder`` counts when it
+    is such a folder or lies at any depth below one. The answer is the
+    outermost such archive folder, below ``root``. The folder names decide,
+    wherever the Data folder sits below ``root``, because the chat can be
+    rooted at a master folder, at the survey folder, or at a folder of many
+    surveys.
+
+    The reason: a misplaced archive is not treated as an archive. The
+    label steps read its files as part of the current delivery, except a
+    Data/Archive nested below Data/Original or Data/Stata, which
+    label_sources.is_archived already skips. The
+    data check skips it only because it skips every subfolder. A file that
+    a tool puts there stays in the run. So the file verbs of the chat
+    refuse a place inside one: rename_file, move_file, create_folder,
+    convert_document, split_pdf, merge_pdfs, and convert_nesstar_to_dta
+    through the chat dispatch. The chat has no free-form Stata, and
+    run_assembly_do saves only under Work. The person moves
+    such files to Data/Archive. Only the place that receives the file is
+    tested, so a move OUT of a misplaced archive is allowed.
+
+    Pass the folder that receives a file, or the folder to create. Do not
+    pass the file itself, because a file named archive is not a folder.
+    Names are compared in any capitals, because Windows NTFS and default
+    macOS APFS treat Stata and stata as one folder. ``root`` itself can be
+    the Data folder. A place below a real Data/Archive is never misplaced,
+    because a retired delivery copied there keeps its own layout. That
+    exemption holds only when the Data/Archive comes first in the path. A
+    Data/Archive below Data/Original or Data/Stata, such as
+    Data/Stata/<master>/Data/Archive, is itself misplaced. A place outside
+    ``root`` is never misplaced; _inside refuses it first.
+    """
+    found = _find_misplaced_archive(root, folder)
+    return found[0] if found else None
+
+
+def _data_archive_home(misplaced: Path, data: Path | None = None) -> str:
+    """The convention place for the files of a misplaced archive.
+
+    The answer is <master>/Data/Archive, where <master> is the folder that
+    holds ``data``, the Data folder above ``misplaced``. Pass ``data`` from
+    _find_misplaced_archive. Without it, ``misplaced`` must sit directly in
+    Data/Original or Data/Stata. A harmonized folder answers with its
+    master folder's name, because Data/Archive belongs to the master
+    folder only.
+    """
+    if data is None:
+        data = misplaced.parent.parent
+    holder = data.parent.name
+    harmonized = _HARMONIZED_SUFFIX.search(holder)
+    if harmonized and _MASTER_OR_HARMONIZED.fullmatch(holder):
+        holder = holder[:harmonized.start()]
+    return f"{holder}/Data/Archive" if holder else "Data/Archive"
 
 
 def _load_docreview():
@@ -338,6 +635,97 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _plain(text: str) -> str:
+    """The NFKC form of a name, case-folded.
+
+    A folder called Data can be written with fullwidth letters, and a
+    name that looks the same to a person must answer the same way. NFKC
+    maps the lookalike forms onto the plain letters before the compare.
+    """
+    return unicodedata.normalize("NFKC", str(text)).casefold()
+
+
+def _data_rule_note(rel: str) -> str:
+    """Why inspect_file must answer this path in metadata mode, or "".
+
+    The answer is the reason sentence for a survey data file, and the
+    empty string for anything else. The rule has two halves here: the
+    file sits under a Data folder, or the file carries a data extension.
+    Both read the path. _answer_rule_note reads the answer and holds the
+    third half. The reason goes into the answer, so the model can say why
+    it saw no content and does not ask again in another mode.
+    """
+    parts = [part for part in str(rel).replace("\\", "/").split("/")
+             if part not in ("", ".")]
+    if any(_plain(part).rstrip(". ") == INSPECT_DATA_DIRNAME
+           for part in parts[:-1]):
+        return ("This file sits under a Data folder, so the tool answered "
+                "in metadata mode and returned no content, whatever mode "
+                "the call asked for. Survey data values stay on this "
+                "computer.")
+    # The name is normalized BEFORE the suffix is taken, and a trailing
+    # dot or space is removed. "wages.dta." and a fullwidth full stop are
+    # the same file to Windows and to a reader, so they answer the same.
+    suffix = Path(_plain(parts[-1]).rstrip(". ")).suffix if parts else ""
+    if suffix in INSPECT_DATA_EXTENSIONS:
+        return (f"The extension {suffix} is a survey data format, so the "
+                "tool answered in metadata mode and returned no content, "
+                "whatever mode the call asked for. Survey data values stay "
+                "on this computer.")
+    return ""
+
+
+def _answer_rule_note(result: dict) -> str:
+    """Why the ANSWER must carry no content, or "".
+
+    The path the model wrote does not say what the tool read. A link in
+    Doc can point at a dataset under Data, and a dataset can carry a name
+    that hides it. This check runs on the answer file_inspect gives back,
+    which already holds the real path behind a link and the type the
+    first bytes show. Nothing here reads the file again.
+
+    The link check runs first, because it names the folder the file
+    really sits in. The byte check then catches a dataset whose name and
+    whose folder both say nothing, which is the case the extension half
+    and the folder half cannot see.
+    """
+    target = result.get("link_target_full") or result.get("link_target") or ""
+    if target:
+        note = _data_rule_note(str(target))
+        if note:
+            shown = result.get("link_target") or target
+            return f"This file is a link to {shown}. {note}"
+    kind = str(result.get("content_kind") or "")
+    detected = str(result.get("detected_type") or "")
+    if kind != "text" and detected not in INSPECT_DOCUMENT_TYPES:
+        signature = result.get("signature") or detected or "an unnamed format"
+        return (f"The bytes of this file are {signature}, which is not text "
+                "and is not a document format this pipeline reads. A binary "
+                "file can hold survey data under any name, so the tool "
+                "answered in metadata mode and returned no content, whatever "
+                "mode the call asked for and whatever the name says. Survey "
+                "data values stay on this computer. The type, the size and "
+                "the checksum above still identify the file.")
+    return ""
+
+
+def _whole_number(value, default: int):
+    """A whole number from a model argument, or the value untouched.
+
+    None and an empty string mean the default. A model sends a number as
+    a string often enough to be worth converting here. Anything else goes
+    on untouched, so file_inspect gives its own refusal for it.
+    """
+    if value is None or value == "":
+        return default
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return value
+    return value
+
+
 def _write_json_atomic(path: Path, value: dict) -> None:
     """Write JSON through a temporary file and one rename.
 
@@ -507,13 +895,21 @@ class SurveyTools:
         return _capped(json.dumps(results, indent=2, default=str))
 
     def read_document(self, path: str, pages: str = "") -> str:
-        """Extract the text of one document: PDF, Word, or plain text.
+        """Extract the text of one document: PDF, Word, or another text format.
 
         PDFs are read with pypdf: the first pages by default, or the pages
         named in ``pages`` ("7" or "3-9"), at most MAX_PDF_PAGES per call.
         Every page is marked with its number, so a fact can be cited by
         page. A scanned PDF with no text layer honestly returns almost
         nothing rather than invented content.
+
+        .txt, .csv, .tsv, .md, .log and .json show their raw text. The
+        other formats in readability.READER_EXTENSIONS, such as a DDI .xml
+        codebook, a .pptx or a .sps file, are read by doc_readers. Every
+        piece of text starts with its location, such as an XML path or a
+        slide number. A file that does not read gives its status and the
+        reason. A .doc or a .ppt gives the reason and points to
+        convert_document.
         """
         target = self._inside(path)
         if not target.is_file():
@@ -555,7 +951,7 @@ class SurveyTools:
 
                 document = docx.Document(str(target))
                 body = "\n".join(p.text for p in document.paragraphs)
-            elif ext in {".txt", ".csv", ".tsv", ".md", ".log", ".json"}:
+            elif ext in _RAW_TEXT_EXTENSIONS:
                 # Bound the READ, not just the reply: a multi-gigabyte log
                 # must not be pulled into memory to be thrown away.
                 with target.open("rb") as handle:
@@ -564,9 +960,13 @@ class SurveyTools:
                 body = raw.decode("utf-8", errors="replace")
                 if truncated_read:
                     body += "\n[file continues beyond the read cap]"
+            elif ext in _LOCATED_EXTENSIONS:
+                readable, body = _located_document(target, path)
+                if not readable:
+                    return body
             else:
                 return (f"no reader for {ext!r}. This tool opens .pdf, .docx, "
-                        "and plain-text files.")
+                        f"{', '.join(sorted(_RAW_TEXT_EXTENSIONS | _LOCATED_EXTENSIONS))}.")
         except Exception as exc:
             return f"could not read {path!r}: {type(exc).__name__}: {exc}"
         if not body.strip():
@@ -941,6 +1341,28 @@ class SurveyTools:
                            **{"from": source, "to": target})
         self._record_receipt(action, source, target)
 
+    def _archive_refusal(self, subject: str, folder: Path,
+                         advice: str = "") -> str | None:
+        """The refusal for a place inside a misplaced archive, or None.
+
+        ``subject`` names the file or folder, and ``folder`` is the place
+        that would receive it. _misplaced_data_archive holds the rule. The
+        refusal comes before any question, so nothing is asked and nothing
+        changes. ``advice`` replaces the sentence that names the convention
+        place. It is a format string, and {home} in it becomes that place.
+        """
+        found = _find_misplaced_archive(self.root, folder)
+        if found is None:
+            return None
+        misplaced, data = found
+        home = _data_archive_home(misplaced, data)
+        where = misplaced.relative_to(self.root).as_posix()
+        shown = "".join(ch for ch in f"{subject} would land in {where}"
+                        if ch.isprintable())
+        tail = (advice.format(home=home) if advice
+                else f"The convention place is {home}.")
+        return f"refusing: {shown}. {ARCHIVE_RULE} {tail} Nothing changed."
+
     def _record_receipt(self, action: str, source: str, target: str) -> None:
         """Append one change to chat_changes.json, the chat's own receipt.
 
@@ -969,12 +1391,22 @@ class SurveyTools:
 
         Refuses the protected ReadMe, refuses to overwrite anything, prints
         exactly what will happen (control characters stripped), and acts only
-        after the person at the keyboard types yes.
+        after the person at the keyboard types yes. It also refuses a
+        destination inside a misplaced archive (see _misplaced_data_archive).
+        Only the destination is tested, so a file can leave such a folder.
+        A rename keeps the file in its folder, so a rename inside a
+        misplaced archive is refused too.
         """
         source = self._inside(source_raw)
         target = self._inside(target_raw)
         if not source.is_file():
             return f"{source_raw!r} is not a file in this survey."
+        subject = source.relative_to(self.root).as_posix()
+        if action == "rename":
+            subject += f", renamed to {target.name},"
+        refusal = self._archive_refusal(subject, target.parent)
+        if refusal:
+            return refusal
         if source.name == PROTECTED_FILENAME or target.name == PROTECTED_FILENAME:
             return ("the provenance ReadMe is protected and is never renamed "
                     "or moved.")
@@ -1057,15 +1489,125 @@ class SurveyTools:
         return (f"{algorithm.upper()} of {rel}: {digest.hexdigest()}\n"
                 f"{target.stat().st_size} bytes")
 
+    def _inspect_target(self, raw: str) -> str:
+        """The path for file_inspect, relative to the survey root.
+
+        An absolute path goes through _inside first, so a path outside the
+        survey is refused with the sentence every other tool uses. A
+        relative path goes on untouched, because file_inspect's own
+        confined walk is the authority on a ".." component and on a link
+        that leaves the survey, and it must see the path as written.
+        """
+        text = str(raw or "").strip()
+        if not Path(text).is_absolute():
+            return text
+        resolved = self._inside(text)
+        if resolved == self.root:
+            return ""
+        return resolved.relative_to(self.root).as_posix()
+
+    def inspect_file(self, path: str, mode: str = "auto",
+                     max_bytes: int = INSPECT_MAX_BYTES,
+                     max_output_chars: int = INSPECT_MAX_OUTPUT_CHARS) -> str:
+        """Say what one file in the survey really is. Read-only.
+
+        The answer is JSON: the path relative to the survey, the size, the
+        extension, the SHA-256, the type the bytes show, whether the
+        content is text or binary, how many bytes the tool read, and a
+        bounded view of the content. The modes are auto, text, hex,
+        strings and metadata. The work happens in
+        file_inspect.inspect_file, which opens the file for reading only,
+        confines every path to the survey root, and refuses a traversal
+        path, an escaping link, a FIFO and a device.
+
+        What it is for: a file no reader opens, a name that may not match
+        the content, and the question whether two files are the same.
+
+        THE DATA RULE, in three halves. Two read the path: a file under a
+        Data folder, in any capitals and at any depth, and a file with a
+        survey data extension (INSPECT_DATA_EXTENSIONS). The third reads
+        the answer, because a path lies: a link in Doc can point at a
+        dataset under Data, and a .dta can be named .txt. The third half
+        shows content only for a text file and for a binary file whose
+        type is a document format this pipeline reads
+        (INSPECT_DOCUMENT_TYPES). Every other binary is answered in
+        metadata mode.
+
+        The third half names what MAY show its content, and not what may
+        not. A list of data formats is never complete: SAS7BDAT, Parquet,
+        Feather, RDS and dBase hold survey values too, and a renamed one
+        carries no extension and no folder to gate it. A gated answer
+        gives the type, the size, the checksum and a note that says why,
+        whatever mode the call asked for. The values in a gated file
+        never leave this computer through this tool, and a hex or strings
+        view of a dataset shows the values of real people. A document under Doc
+        keeps every mode, because read_document already sends document text
+        to the model. A text file outside Data is not gated, so a .csv or
+        .txt dataset kept there sends its first bytes, as read_document
+        sends its rows.
+
+        Nothing is written, and no question is asked.
+        """
+        mode = str(mode or "auto").strip().lower()
+        if mode not in file_inspect.MODES:
+            return (f"the mode must be one of {', '.join(file_inspect.MODES)}; "
+                    f"got {mode!r}.")
+        try:
+            rel = self._inspect_target(path)
+        except PermissionError as exc:
+            return str(exc)
+        note = _data_rule_note(rel)
+        asked = mode
+        if note:
+            mode = "metadata"
+        max_bytes = _whole_number(max_bytes, INSPECT_MAX_BYTES)
+        max_output_chars = _whole_number(max_output_chars,
+                                         INSPECT_MAX_OUTPUT_CHARS)
+        if type(max_output_chars) is int:
+            # The model cannot ask for more room than this tool has.
+            max_output_chars = min(max_output_chars, INSPECT_MAX_OUTPUT_CHARS)
+        try:
+            result = file_inspect.inspect_file(
+                self.root, rel, mode=mode, max_bytes=max_bytes,
+                max_output_chars=max_output_chars)
+        except file_inspect.InspectError as exc:
+            return f"inspect_file refused {path!r}. {exc}"
+        except OSError as exc:
+            return f"inspect_file could not read {path!r}: {exc}"
+        if not note:
+            # The path the model wrote is not always the file the tool
+            # read. Ask the answer itself, and when it says data, throw
+            # this answer away and take the metadata answer instead.
+            note = _answer_rule_note(result)
+            if note:
+                try:
+                    result = file_inspect.inspect_file(
+                        self.root, rel, mode="metadata", max_bytes=max_bytes,
+                        max_output_chars=max_output_chars)
+                except file_inspect.InspectError as exc:
+                    return f"inspect_file refused {path!r}. {exc}"
+                except OSError as exc:
+                    return f"inspect_file could not read {path!r}: {exc}"
+                # A metadata answer carries no content key. This drop is
+                # the second lock: a content key that a later change adds
+                # to metadata mode still cannot leave through this tool.
+                for key in INSPECT_CONTENT_KEYS:
+                    result.pop(key, None)
+        if note:
+            result["mode_requested"] = asked
+            result.setdefault("notes", []).append(note)
+        return _capped(json.dumps(result, ensure_ascii=False, default=str))
+
     def convert_document(self, path: str, confirm=input) -> str:
         """Convert one document the pipeline cannot read, after a typed yes.
 
-        A .doc, .rtf, .odt or .ppt, or a corrupted .xls, is unreadable
+        A .doc or .ppt, or a damaged .rtf, .odt or .xls, is unreadable
         to this pipeline, so it is reported as unreadable on every run
         and nobody can act on it. This makes the readable copy without
-        leaving the chat.
+        leaving the chat. A valid .rtf or .odt reads since 2026-09-17, and
+        this still converts one when a person asks.
 
-        The original is KEPT and moved into Doc/archive, which the GFFS
+        The original is KEPT and moved into Doc/Archive, which the GFFS
         contract names for exactly this. Nothing is deleted and nothing is
         overwritten: a target that already exists is refused, and so is an
         archive name already taken.
@@ -1087,14 +1629,6 @@ class SurveyTools:
             return (f"refusing: {source.suffix or 'that'} is not a format this "
                     f"converts. It converts {readable}.")
         target = source.with_suffix(target_ext)
-        if target.exists():
-            return (f"refusing: {target.name} already exists. Nothing is "
-                    "overwritten; a person settles which copy to keep.")
-        converter = doc_check.converter_for(source.suffix)
-        if converter is None:
-            return ("refusing: no converter for this format is installed "
-                    "on this machine. Install LibreOffice, or save the "
-                    f"file as {target_ext} by hand.")
 
         # The original archives into the Doc folder's own archive, the
         # one folder the GFFS contract names for this. A source inside
@@ -1108,9 +1642,33 @@ class SurveyTools:
                 break
             if ancestor == self.root:
                 break
-        archive = doc_dir / doc_check.ARCHIVE_DIRNAME
+        archive = doc_check.archive_dir(doc_dir)
         archived = archive / source.name
         rel = source.relative_to(self.root)
+        # A source outside Doc archives beside itself. For a file at any
+        # depth below Data/Original or Data/Stata, such as a corrupted .xls
+        # in Data/Original/2024_delivery, that place is a misplaced archive.
+        # A source already inside one would put the new copy there too.
+        # Both are refused before anything else. This tool cannot put the
+        # original into Data/Archive, so the refusal tells the person to do
+        # the work by hand.
+        refusal = (self._archive_refusal(
+                       target.relative_to(self.root).as_posix(), target.parent)
+                   or self._archive_refusal(
+                       f"the original {rel.as_posix()}", archive,
+                       advice=("This tool cannot keep the original there. "
+                               "Save a readable copy by hand, and move the "
+                               "original to {home}.")))
+        if refusal:
+            return refusal
+        if target.exists():
+            return (f"refusing: {target.name} already exists. Nothing is "
+                    "overwritten; a person settles which copy to keep.")
+        converter = doc_check.converter_for(source.suffix)
+        if converter is None:
+            return ("refusing: no converter for this format is installed "
+                    "on this machine. Install LibreOffice, or save the "
+                    f"file as {target_ext} by hand.")
         if self.metadata_dir is None:
             return _NO_LOG_HOME
         if archived.exists():
@@ -1186,9 +1744,26 @@ class SurveyTools:
         A folder the contract does not name is refused. Creating one would
         make a place documents could be filed into that no check looks at,
         which is the drift the contract exists to stop.
+
+        Data/Archive is refused inside a harmonized (_A_GLD) folder. The
+        convention puts it in the master folder only, because the harmonized
+        folder's Data holds outputs, not deliveries. Doc/Archive is allowed
+        in both folders. A folder inside a misplaced archive, or the
+        misplaced archive itself, is refused (see _misplaced_data_archive).
+        A path that puts a master or harmonized folder inside a Data or Doc
+        folder is refused too, because the contract check reads only the
+        part after that name.
         """
         target = self._inside(path)
         rel = target.relative_to(self.root)
+        # Data/Stata/Archive is not a contract folder, and the check below
+        # refuses it too. This refusal comes first because it says where the
+        # archive belongs. It also stops a contract path nested below a
+        # misplaced archive, such as Data/Stata/Archive/<master>/Data/Archive,
+        # whose parents the mkdir would make.
+        refusal = self._archive_refusal(f"the folder {rel.as_posix()}", target)
+        if refusal:
+            return refusal
         # What the contract names is the path UNDER the master or harmonized
         # folder. The root may be either the container that holds them or one
         # of them, so the folder is found by its name rather than by counting
@@ -1199,6 +1774,20 @@ class SurveyTools:
             if _MASTER_OR_HARMONIZED.fullmatch(part):
                 cut = i + 1
                 break
+        # A master or harmonized name below a Data or Doc folder is a copy
+        # nested inside a survey folder, such as Data/Stata/<master>/Doc in
+        # a chat rooted at the master folder. The contract check below reads
+        # only the path after that name, so it would allow the copy.
+        nested_in = [part for part in parts[:max(cut - 1, 0)]
+                     if part.casefold() in ("data", "doc")]
+        if nested_in:
+            shown = "".join(
+                ch for ch in (f"the folder {rel.as_posix()} puts "
+                              f"{parts[cut - 1]} inside a {nested_in[0]} "
+                              "folder")
+                if ch.isprintable())
+            return (f"refusing: {shown}. A master or harmonized folder never "
+                    "sits inside Data or Doc. Nothing changed.")
         inner = "/".join(parts[cut:])
         if not inner:
             return ("give a folder inside the master or harmonized folder, "
@@ -1207,6 +1796,34 @@ class SurveyTools:
             allowed = ", ".join(GFFS_FOLDERS)
             return (f"refusing: {inner!r} is not a folder the GLD structure "
                     f"names. This tool creates only: {allowed}.")
+        if inner == "Data/Archive":
+            # The name that decides is the folder the contract path sits
+            # under. With no master or harmonized name in the path, the root
+            # itself is that folder.
+            base = parts[cut - 1] if cut else self.root.name
+            harmonized = _HARMONIZED_SUFFIX.search(base)
+            if _MASTER_OR_HARMONIZED.fullmatch(base) and harmonized:
+                master = base[:harmonized.start()]
+                return ("refusing: Data/Archive belongs in the master folder "
+                        "only, because the harmonized folder's Data holds "
+                        "outputs, not deliveries. The convention place is "
+                        f"{master}/Data/Archive.")
+        if inner == "Doc/Archive":
+            # A survey archived before the name took its capital A holds a
+            # lowercase archive folder. On a case-sensitive disk a new
+            # Doc/Archive would sit beside it, so the old one answers.
+            doc_check = _load_doc_check()
+            if doc_check is not None:
+                target = doc_check.archive_dir(target.parent)
+                rel = target.relative_to(self.root)
+        if inner == "Data/Archive":
+            # A person makes Data/Archive by hand, often in lowercase. On a
+            # case-sensitive disk a new Data/Archive would sit beside it, so
+            # the existing folder answers, as for Doc/Archive above.
+            existing = _existing_archive_folder(target.parent)
+            if existing is not None:
+                target = existing
+                rel = target.relative_to(self.root)
         if target.is_dir():
             return f"{str(rel)!r} already exists; nothing to do."
         if target.exists():
@@ -1259,6 +1876,10 @@ class SurveyTools:
         if not name.lower().endswith(".pdf"):
             return "the new name must end in .pdf."
         target = source.parent / name
+        refusal = self._archive_refusal(
+            target.relative_to(self.root).as_posix(), target.parent)
+        if refusal:
+            return refusal
         if target.exists():
             return (f"refusing: {str(target.relative_to(self.root))!r} already "
                     "exists, and nothing is ever overwritten.")
@@ -1334,6 +1955,10 @@ class SurveyTools:
         if not name.lower().endswith(".pdf"):
             return "the new name must end in .pdf."
         target = sources[0].parent / name
+        refusal = self._archive_refusal(
+            target.relative_to(self.root).as_posix(), target.parent)
+        if refusal:
+            return refusal
         if target.exists():
             return (f"refusing: {str(target.relative_to(self.root))!r} already "
                     "exists, and a merge never overwrites.")
@@ -3212,11 +3837,17 @@ def tool_schemas() -> list[dict]:
         {
             "name": "read_document",
             "description": "Extract the text of one document in the survey "
-                           "(.pdf with page numbers, .docx, or plain text). "
+                           "(.pdf with page numbers, .docx, plain text such "
+                           "as .txt, .csv, .tsv, .md or .json, or a located "
+                           "format such as a DDI .xml codebook, .pptx, .odt, "
+                           ".rtf, .html, .yaml or a syntax file, "
+                           "where each piece of text starts with its location "
+                           "in square brackets). "
                            "A PDF shows its first pages unless pages names "
                            "a range such as 3-9. A plain-text file comes "
                            "back as it is, so a .csv, .tsv or .txt dataset "
-                           "sends its rows and values. For a dataset, use "
+                           "sends its rows and values, and an .asc dataset "
+                           "sends its rows too. For a dataset, use "
                            "describe_dataset and value_shapes for its "
                            "shape, and preview_rows for its first rows.",
             "input_schema": {
@@ -3284,8 +3915,10 @@ def tool_schemas() -> list[dict]:
             "description": "Rename one file inside the survey, in place. The "
                            "person at the keyboard must type yes first, "
                            "nothing is ever overwritten, and the change is "
-                           "recorded. Use only when the user explicitly asked "
-                           "for the rename.",
+                           "recorded. It refuses a file inside an archive "
+                           "folder in Data/Original or Data/Stata, because "
+                           "archive folders belong directly in Data. Use only "
+                           "when the user explicitly asked for the rename.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -3301,8 +3934,12 @@ def tool_schemas() -> list[dict]:
             "description": "Move one file into an existing folder inside the "
                            "survey, for example Doc/Questionnaires. The person "
                            "at the keyboard must type yes first, nothing is "
-                           "ever overwritten, and the change is recorded. Use "
-                           "only when the user explicitly asked for the move.",
+                           "ever overwritten, and the change is recorded. It "
+                           "refuses a destination inside an archive folder in "
+                           "Data/Original or Data/Stata, because archive "
+                           "folders belong directly in Data. The place for "
+                           "retired data files is Data/Archive. Use only when "
+                           "the user explicitly asked for the move.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -3335,16 +3972,70 @@ def tool_schemas() -> list[dict]:
             },
         },
         {
+            "name": "inspect_file",
+            "description": "Say what one file in the survey really is: its "
+                           "size, its SHA-256, the type its bytes show, "
+                           "whether the content is text or binary, and a "
+                           "bounded view of the content. Use it for a file "
+                           "no reader opens, for a name that may not match "
+                           "the content, and to tell two files apart. It is "
+                           "read-only: it never writes, renames, converts "
+                           "or unpacks. THE DATA RULE: you see the content "
+                           "of a text file and of a document (PDF, Word, "
+                           "Excel, PowerPoint, OpenDocument, RTF, an "
+                           "image), so it sends the first bytes of such a "
+                           "file, and a .csv or .txt dataset kept outside "
+                           "Data sends its first rows. Every other binary "
+                           "file gives metadata "
+                           "only: its type, its size and its checksum, with "
+                           "a note that says why. A file under a Data "
+                           "folder at any depth, a file with a survey data "
+                           "extension (" +
+                           ", ".join(sorted(INSPECT_DATA_EXTENSIONS)) +
+                           ") and a link that points at either of those "
+                           "give metadata only too, whatever mode you ask "
+                           "for and whatever the name says. So a .dta "
+                           "renamed .txt gives you the facts and no "
+                           "values. The values in those files never leave "
+                           "this computer through this tool.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string",
+                             "description": "the file, relative to the survey"},
+                    "mode": {"type": "string",
+                             "enum": list(file_inspect.MODES),
+                             "description": "auto picks text or a binary "
+                                            "view by the content; default "
+                                            "auto"},
+                    "max_bytes": {"type": "integer",
+                                  "description": "content bytes to read; "
+                                                 f"default {INSPECT_MAX_BYTES}"},
+                    "max_output_chars": {
+                        "type": "integer",
+                        "description": "size of the answer; default and "
+                                       f"ceiling {INSPECT_MAX_OUTPUT_CHARS}"},
+                },
+                "required": ["path"],
+            },
+        },
+        {
             "name": "convert_document",
             "description": "Convert one document this pipeline cannot read "
-                           "into a format it can: .doc, .rtf and .odt "
-                           "become .docx, a corrupted .xls becomes .xlsx, "
-                           "and a .ppt becomes a PDF. Use it when a check "
+                           "into a format it can: a .doc, or a damaged .rtf "
+                           "or .odt, becomes .docx, a corrupted .xls becomes "
+                           ".xlsx, and a .ppt becomes a PDF. Use it when a check "
                            "reports a document as unreadable. The "
-                           "original is kept and moved into Doc/archive, "
+                           "original is kept and moved into Doc/Archive, "
                            "nothing is deleted, nothing is overwritten, and "
                            "the person at the keyboard must type yes first. "
-                           "Both changes are recorded.",
+                           "Both changes are recorded. A file outside Doc "
+                           "keeps its original in an Archive folder beside "
+                           "it. So it refuses a file at any depth below "
+                           "Data/Original or Data/Stata, because archive "
+                           "folders belong directly in Data. A person "
+                           "converts that file by hand and moves the "
+                           "original to Data/Archive.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -3363,7 +4054,10 @@ def tool_schemas() -> list[dict]:
                            "a check reports a required folder is missing. Only "
                            "the contract's folders are allowed, the person at "
                            "the keyboard must type yes first, nothing is "
-                           "written into it, and the change is recorded.",
+                           "written into it, and the change is recorded. It "
+                           "refuses a folder inside an archive folder in "
+                           "Data/Original or Data/Stata, and a master or "
+                           "harmonized folder inside a Data or Doc folder.",
             "input_schema": {
                 "type": "object",
                 "properties": {

@@ -31,6 +31,37 @@ A variable can carry two kinds of description:
 **Document.** A file in the survey's `Doc` folder: a questionnaire, a
 report, a codebook. The document check names and files these.
 
+**Archive folder.** A folder that keeps files taken out of use. A
+survey can have two. No check reads the files in either one, and the
+pipeline deletes nothing in them.
+
+- **`Doc/Archive`.** The originals of upgraded documents (see
+  Upgrade). The pipeline moves them there after a typed yes. The doc
+  check counts its files on a line of its own.
+- **`Data/Archive`.** Data files retired from the current delivery,
+  such as an earlier delivery or last year's `.dta`. A person creates
+  the folder and puts the files there. It sits directly inside `Data`
+  of the master folder, and it is the only data archive. The data
+  check counts its files on a line of its own.
+
+A folder with the same name in other capitals, such as `archive`, is
+the same folder. The check adds a note that asks for a rename, and
+the note never puts the survey in REVIEW.
+
+**Misplaced archive.** A folder named `archive`, in any capitals,
+inside `Data/Original` or `Data/Stata`, at any depth. It is not an
+archive folder, so do not create one. The data check does not look in
+it, and its line tells the person to move the files to `Data/Archive`.
+The chat refuses to put a file or a folder into it with
+`rename_file`, `move_file`, `create_folder`, `convert_document`,
+`split_pdf`, `merge_pdfs`, or `convert_nesstar_to_dta`. The chat has
+no free-form Stata, and `run_assembly_do` saves only under `Work`, so no
+Stata run puts a file there. Until the files move, it is an ordinary
+folder for the label steps, and they can read its files. One exception
+applies. The label steps skip a `Data/Archive` inside a survey copy
+below those folders, because their skip rule matches any `Archive`
+folder directly inside a folder named `Data`.
+
 ## Keys and how datasets connect
 
 **Key.** A column used to connect rows across datasets.
@@ -467,7 +498,7 @@ with a push.
 **Upgrade.** Turning a file the pipeline cannot read into one it can:
 old Word files into `.docx`, a broken `.xls` into `.xlsx`, slides into
 a PDF, a Nesstar container into Stata datasets. The original is always
-kept (moved into `Doc/archive`), nothing is ever overwritten, and
+kept (moved into `Doc/Archive`), nothing is ever overwritten, and
 document macros are switched off during the conversion.
 
 ## Stata in the loop
@@ -574,6 +605,16 @@ a column's values with their counts, and `analyze_gld_classification`
 sends the ISIC or ISCO codes that match no code list. `profile_dataset` and
 `compare_datasets` send the smallest, largest, mean and median of a column.
 `read_document` and `search_document` send the rows of a .csv, .tsv or .txt
-dataset. wba's `read_file` sends any file as raw text, and its
-`run_command` sends what a command prints. The reports the chats read hold
+dataset, and `read_document` sends the rows of an .asc dataset too.
+`inspect_file` sends the first bytes of a text file or a document outside
+a `Data` folder, so a .csv or .txt dataset kept outside `Data` sends its
+first rows (see Data rule). wba's `read_file` sends any file as raw text,
+and its `run_command` sends what a command prints. The reports the chats read hold
 values too. `describe_dataset` and `value_shapes` send no data value.
+
+**Data rule.** The rule on `inspect_file` that decides whether an answer
+may hold a file's content. A file under a `Data` folder, a file with a
+survey data extension such as `.dta` or `.sav`, a link that points at
+either, and every binary file that is not a document format the pipeline
+reads give only their type, their size and their checksum. The rule is in
+the tool, so a model cannot ask its way past it.

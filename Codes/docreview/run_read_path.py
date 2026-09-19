@@ -211,9 +211,15 @@ def run_read_path(
     survey_id = manifest.survey_id
 
     # 2.2 readability, for every intake file, before anything is sent anywhere.
+    # explain gives the same status as rate, and the reason with it, in one
+    # read of the file. An unreadable file carries the reason into its
+    # evidence, so the review table and the screen say why it was not read.
     readability_by_file: dict[str, str] = {}
+    readability_reason_by_file: dict[str, str] = {}
     for rec in manifest.files:
-        readability_by_file[rec.name] = readability_mod.rate(rec.path)
+        status, reason = readability_mod.explain(rec.path)
+        readability_by_file[rec.name] = status
+        readability_reason_by_file[rec.name] = reason
 
     # 2.2c handover: only a model-backed provider needs document content, so a
     # fixture run builds no packets and reads no document bytes.
@@ -256,7 +262,8 @@ def run_read_path(
             )
             continue
         classify_results[rec.name] = classify_mod.classify(
-            rec.name, status, provider, contracts, packet=packets.get(rec.name)
+            rec.name, status, provider, contracts, packet=packets.get(rec.name),
+            readability_reason=readability_reason_by_file[rec.name],
         )
 
     # 2.4 build names for classifiable files

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -254,6 +255,19 @@ def _validate_python_receipt(project_root: Path, workbook: Path, stub: str,
     return receipt_path
 
 
+def stata_batch_command(stata_exe: str, *do_args: str,
+                        platform: str | None = None) -> list[str]:
+    """The command line for a Stata batch run of a do-file.
+
+    Windows /e exits by itself when the do-file ends. Windows /b stops on a
+    confirmation dialog, so the pipeline waits until a person clicks OK.
+    Other platforms use -b. Codes/readiness/stata_exec.py applies the same
+    rule; the copy here keeps this module standalone.
+    """
+    flag = "/e" if (platform or os.name) == "nt" else "-b"
+    return [stata_exe, flag, "do", *do_args]
+
+
 def build(survey_root: Path | str, out_root: Path | str, stata_exe: str = "",
           runner: Callable[..., Any] = subprocess.run,
           engine: str = "python", *,
@@ -365,9 +379,9 @@ def build(survey_root: Path | str, out_root: Path | str, stata_exe: str = "",
                 config = write_config(project_root, stata_dir, stub, workbook,
                                       files, output_path=runtime_config)
             completed = runner(
-                [stata_exe, "-b", "do",
-                 _stata_path(project_root / "do" / "run_all.do"),
-                 _stata_path(config)],
+                stata_batch_command(stata_exe,
+                                    _stata_path(project_root / "do" / "run_all.do"),
+                                    _stata_path(config)),
                 cwd=str(project_root), text=True, capture_output=True,
             )
             result["returncode"] = getattr(completed, "returncode", None)

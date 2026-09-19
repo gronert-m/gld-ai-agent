@@ -200,7 +200,10 @@ types:
   - type_code: industry_classification_isic
     filename_prefix: "ISIC-R#-"
     destination: Technical
-    definition: An ISIC industry code list. '#' is the revision, decimals allowed (ISIC-R3.1-).
+    definition: >
+      An ISIC industry code list. '#' is the revision, decimals allowed
+      (ISIC-R3.1-). A conversion or correspondence table between versions or
+      classifications is not this type, because it names no single revision.
     applies_to_variables: [industry*]
     filename_examples: [GEO_2024_LFS_ISIC-R4-CodeList.xlsx]
     # The revision number goes into the filename, and the industry variables are
@@ -212,7 +215,10 @@ types:
   - type_code: industry_classification_other
     filename_prefix: "Ind-Class-"
     destination: Technical
-    definition: An industry classification not based on ISIC.
+    definition: >
+      An industry classification not based on ISIC, including a conversion or
+      correspondence table between classifications or their versions, even
+      when one side is ISIC.
     applies_to_variables: [industry*]
     filename_examples: [GEO_2024_LFS_Ind-Class-NationalSectors.pdf]
     # This one carries no version token, so there is no version to get wrong. A
@@ -222,7 +228,10 @@ types:
   - type_code: occupation_classification_isco
     filename_prefix: "ISCO-####-"
     destination: Technical
-    definition: An ISCO occupation classification. The four digits are the version year (ISCO-2008-).
+    definition: >
+      An ISCO occupation classification. The four digits are the version year
+      (ISCO-2008-). A conversion or correspondence table between versions or
+      classifications is not this type, because it names no single version.
     applies_to_variables: [occup*]
     filename_examples: [GEO_2024_LFS_ISCO-2008-OccupationCodes.pdf]
     # The version year goes into the filename, and the occupation variables are
@@ -233,7 +242,10 @@ types:
   - type_code: occupation_classification_other
     filename_prefix: "Occ-Class-"
     destination: Technical
-    definition: An occupation classification not based on ISCO.
+    definition: >
+      An occupation classification not based on ISCO, including a conversion
+      or correspondence table between classifications or their versions, even
+      when one side is ISCO.
     applies_to_variables: [occup*]
     filename_examples: [GEO_2024_LFS_Occ-Class-National.pdf]
     # No version token here either, so nothing downstream is built from the label.

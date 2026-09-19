@@ -613,7 +613,7 @@ class TestReadContract(unittest.TestCase):
 
     def test_the_folder_contract_carries_the_archive(self) -> None:
         text = rc.read_contract("folders")
-        self.assertIn("Doc/archive", text)
+        self.assertIn("Doc/Archive", text)
         self.assertIn("doc_filing_destinations", text)
 
     def test_the_name_is_not_case_sensitive(self) -> None:
@@ -655,7 +655,7 @@ class TestReadContract(unittest.TestCase):
     def test_the_system_prompt_sends_the_agent_to_the_contracts(self) -> None:
         """A tool nothing tells it to reach for is a tool it will not use."""
         self.assertIn("read_contract", rc.SYSTEM)
-        self.assertIn("Doc/archive", rc.SYSTEM)
+        self.assertIn("Doc/Archive", rc.SYSTEM)
         self.assertIn("Doc/Questionnaires or Doc/Technical", rc.SYSTEM)
 
 

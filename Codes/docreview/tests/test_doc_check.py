@@ -300,7 +300,7 @@ class TestFolderReport(unittest.TestCase):
         self.assertIn("Not looked in: Doc/Old (1 file(s) inside)", buf.getvalue())
 
     def test_the_archive_folder_is_not_unread(self):
-        """Doc/archive is where this pipeline itself puts byte-identical
+        """Doc/Archive is where this pipeline itself puts byte-identical
         copies, each recorded in the log. Counting it as unread held a
         survey in REVIEW for the check's own action. Any OTHER stray
         folder is still flagged, in the same run."""
@@ -319,8 +319,8 @@ class TestFolderReport(unittest.TestCase):
             state = doc_check.terminal_report(manifest(), [], summary(),
                                               self.contracts, doc, None)
         text = buf.getvalue()
-        self.assertIn("Doc/archive holds 1 archived file(s)", text)
-        self.assertNotIn("Not looked in: Doc/archive", text)
+        self.assertIn("Doc/Archive holds 1 archived file(s)", text)
+        self.assertNotIn("Not looked in: Doc/Archive", text)
         # This bare fixture is REVIEW for its own reasons (it has no
         # questionnaire). The archive must not be one of them.
         self.assertNotIn("subfolder(s) were not read", text)
@@ -653,7 +653,7 @@ class TestOfferConversion(unittest.TestCase):
 
     def test_a_doc_is_offered_and_converted(self):
         """ASSERTIONS CHANGED. There are two questions now, and on a yes to
-        both the original moves into Doc/archive instead of staying at the
+        both the original moves into Doc/Archive instead of staying at the
         top of Doc. It is still KEPT, which is what this test is for;
         nothing is deleted."""
         self.make_doc()
@@ -681,7 +681,9 @@ class TestOfferConversion(unittest.TestCase):
         self.make_doc()
         _, asked, _ = self.call("yes", "yes")
         self.assertIn("convert", asked[0])
-        self.assertIn("archive", asked[1])
+        # A literal, not the constant: an assertion that follows
+        # ARCHIVE_DIRNAME would pass whatever the folder is called.
+        self.assertIn("create Archive and move them", asked[1])
 
     def test_a_no_to_the_archive_leaves_the_original_where_it_was(self):
         """The other direction. The conversion still happened; only the
@@ -743,7 +745,7 @@ class TestOfferConversion(unittest.TestCase):
         self.assertIn("archived", kinds)
         text = (self.tmp / "out" / "doc_log.md").read_text()
         self.assertIn("Converted Industry_code.doc to Industry_code.docx", text)
-        self.assertIn("Moved Industry_code.doc into Doc/archive", text)
+        self.assertIn("Moved Industry_code.doc into Doc/Archive", text)
 
     def test_a_declined_conversion_is_a_consent_entry(self):
         import sys as _sys  # noqa: PLC0415
@@ -1263,7 +1265,7 @@ class TestARealConversionThroughTheWholeRun(unittest.TestCase):
         self.assertEqual(5, len(asked), asked)
         # The original is kept in the archive; the conversion is filed
         # under its proposed name; the text inside it survived.
-        self.assertTrue((doc / "archive" / "recode_education.doc").is_file())
+        self.assertTrue((doc / "Archive" / "recode_education.doc").is_file())
         filed = doc / "Questionnaires" / "GEO_2024_LFS_Q-Recode.docx"
         self.assertTrue(filed.is_file(), buf.getvalue())
         import zipfile  # noqa: PLC0415
@@ -1485,7 +1487,7 @@ class TestTheFilingSeam(unittest.TestCase):
         self.assertIn("8 file(s) are on no proposed action and stay "
                       "where they are.", text)
         # The yes archived the duplicate copy and filed NOTHING.
-        archive = doc / "archive"
+        archive = doc / "Archive"
         self.assertTrue(archive.is_dir(), text)
         self.assertEqual(["GEO_2024_LFS_isic_codes_v2.pdf"],
                          sorted(p.name for p in archive.iterdir()))
@@ -1856,7 +1858,7 @@ class TestTheFilingSeam(unittest.TestCase):
         self.assertIn("action cannot be done: the disk said no", text)
         self.assertEqual(3, len(asked))
         self.assertIn("Spawn the doc-check agent? (y/n)", asked[2])
-        self.assertFalse((doc / "archive").exists(), "the failure moved a file")
+        self.assertFalse((doc / "Archive").exists(), "the failure moved a file")
 
     def test_the_screen_runs_before_anything_moves(self):
         # The seam is called with the finished read path and before filing, so

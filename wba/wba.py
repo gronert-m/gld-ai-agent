@@ -140,7 +140,8 @@ preview_rows sends the first rows of a dataset with actual values, at most
 counts. profile_dataset and compare_datasets send the smallest, largest,
 mean and median of a column. read_document sends a plain-text file as it
 is and search_document sends the text around each match, so on a .csv,
-.tsv or .txt dataset they send its rows. read_file sends any file's raw
+.tsv or .txt dataset they send its rows. read_document also sends the
+rows of an .asc dataset. read_file sends any file's raw
 text, a dataset included, and run_command sends what a command prints. For
 the shape of a dataset, use describe_dataset and value_shapes. For a sneak
 peek at real rows, when the person wants one, use preview_rows. Use

@@ -29,6 +29,7 @@ is then shown to a person like every other proposal.
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
@@ -36,6 +37,58 @@ from pathlib import Path
 
 SOURCE_EXTENSIONS = {".do", ".ado", ".dct"}
 MAX_SOURCE_BYTES = 4_000_000
+
+# GFFS keeps retired files in Data/Archive and originals of converted
+# documents in Doc/Archive. Neither folder describes the current delivery,
+# so no source is ever taken from them. Names are compared in any capitals.
+ARCHIVE_DIRNAME = "archive"
+ARCHIVE_PARENTS = ("data", "doc")
+
+
+def is_archived(root: Path | str, path: Path | str) -> bool:
+    """True when ``path`` lies inside a Data/Archive or Doc/Archive folder.
+
+    A folder below ``root`` counts when it is named archive in any capitals
+    and its parent is named Data or Doc in any capitals. The parent can be
+    ``root`` itself. Every part of ``path`` below ``root`` is tested, the
+    last part too, so a caller can pass a folder or a file. A path outside
+    ``root`` is never archived.
+
+    This is a deliberate copy of is_archived in readiness/survey_paths.py,
+    kept here because the varprofile modules import nothing from readiness.
+    The folder lookups archive_dir in docreview/doc_check.py,
+    find_data_archive in datacheck/data_check.py and
+    _existing_archive_folder in readiness/survey_tools.py match the same
+    name. Change them together.
+    """
+    root = Path(root)
+    try:
+        rel = Path(path).relative_to(root)
+    except ValueError:
+        return False
+    names = [root.name, *rel.parts]
+    return any(names[i].casefold() == ARCHIVE_DIRNAME
+               and names[i - 1].casefold() in ARCHIVE_PARENTS
+               for i in range(1, len(names)))
+
+
+def walk_unarchived(root: Path | str) -> list[Path]:
+    """Every file and folder below ``root``, sorted, without the archives.
+
+    The result is sorted(root.rglob("*")) without the archived paths. The
+    walk removes an archived folder before it lists that folder, so an
+    archive with thousands of files is never read and never even listed.
+    Like rglob, the walk does not go into a symlinked folder.
+    """
+    root = Path(root)
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        here = Path(dirpath)
+        dirnames[:] = [name for name in dirnames
+                       if not is_archived(root, here / name)]
+        found.extend(here / name for name in dirnames)
+        found.extend(here / name for name in filenames)
+    return sorted(found)
 
 _DELIMIT = re.compile(r"#d(?:e|el|eli|elim|elimi|elimit)?\b[ \t]*(;|cr)?",
                       re.IGNORECASE)
@@ -596,12 +649,14 @@ def parse_dct(text: str, origin: str, into: Harvest) -> None:
 def harvest_folder(root: Path, limit: int = 400) -> tuple[Harvest, list[str]]:
     """Read every command file under ``root``. Returns (harvest, files read).
 
-    Files are read as text only. Nothing is executed.
+    Files are read as text only. Nothing is executed. Data/Archive and
+    Doc/Archive are left out of the walk (see is_archived), because a label
+    in a retired file does not describe the current delivery.
     """
     root = Path(root)
     harvest = Harvest()
     read: list[str] = []
-    for path in sorted(root.rglob("*")):
+    for path in walk_unarchived(root):
         if len(read) >= limit:
             break
         if not path.is_file() or path.suffix.lower() not in SOURCE_EXTENSIONS:

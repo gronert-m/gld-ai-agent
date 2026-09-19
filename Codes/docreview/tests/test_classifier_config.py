@@ -37,7 +37,7 @@ def write_config(directory: Path, text: str, name: str = "cfg.yaml") -> Path:
 def write_prompt(
     directory: Path,
     body: str = "classify the document",
-    label: str = "p2",
+    label: str = "p4",
     name: str = "classifier_prompt.txt",
     recorded_sha: str | None = None,
 ) -> Path:
@@ -89,7 +89,7 @@ class TestDefaults(unittest.TestCase):
         # server, so a short one buys a fully billed generation we throw away.
         self.assertEqual(c.model.timeout_seconds, 600.0)
         self.assertTrue(c.model.structured_outputs)
-        self.assertEqual(c.prompt.version, "p2")
+        self.assertEqual(c.prompt.version, "p4")
         self.assertEqual(c.prompt.path, MODULE_DIR / "classifier_prompt.txt")
         self.assertEqual(c.pages.max_pages, 12)
         self.assertEqual(c.pages.strategy, "first_and_last")
@@ -126,7 +126,7 @@ class TestDefaults(unittest.TestCase):
                 "model_id": "gpt-5.6-sol",  # CHANGED (2026-09-18): the gateway default
                 "thinking": "adaptive",
                 "effort": "medium",
-                "prompt_version": "p2",
+                "prompt_version": "p4",
                 "page_policy": "first_and_last;max12;first5+last;whole12;bytes20000000",
                 "config_sha256": None,
             },
@@ -494,7 +494,7 @@ class TestLivePromptAttribution(unittest.TestCase):
             config = self.load_live(tmp_path)
         self.assertTrue(config.is_live)
         self.assertEqual(config.prompt_path, prompt.resolve())
-        self.assertEqual(config.prompt_version, "p2")
+        self.assertEqual(config.prompt_version, "p4")
 
     def test_live_without_prompt_file_raises(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -510,7 +510,7 @@ class TestLivePromptAttribution(unittest.TestCase):
     def test_live_with_unlisted_label_raises(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            write_prompt(tmp_path, label="p7")  # config still asks for p2
+            write_prompt(tmp_path, label="p7")  # config still asks for p4
             self.assert_live_rejected(tmp_path, "has no row in")
 
     def test_live_with_sha_mismatch_raises(self):
@@ -541,7 +541,7 @@ class TestLivePromptAttribution(unittest.TestCase):
             path = write_config(Path(tmp), f"""
                 mode: live
                 prompt:
-                  version: p2
+                  version: p4
                   path: {MODULE_DIR / 'classifier_prompt.txt'}
             """)
             config = load_classifier_config(path)

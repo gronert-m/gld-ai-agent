@@ -742,6 +742,27 @@ def data_check_row(summary: Any, code: int) -> tuple[str, str]:
     return ("review" if flagged else "ok"), finding
 
 
+
+def nothing_to_convert_lines(report: Any, code: int) -> list[str]:
+    """What the conversion step says when no conversion is left.
+
+    It speaks for the conversion alone and never calls the data ready.
+    Data-check judges readiness, and the verdict at the end of the run says
+    it. This line once printed "the data is ready" from the conversion plan
+    alone, so a person read ready here and then "needs a person" at the end,
+    from the same report. When data-check flagged anything, the finding the
+    board carries is named here too, from the same function.
+    """
+    lines = ["every source file already has its .dta."]
+    mark, finding = data_check_row(report, code)
+    if mark == "FAIL":
+        lines.append(f"data-check did not finish: {finding}. Nothing about the "
+                     "data can be called ready until it runs.")
+    elif mark != "ok":
+        lines.append(f"data-check still has open findings: {finding}. The "
+                     "verdict at the end of the run says what needs a person.")
+    return lines
+
 def completeness_row(totals: dict, datasets: int) -> tuple[str, str]:
     """(mark, finding) for the variable completeness step over every dataset."""
     checked = datasets - totals.get("failed", 0)
@@ -907,13 +928,29 @@ def voided_waiver_names(metadata_dir: Path, doc_dir: Path) -> dict[str, str]:
         return {}
 
 
+def _needs_person_why(row: dict) -> str:
+    """The reason a document needs a person, for the summary table.
+
+    The blocking condition wins over the evidence. An unreadable file keeps
+    its evidence beside the condition, because "file_unreadable" alone does
+    not say what is wrong with the file, and the evidence does: for example
+    "Corrupted: the PDF does not open: EOF marker not found."
+    """
+    codes = row.get("blocking_conditions") or ""
+    evidence = row.get("evidence_summary") or ""
+    if codes and evidence and "file_unreadable" in codes:
+        return f"{codes}: {evidence}"
+    return codes or evidence
+
+
 def doc_review_row(csv_path: Path, log_path: Path | None = None,
                    waived: set[str] | None = None
                    ) -> tuple[str, str, list[list[str]]]:
     """(mark, finding, the rows that need a person) from doc-review's outputs.
 
     Each detail row is ``[file, why]``. The why is the blocking condition when
-    the classifier raised one, and the evidence summary otherwise. The audit
+    the classifier raised one, and the evidence summary otherwise. An
+    unreadable file shows both (see _needs_person_why). The audit
     log is read for a batch halt, which the review table does not carry: a
     halted batch files nothing, however many rows say auto_file.
     """
@@ -929,8 +966,7 @@ def doc_review_row(csv_path: Path, log_path: Path | None = None,
                        if r.get("recommended_action") == "needs_human"
                        and r.get("original_filename") in (waived or set()))
     auto = sum(1 for r in rows if r.get("recommended_action") == "auto_file")
-    detail = [[r.get("original_filename", ""),
-               r.get("blocking_conditions") or r.get("evidence_summary") or ""]
+    detail = [[r.get("original_filename", ""), _needs_person_why(r)]
               for r in needs]
     halts = []
     if log_path is not None:
@@ -1345,7 +1381,10 @@ def main() -> None:
             # and two questions in a row, the first of them empty, is how
             # people learn to stop reading them. Only the next step is
             # named, and only when the agent will really be offered.
-            ui.styled_pair("Nothing to convert", "the data is ready.", "")
+            first, *rest = nothing_to_convert_lines(accepted["report"], code)
+            ui.styled_pair("Nothing to convert", first, "")
+            for line in rest:
+                ui.styled("   " + line, "yellow")
             if not agent_offer_reason(args.no_chat, detect_model_backend()):
                 ui.styled("Would you like to spawn the data-check agent? "
                           "If not, we go on to doc-check.", "dim")
@@ -1505,6 +1544,16 @@ def main() -> None:
             "  It answers questions about it: which datasets",
             "  disagree, why one could not be read, and what the",
             "  conversion did.",
+            "",
+            "  It sends report text to the World Bank gateway, and the tools",
+            "  it picks send what they read. describe_dataset and",
+            "  value_shapes send no data value. preview_rows,",
+            "  tabulate_column, analyze_gld_classification, profile_dataset",
+            "  and compare_datasets send data values.",
+            "  read_document and search_document send the rows of a .csv,",
+            "  .tsv or .txt dataset. read_document also sends the rows of an",
+            "  .asc dataset. inspect_file sends the first bytes of a text",
+            "  file or a document outside a Data folder.",
             "",
             "  It can act on what it finds: waive a finding, rename a file,",
             "  move one. Every change prints first and waits for a typed yes",

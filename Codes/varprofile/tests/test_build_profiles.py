@@ -27,6 +27,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import build_profiles as bp
 
 STATA = "/somewhere/stata-mp"
+# The batch flag, stated from the platform rule itself: Windows /e exits
+# unattended, and /b would stop on a dialog until a person clicks OK.
+BATCH_FLAG = "/e" if os.name == "nt" else "-b"
 
 
 def write_python_receipt(project, raw, stub, workbook, files, build_id, *, fresh_workbook=False):
@@ -215,9 +218,19 @@ class TestTheBuild(BuildCase):
         self.build()
         cmd = self.calls[0]["cmd"]
         self.assertEqual(STATA, cmd[0])
-        self.assertEqual(["-b", "do"], cmd[1:3])
+        self.assertEqual([BATCH_FLAG, "do"], cmd[1:3])
         self.assertTrue(cmd[3].endswith("do/run_all.do"), cmd[3])
         self.assertTrue(cmd[4].endswith(bp.CONFIG_NAME), cmd[4])
+
+    def test_the_run_goes_through_the_windows_batch_rule(self) -> None:
+        """The call site uses the rule, not a literal: forcing the Windows
+        branch makes the real build launch /e."""
+        real = bp.stata_batch_command
+        with mock.patch.object(
+                bp, "stata_batch_command",
+                side_effect=lambda exe, *a, **k: real(exe, *a, platform="nt")):
+            self.build()
+        self.assertEqual(["/e", "do"], self.calls[0]["cmd"][1:3])
 
     def test_the_raw_datasets_are_not_touched(self) -> None:
         """The profiler reads them. Nothing here writes to Data/Stata."""
@@ -269,7 +282,7 @@ class TestTemporaryOutputAlias(BuildCase):
             runtime = self.assert_runtime_config(command)
             runtime_paths.append(runtime)
             self.assertEqual(str(self.project), kwargs["cwd"])
-            self.assertEqual([STATA, "-b", "do", (self.project / "do" / "run_all.do").as_posix()],
+            self.assertEqual([STATA, BATCH_FLAG, "do", (self.project / "do" / "run_all.do").as_posix()],
                              command[:-1])
             self.assertTrue(kwargs["text"])
             self.assertTrue(kwargs["capture_output"])
@@ -645,6 +658,20 @@ class TestStagerSurvivesReadOnly(unittest.TestCase):
             self.assertFalse(held.exists(),
                              "the read-only leftover must be replaced")
             self.assertTrue((project_root / "do").is_dir())
+
+
+class TestTheBatchCommand(unittest.TestCase):
+    """Windows must never launch /b, which waits for a click."""
+
+    def test_windows_exits_unattended(self) -> None:
+        self.assertEqual(["stata.exe", "/e", "do", "a.do", "b.do"],
+                         bp.stata_batch_command("stata.exe", "a.do", "b.do",
+                                                platform="nt"))
+
+    def test_other_platforms_keep_dash_b(self) -> None:
+        self.assertEqual(["stata", "-b", "do", "a.do"],
+                         bp.stata_batch_command("stata", "a.do",
+                                                platform="posix"))
 
 
 if __name__ == "__main__":
