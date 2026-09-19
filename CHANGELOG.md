@@ -19,8 +19,7 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-19: Every relevant dataset joins the master, on a join the key agent decides
 
-**Commits:** not committed yet. The hash is stamped when the change is
-committed.
+**Commit:** [1d09cee](https://github.com/gronert-m/gld-ai-agent/commit/1d09cee)
 
 **What changed.** Four things change.
 
@@ -123,8 +122,7 @@ the master's names now.
 
 ## 2026-09-19: The profile comes back, behind one question; a label gate; and datasets not relevant to GLD (X)
 
-**Commits:** not committed yet. The hash is stamped when the change is
-committed.
+**Commit:** [1d09cee](https://github.com/gronert-m/gld-ai-agent/commit/1d09cee)
 
 **What changed.** Four things change.
 
