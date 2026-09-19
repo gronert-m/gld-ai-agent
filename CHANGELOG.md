@@ -19,7 +19,7 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-18: The World Bank gateway is the only model route, and two new tools show the shape of the data
 
-**Commit:** (stamped on the next push)
+**Commits:** [d408cfe](https://github.com/gronert-m/gld-ai-agent/commit/d408cfe), [d13543b](https://github.com/gronert-m/gld-ai-agent/commit/d13543b), [e29160a](https://github.com/gronert-m/gld-ai-agent/commit/e29160a)
 
 **What changed.**
 
@@ -111,8 +111,7 @@ fails if `preview_rows` leaves a tool list or stops sending its rows.
 
 ## 2026-09-18: You read every flag before you type yes, and the report shows the key path
 
-**Commit:** not committed yet. The work is on the branch
-`feat/key-report`, on top of e12fc20.
+**Commits:** [f9a7f2c](https://github.com/gronert-m/gld-ai-agent/commit/f9a7f2c), [e7ca209](https://github.com/gronert-m/gld-ai-agent/commit/e7ca209)
 
 **What changed.**
 
@@ -223,7 +222,7 @@ remained and that a later change would fix it. This change fixes it.
 
 ## 2026-09-18: Stata does every merge, and you type what each merge keeps
 
-**Commit:** (stamped on the next push)
+**Commit:** [4411373](https://github.com/gronert-m/gld-ai-agent/commit/4411373)
 
 **What changed.** Python plans the assembly and Stata does it. Python no
 longer appends, merges or saves a dataset.
@@ -311,8 +310,7 @@ machine writes the plan and `assembly.do` and runs nothing.
 
 ## 2026-09-18: Word checks become flags, only measured facts block, and the model reasons its way to a key
 
-**Commit:** not committed yet. The work is on the branch
-`feat/looser-key-rules`, on top of 6fa9853.
+**Commit:** [41881ba](https://github.com/gronert-m/gld-ai-agent/commit/41881ba)
 
 **What changed.**
 
@@ -507,7 +505,7 @@ there in place of `age`.
 
 ## 2026-09-18: A failed label step now says why on the screen
 
-**Commit:** (stamped on the next push)
+**Commit:** [ae2e247](https://github.com/gronert-m/gld-ai-agent/commit/ae2e247)
 
 **What changed.** Seven changes, one for each cause that the reviews found.
 
@@ -556,7 +554,7 @@ variable without a label is under "Dropped from the model's answer" in
 
 ## 2026-09-18: The assembly step tells a primary key from a join key
 
-**Commit:** (stamped on the next push)
+**Commit:** [4de7574](https://github.com/gronert-m/gld-ai-agent/commit/4de7574)
 
 **What changed.** The assembly step now treats two jobs of a key as two
 things. A [primary key](GLOSSARY.md) identifies the rows inside one
@@ -648,7 +646,7 @@ statuses.
 
 ## 2026-09-18: The prep agent and wba can change the pipeline's code by pull request
 
-**Commit:** (stamped on the next push)
+**Commits:** [8ad34d3](https://github.com/gronert-m/gld-ai-agent/commit/8ad34d3), [582af26](https://github.com/gronert-m/gld-ai-agent/commit/582af26)
 
 **What changed.** The prep agent and wba have eight new tools. They change
 the pipeline's own code through a
@@ -731,7 +729,7 @@ variable labels gets its proposals instead of FAILED.
 
 ## 2026-09-18: The chat measures with Python and runs Stata only to test assembly.do
 
-**Commit:** (stamped on the next push)
+**Commit:** [be4b39a](https://github.com/gronert-m/gld-ai-agent/commit/be4b39a)
 
 **What changed.** The chat has no free-form Stata any more, in the
 readiness stage or in the prep stage. The tools `run_stata`,
@@ -783,7 +781,7 @@ data value. The run log gets one line for each test. An old
 
 ## 2026-09-18: The chat agent can read the pipeline's own code, and cannot change it
 
-**Commit:** (stamped on the next push)
+**Commit:** [f23ed3e](https://github.com/gronert-m/gld-ai-agent/commit/f23ed3e)
 
 **What changed.** The chat agent has two new tools, in the readiness stage
 and in the prep stage. `read_pipeline_file` shows one file of the
@@ -852,7 +850,7 @@ that really leaves the folder is still refused.
 
 ## 2026-09-18: The agents can look into the duplicates a key leaves
 
-**Commit:** (stamped on the next push)
+**Commit:** [8cf2536](https://github.com/gronert-m/gld-ai-agent/commit/8cf2536)
 
 **What changed.** A new tool, `explain_duplicates`, looks into the
 duplicate rows a key leaves in one dataset. The key agent and the
@@ -900,7 +898,7 @@ three measurements instead of two.
 
 ## 2026-09-18: The harmonization-prep agent
 
-**Commit:** (stamped on the next push)
+**Commit:** [a8de420](https://github.com/gronert-m/gld-ai-agent/commit/a8de420)
 
 **What changed.** The prep run now ends in an agent of its own, built on
 the readiness agent. It is the same chat loop, the same typed-yes gates
@@ -985,7 +983,7 @@ and waits for you to type yes.
 
 ## 2026-09-18: Two corrections to the assembly step
 
-**Commit:** (stamped on the next push)
+**Commit:** [6c0312e](https://github.com/gronert-m/gld-ai-agent/commit/6c0312e)
 
 **What changed.** A review of the assembly step found two faults that give
 wrong data. Both are fixed, and each fix has a test that fails without it.
@@ -1045,7 +1043,7 @@ note at all.
 
 ## 2026-09-17: Eight corrections to the assembly step
 
-**Commit:** (stamped on the next push)
+**Commit:** [6c0312e](https://github.com/gronert-m/gld-ai-agent/commit/6c0312e)
 
 **What changed.** A review of the new assembly step found eight faults.
 All eight are fixed, and each fix has a test that fails without it.
@@ -1116,7 +1114,7 @@ is not the thing the code did.
 
 ## 2026-09-17: The assembly step: one plan that puts the datasets together
 
-**Commit:** (stamped on the next push)
+**Commit:** [6c0312e](https://github.com/gronert-m/gld-ai-agent/commit/6c0312e)
 
 **What changed.** `harmonization-prep` has a new step. It runs after the
 dataset classification and before the summary board, and it answers the
@@ -1206,7 +1204,7 @@ wrong in a way nobody sees.
 
 ## 2026-09-17: Four corrections to the dataset classification step
 
-**Commit:** (stamped on the next push)
+**Commit:** [c1681fa](https://github.com/gronert-m/gld-ai-agent/commit/c1681fa)
 
 **What changed.** A review of the new dataset classification step found four
 faults. All four are fixed, and each fix has a test that fails without it.
@@ -1260,7 +1258,7 @@ call and a call that fails on the way is sent again.
 
 ## 2026-09-17: Prep says what each dataset is, and which one is the master
 
-**Commit:** (stamped on the next push)
+**Commit:** [c1681fa](https://github.com/gronert-m/gld-ai-agent/commit/c1681fa)
 
 **What changed.** Harmonization-prep has a new step, dataset classification.
 It runs after the labels are written and before the summary board. It prints
@@ -1329,7 +1327,7 @@ whole command without a keyboard.
 
 ## 2026-09-17: Prep stops after the labels, and a value is no longer a label
 
-**Commit:** (stamped on the next push)
+**Commit:** [c1f3c6b](https://github.com/gronert-m/gld-ai-agent/commit/c1f3c6b)
 
 **What changed.** Harmonization-prep now runs six steps and stops. It checks
 that data-check and doc-review are clean, builds the variable profile and the
