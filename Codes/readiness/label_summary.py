@@ -121,7 +121,7 @@ class LabelSummary:
         _say("Var = missing variable labels; Cat = variables missing numeric category labels.")
         _say("Text = variables stored as text codes; review their mapping, retain raw values.")
         _say("Counts are variables; columns can overlap. '-' means not checked.")
-        _say("This check precedes proposals and workbook writes; it is not a final gap count.")
+        _say("This check runs before the proposals; it is not a final gap count.")
         self._save()
 
     def proposing(self, dataset: Path, index: int, total: int) -> None:
@@ -178,7 +178,7 @@ class LabelSummary:
         _say("Label proposals by dataset")
         _table(["ID", "Dataset", "Result", "Sure", "Unsure", "Cache"],
                [self._proposal_row(entry) for entry in self.entries.values()])
-        _say("Sure/Unsure count variable proposals, not label cells written to the workbook.")
+        _say("Sure/Unsure count variable proposals, not labels written; the agent writes accepted ones.")
         _say("Cache counts reused answers. 'None found' means no proposal, not no missing labels.")
         _say("Proposals need review; 'sure' is model confidence, not human approval.")
         self._save()
@@ -195,8 +195,9 @@ class LabelSummary:
         lines = ["# Label summary", "", f"Survey: {_md(self.survey)}", "",
                  f"Checked at (UTC): {self.checked_at_utc}", "",
                  "Summary updated at (UTC): " + datetime.now(timezone.utc).isoformat(timespec="seconds"), "",
-                 "The label check runs before proposals and workbook writes. Its counts describe "
-                 "that check, not the remaining gaps after workbook updates.", "",
+                 "The label check runs before the proposals. Its counts describe "
+                 "that check, not the gaps left after labels are applied. The agent's "
+                 "apply_label_proposals writes accepted labels into labels/variable_labels.do.", "",
                  "Var and Cat count variables with missing variable and numeric category labels. "
                  "Text counts variables stored as text codes. Columns can overlap; text codes "
                  "need a mapping review, not automatic conversion. Original values are retained.", "",

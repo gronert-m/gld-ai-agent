@@ -206,7 +206,6 @@ class TestEveryEntryPointStopsWithoutTheTeamName(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 no_team_but_a_personal_key() as (built, spy), \
                 mock.patch.object(prep, "ensure_dependencies"), \
-                mock.patch.object(prep, "build_the_profiles"), \
                 mock.patch.object(prep.subprocess, "run",
                                   side_effect=AssertionError("chat launched")), \
                 contextlib.redirect_stdout(io.StringIO()) as out:

@@ -953,8 +953,11 @@ class TestConflictsAndCollisions(unittest.TestCase):
         self.assertEqual([], harvest.conflicts,
                          "a file refining its own set is normal Stata")
 
+    # CHANGED (2026-09-18, no workbook): the loader moved from
+    # workbook_labels to label_dofile with the same collision rule. The
+    # assertions are the same.
     def test_colliding_workbook_names_hold_both_back(self):
-        import workbook_labels
+        import label_dofile as workbook_labels
         import json
         import tempfile
         from pathlib import Path as P
@@ -978,7 +981,7 @@ class TestConflictsAndCollisions(unittest.TestCase):
                          "neither quarter's labels may write")
 
     def test_a_single_dataset_by_that_name_still_writes(self):
-        import workbook_labels
+        import label_dofile as workbook_labels
         import json
         import tempfile
         from pathlib import Path as P

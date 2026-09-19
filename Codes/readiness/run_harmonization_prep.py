@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-r"""The variable and category profile work for one survey.
+r"""The label, classification and assembly work for one survey.
 
     harmonization-prep <survey folder>
 
@@ -14,36 +14,40 @@ So this command does not run inside readiness, and it does not re-run
 readiness either. It reads readiness's OWN LOGS, data_log.jsonl and
 doc_log.jsonl in the survey's existing metadata folder, for the last
 recorded state of data-check and doc-review. Both must be clean, or it
-refuses and says which one is not, because there is no point profiling
-variables in a dataset that is still going to be converted, or labelling
+refuses and says which one is not, because there is no point checking
+the labels of a dataset that is still going to be converted, or labelling
 a survey whose documents nobody has filed. Pass --force to override.
 
 The steps, in order:
 
   1. The readiness gate reads the two logs and stops a run that is early.
-  2. The variable and category profiles are built in Python into one
-     workbook. Raw data are never overwritten.
-  3. The label check counts the variables and the categories that carry a
-     label and the ones that do not.
-  4. A billable model call proposes VARIABLE labels from the survey's own
+  2. The label check counts the variables and the categories that carry a
+     label and the ones that do not. It reads the datasets itself.
+  3. A billable model call proposes VARIABLE labels from the survey's own
      documents. It asks first. Category labels are never proposed.
-  5. The accepted labels are written into blank workbook cells only.
-  6. A billable model call says what each dataset is. It asks first. The
+  4. A billable model call says what each dataset is. It asks first. The
      code, not the model, marks one dataset the master.
-  7. A bounded agent session finds the unique ID key of each dataset. It
+  5. A bounded agent session finds the unique ID key of each dataset. It
      asks first. The code then builds the assembly plan and writes
      assembly.do. Python plans; Stata merges. After a typed yes Stata
      runs assembly.do as a check run and the log gives the _merge counts
      of each merge. You type what each merge keeps, and after one more
      typed yes Stata runs the final assembly.do and saves the assembled
      dataset in the survey's durable Work folder. Python saves no dataset.
-  8. The board prints what each step found.
-  9. The harmonization-prep agent opens over everything this command
+  6. The board prints what each step found.
+  7. The harmonization-prep agent opens over everything this command
      wrote. It reads the two tables, measures keys for free, and can
      change the plan, set a keep rule, refresh assembly.do and run it in
-     Stata, each behind a typed yes. Pass --chat-only to open it again
-     later on a survey that already has the reports, without running a
-     single step.
+     Stata, each behind a typed yes. Its variable_profile tool gives the
+     variable profile of one dataset on demand, and its
+     apply_label_proposals tool writes the accepted variable labels into
+     Work/harmonization-readiness/labels/variable_labels.do after a typed
+     yes. Pass --chat-only to open it again later on a survey that
+     already has the reports, without running a single step.
+
+This command builds no variable profile workbook and writes no label into
+one. The owner removed that step on 2026-09-18: no agent read the
+workbook, and the agent's tools give the same numbers on demand.
 
 It writes into the SAME metadata folder harmonization-readiness uses, so
 both commands share one data log and one doc log per survey.
@@ -51,8 +55,6 @@ both commands share one data log and one doc log per survey.
 from __future__ import annotations
 
 import argparse
-import json
-import os
 import subprocess
 import sys
 import time
@@ -71,7 +73,7 @@ from survey_paths import survey_folder_of  # noqa: E402
 from survey_tools import PREVIEW_COLS, PREVIEW_ROWS  # noqa: E402
 from wb_auth import NO_TEAM_SENTENCE  # noqa: E402
 from run_readiness import (  # noqa: E402
-    CONSENT_CONTRACT, OUT_DIRNAME, ask_to, detect_model_backend,
+    OUT_DIRNAME, ask_to, detect_model_backend,
     ensure_dependencies, find_work_folder, format_elapsed,
     model_steps_plan, step_consent,
 )
@@ -122,442 +124,6 @@ def readiness_gate(data_state: str | None, doc_state: str | None) -> str:
         problems.append(f"doc-review's last recorded run was "
                         f"{doc_state or 'never run'}, not clean")
     return "; ".join(problems)
-
-
-def build_the_profiles(survey: Path, out_root: Path,
-                       durable_out_root: Path | None = None, *,
-                       fresh_workbook: bool = False) -> None:
-    """Build the variable profile and the categories profile.
-
-    A failure here is reported and does NOT stop the run. The completeness
-    check reads the datasets directly and needs no workbook; only writing
-    the labels into the workbook does.
-    """
-    ui.step("variable and categories profile")
-    started = time.perf_counter()
-
-    def error_text(error):
-        return display_path_text(error, out_root, durable_out_root or out_root)
-
-    try:
-        sys.path.insert(0, str(CODES / "varprofile"))
-        import build_profiles  # noqa: PLC0415
-    except Exception as exc:  # noqa: BLE001
-        print(f"   not built: the module would not load ({error_text(exc)})")
-        board_row("FAIL", "variable and categories profile", "module could not be imported")
-        return
-    # Profile generation uses Python on every machine. A failed build is
-    # reported once and the run continues.
-    print("   Creating the variable and category profiles.")
-    path_options = ({"durable_out_root": durable_out_root}
-                    if durable_out_root != out_root and durable_out_root else {})
-    if fresh_workbook:
-        path_options["fresh_workbook"] = True
-    try:
-        result = build_profiles.build(survey, out_root, "",
-                                      engine="python", **path_options)
-    except Exception as exc:  # noqa: BLE001 - a profiler fault is not a crash
-        print(f"   not built: {type(exc).__name__}: {error_text(exc)}")
-        board_row("FAIL", "variable and categories profile", f"not built: {error_text(exc)}",
-                  format_elapsed(time.perf_counter() - started))
-        return
-    if result["status"] == "built":
-        print(f"   {len(result.get('datasets', []))} dataset(s) "
-              f"profiled. Compiled in {result['workbook']}")
-        board_row("ok", "variable and categories profile",
-                  f"{len(result.get('datasets', []))} dataset(s) profiled",
-                  format_elapsed(time.perf_counter() - started))
-        return
-    print(f"   not built: {result['reason'] or result['status']}")
-    if result.get("log"):
-        print(f"   Details: {result['log']}")
-    print("   No new profile workbook was published.")
-    board_row("skip" if result["status"] == "no_datasets" else "FAIL",
-              "variable and categories profile", result["reason"] or result["status"],
-              format_elapsed(time.perf_counter() - started))
-
-
-def group_label_proposals(outcome: dict) -> list[dict]:
-    """The plan's proposed writes as one numbered list, grouped per dataset.
-
-    Returns [{"dataset": name, "items": [...]}, ...]. Each item is
-    {"n": number, "key": stable key, "text": one display line}. The
-    number exists only for the person at the keyboard. The write itself
-    is aimed by key, (dataset, variable) or (dataset, variable, code),
-    so a workbook edit between the question and the answer cannot move a
-    label onto another row. The order is fixed, datasets alphabetically
-    and rows in sheet order, so the same plan shows the same numbers on
-    every run.
-    """
-    by_dataset: dict[str, list[dict]] = {}
-    for detail in outcome.get("sheets", {}).values():
-        for change in detail.get("changes", []):
-            if change.get("label") is None:
-                continue
-            key = change["key"]
-            word = {"proposed (sure)": "sure",
-                    "proposed (unsure)": "unsure",
-                    "recovered (exact)": "from exact source"}.get(
-                        change["mark"], str(change["mark"]))
-            if len(key) == 3:
-                text = f'{key[1]} = {change.get("raw_value", key[2])}: "{change["label"]}" ({word})'
-            else:
-                text = f'{key[1]}: "{change["label"]}" ({word})'
-            by_dataset.setdefault(key[0], []).append({"key": key, "text": text})
-    groups: list[dict] = []
-    number = 0
-    for dataset in sorted(by_dataset):
-        items = by_dataset[dataset]
-        for item in items:
-            number += 1
-            item["n"] = number
-        groups.append({"dataset": dataset or "(dataset unknown)",
-                       "items": items})
-    return groups
-
-
-def read_group_choice(answer: str, valid: set[int]) -> tuple[str, set[int]]:
-    """What one group answer means.
-
-    Returns ("all", every number), ("skip", empty), ("some", the chosen
-    numbers) or ("invalid", empty). The word all and number lists like
-    "1-3,7" are accepted, with spaces ignored. A number outside ``valid``
-    makes the whole answer invalid, because writing a different subset
-    than the person named is worse than asking again. Enter means skip,
-    because silence is no.
-    """
-    text = str(answer or "").replace(" ", "").lower()
-    if not text:
-        return "skip", set()
-    if text == "all":
-        return "all", set(valid)
-    numbers: set[int] = set()
-    for token in text.split(","):
-        first, dash, last = token.partition("-")
-        if not dash:
-            last = first
-        if not (first.isdigit() and last.isdigit()):
-            return "invalid", set()
-        low, high = int(first), int(last)
-        if low > high:
-            return "invalid", set()
-        numbers.update(range(low, high + 1))
-    if not numbers or not numbers <= valid:
-        return "invalid", set()
-    return "some", numbers
-
-
-def label_group_question(dataset: str, count: int, book_name: str) -> str:
-    """The consent question one skipped dataset group is logged under."""
-    return f"write {count} proposed label(s) for {dataset} into {book_name}"
-
-
-# Said under the chooser and on the confirmation box. One text, so the
-# person reads the same rule at both moments.
-LABEL_WRITE_EXPLAINER = [
-    "Only BLANK cells are filled. A label the survey already carries is",
-    "never overwritten, and every row gets a label_source column saying",
-    "whether its label is raw or proposed.",
-    "",
-    "The raw .dta files are not touched by this."]
-
-
-def write_labels_to_workbook(survey: Path, label_gaps: list, override,
-                             metadata_dir: Path, *,
-                             write_variables: bool = True,
-                             output_roots: tuple[Path, Path] | None = None,
-                             apply_proposals: bool = False) -> None:
-    """Offer each proposed VARIABLE label for acceptance, grouped per dataset.
-
-    The raw datasets are never touched. The workbook is the profiler's
-    review artifact, and only a BLANK label cell in it is ever filled.
-
-    Only variable labels are written. A category label is counted, never
-    proposed and never filled in, because a proposed category label costs
-    a model call for a guess a person still has to check one code at a
-    time.
-
-    One batch yes used to cover every proposal, which does not scale to
-    hundreds of labels. So the offer is grouped: the proposals are shown
-    numbered, per dataset, and per group a person writes all of them,
-    chooses numbers, or presses Enter to skip. The choice is a selection,
-    not a consent. The one typed yes at the end is the consent, and it
-    covers exactly the chosen set.
-
-    Every decision lands in the DATA log: one consent entry for the
-    confirmed write, and one decline per group for the labels a person
-    skipped, with the count. The data log on purpose: the doc screen
-    counts doc-log consent declines as declined document actions, and a
-    skipped label group is not one. SPEND_QUESTION declines go to the
-    data log for the same reason.
-
-    Without explicit --apply-proposed-labels consent, a run with no
-    keyboard writes nothing and logs nothing. With that consent, all
-    eligible sure and unsure proposals are applied with their original
-    proposed markers; this does not mark them as reviewed.
-    """
-    def error_text(error):
-        return (display_path_text(error, output_roots[1], output_roots[0])
-                if output_roots else str(error))
-
-    if not write_variables or not label_gaps:
-        if apply_proposals:
-            board_row("ok", "labels into the variable profile",
-                      "0 labels written; no eligible label proposals")
-        return
-    try:
-        sys.path.insert(0, str(CODES / "varprofile"))
-        import workbook_labels  # noqa: PLC0415
-    except Exception as exc:  # noqa: BLE001
-        print(f"   labels not written: the module would not load ({error_text(exc)})")
-        board_row("FAIL", "labels into the variable profile", "module could not be imported")
-        return
-
-    reports = [Path(target) / "document_label_proposals.json"
-               for _, target in label_gaps]
-    exact_reports = [Path(target) / "variable_completeness.json"
-                     for _, target in label_gaps]
-    try:
-        if apply_proposals:
-            # The interactive reader can omit damaged reports while offering
-            # others. An unattended write must make that omission explicit.
-            for document_report, exact_report in zip(reports, exact_reports):
-                available = [p for p in (document_report, exact_report)
-                             if p.is_file()]
-                if not available:
-                    raise ValueError(f"no label reports in {exact_report.parent}")
-                for report in available:
-                    content = json.loads(report.read_text(encoding="utf-8"))
-                    if not isinstance(content, dict):
-                        raise ValueError(f"{report.name} is not a label report")
-                    if not isinstance(content.get("dataset"), str) or not content["dataset"].strip():
-                        raise ValueError(f"{report.name} has no dataset identity")
-                    fields = (("variables",) if report == exact_report
-                              else ("proposals_sure", "proposals_unsure"))
-                    if any(not isinstance(content.get(field), list) for field in fields):
-                        raise ValueError(f"{report.name} has malformed label entries")
-                    if content.get("status") in {
-                            "model_call_failed", "model_output_invalid"}:
-                        raise ValueError(f"{report.name}: {content['status']}")
-        proposals = (workbook_labels.load_proposals(reports, exact_paths=exact_reports)
-                     if apply_proposals else workbook_labels.load_proposals(reports))
-    except Exception as exc:  # noqa: BLE001
-        print(f"   labels not written: proposals could not be read ({error_text(exc)})")
-        board_row("FAIL", "labels into the variable profile",
-                  "0 labels written; proposal reports could not be read")
-        return
-    # Category labels are never written. Emptying them here filters the
-    # plan, the chooser, and the write in one move.
-    proposals["values"] = {}
-    for name in proposals.get("collided_datasets") or []:
-        print(f"   {name}: two datasets in different folders share this "
-              "file name, and the workbook keys rows by the bare name. "
-              "Writing either one's labels could land them in the other's "
-              "cells, so BOTH are held back. Rename one file, or run with "
-              "one dataset's report at a time.")
-    if apply_proposals and proposals.get("collided_datasets"):
-        board_row("FAIL", "labels into the variable profile",
-                  "0 labels written; ambiguous dataset names in proposals")
-        return
-    if not proposals["variables"]:
-        if apply_proposals:
-            board_row("ok", "labels into the variable profile",
-                      "0 labels written; no eligible label proposals")
-        return
-
-    books = [Path(override)] if override else workbook_labels.find_workbooks(survey)
-    if output_roots:
-        durable, short = output_roots
-        # Keep the existing ambiguity check, including workbooks elsewhere
-        # in Work. The short scan also finds files Windows omitted while
-        # traversing the original long output path.
-        books = [Path(os.path.abspath(p)) for p in books]
-        books = [short / p.relative_to(durable)
-                 if p.is_relative_to(durable) else p for p in books]
-        if not override:
-            books += [p for p in short.rglob(workbook_labels.WORKBOOK_GLOB)
-                      if p.is_file() and not p.name.startswith("~$")]
-        books = sorted(set(books))
-    ui.step("labels into the variable profile")
-    if not books:
-        print("   no harmonizer workbook under this survey's Work folder.")
-        print("   Run the variable profiler first, or pass --workbook <path>.")
-        if apply_proposals:
-            board_row("FAIL", "labels into the variable profile",
-                      "0 labels written; no harmonizer workbook found")
-        return
-    if len(books) > 1:
-        print(f"   {len(books)} harmonizer workbooks found, so none was "
-              "chosen. Name the one you mean with --workbook:")
-        for book in books:
-            display_book = (durable / book.relative_to(short)
-                            if output_roots and book.is_relative_to(short)
-                            else book)
-            print(f"     {display_book}")
-        if apply_proposals:
-            board_row("FAIL", "labels into the variable profile",
-                      "0 labels written; multiple harmonizer workbooks found")
-        return
-
-    book = books[0]
-    try:
-        outcome = workbook_labels.plan(book, proposals)
-    except Exception as exc:  # noqa: BLE001 - a bad workbook is not a crash
-        print(f"   {book.name} could not be read: {type(exc).__name__}: {error_text(exc)}")
-        board_row("FAIL", "labels into the variable profile", f"could not read {book.name}")
-        return
-    for sheet in outcome["missing"]:
-        print(f"   {book.name} has no {sheet} sheet, so it was left alone.")
-    if apply_proposals:
-        if workbook_labels.PROFILE_SHEET in outcome["missing"]:
-            board_row("FAIL", "labels into the variable profile",
-                      "0 labels written; required workbook sheets are missing")
-            return
-    if not outcome["filled"]:
-        print(f"   {book.name}: no eligible blank label cells match the "
-              "proposals. Nothing to write.")
-        board_row("ok", "labels into the variable profile",
-                  "0 labels written; no eligible blank cells matched")
-        return
-
-    try:
-        consent_log = runlog.RunLog(metadata_dir, "data", survey.name)
-    except Exception:  # noqa: BLE001
-        consent_log = None
-
-    def record_consent(question: str, approved: bool, **details) -> None:
-        # RunLog.record never raises, so a log fault cannot stop the offer.
-        if consent_log is not None:
-            consent_log.record("consent", actor="person",
-                               outcome="done" if approved else "declined",
-                               answer="yes" if approved else "no",
-                               question=question, **details)
-
-    groups = group_label_proposals(outcome)
-    total = outcome["filled"]
-
-    def apply_selected(chosen_keys: list[tuple]) -> None:
-        try:
-            written = workbook_labels.apply(book, proposals, keys=chosen_keys)
-        except Exception as exc:  # noqa: BLE001
-            print(f"   FAILED to write {book.name}: {type(exc).__name__}: {error_text(exc)}")
-            board_row("FAIL", "labels into the variable profile",
-                      f"could not write {book.name}")
-            return
-        print(f"   {book.name}: {written['filled']} label(s) written, "
-              f"{written['marked_raw']} row(s) marked as raw.")
-        sure = sum(sheet.get("sure", 0) for sheet in written["sheets"].values())
-        unsure = sum(sheet.get("unsure", 0) for sheet in written["sheets"].values())
-        exact = sum(change.get("label") is not None
-                    and change.get("mark") == "recovered (exact)"
-                    for sheet in written["sheets"].values()
-                    for change in sheet.get("changes", []))
-        board_row("ok", "labels into the variable profile",
-                  f"{written['filled']} labels written ({sure} sure, "
-                  f"{unsure} unsure, {exact} exact); source markers retained")
-        skipped = total - len(chosen_keys)
-        if skipped:
-            print(f"   {skipped} proposed label(s) skipped. They stay in the "
-                  "reports, and a later run offers them again.")
-
-    if apply_proposals:
-        chosen_keys = [item["key"] for group in groups for item in group["items"]]
-        print(f"   --apply-proposed-labels explicitly authorizes writing "
-              f"all {len(chosen_keys)} eligible label(s); "
-              "proposed confidence and exact-source markers are retained.")
-        record_consent(f"write {len(chosen_keys)} of {total} proposed "
-                       f"label(s) into {book.name}", True,
-                       labels=len(chosen_keys),
-                       consent_source="--apply-proposed-labels")
-        apply_selected(chosen_keys)
-        return
-
-    print(f"   {total} proposed label(s) for {book.name}, in {len(groups)} "
-          "dataset group(s). Choose per group; one typed yes at the end "
-          "covers the chosen set.")
-    picked: list[tuple[dict, set[int]]] = []
-    try:
-        for group in groups:
-            print(f"\n   {group['dataset']}: "
-                  f"{len(group['items'])} proposed label(s)")
-            for item in group["items"]:
-                print(f"     {item['n']}. {item['text']}")
-            valid = {item["n"] for item in group["items"]}
-            while True:
-                answer = ui.ask(
-                    f"  {group['dataset']}: type all to write all "
-                    f"{len(valid)}, numbers (like 1-3,7) for some, "
-                    "or Enter to skip: ")
-                meaning, numbers = read_group_choice(answer, valid)
-                if meaning != "invalid":
-                    break
-                print(f"   The answer is all, numbers between {min(valid)} "
-                      f"and {max(valid)} (like 1-3,7), or Enter to skip.")
-            picked.append((group, numbers))
-    except EOFError:
-        # A run with no keyboard reaches EOF on the first question.
-        print("   nothing written: no keyboard. The proposals wait for a "
-              "person at the laptop or in the chat.")
-        return
-
-    chosen_keys = [item["key"] for group, numbers in picked
-                   for item in group["items"] if item["n"] in numbers]
-
-    def record_group_declines(count_chosen: bool) -> None:
-        """One decline per group for the labels not written, with the count.
-
-        count_chosen False treats every label in every group as declined.
-        That is the final no: one answer covering the whole write.
-        """
-        for group, numbers in picked:
-            declined = len(group["items"]) - (len(numbers) if count_chosen
-                                              else 0)
-            if declined:
-                record_consent(
-                    label_group_question(group["dataset"], declined,
-                                         book.name),
-                    False, dataset=group["dataset"], labels=declined)
-
-    if not chosen_keys:
-        print("   nothing written: every group was skipped.")
-        record_group_declines(True)
-        return
-
-    lines = [f"WRITE {len(chosen_keys)} of {total} proposed label(s) "
-             f"into {book.name}.", ""]
-    for group, numbers in picked:
-        size = len(group["items"])
-        if not numbers:
-            lines.append(f"  {group['dataset']}: skipped")
-        elif len(numbers) == size:
-            lines.append(f"  {group['dataset']}: all {size}")
-        else:
-            lines.append(f"  {group['dataset']}: {len(numbers)} of {size}")
-    lines += ["", *LABEL_WRITE_EXPLAINER]
-
-    # The same shape as ask_to, drawn by hand for one reason: ask_to reads
-    # EOF as a no, and a no here is logged as a person's decline. EOF must
-    # stay unlogged, so the two are told apart.
-    ui.confirm_panel("write labels into the workbook",
-                     [*lines, "", CONSENT_CONTRACT])
-    try:
-        answer = ui.ask("  Type yes to write the chosen labels: ")
-    except EOFError:
-        print("   nothing written: no keyboard. The proposals wait for a "
-              "person at the laptop or in the chat.")
-        return
-    if not ui.is_yes(answer):
-        print("   nothing written.")
-        record_group_declines(False)
-        return
-
-    record_consent(f"write {len(chosen_keys)} of {total} proposed "
-                   f"label(s) into {book.name}", True,
-                   labels=len(chosen_keys))
-    record_group_declines(True)
-    apply_selected(chosen_keys)
-
-
 
 
 GAP_NAME_CAP = 8
@@ -1045,6 +611,9 @@ def prep_agent_lines(metadata_dir: Path) -> list[str]:
         "    of a column that match no code list.",
         "  - profile_dataset and compare_datasets send a column's",
         "    smallest, largest, mean and median.",
+        "  - variable_profile sends what the old profile workbook held:",
+        "    each variable's mean, smallest and largest value, and the",
+        "    codes of each categorical variable with their counts.",
         "  - read_document sends a .csv, .tsv or .txt file as it is and",
         "    search_document sends the text around each match, so they",
         "    send the rows of such a dataset. read_document also sends the",
@@ -1061,6 +630,9 @@ def prep_agent_lines(metadata_dir: Path) -> list[str]:
         "  the plan or put one back, set what a merge keeps, refresh",
         "  assembly.do, and run assembly.do in Stata. Stata does every merge",
         "  and saves the assembled dataset; Python saves no dataset.",
+        "  apply_label_proposals writes the variable labels you accept into",
+        "  labels/variable_labels.do, a do-file that opens and saves no",
+        "  dataset.",
         "  Every change prints first and waits for a typed yes of its own,",
         "  and each one is written to the run log. Nothing is deleted.",
         "",
@@ -1109,6 +681,13 @@ def _find_stata_dir(survey: Path) -> Path | None:
     return find_stata_dir(survey)
 
 
+# The options of the workbook step, removed with it on 2026-09-18, and
+# whether each one took a value.
+REMOVED_OPTIONS = {"--profiles-only": False, "--fresh-workbook": False,
+                   "--workbook": True, "--apply-proposed-labels": False}
+REMOVED_DEST = "removed_"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1117,17 +696,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--force", action="store_true",
                         help="run even when data-check or doc-review's last "
                              "recorded run was not clean")
-    parser.add_argument("--profiles-only", action="store_true",
-                        help="build only the Python variable and category profiles; "
-                             "skip the readiness gate, the model calls and the chat")
-    parser.add_argument("--fresh-workbook", action="store_true",
-                        help="rebuild the workbook from raw datasets without carrying "
-                             "forward old labels, notes or approvals; replace the old "
-                             "workbook only after the new build validates")
-    parser.add_argument("--apply-proposed-labels", action="store_true",
-                        help="write recovered and generated label proposals into empty "
-                             "workbook cells without keyboard prompts; keep source and "
-                             "uncertainty marks. Requires --labels-live")
+    # The workbook step is gone, and so are its four options. Each one is
+    # still parsed, so an old command line gets one plain sentence instead
+    # of argparse's "unrecognized arguments".
+    for flag, takes_value in REMOVED_OPTIONS.items():
+        parser.add_argument(flag, dest=REMOVED_DEST + flag.strip("-"),
+                            default=None, help=argparse.SUPPRESS, const=True,
+                            **({"nargs": "?"} if takes_value
+                               else {"action": "store_const"}))
     parser.add_argument("--labels-live", dest="labels_live", action="store_true",
                         help="propose labels against the live model backend. "
                              "On by default, and it asks first because the "
@@ -1155,10 +731,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-assemble", dest="assemble_live",
                         action="store_false",
                         help="skip the assembly step; makes no model call")
-    parser.add_argument("--workbook", default=None,
-                        help="the harmonizer workbook to write the proposed "
-                             "labels into. Only needed when the survey holds "
-                             "more than one")
     parser.add_argument("--no-chat", action="store_true",
                         help="run the steps and stop; do not open the agent")
     parser.add_argument("--chat-only", action="store_true",
@@ -1178,19 +750,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.set_defaults(labels_live=None, classify_live=None,
                         assemble_live=None)
     args = parser.parse_args(argv)
-    if args.chat_only and (args.profiles_only or args.no_chat):
-        parser.error("--chat-only cannot be combined with --profiles-only or "
-                     "--no-chat")
-    if args.profiles_only and (args.labels_live or args.apply_proposed_labels
-                               or args.classify_live or args.assemble_live):
-        parser.error("--profiles-only cannot be combined with --labels-live, "
-                     "--apply-proposed-labels, --classify-live or "
-                     "--assemble-live")
-    if args.fresh_workbook and args.workbook:
-        parser.error("--fresh-workbook cannot be combined with --workbook; "
-                     "label completion must target the newly built workbook")
-    if args.apply_proposed_labels and args.labels_live is not True:
-        parser.error("--apply-proposed-labels requires --labels-live")
+    for flag in REMOVED_OPTIONS:
+        if getattr(args, REMOVED_DEST + flag.strip("-")) is not None:
+            parser.error(f"{flag} was removed: the workbook step is gone; ask "
+                         "the agent. variable_profile gives the variable "
+                         "profile of a dataset, and apply_label_proposals "
+                         "writes the accepted labels into "
+                         "labels/variable_labels.do.")
+    if args.chat_only and args.no_chat:
+        parser.error("--chat-only cannot be combined with --no-chat")
     survey = args.survey_dir.resolve()
     if not survey.is_dir():
         sys.exit(f"not a folder: {survey}")
@@ -1233,8 +801,6 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     ui.styled(f"harmonization prep · {survey.name} · {stamp}", "bold cyan")
     ui.styled(f"reports: {durable_out_root}", "dim", wrap=False)
-    profile_options = ({"fresh_workbook": True}
-                       if getattr(args, "fresh_workbook", False) else {})
 
     if getattr(args, "chat_only", False):
         # A second visit to a survey the run already wrote reports for.
@@ -1251,18 +817,6 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
         print()
         return subprocess.run(build_chat_command(
             metadata_dir, docreview_dir, survey, args.provider)).returncode
-
-    if getattr(args, "profiles_only", False):
-        build_the_profiles(survey, out_root, durable_out_root, **profile_options)
-        ui.step("summary")
-        print_board()
-        failed = any(mark == "FAIL" for mark, _, _, _ in _PREP_BOARD)
-        built = any(mark == "ok" for mark, _, _, _ in _PREP_BOARD)
-        ending = ("Profile generation failed." if failed else
-                  "Profile generation completed." if built else
-                  "Profile generation skipped; no workbook was built.")
-        ui.styled(f"\n{ending} Reports are under {durable_out_root}", wrap=False)
-        return 1 if failed else 0
 
     data_state = last_check_state(metadata_dir, "data")
     doc_state = last_check_state(metadata_dir, "doc")
@@ -1281,10 +835,6 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
                   "classification, the assembly and the agent will be "
                   "skipped.", "yellow")
         ui.styled(NO_TEAM_SENTENCE, "dim")
-
-    build_the_profiles(survey, out_root, durable_out_root, **profile_options)
-    profile_failed = any(mark == "FAIL" and step == "variable and categories profile"
-                         for mark, step, _, _ in _PREP_BOARD)
 
     # -- variable and category completeness ---------------------------------
     ui.step("variable completeness")
@@ -1309,7 +859,6 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
         sys.path.remove(varprofile_dir)
 
     label_gaps: list[tuple[Path, Path]] = []
-    current_label_sources: list[tuple[Path, Path]] = []
     completeness_started = time.perf_counter()
     totals = {"variables": 0, "complete": 0, "unresolved": 0, "failed": 0}
     datasets: list[Path] = []
@@ -1342,7 +891,6 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
                 totals["failed"] += 1
                 label_view.failed_check(dataset, f"{type(exc).__name__}: {error_text(exc)}")
                 continue
-            current_label_sources.append((dataset, target))
             counts = summary["counts"]
             totals["variables"] += counts["variables"]
             totals["complete"] += counts["complete"]
@@ -1452,24 +1000,17 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
                 unsure += len(outcome.get("proposals_unsure", []))
                 label_view.proposed(dataset, outcome)
             label_view.show_proposals()
+            if sure or unsure:
+                # Prep writes no label. The agent's tool writes the
+                # accepted ones into a do-file, behind a typed yes.
+                print("   To write the accepted labels, ask the agent: "
+                      "apply_label_proposals lists them and writes the "
+                      "chosen ones into Work/harmonization-readiness/labels/"
+                      "variable_labels.do after a typed yes.")
             mark, finding = proposals_row(sure, unsure, failed, len(label_gaps),
                                           unreadable, empty)
             board_row(mark, "label proposals", finding,
                       format_elapsed(time.perf_counter() - proposals_started))
-
-    # Write the accepted labels into the workbook and the variable profile.
-    if profile_failed:
-        board_row("skip", "labels into the variable profile",
-                  "the profile refresh failed; the existing workbook was left unchanged")
-    else:
-        apply_proposals = getattr(args, "apply_proposed_labels", False)
-        write_options = {"apply_proposals": True} if apply_proposals else {}
-        write_labels_to_workbook(survey, current_label_sources if apply_proposals else label_gaps,
-                                 getattr(args, "workbook", None), metadata_dir,
-                                 write_variables=apply_proposals or fill_variables,
-                                 output_roots=(durable_out_root, out_root)
-                                 if durable_out_root != out_root else None,
-                                 **write_options)
 
     # -- dataset classification (billable) ----------------------------------
     stata_dir = _find_stata_dir(survey)

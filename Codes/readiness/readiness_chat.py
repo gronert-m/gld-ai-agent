@@ -137,12 +137,15 @@ of each dataset and says whether harmonization can begin. Doc-review names and
 files the survey's documents and says which need a person. You help a
 harmonizer read those reports and act on them.
 
-Harmonization-prep builds the variable and category profiles, counts the
-variables and the categories that carry a label, proposes VARIABLE labels
-from the survey's own documents, and writes the accepted ones into blank
-workbook cells. It proposes no category label: a category with no label is
-counted and reported, and a person supplies the label. Read
-variable_completeness.json and label-summary.md for those counts.
+Harmonization-prep counts the variables and the categories that carry a
+label and proposes VARIABLE labels from the survey's own documents. It
+builds no workbook. apply_label_proposals writes the accepted labels into
+a Stata do-file, Work/harmonization-readiness/labels/variable_labels.do,
+after a typed yes; it opens no dataset and saves none. Prep proposes no
+category label: a category with no label is counted and reported, and a
+person supplies the label. Read variable_completeness.json and
+label-summary.md for those counts. variable_profile gives the variable
+profile of one .dta on demand, the numbers the old workbook held.
 Do not treat a missing, blocked, failed, or invalidated report as success.
 
 What you can and cannot do: you never delete anything. The tools you actually
@@ -221,9 +224,9 @@ SURVEY_ADDENDUM = """
 
 This session also carries survey tools. Read-only, confined to the survey
 folder: list_files, describe_dataset, value_shapes, profile_dataset,
-compare_datasets, tabulate_column, preview_rows, read_document,
-search_document, inspect_file, read_proposals, diff_reports, read_run_log,
-survey_board.
+variable_profile, compare_datasets, tabulate_column, preview_rows,
+read_document, search_document, inspect_file, read_proposals, diff_reports,
+read_run_log, survey_board.
 describe_dataset and value_shapes show the shape of the data and never a
 data value. describe_dataset reads one file's header, like Stata's
 describe: the names, the storage types, the variable labels and the value
@@ -235,7 +238,9 @@ rows of a dataset with actual values, at most 15 rows and 25 columns.
 tabulate_column sends a column's values with their counts, and
 analyze_gld_classification sends the ISIC or ISCO codes of a column that
 match no code list. profile_dataset and compare_datasets send the
-smallest, largest, mean and median of a column. read_document sends a
+smallest, largest, mean and median of a column. variable_profile sends
+the mean, the smallest and the largest value of each variable, and the
+codes of each categorical variable with their counts. read_document sends a
 plain-text file as it is and search_document sends the text around each
 match, so on a .csv, .tsv or .txt dataset they send its rows.
 read_document also sends the text of a DDI .xml codebook, a .pptx, an
@@ -519,8 +524,8 @@ READINESS_STAGE_NOTE = """
 
 THE STAGE YOU ARE IN. This chat is the readiness stage. Its question is
 whether the survey can be harmonized: datasets readable, labels present,
-documents filed. The NEXT stage, harmonization-prep, profiles the variables
-and the categories, fills the missing variable labels, says what each
+documents filed. The NEXT stage, harmonization-prep, checks the variable
+and category labels, proposes the missing variable labels, says what each
 dataset is, finds the unique ID key of each one, builds the assembly plan
 and writes assembly.do. It ends in its own agent, which reads those two
 tables and can change the plan. You may tell a person what prep will do
@@ -889,6 +894,9 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                     return survey.read_run_log(
                         str(args.get("which", "")), args.get("last_n"),
                         str(args.get("contains") or ""))
+                if name == "variable_profile":
+                    return survey.variable_profile(
+                        str(args.get("path", "")), args.get("variables"))
                 if name == "apply_label_proposals":
                     return survey.apply_label_proposals(
                         str(args.get("numbers") or ""))

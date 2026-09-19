@@ -79,6 +79,80 @@ before the readiness data agent opens lists the tools that send values.
 
 ---
 
+## 2026-09-18: Prep builds no workbook; the agent profiles a dataset and writes the labels into a do-file
+
+**Commits:** not committed yet. The hash is stamped when the owner merges
+this branch (`feat/no-workbook`).
+
+**What changed.**
+
+1. `harmonization-prep` builds no variable profile workbook (the
+   harmonizer workbook with the sheets `raw_variable_profile` and
+   `categorical_values`) and writes no label into one. The two board rows
+   "variable and categories profile" and "labels into the variable
+   profile" are gone, and the steps are renumbered. The readiness gate,
+   the label check, the variable label proposals, the dataset
+   classification, the assembly and the prep agent stay as they were.
+2. The options `--profiles-only`, `--fresh-workbook`, `--workbook` and
+   `--apply-proposed-labels` are gone. Each one stops the command before
+   any setup with one sentence: "... was removed: the workbook step is
+   gone; ask the agent." The remote watcher refuses them whatever a
+   request records, and `request_run.py` has no `--allow-file-change`
+   option.
+3. A new agent tool, `variable_profile(path, variables)`, in the
+   readiness chat, the prep agent and wba. It gives the
+   **variable profile** (see [GLOSSARY.md](GLOSSARY.md)) of one Stata
+   .dta on demand: per variable the storage type, the variable label, the
+   display format, the value-label set, `total_obs`, `nonmissing`,
+   `missing`, `distinct_nonmissing`, `mean`, `min`, `max`,
+   `rule_based_type`, `classification_reason` and `review_flag`, and for a
+   categorical variable the codes that occur with their counts and value
+   labels. The same code computes them (`python_profiles.py`), so the
+   numbers are the workbook's numbers. Without `variables` the answer
+   holds at most 60 variables and 40 codes per variable and says what was
+   cut. It is a read tool with no question. It sends values:
+   `variable_profile` sends each variable's mean, smallest and largest
+   value, and the codes with their counts. The consent box, the prompts,
+   the tool description, SECURITY.md, GLOSSARY.md and the READMEs list it
+   among the tools that send values.
+4. `apply_label_proposals` writes no workbook cell. It lists the model's
+   proposals and the exact recoveries of the label check, and after the
+   same typed yes it writes the chosen labels into the
+   **label do-file** (see [GLOSSARY.md](GLOSSARY.md)),
+   `Work/harmonization-readiness/labels/variable_labels.do` in the
+   survey's durable Work folder: a comment per dataset, then one
+   `label variable` line per label. A label with a double quote gets
+   compound quotes. The tool opens no dataset and the file saves none. A
+   second write replaces the file and says so. A model proposal is
+   offered only for a variable the label check found with no label.
+5. Dead code is gone: `build_profiles.py`, `workbook_labels.py`,
+   `workbook_metadata.py`, the workbook build inside `python_profiles.py`,
+   and their tests. `Codes/Summarized Data` stays; nothing in the pipeline
+   calls it now.
+6. The block on fractional values in a key column stays. Angelo decided
+   on 2026-09-18 to keep it ("Yes block it"). No code changed.
+
+**Why it changed.** Angelo said about the workbook: "No we dont need it.
+Just give the agent a tool to do this". A check of the code showed that
+no agent read the workbook. The label check and the classification read
+the datasets, the key agent opens the .dta files, and the only use of the
+workbook was the target of the accepted labels. The owner's rules hold:
+Stata changes the data, Python saves no dataset, and every tool that
+existed stays.
+
+**What you will see differently.** A prep run is shorter and writes no
+`varprofile/` folder. After the label proposals it says that the agent
+writes the accepted labels. In the agent, ask for the profile of a
+dataset and it calls `variable_profile`; ask it to write the labels and
+it shows the numbered list, asks for a typed yes, and writes
+`labels/variable_labels.do`. Open the dataset in Stata with `use` and run
+its block of that file. The tests `Codes/readiness/tests/test_no_workbook.py`,
+`Codes/readiness/tests/test_variable_profile.py` and
+`Codes/readiness/tests/test_chat_label_apply.py` hold these rules. One of
+them runs the do-file in real Stata when Stata is installed. That test
+fails when Stata stops with an error code, and it skips only when Stata
+cannot start.
+
 ## 2026-09-18: The World Bank gateway is the only model route, and two new tools show the shape of the data
 
 **Commits:** [d408cfe](https://github.com/gronert-m/gld-ai-agent/commit/d408cfe), [d13543b](https://github.com/gronert-m/gld-ai-agent/commit/d13543b), [e29160a](https://github.com/gronert-m/gld-ai-agent/commit/e29160a)
@@ -436,6 +510,10 @@ fractional values is never a key column. The number of values with a
 fractional part is counted in the data, and a decimal key does not merge
 safely in Stata. A person's decision still lifts it. If you want it to be
 a flag, the change is in `key_columns.block`.
+
+**Update, 2026-09-18: decided.** Angelo decided to keep the fourth block
+("Yes block it"). A column with fractional values stays a block, and a
+person's decision still lifts it. No code changed.
 
 **Why.** Angelo wrote: "a lot of this involves semantics, and the code,
 idk the safety checks could just cancel out a lot of valuable things

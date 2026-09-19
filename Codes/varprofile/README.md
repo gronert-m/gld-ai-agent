@@ -83,11 +83,12 @@ unresolved list. Coverage is checked against every observed value; the
 ### A label that repeats its own value is not a label
 
 A category with the value `01` and the label `01` counts as MISSING, in the
-count and in the workbook. The rule lives in `category_labels.py` and both
-`completeness.py` and `python_profiles.py` use it, so the count and the sheet
-always agree. The comparison strips the white space at both ends, ignores
-capitals, and reads both sides as numbers when both sides are numbers, so the
-value `01` and the label `1` are equal too. A real label, such as `Primary`,
+count and in the categories `variable_profile` shows. The rule lives in
+`category_labels.py` and both `completeness.py` and `python_profiles.py` use
+it, so the count and the profile always agree. The comparison strips the
+white space at both ends, ignores capitals, and reads both sides as numbers
+when both sides are numbers, so the value `01` and the label `1` are equal
+too. A real label, such as `Primary`,
 still counts as present.
 
 A string-coded variable used to read as fully labelled for this reason: the
@@ -144,157 +145,86 @@ python3 -m pytest tests/ -q
 No model, no network. The tests build real `.sav`/`.dta` pairs to exercise
 the label-loss recovery that motivates the whole check.
 
-## Writing the labels into the harmonizer workbook
+## Writing the accepted labels into a do-file
 
-`workbook_labels.py` puts the proposals somewhere a person can use them,
-without touching the data.
+The owner removed the harmonizer workbook on 2026-09-18: "No we dont need it.
+Just give the agent a tool to do this". No agent read the workbook, and its
+only other use was the target of the accepted labels. `build_profiles.py`,
+`workbook_labels.py` and `workbook_metadata.py` are gone with it.
 
-**The raw `.dta` files are never written to by anything in this folder.** The
-generated do-file has its `save` line commented out, and this step does not go
-near the datasets at all. Its target is the workbook the variable profiler
-builds, `<survey>/…_A_GLD/Work/…/<stub>_harmonizer_workbook.xlsx`, and inside it
-two sheets: `raw_variable_profile` and `categorical_values`.
+`label_dofile.py` now puts the accepted labels somewhere a person can use
+them, without touching the data. The agent's `apply_label_proposals` tool
+calls it. The tool lists the proposals as one numbered list: the model's
+proposals (`proposed (sure)` and `proposed (unsure)`) and the exact
+recoveries of the label check (`recovered (exact)`). A person names the
+numbers, and after one typed yes the tool writes the chosen labels into
 
-### The rule every write obeys
+```
+<*_A_GLD>/Work/harmonization-readiness/labels/variable_labels.do
+```
 
-**A label the NSO delivered is never overwritten. Only a BLANK cell is filled.**
-A survey that already says what a variable means is the authority on it, and a
-proposal that argued with it would destroy the only record of what was actually
-delivered.
+in the survey's durable Work folder, never on prep's short drive alias. The
+file has a comment that names each dataset, then one `label variable` line
+per accepted label, with a comment that says where the label came from. The
+labels are quoted by the same rule as `apply_labels_PROPOSED.do`: compound
+double quotes when a label holds a double quote, backticks and dollar signs
+removed, and the 80-character limit. A name that is not a Stata name is held
+back and named.
 
-Because a proposal goes into the same cell a raw label would occupy, every row
-gets a `label_source` column saying where its label came from:
+### The rules every write obeys
 
-| `label_source` | Means |
-|---|---|
-| `raw` | the label came with the dataset |
-| `reviewed` | a person filled a missing label |
-| `recovered (exact)` | a checked source explicitly supplies the label |
-| `proposed (sure)` | a model read it out of the survey's own documents |
-| `proposed (unsure)` | a model inferred it and said so |
-| `missing` or (blank) | still unlabelled, and nothing was found |
+- **The tool opens no dataset and the file saves none.** A person opens the
+  dataset in Stata with `use` and runs its lines. Stata changes the data, and
+  Python saves no dataset.
+- **Only a variable with no label is offered.** A model proposal is offered
+  only when the label check report beside it names the variable as having no
+  label. An exact recovery exists only for such a variable. So a stale
+  proposal, or a proposal for a variable the dataset does not hold, is never
+  offered.
+- **Only VARIABLE labels are written.** A category label is counted and
+  reported, never proposed and never written.
+- **Exact beats inferred.** An exact recovery takes precedence over a model
+  proposal for the same variable. Two datasets with one file name in
+  different folders hold both back, and conflicting exact recoveries are
+  refused.
+- **A second write replaces the file**, and the question and the answer both
+  say so. A typed no writes nothing and is recorded in the data log.
 
-Without that column the workbook would claim the dataset carries a label it does
-not carry. Both `sure` and `unsure` proposals are written, because the workbook
-is a review artifact a person reads, not a script that runs, and an unsure lead
-with its evidence is still worth having as long as it is labelled unsure.
+## The variable profile, on demand
 
-### How the step behaves
+`python_profiles.py` still profiles each variable. Its rows were the two
+sheets of the old workbook (`raw_variable_profile` and `categorical_values`).
+The agent's `variable_profile` tool, in the readiness chat, the prep chat and
+wba, returns them for one `.dta` on demand: per variable the storage type,
+the variable label, the display format, the value-label set, `total_obs`,
+`nonmissing`, `missing`, `distinct_nonmissing`, `mean`, `min`, `max`,
+`rule_based_type`, `classification_reason` and `review_flag`, and for a
+categorical variable the codes that occur with their counts and value
+labels. The mean, min and max pass through the same 16-digit rendering the
+workbook's CSV used, so the numbers are the workbook's numbers. The tool
+sends values: the mean, the smallest and the largest value, and the codes.
 
-It runs after the label proposals, and it is the last step of prep. By
-default, the person chooses proposals and confirms the write. Only VARIABLE
-labels are written. A category label is counted and reported, never proposed
-and never filled in. For an unattended
-prep run, `--labels-live --apply-proposed-labels` explicitly authorizes paid label
-proposals and applying eligible results to empty workbook cells. The spend flag
-alone does not authorize the write.
-
-Explicit application also loads exact recoveries from the current
-`variable_completeness.json` reports, including variables already fully resolved
-and therefore excluded from paid model calls. Only `resolution_kind: exact`
-entries with source evidence are eligible for ordinary exact proposals.
-String mappings in `string_value_labels` also qualify when their own
-`string_labels_source` supplies evidence, independently of that resolution
-field. They describe the literal string codes in the workbook without encoding
-or changing raw data. Exact recoveries take precedence over model
-proposals and retain `recovered (exact)` rather than a raw or human-review mark.
-Model proposals retain their confidence marks. Literal category codes remain
-unchanged until matched against the workbook's declared string or numeric type.
-Dataset-basename collisions across either report type withhold both datasets;
-conflicting exact recoveries are rejected.
-
-The interactive question is only asked when there is something to write. Explicit
-application reports how many exact, sure and unsure labels were written. No
-eligible proposals or no matching empty cells is a reported zero-write result;
-an unreadable report, missing required sheet or ambiguous workbook is a failure.
-
-The workbook is found by searching the survey's `Work` folder, because the
-profiler writes into its own project folder under `Work`. The interactive path
-skips a missing workbook; explicit application reports failure when eligible
-labels exist but no workbook is available. More than one found is ambiguous, so
-none is chosen and `--workbook` names the one you mean.
-
-### Two properties worth knowing
-
-**It is idempotent.** A second run finds the cell already filled, leaves it
-alone, and does not re-mark a row an earlier run decided. That last part matters:
-a naive rule would see the non-blank cell on run two and call it `raw`, losing
-the fact that a model wrote it.
-
-**A person's own words win.** `apply` recomputes the plan against the file as it
-is at that moment, so a label somebody typed into the workbook between the
-question and the answer is kept. When its prior mark was `missing`, the filled
-cell is marked `reviewed`.
-
-## Building the profiles
-
-`build_profiles.py` builds profiles in Python. Both the default and `auto`
-select Python, including on machines with Stata installed. Prep does not retry
-failed profiles in Stata.
-`harmonization-prep SURVEY --profiles-only` refreshes just the profiles and
-the workbook, without a model call, a label write or the chat.
-
-Add `--fresh-workbook` to explicitly discard the previous workbook's labels,
-notes, approvals and custom sheets and rebuild from the raw datasets. The Python
-APIs expose the same choice as `fresh_workbook=True`; the default remains review
-preservation. Fresh mode still leaves the old final workbook in place until the
-new build and its receipt validate, and refuses publication if someone edits the
-old workbook during the run. The console, return metadata and receipt identify
-the selected mode. It does not reuse failed-stage CSVs or write to raw datasets.
-The legacy Stata profile engine does not support fresh mode.
-
-Raw datasets are read only. Their exact variable names, labels, display formats
-and storage types remain available. Category values are stored as text with an
-explicit `value_kind` (`string` or `numeric`): string `01` stays different from
-string `1`, literal `NA` stays text, and numeric values use round-trip-safe text.
-Dataset names and category values are not shortened or cleaned. Statistical
-classification retains the historical rules, and an empty category sheet is a
-valid result. Text `strL` values are supported when the reader exposes text.
-
-The helper scripts are copied per survey under
-`<*_A_GLD>/Work/harmonization-readiness/varprofile/`. The current workbook remains
-in `output/<stub>_harmonizer_workbook.xlsx`. Each invocation stages its CSVs and
-candidate files separately under `output/builds/<build_id>/`; failed stages
-remain available for diagnosis and never replace the previous workbook.
-
-`output/<stub>_build.json` records a successful build: its invocation ID, schema
-version, exact input fingerprints, artifact paths and output fingerprints. The
-caller verifies this receipt and every artifact; an existing workbook or a
-changed timestamp alone cannot establish success. Receipt hashes describe the
-workbook at publication; subsequent human review edits are expected and are
-preserved on the next refresh. Source changes detected during the build prevent
-publication. An OS-owned lock serializes Python builds, and a final fingerprint
-check protects review edits made during refresh.
-
-Every new table is validated before publication, including first builds. Review
-notes, approvals and custom sheets survive unchanged identities; changed source
-information retains history and marks affected variables for review. Ambiguous
-legacy string codes that Excel previously stored as numbers are rejected during
-review-preserving refreshes rather than guessed. An explicitly requested fresh
-workbook bypasses those old review identities. Text beyond Excel's
-32,767-character cell limit is also rejected,
-with the complete generated CSV retained and the previous workbook intact.
-
-A failed profile step returns failure, reports its actual error and log, and
-blocks label writes to the old workbook. A full prep run can still perform
-independent checks that read raw datasets directly. Its overall status remains
-failed if the requested profile refresh failed.
-
-The historical Stata fixture remains a statistical reference. Tests compare
-classification, observation counts and summary statistics against it; they no
-longer require reproducing its truncated strings or inferred Excel code types.
-Lossless identities are tested through real DTA-to-CSV-to-workbook refreshes.
+Raw datasets are read only. Their exact variable names, labels, display
+formats and storage types remain available. Category values are text with an
+explicit `value_kind` (`string` or `numeric`): string `01` stays different
+from string `1`, literal `NA` stays text, and numeric values use
+round-trip-safe text. Dataset names and category values are not shortened or
+cleaned. Statistical classification keeps the historical rules.
 
 When a raw DTA has a conversion name record (`<filename>.dta.names.json`), the
-variable profile can include `original_source_file`, `original_variable_name`,
+profile includes `original_source_file`, `original_variable_name`,
 `original_column_ordinal` and `name_mapping_status`. The `variable` field always
 contains the actual Stata name. Original names are populated only after verifying
 the current DTA and its original file under the sibling `Data/Original` folder.
 Stale, invalid or unavailable evidence leaves the original name blank and reports
 the mapping status. Neither a manifest path nor a guessed Stata rename can choose
-an unrelated file. Changed original-name evidence keeps review history and marks
-the affected variable for review.
+an unrelated file.
 
-The producer reads each DTA once for both profiles and prints progress for each
-dataset. It checks inputs, name records and the review workbook again before
-publication so a concurrent change cannot silently enter the published build.
+Two frozen references in `tests/fixtures/golden/` pin the numbers:
+the Stata-built workbook of 2026-09-13 and `workbook_at_2537883.json`, the two
+sheets of the Python-built workbook at commit 2537883, both from fixture
+survey A. `Codes/readiness/tests/test_variable_profile.py` compares the tool
+with both.
+
+`Codes/Summarized Data` still holds the Stata profiler and its workbook
+scripts. Nothing in this pipeline calls them now.

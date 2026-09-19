@@ -33,41 +33,37 @@ request, pushes it, watches GitHub in the background, and reads the
 result back when the laptop answers. The person types nothing on the
 laptop. The request records any explicit consent for billable steps.
 
-## Requesting a fresh prep run with label application
+## Requesting a prep run with label proposals
 
 This example is entered on the asking machine; the survey path is on the laptop:
 
 ```sh
 python3 Codes/remote/request_run.py 'C:\path\to\GEO_2024_LFS' \
   --command harmonization-prep \
-  --arg=--fresh-workbook --allow-file-change fresh-workbook \
   --arg=--labels-live --allow-billable labels \
-  --arg=--apply-proposed-labels --allow-file-change apply-proposed-labels \
   --arg=--no-chat
 ```
 
-The request stores `file_changes_ok: ["fresh-workbook", "apply-proposed-labels"]`
-separately from `billable_ok: ["labels"]`. Each flag needs its own matching
-entry, and workbook-change consent is accepted only for `harmonization-prep`.
-The watcher copies this consent into the returned status. `--force` only
-overrides the readiness gate; it supplies none of these consents.
+The request stores `billable_ok: ["labels"]`, and the watcher copies this
+consent into the returned status. `--force` only overrides the readiness
+gate; it supplies no consent.
 
-Prep stops after it writes the labels. The returned artifacts are
-`variable_completeness.json` and `.md`, `document_label_proposals.json` and
-`.md`, `apply_labels_FROM_DOCS_PROPOSED.do` and `label-summary.md`. The brief
-counts the unresolved labels across the dataset files.
+The returned artifacts are `variable_completeness.json` and
+`.md`, `document_label_proposals.json` and `.md`,
+`apply_labels_FROM_DOCS_PROPOSED.do` and `label-summary.md`. The brief counts
+the unresolved labels across the dataset files. Only VARIABLE labels are
+proposed. A category with no label is counted and reported, never proposed.
 
 `--arg=--no-labels` skips the label proposals without paid permission.
-`--arg=--profiles-only` rebuilds the profiles and the workbook and stops.
 
-Fresh mode rereads the existing raw datasets and rebuilds the profiles and
-workbook without carrying forward old labels, notes, approvals or custom sheets.
-The old workbook remains until the replacement validates. Raw data are never
-overwritten. Label application fills only empty cells. Exact recoveries retain
-`recovered (exact)` provenance; model proposals retain `proposed (sure)` or
-`proposed (unsure)`, without being promoted to human approval.
-`--apply-proposed-labels` requires `--labels-live`. Only VARIABLE labels are
-written. A category with no label is counted and reported, never proposed.
+Prep builds no workbook and writes no label since 2026-09-18. The flags
+`--profiles-only`, `--fresh-workbook`, `--workbook` and
+`--apply-proposed-labels` are gone, the watcher refuses them whatever a
+request records, and `request_run.py` has no `--allow-file-change` option.
+The labels a person accepts go into
+`Work/harmonization-readiness/labels/variable_labels.do` through the agent's
+`apply_label_proposals` tool, behind a typed yes. A remote run has no keyboard,
+so it never writes that file.
 
 Explicitly requested work that cannot run because its model backend is
 unavailable is a failed step. Read the final board as well as the exit code.

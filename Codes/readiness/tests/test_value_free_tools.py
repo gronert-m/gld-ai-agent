@@ -521,7 +521,11 @@ class TestPreviewRowsStays(unittest.TestCase):
 # requires preview_rows. That makes those checks stricter, not weaker.
 PREVIEW_TOOLS = ("preview_rows",)
 COLUMN_VALUE_TOOLS = ("tabulate_column", "analyze_gld_classification")
-SUMMARY_TOOLS = ("profile_dataset", "compare_datasets")
+# CHANGED (2026-09-18, no workbook): variable_profile joins SUMMARY_TOOLS.
+# It sends each variable's mean, smallest and largest value and the codes
+# with their counts, so every text that loops over VALUE_TOOLS must name
+# it too. That makes those checks stricter, not weaker.
+SUMMARY_TOOLS = ("profile_dataset", "variable_profile", "compare_datasets")
 ROW_TOOLS = ("read_document", "search_document")
 VALUE_TOOLS = PREVIEW_TOOLS + COLUMN_VALUE_TOOLS + SUMMARY_TOOLS + ROW_TOOLS
 # wba also reads any file raw and runs commands.

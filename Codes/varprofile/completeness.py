@@ -116,7 +116,7 @@ class VariableRecord:
     is_constant: bool = False
     # The string-coded categorical: the flag, and the mapping to encode
     # WITH when an exact source states one ("M" means Male). Display
-    # and workbook material only; nothing here writes an encode.
+    # and report material only; nothing here writes an encode.
     needs_encoding: bool = False
     string_value_labels: dict = field(default_factory=dict)
     string_labels_source: str | None = None

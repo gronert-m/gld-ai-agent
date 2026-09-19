@@ -1004,10 +1004,13 @@ class TestStartingTheAgentAgainLater(unittest.TestCase):
 
             # The agent opens only with a team name, the one model route.
             # The test sets one; the chat process itself is a fake.
+            # CHANGED (2026-09-18, no workbook): the "no step may run"
+            # guard sat on build_the_profiles, the first step, which is
+            # gone. It sits on the readiness gate now.
             with mock.patch.object(prep_run.subprocess, "run", fake_run), \
                     mock.patch.object(prep_run, "detect_model_backend",
                                       return_value="wb_gateway"), \
-                    mock.patch.object(prep_run, "build_the_profiles",
+                    mock.patch.object(prep_run, "last_check_state",
                                       side_effect=AssertionError(
                                           "no step may run")), \
                     mock.patch.object(prep_run, "ensure_dependencies",

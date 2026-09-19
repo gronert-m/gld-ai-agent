@@ -29,13 +29,13 @@ in order. Nothing else belongs in it.
                      write tools (waive, rename, move) that each wait for a
                      typed yes
 
-THE VARIABLE AND CATEGORY PROFILE, THE LABEL CHECK AND THE VARIABLE
-LABELS ARE A SEPARATE COMMAND, harmonization-prep, run independently and
+THE LABEL CHECK, THE VARIABLE LABELS, THE DATASET CLASSIFICATION AND THE
+ASSEMBLY ARE A SEPARATE COMMAND, harmonization-prep, run independently and
 by hand once this one has come out clear. A label gap is not an answer to
 the readiness question, and mixing the two meant a survey with perfect
 data and documents still read as unfinished because forty variables had
 no label. harmonization-prep reads this command's own logs to make sure
-it never profiles a dataset still mid-conversion or labels a survey whose
+it never checks a dataset still mid-conversion or labels a survey whose
 documents were never filed.
 
 Everything this run produces lands in ONE place inside the survey:
@@ -105,8 +105,8 @@ REQUIRED_PACKAGES = {
     "yaml": "pyyaml",
     "docx": "python-docx",
     "rich": "rich",
-    # Reading and writing the harmonizer workbook, so proposed labels can
-    # be filled into its blank cells instead of into the raw datasets.
+    # Reading .xlsx documents and datasets: describe_dataset, the document
+    # check and the label proposals open them.
     "openpyxl": "openpyxl",
     # The pre-2007 Excel format. openpyxl cannot open it, and a statistics
     # office that published in 2003 published .xls: every data dictionary
@@ -1119,9 +1119,9 @@ def closing_lines(doc_items: list[str], data_items: list[str],
     because the doc check gates more of the downstream work.
     """
     if not doc_items and not data_items:
-        return [(f"next: harmonization-prep {survey} for the variable and "
-                 "category profile, the label check and the variable "
-                 "labels", "dim")]
+        return [(f"next: harmonization-prep {survey} for the label check, "
+                 "the variable labels, the dataset classification and the "
+                 "assembly", "dim")]
     lines: list[tuple[str, str]] = []
     if doc_items:
         lines.append(("Not ready for harmonization-prep. Please review the "

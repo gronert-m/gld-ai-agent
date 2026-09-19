@@ -270,7 +270,6 @@ class TestTheRun(unittest.TestCase):
         output = io.StringIO()
         exe = self.fake if stata is None else stata
         with mock.patch.object(prep, "ensure_dependencies"), \
-                mock.patch.object(prep, "build_the_profiles"), \
                 mock.patch.object(prep, "detect_model_backend",
                                   return_value=backend), \
                 mock.patch.object(dc, "build_adapter",
@@ -477,16 +476,22 @@ class TestTheRun(unittest.TestCase):
         self.assertEqual(tuple(assembly.OUTPUT_NAMES),
                          tuple(prep.ASSEMBLY_OUTPUTS))
 
+    # CHANGED (2026-09-18, no workbook). --profiles-only left prep with
+    # the workbook step. It now stops the command at the parse, so the
+    # test also expects SystemExit. The step is still never reached.
     def test_profiles_only_never_reaches_the_step(self):
         with mock.patch.object(prep, "ensure_dependencies"), \
-                mock.patch.object(prep, "build_the_profiles"), \
                 mock.patch.object(key_agent, "build_runner",
                                   side_effect=AssertionError("no runner")), \
+                contextlib.redirect_stderr(io.StringIO()), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
-            prep.main([str(self.survey), "--profiles-only", "--no-chat",
-                       "--no-install", "--no-short-paths"])
+            with self.assertRaises(SystemExit):
+                prep.main([str(self.survey), "--profiles-only", "--no-chat",
+                           "--no-install", "--no-short-paths"])
         self.assertNotIn("=== assembly ===", output.getvalue())
 
+    # The SystemExit now comes from the removed --profiles-only itself,
+    # not from its conflict with --assemble-live.
     def test_profiles_only_refuses_the_flag(self):
         with self.assertRaises(SystemExit):
             prep.main([str(self.survey), "--profiles-only", "--assemble-live"])
