@@ -501,7 +501,8 @@ def read_contract(which: str) -> str:
 ASSEMBLY_TOOLS = ("read_classification", "read_assembly_plan",
                   "describe_datasets", "measure_key", "explain_duplicates",
                   "compare_columns", "measure_link", "set_assembly_step",
-                  "set_merge_keep", "write_assembly_do", "run_assembly_do")
+                  "set_merge_keep", "write_assembly_do", "run_assembly_do",
+                  "read_duplicate_rules", "set_duplicate_rules")
 
 # The assembly verbs belong to harmonization-prep. A chat opened from the
 # readiness stage knows that stage exists and never starts its work:
@@ -1339,9 +1340,9 @@ GATED_TOOLS = frozenset({
     "convert_document", "split_pdf", "merge_pdfs", "apply_proposed_action",
     "promote_doc", "apply_label_proposals", "run_doc_check",
     "convert_nesstar_to_dta",
-    # The prep chat's gated verbs: three that write and the Stata run.
+    # The prep chat's gated verbs: four that write and the Stata run.
     "set_assembly_step", "set_merge_keep", "write_assembly_do",
-    "run_assembly_do",
+    "run_assembly_do", "set_duplicate_rules",
     # The code-change verbs: a pull request, and a merge on GitHub.
     "propose_code_change", "merge_code_change",
 })

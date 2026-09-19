@@ -51,10 +51,18 @@ The steps, in order:
      model, marks one relevant dataset the master; a dataset the model
      finds not relevant is X.
   9. A bounded agent session finds the unique ID key of each relevant
-     dataset. It asks first. The code then builds the assembly plan and
-     writes assembly.do. Python plans; Stata merges. After a typed yes
-     Stata runs assembly.do as a check run and the log gives the _merge
-     counts of each merge. You type what each merge keeps, and after one
+     dataset. It asks first. When no key is unique, it keeps the best key
+     it measured, and the uniqueness table shows that row FLAGGED. Then
+     the duplicate step, an agent with its own question, reads the nature
+     of the duplicates of each best key and submits rules the code
+     measures: drop the exact copies, add a visit or period column to
+     the key, keep the most complete row, or number the rows in dup_seq.
+     --duplicates-live answers yes and --no-duplicates answers no. Then
+     the key agent's session submits the join of each U dataset, measured
+     on the data after the rules. The code then builds the assembly plan
+     and writes assembly.do, with the rules in section 1.3. Python plans;
+     Stata merges. After a typed yes Stata runs assembly.do as a check
+     run and the log gives the _merge counts of each merge. You type what each merge keeps, and after one
      more typed yes Stata runs the final assembly.do and saves the
      assembled dataset in the survey's durable Work folder. Python saves
      no dataset. An X dataset gets no key search and is not merged.
@@ -1053,6 +1061,7 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
 # there now.
 ASSEMBLY_OUTPUTS = ("assembly-plan.json", "assembly-plan.md",
                     "unique-id-findings.json", "unique-id-findings.md",
+                    "duplicate-resolution.json", "duplicate-resolution.md",
                     "assembly.do", "assembled.dta")
 # The folder, under the durable prep folder, where Stata saves the
 # assembled dataset (stata_run.SAVE_FOLDERS). A test holds the two
@@ -1122,6 +1131,9 @@ def assembly_plan(*, enabled: bool, explicit: bool, backend: str | None,
         "columns of the dataset. The code measures each join with counts "
         "before it accepts it. A period slice the plan appends to the "
         "master needs no join.",
+        "  The joins come after the uniqueness table and the duplicate "
+        "step. When a best key leaves duplicates, the duplicate step asks "
+        "its own question before it spends anything.",
         "",
         *([f"The {not_relevant} dataset(s) the classification marked not "
            "relevant to GLD (X) get no key search and are not merged.", ""]
@@ -1152,6 +1164,85 @@ def assembly_plan(*, enabled: bool, explicit: bool, backend: str | None,
         "run asks again. Those questions spend nothing.",
     ]
     return ("run" if explicit else "ask"), lines, ""
+
+
+def duplicate_plan(*, enabled: bool, explicit: bool, backend: str | None,
+                   lines: list[str]) -> tuple[str, list[str], str]:
+    """What the duplicate step should do, and what to say first.
+
+    The contract of the other model steps: "skip", "ask" or "run", where
+    "run" means --duplicates-live was given by hand and that is already
+    the consent. ``lines`` are the step's own consent lines
+    (``duplicate_agent.consent_lines``).
+    """
+    if not enabled:
+        return "skip", ["--no-duplicates was given: no model call was made. "
+                        "Each best key keeps its duplicates, FLAGGED."], \
+            "--no-duplicates was given"
+    if backend is None:
+        return "skip", ["no model backend, so this step is skipped."], \
+            "no model backend"
+    return ("run" if explicit else "ask"), lines, ""
+
+
+def duplicates_row(result: dict) -> tuple[str, str] | None:
+    """The board row for the duplicate step, or None when no dataset kept
+    duplicates."""
+    found = result.get("duplicates") or {}
+    records = found.get("datasets") or []
+    if not records:
+        return None
+    resolved = [r for r in records if r.get("status") == "resolved"]
+    finding = (f"{len(records)} dataset(s) with duplicates; "
+               f"{len(resolved)} resolved by rules")
+    if resolved:
+        finding += ": " + "; ".join(
+            str(r["dataset"]) + " " + "+".join(
+                str(rule.get("rule")) for rule in r.get("rules") or [])
+            for r in resolved)
+    if len(resolved) < len(records):
+        finding += "; " + str(found.get("stop_reason") or "not resolved")
+    return ("ok" if len(resolved) == len(records) else "review"), finding
+
+
+def duplicate_callback(module, args: argparse.Namespace,
+                       backend: str | None):
+    """The duplicate step's question, as the callback assembly.run calls.
+
+    The callback gets the step's session. It asks the step's own question
+    (``duplicate_plan``), and returns the step's runner after a yes, or
+    None. --duplicates-live is the yes, --no-duplicates the no, and a run
+    with no person at the keyboard takes no. The reason for a None goes
+    to the session, so the screen says why the step did not run.
+    """
+    duplicates_live = getattr(args, "duplicates_live", None)
+
+    def duplicates(dsession):
+        """The duplicate step's own question, then its runner, or None."""
+        dup = module.duplicate_agent
+        action, lines, short = duplicate_plan(
+            enabled=duplicates_live is not False,
+            explicit=duplicates_live is True, backend=backend,
+            lines=dup.consent_lines(dsession, backend or ""))
+        if action == "ask":
+            approved = ask_to("run them", lines,
+                              "billable model calls: duplicates")
+            if not approved:
+                print("   skipped: not confirmed. No model call was made.")
+        else:
+            for line in lines:
+                print("   " + line if line else "")
+            approved = action == "run"
+        if not approved:
+            dsession.skip_reason = (
+                f"the duplicate step did not run ({short or 'not confirmed'}"
+                "), so no model call was made")
+            return None
+        # "company" is the World Bank gateway, the only model route.
+        return dup.build_runner("company", dup.TOOL_SCHEMAS,
+                                dsession.dispatch)
+
+    return duplicates
 
 
 def uniqueness_row(result: dict) -> tuple[str, str]:
@@ -1331,7 +1422,9 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
                             ask=ask, stata=stata, save_dir=save_dir,
                             reader=reader, session=session,
                             survey_root=survey, ui=ui,
-                            proposed_labels=proposed)
+                            proposed_labels=proposed,
+                            duplicates=duplicate_callback(module, args,
+                                                          backend))
     except Exception as exc:  # noqa: BLE001 - reported, never a crash
         print(f"   assembly FAILED: {type(exc).__name__}: {exc}")
         board_row("FAIL", "assembly", f"failed: {type(exc).__name__}")
@@ -1339,6 +1432,9 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
     module.render(result, ui)
     unique_mark, unique_finding = uniqueness_row(result)
     board_row(unique_mark, "uniqueness", unique_finding)
+    found = duplicates_row(result)
+    if found:
+        board_row(found[0], "duplicates", found[1])
     for error in result.get("errors") or []:
         print(f"   {error}")
     if stata is None and result.get("steps") \
@@ -1405,6 +1501,9 @@ def prep_agent_lines(prep_dir: Path) -> list[str]:
         "  assembly.do in Stata. Stata does not run a plan in which a",
         "  relevant dataset has no join. Stata does every merge and saves",
         "  the assembled dataset; Python saves no dataset.",
+        "  read_duplicate_rules shows the rules the duplicate step set, and",
+        "  set_duplicate_rules changes the rules of one dataset. Stata runs",
+        "  the rules before each dataset is used.",
         "  apply_label_proposals writes the variable labels you accept into",
         "  Work/harmonization-prep/labels/variable_labels.do, a do-file that",
         "  opens and saves no dataset.",
@@ -1534,6 +1633,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-assemble", dest="assemble_live",
                         action="store_false",
                         help="skip the assembly step; makes no model call")
+    parser.add_argument("--duplicates-live", dest="duplicates_live",
+                        action="store_true",
+                        help="run the duplicate step against the live model "
+                             "backend when a best key leaves duplicates. On "
+                             "by default, and it asks first because the "
+                             "calls are billable. Passing this flag IS the "
+                             "consent, so it does not ask")
+    parser.add_argument("--no-duplicates", dest="duplicates_live",
+                        action="store_false",
+                        help="skip the duplicate step; makes no model call, "
+                             "and each best key keeps its duplicates")
     parser.add_argument("--no-chat", action="store_true",
                         help="run the steps and stop; do not open the agent")
     parser.add_argument("--chat-only", action="store_true",
@@ -1552,13 +1662,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="the model route for the agent; the World Bank "
                              "gateway is the only one")
     parser.set_defaults(labels_live=None, classify_live=None,
-                        assemble_live=None, profile_live=None)
+                        assemble_live=None, profile_live=None,
+                        duplicates_live=None)
     args = parser.parse_args(argv)
     if args.chat_only and (args.profiles_only or args.no_chat):
         parser.error("--chat-only cannot be combined with --profiles-only or "
                      "--no-chat")
     if args.profiles_only and (args.labels_live or args.apply_proposed_labels
-                               or args.classify_live or args.assemble_live):
+                               or args.classify_live or args.assemble_live
+                               or args.duplicates_live):
         parser.error("--profiles-only cannot be combined with --labels-live, "
                      "--apply-proposed-labels, --classify-live or "
                      "--assemble-live")

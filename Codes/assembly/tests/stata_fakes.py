@@ -49,6 +49,9 @@ def fake_log(text: str, script: dict) -> tuple[str, str]:
       no_save      true: the save writes no file
       no_mkdir     true: a capture mkdir creates no folder, as when
                    Stata cannot create it
+      dup          {"<n>": {"ROWS": n, "RULE 1 DROPPED": n, "AFTER": n,
+                   "LEFT": n}}: the GLD_DUP counts of duplicate block n;
+                   without it the fake writes no GLD_DUP line
       runs         a list of dicts, one per run in order, each merged over
                    the script for that run (``script_for_run``); the last
                    one serves every later run. Real Stata counts a later
@@ -89,6 +92,19 @@ def fake_log(text: str, script: dict) -> tuple[str, str]:
                 continue
             value = (counts.get(number) or {}).get(kind, DEFAULTS[kind])
             out.append(f"GLD_STEP {number} {kind} {value}")
+            continue
+        found = re.match(r'display "GLD_DUP (\d+) (BEGIN|ROWS|AFTER|LEFT|'
+                         r'RULE \d+ DROPPED)', line)
+        if found:
+            # The counts of the duplicate rules, when the test scripted
+            # them in "dup": {"<n>": {"ROWS": n, "RULE 1 DROPPED": n,
+            # "AFTER": n, "LEFT": n}}. Unscripted, the fake writes none.
+            number, kind = found.group(1), found.group(2)
+            scripted = (script.get("dup") or {}).get(number)
+            if scripted is not None and kind == "BEGIN":
+                out.append(f"GLD_DUP {number} BEGIN")
+            elif scripted is not None and kind in scripted:
+                out.append(f"GLD_DUP {number} {kind} {scripted[kind]}")
             continue
         if line.startswith('display "GLD_MASTER ROWS'):
             out.append(f"GLD_MASTER ROWS {script.get('master_rows', 100)}")

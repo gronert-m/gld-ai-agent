@@ -172,12 +172,20 @@ def merges(result: dict) -> list[tuple]:
 
 
 class TestEveryDatasetGetsItsShare(unittest.TestCase):
-    """A master and eight U datasets, and a slow agent that takes 100
-    seconds and about seven requests for each dataset. The whole session
-    takes 900 seconds and more than 40 requests, past the old survey caps
-    of 600 seconds and 40 requests. Each dataset stays inside its own
-    share, so the agent reaches every dataset and the plan merges all
-    eight."""
+    """A master and eight U datasets, and a slow agent that takes 55
+    seconds a turn and about seven requests for each dataset. The whole
+    session takes 935 seconds and more than 40 requests, past the old
+    survey caps of 600 seconds and 40 requests. Each dataset stays inside
+    its own share, so the agent reaches every dataset and the plan merges
+    all eight.
+
+    CHANGED (2026-09-19, the duplicate step). The slow agent took 100
+    seconds, and each dataset had one turn. The keys and the joins are
+    now two phases around the uniqueness table and the duplicate step,
+    so each U dataset has two turns, one in each phase, and the master
+    one. The agent now takes 55 seconds a turn, so two turns stay inside
+    the share of 120 seconds, and the session still passes the old caps.
+    The assertions on the shares are unchanged."""
 
     @classmethod
     def setUpClass(cls):
@@ -187,7 +195,7 @@ class TestEveryDatasetGetsItsShare(unittest.TestCase):
             Path(cls._tmp.name), jf.build_eight, jf.EIGHT_ANSWER,
             lambda session: fakes.GreedySearch(
                 session, focused=True, explain=True, clock=clock,
-                seconds_per_turn=100), clock=clock)
+                seconds_per_turn=55), clock=clock)
         cls.result = cls.built["result"]
 
     @classmethod
@@ -213,7 +221,8 @@ class TestEveryDatasetGetsItsShare(unittest.TestCase):
         self.assertEqual(9, len(shares))
         for name, spent in shares.items():
             with self.subTest(dataset=name):
-                self.assertEqual(1, spent["turns"])
+                self.assertEqual(1 if name == "persons.dta" else 2,
+                                 spent["turns"])
                 self.assertLessEqual(spent["requests"],
                                      key_agent.REQUESTS_PER_DATASET)
                 self.assertLessEqual(spent["seconds"],
@@ -568,8 +577,16 @@ class TestAUWithNoJoinMakesThePlanIncomplete(unittest.TestCase):
         self.assertEqual("", self.result["saved"])
 
     def test_every_screen_and_file_names_it_with_the_reason(self):
+        """CHANGED (2026-09-19, the duplicate step). The uniqueness table
+        showed NO JOIN in its row. The joins now come after the
+        uniqueness table and the duplicate step, so its row says the join
+        comes after the duplicate step, and the joins table under the
+        step "joins" shows NO JOIN, with the same reason under it."""
         ui = self.built["ui"].text()
-        self.assertIn("health.dta | 0 | hhid line | NO JOIN", ui)
+        self.assertIn("health.dta | 0 | hhid line | after the duplicate "
+                      "step", ui)
+        self.assertIn("step: joins\ndataset name | join to the master\n"
+                      "health.dta | NO JOIN", ui)
         self.assertIn("health.dta has no join to the master: no join the "
                       "measurement accepts: hhid from persons.dta was "
                       "refused", ui)

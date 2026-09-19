@@ -450,9 +450,16 @@ class TestTheSuggestionSkipsARefusedJoin(unittest.TestCase):
         cls._tmp.cleanup()
 
     def test_the_extra_turn_does_not_suggest_the_refused_join(self):
+        """CHANGED (2026-09-19, the duplicate step). The suggestion reached
+        the model in the answer to submit_key. The joins now come in their
+        own phase after the duplicate step, so the answer to submit_key
+        names no join, and the suggestion reaches the model in the prompt
+        of the phase of the joins. The test reads the prompts and the
+        answers before the extra turn."""
         suggested = ("A suggestion from the code, not measured as a join "
                      "yet: hhid, from persons.dta")
-        answers = "\n".join(self.built["runner"].answers)
+        answers = "\n".join(self.built["runner"].answers
+                            + self.built["runner"].turns[:-1])
         self.assertIn(suggested, answers)
         extra = extra_prompt_of(self.built, "health.dta")
         self.assertIn("hhid from persons.dta was refused", extra)

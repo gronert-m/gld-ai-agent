@@ -17,6 +17,97 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-19: The best key is kept and flagged, and a duplicate step resolves its duplicates
+
+**Commit:** not committed yet. The hash is stamped in the push after the
+commit.
+
+**What changed.** Five things change.
+
+1. **The best key.** When no key the key agent measured is unique, the
+   dataset now keeps the **best key** it measured: the fewest duplicate
+   rows, then the fewest columns. Before, an agent that submitted no key
+   left the dataset with no key and 0 duplicates, and the uniqueness
+   table showed a green row. Now the row shows the key and its duplicate
+   rows, in yellow, marked FLAGGED, and `unique-id-findings` says the
+   same. The status stays "candidates measured, not unique". A dataset
+   with no measured key keeps its status and says why. The best key of a
+   dataset the agent never answered is measured once, before the
+   duplicate step, on the file as it is. The reports therefore keep the
+   duplicate count of that dataset. Before this, the same key was
+   measured a second time after the rules had removed the duplicates, and
+   `unique-id-findings` then said 0 duplicate cases and "unique primary
+   key confirmed" while `duplicate-resolution.md` in the same folder said
+   the dataset had duplicates and took a rule. The prep agent can now
+   change the rules of such a dataset.
+2. **The order of the steps.** The key agent now finds the keys first.
+   Then the uniqueness table shows them. Then the new **duplicate step**
+   runs. Then the key agent submits the join of each U dataset, measured
+   on the data after the duplicate rules. Then the plan and `assembly.do`
+   are built. The key agent's budget, its shares and its worst case do
+   not change, and a U dataset with no join still makes the plan
+   incomplete.
+3. **The duplicate step.** For each dataset whose best key leaves
+   duplicates, an agent reads the duplicates with counts only and decides
+   what they are: exact copies, a rotation panel, the same person who
+   answered twice, or different people who share a key. It submits
+   **duplicate rules**: drop the exact copies, add the visit or period
+   column to the key, keep the most complete row of each group, or
+   number the rows of each group in a new variable, `dup_seq`. A text
+   such as "NA" and a code labelled "Don't know" count as missing when
+   the agent names them, and a tie goes to the later interview date. The
+   code applies the rules to a copy in memory and accepts them only when
+   no duplicate of the **resolved key** remains. "Keep the most complete
+   row" is refused when a visit, round or period column varies inside the
+   groups, because that is a panel. Which column holds text is read from
+   the storage type the file itself gives, and not from the type the
+   reader hands to Python. Real GLD data is compressed, so a whole number
+   sits in a small column, and such a column comes back with the same
+   Python type a text column gets. The step counted such a column as
+   text: it wrote a text test for a number into `assembly.do` and Stata
+   stopped, it refused an interview date held as a whole number, and it
+   did not find a "Don't know" code there. The step asks its own question
+   before it spends anything. `--duplicates-live` answers yes, and
+   `--no-duplicates` answers no.
+4. **Stata runs the rules.** `assembly.do` applies the rules of each
+   dataset in section 1.3, right after the dataset is loaded, and writes
+   the rows each rule drops to the log. The screen shows Stata's counts
+   next to the tool's counts after each Stata run. The guard accepts
+   only the rule lines inside a rule block and refuses any other line
+   there. Outside a block, the guard refuses a rule line, but it does not
+   read the quoted paths. A survey under a folder named `duplicates`,
+   `_dup_old` or `GLD_DUP` therefore runs as any other survey. The guard
+   also reads Stata's Unicode variable names, such as `año` or a Thai
+   name, and a test proves it.
+5. **The screen, the reports and the prep agent.** A duplicates table
+   follows the uniqueness table, with the nature, the rules and the
+   duplicates left, and a note with the agent's reason. Then a joins
+   table follows. `duplicate-resolution.md` and `.json` go into
+   `Work/harmonization-prep`. The panel before each Stata run lists the
+   rules of each dataset and the rows they drop. In the prep agent,
+   `read_duplicate_rules` shows the rules, and `set_duplicate_rules`
+   changes the rules of one dataset after a typed yes, measured the same
+   way. The agent's counting tools now read each dataset after its rules.
+
+**Why it changed.** Angelo asked for it: "when there are duplicates, it
+just doesnt flag it, it just doesnt find a unique key. What we need to do
+is find the best unique key ... then identify the duplicates based on
+that ... Then that should be a different color like yellow not green",
+and "after the uniqueness table, and before the assembly we need to sort
+out the nature of the duplicates (this should use llm reasoning)".
+
+**What you will see differently.** A survey whose keys repeat now shows
+a yellow FLAGGED row with a key, where it showed a green row with no key.
+A new question comes before the duplicate step, and a duplicates table
+and a joins table come before the assembly table. The uniqueness table
+says "after the duplicate step" for the join of a U dataset. Two test
+fixtures keep a shorter key than before, because a longer key with the
+same duplicates is not the best key. The key agent now asks for the joins
+in the order the plan places them. On compressed data, which is the
+normal case, the rules now run in Stata and the interview date breaks a
+tie. Before this, Stata stopped with a type error, or the step refused
+the rule and left the duplicates in the assembled dataset.
+
 ## 2026-09-19: Every relevant dataset joins the master, on a join the key agent decides
 
 **Commit:** [1d09cee](https://github.com/gronert-m/gld-ai-agent/commit/1d09cee)

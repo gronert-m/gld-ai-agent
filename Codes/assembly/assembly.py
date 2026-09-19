@@ -11,9 +11,15 @@ saved from Python.
 
 The step runs in four parts.
 
-  1. THE KEYS AND THE JOINS. A bounded agent session proposes a key per
-     dataset and the code measures it. For every dataset marked U, the
-     same session submits the JOIN to the master: the master's columns =
+  1. THE KEYS, THE DUPLICATES AND THE JOINS. A bounded agent session
+     proposes a key per dataset and the code measures it. When no key is
+     unique, the record keeps the best key it measured. The uniqueness
+     table shows every key, and a key with duplicates is FLAGGED. Then the
+     duplicate step (``duplicate_agent.py``), an agent with its own
+     consent, reads the nature of the duplicates of each best key and
+     submits rules the code measures. After it, for every dataset marked
+     U, the key agent's session submits the JOIN to the master, measured
+     on the data after the rules: the master's columns =
      the dataset's columns, by position, with a one-line reason. The code
      measures each join with counts and accepts only 1:1, m:1 or 1:m. The
      agent never sees a value. Each dataset has its own share of
@@ -78,6 +84,7 @@ from pathlib import Path
 from typing import Any
 
 import dataset_classification as dc
+import duplicate_agent
 import key_agent
 import key_columns
 import key_tools
@@ -103,7 +110,7 @@ DATA_NAME = stata_run.DATA_NAME
 # current. Nothing writes it there now: Stata saves it one level down, in
 # the assembly folder.
 OUTPUT_NAMES = (JSON_NAME, MD_NAME, UNIQUE_ID_JSON_NAME, UNIQUE_ID_MD_NAME,
-                DO_NAME, DATA_NAME)
+                *duplicate_agent.OUTPUT_NAMES, DO_NAME, DATA_NAME)
 
 # What the plan expects one step to do to the row count.
 ONE_TO_ONE = "1:1"
@@ -549,6 +556,19 @@ def no_join_entry(name: str, record: dict | None) -> dict:
     else:
         reason = (f"its key step stopped with status {status}: "
                   + no_key_reason(record) + ". " if keyless else "")
+        if not keyless and not record.get("unique") \
+                and status == key_agent.NOT_UNIQUE:
+            # The best key repeats. The join may still hold, but the
+            # person reads why the key step did not end with a unique key.
+            tried = len({tuple(row.get("key") or []) for row
+                         in record.get("rejected") or []}
+                        | {tuple(record.get("key") or [])})
+            reason = (f"its key step ended with status {status}: the key "
+                      f"agent measured {tried} candidate key(s), none of "
+                      "them identifies its rows, and the best of them, "
+                      f"{' '.join(record.get('key') or [])}, leaves "
+                      f"{int(record.get('duplicates') or 0)} duplicate "
+                      "row(s). ")
         if attempts:
             reason += ("No join the measurement accepts: " + "; ".join(
                 key_agent.attempt_sentence(attempt) for attempt
@@ -784,6 +804,13 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
     excluded = {gone["dataset"] for gone in plan["not_relevant"]}
     records = [record for record in records
                if record["file"] not in excluded]
+    # A dataset whose duplicate rules were accepted is planned after its
+    # rules: its key is the resolved key (key_agent.effective_record).
+    # The reader must then be the one of the data after the rules.
+    resolved = {str(record["dataset"]): record["duplicate_resolution"]
+                for record in keys
+                if key_agent.resolution_of(record)}
+    keys = [key_agent.effective_record(record) for record in keys]
     by_key = {record["dataset"]: record for record in keys}
     master = str(classification.get("master") or "")
     if not master:
@@ -997,6 +1024,11 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
     plan["incomplete"] = bool(plan["no_join"])
 
     _carry_fixes(plan["steps"], reader)
+    if resolved:
+        # The rules of each dataset the plan reads, in the order of the
+        # do-file: the master first, then the input of each step.
+        plan["duplicate_rules"] = duplicate_agent.ordered_entries(
+            resolved, master, plan["steps"])
     return plan
 
 
@@ -1070,7 +1102,8 @@ def measure_plan(plan: dict, reader, keys: list[dict] | None = None
     master = str(plan.get("master") or "")
     if not master:
         return out
-    by_key = {str(record.get("dataset")): record for record in keys or []}
+    by_key = {str(record.get("dataset")): key_agent.effective_record(record)
+              for record in keys or []}
     steps = plan.get("steps") or []
     source_of: dict[str, str] = {}
     for column, _ in reader.columns(master):
@@ -1207,6 +1240,15 @@ def plan_fingerprint(plan: dict, keep: bool = True) -> str:
         # The same for the U datasets with no join.
         shape["no_join"] = sorted(str(gone.get("dataset"))
                                   for gone in plan["no_join"])
+    if plan.get("duplicate_rules"):
+        # The same for the duplicate rules: a changed rule changes what
+        # Stata keeps.
+        shape["duplicate_rules"] = [
+            {"dataset": entry.get("dataset"),
+             "key": list(entry.get("key") or []),
+             "rules": entry.get("rules") or [],
+             "resolved_key": list(entry.get("resolved_key") or [])}
+            for entry in plan["duplicate_rules"]]
     text = json.dumps(shape, sort_keys=True, default=str)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -1392,6 +1434,8 @@ def do_file_text(plan: dict, stata_dir: Path, save_dir: Path,
         f"* The master is {master}. Its key is "
         + (" ".join(plan.get("master_key") or []) or "(none)") + ".",
         f'use "`path_in_stata\'/{master}", clear',
+        *(duplicate_agent.do_lines(duplicate_agent.entry_of(plan, master))
+          if duplicate_agent.entry_of(plan, master) else []),
         f'display "GLD_MASTER ROWS " {_count("_N")}',
         "",
     ]
@@ -1404,7 +1448,8 @@ def do_file_text(plan: dict, stata_dir: Path, save_dir: Path,
                 and step["n"] == appends[-1]["n"] + 1:
             lines += ["* After the appends the key of the master is "
                       + " ".join(plan.get("append_key") or []) + ".", ""]
-        lines += _do_step(step)
+        lines += _do_step(step, duplicate_agent.entry_of(plan,
+                                                         step["input"]))
     for gone in plan.get("left_out") or []:
         lines += _comment_lines(left_out_sentence(gone))
     if plan.get("left_out"):
@@ -1683,8 +1728,13 @@ def _rename_command(renamed: list[tuple[str, str]]) -> str:
     return f"rename ({old}) ({new})"
 
 
-def _do_step(step: dict) -> list[str]:
-    """One step's comment and its Stata code, with its count lines."""
+def _do_step(step: dict, rules: dict | None = None) -> list[str]:
+    """One step's comment and its Stata code, with its count lines.
+
+    ``rules`` is the input's duplicate rules (``duplicate_agent.
+    entry_of``). A dataset with rules is prepared into a tempfile: it is
+    loaded, its rules run, and then it is appended or merged.
+    """
     left_key, _ = step_keys(step)
     keys = " ".join(left_key)
     number = step["n"]
@@ -1719,10 +1769,12 @@ def _do_step(step: dict) -> list[str]:
     for left in step.get("columns_not_filled") or []:
         lines.append("*   " + unfilled_column_sentence(step, left))
     lines.append(f'display "GLD_STEP {number} BEGIN"')
-    if fixes or both or renamed or dropped or unfilled:
+    if fixes or both or renamed or dropped or unfilled or rules:
         lines.append(f"tempfile using{number}")
         lines.append("preserve")
         lines.append(f'use "`path_in_stata\'/{step["input"]}", clear')
+        if rules:
+            lines += duplicate_agent.do_lines(rules)
         if dropped or unfilled:
             lines.append("drop " + " ".join(dropped + unfilled))
         if renamed:
@@ -2202,6 +2254,14 @@ def kept_duplicates_sentence(who: str, record: dict) -> str:
                                          or {})
     if reason:
         text += f" Of those, {reason}."
+    found = key_agent.resolution_of(record)
+    if found:
+        text += (" The duplicate step found: "
+                 + str(found.get("nature") or "a nature it did not name")
+                 + ". Its rules run in Stata before the dataset is used: "
+                 + duplicate_agent.rules_cell(found)
+                 + ". The resolved key is "
+                 + " ".join(found.get("resolved_key") or []) + ".")
     return text
 
 
@@ -2295,6 +2355,9 @@ def screen(plan: dict, outcome: dict | None,
                            "slices are appended in file name order.")
     if outcome and not outcome.get("ok") and not outcome.get("last_step"):
         master_said.append(failure_sentence(plan, outcome))
+    # By exception: a duplicate rule whose Stata count differs from the
+    # tool's, or a resolved key that still repeats in Stata.
+    master_said += duplicate_agent.stata_differences(plan, outcome)
     if not plan.get("steps"):
         # No step carries a note here, so the uniqueness work has to
         # speak for itself. Angelo asked for the duplicates that remain
@@ -2457,20 +2520,42 @@ def stata_lines(result: dict) -> list[str]:
         return [f"Stata FAILED in {kind}. "
                 + failure_sentence(_plan_view(result), outcome)]
     final = outcome.get("final") or {}
+    counted = duplicate_rule_lines(_plan_view(result), outcome)
     if outcome.get("saves"):
         return [f"Stata ran {DO_NAME} and saved the assembled dataset: "
                 f"{final.get('rows')} row(s) and {final.get('columns')} "
-                f"column(s).", f"saved: {outcome.get('saved')}"]
+                f"column(s).", f"saved: {outcome.get('saved')}", *counted]
     return [f"Stata ran {DO_NAME} as a check run: {final.get('rows')} "
             f"row(s) and {final.get('columns')} column(s). The check run "
-            "saves no dataset."]
+            "saves no dataset.", *counted]
+
+
+def duplicate_rule_lines(plan: dict, outcome: dict | None) -> list[str]:
+    """What Stata counted for each dataset's duplicate rules, one line
+    each: the rows each rule dropped, next to the tool's count, and the
+    duplicates the resolved key has left."""
+    lines = []
+    for entry in plan.get("duplicate_rules") or []:
+        counts = duplicate_agent.stata_counts(outcome, entry.get("n", 0))
+        if not counts:
+            continue
+        dropped = {int(rule.get("rule")): rule.get("dropped")
+                   for rule in counts.get("rules") or []}
+        parts = [f"{step['rule']} dropped {dropped.get(step['number'], '?')}"
+                 f" row(s) (the tool counted {step['rows_dropped']})"
+                 for step in entry.get("steps") or []]
+        lines.append(f"Duplicate rules of {entry['dataset']} in Stata: "
+                     + "; ".join(parts) + f". {counts.get('left', '?')} "
+                     "duplicate row(s) left on "
+                     + " ".join(entry.get("resolved_key") or []) + ".")
+    return lines
 
 
 def _plan_view(result: dict) -> dict:
     return {name: result.get(name) for name in (
         "master", "master_key", "append_key", "steps", "left_out", "reason",
         "shared_period_column", "period_order_read", "not_relevant",
-        "no_join", "incomplete")}
+        "no_join", "incomplete", "duplicate_rules")}
 
 
 def last_outcome(result: dict) -> dict | None:
@@ -2783,6 +2868,9 @@ def _candidate_combinations(record: dict) -> list[dict]:
 
 UNIQUE_ID_COLUMNS = ["dataset name", "duplicate cases", "unique ID",
                      "join to the master"]
+# What the uniqueness table says of a U dataset before the joins: the
+# key agent submits them after the duplicate step.
+JOIN_PENDING = "after the duplicate step"
 
 
 def join_cell(record: dict) -> str:
@@ -2798,6 +2886,8 @@ def join_cell(record: dict) -> str:
         return "appended to the master"
     if position != key_agent.USED:
         return ""
+    if record.get("join_pending"):
+        return JOIN_PENDING
     join = record.get("join")
     if not join or record.get("join_problem"):
         return "NO JOIN"
@@ -2808,7 +2898,8 @@ def join_cell(record: dict) -> str:
 
 def no_join_reason(record: dict) -> str:
     """Why one U key record has no join that fits, or ""."""
-    if record.get("position") != key_agent.USED:
+    if record.get("position") != key_agent.USED \
+            or record.get("join_pending"):
         return ""
     if record.get("join_problem"):
         return str(record["join_problem"])
@@ -2906,6 +2997,80 @@ def render_uniqueness(result: dict, ui: Any = None) -> None:
         if finding.get("join_problem"):
             ui.styled(f"   {finding['dataset']} has no join to the master: "
                       f"{finding['join_problem']}.", "yellow")
+
+
+JOIN_COLUMNS = ["dataset name", "join to the master"]
+
+
+def render_joins(result: dict, ui: Any = None) -> None:
+    """Show the join of each U dataset, after the duplicate step.
+
+    The joins are measured on the data after the duplicate rules. A U
+    dataset with no join that fits is NO JOIN in yellow, and a line under
+    the table gives the measured reason.
+    """
+    ui = ui or _ui()
+    rows = []
+    reasons = []
+    for record in result.get("keys") or []:
+        if record.get("position") != key_agent.USED:
+            continue
+        cell = join_cell(record)
+        style = "yellow" if cell == "NO JOIN" else "green"
+        rows.append([(str(record.get("dataset") or ""), style),
+                     (cell, style)])
+        why = no_join_reason(record)
+        if why:
+            reasons.append(f"{record.get('dataset')} has no join to the "
+                           f"master: {why}.")
+    if rows:
+        ui.flat_table(JOIN_COLUMNS, rows)
+    for line in reasons:
+        ui.styled(f"   {line}", "yellow")
+
+
+def duplicate_step(survey_id: str, reader, records: list[dict],
+                   roles: dict[str, str], duplicates, shown) -> dict:
+    """The duplicate step, between the uniqueness table and the joins.
+
+    For each dataset whose best key leaves duplicates, the agent reads
+    their nature and submits rules; the code accepts the rules only when
+    no duplicate of the resolved key remains. ``duplicates(session)``
+    asks the step's own consent and returns the runner, or None. Without
+    a runner nothing is sent, and each best key keeps its duplicates.
+    The screen shows the duplicates table and the agent's reasons.
+    """
+    if hasattr(shown, "step"):
+        shown.step("duplicates")
+    else:
+        shown.styled("=== duplicates ===", "bold cyan")
+    if not duplicate_agent.targets_of(records):
+        found = duplicate_agent.skipped_result(
+            records, duplicate_agent.NO_DUPLICATES, "", survey_id)
+        duplicate_agent.render(found, shown)
+        return found
+    session = duplicate_agent.DuplicateSession(reader, records, roles=roles)
+    runner = None
+    why = "no duplicate agent was given to this run, so no model call was made"
+    if duplicates is not None:
+        why = ("the duplicate step was not confirmed, so no model call was "
+               "made")
+        try:
+            runner = duplicates(session)
+        except Exception as exc:  # noqa: BLE001 - one line, never a crash
+            why = (f"the duplicate agent could not start: "
+                   f"{type(exc).__name__}")
+            runner = None
+    if runner is None:
+        status = (duplicate_agent.DECLINED if duplicates is not None
+                  else duplicate_agent.NOT_RUN)
+        found = duplicate_agent.skipped_result(
+            records, status, session.skip_reason or why, survey_id)
+    else:
+        found = duplicate_agent.run_duplicate_agent(session, runner,
+                                                    survey_id)
+    duplicate_agent.render(found, shown)
+    return found
 
 
 def write_unique_id_reports(result: dict, out_dir: Path) -> dict[str, Path]:
@@ -3071,6 +3236,9 @@ def write_reports(result: dict, out_dir: Path) -> dict[str, Path]:
     md_path.write_text(durable_text(_markdown(result)), encoding="utf-8")
     written["md"] = md_path
     written.update(write_unique_id_reports(result, out_dir))
+    if result.get("duplicates"):
+        written.update(duplicate_agent.write_reports(result["duplicates"],
+                                                     out_dir))
     return written
 
 
@@ -3241,6 +3409,9 @@ def stata_run_lines(plan: dict, do_path: Path, do_text: str, *,
                      f"on {key_cell(step)} ({step['expected']})"
                      + (f", keep {keep_text(keep)}"
                         if step["operation"] == "merge" and keep else ""))
+    rules = duplicate_agent.panel_lines(plan)
+    if rules:
+        lines += [""] + rules
     flagged = flag_lines(plan, keys)
     if flagged:
         lines += [""] + flagged
@@ -3253,6 +3424,9 @@ def stata_run_lines(plan: dict, do_path: Path, do_text: str, *,
         "  The raw Data folders are read-only for the run.",
         "  The log gives, for each merge, _merge == 1, _merge == 2, "
         "_merge == 3 and the rows after it. No data value is read.",
+        *(["  The log also gives, for each duplicate rule, the rows it "
+           "drops, and the duplicates the resolved key has left."]
+          if plan.get("duplicate_rules") else []),
     ]
     if save_path:
         lines += [f"  Stata saves the assembled dataset to "
@@ -3479,9 +3653,10 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
         caps: dict | None = None, vocabulary: dict | None = None,
         reader=None, session=None, survey_root: Path | None = None,
         ui: Any = None,
-        proposed_labels: dict[str, dict[str, str]] | None = None
-        ) -> dict[str, Any]:
-    """The whole step for one survey: the keys, the plan, the do-file, Stata.
+        proposed_labels: dict[str, dict[str, str]] | None = None,
+        duplicates=None) -> dict[str, Any]:
+    """The whole step for one survey: the keys, the duplicates, the joins,
+    the plan, the do-file, Stata.
 
     ``runner`` is any object with ``run_turn(text)``; the pipeline passes
     a chat runner and the tests pass a scripted fake.
@@ -3523,6 +3698,16 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
     join. When a U dataset has no join that fits, the status is
     "incomplete", Stata does not start, and the reports name the dataset
     with the measured reason.
+
+    The order of the work is the owner's: the keys (the key agent's
+    universes and keys, ``key_agent.PHASE_KEYS``), then the uniqueness
+    table, then the DUPLICATE STEP, then the joins of the U datasets
+    (``key_agent.PHASE_JOINS``, measured on the data after the rules),
+    then the plan and assembly.do. ``duplicates(session)`` gets the
+    duplicate step's session (``duplicate_agent.DuplicateSession``) and
+    returns its runner, or None when the step may not run: it asks the
+    step's own consent. Without it the step does not run, and each best
+    key keeps its duplicates, FLAGGED.
     """
     caps = dict(caps or {})
     out_dir = Path(out_dir)
@@ -3605,28 +3790,79 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
                         outside=[name for name in datasets
                                  if name not in relevant],
                         start=session_start(reader))
-    agent = key_agent.run_key_agent(
+    # 1. The keys. The joins wait for the duplicate step.
+    keyed = key_agent.run_key_agent(
         session, runner, survey_id,
         max_requests=caps.get("max_requests"),
-        max_turns=caps.get("max_turns"))
-    result["agent"] = {k: v for k, v in agent.items() if k != "datasets"}
-    result["keys"] = agent["datasets"]
-    result["errors"] = list(agent.get("errors") or [])
+        max_turns=caps.get("max_turns"), phase=key_agent.PHASE_KEYS)
+    result["keys"] = keyed["datasets"]
+    result["errors"] = list(keyed.get("errors") or [])
 
-    # Key finding is its own visible stage. Publish and show it before the
-    # plan is built, assembly.do is written, or Stata is allowed to run.
+    # 2. The uniqueness table. Key finding is its own visible stage.
+    # Publish and show it before the duplicate step, the joins, the plan,
+    # assembly.do and Stata.
     write_unique_id_reports(result, out_dir)
     shown = ui or _ui()
     render_uniqueness(result, shown)
+
+    # 3. The duplicate step, with its own consent.
+    found = duplicate_step(survey_id, reader, keyed["datasets"], roles,
+                           duplicates, shown)
+    result["duplicates"] = duplicate_agent.report(found)
+    duplicate_agent.write_reports(found, out_dir)
+    done = duplicate_agent.resolutions(found)
+    work = (duplicate_agent.ResolvedReader(reader, {
+        name: duplicate_agent.plan_entry(record)
+        for name, record in done.items()}) if done else reader)
+    session.apply_resolutions(
+        {str(record["dataset"]): record
+         for record in found.get("datasets") or []},
+        reader=work, start=session_start(work))
+
+    # 4. The joins of the U datasets, measured on the data after the rules.
+    # A model that failed in the phase of the keys is not asked again.
+    session.phase = key_agent.PHASE_JOINS
+    if keyed.get("status") == "failed":
+        agent = key_agent.close_session(session, runner, dict(
+            keyed, datasets=[], phase=key_agent.PHASE_JOINS))
+    else:
+        agent = key_agent.run_key_agent(
+            session, runner, survey_id,
+            max_requests=caps.get("max_requests"),
+            max_turns=caps.get("max_turns"), phase=key_agent.PHASE_JOINS)
+        agent["errors"] = list(keyed.get("errors") or []) \
+            + list(agent.get("errors") or [])
+    # The session's work is done. A caller that reuses the session, as
+    # the prep chat's tests do, measures and submits as in one session.
+    session.phase = key_agent.PHASE_BOTH
+    agent["turns"] = session.turns_used
+    agent["phases"] = {
+        "keys": {name: keyed.get(name) for name in (
+            "turns", "stop_reason", "status", "extra_turns")},
+        "joins": {name: agent.get(name) for name in (
+            "turns", "stop_reason", "status", "extra_turns")}}
+    result["agent"] = {k: v for k, v in agent.items() if k != "datasets"}
+    result["keys"] = agent["datasets"]
+    result["errors"] = list(agent.get("errors") or [])
+    if session.join_datasets():
+        if hasattr(shown, "step"):
+            shown.step("joins")
+        else:
+            shown.styled("=== joins ===", "bold cyan")
+        render_joins(result, shown)
     if hasattr(shown, "step"):
         shown.step("assembly")
     else:
         shown.styled("=== assembly ===", "bold cyan")
 
+    # 5. The plan and assembly.do, on the data after the rules.
+    reader = work
     order = [record["dataset"] for record
              in sorted(agent["datasets"], key=_merge_order)]
-    links = key_agent.find_links(reader, agent["datasets"], roles,
-                                 documented,
+    # The links read each key as the joins read it: after the rules.
+    links = key_agent.find_links(reader, [key_agent.effective_record(record)
+                                          for record in agent["datasets"]],
+                                 roles, documented,
                                  str(classification.get("master") or ""),
                                  order)
     result["links"] = links
@@ -3676,6 +3912,16 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
             rows, notes = screen(plan, check, agent["datasets"])
             shown.styled(f"   {title}", "dim")
             shown.flat_table(COLUMNS, table_cells(rows), justify=JUSTIFY)
+            counted = duplicate_agent.stata_rows(plan, check)
+            if counted:
+                # The Stata counts of each duplicate rule, next to the
+                # tool's counts, from the GLD_DUP lines of the log.
+                shown.styled("   The duplicate rules, as Stata counted "
+                             "them:", "dim")
+                shown.flat_table(duplicate_agent.STATA_COLUMNS, counted,
+                                 justify={"rows the tool drops": "right",
+                                          "rows Stata dropped": "right",
+                                          "duplicates Stata left": "right"})
             if notes:
                 shown.footnotes(f"Notes ({len(notes)})", notes)
 
@@ -3726,6 +3972,10 @@ def _copy_plan(plan: dict, result: dict) -> None:
     result["reason"] = plan["reason"]
     result["shared_period_column"] = plan["shared_period_column"]
     result["period_order_read"] = plan["period_order_read"]
+    if plan.get("duplicate_rules"):
+        result["duplicate_rules"] = plan["duplicate_rules"]
+    else:
+        result.pop("duplicate_rules", None)
 
 
 def needs_review(result: dict) -> str:
@@ -3746,7 +3996,8 @@ def needs_review(result: dict) -> str:
     if renamed:
         problems.append(f"{len(renamed)} step(s) joined on key columns "
                         "that carry another name in the using file")
-    duplicated = [k for k in result.get("keys") or [] if k.get("duplicates")]
+    duplicated = [k for k in result.get("keys") or [] if k.get("duplicates")
+                  and not key_agent.resolution_of(k)]
     if duplicated:
         problems.append(f"{len(duplicated)} dataset(s) still duplicated "
                         "after the best key")

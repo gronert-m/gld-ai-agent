@@ -199,7 +199,15 @@ class TestTheStageRule(unittest.TestCase):
     def test_the_prep_stage_reaches_each_one(self):
         """Every new name reaches its own method in prep_tools, through
         the chat's own dispatch. The keyboard says no, so the three write
-        verbs reach their gate and stop there."""
+        verbs reach their gate and stop there.
+
+        CHANGED (2026-09-19, the duplicate step). set_duplicate_rules is
+        a new gated verb. No dataset of this fixture keeps a duplicate on
+        its key, so the tool has nothing to change and refuses before it
+        asks: the test expects "Nothing changed" from it, and one prompt
+        fewer than the gated names. tests/test_duplicate_step.py reaches
+        its gate on a dataset with duplicates, with a no and with a
+        yes."""
         from unittest import mock
 
         _, dispatch = self.tools("prep")
@@ -228,9 +236,12 @@ class TestTheStageRule(unittest.TestCase):
                 self.assertNotEqual(rc.PREP_STAGE_REPLY, answer, name)
                 self.assertNotIn("unknown tool", answer, name)
                 self.assertNotIn("tool " + name + " failed", answer, name)
-                if name in prep_tools.GATED_NAMES:
+                if name == "set_duplicate_rules":
+                    self.assertIn("Nothing changed", answer, name)
+                elif name in prep_tools.GATED_NAMES:
                     self.assertIn("did not confirm", answer, name)
-        self.assertEqual(len(prep_tools.GATED_NAMES), len(keyboard.prompts))
+        self.assertEqual(len(prep_tools.GATED_NAMES) - 1,
+                         len(keyboard.prompts))
 
     def test_the_prep_prompt_names_the_tables_and_the_rules(self):
         """CHANGED (2026-09-18, key report). The phrase "sampling and

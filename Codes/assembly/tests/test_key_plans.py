@@ -264,10 +264,16 @@ PLANS_AT_6FA9853 = {
              "person"],
         ],
     },
+    # CHANGED (2026-09-19, the best key). The scripted agent measured
+    # hhid, then hhid region, and neither is unique. The two leave the
+    # same duplicate rows, and the owner's rule keeps the best key: the
+    # fewest duplicate rows, then the fewest columns. So the key of
+    # people.dta is hhid, and the master key and the key after the
+    # appends follow it. The merge of hh.dta does not change.
     "DUPLICATED_MASTER": {
         "master": "people.dta",
-        "master_key": ["hhid", "region"],
-        "append_key": ["hhid", "region"],
+        "master_key": ["hhid"],
+        "append_key": ["hhid"],
         "steps": [
             ["merge", "hh.dta", ["hhid"], ["hhid"], "m:1", None],
         ],
@@ -275,19 +281,24 @@ PLANS_AT_6FA9853 = {
         "no_join": [],
         "keys": [
             ["hh.dta", ["hhid"], "unique_primary_key_found", "household"],
-            ["people.dta", ["hhid", "region"],
+            ["people.dta", ["hhid"],
              "candidates_measured_not_unique", "household"],
         ],
     },
+    # CHANGED (2026-09-19, the best key). The scripted agent grew the key
+    # to psu hhno line month region, and no set is unique. month and
+    # region split nothing, so psu hhno line leaves the same 40
+    # duplicate rows with fewer columns. The owner's rule keeps the best
+    # key: the fewest duplicate rows, then the fewest columns.
     "EXPLAINED": {
         "master": "roster.dta",
-        "master_key": ["psu", "hhno", "line", "month", "region"],
-        "append_key": ["psu", "hhno", "line", "month", "region"],
+        "master_key": ["psu", "hhno", "line"],
+        "append_key": ["psu", "hhno", "line"],
         "steps": [],
         "left_out": [],
         "no_join": [],
         "keys": [
-            ["roster.dta", ["psu", "hhno", "line", "month", "region"],
+            ["roster.dta", ["psu", "hhno", "line"],
              "candidates_measured_not_unique", "person"],
         ],
     },
@@ -585,7 +596,14 @@ class TestTheFixturesPlanAsAt6fa9853(unittest.TestCase):
         CHANGED (2026-09-19). The path ended in submit_key. A U dataset
         now also submits its join after its key, so the path holds the
         submit_key step, and every step after it is a submit_join step.
-        The test finds the last submit_key and checks both."""
+        The test finds the last submit_key and checks both.
+
+        CHANGED (2026-09-19, the best key). When no measured key is
+        unique, the record keeps the best key the agent measured, which
+        can be shorter than the one it submitted. The submission then
+        stays in submitted_key, and the kept key is one the path
+        measured. The test checks the submission against the last
+        submit_key in that case."""
         checked = 0
         for name, result in self.results.items():
             for record in result["keys"]:
@@ -597,7 +615,15 @@ class TestTheFixturesPlanAsAt6fa9853(unittest.TestCase):
                     keyed = [step for step in path
                              if step["tool"] == "submit_key"]
                     self.assertTrue(keyed)
-                    self.assertEqual(record["key"], keyed[-1]["columns"])
+                    if record.get("chosen_by_code"):
+                        self.assertEqual(record["submitted_key"],
+                                         keyed[-1]["columns"])
+                        self.assertIn(record["key"],
+                                      [step["columns"] for step in path
+                                       if step["tool"] == "measure_key"])
+                    else:
+                        self.assertEqual(record["key"],
+                                         keyed[-1]["columns"])
                     after = path[path.index(keyed[-1]) + 1:]
                     self.assertTrue(all(step["tool"] == "submit_join"
                                         for step in after))

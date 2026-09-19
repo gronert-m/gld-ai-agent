@@ -66,7 +66,12 @@ JOINS = re.compile(r"(?:\.merge\s*\(|\bconcat\s*\(|\.append\s*\(\s*other)")
 CONVERTER = "Codes/tools/nesstar.py"
 
 # The modules of the assembly step and of the prep command.
+# CHANGED (2026-09-19, the duplicate step): duplicate_agent.py joins the
+# list. It applies the duplicate rules in memory to count them, and the
+# grep holds that it merges and stacks no frame either. The list grows;
+# no module leaves it.
 ASSEMBLY_MODULES = ("Codes/assembly/assembly.py",
+                    "Codes/assembly/duplicate_agent.py",
                     "Codes/assembly/prep_tools.py",
                     "Codes/assembly/stata_run.py",
                     "Codes/readiness/run_harmonization_prep.py",

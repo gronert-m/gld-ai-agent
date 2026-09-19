@@ -631,6 +631,11 @@ class TestTheStataRun(unittest.TestCase):
         self.assertIn("| 50 | 0 | 250 | 300 | 1 3 |", markdown)
 
     def test_the_screen_shows_the_check_run_before_the_questions(self):
+        """CHANGED (2026-09-19, the duplicate step). The check run was the
+        second table, right after the uniqueness table. The joins now come
+        after the duplicate step and have their own table, so the check
+        run is the third table: the uniqueness table, the joins table,
+        then the check run."""
         ui = RecordingUI()
         self.fake = stata_fakes.InProcessStata(self.root / "fake",
                                                FOUR_COUNTS)
@@ -638,7 +643,8 @@ class TestTheStataRun(unittest.TestCase):
                  fixtures.CLASSIFICATION_ANSWER, stata=self.fake,
                  keeps=("1 3", "3"), ui=ui)
         self.assertEqual(assembly.UNIQUE_ID_COLUMNS, ui.tables[0][0])
-        columns, cells, _, _ = ui.tables[1]
+        self.assertEqual(assembly.JOIN_COLUMNS, ui.tables[1][0])
+        columns, cells, _, _ = ui.tables[2]
         self.assertEqual(["step", "operation", "input", "key", "_merge==1",
                           "_merge==2", "_merge==3", "rows after", "keep",
                           "note"], columns)
@@ -1651,7 +1657,12 @@ class TestTheBoundary(unittest.TestCase):
 
     def test_the_result_carries_counts_and_names_only(self):
         """CHANGED. The last assertion read that the pandas run held no
-        frame. There is no pandas run; the Stata records hold counts."""
+        frame. There is no pandas run; the Stata records hold counts.
+
+        CHANGED (2026-09-19, the duplicate step). A Stata record may now
+        hold "duplicates": the counts of the GLD_DUP lines of the log,
+        the rows each duplicate rule dropped. Counts only, so the list of
+        allowed fields grows by that one name."""
         text = json.dumps(self.result, default=str)
         self.assertNotIn(fixtures.SENTINEL_TEXT, text)
         self.assertNotIn(str(fixtures.SENTINEL_NUMBER), text)
@@ -1662,7 +1673,8 @@ class TestTheBoundary(unittest.TestCase):
                 "refused", "master_rows", "steps", "final", "not_unique",
                 "last_step", "saved", "log", "do_sha256",
                 "changed_outside_work", "readonly_applied", "error",
-                "plan_fingerprint", "shape_fingerprint", "keeps", "at_utc"},
+                "plan_fingerprint", "shape_fingerprint", "keeps", "at_utc",
+                "duplicates"},
                 sorted(record))
 
 

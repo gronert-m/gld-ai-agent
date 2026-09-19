@@ -136,7 +136,15 @@ class TestTheSearch(unittest.TestCase):
         the accurate status is "candidates_measured_not_unique": a key
         was measured, and none identifies the rows. The owner's
         specification forbids a status that hides what was measured.
-        The rest of the test is unchanged."""
+        The rest of the test is unchanged.
+
+        CHANGED (2026-09-19, the best key). The key was empty. When no
+        key the agent measured is unique, the record now keeps the best
+        one it measured, so the key is region, with its duplicates, and
+        the status stays candidates_measured_not_unique. The session's
+        status was "incomplete", because a dataset had no key. Every
+        dataset has a key now, one of them with duplicates, so the status
+        is "done", as it was for a submitted key that repeats."""
         session = session_for(fixtures.stata_dir(self.four))
         runner = fakes.GreedySearch(
             session, order={"hh.dta": ["region"]},
@@ -145,8 +153,10 @@ class TestTheSearch(unittest.TestCase):
         found = {r["dataset"]: r for r in result["datasets"]}
         self.assertEqual("candidates_measured_not_unique",
                          found["hh.dta"]["status"])
-        self.assertEqual([], found["hh.dta"]["key"])
-        self.assertEqual("incomplete", result["status"])
+        self.assertEqual(["region"], found["hh.dta"]["key"])
+        self.assertGreater(found["hh.dta"]["duplicates"], 0)
+        self.assertEqual([], found["hh.dta"]["submitted_key"])
+        self.assertEqual("done", result["status"])
         for name in ("persons_jan.dta", "persons_feb.dta", "educ.dta"):
             self.assertTrue(found[name]["unique"], name)
 

@@ -128,6 +128,40 @@ once in a dataset. It is what identifies a row. Nothing in a file says
 which columns those are, so the assembly step measures the candidates of
 the **identification universe** and keeps the counts.
 
+**Best key.** The key a dataset keeps when no key the key agent measured
+is unique: the one with the fewest duplicate rows, then the fewest
+columns. The uniqueness table shows it yellow and FLAGGED, with its
+duplicate rows.
+
+**Duplicate step.** The step between the uniqueness table and the joins.
+For each dataset whose **best key** leaves duplicates, an agent reads
+the nature of the duplicates with counts only and submits **duplicate
+rules**. It asks its own question before it spends anything.
+
+**Duplicate rules.** What the duplicate step sets for one dataset, in
+order: `drop_exact` drops the rows that repeat another row in every
+column; `add_to_key` adds a date, visit, round or period column to the
+key (a rotation panel); `keep_most_complete` keeps the row with the most
+non-missing values in each group (the same person answered twice);
+`add_sequence` numbers the rows in **dup_seq** (different people share a
+key). The code accepts them only when no duplicate of the **resolved
+key** remains. Stata runs them in `assembly.do`, section 1.3, before the
+dataset is used.
+
+**Resolved key.** The key of a dataset after its duplicate rules: the
+best key, with the columns `add_to_key` adds and with `dup_seq`. The
+joins and the plan read it.
+
+**dup_seq.** The variable `add_sequence` makes: 1 for a row whose key is
+unique, and 1, 2, 3 inside a group of rows that share a key, in the order
+of the file. It joins the key.
+
+**Storage type.** How Stata holds one column in the file: `byte`, `int`,
+`long`, `float` or `double` for a number, and `str1` to `str2045` or
+`strL` for text. The duplicate step reads it to decide which column holds
+text, because a compressed number column and a text column reach Python
+with the same type.
+
 **Identification universe.** The variables of one dataset that identify
 or locate a record in the sample design: the sampling unit, the stratum,
 the area type (municipal or non-municipal, urban or rural) when the

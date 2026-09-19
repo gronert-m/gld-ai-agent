@@ -241,7 +241,23 @@ after its removal on 2026-09-18.
    folder when it is missing. `assembly.do` creates it too, so you can
    run the file by hand in Stata. Python saves no dataset.
    `--assemble-live` authorizes the model calls; `--no-assemble` skips
-   the step. An `X` dataset gets no key search and is not merged; the
+   the step.
+   When no key of a dataset is unique, the key record keeps the best key
+   the agent measured, and the uniqueness table shows that row yellow
+   and FLAGGED with its duplicate count. Then the **duplicate step**
+   asks its own question: an agent reads the nature of the duplicates of
+   each best key with counts only, and submits rules the code measures:
+   drop the exact copies, add a visit or period column to the key (a
+   rotation panel), keep the most complete row (the same person answered
+   twice), or number the rows in `dup_seq` (different people share a
+   key). The screen shows a duplicates table after the uniqueness table,
+   and `duplicate-resolution.md` and `.json` go into
+   `Work/harmonization-prep`. `--duplicates-live` authorizes the calls;
+   `--no-duplicates` skips the step, and a run with no person at the
+   keyboard takes no. The joins come after the duplicate step, measured
+   on the data after the rules, and Stata runs the rules in
+   `assembly.do`, section 1.3, before each dataset is used.
+   An `X` dataset gets no key search and is not merged; the
    plan and `assembly.do` show it as "not relevant to GLD (X): <reason>".
    The key agent's view shows the proposed labels with the same mark as
    the classification. See `Codes/assembly/README.md`.
@@ -251,10 +267,12 @@ after its removal on 2026-09-18.
    assembly plan, it measures a key or compares a column for free and
    silently, and it can change the plan, set the join of a `U` dataset
    that has none or put an `X` dataset back as `U` with
-   `set_assembly_step restore`, set a keep rule, refresh
-   `assembly.do` and run it in Stata. A keep rule set before Stata
+   `set_assembly_step restore`, set a keep rule, change the duplicate
+   rules of a dataset with `set_duplicate_rules`, refresh
+   `assembly.do` and run it in Stata. `read_duplicate_rules` shows the
+   rules, and every counting tool reads each dataset after its rules. A keep rule set before Stata
    counted its merge never reaches a save: the next Stata run only
-   counts. Each of those four prints the exact
+   counts. Each of those five prints the exact
    change or run and waits for a typed yes at the keyboard, and each one
    goes into the prep log, `Work/harmonization-prep/prep_log.jsonl`. Nothing is deleted. The master is chosen by a rule in the
    code, and the agent cannot change it in the session. When you ask for

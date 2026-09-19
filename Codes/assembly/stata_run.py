@@ -16,6 +16,16 @@ be read without reading a data row:
     GLD_STEP <k> ROWS <n>               the rows after the append or merge
     GLD_STEP <k> KEPT <n>               the rows after the keep rule
     GLD_FINAL ROWS <n> COLUMNS <m>      the assembled dataset
+    GLD_DUP <d> BEGIN                   the duplicate rules of dataset d
+    GLD_DUP <d> ROWS <n>                its rows before the rules
+    GLD_DUP <d> RULE <i> DROPPED <n>    the rows rule i dropped
+    GLD_DUP <d> AFTER <n>               its rows after the rules
+    GLD_DUP <d> LEFT <n>                the duplicates its resolved key has
+
+The duplicate rules sit in blocks from the BEGIN line to the LEFT line.
+The guard accepts only the lines ``duplicate_agent.do_lines`` writes
+inside a block, and refuses a duplicate rule line outside one
+(``duplicate_agent.block_problems``).
 
 A line is read only when it matches one of these forms in full, from the
 first character. A listing, a table or a value that Stata prints never
@@ -70,6 +80,8 @@ _STEP = re.compile(r"GLD_STEP (\d+) (BEGIN|APPEND|MERGE1|MERGE2|MERGE3|"
                    r"ROWS|KEPT)(?: (\d+))?")
 _MASTER = re.compile(r"GLD_MASTER ROWS (\d+)")
 _FINAL = re.compile(r"GLD_FINAL ROWS (\d+) COLUMNS (\d+)")
+_DUP = re.compile(r"GLD_DUP (\d+) (?:(BEGIN)|(ROWS|AFTER|LEFT) (-?\d+)|"
+                  r"RULE (\d+) DROPPED (-?\d+))")
 # Stata's r(459) message of a merge. The word "data" after "master" or
 # "using" is left out on purpose: Stata can wrap it onto the next line.
 _NOT_UNIQUE = re.compile(
@@ -262,7 +274,9 @@ def parse_log(text: str) -> dict[str, Any]:
     out: dict[str, Any] = {"master_rows": None, "steps": {}, "final": None,
                            "r_codes": r_codes(text),
                            "error_lines": error_lines(text),
-                           "not_unique": None, "last_step": None}
+                           "not_unique": None, "last_step": None,
+                           "duplicates": []}
+    blocks: dict[int, dict[str, Any]] = {}
     for raw in text.splitlines():
         line = raw.rstrip()
         match = _STEP.fullmatch(line)
@@ -280,11 +294,22 @@ def parse_log(text: str) -> dict[str, Any]:
         if match:
             out["master_rows"] = int(match.group(1))
             continue
+        match = _DUP.fullmatch(line)
+        if match:
+            block = blocks.setdefault(int(match.group(1)),
+                                      {"n": int(match.group(1)), "rules": []})
+            if match.group(3):
+                block[match.group(3).lower()] = int(match.group(4))
+            elif match.group(5):
+                block["rules"].append({"rule": int(match.group(5)),
+                                       "dropped": int(match.group(6))})
+            continue
         match = _FINAL.fullmatch(line)
         if match:
             out["final"] = {"rows": int(match.group(1)),
                             "columns": int(match.group(2))}
     out["not_unique"] = not_unique(text)
+    out["duplicates"] = [blocks[number] for number in sorted(blocks)]
     return out
 
 
@@ -355,11 +380,24 @@ def code_to_run(do_text: str, *, stata_dir: Path | str | None = None,
                 start -= 1
             lines = lines[:start] + lines[at:]
     code = "\n".join(line for line in lines if line != FINAL_SAVE)
+    rules = _duplicate_block_problems(code)
+    if rules:
+        return "", ("the guard refuses assembly.do:\n" + "\n".join(
+            f"  {problem}" for problem in rules))
     flagged = stata_exec.lint(code)
     if flagged:
         return "", ("the guard refuses assembly.do:\n" + "\n".join(
             f"  line {flag['line']}: {flag['reason']}" for flag in flagged))
     return code + "\n", ""
+
+
+def _duplicate_block_problems(code: str) -> list[str]:
+    """The duplicate rule lines the guard refuses (see the module text)."""
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    import duplicate_agent  # noqa: PLC0415 - it imports this module's peers
+
+    return duplicate_agent.block_problems(code)
 
 
 def folder_refusal(do_text: str, stata_dir: Path | str | None,
@@ -408,7 +446,7 @@ def run_do_file(stata, do_text: str, *, save_to: Path | None = None,
         "ok": False, "saves": bool(save_to), "exit": None, "r_codes": [],
         "error_lines": [], "timed_out": False, "refused": "",
         "master_rows": None, "steps": [], "final": None, "not_unique": None,
-        "last_step": None, "saved": "", "log": "",
+        "last_step": None, "saved": "", "log": "", "duplicates": [],
         "do_sha256": hashlib.sha256(do_text.encode("utf-8")).hexdigest(),
         "changed_outside_work": [], "readonly_applied": None,
         "error": "",
@@ -448,7 +486,7 @@ def run_do_file(stata, do_text: str, *, save_to: Path | None = None,
             text = ""
     parsed = parse_log(text)
     for name in ("master_rows", "final", "r_codes", "error_lines",
-                 "not_unique", "last_step"):
+                 "not_unique", "last_step", "duplicates"):
         outcome[name] = parsed[name]
     # A list and not a dict keyed by number, so the counts read the same
     # after the report goes through JSON.

@@ -74,9 +74,29 @@ The universe comes from the model's own turns in the same session, so it
 adds no paid call.
 
 A dataset the agent cannot solve does not stop the rest. Its record says
-what was tried and what the duplicates were. A U dataset with no join
-makes the plan INCOMPLETE, and the plan names it with the measured reason
-of each attempt. The record's status says exactly what happened:
+what was tried and what the duplicates were. When no key it measured is
+unique, the record keeps the BEST key it measured inside the
+identification universe with no block: the fewest duplicate rows, then
+the fewest columns. The status stays candidates_measured_not_unique, and
+the record holds the key, its duplicate rows and its groups, so the
+uniqueness table shows the row FLAGGED and the duplicate step can read
+the duplicates.
+
+The session runs in TWO PHASES when a duplicate step sits between the
+keys and the joins (``run_key_agent(phase=...)``). In the phase
+PHASE_KEYS the model submits the universes and the keys, and submit_join
+answers that the joins come later. The code then shows the uniqueness
+table, and the duplicate step (``duplicate_agent``) resolves the
+duplicates of the best keys. ``KeySession.apply_resolutions`` gives the
+session the data after the rules and the resolved keys. In the phase
+PHASE_JOINS the model submits the join of each U dataset, measured on the
+resolved data. The shares, the ceilings and the turn count run over both
+phases, so the worst case a person approved still holds. PHASE_BOTH is
+the one session of stage B, with the keys and the joins together.
+
+A U dataset with no join makes the plan INCOMPLETE, and the plan names it
+with the measured reason of each attempt. The record's status says exactly
+what happened:
 
   * unique_primary_key_found: the submitted key identifies every row;
   * candidates_measured_not_unique: keys were measured and none of them
@@ -236,6 +256,8 @@ How to work:
 6. Call submit_key for EVERY dataset, also when no key is unique.
 7. Call submit_join for EVERY dataset marked U. Without it the plan is
    incomplete, and Stata does not run it.
+
+The joins may come in a second phase.
 
 FLAGS AND BLOCKS. The rule in the opening message lists them. A flag is
 advice and never stops a column. Test the design variables first. When a
@@ -489,6 +511,17 @@ KEY_STATUSES = (UNIQUE_KEY, NOT_UNIQUE, NO_UNIVERSE, NO_CANDIDATE,
 # the block on fractional values. No rule adds an entry.
 FROM_MODEL = "model"
 FROM_PERSON = "person"
+# A column the duplicate step added to a resolved key: a visit or period
+# column of add_to_key, or dup_seq of add_sequence.
+FROM_DUPLICATE_STEP = "duplicate step"
+
+# The phases of one session. PHASE_BOTH is one session with the keys and
+# the joins. PHASE_KEYS and PHASE_JOINS split it around the uniqueness
+# table and the duplicate step.
+PHASE_BOTH = "both"
+PHASE_KEYS = "keys"
+PHASE_JOINS = "joins"
+PHASES = (PHASE_BOTH, PHASE_KEYS, PHASE_JOINS)
 
 # What a proposed link says happened. unsafe_many_to_many and
 # no_value_overlap are measured blocks: such a join is never made.
@@ -536,6 +569,38 @@ def key_status(record: dict | None) -> str:
     if status == "no_key_found":
         return NOT_UNIQUE if record.get("rejected") else NOT_MEASURED
     return _OLD_STATUS.get(status, status or NOT_MEASURED)
+
+
+def resolution_of(record: dict | None) -> dict | None:
+    """The accepted duplicate rules of one key record, or None."""
+    found = (record or {}).get("duplicate_resolution") or None
+    if found and found.get("status") == "resolved" and found.get("rules"):
+        return found
+    return None
+
+
+def effective_record(record: dict | None) -> dict:
+    """The key record as the joins and the plan read it.
+
+    A dataset whose duplicate rules were accepted is read after the rules:
+    its key is the resolved key, unique, with no duplicate row. The record
+    itself keeps the best key and its duplicates, so the uniqueness table
+    and unique-id-findings still show them. Any other record is returned
+    as it is.
+    """
+    record = dict(record or {})
+    found = resolution_of(record)
+    if not found:
+        return record
+    key = [str(c) for c in found.get("resolved_key") or []]
+    record.update({"key": key, "primary_key": key, "unique": True,
+                   "duplicates": 0, "duplicate_groups": 0,
+                   "rows": int(found.get("rows_after")
+                               or record.get("rows") or 0),
+                   "best_key": list(record.get("key") or []),
+                   "best_key_duplicates": int(record.get("duplicates")
+                                              or 0)})
+    return record
 
 
 def override_pairs(overrides) -> set[tuple[str, str]]:
@@ -698,6 +763,18 @@ class KeySession:
         # gone. The session cannot see the runner on its own.
         self.requests_left = lambda: 1
         self.requests_used = lambda: 0
+        # The phase the session is in, the turns it took over every phase,
+        # and whether the model did anything at all yet.
+        self.phase = PHASE_BOTH
+        self.turns_used = 0
+        self.worked = False
+        # The outcome of the duplicate step of each dataset, as
+        # duplicate_agent records it. apply_resolutions sets it.
+        self.resolutions: dict[str, dict] = {}
+        # The record of each dataset the agent never answered, as the end
+        # of the first phase measured it on the raw data. A later phase
+        # reuses it (``close_session``).
+        self.kept_unsolved: dict[str, dict] = {}
 
     def set_context(self, roles: dict | None = None,
                     documented: dict | None = None, *,
@@ -749,13 +826,32 @@ class KeySession:
         return USED
 
     def needs_join(self, dataset: str) -> bool:
-        """Whether one dataset must join the master: every U dataset."""
+        """Whether one dataset must join the master in this phase: every U
+        dataset, except in the phase of the keys, where the joins wait
+        for the duplicate step."""
         return (bool(self.master) and dataset in self.datasets
+                and self.phase != PHASE_KEYS
+                and self.position(dataset) == USED)
+
+    def joins_later(self, dataset: str) -> bool:
+        """Whether one U dataset's join waits for the phase of the joins."""
+        return (bool(self.master) and self.phase == PHASE_KEYS
+                and dataset in self.datasets
                 and self.position(dataset) == USED)
 
     def join_datasets(self) -> list[str]:
         """The datasets that must join the master, in the work order."""
         return [name for name in self.work_order() if self.needs_join(name)]
+
+    def join_order(self) -> list[str]:
+        """The datasets that must join the master, in the order the phase
+        of the joins asks for them: the order the plan places them in,
+        from the coarsest level to the finest, the tables last
+        (``merge_rank``). A join from another U dataset then comes after
+        that dataset's own join."""
+        submissions = self.effective()
+        return sorted(self.join_datasets(), key=lambda name: merge_rank(
+            submissions.get(name) or {"dataset": name}))
 
     def stack(self) -> list[str]:
         """The master and the period slices appended to it."""
@@ -783,7 +879,13 @@ class KeySession:
                 and self.needs_join(misfit["waits_for"]))
 
     def done(self, dataset: str) -> bool:
-        """A key submitted, and for a U dataset a join that fits."""
+        """A key submitted, and for a U dataset a join that fits.
+
+        In the phase of the keys a key is enough. In the phase of the
+        joins the keys are set, and a join that fits is what is left.
+        """
+        if self.phase == PHASE_JOINS:
+            return not self.needs_join(dataset) or self.joined(dataset)
         if dataset not in self.submissions:
             return False
         return not self.needs_join(dataset) or self.joined(dataset)
@@ -808,7 +910,7 @@ class KeySession:
         if self._placement is None:
             key, unique = self.running_start()
             self._placement = place_joins(
-                self.joins, self.submissions, self.stack(), key, unique,
+                self.joins, self.effective(), self.stack(), key, unique,
                 columns=self._file_columns(self.stack() + list(self.joins)),
                 stack_unique=self.stack_unique)
         return self._placement
@@ -823,11 +925,12 @@ class KeySession:
         starts from the master's key record, and with appended slices it
         is unique only when the count of the stack shows it.
         """
-        master = self.submissions.get(self.master) or {}
+        submissions = self.effective()
+        master = submissions.get(self.master) or {}
         if not master.get("key"):
             return [], False
         if self._start is not None:
-            key, unique = self._start(self.submissions, self.stack())
+            key, unique = self._start(submissions, self.stack())
             return list(key or []), bool(unique)
         key = list(master["key"])
         if not self.group:
@@ -921,7 +1024,10 @@ class KeySession:
         still = [name for name in self.work_order()
                  if name != dataset and not self.done(name)]
         todo = "Submit the best key you already measured for " + dataset
-        if self.needs_join(dataset) and not self.joined(dataset):
+        if self.phase == PHASE_JOINS:
+            todo = (f"Submit the join of {dataset} to the master with "
+                    "submit_join")
+        elif self.needs_join(dataset) and not self.joined(dataset):
             todo += ", and its join to the master with submit_join"
         return (f"The share of {dataset} is spent: {why}. {todo}, then move "
                 "on" + (f" to {still[0]}." if still else "."))
@@ -929,6 +1035,59 @@ class KeySession:
     def set_overrides(self, overrides) -> None:
         """The person's decisions, as (dataset, column) pairs."""
         self.overrides = override_pairs(overrides)
+
+    # -- the duplicate step ------------------------------------------------
+
+    def effective(self) -> dict[str, dict]:
+        """The key records as the joins read them: a resolved dataset with
+        its resolved key (``effective_record``)."""
+        return {name: effective_record(record)
+                for name, record in self.submissions.items()}
+
+    def apply_resolutions(self, resolutions: dict[str, dict] | None,
+                          reader=None, start=None) -> None:
+        """Take the outcome of the duplicate step before the joins.
+
+        ``resolutions`` is {dataset: the step's record}. Each key record
+        keeps it under ``duplicate_resolution``. A resolved dataset's key
+        is then its resolved key (``effective``), and each column the
+        rules added to the key enters its universe with the source
+        FROM_DUPLICATE_STEP, so a join may name it. ``reader`` is the
+        reader of the data after the rules (``duplicate_agent.
+        ResolvedReader``), and ``start`` the plan's rule for the running
+        master on it (``assembly.session_start``). Every count the session
+        kept of the old data is dropped.
+        """
+        self.resolutions = {str(name): dict(found) for name, found
+                            in (resolutions or {}).items() if found}
+        for name, found in self.resolutions.items():
+            if name in self.submissions:
+                self.submissions[name] = dict(self.submissions[name],
+                                              duplicate_resolution=found)
+            if found.get("status") != "resolved" \
+                    or name not in self.universes:
+                continue
+            named = {entry["variable"] for entry in self.universes[name]}
+            roles = {}
+            for rule in found.get("rules") or []:
+                for column in rule.get("columns") or []:
+                    roles[column] = rule.get("role") or key_columns.VISIT
+            for column in found.get("resolved_key") or []:
+                if column in named:
+                    continue
+                role = roles.get(column, key_columns.INTERVIEW)
+                self.universes[name].append({
+                    "variable": column, "role": role,
+                    "reason": "the duplicate step added it to the key",
+                    "source": FROM_DUPLICATE_STEP})
+                named.add(column)
+        if reader is not None:
+            self.reader = reader
+        if start is not None:
+            self._start = start
+        self._placement = None
+        self._stack_counts = {}
+        self._suggestions = {}
 
     def role(self, dataset: str) -> str:
         return self.roles.get(dataset, key_columns.OBSERVATIONAL)
@@ -1437,6 +1596,13 @@ class KeySession:
             return problem
         columns = [str(c) for c in columns or []]
         reason = _one_line(note) or NO_REASON
+        if self.phase == PHASE_JOINS:
+            return self._refused(
+                dataset, "submit_key", columns, reason,
+                "submit_key refused: the keys are set. The uniqueness table "
+                "showed them, and the duplicate step resolved their "
+                "duplicates. Submit the join of each U dataset with "
+                "submit_join now.")
         kept: list[dict[str, Any]] = []
         if columns:
             problem = self._check_columns(dataset, columns)
@@ -1475,8 +1641,12 @@ class KeySession:
         if self.needs_join(dataset) and not self.joined(dataset):
             said += (f" Now submit the join of {dataset} to the master with "
                      "submit_join." + self.suggestion_text(dataset))
+        if record.get("chosen_by_code"):
+            said += (" No key you measured is unique, so the record keeps "
+                     "the best one you measured: "
+                     + " ".join(record["key"]) + ".")
         return (f"recorded for {dataset}: key "
-                + (" ".join(columns) if columns else "(none)")
+                + (" ".join(record["key"]) if record["key"] else "(none)")
                 + f", unique {record['unique']}, duplicates "
                 f"{record['duplicates']}." + said + " " + self.open_tail())
 
@@ -1485,6 +1655,9 @@ class KeySession:
         still_open = self.open_datasets()
         if still_open:
             return "Still open: " + ", ".join(still_open) + "."
+        if self.phase == PHASE_KEYS:
+            return ("Every dataset has a key. Stop now: the joins come after "
+                    "the duplicate step.")
         if self.join_datasets():
             return "Every dataset has a key and every U dataset a join. Stop now."
         return "Every dataset has a key. Stop now."
@@ -1591,6 +1764,13 @@ class KeySession:
         problem = self._check_dataset(dataset)
         if problem:
             return problem
+        if self.joins_later(dataset):
+            return ("Not yet: the joins come after the keys. The code first "
+                    "shows the uniqueness table, and the duplicate step "
+                    "resolves the duplicates of the best keys. Then the "
+                    "session asks for the join of each U dataset, measured "
+                    "on the data after the rules. Submit the key of each "
+                    "dataset now. " + self.open_tail())
         if not self.needs_join(dataset):
             return self._no_join_needed(dataset)
         left = [str(c) for c in master_columns or []]
@@ -1681,6 +1861,10 @@ class KeySession:
                 + " are recorded with your reasons.")
         misfits = self.placement()[1]
         for name, gone in misfits.items():
+            if self.phase == PHASE_JOINS and gone.get("waits_for"):
+                # It waits for a U dataset whose join comes later in this
+                # phase. That is not a misfit yet.
+                continue
             answer += (f" In the plan with the other joins, {name} does not "
                        f"fit: {gone['reason']}. Submit another join for "
                        f"{name}.")
@@ -1707,7 +1891,8 @@ class KeySession:
         one that ``skip`` does not refuse. Each is found once per state."""
         if not self.needs_join(dataset):
             return None
-        here = (len(self.submissions), dataset in self.universes)
+        here = (len(self.submissions), dataset in self.universes,
+                tuple(sorted(self.joins)))
         cached = self._suggestions.get(dataset)
         if not cached or cached[0] != here:
             cached = (here, {})
@@ -1743,12 +1928,13 @@ class KeySession:
         return tried
 
     def _same_name_suggestion(self, dataset: str) -> dict[str, Any] | None:
-        record = self.submissions.get(dataset) or {}
+        submissions = self.effective()
+        record = submissions.get(dataset) or {}
         own = list(record.get("key") or []) or [
             entry["variable"] for entry in self._entries(dataset)]
         if not own:
             return None
-        master = self.submissions.get(self.master) or {}
+        master = submissions.get(self.master) or {}
         master_key = list(master.get("key") or [])
         if self.group:
             master_key += [entry["variable"] for entry in
@@ -1760,7 +1946,14 @@ class KeySession:
             if other == dataset or other in self.stack() \
                     or other in self.outside:
                 continue
-            found = self.submissions.get(other) or {}
+            found = submissions.get(other) or {}
+            # In the phase of the joins every key is known. A U dataset
+            # coarser than the master cannot bring the master side: the
+            # running master repeats its key. A person file then never
+            # joins from a household file of a person master.
+            if self.phase == PHASE_JOINS and master.get("key") \
+                    and merge_rank(found)[0] < merge_rank(master)[0]:
+                continue
             if found.get("key") and found.get("unique"):
                 candidates.append((other, list(found["key"])))
         best: tuple[str, list[str]] | None = None
@@ -1780,8 +1973,9 @@ class KeySession:
 
     def _link_suggestion(self, dataset: str) -> dict[str, Any] | None:
         """The link ``find_links`` proposes for one dataset, if any."""
-        records = [self.submissions[name] for name in self.work_order()
-                   if name in self.submissions and name not in self.outside]
+        submissions = self.effective()
+        records = [submissions[name] for name in self.work_order()
+                   if name in submissions and name not in self.outside]
         if dataset not in self.submissions or not self.master:
             return None
         try:
@@ -1859,7 +2053,30 @@ class KeySession:
         that repeats is never recorded as a primary key: its status is
         candidates_measured_not_unique, whatever the model said.
         ``flags`` holds each flagged key column with the model's reason.
+
+        When no key the agent measured is unique, the record keeps the
+        BEST key it measured inside the identification universe with no
+        block: the fewest duplicate rows, then the fewest columns, then
+        the first measured (``best_measured_key``). The model's own
+        submission stays in ``submitted_key``. A flagged column of a key
+        the code chose keeps the model's reason when the submission kept
+        it too, and no reason otherwise, so every panel says the model
+        gave none.
         """
+        submitted = [str(c) for c in columns or []]
+        columns = list(submitted)
+        best = self.best_measured_key(dataset, submitted)
+        chosen_by_code = bool(best) and best != submitted
+        if chosen_by_code:
+            given = {str(row.get("column")): str(row.get("model_reason")
+                                                 or "")
+                     for row in flags or []}
+            flags = [{"column": row["column"], "flags": row["flags"],
+                      "model_reason": given.get(row["column"], "")}
+                     for row in self.flagged(dataset, best)]
+            columns = list(best)
+            if not submitted or str(level) not in key_columns.LEVELS:
+                level = ""
         roles = [self.universe_role(dataset, c) for c in columns]
         if str(level) not in key_columns.LEVELS:
             level = key_columns.level_of(roles)
@@ -1912,6 +2129,26 @@ class KeySession:
                 "missing_key_collisions_by_column", "other_collisions")}
         unique = bool(measured["unique"]) if columns else False
         role = self.role(dataset)
+        said = " ".join(str(note or "").split())[:300]
+        if chosen_by_code:
+            said = ("No key the agent measured is unique, so the code keeps "
+                    "the best one it measured: " + " ".join(columns) + ", "
+                    f"with {measured['duplicates']} duplicate row(s)"
+                    + (f". The agent submitted {' '.join(submitted)}"
+                       if submitted else ". The agent submitted no key")
+                    + "." + (f" {said}" if said else ""))
+        elif not columns and status == NOT_UNIQUE:
+            found_unique = [list(attempt["key"]) for attempt
+                            in self.measurements.get(dataset, [])
+                            if attempt.get("unique") and all(
+                                self.decide(dataset, column).allowed
+                                for column in attempt["key"])]
+            said = (("The agent measured a unique key, "
+                     + " ".join(found_unique[0]) + ", and submitted no key."
+                     if found_unique else
+                     "Keys were measured, but none of them is inside the "
+                     "identification universe with no block as it stands, "
+                     "so no key is kept.") + (f" {said}" if said else ""))
         return {
             "dataset": dataset,
             "key": list(columns),
@@ -1948,9 +2185,47 @@ class KeySession:
             "flags": [dict(row) for row in flags or []],
             "rejected": tried,
             "path": self.path_of(dataset),
-            "note": " ".join(str(note or "").split())[:300],
+            "note": said,
             "status": status,
+            **({"submitted_key": submitted, "chosen_by_code": True}
+               if chosen_by_code else {}),
         }
+
+    def best_measured_key(self, dataset: str,
+                          submitted: list[str] | None = None
+                          ) -> list[str] | None:
+        """The best key measured on one dataset, or None.
+
+        The candidates are the keys the agent measured and the key it
+        submitted, each inside the identification universe with no block
+        as the universe stands. None when a candidate is unique (the key
+        the agent submits then decides, as it always did) or when there is
+        no candidate. Otherwise the fewest duplicate rows win, then the
+        fewest columns, then the first measured. The counts are the ones
+        the session measured.
+        """
+        submitted = [str(c) for c in submitted or []]
+        counts: dict[tuple[str, ...], dict] = {}
+        for attempt in self.measurements.get(dataset, []):
+            counts.setdefault(tuple(attempt["key"]), attempt)
+        if submitted and tuple(submitted) not in counts:
+            try:
+                counts[tuple(submitted)] = key_tools.measure_key(
+                    self.reader, dataset, submitted)
+            except KeyError:
+                pass
+        ranked = []
+        for order, (key, found) in enumerate(counts.items()):
+            if not key or not all(self.decide(dataset, column).allowed
+                                  for column in key):
+                continue
+            if found.get("unique"):
+                return None
+            ranked.append((int(found.get("duplicates") or 0), len(key),
+                           order, list(key)))
+        if not ranked:
+            return None
+        return min(ranked)[3]
 
     def link_candidates(self, dataset: str,
                         key: list[str]) -> list[dict[str, Any]]:
@@ -1985,6 +2260,9 @@ class KeySession:
                               "universe for this dataset, so its key step "
                               "stopped there and no rule filled in ("
                               + reason + ")")
+        elif record.get("chosen_by_code"):
+            # The best key the agent measured, and why it submitted none.
+            record["note"] = f"{record['note']} ({reason})"
         else:
             record["note"] = reason
         return record
@@ -2933,8 +3211,14 @@ def opening_prompt(session: KeySession, survey_id: str) -> str:
         "Work dataset by dataset, in this order: " + ", ".join(order)
         + ". Give a reason with every measurement. Call submit_key once per "
           "dataset, with a reason for each flagged column you keep"
-        + (", and submit_join once per U dataset" if session.master else "")
+        + (", and submit_join once per U dataset"
+           if session.master and session.phase != PHASE_KEYS else "")
         + ".",
+        *(["", "The joins come later. After the keys, the code shows the "
+           "uniqueness table, and the duplicate step resolves the "
+           "duplicates of the best keys. Then the session asks for the join "
+           "of each U dataset, measured on the data after those rules."]
+          if session.master and session.phase == PHASE_KEYS else []),
         "",
         f"Start with {order[0]} now: submit its identification universe and "
         "test plan, then measure its key."
@@ -2950,6 +3234,9 @@ def position_sentence(session: KeySession, name: str) -> str:
     if where == APPENDED:
         return ("It is a period slice of the master's module: the plan "
                 "appends it to the master, and it needs no join.")
+    if session.phase == PHASE_KEYS:
+        return ("The classification marks it U: it must join the master. "
+                "The session asks for its join after the duplicate step.")
     return ("The classification marks it U: it must join the master, and "
             "you submit its join with submit_join.")
 
@@ -2962,7 +3249,7 @@ def focus_prompt(session: KeySession, name: str) -> str:
         lines.append("It has no identification universe yet. Call "
                      "submit_universe for it with its test plan, then "
                      "measure keys inside it.")
-    elif name not in session.submissions:
+    elif name not in session.submissions and session.phase != PHASE_JOINS:
         lines.append("Measure the next key set of its plan, with a reason, "
                      "then call submit_key. Submit the best key you have "
                      "even when it leaves duplicates.")
@@ -2980,6 +3267,70 @@ def focus_prompt(session: KeySession, name: str) -> str:
     rest = [other for other in session.open_datasets() if other != name]
     if rest:
         lines.append("Still open after it: " + ", ".join(rest) + ".")
+    return "\n".join(lines)
+
+
+def resolved_lines(session: KeySession) -> list[str]:
+    """What the duplicate step did to each key, as the joins prompt says
+    it. Names, counts and the rules only."""
+    lines = []
+    for name in session.work_order():
+        record = session.submissions.get(name) or {}
+        found = session.resolutions.get(name) or {}
+        if found.get("status") == "resolved":
+            rules = ", ".join(str(rule.get("rule"))
+                              for rule in found.get("rules") or [])
+            lines.append(f"  {name}: its best key "
+                         + " ".join(record.get("key") or [])
+                         + f" left {record.get('duplicates', 0)} duplicate "
+                         f"row(s). The rules {rules} resolve them. Its key "
+                         "is now " + " ".join(found.get("resolved_key") or [])
+                         + f", unique in {found.get('rows_after')} row(s).")
+        elif record.get("duplicates"):
+            lines.append(f"  {name}: its key "
+                         + " ".join(record.get("key") or [])
+                         + f" still repeats in {record['duplicates']} "
+                         "row(s). No rule resolves them.")
+    return lines
+
+
+def joins_prompt(session: KeySession, survey_id: str) -> str:
+    """The first turn of the phase of the joins.
+
+    The keys are set, the uniqueness table showed them, and the duplicate
+    step ran. The prompt says what the step did to each key, then asks
+    for the join of each U dataset, measured on the data after the rules.
+    """
+    order = session.join_order()
+    lines = [f"Survey {survey_id}. The keys are set. The uniqueness table "
+             "showed them, and the duplicate step ran."]
+    resolved = resolved_lines(session)
+    if resolved:
+        lines += ["What the duplicate step did:"] + resolved
+        lines.append("Every count from now on is measured on the data after "
+                     "these rules, which is what Stata merges.")
+    else:
+        lines.append("No key needed a duplicate rule.")
+    lines.append("")
+    lines.append("The keys:")
+    for name in session.work_order():
+        record = effective_record(session.submissions.get(name))
+        lines.append(f"  {name} ({session.position(name)}): "
+                     + (" ".join(record.get("key") or []) or "no key")
+                     + (", unique" if record.get("unique") else
+                        f", {record.get('duplicates', 0)} duplicate row(s)"
+                        if record.get("key") else ""))
+    lines.append("")
+    if not order:
+        lines.append("No dataset needs a join. Stop now.")
+        return "\n".join(lines)
+    lines.append("Submit the join of each U dataset with submit_join, in "
+                 "this order: " + ", ".join(order) + ". The names may "
+                 "differ, paired by position. The master side may be the "
+                 "master, a slice appended to it, or another U dataset "
+                 "named in from_dataset.")
+    lines.append("")
+    lines.append(focus_prompt(session, order[0]))
     return "\n".join(lines)
 
 
@@ -3197,11 +3548,20 @@ def _requests_of(runner) -> int:
 def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
                   max_requests: int | None = None,
                   max_turns: int | None = None,
-                  overrides=None) -> dict[str, Any]:
-    """One bounded session over every dataset of one survey.
+                  overrides=None, phase: str = PHASE_BOTH) -> dict[str, Any]:
+    """One bounded session over every dataset of one survey, or one phase
+    of it.
 
     The caller builds the session first, because the runner needs the
     session's tools and its dispatch before the first request.
+
+    ``phase`` is PHASE_BOTH, the one session of the keys and the joins;
+    PHASE_KEYS, the universes and the keys alone, before the uniqueness
+    table and the duplicate step; or PHASE_JOINS, the join of each U
+    dataset, after the duplicate step, on the data after its rules. The
+    two phases run on the same session and the same runner, so the
+    shares, the request ceiling and the turn count run over both, and the
+    worst case of ``survey_caps`` holds for the whole session.
 
     The session works dataset by dataset, in the work order: the master,
     the slices appended to it, then the U datasets. Each turn has one
@@ -3226,10 +3586,17 @@ def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
     no universe gets the status no_universe_from_model, and no rule
     fills in.
     """
+    if phase not in PHASES:
+        raise ValueError(f"unknown phase {phase!r}")
+    session.phase = phase
     datasets = session.datasets
     if overrides is not None:
         session.set_overrides(overrides)
-    caps = survey_caps(len(datasets), len(session.join_datasets()))
+    # The caps of the whole session: every U dataset needs a join, also
+    # in the phase of the keys, where the joins wait.
+    joins = [name for name in session.work_order()
+             if session.master and session.position(name) == USED]
+    caps = survey_caps(len(datasets), len(joins))
     ceiling = (caps["worst_case_sends"] if max_requests is None
                else int(max_requests))
     turn_cap = caps["max_turns"] if max_turns is None else int(max_turns)
@@ -3239,6 +3606,7 @@ def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
                               "errors": [], "turns": 0, "requests": 0,
                               "measurements": 0, "seconds": 0.0,
                               "stop_reason": "", "status": "done",
+                              "phase": phase,
                               "caps": dict(caps, request_ceiling=ceiling,
                                            turn_cap=turn_cap),
                               "extra_turns": []}
@@ -3247,14 +3615,16 @@ def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
         result["status"] = "no_datasets"
         return result
 
-    opening = opening_prompt(session, survey_id or "this survey")
+    opening = (joins_prompt(session, survey_id or "this survey")
+               if phase == PHASE_JOINS
+               else opening_prompt(session, survey_id or "this survey"))
     # "note" is what the session tells the model when it moves on from a
     # dataset whose share is spent. It opens the next turn.
-    state = {"first": True, "worked": False, "stop": "", "failed": False,
-             "note": ""}
+    state = {"first": True, "worked": session.worked, "stop": "",
+             "failed": False, "note": ""}
 
     def ceiling_reached() -> str:
-        if result["turns"] >= turn_cap:
+        if session.turns_used >= turn_cap:
             return f"the turn cap of {turn_cap}"
         if _requests_of(runner) >= ceiling:
             return f"the model request cap of {ceiling}"
@@ -3277,10 +3647,13 @@ def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
             return None
         session.end_turn(extra)
         result["turns"] += 1
+        session.turns_used += 1
         return session.progress() != before
 
+    order = (session.join_order() if phase == PHASE_JOINS
+             else session.work_order())
     last_call = False
-    for name in session.work_order():
+    for name in order:
         idle = 0
         while not session.done(name) and not state["stop"]:
             if session.out_of_measurements():
@@ -3313,6 +3686,7 @@ def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
             if worked:
                 idle = 0
                 state["worked"] = True
+                session.worked = True
                 continue
             idle += 1
             if idle >= MAX_IDLE_TURNS:
@@ -3323,7 +3697,7 @@ def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
                     session.spend[name]["stop"] = ("the agent stopped "
                                                    "working on it")
                 break
-        if state["stop"] or session.all_done():
+        if state["stop"] or all(session.done(n) for n in order):
             break
 
     # One more focused turn for each U dataset with no join that fits,
@@ -3341,27 +3715,66 @@ def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
             if turn(name, extra_prompt(session, name), extra=True) is None:
                 break
 
-    if session.all_done() and not session.unjoined():
+    if phase == PHASE_KEYS and all(name in session.submissions
+                                   for name in datasets):
+        result["stop_reason"] = "every dataset has a key"
+    elif phase != PHASE_KEYS and session.all_done() \
+            and not session.unjoined():
         result["stop_reason"] = ("every dataset has a key"
                                  + (" and every U dataset a join"
                                     if session.join_datasets() else ""))
+    elif phase == PHASE_JOINS and not session.unjoined():
+        result["stop_reason"] = ("every U dataset has a join"
+                                 if session.join_datasets() else
+                                 "no dataset needs a join")
     elif state["stop"]:
         result["stop_reason"] = state["stop"]
     else:
         result["stop_reason"] = "the share of every open dataset is spent"
-    misfits = session.placement()[1]
-    for name in datasets:
+    return close_session(session, runner, result)
+
+
+def close_session(session: KeySession, runner, result: dict[str, Any]
+                  ) -> dict[str, Any]:
+    """The records of every dataset and what the session spent, as the
+    end of one phase gives them.
+
+    A caller that skips the phase of the joins, because the model failed
+    in the phase of the keys, calls it with the session set to the phase
+    of the joins, so each U dataset's record says it has no join.
+    """
+    misfits = session.placement()[1] if session.phase != PHASE_KEYS else {}
+    result["datasets"] = []
+    for name in session.datasets:
         record = session.submissions.get(name)
         if record is None:
-            record = session.unsolved_record(
-                name, "the agent did not submit a key for this dataset ("
-                      + (session.spend[name]["stop"]
-                         or result["stop_reason"]) + ")")
+            # The best key of a dataset the agent never answered is
+            # measured once, in the phase of the keys, on the raw data.
+            # After the duplicate step the session reads the data after
+            # the rules, and a second measurement there would report 0
+            # duplicate rows and a confirmed key. The uniqueness table,
+            # unique-id-findings and the prep chat must keep the FLAGGED
+            # count, so the phase of the joins reuses this record.
+            kept = session.kept_unsolved.get(name)
+            if kept is None:
+                kept = session.unsolved_record(
+                    name, "the agent did not submit a key for this dataset ("
+                          + (session.spend[name]["stop"]
+                             or result.get("stop_reason") or "") + ")")
+                session.kept_unsolved[name] = kept
+            record = dict(kept)
+            found = session.resolutions.get(name)
+            if found:
+                record["duplicate_resolution"] = dict(found)
         record = dict(record)
         record["path"] = session.path_of(name)
         record["share"] = dict(session.spend[name])
         if session.master:
             record["position"] = session.position(name)
+        if session.joins_later(name):
+            # The join waits for the phase of the joins. The uniqueness
+            # table says so, and no join is missing yet.
+            record["join_pending"] = True
         if session.needs_join(name):
             record["join"] = session.joins.get(name)
             record["join_attempts"] = [
@@ -3372,10 +3785,11 @@ def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
         result["datasets"].append(record)
     result["requests"] = _requests_of(runner)
     result["measurements"] = session.measurement_count
+    result["turns_in_the_session"] = session.turns_used
     result["seconds"] = round(session.elapsed(), 2)
     result["refusals"] = session.refusals
     result["no_universe_from_model"] = [
-        name for name in datasets if not session.has_universe(name)]
+        name for name in session.datasets if not session.has_universe(name)]
     result["person_decisions"] = [
         {"dataset": dataset, "column": column,
          "decision": key_columns.PERSON_DECISION}

@@ -19,7 +19,10 @@ what columns each dataset holds and what one of its rows is.
 allowed-column rule of ``key_columns``. They read the key agent's
 identification universe from the plan's key records, and each answer
 names the flagged columns. No data value is ever returned by any of
-them.
+them. Every counting tool reads each dataset after its duplicate rules,
+which is what Stata merges (``duplicate_agent.ResolvedReader``).
+``read_duplicate_rules`` reads the rules of each dataset and what the
+duplicate step found.
 
 CHANGE AND WRITE. Each one prints the exact change and waits for the
 person at the keyboard to type yes. ``set_assembly_step`` changes a key,
@@ -30,8 +33,11 @@ the plan is complete when every U dataset has one. It also puts back a
 dataset the classification marked X, not relevant to GLD, and the
 classification then shows it as U.
 ``set_merge_keep`` sets what one merge keeps: _merge == 3 alone, or with
-the rows of one side or both. ``write_assembly_do`` writes or refreshes
-assembly.do. Each panel, and the panel of ``run_assembly_do``, lists the
+the rows of one side or both. ``set_duplicate_rules`` changes the
+duplicate rules of one dataset: the code applies them in memory and
+accepts them only when no duplicate of the resolved key remains, as the
+duplicate step does, then measures the plan again. ``write_assembly_do``
+writes or refreshes assembly.do. Each panel, and the panel of ``run_assembly_do``, lists the
 flagged key columns of the steps it approves, with the flag and the
 model's reason, so a flagged column in an accepted key is never hidden
 from the person.
@@ -79,6 +85,7 @@ for _folder in (HERE, CODES / "readiness"):
 
 import assembly  # noqa: E402
 import dataset_classification as dc  # noqa: E402
+import duplicate_agent  # noqa: E402
 import key_agent  # noqa: E402
 import key_columns  # noqa: E402
 import key_tools  # noqa: E402
@@ -207,6 +214,15 @@ whole, the rows that share the key only because a key column is missing,
 and which column of the key agent's identification universe would split
 the rest.
 
+THE DUPLICATE RULES. When no key of a dataset is unique, the key record
+keeps the best key the key agent measured, and the uniqueness table shows
+it FLAGGED. The duplicate step then reads the nature of the duplicates
+and sets rules that run in Stata before the dataset is used: drop_exact,
+add_to_key, keep_most_complete and add_sequence (dup_seq). read_duplicate_rules
+shows them. Every counting tool of this chat reads each dataset after its
+rules, which is what Stata merges. set_duplicate_rules changes the rules
+of one dataset behind a typed yes, measured the same way.
+
 WHAT M:M MEANS. A join where neither side identifies the shared columns
 pairs every row of one side with every row of the other and invents rows
 that neither file holds. set_assembly_step measures the changed plan
@@ -289,7 +305,7 @@ the person the new counts and ask again what to keep."""
 # read them back under these names.
 PLAN_FIELDS = ("master", "master_key", "append_key", "steps", "left_out",
                "reason", "shared_period_column", "period_order_read",
-               "not_relevant", "no_join")
+               "not_relevant", "no_join", "duplicate_rules")
 
 
 def plan_of(result: dict) -> dict:
@@ -299,6 +315,9 @@ def plan_of(result: dict) -> dict:
     plan["left_out"] = list(plan.get("left_out") or [])
     plan["not_relevant"] = list(plan.get("not_relevant") or [])
     plan["no_join"] = list(plan.get("no_join") or [])
+    # An empty list adds nothing to the fingerprint, so a plan with no
+    # duplicate rule keeps the fingerprint it had before the rules existed.
+    plan["duplicate_rules"] = list(plan.get("duplicate_rules") or [])
     plan["master_key"] = list(plan.get("master_key") or [])
     plan["append_key"] = list(plan.get("append_key") or [])
     return json.loads(json.dumps(plan, default=str))
@@ -521,7 +540,8 @@ class PrepTools:
             out.append(entry)
         return out
 
-    def reader(self):
+    def base_reader(self):
+        """The reader of the raw files, as they sit in Data/Stata."""
         if self._reader is None:
             if not self.stata_dir or not Path(self.stata_dir).is_dir():
                 raise FileNotFoundError(
@@ -529,6 +549,39 @@ class PrepTools:
                     "it, so nothing can be measured.")
             self._reader = key_tools.DatasetReader(self.stata_dir)
         return self._reader
+
+    def duplicate_entries(self) -> dict[str, dict]:
+        """{dataset: its duplicate rules}, from the plan on disk."""
+        path = self._path(assembly.JSON_NAME)
+        try:
+            stamp = path.stat().st_mtime_ns if path else None
+        except OSError:
+            stamp = None
+        cached = getattr(self, "_rules_cache", None)
+        if cached is not None and cached[0] == stamp:
+            return cached[1]
+        blob, _ = (self._load_report(assembly.JSON_NAME) if path
+                   else (None, ""))
+        entries = {str(entry.get("dataset")): entry
+                   for entry in (blob or {}).get("duplicate_rules") or []
+                   if isinstance(entry, dict)}
+        self._rules_cache = (stamp, entries)
+        return entries
+
+    def reader(self):
+        """The reader every counting tool uses: each dataset after its
+        duplicate rules, as Stata merges it. A plan with no rule reads the
+        raw files."""
+        base = self.base_reader()
+        entries = self.duplicate_entries()
+        if not entries:
+            return base
+        here = json.dumps(entries, sort_keys=True, default=str)
+        cached = getattr(self, "_resolved_cache", None)
+        if cached is None or cached[0] != here:
+            cached = (here, duplicate_agent.ResolvedReader(base, entries))
+            self._resolved_cache = cached
+        return cached[1]
 
     def datasets(self) -> list[str]:
         return self.reader().names()
@@ -1728,6 +1781,233 @@ class PrepTools:
                 "column that identifies rows follows the primary-key rule. "
                 + problem + "\n\nNothing changed.")
 
+    # -- the duplicate rules ----------------------------------------------
+
+    def read_duplicate_rules(self, dataset: str = "") -> str:
+        """What the duplicate step found and the rules of each dataset.
+
+        Names, counts, the rules and the model's words. No data value.
+        """
+        blob, problem = self._load_report(assembly.JSON_NAME)
+        if blob is None:
+            return problem
+        step = blob.get("duplicates") or {}
+        found = [record for record in step.get("datasets") or []
+                 if not dataset or record.get("dataset") == dataset]
+        entries = [entry for entry in blob.get("duplicate_rules") or []
+                   if not dataset or entry.get("dataset") == dataset]
+        if dataset and not found and not entries:
+            return (f"{dataset} kept no duplicate on its key, so it has no "
+                    "duplicate rule.")
+        out = {
+            "the_step": {"status": step.get("status"),
+                         "stop_reason": step.get("stop_reason")},
+            "datasets": [{
+                "dataset": record.get("dataset"),
+                "best_key": record.get("key"),
+                "duplicate_rows": record.get("duplicates"),
+                "duplicate_groups": record.get("duplicate_groups"),
+                "status": record.get("status"),
+                "nature": record.get("nature"),
+                "the_agent_s_reason": record.get("reason"),
+                "rules": [duplicate_agent.rule_sentence(rule)
+                          for rule in record.get("rules") or []],
+                "rows_each_rule_drops": [
+                    {"rule": s.get("rule"), "rows_dropped": s.get(
+                        "rows_dropped"), "duplicates_left": s.get(
+                        "duplicates_left")}
+                    for s in record.get("steps") or []],
+                "resolved_key": record.get("resolved_key"),
+                "rows_after": record.get("rows_after"),
+                "refused_rule_sets": len(record.get("attempts") or []),
+            } for record in found],
+            "in_the_plan": [{"dataset": entry.get("dataset"),
+                             "resolved_key": entry.get("resolved_key"),
+                             "rules": [duplicate_agent.rule_short(rule)
+                                       for rule in entry.get("rules") or []]}
+                            for entry in entries],
+            "how_the_chat_measures": (
+                "Every counting tool of this chat reads each dataset after "
+                "its duplicate rules, which is what Stata merges. "
+                "set_duplicate_rules changes the rules of one dataset "
+                "behind a typed yes."),
+        }
+        return _capped('<report name="duplicate rules">\n'
+                       + json.dumps(out, indent=2, default=str)
+                       + "\n</report>")
+
+    def set_duplicate_rules(self, dataset: str = "", rules=None,
+                            nature: str = "", reason: str = "",
+                            confirm=input) -> str:
+        """Change the duplicate rules of one dataset, after a typed yes.
+
+        The rules are measured the way the duplicate step measures them:
+        applied in memory to the raw file on the best key, and accepted
+        only when no duplicate of the resolved key remains. Then the plan
+        is measured again on the data after the new rules, and a change
+        that makes a join m:m, matches no row or stops a step is refused
+        before anybody is asked. Nothing is written until the typed yes.
+        Stata does not run.
+        """
+        if self.prep_dir is None:
+            return _NO_METADATA
+        result, problem = self._load_report(assembly.JSON_NAME)
+        if result is None:
+            return problem
+        dataset = str(dataset or "").strip()
+        record = next((r for r in result.get("keys") or []
+                       if r.get("dataset") == dataset), None)
+        if not record or not record.get("key") \
+                or not int(record.get("duplicates") or 0):
+            return (f"{dataset or 'that dataset'} keeps no duplicate on its "
+                    "best key in the plan, so it takes no duplicate rule. "
+                    "Nothing changed.")
+        base = self.base_reader()
+        session = duplicate_agent.DuplicateSession(
+            base, [record], roles=result.get("dataset_roles") or {})
+        checked, refusal = session.check_rules(dataset, rules)
+        if refusal:
+            return f"refused: {refusal}. Nothing changed."
+        found = duplicate_agent.apply_rules(base.frame(dataset),
+                                            list(record["key"]), checked)
+        if found["refused"]:
+            return f"refused: {found['refused']} Nothing changed."
+        counts = duplicate_agent.rule_counts_sentence(found)
+        if found["after"]["duplicates"]:
+            return (f"refused: the resolved key {' '.join(found['key'])} "
+                    f"still repeats in {found['after']['duplicates']} "
+                    f"row(s). {counts} Nothing changed.")
+        session.accepted[dataset] = {
+            "rules": checked,
+            "nature": " ".join(str(nature or "").split())[:80]
+            or "not named",
+            "reason": " ".join(str(reason or "").split())[:400]
+            or "the person's decision in the prep chat",
+            "found": found}
+        new = session.record_for(dataset)
+        new["set_by"] = "person via chat"
+
+        plan = plan_of(result)
+        if not plan.get("master"):
+            return ("the plan has no master, so no rule can be placed. "
+                    "Nothing changed.")
+        was = fingerprint(plan)
+        entries = dict(self.duplicate_entries())
+        old = entries.get(dataset)
+        entries[dataset] = duplicate_agent.plan_entry(new)
+        keys = [dict(r, duplicate_resolution=new)
+                if r.get("dataset") == dataset else dict(r)
+                for r in result.get("keys") or []]
+        if dataset == plan.get("master"):
+            appended = [c for c in plan.get("append_key") or []
+                        if c not in (old or {}).get("resolved_key",
+                                                    record["key"])]
+            plan["master_key"] = list(new["resolved_key"])
+            plan["append_key"] = list(new["resolved_key"]) + [
+                c for c in appended if c not in new["resolved_key"]]
+        plan["duplicate_rules"] = duplicate_agent.ordered_entries(
+            {name: dict(entry) for name, entry in entries.items()},
+            plan["master"], plan.get("steps") or [])
+        reader = duplicate_agent.ResolvedReader(base, {
+            str(entry["dataset"]): entry
+            for entry in plan["duplicate_rules"]})
+        rebuild_step_details(plan, reader)
+        measured = assembly.measure_plan(plan, reader, keys)
+        for kind, said in (("m_to_m", "makes a join m:m"),
+                           ("no_overlap", "makes a merge match no row"),
+                           ("broken", "stops a step of the plan")):
+            if measured[kind]:
+                return ("refused: the rules measure well on their own, but "
+                        f"the plan after them {said}: "
+                        + "; ".join(f"{step['input']}: {step['error']}"
+                                    for step in measured[kind])
+                        + ". Nothing changed.")
+        cleared = [step["n"] for step in plan["steps"]
+                   if assembly.step_keep(step)]
+        for step in plan["steps"]:
+            for name in ("keep", "keep_counts", "first_check_counts"):
+                step.pop(name, None)
+        lines = [f"SET THE DUPLICATE RULES of {dataset}, best key "
+                 f"{' '.join(record['key'])}, "
+                 f"{record.get('duplicates')} duplicate row(s) in "
+                 f"{record.get('duplicate_groups')} group(s):"]
+        for step, rule in zip(new["steps"], new["rules"]):
+            lines.append(f"  {step['number']}. "
+                         f"{duplicate_agent.rule_sentence(rule)}; it drops "
+                         f"{step['rows_dropped']} row(s) and leaves "
+                         f"{step['duplicates_left']} duplicate row(s).")
+        lines.append(f"  The resolved key is {' '.join(new['resolved_key'])}"
+                     f": {new['rows']} row(s) before, {new['rows_after']} "
+                     "after, 0 duplicates, measured on this laptop.")
+        if old:
+            lines.append("  It was: " + "; ".join(
+                duplicate_agent.rule_short(rule)
+                for rule in old.get("rules") or []) + ", resolved key "
+                + " ".join(old.get("resolved_key") or []) + ".")
+        else:
+            lines.append("  It had no rule: its best key kept the "
+                         "duplicates.")
+        lines.append(f"  Nature: {new['nature']}. Reason: {new['reason']}")
+        lines += ["", "  The plan after the change, measured with counts on "
+                  "this laptop:"]
+        for step in plan["steps"]:
+            lines.append(f"    {step['n']}. {step['operation']} "
+                         f"{step['input']} on {assembly.key_cell(step)} "
+                         f"({step['expected']})")
+        for note in measured["changed_expectations"]:
+            lines.append(f"    re-measured: {note}")
+        if cleared:
+            lines += ["", "  The keep rules of step(s) "
+                      + ", ".join(str(n) for n in cleared) + " are cleared, "
+                      "because the counts they were chosen from change."]
+        lines += ["", f"  {assembly.JSON_NAME}, {assembly.MD_NAME} and "
+                  f"{duplicate_agent.MD_NAME} are rewritten. Stata does not "
+                  f"run, no dataset is written, and {assembly.DO_NAME} is "
+                  "not rewritten either."]
+        if not ui.gate_confirm(f"set the duplicate rules of {dataset}", lines,
+                               confirm):
+            self._record_decline(f"set the duplicate rules of {dataset}")
+            return ("the person at the keyboard did not confirm; nothing "
+                    "changed.")
+        for name in PLAN_FIELDS:
+            result[name] = plan[name]
+        result["keys"] = keys
+        step_record = dict(result.get("duplicates") or {})
+        step_record["datasets"] = [
+            new if r.get("dataset") == dataset else r
+            for r in step_record.get("datasets") or []]
+        if all(r.get("dataset") != dataset
+               for r in step_record["datasets"]):
+            step_record["datasets"].append(new)
+        result["duplicates"] = step_record
+        rows, notes = assembly.screen(plan, None, keys)
+        result["rows"] = rows
+        result["notes"] = notes
+        result["stata"] = {"status": "not run since the plan changed",
+                           "check_run": None, "final_run": None}
+        result["saved"] = ""
+        result["review_reason"] = assembly.needs_review(result)
+        stamp = self._stamp(result, plan, was=was)
+        stamp["changes"] = list(stamp.get("changes") or []) + [{
+            "action": "set_duplicate_rules", "dataset": dataset,
+            "rules": [rule.get("rule") for rule in new["rules"]],
+            "at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        }]
+        result["prep_chat"] = stamp
+        assembly.write_reports(result, self.prep_dir)
+        self._record("duplicate_rules_set", dataset=dataset,
+                     rules=[rule.get("rule") for rule in new["rules"]],
+                     resolved_key=" ".join(new["resolved_key"]),
+                     rows_dropped=int(new["rows"]) - int(new["rows_after"]),
+                     keep_rules_cleared=cleared or None)
+        return (f"set: the duplicate rules of {dataset} are "
+                + ", ".join(rule.get("rule") for rule in new["rules"])
+                + f". {counts} {assembly.JSON_NAME}, {assembly.MD_NAME} and "
+                f"{duplicate_agent.MD_NAME} are rewritten. "
+                f"{assembly.DO_NAME} and the Stata counts are now stale: "
+                "write_assembly_do refreshes the do-file and run_assembly_do "
+                "runs it in Stata. Both ask before they act.")
+
     # -- write -------------------------------------------------------------
 
     def write_assembly_do(self, confirm=input) -> str:
@@ -2132,6 +2412,14 @@ class PrepTools:
                                      args.get("columns_a") or [],
                                      str(args.get("file_b", "")),
                                      args.get("columns_b") or [])
+        if name == "read_duplicate_rules":
+            return self.read_duplicate_rules(str(args.get("dataset") or ""))
+        if name == "set_duplicate_rules":
+            return self.set_duplicate_rules(str(args.get("dataset") or ""),
+                                            args.get("rules"),
+                                            str(args.get("nature") or ""),
+                                            str(args.get("reason") or ""),
+                                            confirm=ui.ask)
         # The gated verbs read the keyboard through ui.ask, the same door
         # the pack gate uses, so one place decides how a question is put.
         if name == "set_assembly_step":
@@ -2256,6 +2544,10 @@ def run_sentences(plan: dict, outcome: dict) -> list[str]:
         differ = assembly.expected_sentence(plan, step, outcome)
         if differ:
             lines.append("     " + differ)
+    lines += ["  " + line for line
+              in assembly.duplicate_rule_lines(plan, outcome)]
+    lines += ["  " + line for line
+              in duplicate_agent.stata_differences(plan, outcome)]
     final = outcome.get("final")
     if final:
         lines.append(f"The assembled dataset holds {final['rows']} row(s) and "
@@ -2322,11 +2614,12 @@ def run_sentences(plan: dict, outcome: dict) -> list[str]:
 TOOL_NAMES = ("read_classification", "read_assembly_plan",
               "describe_datasets", "measure_key", "explain_duplicates",
               "compare_columns", "measure_link", "set_assembly_step",
-              "set_merge_keep", "write_assembly_do", "run_assembly_do")
+              "set_merge_keep", "write_assembly_do", "run_assembly_do",
+              "read_duplicate_rules", "set_duplicate_rules")
 
-# The four that stop and wait for a typed yes at the keyboard.
+# The five that stop and wait for a typed yes at the keyboard.
 GATED_NAMES = ("set_assembly_step", "set_merge_keep", "write_assembly_do",
-               "run_assembly_do")
+               "run_assembly_do", "set_duplicate_rules")
 
 
 def tool_schemas() -> list[dict]:
@@ -2558,5 +2851,42 @@ def tool_schemas() -> list[dict]:
                 "The person at the keyboard must type yes. Never a value."),
             "input_schema": {"type": "object", "properties": {},
                              "required": []},
+        },
+        {
+            "name": "read_duplicate_rules",
+            "description": (
+                "Read what the duplicate step found and the duplicate rules "
+                "of each dataset: the best key, the duplicate rows, the "
+                "nature the agent found, its reason, the rules with the "
+                "rows each one drops, and the resolved key. Free and local. "
+                "Names, counts and the model's words, never a value."),
+            "input_schema": {"type": "object", "properties": {
+                "dataset": {"type": "string",
+                            "description": "one dataset; omit for all"}},
+                "required": []},
+        },
+        {
+            "name": "set_duplicate_rules",
+            "description": (
+                "Change the duplicate rules of one dataset whose best key "
+                "leaves duplicates. rules is a list, in the order they "
+                "apply: drop_exact; add_to_key with columns; "
+                "keep_most_complete with missing_tokens, missing_labels, "
+                "missing_codes, date_column and panel_columns; "
+                "add_sequence. The code applies them in memory, accepts them "
+                "only when no duplicate of the resolved key remains, and "
+                "measures the plan again. The person at the keyboard sees "
+                "the counts and must type yes. Use only when the user asked "
+                "for that change."),
+            "input_schema": {"type": "object", "properties": {
+                "dataset": {"type": "string"},
+                "rules": {"type": "array", "items": {
+                    "type": "object", "properties": {
+                        "rule": {"type": "string",
+                                 "enum": list(duplicate_agent.RULES)}},
+                    "required": ["rule"]}},
+                "nature": {"type": "string"},
+                "reason": {"type": "string"}},
+                "required": ["dataset", "rules"]},
         },
     ]

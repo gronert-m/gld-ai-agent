@@ -26,6 +26,11 @@ vetoed column, and the scripted agent never saw it among the usable
 columns. Now the usable columns hold it, so the default order puts it
 last. On the fixtures the plans are the plans of 6fa9853.
 
+CHANGED, for the 2026-09-19 duplicate step. ``careful_joins`` reads the
+key a join reads: a dataset whose duplicate rules were accepted joins on
+its resolved key (``KeySession.effective``). ``ReadsTheDuplicates`` is
+the scripted agent of the duplicate step.
+
 CHANGED, for the 2026-09-19 joins. The model now decides each merge:
 every U dataset needs a join to the master, submitted with submit_join.
 ``careful_joins`` is what the scripted agent tries, in order: the code's
@@ -169,7 +174,10 @@ def careful_joins(session, dataset: str, limit: int = 8) -> list[dict]:
     if found and not found.get("hint"):
         add(found["from_dataset"], found["master_columns"], found["columns"],
             "the code suggests it: " + found["evidence"])
-    record = session.submissions.get(dataset) or {}
+    # The key the joins read: after the duplicate step, a resolved key.
+    effective = getattr(session, "effective", None)
+    records = effective() if effective else session.submissions
+    record = records.get(dataset) or {}
     own = (list(record.get("key") or []) if record.get("unique") else [])
     own = own or [entry["variable"] for entry in session._entries(dataset)]
     sources = [session.master] + [
@@ -489,3 +497,137 @@ class Boom:
 
     def run_turn(self, text: str) -> str:
         raise RuntimeError(self.message)
+
+
+# ---------------------------------------------------------------------------
+# the duplicate step
+# ---------------------------------------------------------------------------
+
+
+class ReadsTheDuplicates:
+    """The scripted agent of the duplicate step. No model.
+
+    It follows the owner's procedure with the tools' counts alone, on the
+    dataset the session has in focus: the groups first; drop_exact when
+    rows repeat whole; then the date, visit, round or period columns, and
+    add_to_key when one varies inside the groups (a rotation panel); then
+    the person traits, and add_sequence when one differs (different
+    people); else keep_most_complete, with the tokens, the labels and the
+    date it reads by meaning (the same person answered twice).
+    ``meanings`` holds what it reads by meaning, per dataset: TEST DATA
+    that stands where the model stands. ``script`` may give, per dataset,
+    a list of (tool, args) calls to make instead, in order, in its first
+    turn there, and nothing more on that dataset after them.
+    """
+
+    def __init__(self, session, meanings, *, script=None):
+        self.session = session
+        self.meanings = dict(meanings or {})
+        self.script = {name: list(calls)
+                       for name, calls in (script or {}).items()}
+        self.scripted: set[str] = set()
+        self.requests = 0
+        self.turns: list[str] = []
+        self.answers: list[str] = []
+
+    def request_count(self) -> int:
+        return self.requests
+
+    def _call(self, name: str, args: dict) -> str:
+        self.requests += 1
+        answer = self.session.dispatch(name, args)
+        self.answers.append(answer)
+        return answer
+
+    def _json(self, name: str, args: dict) -> dict:
+        return _as_json(self._call(name, args)) or {}
+
+    def run_turn(self, text: str) -> str:
+        self.turns.append(text)
+        self.requests += 1
+        name = self.session.focus
+        if not name or self.session.done(name):
+            return "nothing to do"
+        if name in self.script:
+            for tool, args in self.script.pop(name):
+                self._call(tool, dict(args, dataset=name))
+            self.scripted.add(name)
+            return "scripted"
+        if name in self.scripted:
+            # A scripted dataset gets its script and nothing more.
+            return "nothing more to say"
+        self.procedure(name)
+        return "done"
+
+    def procedure(self, name: str) -> None:
+        said = self.meanings.get(name) or {}
+        self._call("describe_dataset", {"dataset": name})
+        groups = self._json("duplicate_groups", {
+            "dataset": name, "reason": "how many groups, and how many rows "
+                                       "repeat whole"})
+        rules: list[dict] = []
+        first = False
+        if groups.get("exact_copies"):
+            rules.append({"rule": "drop_exact"})
+            first = True
+        if not groups.get("groups_with_other_differences"):
+            self.submit(name, rules, "exact copies",
+                        "every duplicate row repeats another row whole")
+            return
+        self._call("varying_columns", {
+            "dataset": name, "drop_exact_first": first,
+            "reason": "which answers differ inside the groups"})
+        periods = list(said.get("periods") or [])
+        if periods:
+            found = self._json("period_columns", {
+                "dataset": name, "columns": periods,
+                "drop_exact_first": first,
+                "reason": "rule out a rotation panel first"})
+            varying = [row["column"] for row in found.get("columns") or []
+                       if row.get("groups_where_it_varies")]
+            if varying:
+                self.submit(name, rules + [{"rule": "add_to_key",
+                                            "columns": varying,
+                                            "role": "visit"}],
+                            "a rotation panel",
+                            "the round varies inside every group, so the "
+                            "same person was interviewed in each round")
+                return
+        traits = list(said.get("traits") or [])
+        if traits:
+            found = self._json("person_traits", {
+                "dataset": name, "columns": traits,
+                "drop_exact_first": first,
+                "reason": "the same person or different people"})
+            if found.get("groups_where_a_named_column_differs"):
+                self.submit(name, rules + [{"rule": "add_sequence"}],
+                            "different people share the key",
+                            "age and sex differ inside the groups, so two "
+                            "people carry one key")
+                return
+        text_columns = [row for row in said.get("shapes") or []]
+        if text_columns:
+            self._call("value_shapes", {"dataset": name,
+                                        "columns": text_columns})
+        rule = {"rule": "keep_most_complete",
+                "missing_tokens": list(said.get("tokens") or []),
+                "missing_labels": list(said.get("labels") or []),
+                "panel_columns": periods}
+        if said.get("date"):
+            rule["date_column"] = said["date"]
+        self._call("completeness", {
+            "dataset": name, "drop_exact_first": first,
+            "missing_tokens": rule["missing_tokens"],
+            "missing_labels": rule["missing_labels"],
+            "date_column": said.get("date") or "",
+            "reason": "which row of each group is the most complete"})
+        self.submit(name, rules + [rule], "the same person answered twice",
+                    "the person traits agree and the round does not vary, "
+                    "so one person answered twice; the most complete row "
+                    "stays, and the later interview breaks a tie")
+
+    def submit(self, name: str, rules: list[dict], nature: str,
+               reason: str) -> str:
+        return self._call("submit_rules", {"dataset": name, "rules": rules,
+                                           "nature": nature,
+                                           "reason": reason})

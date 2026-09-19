@@ -11,7 +11,8 @@ harmonization-prep agent uses to read and change what they wrote.
 | `currency_names.yaml` | the currency names a label can carry, from the ISO 4217 list |
 | `key_tools.py` | the free measurements (`measure_key`, `explain_duplicates`, `compare_columns`, `measure_link`) and the metadata view the key agent's model reads |
 | `link_evidence.py` | reads the survey's own do-files, read-only, for lines that map one column to another |
-| `key_agent.py` | the bounded agent session: the model's identification universe and test plan, one key per dataset with the reasoned path, and the code that proposes the links |
+| `key_agent.py` | the bounded agent session: the model's identification universe and test plan, one key per dataset with the reasoned path, the best key when no key is unique, the joins after the duplicate step, and the code that proposes the links |
+| `duplicate_agent.py` | the duplicate step: an agent reads the nature of the duplicates a best key leaves and submits rules; the code measures them; Stata runs them in section 1.3 |
 | `assembly.py` | the plan, the run, the do-file and the screen |
 | `template_locals.py` | the GLD template's sections 1.1 and 1.2 at the top of `assembly.do`, with the survey's folders in the template's locals, and the reader the guard uses to check them |
 | `prep_tools.py` | the tools the harmonization-prep agent has and readiness does not |
@@ -243,18 +244,32 @@ key records under `keys`, each with `universe`, `test_plan`, `path` and
 `flags`. The report holds names, counts, flags and the model's words
 only. It holds no data value.
 
-After the keys are measured and before the assembly plan is built or Stata
-runs, PowerShell shows a **uniqueness** section. Its table has dataset name,
-duplicate cases, unique ID and the join to the master: "master", "appended
-to the master", the join with its cardinality (`hhid pid = hhid line
-(1:1)`), or `NO JOIN`. Every cell in a zero-duplicate row is green;
-a positive duplicate count is yellow and also says `FLAGGED`, so plain or
-redirected output keeps the warning without colour. `NO JOIN` is yellow,
-and a line under the table names each U dataset with no join and its
-measured reason. The **assembly** section starts only after this table.
+The owner set the order of the work: the keys, then the uniqueness table,
+then the duplicate step, then the joins, then the plan and `assembly.do`.
 
-At that same boundary the prep run writes `unique-id-findings.md` and
-`unique-id-findings.json`. The Markdown starts with the same four-column
+After the keys are measured and before anything else, PowerShell shows a
+**uniqueness** section. Its table has dataset name, duplicate cases,
+unique ID and the join to the master: "master", "appended to the master",
+or "after the duplicate step" for a U dataset, whose join the key agent
+submits later. Every cell in a zero-duplicate row is green; a positive
+duplicate count is yellow and also says `FLAGGED`, so plain or
+redirected output keeps the warning without colour. When no key of a
+dataset is unique, the row shows the BEST key the agent measured (see
+"The best key"), yellow and FLAGGED, with its duplicate count.
+
+Then comes the **duplicates** section (see `duplicate_agent.py`): a table
+with the dataset, the duplicate rows, the nature the agent found, the
+rules with the rows each one drops, and the duplicates left, which is 0
+for a resolved dataset, green, and the duplicate count FLAGGED in yellow
+for a dataset with no accepted rule. A numbered note under it gives the
+agent's reason. Then the **joins** section: one row per U dataset with its
+join, measured on the data after the rules, or `NO JOIN` in yellow with
+the measured reason on a line under the table. The **assembly** section
+starts only after these tables.
+
+At the uniqueness boundary the prep run writes `unique-id-findings.md` and
+`unique-id-findings.json`, and it writes them again at the end with the
+joins. The Markdown starts with the same four-column
 summary table, then gives one compact finding per dataset: the selected
 candidate key, rows, distinct combinations, duplicate rows, missing-key rows
 and verdict. They count the distinct candidate key
@@ -270,7 +285,9 @@ with a partner on each side and the model's reason, then each refused
 attempt with its measured reason. The JSON carries the same fields under
 `join`, `join_problem` and `join_attempts`.
 
-When a dataset has no key, the reason says what happened, by its status.
+When no key of a dataset is unique, the finding shows the best key and its
+duplicate rows, and the verdict "no unique key confirmed". When a dataset
+has no key, the reason says what happened, by its status.
 The model submitted no identification universe for it
 (`no_universe_from_model`). The model submitted an empty universe, or a
 block stops every column of it (`no_allowed_candidate`). Keys were
@@ -583,6 +600,53 @@ happened, and a status never claims a measurement nobody made:
 | `no_allowed_candidate` | the model's universe holds no column a key may use: it is empty, or a block stops every column of it |
 | `candidates_not_measured` | usable universe columns exist, and the agent measured none |
 
+**The best key.** When no key the agent measured is unique, the record
+keeps the BEST key it measured inside the identification universe with
+no block: the fewest duplicate rows, then the fewest columns, then the
+first measured (`KeySession.best_measured_key`). This holds when the
+agent submits a key that repeats, and when it submits no key at all. The
+status stays `candidates_measured_not_unique`, and the record holds the
+key, its duplicate rows (`duplicates`) and its groups
+(`duplicate_groups`), so the uniqueness table shows the row FLAGGED and
+the duplicate step can read the duplicates. The agent's own submission
+stays in `submitted_key`, `chosen_by_code` is true, and the note says so.
+A flagged column of such a key keeps the model's reason when the
+submission kept it, and has none otherwise, so each panel says that the
+model gave no reason. A dataset whose measured keys are all unique keeps
+the key the agent submits. A dataset with no measured key keeps its
+status and says why: `no_universe_from_model`, `no_allowed_candidate` or
+`candidates_not_measured`. Before 2026-09-19 an agent that submitted no
+key left an empty key with 0 duplicates, and the uniqueness row was
+green.
+
+**The two phases.** When the duplicate step sits between the keys and the
+joins, the session runs in two phases on the same runner
+(`run_key_agent(phase=...)`). In `PHASE_KEYS` the model submits the
+universes and the keys, and `submit_join` answers "Not yet" and keeps no
+attempt. After the uniqueness table and the duplicate step,
+`KeySession.apply_resolutions` gives the session the data after the rules
+(`duplicate_agent.ResolvedReader`) and the resolved keys, and each column
+the rules added to a key enters its universe with the source "duplicate
+step". In `PHASE_JOINS` the model submits the joins, one U dataset after
+the other, in the order the plan places them (`merge_rank`), and
+`submit_key` is refused. The first prompt of that phase says what the
+duplicate step did to each key. The shares, the request ceiling and the
+turn count run over both phases, so the worst case of `survey_caps`, the
+number the person approved, holds for the whole session. `PHASE_BOTH` is
+the one session of stage B, for a caller with no duplicate step. When the
+model fails in the phase of the keys, the phase of the joins does not
+call it again, and each U dataset has no join.
+
+The record of a dataset the agent never answered is built once, at the
+end of the phase of the keys, and kept (`KeySession.kept_unsolved`). The
+phase of the joins reuses it and adds the resolution, the position and
+the join fields. The reason is the measurement: after the duplicate step
+the session reads the data after the rules, so a second measurement there
+would find the best key unique and report 0 duplicate rows. The written
+report would then say "unique primary key confirmed" for a dataset that
+`duplicate-resolution.md` says had duplicates, and the prep chat would
+refuse to change its rules.
+
 ### The joins
 
 The keys identify rows. The JOINS connect every U dataset to the master,
@@ -817,7 +881,11 @@ unchanged. Then come the steps. Every raw file is read as
 `"`path_in_stata'/<file>.dta"`.
 
 `assembly.do` holds every step of the plan, in the same order with the
-same keys, one comment per step. It is written whether or not Stata
+same keys, one comment per step. A dataset with duplicate rules (see
+`duplicate_agent.py`) runs them in section 1.3 before it is used: the
+master's rules right after its `use`, and a using dataset's rules inside
+a `tempfile` block, after its `use` and before the renames, the fixes and
+the save. Each block writes `GLD_DUP` lines to the log. It is written whether or not Stata
 runs, because the plan is the product and a person may want to run it in
 Stata themselves. A key column that needs a type or a leading-zero fix
 gets a `tempfile` block that fixes both sides before the join. The block
@@ -868,7 +936,14 @@ drop _merge
 display "GLD_STEP 1 KEPT " string(_N, "%20.0f")
 ```
 
-An append writes the rows it added and the rows after it. The do-file
+An append writes the rows it added and the rows after it. The duplicate
+rules of dataset d write `GLD_DUP d BEGIN`, `GLD_DUP d ROWS n`, one
+`GLD_DUP d RULE i DROPPED n` per rule, `GLD_DUP d AFTER n` and `GLD_DUP d
+LEFT n`, the duplicate rows the resolved key still has, which must be 0.
+`stata_run.parse_log` reads them into `outcome["duplicates"]`, and the
+screen shows them after each Stata run in a table next to the tool's own
+counts. A count that differs, or a resolved key that still repeats in
+Stata, gets a note. The do-file
 ends with `save "`path_prep'/assembly/assembled.dta", replace`, where
 `path_prep` is the survey's durable prep folder:
 `<harmonized folder>/Work/harmonization-prep`. It is never the short
@@ -960,8 +1035,135 @@ Stata would write, or real Stata in the classes that prove the data;
 those are skipped on a machine without Stata. `tests/test_stata_only.py`
 holds the owner's rule: no Python file writes a dataset, a watched run
 creates only the dataset Stata saved, and the THA case runs end to end
-in real Stata.
+in real Stata. `tests/test_duplicate_step.py` holds the best key and the
+duplicate step, with a scripted duplicate agent
+(`agent_fakes.ReadsTheDuplicates`) on a survey with one dataset of each
+nature (`tests/duplicate_fixtures.py`), and runs it end to end in real
+Stata when Stata is installed. The same file holds a second survey
+(`duplicate_fixtures.build_two`) whose numeric columns are `byte`, `int`
+and `long` and hold missing values, as compressed GLD data does. It
+proves that the storage type decides which column holds text, in memory,
+in the do-file and in real Stata.
 
+
+## `duplicate_agent.py`
+
+The owner's words: "after the uniqueness table, and before the assembly we
+need to sort out the nature of the duplicates (this should use llm
+reasoning) ... that process should be agentic, and the agent should be
+given tools to assess this".
+
+For each dataset whose best key leaves duplicates, an agent reads the
+duplicates with counts only and submits one rule set. The code applies the
+rules in memory, measures the result, and accepts them only when no
+duplicate of the resolved key remains. Python saves no dataset: Stata
+runs the rules in `assembly.do`.
+
+### The natures and the rules
+
+| nature | what the counts show | rule |
+|---|---|---|
+| exact copies | rows repeat another row in every column | `drop_exact` |
+| a rotation panel or repeated visits | a date, visit, round or period column varies inside the groups | `add_to_key` with that column; nothing is dropped |
+| the same person answered twice | the person traits agree, the visit, round and period do not vary, the answers differ | `keep_most_complete` |
+| different people share a key | a person trait differs inside the groups | `add_sequence` |
+
+The rules apply in the order the agent gives. Rules can combine:
+`drop_exact` first, then a rule for the groups that remain.
+
+- `keep_most_complete` keeps, in each group, the row with the most
+  non-missing values. Missing is a system missing value, a Stata extended
+  missing value, empty or blank text, a text token the agent names
+  (`missing_tokens`, such as "NA", compared trimmed and in capitals), a
+  code whose value label the agent names (`missing_labels`, such as
+  "Don't know", matched in every numeric column's label set), and a code
+  it names directly (`missing_codes`). On a tie the later value of the
+  date column it names stays, a row with no date never wins over a row
+  with one, and on a full tie the last row of the file stays. The rule is
+  REFUSED when a visit, round or period column the agent named varies
+  inside the groups: that is a measured fact of a panel. The columns are
+  the rule's `panel_columns` and each column the agent measured with
+  `period_columns`, the tie-break date left aside. A rule with no such
+  column needs `no_panel_column_reason`. A date held as text is refused
+  for the tie-break.
+- Which column holds text is the file's own storage type
+  (`is_text_column` and `text_columns`): a column is text only when its
+  type starts with `str`. The pandas type cannot answer this, because
+  pyreadstat gives every `byte`, `int` or `long` column that holds a
+  missing value the object type, which is the type a text column gets,
+  and real GLD data is compressed to those types. One decision serves the
+  count in memory, the missing spec the rule carries (`missing["text"]`),
+  the tie-break date, the label search and the count line the do-file
+  writes, so Stata reads the same columns as text. A frame with no file
+  behind it falls back to the pandas type.
+- `add_sequence` makes `dup_seq` (the constant `DUP_SEQ`, which the owner
+  may rename): 1 for every row whose key is unique, and 1, 2, 3 inside
+  each group, in the file's row order. It joins the key.
+- `add_to_key` refuses a column with fractional values, the one block of
+  `key_columns`.
+
+### The tools
+
+Counts only. Each counting tool takes an optional `key` (the best key by
+default), `drop_exact_first` to measure the groups that remain after
+`drop_exact`, and the agent's `reason`, and counts one measurement.
+
+| tool | what it answers |
+|---|---|
+| `duplicate_groups` | the groups, their sizes, the rows in them, the rows that are exact copies of another row, the groups of copies only |
+| `varying_columns` | which columns vary inside the groups, and in how many groups each one varies |
+| `period_columns` | for the columns the agent names as a date, a visit, a round or a period: in how many groups each one varies |
+| `person_traits` | for the columns the agent names as person traits: in how many groups they agree and differ |
+| `completeness` | in how many groups one row is the most complete and in how many a tie remains, the cells each token and code matches, and how many ties the later date breaks |
+| `describe_dataset` | the file header: names, types, labels and value labels; free |
+| `value_shapes` | the shapes of the values, a letter as A and a digit as 9; free |
+| `submit_rules` | applies the rules in memory and accepts them only when no duplicate remains; the answer gives the counts before and after and the rows each rule drops |
+
+The record of each dataset keeps the rules, the nature and the reason in
+the agent's words, the resolved key, the counts of each rule, every
+refused rule set with its measured reason, and the path of every call.
+
+### The session, the consent and the budget
+
+The agent runs on the readiness chat loop (`build_runner`). Each dataset
+has its own share: at most 8 model requests, 20 measurements, 120 seconds
+and 2 turns (`REQUESTS_PER_DATASET` and the others). The worst case is
+(8 + 24) sends per dataset. The step asks its own question before it
+spends anything (`consent_lines`); `harmonization-prep --duplicates-live`
+answers yes and `--no-duplicates` answers no, and a run with no person at
+the keyboard takes no. Without a yes nothing is sent, and each best key
+keeps its duplicates, FLAGGED.
+
+### Stata
+
+`do_lines` writes the block of one dataset. For `drop_exact`, `duplicates
+drop`. For `add_to_key`, nothing: the key grows. For `keep_most_complete`,
+a count of the non-missing values of each row with the agent's tokens and
+codes, then `bysort <key> (_dup_nm _dup_hasdate <date> _dup_row): keep if
+_n == _N`, then the helper columns go. For `add_sequence`, a stable row
+number, then `bysort <key> (_dup_row): generate long dup_seq = _n`. The
+block ends with `duplicates report` on the resolved key and its `LEFT`
+count. `block_problems` is part of the guard (`stata_run.code_to_run`):
+inside a block it accepts only these lines, and outside a block it
+refuses a `duplicates` command, a helper column, a `GLD_DUP` line and a
+new `dup_seq`. Outside a block it reads each line without its quoted
+texts, so a path under a folder named `duplicates`, `_dup_old` or
+`GLD_DUP` is accepted. A `display` statement is the exception: a
+`GLD_DUP` in its quotes is refused, because `display` writes it to the
+log as a marker line. Inside a block, a variable name follows Stata's
+rule for Unicode names: the first character is a letter of any script or
+an underscore, and every character after it is an ASCII letter, an ASCII
+digit, an underscore or a character outside ASCII. So `año` and a Thai
+name with a combining vowel sign are accepted, and a name with an ASCII
+operator, bracket or quote is refused.
+
+`ResolvedReader` gives each dataset after its rules, in memory, to the
+joins, the plan and the prep chat, so they measure what Stata merges.
+
+The reports are `duplicate-resolution.md` and `duplicate-resolution.json`
+in the prep folder, `Work/harmonization-prep`. The plan keeps the rules of
+each dataset it reads under `duplicate_rules`, in the order of the
+do-file, and its fingerprint changes when a rule changes.
 
 ## `prep_tools.py`
 
@@ -982,6 +1184,11 @@ Read and measure. Free, local, silent, never a data value:
 | `explain_duplicates` | why a key leaves duplicates: copies, missing keys, the column that would split them, and how many units they sit in |
 | `compare_columns` | what one join column looks like on each side, under one name or two |
 | `measure_link` | the counts of one candidate join whose key may carry other names on each side |
+| `read_duplicate_rules` | what the duplicate step found and the rules of each dataset: the best key, the duplicate rows, the nature, the agent's reason, the rules with the rows each one drops, and the resolved key |
+
+Every counting tool reads each dataset after its duplicate rules, which is
+what Stata merges (`PrepTools.reader`, a `duplicate_agent.ResolvedReader`
+over the rules of the plan on disk).
 
 `measure_key`, `explain_duplicates`, `compare_columns` and
 `measure_link` are `key_tools`' own functions behind `key_columns.decide`,
@@ -1014,6 +1221,16 @@ yes at the keyboard:
 | `set_merge_keep` | sets what one merge keeps, `3`, `1 3`, `2 3` or `1 2 3`, and rewrites `assembly.do` |
 | `write_assembly_do` | writes or refreshes `assembly.do` |
 | `run_assembly_do` | runs `assembly.do` in Stata and reads the `_merge` counts of each merge back from the log |
+| `set_duplicate_rules` | changes the duplicate rules of one dataset whose best key leaves duplicates, measured as the duplicate step measures them, and then measures the plan again |
+
+`set_duplicate_rules` applies the rules in memory to the raw file on the
+best key and refuses them, before it asks, when a duplicate of the
+resolved key remains, and when the plan after them makes a join m:m,
+matches no row or stops a step. Its panel gives each rule with the rows
+it drops, the resolved key, the rules it replaces and the measured plan.
+After a typed yes it rewrites `assembly-plan.json`, `assembly-plan.md`
+and `duplicate-resolution.md`, clears the keep rules, and leaves
+`assembly.do` stale until `write_assembly_do`.
 
 `run_assembly_do` is the only Stata in the chat. The agent explores with
 the Python tools above, which ask nothing. It refuses, and asks nothing,
