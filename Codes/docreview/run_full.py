@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import copy
 import json
-import os
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -1191,18 +1190,16 @@ def _agent_command(out_dir: Path | str, doc_dir: Path | str,
 
     The chat reads whatever report folders it is given; here that is this
     run's docreview folder, the survey root, and the metadata folder when
-    the pipeline layout provides one. Provider follows the backend that
-    exists, the same rule the pipeline applies.
+    the pipeline layout provides one. The provider is always "company", the
+    World Bank gateway, which is the only model route. Without WB_TEAM_NAME
+    the chat stops before it builds a client and says so.
     """
     readiness = Path(__file__).resolve().parents[1] / "readiness"
-    provider = "company"
-    if not os.environ.get("WB_TEAM_NAME") and os.environ.get("ANTHROPIC_API_KEY"):
-        provider = "anthropic"
     command = [sys.executable, str(readiness / "readiness_chat.py"),
                "--docs", str(out_dir),
                "--doc-dir", str(Path(doc_dir).resolve()),
                "--survey", str(Path(doc_dir).resolve().parent),
-               "--provider", provider]
+               "--provider", "company"]
     metadata = (Path(metadata_dir) if metadata_dir
                 else Path(out_dir).parent / "metadata")
     if metadata.is_dir():

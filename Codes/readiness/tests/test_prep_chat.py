@@ -986,7 +986,11 @@ class TestStartingTheAgentAgainLater(unittest.TestCase):
                 calls.append(list(command))
                 return Done()
 
+            # The agent opens only with a team name, the one model route.
+            # The test sets one; the chat process itself is a fake.
             with mock.patch.object(prep_run.subprocess, "run", fake_run), \
+                    mock.patch.object(prep_run, "detect_model_backend",
+                                      return_value="wb_gateway"), \
                     mock.patch.object(prep_run, "build_the_profiles",
                                       side_effect=AssertionError(
                                           "no step may run")), \
@@ -1022,7 +1026,21 @@ class TestStartingTheAgentAgainLater(unittest.TestCase):
         # send values are named.
         self.assertNotIn("It never sees a data value.", text)
         self.assertIn("never a data value", text)
-        self.assertIn("preview_rows", text)
+        # ASSERTION CHANGED (2026-09-18, no preview_rows). It required the
+        # name preview_rows, one of the tools that sent values then.
+        # preview_rows is removed. ASSERTION CHANGED again (second round):
+        # it required "Two tools do send values", which was false, because
+        # read_document and search_document send the rows of a .csv. The
+        # box now names those two, and the false sentence must be absent.
+        self.assertNotIn("preview_rows", text)
+        self.assertNotIn("Two tools do send values", text)
+        self.assertNotIn("No tool shows the rows", " ".join(text.split()))
+        self.assertIn("tabulate_column", text)
+        self.assertIn("profile_dataset", text)
+        self.assertIn("read_document", text)
+        self.assertIn("search_document", text)
+        self.assertIn("describe_dataset", text)
+        self.assertIn("value_shapes", text)
 
 
 # ---------------------------------------------------------------------------

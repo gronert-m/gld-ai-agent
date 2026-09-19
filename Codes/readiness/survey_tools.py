@@ -1,8 +1,19 @@
 """Agent tools over one survey folder, for the readiness chat.
 
 These are the hands the chat gets when it is given a survey root: list the
-files, open a dataset's profile, compare two datasets, read a document's text,
-tabulate and preview values, search documents, and run the review loop.
+files, describe a dataset from its header, show the shapes of a column's
+values, open a dataset's profile, compare two datasets, read a document's
+text, tabulate a column, search documents, and run the review loop.
+
+describe_dataset and value_shapes send no data value. describe_dataset reads
+the file header only; value_shapes turns every letter into A and every digit
+into 9 and sends shapes and counts. preview_rows was removed, and a call by
+that name gets a plain answer that names the two tools above. Other tools
+here do send values. tabulate_column sends a column's values with their
+counts. profile_dataset and compare_datasets send the smallest, largest,
+mean and median of a column. read_document sends a plain-text file as it
+is, so a .csv, .tsv or .txt dataset goes with its rows, and search_document
+sends the text around each match in such a file.
 
 Some tools write into the metadata folder: log_proposal appends to the
 proposals log, waive records a human-confirmed dismissal in waivers.json,
@@ -29,15 +40,21 @@ are read-only. Their rules live in pipeline_source.py.
 """
 from __future__ import annotations
 
+import csv
+import functools
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
+import unicodedata
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -58,8 +75,22 @@ MAX_PDF_PAGES = 10
 MAX_SEARCH_PAGES = 500
 MAX_SEARCH_MATCHES = 12
 MAX_TAB_VALUES = 30
-PREVIEW_ROWS = 15
-PREVIEW_COLS = 25
+# describe_dataset's ceilings. A survey file can carry thousands of
+# variables and hundreds of value-label sets; one answer stays readable.
+DESCRIBE_MAX_VARIABLES = 300
+DESCRIBE_MAX_LABEL_SETS = 60
+DESCRIBE_MAX_CODES = 40
+DESCRIBE_MAX_TEXT = 80
+DESCRIBE_MAX_SHEETS = 10
+# value_shapes' rules. A shape seen in fewer than SHAPES_MIN_ROWS rows is
+# pooled, so a rare pattern cannot single out one respondent. A run of
+# SHAPES_RUN or more of one character is written like A{12}, and a shape is
+# cut at SHAPES_MAX_CHARS characters, on a whole run.
+SHAPES_MAX_COLUMNS = 10
+SHAPES_TOP = 10
+SHAPES_MIN_ROWS = 5
+SHAPES_RUN = 4
+SHAPES_MAX_CHARS = 60
 RERUN_TIMEOUT_SECONDS = 900
 # read_run_log's entry ceilings. The default keeps one answer short; the
 # maximum keeps one tool call from flooding the conversation with a whole
@@ -171,20 +202,6 @@ def _load_survey_board():
         return None
 
 
-def _model_backend() -> str | None:
-    """Which model backend this machine can reach, or None.
-
-    The same order run_readiness.detect_model_backend uses: the bank
-    gateway wins when both are available, because at the bank the
-    gateway is the allowed path and the personal key is the exception.
-    """
-    if gld_settings.get("WB_TEAM_NAME"):
-        return "wb_gateway"
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        return "anthropic"
-    return None
-
-
 def _load_dataset_profile():
     if str(_DATACHECK_DIR) not in sys.path:
         sys.path.insert(0, str(_DATACHECK_DIR))
@@ -197,7 +214,7 @@ def _read_frame(target: Path, columns: list[str] | None = None, nrows: int | Non
     """Read one dataset into a DataFrame, bounded where the format allows.
 
     A small reader of its own on purpose: dataset_profile's readers are
-    internal to the comparison engine, and tabulate/preview need column and
+    internal to the comparison engine, and tabulate_column needs column and
     row bounds the engine never wants.
     """
     import pandas as pd  # noqa: PLC0415
@@ -2260,28 +2277,106 @@ class SurveyTools:
             lines.append(f"  ... only the top {MAX_TAB_VALUES} values shown")
         return _capped("\n".join(lines))
 
-    def preview_rows(self, path: str) -> str:
-        """The first rows of a dataset, actual values.
+    # -- the shape of the data, with no data value ------------------------
+    def describe_dataset(self, path: str) -> str:
+        """One dataset described from its file header, like Stata's describe.
 
-        This sends raw microdata values to the model provider, which the
-        operator approved for this deployment. Row and column counts are
-        capped hard.
+        .dta and .sav: the header holds the row count, the variable names,
+        the storage types, the display formats, the variable labels, the
+        value-label sets and the value labels. Only the header is read
+        (pyreadstat's metadataonly). .csv, .tsv, .tab, .txt, .xlsx and
+        .xls: only the header row is read, so the answer is the column
+        names. A first row that holds a number is treated as data and only
+        its shape is shown. The answer never holds a data value.
         """
         target = self._inside(path)
         if not target.is_file():
             return f"{path!r} is not a file in this survey."
+        ext = target.suffix.lower()
+        if ext not in DATA_EXTENSIONS:
+            return (f"{path!r} does not look like a dataset "
+                    f"(known: {sorted(DATA_EXTENSIONS)}).")
+        rel = target.relative_to(self.root).as_posix()
         try:
-            frame = _read_frame(target, nrows=PREVIEW_ROWS)
-        except Exception as exc:
-            return f"could not read {path!r}: {type(exc).__name__}: {exc}"
-        clipped = frame.iloc[:PREVIEW_ROWS, :PREVIEW_COLS]
-        note = ""
-        if len(frame.columns) > PREVIEW_COLS:
-            note = f"\n[{len(frame.columns) - PREVIEW_COLS} more columns not shown]"
-        return _capped(
-            f"first {len(clipped)} rows of {target.name}:\n"
-            + clipped.to_string(max_colwidth=24) + note
-        )
+            if ext in (".dta", ".sav"):
+                return _capped(_describe_stat_file(target, rel, ext))
+            if ext in (".xlsx", ".xls"):
+                return _capped(_describe_sheets(target, rel, ext))
+            return _capped(_describe_text_file(target, rel, ext))
+        except ImportError as exc:
+            return (f"could not describe {path!r}: the {exc.name or 'reader'} "
+                    "package is not installed.")
+        except Exception as exc:  # noqa: BLE001 - a reader's message can quote data
+            # Only the error type goes back. A reader's own message can
+            # quote a cell of the file, and this tool sends no data value.
+            return f"could not describe {path!r}: {type(exc).__name__}."
+
+    def value_shapes(self, path: str, column=None, columns=None) -> str:
+        """The shape of the values in up to 10 columns, with counts only.
+
+        Every letter of any script becomes A, every digit becomes 9, a
+        symbol that stands for a letter or a digit (a circled letter, a
+        trade mark sign) is masked the same way, and every other character
+        stays. A run of four or more is written like
+        A{12}. A shape seen in fewer than SHAPES_MIN_ROWS rows is pooled
+        into one line. No value, no minimum, no maximum, no mean and no
+        median is ever returned.
+        """
+        target = self._inside(path)
+        if not target.is_file():
+            return f"{path!r} is not a file in this survey."
+        ext = target.suffix.lower()
+        if ext not in DATA_EXTENSIONS:
+            return (f"{path!r} does not look like a dataset "
+                    f"(known: {sorted(DATA_EXTENSIONS)}).")
+        wanted: list[str] = []
+        for part in (column, columns):
+            if part is None or part == "":
+                continue
+            for name in ([part] if isinstance(part, str) else list(part)):
+                name = str(name)
+                if name and name not in wanted:
+                    wanted.append(name)
+        if not wanted:
+            return "give a column, or a list of up to 10 columns."
+        if len(wanted) > SHAPES_MAX_COLUMNS:
+            return (f"value_shapes takes at most {SHAPES_MAX_COLUMNS} columns "
+                    f"in one call, and {len(wanted)} were given. Ask again "
+                    "with fewer.")
+        rel = target.relative_to(self.root).as_posix()
+        try:
+            names, kinds, frame, extended = _shape_frame(target, ext, wanted)
+        except _UnknownColumns as exc:
+            asked = ", ".join(repr(c) for c in exc.missing)
+            if any(cell is not None and _looks_like_data(cell)
+                   for cell in exc.known):
+                # A first row with a number in it may be a data row, so its
+                # cells are not listed as column names.
+                return (f"no column {asked} in {path!r}. Its first row holds "
+                        "a number or a date, so it may be a data row, and "
+                        "its cells are not shown; describe_dataset shows "
+                        "their shapes.")
+            shown = exc.known[:40]
+            more = (f" and {len(exc.known) - 40} more"
+                    if len(exc.known) > 40 else "")
+            return f"no column {asked} in {path!r}. Columns: {shown}{more}"
+        except ImportError as exc:
+            return (f"could not read {path!r}: the {exc.name or 'reader'} "
+                    "package is not installed.")
+        except Exception as exc:  # noqa: BLE001 - a reader's message can quote data
+            return f"could not read {path!r}: {type(exc).__name__}."
+        rows = len(frame)
+        lines = [
+            f"value_shapes: {rel}, {rows:,} rows. No data value is shown: a "
+            f"letter of any script is A, a digit is 9, a run of "
+            f"{SHAPES_RUN} or more is written like A{{12}}, and a shape seen "
+            f"in fewer than {SHAPES_MIN_ROWS} rows is pooled.",
+        ]
+        for name in names:
+            lines.append("")
+            lines.extend(_column_shapes(name, frame[name], kinds[name],
+                                        extended.get(name, {})))
+        return _capped("\n".join(lines))
 
     def search_document(self, path: str, phrase: str) -> str:
         """Find a phrase in a document, with page numbers for PDFs.
@@ -2434,6 +2529,578 @@ def _capped(text: str) -> str:
     return text
 
 
+
+# ---------------------------------------------------------------------------
+# describe_dataset and value_shapes: the shape of the data, never a value
+# ---------------------------------------------------------------------------
+
+# The answer a model gets when it asks for a tool that was removed. An old
+# habit of the model must meet a plain sentence that names what to use.
+REMOVED_PREVIEW_REPLY = (
+    "preview_rows was removed. describe_dataset shows the names, the "
+    "storage types, the variable labels and the value labels, and "
+    "value_shapes shows the shape of the values with counts; neither sends "
+    "a data value. Use the two for the shape of a dataset.")
+REMOVED_TOOLS = {"preview_rows": REMOVED_PREVIEW_REPLY}
+
+# readstat's numeric types, in Stata's own words.
+_STATA_TYPES = {"int8": "byte", "int16": "int", "int32": "long",
+                "float": "float", "double": "double"}
+
+_ASCII_MASK = str.maketrans(
+    {**{chr(c): "A" for c in range(ord("a"), ord("z") + 1)},
+     **{chr(c): "A" for c in range(ord("A"), ord("Z") + 1)},
+     **{chr(c): "9" for c in range(ord("0"), ord("9") + 1)}})
+_RUN = re.compile(r"(.)\1{%d,}" % (SHAPES_RUN - 1), re.DOTALL)
+_SHAPE_TOKEN = re.compile(r".\{\d+\}|.", re.DOTALL)
+_LEADING_ZERO = re.compile(r"0[0-9]+")
+# A cell that is a number, or a date written with digits. A first row with
+# one of these is not trusted as a header.
+_DATA_CELL = re.compile(
+    r"[-+]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][-+]?\d+)?"
+    r"|\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}(?:[ T].*)?")
+# Broken characters: the replacement character U+FFFD, and the marks that
+# UTF-8 text leaves when it is read as Latin-1 or Windows-1252 (a lead
+# byte shown as one of the characters U+00C2 to U+00EF, then a
+# continuation byte), the cp1252 form of a UTF-8 quote or dash, and a
+# byte-order mark read as Latin-1. Written as escapes, so the source holds
+# no broken character itself.
+_BROKEN = re.compile(
+    "\\ufffd"
+    "|[\\u00c2-\\u00ef][\\u0080-\\u00bf\\u0152\\u0153\\u0160\\u0161\\u0178"
+    "\\u017d\\u017e\\u0192\\u02c6\\u02dc\\u2013\\u2014\\u2018-\\u201e"
+    "\\u2020-\\u2022\\u2026\\u2030\\u2039\\u203a\\u20ac\\u2122]"
+    "|\\u00e2\\u20ac"
+    "|\\u00ef\\u00bb\\u00bf")
+
+
+class _UnknownColumns(Exception):
+    """The caller named a column the file does not have."""
+
+    def __init__(self, missing: list[str], known: list[str]) -> None:
+        super().__init__(", ".join(missing))
+        self.missing = missing
+        self.known = known
+
+
+@functools.lru_cache(maxsize=4096)
+def _symbol_mask(ch: str) -> str:
+    """A symbol that stands for a letter or a digit is masked too.
+
+    Unicode files a circled letter, a trade mark sign or a squared "kg"
+    as a symbol, not as a letter, but each one shows a letter of the data.
+    A character whose compatibility form (NFKC) holds a letter becomes A,
+    and one whose form holds a digit becomes 9. A character that Unicode
+    names a LETTER or a DIGIT is masked the same way. Every other
+    character stays as it is.
+    """
+    folded = unicodedata.normalize("NFKC", ch)
+    if any(c.isalpha() for c in folded):
+        return "A"
+    if any(unicodedata.category(c)[0] == "N" for c in folded):
+        return "9"
+    name = unicodedata.name(ch, "")
+    if "DIGIT" in name:
+        return "9"
+    if "LETTER" in name:
+        return "A"
+    return ch
+
+
+def value_shape(text: str) -> str:
+    """The shape of one value: letters A, digits 9, the rest as they are.
+
+    Letters of every script become A and digits of every script become 9,
+    and so does a symbol that stands for a letter or a digit (see
+    _symbol_mask). A combining mark belongs to the letter before it and is
+    dropped. A run
+    of SHAPES_RUN or more of one character is written like A{12}, and a
+    shape longer than SHAPES_MAX_CHARS is cut on a whole run and ends in
+    "+", so every long free text pools into a few shapes. The result can
+    never hold a letter or a digit of the value.
+    """
+    text = str(text)
+    if text.isascii():
+        masked = text.translate(_ASCII_MASK)
+    else:
+        out = []
+        for ch in text:
+            group = unicodedata.category(ch)[0]
+            if group == "L":
+                out.append("A")
+            elif group == "N":
+                out.append("9")
+            elif group == "M":
+                continue
+            else:
+                out.append(_symbol_mask(ch))
+        masked = "".join(out)
+    shape = _RUN.sub(lambda m: f"{m.group(1)}{{{len(m.group(0))}}}", masked)
+    if len(shape) > SHAPES_MAX_CHARS:
+        kept = ""
+        for token in _SHAPE_TOKEN.findall(shape):
+            if len(kept) + len(token) > SHAPES_MAX_CHARS:
+                break
+            kept += token
+        shape = kept + "+"
+    return shape
+
+
+def _one_line(text, limit: int = DESCRIBE_MAX_TEXT) -> str:
+    """Metadata text on one line, cut at ``limit`` characters."""
+    text = " ".join(str(text or "").split())
+    if len(text) > limit:
+        return text[:limit] + " [cut]"
+    return text
+
+
+def _code_text(code) -> str:
+    if isinstance(code, float) and code.is_integer():
+        return str(int(code))
+    return str(code)
+
+
+def _aligned(header: tuple, rows: list[tuple]) -> list[str]:
+    """A plain text table; the last column is not padded."""
+    table = [tuple(str(cell) for cell in row) for row in (header, *rows)]
+    widths = [max(len(row[i]) for row in table)
+              for i in range(len(header) - 1)]
+    return ["  " + "  ".join([row[i].ljust(widths[i])
+                              for i in range(len(header) - 1)]
+                             + [row[-1]]).rstrip()
+            for row in table]
+
+
+def _stat_type(meta, name: str, ext: str) -> tuple[str, str]:
+    """(storage type, display format) of one variable, from the header.
+
+    Stata: byte, int, long, float, double, str# or strL. readstat counts a
+    string's storage width with its closing byte, so str12 has width 13,
+    and width 0 is a strL. SPSS: the format carries the type (A10 is text,
+    F8.2 is a number), so the type says text or number.
+    """
+    kind = (getattr(meta, "readstat_variable_types", None) or {}).get(name, "")
+    fmt = (getattr(meta, "original_variable_types", None) or {}).get(name) or "-"
+    if ext == ".dta":
+        if kind == "string":
+            width = (getattr(meta, "variable_storage_width", None) or {}).get(name)
+            if width == 0:
+                return "strL", fmt
+            if isinstance(width, int) and width > 1:
+                return f"str{width - 1}", fmt
+            return "str", fmt
+        return _STATA_TYPES.get(kind, kind or "?"), fmt
+    return ("text" if kind == "string" else "number"), fmt
+
+
+def _stat_reader(ext: str):
+    import pyreadstat  # noqa: PLC0415 - reads the header without the data
+
+    return pyreadstat.read_dta if ext == ".dta" else pyreadstat.read_sav
+
+
+def _describe_stat_file(target: Path, rel: str, ext: str) -> str:
+    """describe_dataset for .dta and .sav, from the file header only."""
+    _, meta = _stat_reader(ext)(str(target), metadataonly=True)
+    names = list(meta.column_names or [])
+    labels = list(meta.column_labels or [])
+    rows = meta.number_rows
+    kind = "Stata .dta" if ext == ".dta" else "SPSS .sav"
+    lines = [f"describe_dataset: {rel} ({kind}). Only the file header was "
+             "read; no data value is shown."]
+    if isinstance(rows, int) and rows >= 0:
+        lines.append(f"rows: {rows:,} (from the file header)")
+    else:
+        lines.append("rows: the file header does not hold the row count")
+    lines.append(f"columns: {len(names):,}")
+    if getattr(meta, "file_label", None):
+        lines.append(f"dataset label: {_one_line(meta.file_label)}")
+    to_set = getattr(meta, "variable_to_label", None) or {}
+    table = []
+    for index, name in enumerate(names[:DESCRIBE_MAX_VARIABLES]):
+        storage, fmt = _stat_type(meta, name, ext)
+        label = labels[index] if index < len(labels) else None
+        table.append((name, storage, fmt, to_set.get(name) or "-",
+                      _one_line(label) or "-"))
+    lines.append("")
+    lines.extend(_aligned(("name", "type", "format", "value labels",
+                           "variable label"), table))
+    if len(names) > DESCRIBE_MAX_VARIABLES:
+        lines.append(f"[{len(names) - DESCRIBE_MAX_VARIABLES:,} more "
+                     "variables not shown]")
+    sets = getattr(meta, "value_labels", None) or {}
+    lines.append("")
+    if not sets:
+        lines.append("value labels: none in this file")
+        return "\n".join(lines)
+    lines.append(f"value labels (code = text), {len(sets):,} set(s):")
+    for set_name in sorted(sets)[:DESCRIBE_MAX_LABEL_SETS]:
+        pairs = list(sets[set_name].items())
+        shown = "; ".join(f"{_code_text(code)} = {_one_line(text)}"
+                          for code, text in pairs[:DESCRIBE_MAX_CODES])
+        more = (f"; [{len(pairs) - DESCRIBE_MAX_CODES:,} more codes not "
+                "shown]" if len(pairs) > DESCRIBE_MAX_CODES else "")
+        lines.append(f"  {set_name}: {shown}{more}")
+    if len(sets) > DESCRIBE_MAX_LABEL_SETS:
+        lines.append(f"[{len(sets) - DESCRIBE_MAX_LABEL_SETS:,} more "
+                     "value-label sets not shown]")
+    return "\n".join(lines)
+
+
+def _looks_like_data(cell) -> bool:
+    """True for a first-row cell that is a number or a date."""
+    if isinstance(cell, bool):
+        return False
+    if isinstance(cell, (int, float)):
+        return True
+    if hasattr(cell, "year") and hasattr(cell, "month"):
+        return True
+    return bool(_DATA_CELL.fullmatch(str(cell).strip()))
+
+
+def _trim_row(cells) -> list:
+    cells = list(cells or ())
+    while cells and (cells[-1] is None or str(cells[-1]).strip() == ""):
+        cells.pop()
+    return cells
+
+
+def _header_lines(cells: list, where: str) -> list[str]:
+    """The column names of one header row, or only their shapes.
+
+    A first row with a number or a date in it may be a data row, so its
+    cells are never shown; only their shapes are.
+    """
+    lines = [f"columns: {len(cells):,}"]
+    if any(cell is not None and _looks_like_data(cell) for cell in cells):
+        shapes = ", ".join(
+            repr(value_shape(cell)) if cell is not None and str(cell).strip()
+            else "(empty)" for cell in cells[:DESCRIBE_MAX_VARIABLES])
+        lines.append(f"The first row of {where} holds a number or a date, "
+                     "so it may be a data row and its cells are not shown. "
+                     f"Their shapes: {shapes}")
+        return lines
+    lines.append("column names, from the header row, in order:")
+    for index, cell in enumerate(cells[:DESCRIBE_MAX_VARIABLES], 1):
+        name = _one_line(cell) if cell is not None else ""
+        lines.append(f"  {index}. {name or '(empty)'}")
+    if len(cells) > DESCRIBE_MAX_VARIABLES:
+        lines.append(f"[{len(cells) - DESCRIBE_MAX_VARIABLES:,} more "
+                     "columns not shown]")
+    return lines
+
+
+def _text_delimiter(ext: str) -> str:
+    return "\t" if ext in (".tsv", ".tab") else ","
+
+
+def _text_header(target: Path, ext: str) -> list[str]:
+    """The first record of a text data file, and nothing more."""
+    with target.open("r", encoding="utf-8-sig", errors="replace",
+                     newline="") as handle:
+        return next(csv.reader(handle, delimiter=_text_delimiter(ext)), [])
+
+
+def _describe_text_file(target: Path, rel: str, ext: str) -> str:
+    """describe_dataset for .csv, .tsv, .tab and .txt: the header row only."""
+    lines = [f"describe_dataset: {rel} (a delimited text file). Only the "
+             "header row was read; no data value is shown.",
+             "rows: a text file has no header that holds the row count"]
+    lines += _header_lines(_trim_row(_text_header(target, ext)), "the file")
+    lines.append("A text file's header holds no storage type, variable "
+                 "label or value label. value_shapes shows what a column "
+                 "holds.")
+    return "\n".join(lines)
+
+
+def _describe_sheets(target: Path, rel: str, ext: str) -> str:
+    """describe_dataset for .xlsx and .xls: each sheet's first row only."""
+    sheets: list[tuple[str, list]] = []
+    if ext == ".xlsx":
+        import openpyxl  # noqa: PLC0415
+
+        book = openpyxl.load_workbook(str(target), read_only=True,
+                                      data_only=True)
+        try:
+            total = len(book.sheetnames)
+            for sheet in book.worksheets[:DESCRIBE_MAX_SHEETS]:
+                first = next(sheet.iter_rows(min_row=1, max_row=1,
+                                             values_only=True), ())
+                sheets.append((sheet.title, _trim_row(first)))
+        finally:
+            book.close()
+    else:
+        import pandas as pd  # noqa: PLC0415
+
+        frames = pd.read_excel(target, sheet_name=None, header=None, nrows=1)
+        total = len(frames)
+        for name, frame in list(frames.items())[:DESCRIBE_MAX_SHEETS]:
+            cells = list(frame.iloc[0]) if len(frame) else []
+            cells = [None if isinstance(c, float) and math.isnan(c) else c
+                     for c in cells]
+            sheets.append((str(name), _trim_row(cells)))
+    lines = [f"describe_dataset: {rel} (a workbook with {total:,} "
+             "sheet(s)). Only the first row of each sheet was read; no data "
+             "value is shown.",
+             "rows: a workbook has no header that holds the row count"]
+    for title, cells in sheets:
+        lines.append("")
+        lines.append(f"sheet {_one_line(title)!r}:")
+        lines += ["  " + line for line in
+                  _header_lines(cells, f"sheet {_one_line(title)!r}")]
+    if total > DESCRIBE_MAX_SHEETS:
+        lines.append(f"[{total - DESCRIBE_MAX_SHEETS:,} more sheets not shown]")
+    lines.append("A workbook's header row holds no storage type, variable "
+                 "label or value label. value_shapes reads the first sheet.")
+    return "\n".join(lines)
+
+
+def _shape_frame(target: Path, ext: str, wanted: list[str]):
+    """(names, kinds, frame, extended missing) for value_shapes.
+
+    ``kinds`` holds, per column, "number" or "text", the storage type, the
+    display format and the value-label set. ``extended`` holds the counts
+    of Stata's .a to .z codes, per numeric column that has any.
+    """
+    import pandas as pd  # noqa: PLC0415
+
+    if ext in (".dta", ".sav"):
+        reader = _stat_reader(ext)
+        _, meta = reader(str(target), metadataonly=True)
+        known = list(meta.column_names or [])
+        missing = [name for name in wanted if name not in known]
+        if missing:
+            raise _UnknownColumns(missing, known)
+        options = {"usecols": wanted, "disable_datetime_conversion": True,
+                   "apply_value_formats": False}
+        if ext == ".dta":
+            # Stata's .a to .z come back as the letters a to z, so they can
+            # be counted apart from the system missing value.
+            options["user_missing"] = True
+        frame, _ = reader(str(target), **options)
+        to_set = getattr(meta, "variable_to_label", None) or {}
+        types = getattr(meta, "readstat_variable_types", None) or {}
+        kinds, extended = {}, {}
+        for name in wanted:
+            storage, fmt = _stat_type(meta, name, ext)
+            numeric = types.get(name) != "string"
+            kinds[name] = {"kind": "number" if numeric else "text",
+                           "storage": storage if ext == ".dta" else fmt,
+                           "format": fmt if ext == ".dta" else "",
+                           "label_set": to_set.get(name)}
+            if ext == ".sav":
+                kinds[name]["missing_note"] = (
+                    " (the system missing value and the SPSS user-missing "
+                    "codes)")
+            if numeric and ext == ".dta":
+                codes = Counter(v for v in frame[name] if isinstance(v, str))
+                if codes:
+                    extended[name] = codes
+        return wanted, kinds, frame, extended
+    if ext in (".xlsx", ".xls"):
+        head = pd.read_excel(target, nrows=0)
+        known = [str(c) for c in head.columns]
+        missing = [name for name in wanted if name not in known]
+        if missing:
+            raise _UnknownColumns(missing, known)
+        # By position: a header cell that is a number would be read as a
+        # position if it were passed by name.
+        positions = [known.index(name) for name in wanted]
+        frame = pd.read_excel(target, usecols=positions, dtype=object)
+        frame.columns = [known[i] for i in sorted(positions)]
+        kinds = {}
+        for name in wanted:
+            values = [v for v in frame[name] if not _is_missing(v)]
+            numeric = bool(values) and all(
+                isinstance(v, (int, float)) and not isinstance(v, bool)
+                for v in values)
+            kinds[name] = {"kind": "number" if numeric else "text",
+                           "storage": ("number cells" if numeric
+                                       else "text or mixed cells"),
+                           "format": "", "label_set": None}
+        return wanted, kinds, frame, {}
+    header = _text_header(target, ext)
+    missing = [name for name in wanted if name not in header]
+    if missing:
+        raise _UnknownColumns(missing, list(header))
+    frame = pd.read_csv(target, sep=_text_delimiter(ext), usecols=wanted,
+                        dtype=str, keep_default_na=False, na_filter=False,
+                        encoding="utf-8-sig", encoding_errors="replace")
+    kinds = {name: {"kind": "text", "storage": "text in a delimited file",
+                    "format": "", "label_set": None} for name in wanted}
+    return wanted, kinds, frame, {}
+
+
+def _is_missing(value) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, float):
+        return math.isnan(value)
+    try:
+        import pandas as pd  # noqa: PLC0415
+
+        return value is pd.NA or value is pd.NaT
+    except ImportError:
+        return False
+
+
+def _weighted_median(pairs: list[tuple[int, int]]):
+    """The median of numbers given as (number, count) pairs."""
+    total = sum(count for _, count in pairs)
+    if not total:
+        return None
+    positions = sorted({(total - 1) // 2, total // 2})
+    middle = []
+    seen = 0
+    for number, count in sorted(pairs):
+        for position in positions:
+            if seen <= position < seen + count:
+                middle.append(number)
+        seen += count
+    value = statistics.mean(middle)
+    return int(value) if float(value).is_integer() else value
+
+
+def _plural(count: int, word: str) -> str:
+    return f"{count:,} {word}" + ("" if count == 1 else "s")
+
+
+def _shape_lines(shapes: Counter, valued: int) -> list[str]:
+    """The common shapes with counts and shares; rare shapes pooled."""
+    if not valued:
+        return ["  shapes: there is no value to shape"]
+    ranked = sorted(shapes.items(), key=lambda item: (-item[1], item[0]))
+    common = [(shape, count) for shape, count in ranked
+              if count >= SHAPES_MIN_ROWS]
+    rare = [(shape, count) for shape, count in ranked
+            if count < SHAPES_MIN_ROWS]
+    lines = [f"  shapes of {_plural(valued, 'value')}, "
+             f"{_plural(len(shapes), 'distinct shape')}:"]
+    for shape, count in common[:SHAPES_TOP]:
+        lines.append(f"    {shape!r}  {count:,}  "
+                     f"({100.0 * count / valued:.1f}%)")
+    beyond = common[SHAPES_TOP:]
+    if beyond:
+        lines.append(f"    more shapes: {_plural(sum(c for _, c in beyond), 'row')} "
+                     f"in {_plural(len(beyond), 'shape')} after the top "
+                     f"{SHAPES_TOP}")
+    if rare:
+        lines.append(f"    other shapes: {_plural(sum(c for _, c in rare), 'row')} "
+                     f"in {_plural(len(rare), 'shape')}, each seen in fewer "
+                     f"than {SHAPES_MIN_ROWS} rows")
+    return lines
+
+
+def _number_text(value: float) -> str:
+    if math.isfinite(value) and value == math.floor(value):
+        return str(int(value))
+    return repr(float(value))
+
+
+def _digit_width(value: float):
+    if not math.isfinite(value):
+        return None
+    return len(str(int(abs(value))))
+
+
+def _column_shapes(name: str, series, info: dict, extended: Counter) -> list[str]:
+    """The value_shapes block for one column. Counts and shapes only."""
+    details = [info["kind"]]
+    if info.get("storage"):
+        details.append(f"storage {info['storage']}")
+    if info.get("format") and info["format"] != "-":
+        details.append(f"format {info['format']}")
+    if info.get("label_set"):
+        details.append(f"value-label set {info['label_set']}")
+    lines = [f"{name}: " + ", ".join(details)]
+    # One pass over the column. The missing values are counted apart,
+    # because two NaN values are never equal and would not pool.
+    missing = 0
+    counts: Counter = Counter()
+    for value in series.tolist():
+        if _is_missing(value):
+            missing += 1
+        else:
+            counts[value] += 1
+    shapes: Counter = Counter()
+    if info["kind"] == "number":
+        numbers: list[tuple[float, int]] = []
+        for value, count in counts.items():
+            if isinstance(value, str):
+                continue  # an extended missing code, counted in ``extended``
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                missing += count
+                continue
+            if math.isnan(number):
+                missing += count
+                continue
+            numbers.append((number, count))
+        valued = sum(count for _, count in numbers)
+        whole = sum(count for number, count in numbers
+                    if math.isfinite(number) and number == math.floor(number))
+        negative = sum(count for number, count in numbers if number < 0)
+        zero = sum(count for number, count in numbers if number == 0)
+        widths: Counter = Counter()
+        for number, count in numbers:
+            widths[_digit_width(number)] += count
+            shapes[value_shape(_number_text(number))] += count
+        missing_line = f"  missing {missing:,}{info.get('missing_note', '')}"
+        if extended:
+            missing_line += ("; Stata extended missing "
+                             + ", ".join(f".{code} {count:,}" for code, count
+                                         in sorted(extended.items())))
+        lines.append(missing_line)
+        lines.append(f"  whole {whole:,}; fractional {valued - whole:,}; "
+                     f"negative {negative:,}; zero {zero:,}; distinct "
+                     f"values {len(numbers):,}")
+        shown = sorted((width, count) for width, count in widths.items()
+                       if width is not None and count >= SHAPES_MIN_ROWS)
+        pooled = sum(count for width, count in widths.items()
+                     if width is None or count < SHAPES_MIN_ROWS)
+        parts = [f"{_plural(width, 'digit')} {count:,}"
+                 for width, count in shown]
+        if pooled:
+            parts.append(f"other widths {_plural(pooled, 'row')}, each "
+                         f"width seen in fewer than {SHAPES_MIN_ROWS} rows")
+        lines.append("  digits before the decimal point: "
+                     + ("; ".join(parts) if parts else "there is no value"))
+        lines.extend(_shape_lines(shapes, valued))
+        return lines
+    blank = spaced = leading_zero = non_ascii = broken = 0
+    lengths: list[tuple[int, int]] = []
+    distinct = 0
+    for value, count in counts.items():
+        text = value if isinstance(value, str) else str(value)
+        if not text.strip():
+            blank += count
+            continue
+        distinct += 1
+        if text != text.strip():
+            spaced += count
+        if _LEADING_ZERO.fullmatch(text):
+            leading_zero += count
+        if not text.isascii():
+            non_ascii += count
+        if _BROKEN.search(text):
+            broken += count
+        lengths.append((len(text), count))
+        shapes[value_shape(text)] += count
+    valued = sum(count for _, count in lengths)
+    lines.append(f"  missing {missing:,}; blank {blank:,}; leading or "
+                 f"trailing spaces {spaced:,}; digit-only with a leading "
+                 f"zero {leading_zero:,}; non-ASCII {non_ascii:,}; broken "
+                 f"characters {broken:,}; distinct values {distinct:,}")
+    if lengths:
+        lines.append(f"  text length of the non-blank values: shortest "
+                     f"{min(n for n, _ in lengths)}, median "
+                     f"{_weighted_median(lengths)}, longest "
+                     f"{max(n for n, _ in lengths)}")
+    lines.extend(_shape_lines(shapes, valued))
+    return lines
+
+
 def tool_schemas() -> list[dict]:
     """The survey tools in the chat's provider-neutral schema shape."""
     return [
@@ -2445,6 +3112,54 @@ def tool_schemas() -> list[dict]:
                 "type": "object",
                 "properties": {"subfolder": {"type": "string"}},
                 "required": [],
+            },
+        },
+        {
+            "name": "describe_dataset",
+            "description": "Describe one dataset from its file header only, "
+                           "like Stata's describe. It sends no data value. "
+                           "For .dta and .sav: the row count, the column "
+                           "count, and each variable's name, storage type, "
+                           "display format, variable label and value-label "
+                           "set, then the value labels (code = text). For "
+                           ".csv, .tsv and .xlsx only the header row is "
+                           "read, so it gives the column names. Use it "
+                           "first to learn what a dataset holds.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+        },
+        {
+            "name": "value_shapes",
+            "description": "The shape of the values in one column, or in a "
+                           "list of up to 10 columns, with counts only. It "
+                           "sends no data value, and no minimum, maximum, "
+                           "mean or median: every letter of any script "
+                           "becomes A, every digit becomes 9, other "
+                           "characters stay, and a long run is written "
+                           "like A{12}. It gives the 10 most common shapes "
+                           "with counts and shares, pools every shape seen "
+                           "in fewer than 5 rows, and counts missing, "
+                           "blank, spaces at the ends, leading zeros, "
+                           "non-ASCII and broken characters, text lengths, "
+                           "whole and fractional numbers, negatives, zeros, "
+                           "digit widths and Stata's .a to .z codes. Use it "
+                           "for the format of an ID or a date, codes "
+                           "against free text, broken encodings, and what a "
+                           "column holds.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "column": {"type": "string",
+                               "description": "one column name"},
+                    "columns": {"type": "array", "items": {"type": "string"},
+                                "maxItems": 10,
+                                "description": "up to 10 column names"},
+                },
+                "required": ["path"],
             },
         },
         {
@@ -2477,7 +3192,10 @@ def tool_schemas() -> list[dict]:
             "description": "Extract the text of one document in the survey "
                            "(.pdf with page numbers, .docx, or plain text). "
                            "A PDF shows its first pages unless pages names "
-                           "a range such as 3-9.",
+                           "a range such as 3-9. A plain-text file comes "
+                           "back as it is, so a .csv, .tsv or .txt dataset "
+                           "sends its rows and values. For a dataset, use "
+                           "describe_dataset and value_shapes.",
             "input_schema": {
                 "type": "object",
                 "properties": {"path": {"type": "string"},
@@ -2834,22 +3552,14 @@ def tool_schemas() -> list[dict]:
             },
         },
         {
-            "name": "preview_rows",
-            "description": "The first rows of a dataset with actual values, "
-                           "capped in rows and columns. Sends raw microdata "
-                           "values to the model provider.",
-            "input_schema": {
-                "type": "object",
-                "properties": {"path": {"type": "string"}},
-                "required": ["path"],
-            },
-        },
-        {
             "name": "search_document",
             "description": "Find a phrase inside a document, with page "
                            "numbers for PDFs. Scans far more than "
                            "read_document shows, and says how much of the "
-                           "file was searched.",
+                           "file was searched. Each match comes with the "
+                           "text around it, so a match in a .csv, .tsv or "
+                           ".txt dataset sends part of its rows. For a "
+                           "dataset, use describe_dataset and value_shapes.",
             "input_schema": {
                 "type": "object",
                 "properties": {

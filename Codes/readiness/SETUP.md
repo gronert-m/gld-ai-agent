@@ -150,9 +150,16 @@ only windows opened after it ran. Check:
 echo $env:WB_TEAM_NAME
 ```
 
-It must print your team name. The team name is also how the pipeline decides
-to use the bank gateway: set means gateway, unset means it looks for
-`ANTHROPIC_API_KEY` instead.
+It must print your team name. The bank gateway is the only model route, so
+the team name is also the switch for every model step. Without it, data-check
+and the conversion still run, every model step is skipped, the agent and the
+chat do not open, and each command says this one sentence:
+
+```
+WB_TEAM_NAME is not set, so no model call was made; set it as Codes/readiness/SETUP.md explains, or run harmonization-readiness --configure.
+```
+
+No personal API key is read, and no key can stand in for the team name.
 
 ## Step 6 - Point at Stata by environment variable (alternative)
 
@@ -317,7 +324,8 @@ Every entry below is an error someone actually hit.
 | `'python3' is not recognized` | Windows names it `python` | Use `python`, or `py` |
 | `No module named 'X'` | A package is missing | Run the pipeline (it self-installs), or `pip install -r Codes\readiness\requirements.txt` |
 | `... .exe is installed in ... not on PATH` | Harmless pip warning | Ignore it |
-| `WB_TEAM_NAME is not set` | The window cannot see the variable | Step 5; remember the new-window rule |
+| `WB_TEAM_NAME is not set, so no model call was made` | The window cannot see the variable | Step 5; remember the new-window rule |
+| `MAIFACTORY_BASE_URL was refused` | The gateway address is not `https` on `worldbank.org` | Remove the variable to use the DEV gateway, or set the `https://...worldbank.org/...` address the platform team gave you |
 | `conversion skipped: Stata was not found` | The window cannot see `STATA_EXE` | Step 6; remember the new-window rule |
 | `404 ... deployment not found` | The gateway does not serve that model name | Sign-in worked; set `$env:MAIFACTORY_MODEL` to a name the gateway serves |
 | `401` during the chat | The bank token expired | Exit and rerun; it signs in again |
@@ -325,18 +333,18 @@ Every entry below is an error someone actually hit.
 
 ## Environment variables, complete list
 
-Every variable below except `ANTHROPIC_API_KEY` can also live in
-`~\.gld-readiness\config.json` (written by `--configure`); a set environment
-variable always wins. The API key is read from the environment only, so it
-never sits in a file.
+Every variable below can also live in `~\.gld-readiness\config.json`
+(written by `--configure`); a set environment variable always wins. None of
+them is a secret. The pipeline reads no API key: the bank token is minted at
+runtime by `itsai`, and `OPENAI_BASE_URL` and `OPENAI_API_KEY` in the
+environment change nothing.
 
 | Variable | Required | What it does |
 |---|---|---|
-| `WB_TEAM_NAME` | yes, for the gateway | The team the gateway bills; also selects the gateway backend |
+| `WB_TEAM_NAME` | yes, for every model step | The team the gateway bills; without it no model call is made |
 | `STATA_EXE` | for the conversion step | Full path to your Stata executable |
 | `MAIFACTORY_MODEL` | no | Gateway model name; default `gpt-5.6-sol` |
-| `MAIFACTORY_BASE_URL` | no | Gateway address; default is the DEV gateway |
+| `MAIFACTORY_BASE_URL` | no | Gateway address; default is the DEV gateway. It must be `https` on `worldbank.org` or on a host that ends in `.worldbank.org`; any other address stops the run before a client is built |
 | `WB_AUTH_ENV` | no | DesktopToken environment; default `DEV_DESKTOP` |
 | `MAIFACTORY_API` | no | `responses` (default) or `chat` |
 | `MAIFACTORY_STATE` | no | `server` (default) or `client` conversation state |
-| `ANTHROPIC_API_KEY` | off-network only; environment only | Personal-key fallback when `WB_TEAM_NAME` is unset |

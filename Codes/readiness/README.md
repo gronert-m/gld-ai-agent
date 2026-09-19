@@ -280,11 +280,14 @@ up front, so it runs the model steps without asking, which is what a script
 wants. A run whose input is closed, as a scheduled run's usually is, skips
 them; pass `--no-docs` to be certain.
 
-Doc-review: on a bank machine (WB_TEAM_NAME set) the classifier runs
-through the maifactory gateway with the bank token, and off the bank network
-it falls back to the Anthropic API when ANTHROPIC_API_KEY is set. The company
-provider speaks the OpenAI Responses API, the same API the bank's own sample
-code calls; `MAIFACTORY_API=chat` switches to chat-completions if ever needed.
+Doc-review: the classifier runs through the maifactory gateway with the
+bank token, and it needs WB_TEAM_NAME. The gateway is the only model route.
+There is no personal-key route, and no personal API key is read. Without
+WB_TEAM_NAME, data-check and the conversion still run, every model step is
+skipped, the agent and the chat are not opened, and the run says once to set
+WB_TEAM_NAME. The gateway speaks the OpenAI Responses API, the same API the
+bank's own sample code calls; `MAIFACTORY_API=chat` switches to
+chat-completions if ever needed.
 
 ## Two tools worth knowing about
 
@@ -329,9 +332,22 @@ python3 readiness_chat.py --data <survey>/<*_A_GLD>/Work/harmonization-readiness
 When started through the one command it also carries survey tools, all
 confined to the survey folder and size-capped:
 
-- **look**: `list_files`, `profile_dataset`, `compare_datasets` (data-check's
-  own six-criteria engine), `tabulate_column`, `preview_rows` (raw values,
-  capped), `read_document`, `search_document`
+- **look**: `list_files`, `describe_dataset`, `value_shapes`,
+  `profile_dataset`, `compare_datasets` (data-check's own six-criteria
+  engine), `tabulate_column`, `read_document`, `search_document`.
+  `describe_dataset` reads a dataset's header only, like Stata's describe:
+  the row count, and each variable's name, storage type, format, variable
+  label and value labels. `value_shapes` shows what up to 10 columns hold as
+  shapes, where every letter is A and every digit is 9 (`0012345` is
+  `9{7}`), with counts; a shape seen in fewer than 5 rows is pooled. The two
+  send no data value. Other look tools do send values. `tabulate_column`
+  sends a column's values with their counts. `profile_dataset` and
+  `compare_datasets` send the smallest, largest, mean and median of a
+  column. `read_document` sends a plain-text file as it is and
+  `search_document` sends the text around each match, so on a .csv, .tsv or
+  .txt dataset they send its rows. The row tool was removed on 2026-09-18,
+  and a model that still asks for it gets a plain answer that names
+  `describe_dataset` and `value_shapes`.
 - **review loop**: `rerun_check` re-runs data-check; `diff_reports` shows what
   a rerun cleared or added; `read_proposals` recalls earlier sessions
 - **record**: `log_proposal` appends to `chat_proposals.md`; `waive` records a
@@ -507,27 +523,31 @@ remove it. See SECURITY.md, section 3d.
 
 ## How it signs in
 
-The default provider is the bank gateway (maifactory). The token is minted at
-runtime by the bank's own `itsai` package, which runs your normal sign-in. No
-key is typed, stored, or logged. The gateway speaks the OpenAI protocol, so
-the client is the `openai` SDK.
+The only model route is the bank gateway (maifactory). The token is minted
+at runtime by the bank's own `itsai` package, which runs your normal sign-in.
+No key is typed, stored, or logged. The gateway speaks the OpenAI protocol, so
+the client is the `openai` SDK. `wb_auth.py` gives that client the gateway
+address and the bank token explicitly, so `OPENAI_BASE_URL` and
+`OPENAI_API_KEY` in the environment change nothing. `--provider company` is
+still accepted, because it names this one route; any other provider is
+refused.
 
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
 | `WB_TEAM_NAME` | yes | - | the team the gateway bills to |
 | `WB_AUTH_ENV` | no | `DEV_DESKTOP` | the DesktopToken environment |
-| `MAIFACTORY_BASE_URL` | no | the DEV gateway | switch to PROD without an edit |
+| `MAIFACTORY_BASE_URL` | no | the DEV gateway | switch to PROD without an edit; it must be `https` on `worldbank.org` or a host that ends in `.worldbank.org`, or the run stops before a client is built |
 | `MAIFACTORY_MODEL` | no | `gpt-5.6-sol` | confirm with the platform team that the gateway serves this name |
 
-Off the bank network, `--provider anthropic` uses a personal Anthropic key
-(`ANTHROPIC_API_KEY`, or an `ant auth login` profile) with `claude-opus-4-8`.
-That path sends report content to Anthropic outside the bank network; confirm
-that is allowed under bank data policy before using it.
+Without `WB_TEAM_NAME`, every entry point stops before it builds a client,
+says one sentence that points to [SETUP.md](SETUP.md), and makes no call.
+There is no off-network route: the personal-key provider was removed on
+2026-09-18.
 
 Answering a question sends the text of the readiness reports, up to 40,000
-characters per file, to whichever provider is selected. The chat says so in
-its banner. The pipeline code and documents the agent reads go to the same
-provider, at most 20,000 characters per call.
+characters per file, to the bank gateway. The chat says so in its banner. The
+pipeline code and documents the agent reads go to the same gateway, at most
+20,000 characters per call.
 
 Tokens are short-lived. If a long session starts returning 401, restart the
 chat; it signs in again.
@@ -537,7 +557,6 @@ chat; it signs in again.
 ```bash
 pip install -r requirements.txt
 # itsai comes from the bank's internal index, on bank machines only
-# anthropic only for --provider anthropic, off the bank network
 ```
 
 ## Tests
@@ -547,6 +566,6 @@ python3 -m pytest tests/ -q
 ```
 
 The tests touch no network and call no model. They exercise the tool layer and
-both provider loops with fake clients, which is what proves the message
-assembly each protocol requires. The live gateway needs a bank machine and a
+both gateway transports (Responses and chat completions) with fake clients,
+which is what proves the message assembly each protocol requires. The live gateway needs a bank machine and a
 sign-in, so the first live run is a manual step.

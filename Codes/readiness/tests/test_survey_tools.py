@@ -259,7 +259,12 @@ class TestPipeline(unittest.TestCase):
             self.assertIn("   skipped: no model backend", result.stdout)
             self.assertIn("no model backend", result.stdout)
             self.assertIn("WB_TEAM_NAME", result.stdout)
-            self.assertIn("ANTHROPIC_API_KEY", result.stdout)
+            # ASSERTION CHANGED (2026-09-18, gateway only). It required the
+            # remedy to name ANTHROPIC_API_KEY as a second route. The gateway
+            # is the only route now: the remedy names WB_TEAM_NAME and the
+            # setup guide, and never a personal key.
+            self.assertNotIn("ANTHROPIC", result.stdout)
+            self.assertIn("Codes/readiness/SETUP.md", result.stdout)
             # Nothing billable may happen without a backend or a typed yes.
             self.assertNotIn("BILLABLE", result.stdout)
             # The status board closes the run: one plain line per step, and
@@ -360,11 +365,31 @@ class TestReviewLoopTools(unittest.TestCase):
         self.assertIn("100.0%", out)
         self.assertIn("no column", self.tools.tabulate_column("Data/Stata/c.csv", "nope"))
 
-    def test_preview_rows(self):
-        out = self.tools.preview_rows("Data/Stata/a.csv")
-        self.assertIn("first 3 rows", out)
-        self.assertIn("wage", out)
-        self.assertIn("10", out)
+    # REMOVED AND REPLACED (2026-09-18, no preview_rows): test_preview_rows
+    # asserted that the first rows came back with their values ("10").
+    # The tool is removed. These tests hold its replacements to the
+    # opposite rule: the names come back, and no value does.
+    def test_preview_rows_is_gone(self):
+        self.assertFalse(hasattr(self.tools, "preview_rows"))
+        self.assertNotIn("preview_rows",
+                         [t["name"] for t in survey_tools.tool_schemas()])
+
+    def test_describe_dataset_on_a_csv_gives_the_header_only(self):
+        out = self.tools.describe_dataset("Data/Stata/a.csv")
+        self.assertIn("1. id", out)
+        self.assertIn("2. wage", out)
+        self.assertIn("columns: 2", out)
+        for value in ("10", "20", "30"):
+            self.assertNotIn(value, out)
+
+    def test_value_shapes_on_a_csv_gives_shapes_and_counts(self):
+        out = self.tools.value_shapes("Data/Stata/a.csv", "wage")
+        self.assertIn("wage: text", out)
+        self.assertIn("3 rows", out)
+        # Three rows, one shape: fewer than 5 rows, so it is pooled.
+        self.assertIn("other shapes: 3 rows in 1 shape", out)
+        for value in ("10", "20", "30"):
+            self.assertNotIn(value, out)
 
     def test_search_document(self):
         out = self.tools.search_document("Doc/note.txt", "questionnaire")
@@ -544,13 +569,21 @@ class TestReviewFixes(unittest.TestCase):
         out = self.tools.search_document("Doc/note.txt", "questionnaire")
         self.assertIn("the whole file", out)
 
-    def test_zero_row_dta_previews_instead_of_erroring(self):
+    # CHANGED (2026-09-18, no preview_rows). This test read a zero-row .dta
+    # through preview_rows. That tool is removed, so the bounded reader it
+    # used is called directly, and the two new tools read the same file.
+    def test_zero_row_dta_reads_instead_of_erroring(self):
         import pandas as pd
         empty = self.survey / "Data" / "Stata" / "empty.dta"
         pd.DataFrame({"id": pd.Series(dtype="int32")}).to_stata(empty, write_index=False)
-        out = self.tools.preview_rows("Data/Stata/empty.dta")
+        frame = survey_tools._read_frame(empty, nrows=15)
+        self.assertEqual(0, len(frame))
+        out = self.tools.value_shapes("Data/Stata/empty.dta", "id")
         self.assertNotIn("could not read", out)
-        self.assertIn("first 0 rows", out)
+        self.assertIn("0 rows", out)
+        self.assertIn("there is no value to shape", out)
+        out = self.tools.describe_dataset("Data/Stata/empty.dta")
+        self.assertIn("rows: 0 (from the file header)", out)
 
     def test_assess_honours_an_explicit_docs_dir(self):
         docs = Path(self._tmp.name) / "somewhere_else"

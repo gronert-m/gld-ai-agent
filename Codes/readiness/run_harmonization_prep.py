@@ -63,12 +63,12 @@ HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
 sys.path.insert(0, str(HERE))
 
-import gld_settings  # noqa: E402
 import runlog  # noqa: E402
 import ui  # noqa: E402
 from label_summary import LabelSummary  # noqa: E402
 from short_paths import ShortPathError, display_path_text, short_output_path  # noqa: E402
 from survey_paths import survey_folder_of  # noqa: E402
+from wb_auth import NO_TEAM_SENTENCE  # noqa: E402
 from run_readiness import (  # noqa: E402
     CONSENT_CONTRACT, OUT_DIRNAME, ask_to, detect_model_backend,
     ensure_dependencies, find_work_folder, format_elapsed,
@@ -795,10 +795,6 @@ ASSEMBLY_OUTPUTS = ("assembly-plan.json", "assembly-plan.md", "assembly.do",
 # together.
 ASSEMBLY_SAVE_FOLDER = "assembly"
 
-# The model backend names and the chat provider names are different
-# words for the same two backends.
-CHAT_PROVIDER = {"wb_gateway": "company", "anthropic": "anthropic"}
-
 _ASSEMBLY_MODULE = None
 
 
@@ -971,9 +967,10 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
         reader = module.key_tools.DatasetReader(stata_dir)
         names = reader.names()
         session = module.key_agent.KeySession(reader, names)
+        # "company" is the chat's name for the World Bank gateway, the
+        # only model route.
         runner = module.key_agent.build_runner(
-            CHAT_PROVIDER.get(backend, "anthropic"),
-            module.key_agent.TOOL_SCHEMAS, session.dispatch)
+            "company", module.key_agent.TOOL_SCHEMAS, session.dispatch)
     except Exception as exc:  # noqa: BLE001 - a broken backend is one row
         print(f"   assembly FAILED to start: {type(exc).__name__}: {exc}")
         board_row("FAIL", "assembly", f"could not start: {type(exc).__name__}")
@@ -1035,10 +1032,24 @@ def prep_agent_lines(metadata_dir: Path) -> list[str]:
         "  and those three measurements give counts and column types,",
         "  never a data value.",
         "",
-        "  It keeps the readiness tools too, and some of those do send",
-        "  values: preview_rows shows raw rows of a dataset, and",
-        "  tabulate_column shows a column's values with their counts. Ask",
-        "  for those two only when you want the values to leave this laptop.",
+        "  It keeps the readiness tools too. describe_dataset and",
+        "  value_shapes send no data value: they show the names, types,",
+        "  labels and value labels, and the shapes of the values with",
+        "  counts. Other tools do send values:",
+        "  - tabulate_column sends a column's values with their counts,",
+        "    and analyze_gld_classification sends the ISIC or ISCO codes",
+        "    of a column that match no code list.",
+        "  - profile_dataset and compare_datasets send a column's",
+        "    smallest, largest, mean and median.",
+        "  - read_document sends a .csv, .tsv or .txt file as it is and",
+        "    search_document sends the text around each match, so they",
+        "    send the rows of such a dataset.",
+        "  - The tools that read the reports send what the reports hold.",
+        "    dataset_profiles.json holds each column's smallest, largest,",
+        "    mean and median, and the variable_completeness reports hold",
+        "    the distinct values of the categorical columns.",
+        "  The agent picks its tools itself. Ask a question that needs",
+        "  values only when you want the values to leave this laptop.",
         "",
         "  It can act: change a key, change the order, drop a dataset from",
         "  the plan or put one back, set what a merge keeps, refresh",
@@ -1064,14 +1075,16 @@ def prep_agent_lines(metadata_dir: Path) -> list[str]:
 
 
 def build_chat_command(metadata_dir: Path, docreview_dir: Path, survey: Path,
-                       provider: str, *, stage: str = "prep") -> list[str]:
-    if (provider == "company" and not gld_settings.get("WB_TEAM_NAME")
-            and __import__("os").environ.get("ANTHROPIC_API_KEY")):
-        print("(WB_TEAM_NAME is not set; the agent uses the anthropic provider)")
-        provider = "anthropic"
+                       provider: str = "company", *,
+                       stage: str = "prep") -> list[str]:
+    """The prep agent's command line. The World Bank gateway is its only
+    route, so ``provider`` can only be "company"."""
+    if provider != "company":
+        raise ValueError(f"unknown provider: {provider!r}. The only model "
+                         "route is the World Bank gateway (company).")
     command = [sys.executable, str(HERE / "readiness_chat.py"),
                "--data", str(metadata_dir), "--survey", str(survey),
-               "--provider", provider, "--stage", stage]
+               "--provider", "company", "--stage", stage]
     if docreview_dir.is_dir():
         command += ["--docs", str(docreview_dir)]
     return command
@@ -1150,8 +1163,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="fail on a missing package instead of installing it")
     parser.add_argument("--no-short-paths", action="store_true",
                         help="disable the temporary Windows output-folder drive alias")
-    parser.add_argument("--provider", choices=("company", "anthropic"),
-                        default="company", help="which model answers the agent")
+    # One choice left. The option stays so a command line that already
+    # says --provider company keeps working.
+    parser.add_argument("--provider", choices=("company",),
+                        default="company",
+                        help="the model route for the agent; the World Bank "
+                             "gateway is the only one")
     parser.set_defaults(labels_live=None, classify_live=None,
                         assemble_live=None)
     args = parser.parse_args(argv)
@@ -1218,6 +1235,11 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
         # Nothing is checked, nothing is rebuilt and nothing is removed;
         # the agent reads what is on disk.
         print("\n=== harmonization-prep agent ===")
+        if detect_model_backend() is None:
+            # Stopped before the agent starts: without the team name there
+            # is no model route, and nothing is sent.
+            print(f"   not opened: {NO_TEAM_SENTENCE}")
+            return 1
         for line in prep_agent_lines(metadata_dir):
             print("   " + line if line else "")
         print()
@@ -1249,10 +1271,10 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
 
     backend = detect_model_backend()
     if backend is None:
-        ui.styled("No model backend, so label proposals will be skipped.",
-                  "yellow")
-        ui.styled("Set WB_TEAM_NAME for the bank gateway, or ANTHROPIC_API_KEY "
-                  "for the Anthropic API.", "dim")
+        ui.styled("No model backend, so the label proposals, the dataset "
+                  "classification, the assembly and the agent will be "
+                  "skipped.", "yellow")
+        ui.styled(NO_TEAM_SENTENCE, "dim")
 
     build_the_profiles(survey, out_root, durable_out_root, **profile_options)
     profile_failed = any(mark == "FAIL" and step == "variable and categories profile"
@@ -1468,6 +1490,9 @@ def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
     if args.no_chat:
         return status
     print("\n=== harmonization-prep agent ===")
+    if backend is None:
+        print(f"   not opened: {NO_TEAM_SENTENCE}")
+        return status
     for line in prep_agent_lines(metadata_dir):
         print("   " + line if line else "")
     print()

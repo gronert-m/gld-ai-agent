@@ -165,6 +165,16 @@ A separate floor applies to every converted file, whatever its format. If the te
 
 The classify process ([`classify.py`](https://github.com/gronert-m/gld-ai-agent/blob/doc-check/Codes/docreview/classify.py)) asks the LLM one question about one file: what is this document? It then checks the answer against the frozen schema ([`ai_classifier_output.schema.json`](https://github.com/gronert-m/gld-ai-agent/blob/doc-check/Environment%20Prepping/ai_classifier_output.schema.json)). It does not build a filename, move a file, or decide whether the file is filed automatically. It returns the parts of a decision plus a record of whether the answer was usable at all.
 
+**Where the question goes.** A live question goes to the World Bank
+gateway (maifactory) and nowhere else. `classifier_config.yaml` sets
+`model.provider: wb_gateway`, the one value the loader accepts; another
+provider name, or an `api_key_env` key, is refused when the config loads.
+`gateway_adapter.py` is the only live transport. It gets its client from
+`Codes/readiness/wb_auth.py`, which checks `WB_TEAM_NAME` and the gateway
+address before it builds one. The base class in `model_adapter.py` builds no
+client of its own; the tests drive it with a fake client. No personal API
+key is read. Fixture mode reads canned answers and calls nothing.
+
 (1) The model is not shown the contracts as files. It is shown seven rendered blocks, built by `ModelAdapter.build_reference_blocks()` in [`model_adapter.py`](https://github.com/gronert-m/gld-ai-agent/blob/doc-check/Codes/docreview/model_adapter.py). These are the real blocks and their sources:
 
 | Block | What it holds | Contract file |
@@ -768,7 +778,9 @@ typed.
 
 This matters most on the everyday failure. Without it, a sign-in error
 printed one line about the gateway and nothing else, so a missing ReadMe
-stayed hidden behind an unrelated problem.
+stayed hidden behind an unrelated problem. A missing `WB_TEAM_NAME` is one of
+those reasons: the classifier line says to set it, and no model call is
+made.
 
 ### Where the answer decides the filing
 

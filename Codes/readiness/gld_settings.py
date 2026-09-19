@@ -19,8 +19,9 @@ the file.
 
 Every user has their own file because the values are personal (the team a
 gateway call bills to) or machine-specific (where Stata lives). Secrets never
-go in the file: the bank token is minted at runtime by DesktopToken, and an
-ANTHROPIC_API_KEY stays environment-only.
+go in the file: the bank token is minted at runtime by DesktopToken. The
+World Bank gateway is the only model route, so no personal API key is read
+from the file or from the environment.
 """
 from __future__ import annotations
 

@@ -69,7 +69,16 @@ FORBIDDEN_KEYS = {
         "a fixed thinking budget is removed on the current Claude models; use "
         "model.thinking + model.effort instead"
     ),
+    "api_key_env": (
+        "the classifier reads no API key. It signs in through the World Bank "
+        "gateway with the bank's own token (Codes/readiness/wb_auth.py); "
+        "remove the key"
+    ),
 }
+
+# The model routes the loader accepts. The World Bank gateway is the only
+# one; any other name is refused before a provider is built.
+PROVIDERS = ("wb_gateway",)
 
 # Keys an earlier draft of the design used. They are still rejected, but with a
 # hint instead of a bare "unknown key", because they are the mistakes an
@@ -93,16 +102,15 @@ DEFAULTS: dict[str, Any] = {
     "mode": "fixture",
     "fixture.responses_path": "fixtures/responses.json",
     "model.id": "claude-opus-5",
-    # Which protocol the classifier speaks. "anthropic" is the original
-    # first-party path. "wb_gateway" is the World Bank maifactory gateway,
-    # which speaks the OpenAI Responses protocol and signs in with the bank's
-    # own token instead of an API key.
-    "model.provider": "anthropic",
+    # Where the classifier sends a request. "wb_gateway" is the World Bank
+    # maifactory gateway, which speaks the OpenAI Responses protocol and
+    # signs in with the bank's own token. It is the only model route: no
+    # personal API key is read anywhere.
+    "model.provider": "wb_gateway",
     "model.max_tokens": 16000,
     "model.thinking": "adaptive",
     "model.effort": "medium",
     "model.max_retries_sdk": 0,
-    "model.api_key_env": "ANTHROPIC_API_KEY",
     # 600s, not 120s: a non-streaming Opus 5 call with adaptive thinking on a
     # 12-page PDF can legitimately run for minutes, and a timeout is billed in
     # full by the server even though we get nothing back. The SDK's own default
@@ -153,12 +161,11 @@ class FixtureSettings:
 @dataclass(frozen=True)
 class ModelSettings:
     id: str                 # exact, pinned model id, used verbatim
-    provider: str           # "anthropic" | "wb_gateway" (see DEFAULTS note)
+    provider: str           # "wb_gateway", the only route (see DEFAULTS note)
     max_tokens: int         # response cap (thinking shares this budget)
     thinking: str           # "adaptive" -> {"type": "adaptive"}; "off" -> disabled
     effort: str             # output_config.effort; higher costs more
     max_retries_sdk: int    # SDK-level retries; 0 because we retry ourselves
-    api_key_env: str        # NAME of the env var holding the key, never the key
     timeout_seconds: float  # per-call wall clock, in seconds
     # Constrain generation to the output schema via output_config.format. The
     # escape hatch exists because a schema the API will not compile is a 400 on
@@ -538,7 +545,7 @@ def _build(raw: dict[str, Any], source: str, base_dir: Path,
     model_block = top.sub("model")
     model_id = model_block.string("id", DEFAULTS["model.id"])
     provider = model_block.string(
-        "provider", DEFAULTS["model.provider"], ("anthropic", "wb_gateway")
+        "provider", DEFAULTS["model.provider"], PROVIDERS
     )
     if model_id.endswith("-latest"):
         raise ConfigError(
@@ -558,7 +565,6 @@ def _build(raw: dict[str, Any], source: str, base_dir: Path,
         max_retries_sdk=model_block.integer(
             "max_retries_sdk", DEFAULTS["model.max_retries_sdk"], 0, 0
         ),
-        api_key_env=model_block.string("api_key_env", DEFAULTS["model.api_key_env"]),
         timeout_seconds=model_block.number(
             "timeout_seconds", DEFAULTS["model.timeout_seconds"], 0.0, 3600.0
         ),

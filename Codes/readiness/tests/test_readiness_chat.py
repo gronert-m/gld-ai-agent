@@ -225,22 +225,16 @@ class TestOpenAILoop(unittest.TestCase):
 
 
 class TestToolLimitOutcomes(unittest.TestCase):
+    # CHANGED (2026-09-18, gateway only). The loop also covered the
+    # Anthropic protocol, which is removed. The two gateway transports
+    # remain, with the same assertions.
     def test_skipped_and_refused_calls_never_become_completion_claims(self):
-        for provider in ("anthropic", "chat", "responses"):
+        for provider in ("chat", "responses"):
             for skip in (True, False):
                 with self.subTest(provider=provider, skipped=skip):
                     dispatch = mock.Mock(return_value="refused; nothing changed")
                     messages = [{"role": "user", "content": "do the action"}]
-                    if provider == "anthropic":
-                        response = SimpleNamespace(
-                            stop_reason="max_tokens" if skip else "tool_use",
-                            content=[SimpleNamespace(type="tool_use", id="c1",
-                                                     name="action", input={})])
-                        client = SimpleNamespace(messages=SimpleNamespace(
-                            create=mock.Mock(return_value=response)))
-                        run = lambda: rc.turn_anthropic(
-                            client, "fake", messages, [], dispatch)
-                    elif provider == "chat":
+                    if provider == "chat":
                         call = TestOpenAILoop._tool_call(
                             "c1", "action", "{" if skip else "{}")
                         response = SimpleNamespace(choices=[SimpleNamespace(
@@ -269,70 +263,11 @@ class TestToolLimitOutcomes(unittest.TestCase):
                     self.assertNotIn("complete", reply)
 
 
-class TestAnthropicLoop(unittest.TestCase):
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        tmp = Path(self._tmp.name)
-        self.addCleanup(self._tmp.cleanup)
-        self.tools, self.dispatch = rc.build_tools(make_metadata(tmp), None)
-
-    def test_tool_round_trip(self):
-        calls = []
-
-        class FakeMessages:
-            def create(inner, **kwargs):
-                calls.append(kwargs["messages"][:])
-                if len(calls) == 1:
-                    content = [SimpleNamespace(type="tool_use", id="tu_1",
-                                               name="list_problems", input={})]
-                    return SimpleNamespace(content=content, stop_reason="tool_use")
-                content = [SimpleNamespace(type="text",
-                                           text="income disagrees on the mean.")]
-                return SimpleNamespace(content=content, stop_reason="end_turn")
-
-        client = SimpleNamespace(messages=FakeMessages())
-        messages = [{"role": "user", "content": "what are the problems?"}]
-        reply = rc.turn_anthropic(client, "claude-opus-4-8", messages,
-                                  self.tools, self.dispatch)
-
-        self.assertEqual(reply, "income disagrees on the mean.")
-        second = calls[1]
-        results = second[2]["content"]
-        self.assertEqual(results[0]["type"], "tool_result")
-        self.assertEqual(results[0]["tool_use_id"], "tu_1")
-        self.assertIn("income", results[0]["content"])
-
-    def test_truncated_tool_call_still_gets_a_tool_result(self):
-        # A turn cut off by max_tokens can end in a tool_use block. Every
-        # appended tool_use must get a tool_result in the next user message,
-        # or the history is poisoned and every later request returns a 400.
-        calls = []
-
-        class FakeMessages:
-            def create(inner, **kwargs):
-                calls.append(kwargs["messages"][:])
-                if len(calls) == 1:
-                    content = [
-                        SimpleNamespace(type="text", text="Let me check"),
-                        SimpleNamespace(type="tool_use", id="tu_cut",
-                                        name="list_problems", input={}),
-                    ]
-                    return SimpleNamespace(content=content,
-                                           stop_reason="max_tokens")
-                content = [SimpleNamespace(type="text", text="done.")]
-                return SimpleNamespace(content=content, stop_reason="end_turn")
-
-        client = SimpleNamespace(messages=FakeMessages())
-        messages = [{"role": "user", "content": "what are the problems?"}]
-        reply = rc.turn_anthropic(client, "claude-opus-4-8", messages,
-                                  self.tools, self.dispatch)
-        self.assertEqual(reply, "done.")
-        results = calls[1][2]["content"]
-        self.assertEqual(results[0]["type"], "tool_result")
-        self.assertEqual(results[0]["tool_use_id"], "tu_cut")
-        # A truncated call is answered so the history stays valid, but its
-        # input may be incomplete, so it must not be executed.
-        self.assertIn("not executed", results[0]["content"])
+# REMOVED (2026-09-18, gateway only): TestAnthropicLoop. Its two tests
+# drove turn_anthropic, the Anthropic protocol loop, which is gone with
+# the Anthropic route. The same two rules (a tool result for every call,
+# and a cut-off call answered but not run) are tested on the gateway
+# transports in TestOpenAILoop, TestResponsesLoop and TestToolLimitOutcomes.
 
 
 class TestCompanyAuth(unittest.TestCase):
@@ -350,7 +285,12 @@ class TestCompanyAuth(unittest.TestCase):
             if old is not None:
                 os.environ["WB_TEAM_NAME"] = old
 
-    def test_missing_itsai_names_the_package_and_the_fallback(self):
+    # CHANGED (2026-09-18, gateway only). Was
+    # test_missing_itsai_names_the_package_and_the_fallback. It asserted
+    # that the message offered "--provider anthropic" as the fallback. There
+    # is no fallback now, and the message must say so and name no other
+    # route.
+    def test_missing_itsai_names_the_package_and_no_fallback(self):
         import os
         os.environ["WB_TEAM_NAME"] = "gld-test"
         try:
@@ -362,7 +302,8 @@ class TestCompanyAuth(unittest.TestCase):
             with self.assertRaises(wb_auth.CompanyAuthError) as caught:
                 wb_auth.company_client()
             self.assertIn("itsai", str(caught.exception))
-            self.assertIn("anthropic", str(caught.exception))
+            self.assertNotIn("anthropic", str(caught.exception).lower())
+            self.assertIn("no other model route", str(caught.exception))
         finally:
             os.environ.pop("WB_TEAM_NAME", None)
 
@@ -837,35 +778,20 @@ class TestBuildRunner(unittest.TestCase):
         self.assertEqual(calls[1][3]["role"], "tool")
         self.assertEqual(calls[1][3]["tool_call_id"], "call_1")
 
-    def test_anthropic_runner_round_trip(self):
-        calls = []
-
-        class FakeMessages:
-            def create(inner, **kwargs):
-                calls.append(kwargs)
-                if len(calls) == 1:
-                    content = [SimpleNamespace(type="tool_use", id="tu_1",
-                                               name="list_problems", input={})]
-                    return SimpleNamespace(content=content,
-                                           stop_reason="tool_use")
-                content = [SimpleNamespace(type="text", text="done.")]
-                return SimpleNamespace(content=content, stop_reason="end_turn")
-
-        fake_client = SimpleNamespace(messages=FakeMessages())
-        fake_module = SimpleNamespace(Anthropic=lambda: fake_client)
-        with mock.patch.dict(sys.modules, {"anthropic": fake_module}):
-            runner = rc.build_runner("anthropic", self.SYSTEM_TEXT,
-                                     self.tools, self.dispatch)
-            reply = runner.run_turn("problems?")
-        self.assertEqual(reply, "done.")
-        self.assertEqual(runner.model, rc.ANTHROPIC_MODEL)
-        # The system text rides the system kwarg, not the history.
-        self.assertEqual(calls[0]["system"], self.SYSTEM_TEXT)
-        self.assertEqual(calls[0]["messages"][0],
-                         {"role": "user", "content": "problems?"})
-        results = calls[1]["messages"][2]["content"]
-        self.assertEqual(results[0]["type"], "tool_result")
-        self.assertEqual(results[0]["tool_use_id"], "tu_1")
+    # REMOVED AND REPLACED (2026-09-18, gateway only): the test
+    # test_anthropic_runner_round_trip built an Anthropic runner from a
+    # fake anthropic module. That route is gone. This test proves the name
+    # is refused before any client exists.
+    def test_the_anthropic_name_is_refused_and_builds_nothing(self):
+        built = []
+        trap = mock.Mock(side_effect=lambda *a, **k: built.append("client"))
+        with mock.patch.object(wb_auth, "company_client", trap):
+            for name in ("anthropic", "openai", ""):
+                with self.subTest(provider=name):
+                    with self.assertRaises(ValueError) as caught:
+                        rc.build_runner(name, "s", self.tools, self.dispatch)
+                    self.assertIn("World Bank gateway", str(caught.exception))
+        self.assertEqual([], built)
 
     def test_company_auth_error_propagates_to_the_caller(self):
         # main() reports the failure and exits; a headless caller catches

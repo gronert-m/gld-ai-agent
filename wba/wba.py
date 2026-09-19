@@ -20,7 +20,10 @@ differs is the tool set and one rule adapted for general work:
     is no delete tool at all;
   * every action is recorded in .wba/actions.json inside the workspace.
 
-Providers: --provider company (default, the bank gateway) or anthropic.
+The model route is the bank gateway and nothing else. wba needs
+WB_TEAM_NAME; without it wba stops before it builds a client and sends
+nothing. --provider company is still accepted, because it names the one
+route.
 """
 from __future__ import annotations
 
@@ -61,10 +64,11 @@ NOT_CONTRACTS = {"Workplan AI Assisted Document Review.md"}
 
 # The readiness chat's look tools this agent reuses, unchanged: same code,
 # same confinement, same caps. Only their names are listed here.
-LOOK_TOOLS = ("read_document", "search_document", "profile_dataset",
-              "tabulate_column", "preview_rows", "compare_datasets",
-              "survey_board", "file_hash", "read_run_log", "read_proposals",
-              "diff_reports", "read_pipeline_file", "search_pipeline")
+LOOK_TOOLS = ("read_document", "search_document", "describe_dataset",
+              "value_shapes", "profile_dataset", "tabulate_column",
+              "compare_datasets", "survey_board", "file_hash",
+              "read_run_log", "read_proposals", "diff_reports",
+              "read_pipeline_file", "search_pipeline")
 
 # The prep chat's free tools, reused as they are. They read the dataset
 # classification and the assembly plan, and they measure keys and columns
@@ -123,10 +127,23 @@ never chain destructive operations into one line.
 For documents and data, use the reading tools rather than read_file:
 read_document extracts the text of a PDF with page numbers (a page range on
 request), a Word file, or a text file; search_document finds a phrase and
-says on which page; profile_dataset, tabulate_column, preview_rows, and
-compare_datasets open datasets without changing them. merge_pdfs joins PDFs
-into one new file in the workspace, behind the typed yes, and never
-overwrites.
+says on which page; describe_dataset, value_shapes, profile_dataset,
+tabulate_column and compare_datasets open datasets without changing them.
+describe_dataset and value_shapes send no data value: describe_dataset
+reads a file's header (names, storage types, variable labels, value
+labels), and value_shapes shows what a column holds as shapes, where a
+letter is A and a digit is 9, with counts. Use them first for the format of
+an ID or a date, for codes against free text, for broken encodings, and for
+what a column holds. Other tools do send values. tabulate_column sends a
+column's values with their counts. profile_dataset and compare_datasets
+send the smallest, largest, mean and median of a column. read_document
+sends a plain-text file as it is and search_document sends the text around
+each match, so on a .csv, .tsv or .txt dataset they send its rows.
+read_file sends any file's raw text, a dataset included, and run_command
+sends what a command prints. For a dataset, use describe_dataset and
+value_shapes, and use a tool that sends values only when the question
+needs a value. merge_pdfs joins PDFs into one new file in the workspace,
+behind the typed yes, and never overwrites.
 
 Three read-only references ship with this agent. gld_folder_rules returns
 the GLD Folder and File System rules (the GFFS): the folder tree of a
@@ -1019,7 +1036,10 @@ def tool_schemas() -> list[dict]:
     return [
         schema("list_dir", "List one folder's files and subfolders.",
                {"path": {"type": "string"}}, []),
-        schema("read_file", "Read one file's text, bounded.", path_arg, ["path"]),
+        schema("read_file", "Read one file's raw text, bounded. It sends "
+               "what the file holds, the values of a dataset included; for "
+               "a dataset, use describe_dataset and value_shapes.",
+               path_arg, ["path"]),
         schema("search_files",
                "Find files by name pattern (glob), optionally containing a "
                "text snippet.",
@@ -1117,6 +1137,8 @@ def mount_packs(names: list[str], workspace: Path):
 
 def build_dispatch(tools: WorkspaceTools, registry=None):
     def dispatch(name: str, args: dict) -> str:
+        if name in survey_tools.REMOVED_TOOLS:
+            return survey_tools.REMOVED_TOOLS[name]
         try:
             if name == "list_dir":
                 return tools.list_dir(str(args.get("path", ".")))
@@ -1152,13 +1174,17 @@ def build_dispatch(tools: WorkspaceTools, registry=None):
             if name == "search_document":
                 return tools.survey.search_document(str(args.get("path", "")),
                                                     str(args.get("phrase", "")))
+            if name == "describe_dataset":
+                return tools.survey.describe_dataset(str(args.get("path", "")))
+            if name == "value_shapes":
+                return tools.survey.value_shapes(str(args.get("path", "")),
+                                                 args.get("column"),
+                                                 args.get("columns"))
             if name == "profile_dataset":
                 return tools.survey.profile_dataset(str(args.get("path", "")))
             if name == "tabulate_column":
                 return tools.survey.tabulate_column(str(args.get("path", "")),
                                                     str(args.get("column", "")))
-            if name == "preview_rows":
-                return tools.survey.preview_rows(str(args.get("path", "")))
             if name == "compare_datasets":
                 return tools.survey.compare_datasets(
                     str(args.get("path_a", "")), str(args.get("path_b", "")))
@@ -1208,8 +1234,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path,
                         help="the folder this agent works in")
-    parser.add_argument("--provider", choices=("company", "anthropic"),
-                        default="company")
+    # One choice left. The option stays so a command line that already
+    # says --provider company keeps working.
+    parser.add_argument("--provider", choices=("company",),
+                        default="company",
+                        help="the model route; the World Bank gateway is "
+                             "the only one")
     parser.add_argument("--pack", action="append", default=None,
                         choices=list(ALL_PACKS),
                         help="mount ONLY the named pack, repeatable. Every "
@@ -1236,7 +1266,9 @@ def build_system_text(workspace: Path, mounted: set) -> str:
             "\n\nThis session also mounts the GLD audit pack: run_gld_audit, "
             "audit_gld_variable_coding, analyze_gld_classification. These are "
             "read-only static audits of GLD survey folders and harmonization "
-            "do-files. Results are JSON; summarise the findings for the user "
+            "do-files. analyze_gld_classification sends the ISIC or ISCO "
+            "codes of a column that match no code list, with their counts. "
+            "Results are JSON; summarise the findings for the user "
             "and cite the paths and line numbers they carry."
         )
     if "convert_nesstar_to_dta" in mounted:
@@ -1259,6 +1291,10 @@ def main() -> None:
     workspace = args.workspace.resolve()
     if not workspace.is_dir():
         sys.exit(f"not a folder: {workspace}")
+    # Before any tool is mounted or any client is built: without the team
+    # name the gateway cannot be reached, and there is no other route.
+    if not wb_auth.team_name():
+        sys.exit(wb_auth.NO_TEAM_SENTENCE)
 
     tools_obj = WorkspaceTools(workspace)
     tools = tool_schemas()
@@ -1270,39 +1306,13 @@ def main() -> None:
     mounted = set(registry.names()) if registry is not None else set()
     system_text = build_system_text(workspace, mounted)
 
-    if args.provider == "company":
-        try:
-            client = wb_auth.company_client()
-        except wb_auth.CompanyAuthError as exc:
-            sys.exit(f"company access failed: {exc}")
-        model = wb_auth.company_model()
-        import gld_settings  # noqa: PLC0415
+    try:
+        runner = engine.build_runner("company", system_text, tools, dispatch)
+    except wb_auth.CompanyAuthError as exc:
+        sys.exit(f"company access failed: {exc}")
 
-        transport = gld_settings.get("MAIFACTORY_API", "responses").lower()
-        if transport == "chat":
-            messages: list[dict] = [{"role": "system", "content": system_text}]
-            run_turn = lambda: engine.turn_openai(
-                client, model, messages, tools, dispatch)
-        else:
-            state = {"instructions": system_text, "input": [],
-                     "previous_id": None,
-                     "mode": gld_settings.get("MAIFACTORY_STATE", "server").lower()}
-            messages = state["input"]
-            run_turn = lambda: engine.turn_responses(
-                client, model, state, tools, dispatch)
-    else:
-        try:
-            import anthropic  # noqa: PLC0415
-        except ImportError:
-            sys.exit("the anthropic package is not installed "
-                     "(pip install anthropic).")
-        client = anthropic.Anthropic()
-        model = engine.ANTHROPIC_MODEL
-        messages = []
-        run_turn = lambda: engine.turn_anthropic(
-            client, model, messages, tools, dispatch, system=system_text)
-
-    ui.banner(f"wba ({args.provider}, {model}) - workspace: {workspace}")
+    ui.banner(f"wba (World Bank gateway, {runner.model}) - workspace: "
+              f"{workspace}")
     print("Every write, move, copy, and command needs your typed yes. "
           "Type 'usage' for tokens, 'exit' to leave.\n")
     while True:
@@ -1319,9 +1329,8 @@ def main() -> None:
             continue
         if not user:
             continue
-        messages.append({"role": "user", "content": user})
         try:
-            reply = run_turn()
+            reply = runner.run_turn(user)
         except Exception as exc:
             print(f"\n[error] {type(exc).__name__}: {exc}\n"
                   "If this is a 401, the bank token has expired - restart "

@@ -27,6 +27,13 @@ fixture:
   responses_path: fixtures/responses.json
 
 model:
+  # str, one of: wb_gateway. Default "wb_gateway". Where a live request goes:
+  # the World Bank maifactory gateway, which signs in with the bank's own
+  # token (Codes/readiness/wb_auth.py). It is the only model route. There is
+  # no API key setting: the loader refuses api_key_env, because no personal
+  # key is ever read.
+  provider: wb_gateway
+
   # str. Default "claude-opus-5". The exact model id, used verbatim and
   # recorded in the run attribution. A floating alias (an id ending in
   # "-latest") is rejected, because an unpinned model makes a run unreproducible.
@@ -52,11 +59,6 @@ model:
   # 0, because this module does its own bounded retries; the SDK default of 2
   # would silently triple every send and hide transport failures from the audit.
   max_retries_sdk: 0
-
-  # str. Default "ANTHROPIC_API_KEY". NAME of the environment variable holding
-  # the credential. The key itself is never written here, never logged, never
-  # put in the audit.
-  api_key_env: ANTHROPIC_API_KEY
 
   # float, > 0 and <= 3600. Default 600.0. Per-call wall-clock timeout in
   # SECONDS (the Python SDK's unit). Exceeding it is a transient failure, and a

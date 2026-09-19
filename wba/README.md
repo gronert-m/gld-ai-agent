@@ -12,6 +12,11 @@ wba.bat "C:\path\to\any\folder"
 It reuses the readiness engine in `Codes\readiness` (the bank sign-in, the
 gateway transports, the styling, the daily token ledger), so the setup is
 the same: run the readiness `--configure` interview once and wba works too.
+The bank gateway is its only model route. Without `WB_TEAM_NAME` it stops
+before it builds a client, says one sentence that points to
+`Codes\readiness\SETUP.md`, and sends nothing. `--provider company` is
+still accepted, because it names that one route; any other provider is
+refused.
 
 ## The rules it lives by
 
@@ -42,9 +47,19 @@ the same: run the readiness `--configure` interview once and wba works too.
 - **Reads documents and data properly**: the readiness chat's readers are
   reused as they are. `read_document` extracts the text of a PDF with every
   page numbered and a page range on request, a Word file, or a text file;
-  `search_document` finds a phrase and says which page; `profile_dataset`,
-  `tabulate_column`, `preview_rows`, and `compare_datasets` open a dataset
-  without changing it. All of them are confined to the workspace and capped.
+  `search_document` finds a phrase and says which page; `describe_dataset`,
+  `value_shapes`, `profile_dataset`, `tabulate_column` and
+  `compare_datasets` open a dataset without changing it. All of them are
+  confined to the workspace and capped. `describe_dataset` (the header:
+  names, storage types, labels, value labels) and `value_shapes` (every
+  letter as A and every digit as 9, with counts) send no data value.
+  Other tools do send values. `tabulate_column` sends a column's values
+  with their counts. `profile_dataset` and `compare_datasets` send the
+  smallest, largest, mean and median of a column. `read_document` sends a
+  plain-text file as it is and `search_document` sends the text around
+  each match, so on a .csv, .tsv or .txt dataset they send its rows.
+  `read_file` sends any file's raw text, a dataset included, and
+  `run_command` sends what a confirmed command prints.
 - **Borrows the pipeline's free tools**: `survey_board` gives one row per
   survey when the workspace holds many surveys; `file_hash` gives the same
   checksum as Get-FileHash; `read_run_log`, `read_proposals` and
@@ -87,7 +102,9 @@ That is the whole command. Both tool packs from `Codes\tools` mount by
 themselves, so there is no flag to remember:
 
 - the three read-only GLD audits: the folder and do-file checks, the
-  variable-coding trace, and the ISIC/ISCO code-shape sweep;
+  variable-coding trace, and the ISIC/ISCO code-shape sweep. The sweep
+  (`analyze_gld_classification`) sends the codes of a column that match no
+  code list, with their counts;
 - `convert_nesstar_to_dta`, which turns a `.Nesstar` container into one Stata
   file per dataset. It writes, so it goes through the same red confirmation
   box as every other write here, and it needs

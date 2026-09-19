@@ -9,26 +9,20 @@ waive, rename, move, and the Nesstar conversion - each print the exact change
 and wait for the person at the keyboard to type yes. Nothing is deleted.
 
 Answering a question sends the text of the readiness reports in the given
-folders, up to 40,000 characters per file, to the selected model provider.
+folders, up to 40,000 characters per file, to the World Bank gateway.
 
     python3 readiness_chat.py --data <survey>/Work/harmonization-readiness/metadata \\
                               --docs <docreview out folder>
 
 Either folder may be omitted; the chat covers whichever reports exist.
 
-Providers:
-  --provider company     (default) the World Bank gateway. Speaks the OpenAI
-                         Responses API (the API the bank's own sample code
-                         calls); set MAIFACTORY_API=chat to use the
-                         chat-completions endpoint instead. The token is
-                         minted at runtime by the bank's itsai package.
-                         Needs WB_TEAM_NAME set; see wb_auth.py.
-  --provider anthropic   a personal Anthropic key (ANTHROPIC_API_KEY or an
-                         `ant auth login` profile), for work off the bank
-                         network. This path sends report content, including
-                         dataset_profiles.json, to Anthropic outside the bank
-                         network - confirm that is allowed under bank data
-                         policy before using it.
+The model route: the World Bank gateway, and nothing else. It speaks the
+OpenAI Responses API (the API the bank's own sample code calls); set
+MAIFACTORY_API=chat to use the chat-completions endpoint instead. The token
+is minted at runtime by the bank's itsai package. The chat needs
+WB_TEAM_NAME; without it the chat stops before it builds a client and sends
+nothing. --provider company is still accepted, because it names the one
+route. See wb_auth.py.
 """
 from __future__ import annotations
 
@@ -45,7 +39,6 @@ import ui
 import usage_ledger
 import wb_auth
 
-ANTHROPIC_MODEL = "claude-opus-4-8"
 MAX_REPORT_CHARS = 40_000
 # Where the mountable tool packs live. A module constant so a test can point
 # it at an empty folder.
@@ -64,8 +57,8 @@ def _tally(usage) -> None:
     if usage is None:
         return
     SESSION_USAGE["requests"] += 1
-    # The chat-completions protocol says prompt/completion; Responses and
-    # Anthropic say input/output. Read whichever is present.
+    # The chat-completions protocol says prompt/completion; Responses says
+    # input/output. Read whichever is present.
     counted = {"input_tokens": 0, "output_tokens": 0}
     for ours, theirs in (("input_tokens", ("input_tokens", "prompt_tokens")),
                          ("output_tokens", ("output_tokens", "completion_tokens"))):
@@ -221,9 +214,24 @@ guess."""
 SURVEY_ADDENDUM = """
 
 This session also carries survey tools. Read-only, confined to the survey
-folder: list_files, profile_dataset, compare_datasets, tabulate_column,
-preview_rows, read_document, search_document, read_proposals, diff_reports,
-read_run_log, survey_board.
+folder: list_files, describe_dataset, value_shapes, profile_dataset,
+compare_datasets, tabulate_column, read_document, search_document,
+read_proposals, diff_reports, read_run_log, survey_board.
+describe_dataset and value_shapes show the shape of the data and never a
+data value. describe_dataset reads one file's header, like Stata's
+describe: the names, the storage types, the variable labels and the value
+labels. value_shapes shows what a column holds as shapes, where a letter is
+A and a digit is 9, with counts. Use the two first for the format of an ID
+or a date, for codes against free text, for broken encodings, and for what
+a column holds. Other tools do send values. tabulate_column sends a
+column's values with their counts, and analyze_gld_classification sends
+the ISIC or ISCO codes of a column that match no code list.
+profile_dataset and compare_datasets send the smallest, largest, mean and
+median of a column. read_document sends a plain-text file as it is and
+search_document sends the text around each match, so on a .csv, .tsv or
+.txt dataset they send its rows. For a dataset, use describe_dataset and
+value_shapes, and do not open it with read_document or search_document.
+Use a tool that sends values only when the question needs a value.
 read_run_log reads the survey's own memory as plain sentences, newest
 first: every run, waiver, decline, rename and conversion, with its reason.
 Use it for questions like "what happened on the last run" and "why is this
@@ -288,9 +296,9 @@ user at those files rather than describing the conversion from memory.
 
 Datasets that do not join on their face. Read the playbook first with
 read_contract merge_playbook, and follow its steps in order. Explore the
-data only with the Python tools: profile_dataset, describe_datasets,
-measure_key, explain_duplicates, compare_columns, measure_link and
-read_pipeline_file.
+data only with the Python tools: describe_dataset, value_shapes,
+describe_datasets, measure_key, explain_duplicates, compare_columns,
+measure_link and read_pipeline_file.
 They are free and local, they return counts and names and never a data
 value, and they ask the person nothing. Use them as often as the question
 needs. Give the evidence for a join in words: a variable label,
@@ -310,7 +318,7 @@ Offer these when the plan is final; do not call them on your own."""
 
 
 # ---------------------------------------------------------------------------
-# tools (shared by both providers)
+# tools (shared by both gateway transports)
 # ---------------------------------------------------------------------------
 
 
@@ -706,6 +714,8 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
     def dispatch(name: str, args: dict) -> str:
         if name in RETIRED_STATA_TOOLS:
             return RETIRED_STATA_REPLY
+        if name in survey_tools_mod.REMOVED_TOOLS:
+            return survey_tools_mod.REMOVED_TOOLS[name]
         if stage == "readiness" and name in PREP_STAGE_TOOLS:
             return PREP_STAGE_REPLY
         if name in code_change.TOOL_NAMES:
@@ -724,6 +734,12 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                     return survey.list_files(str(args.get("subfolder", ".")))
                 if name == "profile_dataset":
                     return survey.profile_dataset(str(args.get("path", "")))
+                if name == "describe_dataset":
+                    return survey.describe_dataset(str(args.get("path", "")))
+                if name == "value_shapes":
+                    return survey.value_shapes(
+                        str(args.get("path", "")), args.get("column"),
+                        args.get("columns"))
                 if name == "compare_datasets":
                     return survey.compare_datasets(
                         str(args.get("path_a", "")), str(args.get("path_b", ""))
@@ -802,8 +818,6 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
                     return survey.tabulate_column(
                         str(args.get("path", "")), str(args.get("column", ""))
                     )
-                if name == "preview_rows":
-                    return survey.preview_rows(str(args.get("path", "")))
                 if name == "search_document":
                     return survey.search_document(
                         str(args.get("path", "")), str(args.get("phrase", ""))
@@ -820,7 +834,7 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
 
 
 # ---------------------------------------------------------------------------
-# the two provider loops
+# the two gateway transports: chat completions and Responses
 # ---------------------------------------------------------------------------
 
 
@@ -828,50 +842,6 @@ def _tool_limit_reply() -> str:
     return (f"(paused after {MAX_TOOL_ROUNDS} tool rounds in one turn; "
             "some requested work may be unfinished. Say 'continue' to "
             "review the tool results and keep going.)")
-
-
-def turn_anthropic(client, model, messages, tools, dispatch,
-                   system: str = SYSTEM) -> str:
-    """One user turn against the Anthropic protocol. Mutates ``messages``."""
-    for _ in range(MAX_TOOL_ROUNDS):
-        resp = client.messages.create(
-            model=model,
-            max_tokens=16000,
-            system=system,
-            tools=tools,
-            thinking={"type": "adaptive"},
-            messages=messages,
-        )
-        _tally(getattr(resp, "usage", None))
-        messages.append({"role": "assistant", "content": resp.content})
-        # Key on the presence of tool_use blocks, not on stop_reason. A turn
-        # cut off by max_tokens can still end in a tool_use block, and every
-        # appended tool_use must get a tool_result in the next user message or
-        # the history is poisoned and every later request returns a 400.
-        #
-        # A truncated call is ANSWERED but not EXECUTED: its input may be
-        # incomplete, and the tool set includes one write (log_proposal), so
-        # running a half-built call is not safe. The model is told and asks
-        # again with the full call.
-        tool_uses = [b for b in resp.content if b.type == "tool_use"]
-        if not tool_uses:
-            return "".join(b.text for b in resp.content if b.type == "text")
-        truncated = resp.stop_reason == "max_tokens"
-        results = [
-            {
-                "type": "tool_result",
-                "tool_use_id": block.id,
-                "content": (
-                    "this tool call was cut off before it finished and was "
-                    "not executed; make the call again"
-                    if truncated
-                    else dispatch(block.name, block.input or {})
-                ),
-            }
-            for block in tool_uses
-        ]
-        messages.append({"role": "user", "content": results})
-    return _tool_limit_reply()
 
 
 def to_openai_tools(tools) -> list[dict]:
@@ -1124,49 +1094,42 @@ class ChatRunner:
 def build_runner(provider: str, system_text: str, tools, dispatch) -> ChatRunner:
     """Build the client and the transport for one chat session.
 
-    company: the bank gateway through wb_auth, on the Responses API, or on
-    chat completions when MAIFACTORY_API=chat. anthropic: a personal key
-    through anthropic.Anthropic(). Errors propagate: a company access
-    failure raises wb_auth.CompanyAuthError, and a missing anthropic
-    package raises ImportError. The caller decides how to report them.
+    company is the only provider: the bank gateway through wb_auth, on the
+    Responses API, or on chat completions when MAIFACTORY_API=chat. Any
+    other name raises ValueError before anything is built. Errors
+    propagate: a missing WB_TEAM_NAME, a refused gateway address and a
+    failed sign-in raise wb_auth.CompanyAuthError before a client exists.
+    The caller decides how to report them.
 
     The returned runner closes over the per-protocol history container, so
     a headless caller drives turns with run_turn(text) alone. The turn
     functions above stay the single implementation of each protocol.
     """
-    if provider == "company":
-        client = wb_auth.company_client()
-        model = wb_auth.company_model()
-        transport = gld_settings.get("MAIFACTORY_API", "responses").lower()
-        if transport == "chat":
-            messages: list[dict] = [{"role": "system", "content": system_text}]
-            run_turn = lambda text: turn_openai(
-                client, model, messages, tools, dispatch
-            )
-            history = messages
-        else:
-            state = {
-                "instructions": system_text,
-                "input": [],
-                "previous_id": None,
-                "mode": gld_settings.get("MAIFACTORY_STATE", "server").lower(),
-            }
-            history = state["input"]  # user turns are appended here
-            run_turn = lambda text: turn_responses(
-                client, model, state, tools, dispatch
-            )
-        return ChatRunner(provider, model, history, run_turn)
-    if provider == "anthropic":
-        import anthropic  # noqa: PLC0415
-
-        client = anthropic.Anthropic()
-        model = ANTHROPIC_MODEL
-        messages = []
-        run_turn = lambda text: turn_anthropic(
-            client, model, messages, tools, dispatch, system=system_text
+    if provider != "company":
+        raise ValueError(
+            f"unknown provider: {provider!r}. The only model route is the "
+            "World Bank gateway (company).")
+    client = wb_auth.company_client()
+    model = wb_auth.company_model()
+    transport = gld_settings.get("MAIFACTORY_API", "responses").lower()
+    if transport == "chat":
+        messages: list[dict] = [{"role": "system", "content": system_text}]
+        run_turn = lambda text: turn_openai(
+            client, model, messages, tools, dispatch
         )
-        return ChatRunner(provider, model, messages, run_turn)
-    raise ValueError(f"unknown provider: {provider}")
+        history = messages
+    else:
+        state = {
+            "instructions": system_text,
+            "input": [],
+            "previous_id": None,
+            "mode": gld_settings.get("MAIFACTORY_STATE", "server").lower(),
+        }
+        history = state["input"]  # user turns are appended here
+        run_turn = lambda text: turn_responses(
+            client, model, state, tools, dispatch
+        )
+    return ChatRunner(provider, model, history, run_turn)
 
 
 # ---------------------------------------------------------------------------
@@ -1196,8 +1159,12 @@ def main() -> None:
                              "is a prep chat. Only --stage prep, as "
                              "harmonization-prep passes it, also mounts the "
                              "code-change tools.")
-    parser.add_argument("--provider", choices=("company", "anthropic"),
-                        default="company")
+    # One choice left. The option stays so a command line that already
+    # says --provider company keeps working.
+    parser.add_argument("--provider", choices=("company",),
+                        default="company",
+                        help="the model route; the World Bank gateway is "
+                             "the only one")
     args = parser.parse_args()
 
     if not args.data and not args.docs and not args.survey:
@@ -1206,6 +1173,11 @@ def main() -> None:
                           ("--survey", args.survey)):
         if folder and not folder.is_dir():
             parser.error(f"{label}: not a folder: {folder}")
+
+    # Before any tool is mounted or any client is built: without the team
+    # name the gateway cannot be reached, and there is no other route.
+    if not wb_auth.team_name():
+        sys.exit(wb_auth.NO_TEAM_SENTENCE)
 
     # The doc-check agent opens this chat with no --stage. It stays a prep
     # chat as before, but the code-change tools need --stage prep by name.
@@ -1216,25 +1188,18 @@ def main() -> None:
                                   code_changes=code_changes)
     system_text = system_text_for(stage, bool(args.survey), code_changes)
 
-    if args.provider == "company":
-        try:
-            runner = build_runner("company", system_text, tools, dispatch)
-        except wb_auth.CompanyAuthError as exc:
-            sys.exit(f"company access failed: {exc}")
-    else:
-        try:
-            runner = build_runner("anthropic", system_text, tools, dispatch)
-        except ImportError:
-            sys.exit("the anthropic package is not installed "
-                     "(pip install anthropic).")
+    try:
+        runner = build_runner("company", system_text, tools, dispatch)
+    except wb_auth.CompanyAuthError as exc:
+        sys.exit(f"company access failed: {exc}")
 
     stage_name = ("Readiness chat" if stage == "readiness"
                   else "Harmonization-prep agent")
-    ui.banner(f"{stage_name} ({args.provider}, {runner.model}). "
+    ui.banner(f"{stage_name} (World Bank gateway, {runner.model}). "
               "Ask a question, or 'exit'.")
     print("Answering sends report text from the given folders (up to "
-          f"{MAX_REPORT_CHARS:,} characters per file) to the "
-          f"{args.provider} provider.\n")
+          f"{MAX_REPORT_CHARS:,} characters per file) to the World Bank "
+          "gateway.\n")
     while True:
         try:
             user = ui.ask("you> ").strip()

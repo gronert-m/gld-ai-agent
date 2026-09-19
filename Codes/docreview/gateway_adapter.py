@@ -1,9 +1,11 @@
 """The classifier client for the World Bank maifactory gateway.
 
-The bank's gateway speaks the OpenAI Responses protocol (that is the API the
-bank's own sample code calls) and signs in with a short-lived token from the
-internal ``itsai`` package, not an API key. This module is a subclass of
-:class:`model_adapter.ModelAdapter` that swaps ONLY the transport:
+This is the classifier's only live transport. The bank's gateway speaks the
+OpenAI Responses protocol (that is the API the bank's own sample code calls)
+and signs in with a short-lived token from the internal ``itsai`` package,
+not an API key. This module is a subclass of
+:class:`model_adapter.ModelAdapter`, whose base has no transport of its own,
+and it adds ONLY the transport:
 
   * ``build_request`` renders the same frozen prompt and the same document
     packet into a Responses-API request. A PDF goes as an ``input_file`` data
@@ -16,8 +18,8 @@ transient loops, the JSON extraction that never edits content, the rule that
 an exhausted repair cap returns the last INVALID object so the frozen schema
 gate fires. The frozen schema is still the gate; this transport does not use
 generation-time structured outputs, so the model is held to the schema by the
-prompt and the validator plus repair rounds, exactly the fallback the
-Anthropic path documents for ``structured_outputs: false``.
+prompt and the validator plus repair rounds, the same fallback the base class
+documents for ``structured_outputs: false``.
 
 Auth lives in Codes/readiness/wb_auth.py and is imported from there, so the
 sign-in recipe exists in exactly one place.
@@ -91,7 +93,7 @@ class GatewayAdapter(ModelAdapter):
     ) -> dict[str, Any]:
         """The exact kwargs handed to ``client.responses.create``.
 
-        The same stable-prefix-first ordering as the Anthropic path: the
+        The same stable-prefix-first ordering as the base class: the
         frozen prompt, then the document, then the per-document file context.
         Repair history is replayed as plain assistant/user text turns.
         """
@@ -134,9 +136,10 @@ class GatewayAdapter(ModelAdapter):
 
     # ---- client ----------------------------------------------------------
     def _build_client(self) -> Any:
-        # One retry mechanism, same as the Anthropic path: the SDK's own
+        # One retry mechanism, the rule the base class states: the SDK's own
         # retries are turned off and the two bounded loops in classify() are
-        # the only retries in the system.
+        # the only retries in the system. wb_auth checks WB_TEAM_NAME and the
+        # gateway address before it builds a client.
         try:
             wb_auth = _load_wb_auth()
             client = wb_auth.company_client()
@@ -144,8 +147,9 @@ class GatewayAdapter(ModelAdapter):
             raise
         except Exception as exc:
             # Everything here folds into the pipeline's own vocabulary: a
-            # missing wb_auth module or a failed sign-in must surface as the
-            # one error type response_provider knows, never a raw traceback.
+            # missing wb_auth module, a missing team name, a refused address
+            # or a failed sign-in must surface as the one error type
+            # response_provider knows, never a raw traceback.
             raise ModelCallError(f"bank gateway sign-in failed: {exc}") from exc
         return client.with_options(max_retries=0, timeout=self.timeout_seconds)
 
@@ -280,8 +284,8 @@ class GatewayAdapter(ModelAdapter):
 
     # ---- attribution -----------------------------------------------------
     def attribution(self) -> dict[str, Any]:
-        """What was sent. The base records Anthropic-only knobs this
-        transport never sends, so those are overridden to say so."""
+        """What was sent. The base records request knobs this transport
+        never sends, so those are overridden to say so."""
         base = super().attribution()
         base["provider"] = "wb_gateway"
         base["thinking"] = "gateway-managed"

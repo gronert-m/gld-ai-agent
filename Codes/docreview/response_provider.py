@@ -293,19 +293,21 @@ class LiveModelProvider:
             )
             if limit is not None:
                 budget = model_adapter.CallBudget(limit)
-            # The provider key picks the transport. Both adapters share the
-            # prompt machinery, the repair loops, and the error vocabulary;
-            # only how a request reaches a model differs.
+            # The World Bank gateway is the only model route. Any other
+            # provider name is refused here, before an adapter exists, so
+            # no config can open a second route.
             provider = getattr(
-                getattr(self.config, "model", None), "provider", "anthropic"
+                getattr(self.config, "model", None), "provider", "wb_gateway"
             )
-            if provider == "wb_gateway":
-                import gateway_adapter  # lazy for the same reason
+            if provider != "wb_gateway":
+                raise ProviderError(
+                    f"model.provider {provider!r} is not a model route; the "
+                    "classifier runs only through the World Bank gateway "
+                    "(wb_gateway), so no model call was made."
+                )
+            import gateway_adapter  # lazy for the same reason
 
-                adapter_class = gateway_adapter.GatewayAdapter
-            else:
-                adapter_class = model_adapter.ModelAdapter
-            self._adapter = adapter_class(
+            self._adapter = gateway_adapter.GatewayAdapter(
                 self.config,
                 self.contracts,
                 prompt_text=self.prompt_text,

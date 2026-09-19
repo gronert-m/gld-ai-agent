@@ -28,15 +28,19 @@ Five rules shape every line below.
    ``max_retries=0``; the two bounded loops in :meth:`ModelAdapter.classify`
    (repair, transient) are the only retries in the system.
 
-The client is imported lazily and constructed only when a call is actually
-made, so importing this module never requires the SDK and never touches the
-network.
+This base class builds no client of its own. The one live transport is
+``gateway_adapter.GatewayAdapter``, which sends every request to the World
+Bank gateway through ``Codes/readiness/wb_auth.py``. The base class keeps
+the shared machinery (the prompt, the repair and transient loops, the JSON
+extraction, the call budget) and a request shape that tests drive with an
+injected fake client. Called without one, it refuses with ModelCallError,
+so it can never reach a model by itself. No code here reads an API key.
+Importing this module never requires an SDK and never touches the network.
 """
 from __future__ import annotations
 
 import base64
 import json
-import os
 import random
 import re
 import threading
@@ -62,7 +66,6 @@ DEFAULT_BACKOFF_INITIAL = 1.0
 DEFAULT_BACKOFF_MULTIPLIER = 2.0
 DEFAULT_BACKOFF_MAX = 30.0
 DEFAULT_BACKOFF_JITTER = 0.25
-DEFAULT_API_KEY_ENV = "ANTHROPIC_API_KEY"
 
 # Sampling parameters are REMOVED on the current model family (Opus 5, 4.8,
 # 4.7, Sonnet 5, Fable 5) and return HTTP 400. This module must never send one.
@@ -318,14 +321,6 @@ _TRANSIENT_NAMES = frozenset(
 )
 
 
-def _try_import_anthropic() -> Any | None:
-    try:
-        import anthropic  # noqa: PLC0415 - deliberately lazy
-    except Exception:
-        return None
-    return anthropic
-
-
 def classify_api_exception(exc: BaseException) -> str:
     """Return "transient" or "fatal" for an SDK exception.
 
@@ -339,19 +334,8 @@ def classify_api_exception(exc: BaseException) -> str:
     if isinstance(exc, ModelCallError):
         return "fatal"
 
-    anthropic = _try_import_anthropic()
-    if anthropic is not None:
-        for name in ("APITimeoutError", "APIConnectionError", "RateLimitError"):
-            klass = getattr(anthropic, name, None)
-            if klass is not None and isinstance(exc, klass):
-                return "transient"
-        status_error = getattr(anthropic, "APIStatusError", None)
-        if status_error is not None and isinstance(exc, status_error):
-            code = getattr(exc, "status_code", None)
-            if isinstance(code, int) and (code >= 500 or code in _TRANSIENT_STATUS):
-                return "transient"
-            return "fatal"
-
+    # By class name and status code, so no SDK has to be imported to read
+    # an SDK's exception.
     names = {klass.__name__ for klass in type(exc).__mro__}
     if names & _TRANSIENT_NAMES:
         return "transient"
@@ -591,10 +575,6 @@ class ModelAdapter:
         return float(
             _pick(self._model_cfg, ("timeout_seconds",), DEFAULT_TIMEOUT_SECONDS)
         )
-
-    @property
-    def api_key_env(self) -> str:
-        return str(_pick(self._model_cfg, ("api_key_env",), DEFAULT_API_KEY_ENV))
 
     @property
     def prompt_version(self) -> str:
@@ -1056,22 +1036,14 @@ class ModelAdapter:
                 "module's own bounded retry loops are the only retries the cost "
                 "estimate accounts for, and SDK-level retries multiply them."
             )
-        anthropic = _try_import_anthropic()
-        if anthropic is None:
-            raise ModelCallError(
-                "the anthropic SDK is not installed; live mode cannot run "
-                "(pip install anthropic)"
-            )
-        kwargs: dict[str, Any] = {
-            "timeout": self.timeout_seconds,
-            "max_retries": 0,
-        }
-        api_key = os.environ.get(self.api_key_env)
-        if api_key:
-            # Read by NAME from the environment. The key is never written to a
-            # config file, never logged, and never recorded in telemetry.
-            kwargs["api_key"] = api_key
-        return anthropic.Anthropic(**kwargs)
+        # The base class has no live transport. The World Bank gateway is
+        # the only model route, and GatewayAdapter is its transport.
+        raise ModelCallError(
+            "this adapter has no model route of its own, so no model call was "
+            "made. The classifier reaches a model only through the World Bank "
+            "gateway (gateway_adapter.GatewayAdapter, model.provider: "
+            "wb_gateway)."
+        )
 
     # ---- one call --------------------------------------------------------
     def call_once(self, request: dict[str, Any]) -> CallOutcome:

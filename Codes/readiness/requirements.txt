@@ -7,7 +7,6 @@ jsonschema      # doc-review's frozen schema gate
 pypdf           # PDF handover and document reading
 pyyaml          # classifier config files
 python-docx     # Word document conversion
-# anthropic     # only for --provider anthropic, off the bank network
 rich            # styled terminal output (falls back to plain everywhere else)
 openpyxl        # the harmonizer workbook, read and written in place
 xlrd            # the pre-2007 .xls format, which openpyxl cannot open

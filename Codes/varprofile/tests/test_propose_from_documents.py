@@ -681,13 +681,15 @@ class TestDocumentGathering(unittest.TestCase):
 class TestRealAdapterOffline(unittest.TestCase):
     """The real ModelAdapter, a scripted client, zero network."""
 
+    # CHANGED (2026-09-18, gateway only). The loop covered "anthropic" and
+    # "wb_gateway". The gateway is the only backend now, and the other
+    # name is refused before anything is built.
     def test_every_backend_carries_the_call_ceiling(self):
-        import os
-        for provider in ("anthropic", "wb_gateway"):
-            with self.subTest(provider=provider):
-                adapter = pfd.build_adapter(provider)
-                self.assertIsNotNone(adapter.budget)
-                self.assertGreater(adapter.budget.limit, 0)
+        adapter = pfd.build_adapter("wb_gateway")
+        self.assertIsNotNone(adapter.budget)
+        self.assertGreater(adapter.budget.limit, 0)
+        with self.assertRaises(ValueError):
+            pfd.build_adapter("anthropic")
 
     def test_the_gateway_adapter_builds_offline_with_the_label_sentence(self):
         import os
@@ -706,18 +708,18 @@ class TestRealAdapterOffline(unittest.TestCase):
         self.assertEqual(request["model"], "gpt-test-model")
         self.assertNotIn("temperature", request)
 
-    def test_build_adapter_overrides_the_system_sentence(self):
-        adapter = pfd.build_adapter("anthropic")
-        packet = pfd.build_packets(
-            {"survey": "S", "dataset": "d.dta", "variables": []},
-            [{"variable": "sex", "status": "no_value_labels",
-              "observed_values": [1], "unlabelled_values": [1],
-              "unlabelled_count": 1, "value_labels": {},
-              "proposed_value_labels": {}}],
-            [{"file": "c.txt", "chars": 5, "note": "", "text": "hello"}])[0]
-        request = adapter.build_request(packet)
-        self.assertEqual(request["system"], pfd.SYSTEM_SENTENCE)
-        self.assertNotIn("temperature", request)
+    # REMOVED (2026-09-18, gateway only): test_build_adapter_overrides_the_
+    # system_sentence built the Anthropic adapter and read its "system"
+    # field. That adapter is gone. The gateway test above checks the same
+    # sentence in the "instructions" field. This test takes its place.
+    def test_only_the_gateway_adapter_is_built(self):
+        adapter = pfd.build_adapter()  # puts docreview on sys.path
+        import gateway_adapter
+
+        self.assertIsInstance(adapter, gateway_adapter.GatewayAdapter)
+        for name in ("anthropic", "company", ""):
+            with self.subTest(provider=name), self.assertRaises(ValueError):
+                pfd.build_adapter(name)
 
     def test_prompt_renders_and_the_contract_validates(self):
         sys.path.insert(0, str(Path(__file__).resolve().parents[2]

@@ -17,6 +17,85 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-18: The World Bank gateway is the only model route, and the row tool is gone
+
+**Commit:** (stamped on the next push)
+
+**What changed.**
+
+1. The Anthropic route is gone. No command offers `--provider anthropic`,
+   no code reads `ANTHROPIC_API_KEY`, and the pipeline does not install the
+   `anthropic` package. The readiness chat, the prep agent, wba,
+   doc-review, the label proposals, the dataset classification and the key
+   agent all send their questions to the World Bank gateway. Two options
+   stay with one choice each, so the command lines you type today still
+   work: `--provider company` in the chats and wba, and
+   `--provider wb_gateway` in `dataset_classification.py` and
+   `propose_from_documents.py`. The doc-review config accepts
+   `model.provider: wb_gateway` only, and it refuses an `api_key_env` key.
+2. Without `WB_TEAM_NAME`, every command stops before it builds a client,
+   makes no model call, and says one sentence: "WB_TEAM_NAME is not set, so
+   no model call was made; set it as Codes/readiness/SETUP.md explains, or
+   run harmonization-readiness --configure." data-check and the conversion
+   still run, because they call no model. The readiness chat and the prep
+   agent do not open.
+3. The gateway address is checked before the sign-in. `MAIFACTORY_BASE_URL`
+   must be `https` on `worldbank.org` or on a host that ends in
+   `.worldbank.org`. Plain http, another domain, a look-alike such as
+   `worldbank.org.evil.com`, an IP address and an address with a user name
+   stop the run. The client gets the gateway address and the bank token
+   explicitly, so `OPENAI_BASE_URL` and `OPENAI_API_KEY` in the environment
+   change nothing. An empty token stops the run too.
+4. `preview_rows` is removed from the readiness chat, the prep agent and
+   wba. A model that still asks for it gets a plain answer: the tool was
+   removed, and `describe_dataset` and `value_shapes` show the shape of the
+   data without a value.
+5. Two new tools send no data value. `describe_dataset` reads a dataset's
+   header only, like Stata's describe: the row count, and each variable's
+   name, storage type, format, variable label, value-label set and value
+   labels. For a .csv, .tsv or .xlsx it reads the header row only, and a
+   first row that holds a number or a date is shown as shapes, because it
+   may be a data row. `value_shapes` shows what up to 10 columns hold as
+   **value shapes** (see [GLOSSARY.md](GLOSSARY.md)): every letter is A,
+   every digit is 9, a symbol that stands for a letter or a digit (a
+   circled letter, a trade mark sign) is masked the same way, the 10 most
+   common shapes come with counts and shares, and a shape seen in fewer
+   than 5 rows is pooled. It also counts missing, blank, spaces at the
+   ends, leading zeros, non-ASCII and broken characters, text lengths,
+   whole and fractional numbers, negatives, zeros, digit widths and
+   Stata's `.a` to `.z` codes. It never gives a value, a minimum, a
+   maximum, a mean or a median.
+6. The prep agent's consent box says truthfully which tools still send
+   values. `tabulate_column` sends a column's values with their counts, and
+   `analyze_gld_classification` sends the ISIC or ISCO codes that match no
+   code list. `profile_dataset` and `compare_datasets` send the smallest,
+   largest, mean and median of a column. `read_document` sends a
+   plain-text file as it is and `search_document` sends the text around
+   each match, so on a .csv, .tsv or .txt dataset they send its rows. The
+   reports hold values too: `dataset_profiles.json` holds the summaries of
+   each column, and the `variable_completeness` reports hold the distinct
+   values of the categorical columns. In wba, `read_file` sends any file
+   as raw text, a dataset included. The prompts, the tool descriptions,
+   the READMEs and SECURITY.md say the same, and the prompts send the
+   model to the two new tools for a dataset. These tools still do what
+   they did. The owner decides whether any of them must stop sending
+   values.
+
+**Why it changed.** The owner's company is strict about a model reading
+survey data. He asked to remove the personal-key option "so that never
+happens", and to remove the row tool while the agent keeps tools that show
+the shape of the data.
+
+**What you will see differently.** A machine without `WB_TEAM_NAME` gets
+the sentence above and no model step, no agent and no chat. A command line
+that says `--provider anthropic` is refused. In the chats, the model asks
+`describe_dataset` and `value_shapes` where it used to ask for rows. The
+prep agent's consent box lists the tools that still send values. The
+tests `Codes/readiness/tests/test_gateway_only.py` and
+`Codes/readiness/tests/test_value_free_tools.py` hold these rules, and one
+of them fails if a non-test file under `Codes` or `wba` imports the
+Anthropic SDK, reads its key, or offers that provider again.
+
 ## 2026-09-18: Stata does every merge, and you type what each merge keeps
 
 **Commit:** (stamped on the next push)

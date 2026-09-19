@@ -184,8 +184,11 @@ class TestTheDocReviewDeclineIsLogged(unittest.TestCase):
         survey = build_survey(tmp, doc_file=True, source_file=False)
         env = base_env(tmp)
         # A backend must exist for the question to be asked. The decline
-        # means no call is ever made, so the key value never matters.
-        env["ANTHROPIC_API_KEY"] = "test-key-never-used"
+        # means no call is ever made, so the team name never signs in.
+        # CHANGED (2026-09-18, gateway only): the backend was an
+        # ANTHROPIC_API_KEY. The World Bank gateway is the only backend
+        # now, and WB_TEAM_NAME is what makes it exist.
+        env["WB_TEAM_NAME"] = "gld-test-never-signs-in"
         result = run_pipeline(survey, env, "")
         self.assertIn("skipped: not confirmed", result.stdout)
         log_path = (survey / "TST_2020_LFS_V01_A_GLD" / "Work"

@@ -23,34 +23,60 @@ closes.
 
 ## 1. Data egress
 
-**Where data goes.** In the default configuration, one destination only: the
-Bank's maifactory gateway at `azapimdev.worldbank.org`. No third-party AI
-endpoint is contacted.
+**Where data goes.** One destination only: the Bank's maifactory gateway,
+by default at `azapimdev.worldbank.org`. No third-party AI endpoint is
+contacted, and no configuration can add one. There is no personal-key
+route: the Anthropic provider was removed on 2026-09-18, and no code reads
+a personal API key. Two checks run before any client is built:
+
+- **The team name.** Without `WB_TEAM_NAME` every entry point stops, says
+  one sentence that points to `Codes/readiness/SETUP.md`, and makes no
+  call.
+- **The gateway address.** `MAIFACTORY_BASE_URL` must be `https` on
+  `worldbank.org` or on a host that ends in `.worldbank.org`. Plain http,
+  another domain, a look-alike such as `worldbank.org.evil.com`, an IP
+  address, or an address with a user name is refused before the sign-in.
+  The client gets the address and the bank token explicitly, so
+  `OPENAI_BASE_URL` and `OPENAI_API_KEY` in the environment change
+  nothing, and an empty token stops the run instead of letting a personal
+  key stand in.
 
 **What is sent.**
 
 | Content | Which tool | Notes |
 |---|---|---|
-| Quality-check report text | readiness chat | Findings, counts, file names |
+| Quality-check report text | readiness and prep chats (`read_report`, `list_problems`) | Findings, counts, file names. `dataset_profiles.json` holds each column's smallest, largest, mean and median, the data-check reasons quote those summaries where two files differ, and the `variable_completeness` reports hold the distinct values of the categorical columns |
 | Survey documents, in full | doc-review | PDFs are sent as base64 for classification |
-| Dataset summaries | readiness chat | Means, medians, counts, missing counts |
-| **Raw microdata rows** | readiness chat (`preview_rows`) | Capped at 15 rows and 25 columns |
-| Arbitrary file contents | wba | Whatever the user asks it to read |
+| Dataset shapes | readiness and prep chats, wba (`describe_dataset`, `value_shapes`) | No data value: header metadata (names, types, labels, value labels), and value shapes where every letter is A and every digit is 9, with counts; a shape seen in fewer than 5 rows is pooled |
+| Dataset summaries | readiness and prep chats, wba (`profile_dataset`, `compare_datasets`) | Smallest, largest, means, medians, counts, missing counts. `compare_datasets` sends them where two files differ |
+| Column values | readiness and prep chats, wba (`tabulate_column`, `analyze_gld_classification`) | A column's values with their counts, top 30; the ISIC or ISCO codes that match no code list, with their counts |
+| Document and text-file contents | readiness and prep chats, wba (`read_document`, `search_document`) | `read_document` sends the text of a PDF, a Word file or a plain-text file as it is, so a .csv, .tsv or .txt dataset sends its rows. `search_document` sends the text around each match |
+| Arbitrary file contents | wba (`read_file`) | `read_file` sends whatever file the user asks it to read, as raw text, so a dataset sends its values too |
 | Dataset and variable names | Nesstar conversion | Names from inside the container, in the tool's result |
 | Command output | wba | Whatever a confirmed command printed |
 
 **The decision IT owns:** whether survey microdata and NSO documents may
 transit maifactory at all. That is a data-classification question, and the
-code cannot answer it. `preview_rows` was added at the operator's explicit
-request and is the one tool that sends unaggregated respondent-level values.
-If policy forbids that, remove the `preview_rows` tool; everything else keeps
-working.
+code cannot answer it. The tool that sent raw rows of a dataset was removed
+on 2026-09-18 at the owner's request. `describe_dataset` and `value_shapes`
+show the shape of the data without a value. Other tools still send values,
+as the table above shows. `read_document` and `search_document` send the
+rows of a .csv, .tsv or .txt dataset, because they send a plain-text file
+as it is. wba's `read_file` sends any file as raw text. `profile_dataset`
+and `compare_datasets` send the smallest, largest, mean and median of a
+column, and `tabulate_column` and `analyze_gld_classification` send a
+column's values or codes with their counts. The reports that the chats
+read hold summaries and category values too. The owner has not decided
+about `profile_dataset` and `tabulate_column` yet. The prompts tell the
+model to use `describe_dataset` and `value_shapes` for a dataset, but only
+a code change can stop `read_document`, `search_document` and `read_file`
+from opening a dataset.
 
-**An escape hatch IT may wish to close.** Both tools accept
-`--provider anthropic`, which sends the same content to Anthropic's public API
-under a personal key, for use off the Bank network. It is never the default
-and requires an environment variable the Bank does not set. In a managed
-deployment IT may want that code path removed outright.
+**The escape hatch is closed.** Both tools used to accept a personal-key
+provider that sent the same content to a public API off the Bank network.
+That code path was removed on 2026-09-18. A test fails if any non-test file
+under `Codes` or `wba` imports that SDK, reads its key, or offers that
+provider again.
 
 ## 2. Credential handling
 
@@ -259,6 +285,10 @@ continue for any new capability.
 
 | Control | Covers | Does not cover |
 |---|---|---|
+| One model route | Every model call goes to the Bank gateway; no personal-key route exists, and a test fails if one returns | What IT permits to transit the gateway |
+| Team-name stop | Every entry point stops before a client is built when `WB_TEAM_NAME` is missing | A wrong team name, which the gateway rejects |
+| Gateway address guard | A changed `MAIFACTORY_BASE_URL`, `OPENAI_BASE_URL` or `OPENAI_API_KEY` cannot send a request outside `worldbank.org` | DNS or proxy settings of the machine |
+| Value-free data tools | `describe_dataset` and `value_shapes` send no data value | The tools that do send values: `tabulate_column`, `analyze_gld_classification`, `profile_dataset`, `compare_datasets`, `read_document` and `search_document` on a plain-text dataset, wba's `read_file`, and the reports |
 | Path confinement | All file tools in both programs | Shell commands |
 | Typed confirmation | Writes, moves, copies, waivers, conversions, commands | A user who approves without reading |
 | No delete tool | Both programs | A confirmed shell command that deletes |
@@ -279,8 +309,8 @@ continue for any new capability.
 ## 6. Decisions for IT
 
 1. **Data classification.** May survey microdata and NSO documents transit
-   maifactory? If not, `preview_rows` should be removed and doc-review
-   restricted.
+   maifactory? If not, `profile_dataset` and `tabulate_column` should be
+   removed too (the raw-row tool already is) and doc-review restricted.
 1b. **The Nesstar parser.** Whether a third-party binary parser may read NSO
    deliveries on a Bank machine at all, and whether `nesstar-converter` should
    be vendored and pinned by the platform team rather than pip-installed by a
@@ -288,8 +318,8 @@ continue for any new capability.
 2. **Who may use `wba`.** Arbitrary command execution driven by a model is a
    different risk tier from the survey pipeline. It may warrant a narrower
    user group, or an allowlist, or a constrained account.
-3. **The off-network provider.** Whether the `--provider anthropic` path
-   should exist at all on Bank machines.
+3. **The off-network provider.** Removed on 2026-09-18. The gateway is the
+   only model route, and a test keeps it that way.
 4. **Audit retention.** The action logs and token ledger are written locally
    and are not collected anywhere. If they are wanted for oversight, they
    need a collection path.

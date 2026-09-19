@@ -237,8 +237,21 @@ class TestDocumentAndDataTools(unittest.TestCase):
         self.assertIn('"rows": 3', out)
         out = self.dispatch("tabulate_column", {"path": "Doc/codes.csv", "column": "label"})
         self.assertIn("Female", out)
-        out = self.dispatch("preview_rows", {"path": "Doc/codes.csv"})
-        self.assertIn("Male", out)
+        # ASSERTION CHANGED (2026-09-18, no preview_rows). preview_rows
+        # showed the rows, so the test found "Male" in them. The tool is
+        # removed. describe_dataset and value_shapes take its place, and
+        # neither may show a value.
+        out = self.dispatch("describe_dataset", {"path": "Doc/codes.csv"})
+        self.assertIn("1. code", out)
+        self.assertIn("2. label", out)
+        self.assertNotIn("Male", out)
+        out = self.dispatch("value_shapes", {"path": "Doc/codes.csv",
+                                             "columns": ["code", "label"]})
+        # Three rows only, so every shape is pooled.
+        self.assertIn("other shapes: 3 rows in 2 shapes", out)
+        self.assertNotIn("Male", out)
+        self.assertEqual(wba.survey_tools.REMOVED_PREVIEW_REPLY,
+                         self.dispatch("preview_rows", {"path": "Doc/codes.csv"}))
         out = self.dispatch("compare_datasets", {"path_a": "Doc/codes.csv",
                                                  "path_b": "Doc/codes.csv"})
         self.assertIn('"verdict"', out)
@@ -250,7 +263,11 @@ class TestDocumentAndDataTools(unittest.TestCase):
         for name, args in (("read_document", {"path": "../secret.txt"}),
                            ("search_document", {"path": str(secret), "phrase": "h"}),
                            ("profile_dataset", {"path": "../secret.txt"}),
-                           ("preview_rows", {"path": str(secret)})):
+                           # CHANGED (2026-09-18): preview_rows is removed;
+                           # the two tools that replace it are checked.
+                           ("describe_dataset", {"path": str(secret)}),
+                           ("value_shapes", {"path": "../secret.txt",
+                                             "column": "x"})):
             self.assertIn("outside", self.dispatch(name, args), name)
 
 

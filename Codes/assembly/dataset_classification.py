@@ -526,9 +526,17 @@ class AnswerCache:
             pass
 
 
-def build_adapter(provider: str):
-    """A live adapter for one backend. Imports are deferred so the tests,
-    which inject a fake, never touch the SDK or the gateway."""
+def build_adapter(provider: str = "wb_gateway"):
+    """A live adapter on the World Bank gateway, the only model route.
+
+    Any other provider name raises ValueError before anything is built.
+    Imports are deferred so the tests, which inject a fake, never touch the
+    SDK or the gateway. The client is built at the first call, through
+    wb_auth, which checks WB_TEAM_NAME and the gateway address first.
+    """
+    if provider != "wb_gateway":
+        raise ValueError(f"unknown provider: {provider!r}. The only model "
+                         "route is the World Bank gateway (wb_gateway).")
     import dataclasses  # noqa: PLC0415
 
     docreview = str(CODES / "docreview")
@@ -541,38 +549,28 @@ def build_adapter(provider: str):
                                  mode="live")
     budget = model_adapter.CallBudget(config.cost.max_total_model_calls)
     prompt_text = load_prompt()
-    if provider == "wb_gateway":
-        import gateway_adapter  # noqa: PLC0415
+    import gateway_adapter  # noqa: PLC0415
 
-        readiness = str(CODES / "readiness")
-        if readiness not in sys.path:
-            sys.path.insert(0, readiness)
-        import gld_settings  # noqa: PLC0415
+    readiness = str(CODES / "readiness")
+    if readiness not in sys.path:
+        sys.path.insert(0, readiness)
+    import gld_settings  # noqa: PLC0415
 
-        config = dataclasses.replace(
-            config,
-            model=dataclasses.replace(
-                config.model, provider="wb_gateway",
-                id=gld_settings.get("MAIFACTORY_MODEL", "gpt-5.6-sol")))
+    config = dataclasses.replace(
+        config,
+        model=dataclasses.replace(
+            config.model, provider="wb_gateway",
+            id=gld_settings.get("MAIFACTORY_MODEL", "gpt-5.6-sol")))
 
-        class _GatewayClassificationAdapter(gateway_adapter.GatewayAdapter):
-            def build_request(self, packet, history=()):
-                request = super().build_request(packet, history)
-                request["instructions"] = SYSTEM_SENTENCE
-                return request
-
-        return _GatewayClassificationAdapter(
-            config, ClassificationContracts(), prompt_text=prompt_text,
-            budget=budget)
-
-    class _ClassificationAdapter(model_adapter.ModelAdapter):
+    class _GatewayClassificationAdapter(gateway_adapter.GatewayAdapter):
         def build_request(self, packet, history=()):
             request = super().build_request(packet, history)
-            request["system"] = SYSTEM_SENTENCE
+            request["instructions"] = SYSTEM_SENTENCE
             return request
 
-    return _ClassificationAdapter(config, ClassificationContracts(),
-                                  prompt_text=prompt_text, budget=budget)
+    return _GatewayClassificationAdapter(
+        config, ClassificationContracts(), prompt_text=prompt_text,
+        budget=budget)
 
 
 # ---------------------------------------------------------------------------
@@ -1292,10 +1290,23 @@ def main() -> None:
                              "is the survey's own Data/Stata")
     parser.add_argument("--out", type=Path, default=None,
                         help="where the outputs go; default is the survey folder")
-    parser.add_argument("--provider", choices=("anthropic", "wb_gateway"),
-                        default="anthropic",
-                        help="which backend answers; billable either way")
+    # One choice left. The option stays so a command line that already
+    # says --provider wb_gateway keeps working.
+    parser.add_argument("--provider", choices=("wb_gateway",),
+                        default="wb_gateway",
+                        help="the model route; the World Bank gateway is the "
+                             "only one, and the call is billable")
     args = parser.parse_args()
+
+    # Before any adapter is built: without the team name the gateway cannot
+    # be reached, and there is no other route.
+    readiness = str(CODES / "readiness")
+    if readiness not in sys.path:
+        sys.path.insert(0, readiness)
+    import wb_auth  # noqa: PLC0415
+
+    if not wb_auth.team_name():
+        sys.exit(wb_auth.NO_TEAM_SENTENCE)
 
     stata_dir = args.stata_dir
     if stata_dir is None:

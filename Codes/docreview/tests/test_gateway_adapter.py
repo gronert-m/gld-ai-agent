@@ -268,13 +268,41 @@ class TestProviderSeam(unittest.TestCase):
         self.assertIsInstance(provider.adapter, gateway_adapter.GatewayAdapter)
         self.assertEqual(provider.adapter.model_id, "gpt-5.6-sol")
 
-    def test_default_config_keeps_the_anthropic_adapter(self):
+    # CHANGED (2026-09-18, gateway only). Was
+    # test_default_config_keeps_the_anthropic_adapter, which asserted that
+    # the default config built the base adapter on the Anthropic protocol.
+    # The World Bank gateway is the only route now, and the default.
+    def test_default_config_builds_the_gateway_adapter(self):
         provider = response_provider.LiveModelProvider(
             classifier_config.default_config(),
             prompt_text=PROMPT, contracts=load_contracts(),
         )
-        self.assertIsInstance(provider.adapter, model_adapter.ModelAdapter)
-        self.assertNotIsInstance(provider.adapter, gateway_adapter.GatewayAdapter)
+        self.assertIsInstance(provider.adapter, gateway_adapter.GatewayAdapter)
+
+    def test_another_provider_name_is_refused_before_an_adapter(self):
+        from types import SimpleNamespace
+
+        for name in ("anthropic", "openai", None):
+            with self.subTest(provider=name):
+                config = SimpleNamespace(
+                    mode="live", cache=SimpleNamespace(enabled=False, path=None),
+                    model=SimpleNamespace(model_id="m", provider=name),
+                    prompt_version="p1", cost=SimpleNamespace(max_files_per_run=None),
+                    cost_guard=SimpleNamespace(max_total_model_calls=5),
+                    max_workers=1, consecutive_failure_limit=3)
+                provider = response_provider.LiveModelProvider(
+                    config, prompt_text=PROMPT, contracts=load_contracts())
+                with self.assertRaises(response_provider.ProviderError) as ctx:
+                    provider.adapter
+                self.assertIn("World Bank gateway", str(ctx.exception))
+
+    def test_the_base_adapter_builds_no_client_of_its_own(self):
+        adapter = model_adapter.ModelAdapter(
+            classifier_config.default_config(), load_contracts(),
+            sleep=lambda _s: None, prompt_text=PROMPT)
+        with self.assertRaises(model_adapter.ModelCallError) as ctx:
+            adapter.client
+        self.assertIn("World Bank gateway", str(ctx.exception))
 
 
 if __name__ == "__main__":

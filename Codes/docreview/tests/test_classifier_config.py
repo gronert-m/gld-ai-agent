@@ -77,7 +77,11 @@ class TestDefaults(unittest.TestCase):
         self.assertTrue(c.model.thinking_enabled())
         self.assertEqual(c.model.effort, "medium")
         self.assertEqual(c.model.max_retries_sdk, 0)
-        self.assertEqual(c.model.api_key_env, "ANTHROPIC_API_KEY")
+        # ASSERTION CHANGED (2026-09-18, gateway only). It said the default
+        # api_key_env was ANTHROPIC_API_KEY. The field is gone: the World
+        # Bank gateway is the only route, and it is the default.
+        self.assertEqual(c.model.provider, "wb_gateway")
+        self.assertFalse(hasattr(c.model, "api_key_env"))
         # 600s, the SDK's own default: a client-side timeout does not stop the
         # server, so a short one buys a fully billed generation we throw away.
         self.assertEqual(c.model.timeout_seconds, 600.0)
@@ -194,7 +198,7 @@ class TestOverrides(unittest.TestCase):
                   thinking: "off"
                   effort: low
                   max_retries_sdk: 0
-                  api_key_env: GLD_MODEL_KEY
+                  provider: wb_gateway
                   timeout_seconds: 45
                   structured_outputs: false
                 prompt:
@@ -227,7 +231,10 @@ class TestOverrides(unittest.TestCase):
         self.assertEqual(c.model.effort, "low")
         self.assertEqual(c.model.max_retries_sdk, 0)
         self.assertFalse(c.model.structured_outputs)
-        self.assertEqual(c.model.api_key_env, "GLD_MODEL_KEY")
+        # ASSERTION CHANGED (2026-09-18, gateway only). The override set
+        # api_key_env and read it back. The loader refuses that key now, so
+        # the override sets the one provider instead.
+        self.assertEqual(c.model.provider, "wb_gateway")
         self.assertEqual(c.model.timeout_seconds, 45.0)
         self.assertIsInstance(c.model.timeout_seconds, float)
         self.assertEqual(c.prompt.version, "p2")
@@ -555,11 +562,36 @@ class TestRenamedKeyHints(unittest.TestCase):
 
 class TestNoNetworkOrCredentials(unittest.TestCase):
     def test_loader_never_reads_the_api_key(self):
-        # The config holds the NAME of the env var, never a credential.
+        # ASSERTION CHANGED (2026-09-18, gateway only). It said the config
+        # held the NAME of the key variable, ANTHROPIC_API_KEY. The config
+        # holds no key name at all now, and a file that sets one is refused.
         config = default_config()
-        self.assertEqual(config.model.api_key_env, "ANTHROPIC_API_KEY")
+        self.assertFalse(hasattr(config.model, "api_key_env"))
         rendered = repr(config)
         self.assertNotIn("sk-", rendered)
+        self.assertNotIn("ANTHROPIC", rendered)
+
+    def test_an_api_key_setting_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_config(Path(tmp),
+                                "model:\n  api_key_env: ANTHROPIC_API_KEY\n")
+            with self.assertRaises(ConfigError) as ctx:
+                load_classifier_config(path)
+        self.assertIn("api_key_env is not allowed", str(ctx.exception))
+        self.assertIn("World Bank gateway", str(ctx.exception))
+
+    def test_only_the_gateway_is_a_provider(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("anthropic", "openai"):
+                with self.subTest(provider=name):
+                    path = write_config(Path(tmp),
+                                        f"model:\n  provider: {name}\n")
+                    with self.assertRaises(ConfigError) as ctx:
+                        load_classifier_config(path)
+                    self.assertIn("['wb_gateway']", str(ctx.exception))
+            path = write_config(Path(tmp), "model:\n  provider: wb_gateway\n")
+            self.assertEqual("wb_gateway",
+                             load_classifier_config(path).model.provider)
 
     def test_module_imports_no_client_sdk(self):
         source = (MODULE_DIR / "classifier_config.py").read_text(encoding="utf-8")

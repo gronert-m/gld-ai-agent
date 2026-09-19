@@ -64,11 +64,13 @@ need. The two steps that have a side effect ask before they act:
     script wants. A run whose input is closed, as a scheduled run's usually
     is, skips it; pass --no-docs to be certain.
 
-That model step uses whichever backend the machine has: the bank gateway
-when WB_TEAM_NAME is set (the classifier signs in with the bank token, model
-from MAIFACTORY_MODEL), otherwise the Anthropic API when ANTHROPIC_API_KEY is
-set. With neither, the step is skipped with a message that names both, and
-the chat simply has no document reports to read.
+That model step, the data agent and the chat use one route: the World
+Bank gateway. It needs WB_TEAM_NAME (the classifier signs in with the bank
+token, model from MAIFACTORY_MODEL). Without WB_TEAM_NAME, data-check and
+the conversion still run, because they call no model. Every model step is
+skipped, the agent and the chat are not opened, and the run says once to
+set WB_TEAM_NAME. There is no other model route, and no personal API key is
+ever read.
 """
 from __future__ import annotations
 
@@ -88,6 +90,7 @@ CODES = HERE.parent
 sys.path.insert(0, str(HERE))
 import gld_settings  # noqa: E402 - needs HERE on the path first
 import ui  # noqa: E402
+from wb_auth import NO_TEAM_SENTENCE  # noqa: E402
 from survey_paths import survey_folder_of  # noqa: E402
 OUT_DIRNAME = "harmonization-readiness"
 
@@ -472,15 +475,14 @@ def conversion_prompt_state(plan, history) -> tuple[bool, list[str]]:
 
 
 def detect_model_backend() -> str | None:
-    """Which model backend this machine can reach, or None.
+    """The World Bank gateway ("wb_gateway") when WB_TEAM_NAME is set.
 
-    The bank gateway wins when both are available, because at the bank the
-    gateway is the allowed path and the personal key is the exception.
+    The gateway is the only model route. There is no fallback: a machine
+    without the team name gets None, and every model step says so and
+    makes no call.
     """
     if gld_settings.get("WB_TEAM_NAME"):
         return "wb_gateway"
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        return "anthropic"
     return None
 
 
@@ -1174,11 +1176,10 @@ def main() -> None:
     parser.add_argument("--no-convert", dest="convert", action="store_false",
                         help="do not offer the conversion at all")
     parser.add_argument("--docs-live", dest="docs_live", action="store_true",
-                        help="run doc-review against the live backend (bank "
-                             "gateway when WB_TEAM_NAME is set, else the "
-                             "Anthropic API when ANTHROPIC_API_KEY is set). "
-                             "On by default, and it asks first because the "
-                             "calls are billable. Passing this flag IS the "
+                        help="run doc-review against the World Bank "
+                             "gateway, which needs WB_TEAM_NAME. On by "
+                             "default, and it asks first because the calls "
+                             "are billable. Passing this flag IS the "
                              "consent, so it does not ask")
     parser.add_argument("--no-docs", dest="docs_live", action="store_false",
                         help="skip doc-review; makes no model call and "
@@ -1187,8 +1188,12 @@ def main() -> None:
                         help="run the checks and stop; do not open the chat")
     parser.add_argument("--no-install", action="store_true",
                         help="fail on a missing package instead of installing it")
-    parser.add_argument("--provider", choices=("company", "anthropic"),
-                        default="company", help="which model answers the chat")
+    # One choice left. The option stays so a command line that already
+    # says --provider company keeps working.
+    parser.add_argument("--provider", choices=("company",),
+                        default="company",
+                        help="the model route for the chat; the World Bank "
+                             "gateway is the only one")
     # None means "the default, nobody said anything". It is not the same as
     # True: an explicit --docs-live is consent to spend, and skips the
     # question that the default has to ask.
@@ -1249,10 +1254,9 @@ def main() -> None:
     # print the whole remedy each, with a banner apiece, so a fact about a
     # laptop took more screen space than the data-check table.
     if detect_model_backend() is None:
-        ui.styled("No model backend, so doc-review and the label proposals "
+        ui.styled("No model backend, so doc-review, the agent and the chat "
                   "will be skipped.", "yellow")
-        ui.styled("Set WB_TEAM_NAME for the bank gateway, or ANTHROPIC_API_KEY "
-                  "for the Anthropic API.", "dim")
+        ui.styled(NO_TEAM_SENTENCE, "dim")
 
     # -- step 1: data-check (no model, runs everywhere) --------------------
     # The report this run accepted as fresh. The summary and the verdict read
@@ -1457,19 +1461,9 @@ def main() -> None:
         document folder before doc-review has run would point it at
         reports that do not exist yet.
         """
-        provider = args.provider
-        if (provider == "company" and not gld_settings.get("WB_TEAM_NAME")
-                and os.environ.get("ANTHROPIC_API_KEY")):
-            # The default provider needs the bank sign-in. On a machine
-            # that only has an Anthropic key, launching it anyway would
-            # fail after the checks already ran, so it follows the backend
-            # that exists.
-            print("(WB_TEAM_NAME is not set; the agent uses the anthropic "
-                  "provider)")
-            provider = "anthropic"
         command = [sys.executable, str(HERE / "readiness_chat.py"),
                    "--data", str(metadata_dir), "--survey", str(survey),
-                   "--provider", provider,
+                   "--provider", "company",
                    # This chat belongs to the readiness stage: the
                    # merge-investigation verbs answer with a pointer to
                    # harmonization-prep instead of starting prep's work.
@@ -1621,13 +1615,14 @@ def main() -> None:
             "  enabled: true",
             f"  responses_path: {json.dumps(str(cache_path))}",
         ]
-        if backend == "wb_gateway":
-            gateway_model = gld_settings.get("MAIFACTORY_MODEL", "gpt-5.6-sol")
-            lines += [
-                "model:",
-                "  provider: wb_gateway",
-                f"  id: {json.dumps(gateway_model)}",
-            ]
+        # The gateway is the only backend this step can reach here:
+        # model_steps_plan skipped it when there was none.
+        gateway_model = gld_settings.get("MAIFACTORY_MODEL", "gpt-5.6-sol")
+        lines += [
+            "model:",
+            "  provider: wb_gateway",
+            f"  id: {json.dumps(gateway_model)}",
+        ]
         live_config.write_text("\n".join(lines) + "\n")
         # run_full, not the read path: it prints the doc-check screen,
         # offers the doc-check agent, and asks one typed yes per proposed
@@ -1688,6 +1683,12 @@ def main() -> None:
     # -- the chat -----------------------------------------------------------
     if args.no_chat:
         ui.styled(f"\nDone. Reports are under {out_root}", wrap=False)
+        return
+    if detect_model_backend() is None:
+        # The chat would stop on its own without the team name. It is not
+        # opened, so the run ends on the one sentence the header gave.
+        ui.styled(f"\nThe chat was not opened. {NO_TEAM_SENTENCE}", "yellow")
+        ui.styled(f"Done. Reports are under {out_root}", wrap=False)
         return
     print("\n=== readiness chat ===")
     # No argument: the final chat is over everything the run wrote, and

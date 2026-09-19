@@ -1233,9 +1233,14 @@ class TestTheStages(unittest.TestCase):
             seen["system_text"] = system_text
             return mock.Mock(model="fake-model")
 
+        # CHANGED (2026-09-18, gateway only). The command line said
+        # --provider anthropic, which is refused now. The gateway is the
+        # one route, and main() stops without a team name, so the test
+        # sets one. The runner is still a fake: nothing is sent.
         argv = ["readiness_chat.py", "--data", str(self.data), "--provider",
-                "anthropic", *stage_args]
+                "company", *stage_args]
         with mock.patch.object(sys, "argv", argv), \
+                mock.patch.dict(os.environ, {"WB_TEAM_NAME": "gld-test"}), \
                 mock.patch.object(rc, "build_tools", fake_build_tools), \
                 mock.patch.object(rc, "build_runner", fake_runner), \
                 mock.patch.object(rc.ui, "ask", side_effect=EOFError), \

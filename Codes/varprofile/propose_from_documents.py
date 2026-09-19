@@ -21,9 +21,9 @@ that carry a label and the ones that do not, but no model is asked to
 write a category label: it costs a call per dataset for a guess a person
 still has to check one code at a time.
 
-The model backend is the doc-review adapter stack, so the step runs on the
-bank gateway (WB_TEAM_NAME) or the Anthropic API (ANTHROPIC_API_KEY), with
-the same retry, repair, and no-fabrication rules. Certainty is binary on
+The model backend is the doc-review adapter stack on the World Bank gateway
+(WB_TEAM_NAME), the only model route, with the same retry, repair, and
+no-fabrication rules. No personal API key is read. Certainty is binary on
 purpose: a label is ``sure`` when the document states it plainly, and
 ``unsure`` otherwise. There is no numeric score.
 
@@ -453,9 +453,17 @@ class AnswerCache:
             pass
 
 
-def build_adapter(provider: str):
-    """A live adapter for one backend. Imports are deferred so the tests,
-    which inject a fake, never touch the SDK or the gateway."""
+def build_adapter(provider: str = "wb_gateway"):
+    """A live adapter on the World Bank gateway, the only model route.
+
+    Any other provider name raises ValueError before anything is built.
+    Imports are deferred so the tests, which inject a fake, never touch the
+    SDK or the gateway. The client is built at the first call, through
+    wb_auth, which checks WB_TEAM_NAME and the gateway address first.
+    """
+    if provider != "wb_gateway":
+        raise ValueError(f"unknown provider: {provider!r}. The only model "
+                         "route is the World Bank gateway (wb_gateway).")
     import dataclasses
 
     docreview = str(CODES / "docreview")
@@ -469,37 +477,27 @@ def build_adapter(provider: str):
     # The same ceiling doc-review runs under: repair rounds and transient
     # retries count against it, so a run can never spend without a limit.
     budget = model_adapter.CallBudget(config.cost.max_total_model_calls)
-    if provider == "wb_gateway":
-        import gateway_adapter  # noqa: PLC0415
+    import gateway_adapter  # noqa: PLC0415
 
-        readiness = str(CODES / "readiness")
-        if readiness not in sys.path:
-            sys.path.insert(0, readiness)
-        import gld_settings  # noqa: PLC0415
+    readiness = str(CODES / "readiness")
+    if readiness not in sys.path:
+        sys.path.insert(0, readiness)
+    import gld_settings  # noqa: PLC0415
 
-        config = dataclasses.replace(
-            config,
-            model=dataclasses.replace(
-                config.model, provider="wb_gateway",
-                id=gld_settings.get("MAIFACTORY_MODEL", "gpt-5.6-sol")))
+    config = dataclasses.replace(
+        config,
+        model=dataclasses.replace(
+            config.model, provider="wb_gateway",
+            id=gld_settings.get("MAIFACTORY_MODEL", "gpt-5.6-sol")))
 
-        class _GatewayLabelAdapter(gateway_adapter.GatewayAdapter):
-            def build_request(self, packet, history=()):
-                request = super().build_request(packet, history)
-                request["instructions"] = SYSTEM_SENTENCE
-                return request
-
-        return _GatewayLabelAdapter(config, LabelContracts(),
-                                    prompt_text=PROMPT_TEXT, budget=budget)
-
-    class _LabelAdapter(model_adapter.ModelAdapter):
+    class _GatewayLabelAdapter(gateway_adapter.GatewayAdapter):
         def build_request(self, packet, history=()):
             request = super().build_request(packet, history)
-            request["system"] = SYSTEM_SENTENCE
+            request["instructions"] = SYSTEM_SENTENCE
             return request
 
-    return _LabelAdapter(config, LabelContracts(), prompt_text=PROMPT_TEXT,
-                         budget=budget)
+    return _GatewayLabelAdapter(config, LabelContracts(),
+                                prompt_text=PROMPT_TEXT, budget=budget)
 
 
 # ---------------------------------------------------------------------------
@@ -880,10 +878,23 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=None,
                         help="where the outputs go; default is next to the "
                              "completeness JSON")
-    parser.add_argument("--provider", choices=("anthropic", "wb_gateway"),
-                        default="anthropic",
-                        help="which backend answers; billable either way")
+    # One choice left. The option stays so a command line that already
+    # says --provider wb_gateway keeps working.
+    parser.add_argument("--provider", choices=("wb_gateway",),
+                        default="wb_gateway",
+                        help="the model route; the World Bank gateway is the "
+                             "only one, and the calls are billable")
     args = parser.parse_args()
+
+    # Before any adapter is built: without the team name the gateway cannot
+    # be reached, and there is no other route.
+    readiness = str(CODES / "readiness")
+    if readiness not in sys.path:
+        sys.path.insert(0, readiness)
+    import wb_auth  # noqa: PLC0415
+
+    if not wb_auth.team_name():
+        sys.exit(wb_auth.NO_TEAM_SENTENCE)
 
     out_dir = args.out or args.completeness_json.parent
     adapter = build_adapter(args.provider)

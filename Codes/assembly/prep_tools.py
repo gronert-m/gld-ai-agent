@@ -154,11 +154,14 @@ set_assembly_step, giving key for the master's columns and using_key for
 the using file's.
 
 MEASURE BEFORE YOU PROPOSE, AND MEASURE WITH PYTHON. describe_datasets,
-measure_key, explain_duplicates, compare_columns, measure_link and
-profile_dataset are free, local and silent: they return counts, column types and yes/no
-answers, and never a data value. They ask the person nothing, so use them
-as often as the question needs. read_pipeline_file shows how a step
-works. Say what you measured.
+measure_key, explain_duplicates, compare_columns, measure_link,
+describe_dataset and value_shapes are free, local and silent: they return
+counts, column types, labels, shapes and yes/no answers, and never a data
+value. They ask the person nothing, so use them as often as the question
+needs. tabulate_column, profile_dataset and compare_datasets send values,
+and read_document and search_document send the rows of a .csv, .tsv or
+.txt dataset; use them on a dataset only when the question needs a value.
+read_pipeline_file shows how a step works. Say what you measured.
 Do not describe what the data says, do not guess a row count, and do not
 propose a key you have not measured on both sides of the join. When a
 person asks why a key leaves duplicates, or before you propose a deeper

@@ -471,3 +471,18 @@ it and types it out. `main` is refused unless a setting allows it.
 **Secret.** A password, an API key, or a sign-in token: text that lets a
 program sign in as a person or a service. A file that holds a secret is
 never shown to the chat agent, not even in part.
+
+## What a model may see
+
+**Bank gateway.** The World Bank's model service (maifactory). It is the
+only place a model question goes. It needs `WB_TEAM_NAME`; without it no
+model call is made. Its address must be `https` on `worldbank.org` or on a
+host that ends in `.worldbank.org`. No personal API key is read anywhere.
+
+**Value shape.** What `value_shapes` shows instead of a value: every letter
+becomes A, every digit becomes 9, a symbol that stands for a letter or a
+digit (a circled letter, a trade mark sign) is masked the same way, and
+every other character stays. A run of
+four or more is written with its length, so `0012345` is `9{7}` and
+`2024-01-15` is `9{4}-99-99`. A shape seen in fewer than 5 rows is not shown
+on its own; it is counted in one "other shapes" line.

@@ -68,7 +68,9 @@ def make_config(cache_path=None, mode="live", max_files_per_run=None,
     return SimpleNamespace(
         mode=mode,
         cache=SimpleNamespace(enabled=False, path=cache_path),
-        model=SimpleNamespace(model_id="claude-test", provider="anthropic"),
+        # The provider was "anthropic" until 2026-09-18. The loader and the
+        # provider seam accept the World Bank gateway only now.
+        model=SimpleNamespace(model_id="claude-test", provider="wb_gateway"),
         prompt_version="p1",
         cost=SimpleNamespace(max_files_per_run=max_files_per_run),
         cost_guard=SimpleNamespace(max_total_model_calls=max_total_model_calls),
