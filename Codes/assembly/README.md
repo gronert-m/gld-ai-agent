@@ -196,6 +196,16 @@ key records under `keys`, each with `universe`, `test_plan`, `path` and
 `flags`. The report holds names, counts, flags and the model's words
 only. It holds no data value.
 
+The same prep run also writes `unique-id-findings.md` and
+`unique-id-findings.json`. They give one compact finding per dataset: the
+selected candidate key, rows, distinct combinations, duplicate rows,
+missing-key rows and verdict. They count the distinct candidate key
+combinations explored before selection and in total. Repeated measurements
+of the same combination count once. A per-variable table covers every
+variable in the identification universe and says whether it is in the
+selected ID, its role, whether it may key, the model's reason, and any flag
+or block. A final table lists the measured candidate combinations in order.
+
 When a dataset has no key, the reason says what happened, by its status.
 The model submitted no identification universe for it
 (`no_universe_from_model`). The model submitted an empty universe, or a

@@ -71,6 +71,8 @@ CODES = HERE.parent
 
 JSON_NAME = "assembly-plan.json"
 MD_NAME = "assembly-plan.md"
+UNIQUE_ID_JSON_NAME = "unique-id-findings.json"
+UNIQUE_ID_MD_NAME = "unique-id-findings.md"
 DO_NAME = "assembly.do"
 # The name Stata saves the assembled dataset under, in the durable Work
 # folder (stata_run.durable_save_dir).
@@ -78,7 +80,8 @@ DATA_NAME = stata_run.DATA_NAME
 # The files of this step in the metadata folder. assembled.dta is in the
 # list for one reason: the pandas run of an older version saved it there,
 # and a stale copy would read as current. Nothing writes it there now.
-OUTPUT_NAMES = (JSON_NAME, MD_NAME, DO_NAME, DATA_NAME)
+OUTPUT_NAMES = (JSON_NAME, MD_NAME, UNIQUE_ID_JSON_NAME, UNIQUE_ID_MD_NAME,
+                DO_NAME, DATA_NAME)
 
 # What the plan expects one step to do to the row count.
 ONE_TO_ONE = "1:1"
@@ -2430,6 +2433,164 @@ def _keep_rule_lines(result: dict, outcome: dict | None) -> list[str]:
     return lines
 
 
+def _candidate_combinations(record: dict) -> list[dict]:
+    """The distinct candidate keys explored, in order, with their counts.
+
+    New records carry the chronological path. ``rejected`` is retained as a
+    fallback for older reports. The submitted key is included once even when
+    the agent submitted it without a preceding measure_key call.
+    """
+    candidates: list[dict] = []
+    seen: set[tuple[str, ...]] = set()
+
+    def add(columns, counts=None, selected=False) -> None:
+        key = tuple(str(column) for column in columns or [])
+        if not key or key in seen:
+            if selected and key:
+                for row in candidates:
+                    if tuple(row["key"]) == key:
+                        row["selected"] = True
+                        for field in ("rows", "distinct", "duplicates",
+                                      "rows_with_a_missing_key_value"):
+                            if row[field] is None and counts is not None:
+                                row[field] = counts.get(field)
+            return
+        seen.add(key)
+        counts = counts or {}
+        candidates.append({
+            "key": list(key),
+            "rows": counts.get("rows"),
+            "distinct": counts.get("distinct"),
+            "duplicates": counts.get("duplicates"),
+            "rows_with_a_missing_key_value":
+                counts.get("rows_with_a_missing_key_value"),
+            "selected": bool(selected),
+        })
+
+    # The path supplies order, while rejected supplies counts in reports made
+    # before paths were recorded.
+    rejected = {tuple(row.get("key") or []): row
+                for row in record.get("rejected") or []}
+    for step in record.get("path") or []:
+        if step.get("tool") != "measure_key" \
+                or str(step.get("outcome") or "").startswith("refused:"):
+            continue
+        key = tuple(step.get("columns") or [])
+        add(key, rejected.get(key), key == tuple(record.get("key") or []))
+    for key, counts in rejected.items():
+        add(key, counts)
+
+    selected = tuple(record.get("key") or [])
+    if selected:
+        add(selected, record, True)
+    return candidates
+
+
+def unique_id_findings(result: dict) -> dict:
+    """A compact, auditable key report for every dataset in the prep run."""
+    datasets = []
+    for record in result.get("keys") or []:
+        key = list(record.get("key") or [])
+        candidates = _candidate_combinations(record)
+        selected_at = next((i for i, row in enumerate(candidates)
+                            if row["selected"]), None)
+        universe = []
+        selected = set(key)
+        dtypes = record.get("dtypes") or {}
+        for row in record.get("universe") or []:
+            flags = [str(flag.get("reason") or "")
+                     for flag in row.get("flags") or []]
+            universe.append({
+                "variable": row.get("variable"),
+                "in_selected_id": row.get("variable") in selected,
+                "role": row.get("role") or "",
+                "storage_type": dtypes.get(row.get("variable"), ""),
+                "may_key": bool(row.get("may_key")),
+                "reason": row.get("reason") or "",
+                "flags": [flag for flag in flags if flag],
+                "block": row.get("block") or "",
+            })
+        datasets.append({
+            "dataset": record.get("dataset"),
+            "candidate_key": key,
+            "status": key_agent.key_status(record),
+            "verdict": ("unique primary key confirmed"
+                        if record.get("unique") else "no unique key confirmed"),
+            "rows": int(record.get("rows") or 0),
+            "distinct_key_combinations": int(record.get("distinct") or 0),
+            "duplicate_rows_on_key": int(record.get("duplicates") or 0),
+            "rows_with_a_missing_key_component":
+                int(record.get("rows_with_a_missing_key_value") or 0),
+            "candidate_combinations_explored_before_selection":
+                selected_at if selected_at is not None else len(candidates),
+            "candidate_combinations_explored_total": len(candidates),
+            "candidate_combinations": candidates,
+            "variables": universe,
+        })
+    return {"survey": result.get("survey"), "datasets": datasets}
+
+
+def _unique_id_markdown(report: dict) -> str:
+    """Human-readable companion to unique-id-findings.json."""
+    def cell(value: Any) -> str:
+        if isinstance(value, bool):
+            value = "yes" if value else "no"
+        return " ".join(str(value if value is not None else "").split()).replace(
+            "|", "\\|")
+
+    lines = ["# Unique-ID findings", "",
+             "One section per dataset. Candidate-combination counts are "
+             "distinct key sets measured by harmonization-prep; repeated "
+             "measurements of the same set count once.", "",
+             f"- Survey: `{cell(report.get('survey'))}`", ""]
+    for finding in report.get("datasets") or []:
+        key = " ".join(finding["candidate_key"]) or "(none)"
+        lines += [f"## `{cell(finding['dataset'])}`", "",
+                  "| Measure | Result |", "|---|---:|",
+                  f"| Candidate key | `{cell(key)}` |",
+                  f"| Rows | {finding['rows']} |",
+                  "| Distinct key combinations | "
+                  f"{finding['distinct_key_combinations']} |",
+                  "| Duplicate rows on key | "
+                  f"{finding['duplicate_rows_on_key']} |",
+                  "| Rows with a missing key component | "
+                  f"{finding['rows_with_a_missing_key_component']} |",
+                  "| Candidate combinations explored before selection | "
+                  f"{finding['candidate_combinations_explored_before_selection']} |",
+                  "| Candidate combinations explored including selection | "
+                  f"{finding['candidate_combinations_explored_total']} |",
+                  f"| Verdict | **{cell(finding['verdict'])}** |", "",
+                  "### Variables considered", "",
+                  "| Variable | In selected ID? | Role | May key? | Reason | "
+                  "Flags or block |",
+                  "|---|---|---|---|---|---|"]
+        for row in finding["variables"]:
+            marks = list(row["flags"])
+            if row["block"]:
+                marks.append("block: " + row["block"])
+            lines.append("| " + " | ".join([
+                f"`{cell(row['variable'])}`", cell(row["in_selected_id"]),
+                cell(row["role"]), cell(row["may_key"]), cell(row["reason"]),
+                cell("; ".join(marks))]) + " |")
+        if not finding["variables"]:
+            lines.append("| (none) |  |  |  |  |  |")
+        lines += ["", "### Candidate combinations", "",
+                  "| Order | Candidate | Rows | Distinct | Duplicates | "
+                  "Missing-key rows | Selected? |",
+                  "|---:|---|---:|---:|---:|---:|---|"]
+        for number, row in enumerate(finding["candidate_combinations"], 1):
+            lines.append("| " + " | ".join([
+                str(number), f"`{cell(' '.join(row['key']))}`",
+                cell(row["rows"]), cell(row["distinct"]),
+                cell(row["duplicates"]),
+                cell(row["rows_with_a_missing_key_value"]),
+                cell(row["selected"])]) + " |")
+        if not finding["candidate_combinations"]:
+            lines.append("|  | (none measured) |  |  |  |  |  |")
+        lines.append("")
+    return "\n".join(lines)
+
+
 def write_reports(result: dict, out_dir: Path) -> dict[str, Path]:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -2441,6 +2602,14 @@ def write_reports(result: dict, out_dir: Path) -> dict[str, Path]:
     md_path = out_dir / MD_NAME
     md_path.write_text(_markdown(result), encoding="utf-8")
     written["md"] = md_path
+    unique_ids = unique_id_findings(result)
+    unique_json = out_dir / UNIQUE_ID_JSON_NAME
+    unique_json.write_text(json.dumps(unique_ids, indent=2, default=str),
+                           encoding="utf-8")
+    written["unique_id_json"] = unique_json
+    unique_md = out_dir / UNIQUE_ID_MD_NAME
+    unique_md.write_text(_unique_id_markdown(unique_ids), encoding="utf-8")
+    written["unique_id_md"] = unique_md
     return written
 
 
