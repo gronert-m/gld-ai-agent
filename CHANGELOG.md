@@ -19,8 +19,7 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-19: The best key is kept and flagged, and a duplicate step resolves its duplicates
 
-**Commit:** not committed yet. The hash is stamped in the push after the
-commit.
+**Commit:** [c509491](https://github.com/gronert-m/gld-ai-agent/commit/c509491)
 
 **What changed.** Five things change.
 
