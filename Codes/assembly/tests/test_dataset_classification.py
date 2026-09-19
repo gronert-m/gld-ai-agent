@@ -121,7 +121,8 @@ def entry(file: str, *, rows: int = 100, classification: str = "labor",
 def answer(*items) -> dict:
     """One model answer. Each item is (file, classification, note)."""
     return {"datasets": [
-        {"file": file, "classification": text,
+        {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+         "file": file, "classification": text,
          "concepts": ["labor status", "age", "sex", "wage payment",
                       "hours of work"],
          "note": note}

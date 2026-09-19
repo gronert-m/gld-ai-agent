@@ -266,6 +266,24 @@ def _row_key(row: dict, sheet: str, *, metadata: dict | None = None) -> tuple:
     return key
 
 
+def _letters_and_digits(value) -> str:
+    return "".join(ch for ch in str("" if value is None else value).casefold()
+                   if ch.isalnum())
+
+
+def label_repeats_name(name, label) -> bool:
+    """True when a variable label only repeats the variable name.
+
+    The comparison folds the case and removes every character that is not
+    a letter or a digit, so the label "Q1.03" repeats the name q1_03. Such
+    a label is no label. This is a copy of category_labels.is_name_as_label
+    in Codes/varprofile, because these scripts are copied into the survey
+    and run there. Change them together.
+    """
+    folded = _letters_and_digits(label)
+    return bool(folded) and folded == _letters_and_digits(name)
+
+
 def _label_repeats_code(row: dict, label: str, metadata: dict, key: tuple) -> bool:
     try:
         return _row_key({**row, "raw_value": label}, VALUES_SHEET, metadata=metadata) == key
@@ -387,6 +405,12 @@ def preserve_review(sheets: dict[str, pd.DataFrame], previous) -> list[dict]:
                            if (field in old and field in current or field in ORIGINAL_NAME_COLUMNS)
                            and not _same(old.get(field), current.get(field))]
                 old_label, new_label = _text(old.get(label)), _text(current.get(label))
+                if name == PROFILE_SHEET and label_repeats_name(
+                        current.get("variable"), new_label):
+                    # The source's label only repeats the name, so it is no
+                    # label. A proposal or a review that filled it is kept,
+                    # as one that filled a blank cell is kept.
+                    new_label = ""
                 origin = _text(old.get("label_source"))
                 if name == VALUES_SHEET and not new_label and origin in ("", "raw"):
                     # Before provenance was added, no-set numeric codes

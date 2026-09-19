@@ -166,8 +166,12 @@ def run_prep(survey: Path, *, exe: str, answers=("1 3",), yes: bool = True,
         mock.patch.object(prep.ui, "ask",
                           side_effect=lambda prompt: next(replies, "")),
     ]
-    command = [str(survey), "--no-labels", "--no-chat", "--no-install",
-               "--classify-live", "--assemble-live", *flags]
+    # --profile (2026-09-19): the profile and the label check run only
+    # after a yes, and without them the label gate stops the THA fixture,
+    # whose crosswalk file carries no variable label. --no-labels keeps
+    # the label proposals, a model call, out of the run.
+    command = [str(survey), "--profile", "--no-labels", "--no-chat",
+               "--no-install", "--classify-live", "--assemble-live", *flags]
     if alias_mapping is not None:
         patches.append(mock.patch.object(prep, "short_output_path",
                                          alias_mapping))

@@ -61,10 +61,10 @@ class TestSPSApplies(SPSCase):
     def test_a_period_inside_a_quote_does_not_terminate(self) -> None:
         self.write_sps(
             "VARIABLE LABELS sex 'Sex. As recorded.'\n"
-            " region 'Region'.\n")
+            " region 'Region of the household'.\n")
         self.assertEqual("Sex. As recorded.",
                          self.record("sex")["proposed_variable_label"])
-        self.assertEqual("Region",
+        self.assertEqual("Region of the household",
                          self.record("region")["proposed_variable_label"])
 
     def test_plus_joins_long_labels_across_lines(self) -> None:
@@ -125,11 +125,11 @@ class TestSPSRefuses(SPSCase):
     def test_a_comment_swallows_to_its_terminator(self) -> None:
         self.write_sps("* a comment without a period on this line\n"
                        "VARIABLE LABELS sex 'Swallowed'.\n"
-                       "VARIABLE LABELS region 'Region'.\n")
+                       "VARIABLE LABELS region 'Region of the household'.\n")
         record = self.record("sex")
         self.assertIsNone(record["proposed_variable_label"],
                           "the unterminated comment consumed the command")
-        self.assertEqual("Region",
+        self.assertEqual("Region of the household",
                          self.record("region")["proposed_variable_label"])
 
 

@@ -58,6 +58,15 @@ import key_columns
 
 HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
+if str(CODES / "varprofile") not in sys.path:
+    sys.path.insert(0, str(CODES / "varprofile"))
+
+# The rules of a label that is not a label, and the mark of a proposed
+# label: one module, so the label gate, the classification and this view
+# read the same rule.
+import category_labels  # noqa: E402
+
+PROPOSED_MARK = category_labels.PROPOSED_MARK
 
 # A value that looks like 007: a digit string with a leading zero and more
 # than one character. Stata and SPSS deliver such codes as text, and a
@@ -733,7 +742,8 @@ def _code_text(code: Any) -> str:
 
 
 def variable_view(reader: DatasetReader, dataset: str, *,
-                  max_categories: int = MAX_CATEGORIES_SHOWN
+                  max_categories: int = MAX_CATEGORIES_SHOWN,
+                  proposed: dict[str, str] | None = None
                   ) -> list[dict[str, Any]]:
     """One entry per variable of one dataset, in the order of the file.
 
@@ -744,6 +754,13 @@ def variable_view(reader: DatasetReader, dataset: str, *,
     categories were cut. Metadata and counts only. No value of a row is
     read into the answer: the counts come from ``column_profile``, and
     the categories come from the label set in the file header.
+
+    A label that only repeats the variable name is no label, and a
+    category whose text only repeats its code is left out
+    (category_labels). ``proposed`` maps a variable name to the label the
+    label proposals supplied: a variable with no label carries it, with
+    ``label_mark`` set to PROPOSED_MARK. A proposal that only repeats the
+    name is no label, and the variable carries none.
     """
     frame = reader.frame(dataset)
     labels = reader.labels(dataset)
@@ -757,10 +774,20 @@ def variable_view(reader: DatasetReader, dataset: str, *,
             whole = (None if not profile.get("nonmissing")
                      else not int(profile.get("fractional_values") or 0))
         categories = [f"{_code_text(code)} = {_short(text, 40)}"
-                      for code, text in (value_labels.get(name) or {}).items()]
+                      for code, text in (value_labels.get(name) or {}).items()
+                      if not category_labels.is_value_as_label(code, text)]
+        label = labels.get(name, "")
+        if not category_labels.is_real_variable_label(name, label):
+            label = ""
+        mark = ""
+        said = str((proposed or {}).get(name) or "").strip()
+        # A proposal that only repeats the name is no label either.
+        if not label and category_labels.is_real_variable_label(name, said):
+            label, mark = said, PROPOSED_MARK
         out.append({
             "variable": name,
-            "label": _short(labels.get(name, "")),
+            "label": _short(label),
+            **({"label_mark": mark} if mark else {}),
             "storage_type": reader.storage_type(dataset, name),
             "numeric": bool(profile.get("numeric")),
             "whole_numbers": whole,
@@ -900,6 +927,45 @@ def _combinations(frame, columns: list[str]):
     return combos
 
 
+def stacked_unique(reader: DatasetReader, files: list[str],
+                   columns: list[str]) -> bool | None:
+    """Whether the rows of several files together hold each combination of
+    ``columns`` once, or None when the counts cannot show it.
+
+    The appends stack the master and its period slices, and this counts
+    the combinations of each file without building the stack. A
+    combination with a missing value counts as one more value, as Stata
+    counts it, so two such rows repeat the key. None when there is no
+    column, or when a file lacks one of the columns or cannot be read:
+    then no count decides. Counts only. No value leaves.
+    """
+    columns = [str(c) for c in columns or []]
+    if not columns or not files:
+        return None
+    frames = []
+    for name in files:
+        try:
+            frame = reader.frame(name)
+        except Exception:  # noqa: BLE001 - an unreadable file proves nothing
+            return None
+        if any(column not in frame.columns for column in columns):
+            return None
+        frames.append(frame)
+    seen: set = set()
+    missing = 0
+    for frame in frames:
+        for combo in _combinations(frame, columns):
+            if combo is None:
+                missing += 1
+                if missing > 1:
+                    return False
+                continue
+            if combo in seen:
+                return False
+            seen.add(combo)
+    return True
+
+
 def cardinality_word(unique_a: bool, unique_b: bool) -> str:
     """The cardinality of a join from the uniqueness of its two sides."""
     if unique_a and unique_b:
@@ -911,7 +977,7 @@ def cardinality_word(unique_a: bool, unique_b: bool) -> str:
     return "m:m"
 
 
-def measure_link(reader: DatasetReader, file_a: str, columns_a: list[str],
+def measure_link(reader: DatasetReader, file_a, columns_a: list[str],
                  file_b: str, columns_b: list[str]) -> dict[str, Any]:
     """The counts for one candidate join. Counts, names and types only.
 
@@ -922,28 +988,46 @@ def measure_link(reader: DatasetReader, file_a: str, columns_a: list[str],
     a missing one included, appears twice, which is what Stata asks of
     the side a merge calls "1".
 
+    ``file_a`` may be a list of files: the master and the period slices
+    appended to it. The rows of the list count as one stacked side, as
+    the running master holds them after the appends. No stacked dataset
+    is built: the combinations of each file are counted in turn.
+
     The answer holds the rows and the distinct combinations of each side,
     whether each side is unique, the rows with a missing key value, the
     combinations the two sides share, the matched and the unmatched rows
     of each side, the columns whose types or leading zeros differ, and the
     measured cardinality: 1:1, m:1, 1:m or m:m. No value leaves.
     """
+    import pandas as pd  # noqa: PLC0415
+
+    files_a = ([str(name) for name in file_a]
+               if isinstance(file_a, (list, tuple)) else [str(file_a)])
     columns_a = [str(c) for c in columns_a or []]
     columns_b = [str(c) for c in columns_b or []]
+    if not files_a:
+        raise ValueError("measure_link needs at least one file on the "
+                         "master's side")
     if not columns_a or len(columns_a) != len(columns_b):
         raise ValueError("measure_link needs the same number of columns on "
                          f"each side, and at least one; it was given "
                          f"{len(columns_a)} and {len(columns_b)}")
-    frame_a = reader.frame(file_a)
+    frames_a = [reader.frame(name) for name in files_a]
     frame_b = reader.frame(file_b)
-    for name, frame, columns in ((file_a, frame_a, columns_a),
+    for name, frame, columns in (*((name, frame, columns_a) for name, frame
+                                   in zip(files_a, frames_a)),
                                  (file_b, frame_b, columns_b)):
         gone = [c for c in columns if c not in frame.columns]
         if gone:
             raise KeyError(f"{name} has no column named "
                            + ", ".join(sorted(gone)))
-    combos_a = _combinations(frame_a, columns_a)
+    combos_a = [combo for frame in frames_a
+                for combo in _combinations(frame, columns_a)]
     combos_b = _combinations(frame_b, columns_b)
+    frame_a = (frames_a[0] if len(frames_a) == 1 else
+               pd.concat([frame[columns_a] for frame in frames_a],
+                         ignore_index=True))
+    file_a = files_a[0]
     complete_a = [c for c in combos_a if c is not None]
     complete_b = [c for c in combos_b if c is not None]
     set_a, set_b = set(complete_a), set(complete_b)
@@ -970,6 +1054,7 @@ def measure_link(reader: DatasetReader, file_a: str, columns_a: list[str],
         })
     return {
         "file_a": file_a, "columns_a": columns_a,
+        **({"files_a": files_a} if len(files_a) > 1 else {}),
         "file_b": file_b, "columns_b": columns_b,
         "names_differ": columns_a != columns_b,
         "rows_a": len(combos_a), "rows_b": len(combos_b),

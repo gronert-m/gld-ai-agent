@@ -14,6 +14,12 @@ the survey's own material, in a strict order of trust:
   3. UNRESOLVED. Nothing in the survey explains it. That is a real finding
      and belongs in front of a person.
 
+A variable label that only repeats the variable name ("Q1.03" for q1_03)
+is no label, by the rule of category_labels.is_name_as_label. The label
+gate of harmonization-prep counts it as no label, so this check does the
+same: the variable needs a label, and a source label that only repeats
+the name closes nothing.
+
 The output is a completeness record per variable plus a summary, written as
 JSON, CSV and Markdown. Nothing in the survey's data or programs is
 modified: this check reads.
@@ -131,6 +137,11 @@ class VariableRecord:
     # plus what the sources add. Never contradicts the dataset.
     proposed_value_labels: dict = field(default_factory=dict)
     recovered_from_sibling: bool = False
+    # The file's label when it only repeats the variable name ("Q1.03"
+    # for q1_03). Such a label is no label (category_labels
+    # .is_name_as_label), so variable_label is None and the variable
+    # needs a label. The text is kept here for the report only.
+    label_repeats_name: str | None = None
 
 
 def _has_token(name: str, tokens: tuple[str, ...]) -> bool:
@@ -270,6 +281,11 @@ def profile_variables(frame: Any, meta: Any) -> list[VariableRecord]:
     for name in list(frame.columns):
         series = frame[name]
         label = (var_labels.get(name) or "").strip() or None
+        # A label that only repeats the name is no label. The label gate
+        # counts it as no label, so the label check must ask for one too.
+        repeats_name = None
+        if label is not None and category_labels.is_name_as_label(name, label):
+            label, repeats_name = None, label
         raw_mapping = value_labels.get(name)
         mapping = _normalise_values(raw_mapping)
 
@@ -349,6 +365,7 @@ def profile_variables(frame: Any, meta: Any) -> list[VariableRecord]:
             unlabelled_values=unlabelled,
             value_labels={str(k): str(v) for k, v in sorted(mapping.items())},
             non_integer_label_keys=_non_integer_keys(raw_mapping),
+            label_repeats_name=repeats_name,
         )
         _resettle(record)
         records.append(record)
@@ -369,6 +386,11 @@ def _apply_exact(record: VariableRecord, var_label: str | None,
     gained = False
     # A source that gives a category its own value back describes nothing.
     mapping = category_labels.keep_real_labels(mapping)
+    # A source label that only repeats the variable name describes nothing
+    # for the same reason.
+    if var_label and category_labels.is_name_as_label(record.variable,
+                                                      var_label):
+        var_label = None
 
     if record.needs_variable_label and var_label:
         record.proposed_variable_label = var_label
@@ -971,6 +993,10 @@ def write_reports(summary: dict, out_dir: Path) -> dict[str, Path]:
             if record["unlabelled_values"] and hidden > 0:
                 values += f", … ({record['unlabelled_count']} unlabelled in total)"
             missing = record["status"]
+            if record.get("label_repeats_name"):
+                text = str(record["label_repeats_name"]).replace("|", "\\|")
+                missing += ("; the file's label only repeats the variable "
+                            f"name ({text})")
             if record["status"] == STATUS_STRING_CODED:
                 missing = ("stored as text: review the mapping; preserve the original "
                            "codes, including leading zeroes")

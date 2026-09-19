@@ -178,9 +178,14 @@ NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board", "verify-fol
 #
 # Prep's --force is on the list because it only overrides the readiness
 # gate: it makes no model call and changes nothing outside Work.
+# --profiles-only builds the profile workbook in Work/harmonization-prep
+# and makes no model call. --no-profile answers no to the question before
+# the profile, as a run with no keyboard does anyway.
 ALLOWED_REQUEST_FLAGS = {
     "harmonization-readiness": frozenset({"--no-chat", "--no-docs"}),
-    "harmonization-prep": frozenset({"--no-chat", "--force", "--no-labels"}),
+    "harmonization-prep": frozenset({"--no-chat", "--force",
+                                     "--profiles-only", "--no-labels",
+                                     "--no-profile"}),
     "survey-board": frozenset(),
     "setup-shortcuts": frozenset(),
     "set-watch-interval": frozenset({"--minutes", "--check"}),
@@ -203,10 +208,15 @@ def _identity_args_error(request: dict, extra: list[str]) -> str | None:
 # author and a date the way a typed yes has a keyboard. These flags
 # never join ALLOWED_REQUEST_FLAGS; the recorded consent is the only
 # door.
-BILLABLE_FLAGS = {"--labels-live": "labels"}
-# The workbook flags (--profiles-only, --fresh-workbook,
-# --apply-proposed-labels) left prep on 2026-09-18 with the workbook step.
-# No recorded consent admits them, and file_changes_ok admits nothing.
+#
+# --profile answers yes to the question before the profile, and that yes
+# covers the billable label proposals, so it needs the same consent
+# --labels-live needs.
+BILLABLE_FLAGS = {"--labels-live": "labels", "--profile": "labels"}
+# The flags that change the profile workbook. Each needs its own entry in
+# file_changes_ok; a billable consent never admits one.
+WORKBOOK_CHANGE_FLAGS = {"--fresh-workbook": "fresh-workbook",
+                         "--apply-proposed-labels": "apply-proposed-labels"}
 
 
 def _recorded_consents(request: dict, field: str) -> set[str]:
@@ -220,6 +230,9 @@ def _allowed_flags(request: dict) -> frozenset:
     consented = _recorded_consents(request, "billable_ok")
     extra = {flag for flag, kind in BILLABLE_FLAGS.items()
              if kind in consented}
+    if request.get("command") == "harmonization-prep":
+        changes = _recorded_consents(request, "file_changes_ok")
+        extra.update(flag for flag, kind in WORKBOOK_CHANGE_FLAGS.items() if kind in changes)
     return frozenset(base | extra)
 
 
@@ -1147,6 +1160,10 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
         # of who authorized the spend travels with the output.
         status["billable_ok"] = list(request["billable_ok"])
         status["requested_by"] = request.get("requested_by")
+    changes = _recorded_consents(request, "file_changes_ok")
+    if changes:
+        status["file_changes_ok"] = sorted(changes)
+        status["requested_by"] = request.get("requested_by")
     launcher = _launchers().get(str(request.get("command") or ""))
     survey = Path(str(request.get("survey") or ""))
     extra = [str(a) for a in (request.get("args") or [])]
@@ -1168,7 +1185,8 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
             "without recorded consent, requests are look-and-report; "
             "this request permits only these flags: "
             + (", ".join(allowed) if allowed else "none for this command")
-            + ". Billable steps require billable_ok.")
+            + ". Billable steps require billable_ok; workbook changes require "
+            "the matching file_changes_ok entry in the request.")
     elif _identity_args_error(request, extra):
         status["exit_code"] = None
         status["refused"] = _identity_args_error(request, extra)

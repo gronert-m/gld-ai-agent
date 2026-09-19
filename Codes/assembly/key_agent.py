@@ -38,21 +38,45 @@ the tool, the columns, the model's reason, the flags and the outcome in
 counts. A refused attempt is part of the path. ``path_lines`` and
 ``universe_lines`` render a record for the report.
 
-The session is bounded four ways, because an agent that cannot finish
-must not be able to spend without end:
+The model also decides each MERGE. For every dataset the classification
+marks U, it submits the JOIN of that dataset to the master with
+``submit_join``: which master-side columns meet which columns of the U
+dataset, by position, so the names may differ, with a one-line reason.
+The master side may use the master's columns, the columns of the period
+slices appended to it, and the columns another U dataset brings. The
+code measures the join first, with counts only
+(``key_tools.measure_link`` and the uniqueness of each side on its join
+columns), and accepts it only when it is 1:1, m:1 or 1:m and no measured
+block applies. The answer names the cardinality and the counts. The
+same-name rule and ``find_links`` only SUGGEST a join in the model's
+view: only a measured, submitted join becomes a step of the plan
+(``place_joins`` orders them).
 
-  * at most 40 model requests,
-  * at most 120 key measurements, where each measure_key and each
-    explain_duplicates call counts one,
-  * a wall-clock deadline,
-  * a stop as soon as every dataset has a key.
+The session is bounded per dataset, so one hard dataset cannot starve
+the others. The key agent works on the master and the U datasets, and
+each of them gets its own SHARE:
+
+  * at most REQUESTS_PER_DATASET model requests,
+  * at most MEASUREMENTS_PER_DATASET key measurements, where each
+    measure_key and each explain_duplicates call on the dataset counts
+    one,
+  * at most SECONDS_PER_DATASET seconds and TURNS_PER_DATASET turns.
+
+The survey's caps are the shares times the number of datasets
+(``survey_caps``). The session works dataset by dataset. When a
+dataset's share is spent, the session tells the model to move on. A U
+dataset that has no accepted join when its share is spent gets one more
+focused turn, with the measured reason of each failed attempt. The
+session stops as soon as every dataset has a key and every U dataset a
+join.
 
 The universe comes from the model's own turns in the same session, so it
 adds no paid call.
 
 A dataset the agent cannot solve does not stop the rest. Its record says
-what was tried and what the duplicates were, and the plan leaves it out
-with that reason. The record's status says exactly what happened:
+what was tried and what the duplicates were. A U dataset with no join
+makes the plan INCOMPLETE, and the plan names it with the measured reason
+of each attempt. The record's status says exactly what happened:
 
   * unique_primary_key_found: the submitted key identifies every row;
   * candidates_measured_not_unique: keys were measured and none of them
@@ -65,12 +89,14 @@ with that reason. The record's status says exactly what happened:
   * candidates_not_measured: usable universe columns exist, and the agent
     measured none of them.
 
-The keys identify rows. The LINKS connect datasets, and they are a
-separate question. ``find_links`` proposes them in code, after the
-session, from the universe of each dataset, the roles the model gave its
-columns, the classification and the mappings the survey's own do-files
-document. ``key_tools.measure_link`` then confirms or rejects each one
-from the data. A value overlap alone never proposes a link.
+The keys identify rows. The JOINS connect datasets, and the model
+submits them. ``find_links`` still proposes LINKS in code, from the
+universe of each dataset, the roles the model gave its columns, the
+classification and the mappings the survey's own do-files document, and
+``key_tools.measure_link`` confirms or rejects each one from the data. A
+proposed link is a suggestion in the model's view and a line of the
+report. It never becomes a step on its own. A value overlap alone never
+proposes a link.
 
 The session runs on the chat loop the readiness agent uses,
 ``readiness_chat.build_runner``, so there is one implementation of each
@@ -86,27 +112,67 @@ from typing import Any
 
 import key_columns
 import key_tools
+from key_tools import PROPOSED_MARK
 
 HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
 
-# The caps. Angelo's numbers.
-MAX_REQUESTS = 40
-MAX_MEASUREMENTS = 120
-DEADLINE_SECONDS = 600
+# The share of each dataset. Angelo's caps were 40 requests, 120
+# measurements, 600 seconds and 12 turns for a whole survey, and a survey
+# of about five datasets. A share is a fifth of each. The request share
+# holds two requests more, because a U dataset now also submits its
+# join. The survey's caps are the shares times the number of datasets.
+REQUESTS_PER_DATASET = 10
+MEASUREMENTS_PER_DATASET = 24
+SECONDS_PER_DATASET = 120
+TURNS_PER_DATASET = 3
+# A U dataset with no accepted join when its share is spent gets this
+# many more focused turns, with the measured reason of each attempt.
+EXTRA_TURNS_PER_JOIN = 1
 # How many requests one turn can carry. It mirrors
-# readiness_chat.MAX_TOOL_ROUNDS, because the request cap is checked
-# BEFORE a turn and the turn that crosses it can still run its rounds
-# out. The consent box states the sum, so the number a person approves
-# is the worst case and not the comfortable case. A test holds the two
-# constants together.
+# readiness_chat.MAX_TOOL_ROUNDS, because a share is checked BEFORE a
+# turn and the turn that crosses it can still run its rounds out. The
+# consent box states the worst case with it, so the number a person
+# approves is the worst case and not the comfortable case. A test holds
+# the two constants together.
 MAX_TOOL_ROUNDS_PER_TURN = 24
-# A belt on top of the request cap. One turn can drive many tool rounds,
-# so a session that makes no progress must also run out of turns.
-MAX_TURNS = 12
-# Two turns in a row that submit nothing and measure nothing end the
-# session. Asking a third time buys the same silence at the same price.
+# Two turns in a row that submit nothing and measure nothing end the work
+# on the dataset in focus. When the model has done nothing at all in the
+# session, they end the session: asking about the next dataset buys the
+# same silence at the same price.
 MAX_IDLE_TURNS = 2
+
+
+def survey_caps(datasets: int, joins: int | None = None) -> dict[str, int]:
+    """The caps of one survey, from the shares.
+
+    ``datasets`` is the number of datasets the key agent works on: the
+    master and the U datasets, never an X dataset. ``joins`` is how many
+    of them need a join to the master; None counts every one but the
+    master. The caps are the shares times the number of datasets. The
+    worst case of sends adds, for each dataset, one turn of tool rounds,
+    because a share is read before a turn, and, for each dataset that
+    needs a join, its one extra focused turn.
+    """
+    count = max(0, int(datasets))
+    joined = (max(0, count - 1) if joins is None
+              else max(0, min(int(joins), count)))
+    return {
+        "datasets": count,
+        "joins": joined,
+        "requests_per_dataset": REQUESTS_PER_DATASET,
+        "measurements_per_dataset": MEASUREMENTS_PER_DATASET,
+        "seconds_per_dataset": SECONDS_PER_DATASET,
+        "turns_per_dataset": TURNS_PER_DATASET,
+        "max_requests": REQUESTS_PER_DATASET * count,
+        "max_measurements": MEASUREMENTS_PER_DATASET * count,
+        "deadline_seconds": SECONDS_PER_DATASET * count,
+        "max_turns": TURNS_PER_DATASET * count
+        + EXTRA_TURNS_PER_JOIN * joined,
+        "worst_case_sends": (REQUESTS_PER_DATASET
+                             + MAX_TOOL_ROUNDS_PER_TURN) * count
+        + EXTRA_TURNS_PER_JOIN * MAX_TOOL_ROUNDS_PER_TURN * joined,
+    }
 # A dataset whose every universe column was stopped keeps this many
 # refusals in its record, so the note can say why without listing a wide
 # universe whole.
@@ -119,19 +185,19 @@ NO_REASON = "no reason given"
 # How many key sets one test plan keeps.
 MAX_PLAN_ENTRIES = 12
 
-SYSTEM = """You find the unique ID key of each dataset in one survey.
+SYSTEM = """You find the unique ID key of each dataset in one survey, and
+the join of each dataset marked U to the master.
 
 1. THE IDENTIFICATION UNIVERSE. The opening message shows every variable
-   of every dataset: the name, the label, the storage type, whether the
-   values are whole numbers, the distinct count, the missing count and
-   the category texts. You never see a data value and you never need one.
+   of every dataset: the name, the label, the storage type, the counts
+   and the category texts. You never see a data value and you never need
+   one.
    Call submit_universe once per dataset with the variables that identify
    or locate a record in the sample design: the sampling unit, the
-   stratum, the area type when the design uses it, the geography, the
-   household serial, the interview or schedule number, the visit or the
-   round, the period, and the person's line number. Add a code that joins
-   the dataset to a lookup table of the survey. In a lookup table, the
-   code that identifies its rows belongs to its universe. Give every
+   stratum, the area type, the geography, the household serial, the
+   interview number, the visit or the round, the period, and the person's
+   line number. Add a code that joins the dataset to a lookup table. In a
+   lookup table, add the code that identifies its rows. Give every
    variable a role and a one-line reason from its name, its label and its
    categories. Nothing else chooses these variables:
    no word list fills in a dataset you skip.
@@ -143,50 +209,51 @@ SYSTEM = """You find the unique ID key of each dataset in one survey.
 3. THE KEY. A key is the smallest set of universe columns whose
    combination appears at most once per row. You propose a key, the code
    measures it, and you read back counts. Give a reason with every
-   measure_key and explain_duplicates call: why the set is worth testing,
-   or what the last result taught you.
+   measure_key and explain_duplicates call.
+
+4. THE JOIN. Every dataset marked U must join the master. Call
+   submit_join with the master's columns and the dataset's columns,
+   paired by position. The names may differ. The master side may use the
+   columns of the master, of its appended slices, or of another U dataset
+   that joins first (from_dataset). Join on the deepest key the running
+   master will carry: a job file joins the person roster on the household
+   and the person line. The code measures the join and refuses an m:m
+   join and a join whose sides share no value.
 
 How to work:
 
-1. Submit the universe and the test plan of every dataset first.
-2. Propose the first set of the plan, measure it, and read the counts.
-3. When the key repeats, call explain_duplicates on it
+1. Work dataset by dataset, in the order of the session. When the share
+   of a dataset is spent, the session tells you to move on.
+2. Submit the universe and the test plan of the dataset in focus first.
+3. Propose the first set of the plan, measure it, and read the counts.
+4. When the key repeats, call explain_duplicates on it
    before you guess the next column. Reason about why the rows repeat,
-   then measure again.
-   A household file usually keys on the household serial, sometimes with
-   the sampling unit in front of it. A person file usually needs the
-   roster line number as well. A file delivered in slices usually needs
-   the period column too.
-4. Stop when the key is unique. A column that changes nothing makes a
-   worse key: it will not merge against a file that does not carry it.
-5. Call submit_key for EVERY dataset, also when no key is unique: the
-   best key and its duplicates are worth more than nothing.
+   then measure again. A household file usually keys on the household
+   serial, sometimes with the sampling unit in front of it. A person file
+   usually needs the roster line number as well. A file delivered in
+   slices usually needs the period column too.
+5. Stop when the key is unique.
+6. Call submit_key for EVERY dataset, also when no key is unique.
+7. Call submit_join for EVERY dataset marked U. Without it the plan is
+   incomplete, and Stata does not run it.
 
 FLAGS AND BLOCKS. The rule in the opening message lists them. A flag is
 advice and never stops a column. Test the design variables first. When a
 design variable and a flagged column both make the key unique, keep the
-design variable. When you keep a flagged column in a key, give one
-sentence for it in the flag_reasons of submit_key. Only measured facts
-block.
+design variable. For each flagged column you keep in a key or a join,
+give one sentence in flag_reasons. Only measured facts block.
 
 A lookup, a crosswalk or an aggregate table is keyed on its code: a
 geography, industry, occupation or education code, with no flag.
 
-A column you left out of a universe cannot be measured. When the
-duplicates show that the universe missed a variable, call
-submit_universe again for that dataset with the whole list: the new list
-replaces the old one.
+A column outside a universe cannot be measured or joined. To add one,
+call submit_universe again with the whole list: it replaces the old list.
 
-compare_columns is for a column that two files both carry and that does
-not match across them. It says whether one side is text and the other a
-number, and whether one side keeps leading zeros. Give column_b when the
-second file holds the same codes under another name.
+compare_columns compares the type and the leading zeros of one column
+in two files. Give column_b when the second file uses another name.
 
-You do not decide how two datasets connect: the code proposes the links
-after you submit, from your universes, and it measures them.
-
-Counts are the whole conversation. Do not ask for values, do not guess at
-values, and do not describe what the data says. Say what you measured."""
+Counts are the whole conversation. Do not ask for values or guess at
+them. Say what you measured."""
 
 
 # ---------------------------------------------------------------------------
@@ -355,6 +422,53 @@ TOOL_SCHEMAS = [
             "required": ["dataset", "columns", "level"],
         },
     },
+    {
+        "name": "submit_join",
+        "description": (
+            "Submit the join of one dataset marked U to the master: the "
+            "master-side columns in master_columns and the dataset's "
+            "columns in columns, paired by position, so the names may "
+            "differ. The master side may use the master's columns, the "
+            "columns of the period slices appended to it, and the columns "
+            "of another U dataset that joins first, named in "
+            "from_dataset. The code measures the join first, with counts "
+            "only, and accepts it only when it is 1:1, m:1 or 1:m, the two "
+            "sides share a value, and no column holds fractional values. "
+            "The answer names the cardinality and the counts. A new "
+            "accepted join of the same dataset replaces the old one. A "
+            "flagged join column needs one sentence in flag_reasons."),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "dataset": {"type": "string",
+                            "description": "the U dataset file name"},
+                "master_columns": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "the master-side columns, in the order "
+                                   "they pair with columns"},
+                "columns": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "the columns of the U dataset, in the "
+                                   "same order"},
+                "from_dataset": {
+                    "type": "string",
+                    "description": "the dataset that brings the master-side "
+                                   "columns: the master, or another U "
+                                   "dataset that joins first; omit it when "
+                                   "the master holds them"},
+                "reason": {"type": "string",
+                           "description": "one line: why these columns hold "
+                                          "the same codes"},
+                "flag_reasons": {
+                    "type": "object",
+                    "additionalProperties": {"type": "string"},
+                    "description": "for each flagged join column, the column "
+                                   "name and one sentence on why the join "
+                                   "needs it"},
+            },
+            "required": ["dataset", "master_columns", "columns", "reason"],
+        },
+    },
 ]
 
 
@@ -385,6 +499,25 @@ MANY_TO_MANY = "unsafe_many_to_many"
 USING_NOT_UNIQUE = "using_side_not_unique"
 NEEDS_EVIDENCE = "needs_mapping_evidence"
 CONFIRMED_LINKS = frozenset({NAMES_DIFFER, NAMES_MATCH})
+
+# What happened to the join of a U dataset. A refused attempt carries
+# unsafe_many_to_many or no_value_overlap when a measured block refused
+# it, and join_refused when a rule refused it before any measurement: a
+# column outside the universe, a missing flag reason, a column that is
+# not there. A U dataset the plan cannot join is no_join when no join
+# was accepted, and join_does_not_fit when its accepted join does not
+# hold against the running master of the plan.
+JOIN_ACCEPTED = "join_accepted"
+JOIN_REFUSED = "join_refused"
+NO_JOIN = "no_join"
+JOIN_DOES_NOT_FIT = "join_does_not_fit"
+
+# Where a dataset stands in the plan: the master, a period slice appended
+# to it, or a dataset marked U that must join it.
+MASTER_POSITION = "M"
+APPENDED = "appended"
+USED = "U"
+NOT_RELEVANT_POSITION = "X"
 
 # The records the key step wrote before these words existed.
 _OLD_STATUS = {"unique": UNIQUE_KEY, "duplicates_left": NOT_UNIQUE}
@@ -469,24 +602,81 @@ class KeySession:
     """
 
     def __init__(self, reader: key_tools.DatasetReader, datasets: list[str],
-                 *, max_measurements: int = MAX_MEASUREMENTS,
-                 deadline_seconds: float = DEADLINE_SECONDS,
+                 *, max_measurements: int | None = None,
+                 deadline_seconds: float | None = None,
                  clock=time.monotonic, roles: dict | None = None,
                  documented: dict | None = None,
-                 overrides=None) -> None:
+                 overrides=None,
+                 requests_per_dataset: int = REQUESTS_PER_DATASET,
+                 measurements_per_dataset: int = MEASUREMENTS_PER_DATASET,
+                 seconds_per_dataset: float = SECONDS_PER_DATASET,
+                 turns_per_dataset: int = TURNS_PER_DATASET) -> None:
+        """``max_measurements`` and ``deadline_seconds`` are the survey's
+        caps. None gives the share times the number of datasets. A
+        deadline given here stops the whole session when it passes; the
+        default one is the sum of the time shares, and the shares enforce
+        it dataset by dataset, so a slow dataset cannot use the time of
+        the next one."""
         self.reader = reader
         self.datasets = list(datasets)
+        count = len(self.datasets)
+        self.requests_per_dataset = int(requests_per_dataset)
+        self.measurements_per_dataset = int(measurements_per_dataset)
+        self.seconds_per_dataset = float(seconds_per_dataset)
+        self.turns_per_dataset = int(turns_per_dataset)
+        # The master and the period slices appended to it, from the
+        # classification. set_context fills them. With no master, no
+        # dataset needs a join, and the session is the key search alone.
+        self.master = ""
+        self.group: list[str] = []
+        # The datasets marked X that a caller put in the session anyway.
+        self.outside: set[str] = set()
+        # The accepted join of each U dataset, and every refused attempt.
+        self.joins: dict[str, dict[str, Any]] = {}
+        self.join_attempts: dict[str, list[dict[str, Any]]] = {
+            n: [] for n in self.datasets}
+        self.join_submissions = 0
+        # What each dataset spent of its share: the requests and the
+        # seconds of the turns in its focus, its turns, and the
+        # measurements made on it. And why its work stopped, when a share
+        # or the model stopped it.
+        self.spend: dict[str, dict[str, Any]] = {
+            n: {"requests": 0, "measurements": 0, "seconds": 0.0,
+                "turns": 0, "extra_turns": 0, "stop": ""}
+            for n in self.datasets}
+        # The dataset of the running turn, and where its turn started.
+        self.focus = ""
+        self._turn_clock: float | None = None
+        self._turn_requests = 0
+        self._placement: tuple | None = None
+        self._suggestions: dict[str, tuple] = {}
+        # The running master after the appends, as the plan reads it:
+        # start(submissions, stack) gives (the append key, whether it is
+        # unique). assembly.run sets it with the plan's own rule.
+        self._start = None
+        # The counts of the stack of the master and its slices, by the
+        # columns counted. They change only when the stack changes.
+        self._stack_counts: dict[tuple[str, ...], bool | None] = {}
         # The role of each dataset, from the classification, and the
         # documented partners of each column name, from the survey's
         # do-files. set_context fills them when the session is built
         # before the classification is read.
         self.roles: dict[str, str] = dict(roles or {})
         self.documented: dict[str, list] = dict(documented or {})
+        # The labels the label proposals supplied, {dataset: {variable:
+        # label}}. The view shows each one with its mark, for a variable
+        # whose file carries no label. set_context fills them.
+        self.proposed_labels: dict[str, dict[str, str]] = {}
         # The person's decisions: (dataset, column) pairs the block on
         # fractional values may not stop. set_overrides replaces them.
         self.overrides: set[tuple[str, str]] = override_pairs(overrides)
-        self.max_measurements = int(max_measurements)
-        self.deadline_seconds = float(deadline_seconds)
+        self.max_measurements = int(
+            self.measurements_per_dataset * count
+            if max_measurements is None else max_measurements)
+        self.hard_deadline = deadline_seconds is not None
+        self.deadline_seconds = float(
+            self.seconds_per_dataset * count
+            if deadline_seconds is None else deadline_seconds)
         self._clock = clock
         self.started = clock()
         # The model's universe of each dataset, in the order it named the
@@ -507,14 +697,234 @@ class KeySession:
         # Set by run_key_agent so a tool can say when the model budget is
         # gone. The session cannot see the runner on its own.
         self.requests_left = lambda: 1
+        self.requests_used = lambda: 0
 
     def set_context(self, roles: dict | None = None,
-                    documented: dict | None = None) -> None:
-        """The dataset roles and the documented partners, set once."""
+                    documented: dict | None = None, *,
+                    proposed: dict | None = None,
+                    master: str | None = None,
+                    group: list[str] | None = None,
+                    outside: list[str] | None = None,
+                    start=None) -> None:
+        """The dataset roles, the documented partners, the proposed
+        labels, the master and the period slices appended to it, set
+        once. ``group`` may hold the master; it is left out. ``outside``
+        names the datasets the classification marked X, when a caller
+        built the session with them: they never need a join, and the
+        master side never uses them. ``start(submissions, stack)`` gives
+        the running master after the appends, (the append key, whether it
+        is unique), by the plan's own rule, so the trial placement and the
+        plan start from the same master (``running_start``)."""
         if roles is not None:
             self.roles = dict(roles)
         if documented is not None:
             self.documented = dict(documented)
+        if proposed is not None:
+            self.proposed_labels = {str(name): dict(labels or {})
+                                    for name, labels in proposed.items()}
+        if master is not None:
+            self.master = str(master) if str(master) in self.datasets else ""
+        if group is not None:
+            self.group = [str(name) for name in group
+                          if str(name) in self.datasets
+                          and str(name) != self.master]
+        if outside is not None:
+            self.outside = {str(name) for name in outside
+                            if str(name) in self.datasets}
+        if start is not None:
+            self._start = start
+        self._placement = None
+        self._stack_counts = {}
+
+    # -- the positions -----------------------------------------------------
+
+    def position(self, dataset: str) -> str:
+        """M, appended, U or X: where one dataset stands in the plan."""
+        if dataset in self.outside:
+            return NOT_RELEVANT_POSITION
+        if self.master and dataset == self.master:
+            return MASTER_POSITION
+        if dataset in self.group:
+            return APPENDED
+        return USED
+
+    def needs_join(self, dataset: str) -> bool:
+        """Whether one dataset must join the master: every U dataset."""
+        return (bool(self.master) and dataset in self.datasets
+                and self.position(dataset) == USED)
+
+    def join_datasets(self) -> list[str]:
+        """The datasets that must join the master, in the work order."""
+        return [name for name in self.work_order() if self.needs_join(name)]
+
+    def stack(self) -> list[str]:
+        """The master and the period slices appended to it."""
+        return ([self.master] + list(self.group)) if self.master else []
+
+    def work_order(self) -> list[str]:
+        """The master first, then its appended slices, then the U datasets."""
+        first = self.stack()
+        return first + [name for name in self.datasets if name not in first]
+
+    def joined(self, dataset: str, strict: bool = False) -> bool:
+        """Whether one U dataset has an accepted join that fits the plan.
+
+        A join that takes its master columns from another U dataset that
+        has no join YET waits for it, and counts as joined while the
+        session runs. ``strict`` counts it only once the other dataset's
+        join is in, which is how the plan will read it.
+        """
+        if dataset not in self.joins:
+            return False
+        misfit = self.placement()[1].get(dataset)
+        if misfit is None:
+            return True
+        return (not strict and bool(misfit.get("waits_for"))
+                and self.needs_join(misfit["waits_for"]))
+
+    def done(self, dataset: str) -> bool:
+        """A key submitted, and for a U dataset a join that fits."""
+        if dataset not in self.submissions:
+            return False
+        return not self.needs_join(dataset) or self.joined(dataset)
+
+    def all_done(self) -> bool:
+        return all(self.done(name) for name in self.datasets)
+
+    def unjoined(self) -> list[str]:
+        """The U datasets with no accepted join that fits the plan."""
+        return [name for name in self.join_datasets()
+                if not self.joined(name, strict=True)]
+
+    def placement(self) -> tuple[list[tuple[str, str]], dict[str, dict]]:
+        """The accepted joins in plan order, and the ones that do not fit.
+
+        The trial the session runs after every change. The plan runs the
+        same ``place_joins`` with the same inputs: the running master
+        after the appends (``running_start``), the columns of each file,
+        and the count of the stack on a join's columns. So a join the
+        plan refuses is refused here first, and the model hears why.
+        """
+        if self._placement is None:
+            key, unique = self.running_start()
+            self._placement = place_joins(
+                self.joins, self.submissions, self.stack(), key, unique,
+                columns=self._file_columns(self.stack() + list(self.joins)),
+                stack_unique=self.stack_unique)
+        return self._placement
+
+    def running_start(self) -> tuple[list[str], bool]:
+        """(the key of the running master after the appends, whether it is
+        unique on it).
+
+        assembly.run gives the plan's own rule (``set_context(start=)``):
+        the master's key with the shared period column, and
+        ``assembly._appended_is_unique``. A session built without it
+        starts from the master's key record, and with appended slices it
+        is unique only when the count of the stack shows it.
+        """
+        master = self.submissions.get(self.master) or {}
+        if not master.get("key"):
+            return [], False
+        if self._start is not None:
+            key, unique = self._start(self.submissions, self.stack())
+            return list(key or []), bool(unique)
+        key = list(master["key"])
+        if not self.group:
+            return key, bool(master.get("unique"))
+        return key, bool(master.get("unique")) and bool(
+            self.stack_unique(key))
+
+    def stack_unique(self, columns: list[str]) -> bool | None:
+        """Whether the rows of the master and its slices together hold each
+        combination of ``columns`` once, or None when no count shows it
+        (``key_tools.stacked_unique``). Counts only."""
+        here = tuple(str(c) for c in columns or [])
+        if here not in self._stack_counts:
+            self._stack_counts[here] = key_tools.stacked_unique(
+                self.reader, self.stack(), list(here))
+        return self._stack_counts[here]
+
+    def _file_columns(self, names: list[str]) -> dict[str, list[str]]:
+        """The column names of each file, as the reader gives them."""
+        found: dict[str, list[str]] = {}
+        for name in names:
+            try:
+                found[name] = [column for column, _ in
+                               self.reader.columns(name)]
+            except Exception:  # noqa: BLE001 - a file the join check reports
+                found[name] = []
+        return found
+
+    def progress(self) -> tuple:
+        """What a turn can change. Equal before and after means idle."""
+        return (len(self.submissions), self.measurement_count,
+                self.universe_submissions, self.join_submissions)
+
+    # -- the shares --------------------------------------------------------
+
+    def begin_turn(self, dataset: str) -> None:
+        """A turn in the focus of one dataset starts."""
+        self.focus = dataset
+        self._turn_clock = self._clock()
+        self._turn_requests = int(self.requests_used() or 0)
+
+    def end_turn(self, extra: bool = False) -> None:
+        """The turn ends. Its requests and its seconds go to the focus."""
+        name = self.focus
+        if name in self.spend and self._turn_clock is not None:
+            spent = self.spend[name]
+            spent["requests"] += max(0, int(self.requests_used() or 0)
+                                     - self._turn_requests)
+            spent["seconds"] += max(0.0, self._clock() - self._turn_clock)
+            spent["extra_turns" if extra else "turns"] += 1
+        self._turn_clock = None
+
+    def _spent(self, dataset: str) -> dict[str, float]:
+        """What one dataset spent so far, the running turn included."""
+        spent = dict(self.spend.get(dataset) or {})
+        if dataset == self.focus and self._turn_clock is not None:
+            spent["requests"] = spent.get("requests", 0) + max(
+                0, int(self.requests_used() or 0) - self._turn_requests)
+            spent["seconds"] = spent.get("seconds", 0.0) + max(
+                0.0, self._clock() - self._turn_clock)
+        return spent
+
+    def share_spent(self, dataset: str) -> str:
+        """Which part of one dataset's share is spent, or ""."""
+        spent = self._spent(dataset)
+        if spent.get("measurements", 0) >= self.measurements_per_dataset:
+            return (f"its share of {self.measurements_per_dataset} key "
+                    "measurements is spent")
+        if spent.get("requests", 0) >= self.requests_per_dataset:
+            return (f"its share of {self.requests_per_dataset} model "
+                    "requests is spent")
+        if spent.get("seconds", 0.0) >= self.seconds_per_dataset:
+            return (f"its share of {int(self.seconds_per_dataset)} seconds "
+                    "is spent")
+        if spent.get("turns", 0) >= self.turns_per_dataset:
+            return f"its share of {self.turns_per_dataset} turns is spent"
+        return ""
+
+    def share_left(self, dataset: str) -> str:
+        """What is left of one dataset's share, as the prompt says it."""
+        spent = self._spent(dataset)
+        return (f"{max(0, self.requests_per_dataset - int(spent.get('requests', 0)))}"
+                " model request(s), "
+                f"{max(0, self.measurements_per_dataset - int(spent.get('measurements', 0)))}"
+                " key measurement(s) and "
+                f"{max(0, int(self.seconds_per_dataset - spent.get('seconds', 0.0)))}"
+                " second(s)")
+
+    def move_on_note(self, dataset: str, why: str) -> str:
+        """What the session tells the model when a share is spent."""
+        still = [name for name in self.work_order()
+                 if name != dataset and not self.done(name)]
+        todo = "Submit the best key you already measured for " + dataset
+        if self.needs_join(dataset) and not self.joined(dataset):
+            todo += ", and its join to the master with submit_join"
+        return (f"The share of {dataset} is spent: {why}. {todo}, then move "
+                "on" + (f" to {still[0]}." if still else "."))
 
     def set_overrides(self, overrides) -> None:
         """The person's decisions, as (dataset, column) pairs."""
@@ -795,7 +1205,12 @@ class KeySession:
         return self._clock() - self.started
 
     def out_of_time(self) -> bool:
-        return self.elapsed() >= self.deadline_seconds
+        """Whether a deadline given for the whole session has passed.
+
+        The default deadline is the sum of the time shares, and the shares
+        enforce it dataset by dataset (``share_spent``).
+        """
+        return self.hard_deadline and self.elapsed() >= self.deadline_seconds
 
     def out_of_measurements(self) -> bool:
         return self.measurement_count >= self.max_measurements
@@ -804,10 +1219,22 @@ class KeySession:
         return all(name in self.submissions for name in self.datasets)
 
     def open_datasets(self) -> list[str]:
-        return [n for n in self.datasets if n not in self.submissions]
+        """The datasets with no key submitted yet, or with no join yet."""
+        return [n for n in self.work_order() if not self.done(n)]
 
-    def budget_note(self) -> str:
-        """Why no more measuring is allowed, or "" while it is."""
+    def measurements_left(self, dataset: str) -> int:
+        """The measurements left for one dataset: its share, within the
+        survey's cap."""
+        survey = self.max_measurements - self.measurement_count
+        share = (self.measurements_per_dataset
+                 - int(self._spent(dataset).get("measurements", 0)))
+        return max(0, min(survey, share))
+
+    def budget_note(self, dataset: str = "") -> str:
+        """Why no more measuring is allowed, or "" while it is.
+
+        The survey's caps first, then the share of ``dataset``.
+        """
         if self.out_of_measurements():
             return (f"The measurement cap of {self.max_measurements} is "
                     "reached. Submit the best key you already measured for "
@@ -820,6 +1247,17 @@ class KeySession:
             return ("The model request cap is reached. Submit the best key "
                     "you already measured for every dataset still open, and "
                     "stop.")
+        if dataset:
+            spent = self._spent(dataset)
+            why = ""
+            if spent.get("measurements", 0) >= self.measurements_per_dataset:
+                why = (f"its share of {self.measurements_per_dataset} key "
+                       "measurements is spent")
+            elif spent.get("seconds", 0.0) >= self.seconds_per_dataset:
+                why = (f"its share of {int(self.seconds_per_dataset)} "
+                       "seconds is spent")
+            if why:
+                return self.move_on_note(dataset, why)
         return ""
 
     # -- the guards --------------------------------------------------------
@@ -866,14 +1304,24 @@ class KeySession:
 
     def _step(self, dataset: str, tool: str, columns: list[str],
               reason: str, outcome: str,
-              flags: list[dict[str, Any]] | None = None) -> None:
-        """One attempt on the path of one dataset. Names and counts only."""
+              flags: list[dict[str, Any]] | None = None, *,
+              master_columns: list[str] | None = None,
+              from_dataset: str = "") -> None:
+        """One attempt on the path of one dataset. Names and counts only.
+
+        A join attempt also keeps the master-side columns and the dataset
+        that brings them.
+        """
         path = self.paths.setdefault(dataset, [])
-        path.append({"step": len(path) + 1, "tool": tool,
-                     "columns": list(columns),
-                     "reason": _one_line(reason) or NO_REASON,
-                     "flags": list(flags or []),
-                     "outcome": _one_line(outcome, 600)})
+        step = {"step": len(path) + 1, "tool": tool,
+                "columns": list(columns),
+                "reason": _one_line(reason) or NO_REASON,
+                "flags": list(flags or []),
+                "outcome": _one_line(outcome, 600)}
+        if master_columns is not None:
+            step["master_columns"] = list(master_columns)
+            step["from_dataset"] = str(from_dataset or "")
+        path.append(step)
 
     def path_of(self, dataset: str) -> list[dict[str, Any]]:
         """The path of one dataset so far, as the record keeps it."""
@@ -908,12 +1356,13 @@ class KeySession:
         if problem:
             return self._refused(dataset, "measure_key", columns, reason,
                                  problem)
-        stop = self.budget_note()
+        stop = self.budget_note(dataset)
         if stop:
             return self._refused(dataset, "measure_key", columns, reason,
                                  stop)
         answer = key_tools.measure_key(self.reader, dataset, columns)
         self.measurement_count += 1
+        self.spend[dataset]["measurements"] += 1
         self.measurements[dataset].append(answer)
         if not answer["unique"]:
             answer["duplicate_groups"] = key_tools.duplicate_groups(
@@ -922,8 +1371,7 @@ class KeySession:
         if flagged:
             answer["flagged_columns"] = flagged
             answer["flag_note"] = FLAG_NOTE
-        answer["measurements_left"] = max(
-            0, self.max_measurements - self.measurement_count)
+        answer["measurements_left"] = self.measurements_left(dataset)
         self._step(dataset, "measure_key", columns, reason,
                    measured_outcome(answer), self._path_flags(dataset,
                                                               columns))
@@ -944,7 +1392,7 @@ class KeySession:
         if problem:
             return self._refused(dataset, "explain_duplicates", key, reason,
                                  problem)
-        stop = self.budget_note()
+        stop = self.budget_note(dataset)
         if stop:
             return self._refused(dataset, "explain_duplicates", key, reason,
                                  stop)
@@ -953,10 +1401,10 @@ class KeySession:
             documented=self.documented,
             allowed=self.candidates(dataset)[0])
         self.measurement_count += 1
+        self.spend[dataset]["measurements"] += 1
         if answer.get("flagged_columns"):
             answer["flag_note"] = FLAG_NOTE
-        answer["measurements_left"] = max(
-            0, self.max_measurements - self.measurement_count)
+        answer["measurements_left"] = self.measurements_left(dataset)
         self._step(dataset, "explain_duplicates", key, reason,
                    explained_outcome(answer), self._path_flags(dataset, key))
         return json.dumps(answer, indent=2, default=str)
@@ -1019,17 +1467,383 @@ class KeySession:
                    "recorded, " + measured_outcome(record), kept)
         record["path"] = self.path_of(dataset)
         self.submissions[dataset] = record
-        still_open = self.open_datasets()
-        tail = ("Still open: " + ", ".join(still_open) + "."
-                if still_open else "Every dataset has a key. Stop now.")
+        self._placement = None
         said = ""
         if kept:
             said = (" The flags of " + ", ".join(row["column"] for row in kept)
                     + " are recorded with your reasons.")
+        if self.needs_join(dataset) and not self.joined(dataset):
+            said += (f" Now submit the join of {dataset} to the master with "
+                     "submit_join." + self.suggestion_text(dataset))
         return (f"recorded for {dataset}: key "
                 + (" ".join(columns) if columns else "(none)")
                 + f", unique {record['unique']}, duplicates "
-                f"{record['duplicates']}." + said + " " + tail)
+                f"{record['duplicates']}." + said + " " + self.open_tail())
+
+    def open_tail(self) -> str:
+        """What is still open, as the end of an answer."""
+        still_open = self.open_datasets()
+        if still_open:
+            return "Still open: " + ", ".join(still_open) + "."
+        if self.join_datasets():
+            return "Every dataset has a key and every U dataset a join. Stop now."
+        return "Every dataset has a key. Stop now."
+
+    # -- the join ----------------------------------------------------------
+
+    def _no_join_needed(self, dataset: str) -> str:
+        if not self.master:
+            return ("No master is set for this session, so no dataset "
+                    "needs a join.")
+        if dataset == self.master:
+            return (f"{dataset} is the master. Every U dataset joins it, "
+                    "and it needs no join itself.")
+        return (f"{dataset} is a period slice of the master's module. The "
+                "plan appends it to the master, so it needs no join.")
+
+    def _master_side(self, dataset: str, columns: list[str],
+                     source: str) -> tuple[str, list[str], str]:
+        """(the dataset that brings the columns, the files to measure, the
+        refusal).
+
+        The master brings its own columns and the columns of the period
+        slices appended to it, so its side is the stack of those files
+        that hold every column. Another U dataset brings its own columns
+        when the plan joins it first.
+        """
+        stack = self.stack()
+
+        def holds(name: str) -> bool:
+            present = {column for column, _ in self.reader.columns(name)}
+            return all(column in present for column in columns)
+
+        if source:
+            problem = self._check_dataset(source)
+            if not problem and source in self.outside:
+                problem = (f"{source} is not relevant to GLD (X), so it "
+                           "is not in the plan and brings no column")
+            if problem:
+                return "", [], problem
+            if source == dataset:
+                return "", [], (f"the master side cannot be {dataset} "
+                                "itself. Name the master, or another U "
+                                "dataset that joins first, in from_dataset.")
+            if source in stack:
+                files = [name for name in stack if holds(name)]
+                if not files:
+                    return "", [], (
+                        "neither the master nor a slice appended to it "
+                        "holds " + " ".join(columns) + " together")
+                return self.master, files, ""
+            if not holds(source):
+                return "", [], (f"{source} does not hold "
+                                + " ".join(columns) + " together")
+            earlier = self.joins.get(source) or {}
+            if earlier.get("from_dataset") == dataset:
+                return "", [], (
+                    f"{source} takes its own join columns from {dataset}, "
+                    f"so {dataset} cannot take them from {source}: the plan "
+                    "could place neither of them first")
+            return source, [source], ""
+        files = [name for name in stack if holds(name)]
+        if files:
+            return self.master, files, ""
+        holders = [name for name in self.work_order()
+                   if name not in stack and name != dataset
+                   and name not in self.outside and holds(name)]
+        if len(holders) == 1:
+            return self._master_side(dataset, columns, holders[0])
+        if not holders:
+            return "", [], ("no dataset of the plan holds "
+                            + " ".join(columns) + " together, so the master "
+                            "side cannot carry them")
+        return "", [], ("the master does not hold " + " ".join(columns)
+                        + ", and several datasets do: " + ", ".join(holders)
+                        + ". Name the one that brings them in from_dataset.")
+
+    def _join_refused(self, dataset: str, left: list[str], right: list[str],
+                      source: str, reason: str, status: str, answer: str,
+                      measured: dict | None = None) -> str:
+        """Keep one refused join attempt, on the path and in the attempts."""
+        self.join_submissions += 1
+        self._step(dataset, "submit_join", right, reason,
+                   "refused: " + _first_line(answer), [],
+                   master_columns=left, from_dataset=source)
+        attempt = {"master_columns": list(left), "columns": list(right),
+                   "from_dataset": source, "reason": reason,
+                   "status": status, "refusal": _one_line(answer, 600)}
+        if measured:
+            attempt["measured"] = _join_counts(measured)
+        self.join_attempts.setdefault(dataset, []).append(attempt)
+        return answer
+
+    def submit_join(self, dataset: str, master_columns, columns,
+                    reason: str = "", from_dataset: str = "",
+                    flag_reasons=None) -> str:
+        """Measure one join of a U dataset to the master, and keep it when
+        the measurement allows it.
+
+        The rule first: both sides inside the universes, no measured
+        block, a reason for each flag. Then the counts: an m:m join and a
+        join whose two sides share no value are refused. Every attempt is
+        on the path, a refused one with its measured reason.
+        """
+        problem = self._check_dataset(dataset)
+        if problem:
+            return problem
+        if not self.needs_join(dataset):
+            return self._no_join_needed(dataset)
+        left = [str(c) for c in master_columns or []]
+        right = [str(c) for c in columns or []]
+        said = _one_line(reason) or NO_REASON
+        source = str(from_dataset or "")
+        if not left or len(left) != len(right):
+            return self._join_refused(
+                dataset, left, right, source, said, JOIN_REFUSED,
+                "submit_join needs the master-side columns in master_columns "
+                f"and the columns of {dataset} in columns: the same number "
+                "on each side, at least one, paired by position.")
+        source, files, problem = self._master_side(dataset, left, source)
+        if problem:
+            return self._join_refused(dataset, left, right, source, said,
+                                      JOIN_REFUSED,
+                                      f"submit_join refused the join of "
+                                      f"{dataset}: {problem}.")
+        problem = (self._check_columns(dataset, right, key_columns.JOIN_KEY)
+                   or self._check_columns(source, left, key_columns.JOIN_KEY))
+        if problem:
+            return self._join_refused(dataset, left, right, source, said,
+                                      JOIN_REFUSED, problem)
+        given = _flag_reason_map(flag_reasons)
+        # The master side first, then the U dataset, as the join reads.
+        flagged = ([dict(row, dataset=source) for row in
+                    self.flagged(source, left, key_columns.JOIN_KEY)]
+                   + [dict(row, dataset=dataset) for row in
+                      self.flagged(dataset, right, key_columns.JOIN_KEY)])
+        missing = [row for row in flagged if row["column"] not in given]
+        if missing:
+            return self._join_refused(
+                dataset, left, right, source, said, JOIN_REFUSED,
+                f"submit_join refused the join of {dataset}: it uses flagged "
+                "columns with no reason. Give one sentence for each in "
+                "flag_reasons, an object from the column name to the "
+                "sentence, and submit again:\n"
+                + "\n".join(f"  - {row['column']} in {row['dataset']}: flag, "
+                            + "; flag, ".join(row["flags"])
+                            for row in missing)
+                + "\n\nA flag never stops a column. The person reads each "
+                  "flag with your sentence.")
+        measured = key_tools.measure_link(self.reader, files, left, dataset,
+                                          right)
+        status, why = join_block(measured)
+        if status:
+            return self._join_refused(
+                dataset, left, right, source, said, status,
+                f"submit_join refused the join of {dataset}, "
+                f"{join_pairs(left, right)}: {why}. Measured: "
+                + join_counts_sentence(dataset, source, files, measured)
+                + " Reason again from the names, the labels and the "
+                  "categories, and submit another join.", measured)
+        kept = [{"dataset": row["dataset"], "column": row["column"],
+                 "flags": row["flags"], "model_reason": given[row["column"]]}
+                for row in flagged]
+        join = {
+            "dataset": dataset,
+            "from_dataset": source,
+            "master_side": list(files),
+            "master_columns": left,
+            "columns": right,
+            "reason": said,
+            "cardinality": measured["cardinality"],
+            "measured": _join_counts(measured),
+            "flags": kept,
+            "status": JOIN_ACCEPTED,
+        }
+        suggestion = self.suggested_join(dataset)
+        if suggestion and suggestion.get("master_columns") == left \
+                and suggestion.get("columns") == right:
+            join["suggested_by"] = suggestion.get("evidence", "")
+        self.joins[dataset] = join
+        self.join_submissions += 1
+        self._placement = None
+        self._step(dataset, "submit_join", right, said,
+                   f"accepted, {measured['cardinality']}: "
+                   + join_counts_sentence(dataset, source, files, measured),
+                   kept, master_columns=left, from_dataset=source)
+        answer = (f"accepted the join of {dataset} to the master: "
+                  f"{join_pairs(left, right)}, "
+                  + master_side_phrase(source, files, self.master)
+                  + f". Measured {measured['cardinality']}: "
+                  + join_counts_sentence(dataset, source, files, measured))
+        if kept:
+            answer += (" The flags of " + ", ".join(
+                f"{row['column']} in {row['dataset']}" for row in kept)
+                + " are recorded with your reasons.")
+        misfits = self.placement()[1]
+        for name, gone in misfits.items():
+            answer += (f" In the plan with the other joins, {name} does not "
+                       f"fit: {gone['reason']}. Submit another join for "
+                       f"{name}.")
+        return answer + " " + self.open_tail()
+
+    # -- the suggestions ---------------------------------------------------
+
+    def suggested_join(self, dataset: str) -> dict[str, Any] | None:
+        """A join the code suggests for one U dataset, or None.
+
+        The same names first: the deepest key, among the master's (with
+        its period column when slices are appended) and the unique keys
+        of the other datasets, that shares column names with the key of
+        this dataset, or with its universe when it has no key yet. Then a
+        link ``find_links`` confirms from a documented mapping or from one
+        code concept of a classified lookup. A suggestion is advice in the
+        model's view. It is never measured as a join here, and it never
+        becomes a step: only a submitted join the code accepted does.
+        """
+        return self._suggestion(dataset)
+
+    def _suggestion(self, dataset: str, skip=None) -> dict[str, Any] | None:
+        """The same-name suggestion, else the link suggestion, the first
+        one that ``skip`` does not refuse. Each is found once per state."""
+        if not self.needs_join(dataset):
+            return None
+        here = (len(self.submissions), dataset in self.universes)
+        cached = self._suggestions.get(dataset)
+        if not cached or cached[0] != here:
+            cached = (here, {})
+            self._suggestions[dataset] = cached
+        found_by_kind = cached[1]
+        for kind, finder in (("same", self._same_name_suggestion),
+                             ("link", self._link_suggestion)):
+            if kind not in found_by_kind:
+                found_by_kind[kind] = finder(dataset)
+            found = found_by_kind[kind]
+            if found and not (skip and skip(found)):
+                return found
+        return None
+
+    def tried_joins(self, dataset: str) -> dict[tuple, str]:
+        """The joins of one U dataset that cannot be suggested again, each
+        with why: its accepted join when it does not fit the plan, and
+        every refused attempt. The key is (the master side, its columns,
+        the dataset's columns). A master side the model left empty is the
+        master."""
+        tried: dict[tuple, str] = {}
+
+        def key_of(join: dict) -> tuple:
+            return (str(join.get("from_dataset") or self.master),
+                    tuple(str(c) for c in join.get("master_columns") or []),
+                    tuple(str(c) for c in join.get("columns") or []))
+
+        for attempt in self.join_attempts.get(dataset) or []:
+            tried.setdefault(key_of(attempt), "it was refused")
+        join = self.joins.get(dataset)
+        if join and dataset in self.placement()[1]:
+            tried[key_of(join)] = "it is the accepted join that does not fit"
+        return tried
+
+    def _same_name_suggestion(self, dataset: str) -> dict[str, Any] | None:
+        record = self.submissions.get(dataset) or {}
+        own = list(record.get("key") or []) or [
+            entry["variable"] for entry in self._entries(dataset)]
+        if not own:
+            return None
+        master = self.submissions.get(self.master) or {}
+        master_key = list(master.get("key") or [])
+        if self.group:
+            master_key += [entry["variable"] for entry in
+                           self._entries(self.master)
+                           if entry["role"] == key_columns.PERIOD
+                           and entry["variable"] not in master_key]
+        candidates = [(self.master, master_key)] if master_key else []
+        for other in self.work_order():
+            if other == dataset or other in self.stack() \
+                    or other in self.outside:
+                continue
+            found = self.submissions.get(other) or {}
+            if found.get("key") and found.get("unique"):
+                candidates.append((other, list(found["key"])))
+        best: tuple[str, list[str]] | None = None
+        for source, key in candidates:
+            shared = [column for column in key if column in own]
+            if shared and (best is None or len(shared) > len(best[1])):
+                best = (source, shared)
+        if best is None:
+            return None
+        source, shared = best
+        return {"from_dataset": source, "master_columns": shared,
+                "columns": list(shared),
+                "evidence": f"the key of {source} and the "
+                            + ("key" if record.get("key") else "universe")
+                            + f" of {dataset} share the names "
+                            + " ".join(shared)}
+
+    def _link_suggestion(self, dataset: str) -> dict[str, Any] | None:
+        """The link ``find_links`` proposes for one dataset, if any."""
+        records = [self.submissions[name] for name in self.work_order()
+                   if name in self.submissions and name not in self.outside]
+        if dataset not in self.submissions or not self.master:
+            return None
+        try:
+            links = find_links(self.reader, records, self.roles,
+                               self.documented, self.master,
+                               [name for name in self.work_order()
+                                if name not in self.outside])
+        except Exception:  # noqa: BLE001 - no suggestion is no harm
+            return None
+        for link in links:
+            if link.get("right_dataset") != dataset:
+                continue
+            if link.get("status") in CONFIRMED_LINKS:
+                return {"from_dataset": link["left_dataset"],
+                        "master_columns": list(link["left_key"]),
+                        "columns": list(link["right_key"]),
+                        "evidence": str(link.get("evidence") or "")}
+            if link.get("reason"):
+                return {"hint": f"the code found no confirmed link: "
+                                f"{link['reason']}"}
+        return None
+
+    def suggestion_text(self, dataset: str) -> str:
+        """The suggestion, as the end of an answer or a prompt, or "".
+
+        It never suggests a join that was refused, or the accepted join
+        that does not fit the plan (``tried_joins``): that would steer
+        the model into the same refusal. When the code's only suggestion
+        is such a join, the text says so and suggests nothing.
+        """
+        tried = self.tried_joins(dataset)
+
+        def skip(found: dict) -> bool:
+            return (not found.get("hint") and
+                    (str(found.get("from_dataset") or self.master),
+                     tuple(found.get("master_columns") or []),
+                     tuple(found.get("columns") or [])) in tried)
+
+        found = self._suggestion(dataset, skip)
+        if not found:
+            gone = self.suggested_join(dataset)
+            if not gone or gone.get("hint"):
+                return ""
+            here = (str(gone.get("from_dataset") or self.master),
+                    tuple(gone.get("master_columns") or []),
+                    tuple(gone.get("columns") or []))
+            why = tried.get(here, "it was refused")
+            # A refusal for a rule, such as a source with no universe
+            # yet, can stop holding. A count or a misfit does not.
+            again = (" Submit that join again only when the reason it was "
+                     "refused no longer holds." if why == "it was refused"
+                     else "")
+            return (" The code has no new suggestion: its suggestion, "
+                    f"{join_pairs(gone['master_columns'], gone['columns'])}"
+                    f", from {gone['from_dataset']}, is a join already "
+                    f"tried, and {why}. Find a join by meaning." + again)
+        if found.get("hint"):
+            return f" The code suggests nothing: {found['hint']}."
+        return (" A suggestion from the code, not measured as a join yet: "
+                f"{join_pairs(found['master_columns'], found['columns'])}, "
+                f"from {found['from_dataset']} ({found['evidence']}). Submit "
+                "it, or a join you find by meaning.")
 
     # -- the record --------------------------------------------------------
 
@@ -1204,6 +2018,14 @@ class KeySession:
                                        str(args.get("level", "")),
                                        str(args.get("note") or ""),
                                        args.get("flag_reasons"))
+            if name == "submit_join":
+                return self.submit_join(
+                    str(args.get("dataset", "")),
+                    args.get("master_columns") or [],
+                    args.get("columns") or [],
+                    str(args.get("reason") or ""),
+                    str(args.get("from_dataset") or ""),
+                    args.get("flag_reasons"))
             return f"unknown tool: {name}"
         except Exception as exc:  # noqa: BLE001 - surfaced, never a crash
             return f"tool {name} failed: {type(exc).__name__}: {exc}"
@@ -1258,6 +2080,390 @@ def explained_outcome(answer: dict[str, Any]) -> str:
         said += (f"; the best column to add is {best['column']}, which "
                  f"leaves {best['duplicates_left_if_added']} duplicate rows")
     return said
+
+
+# ---------------------------------------------------------------------------
+# the joins: submitted by the model, measured by the code
+# ---------------------------------------------------------------------------
+
+# The counts a join record keeps from ``key_tools.measure_link``.
+_JOIN_COUNT_FIELDS = (
+    "file_a", "files_a", "columns_a", "file_b", "columns_b", "names_differ",
+    "rows_a", "rows_b", "distinct_a", "distinct_b", "unique_a", "unique_b",
+    "rows_with_a_missing_key_value_a", "rows_with_a_missing_key_value_b",
+    "distinct_shared", "matched_rows_a", "unmatched_rows_a",
+    "matched_rows_b", "unmatched_rows_b", "columns", "cardinality")
+
+
+def _join_counts(measured: dict[str, Any]) -> dict[str, Any]:
+    """The counts of one join measurement, as the record keeps them."""
+    return {name: measured[name] for name in _JOIN_COUNT_FIELDS
+            if name in measured}
+
+
+def join_pairs(left, right) -> str:
+    """The pairs of a join: ``hhid pid = hhid line``, a name once when the
+    two sides share it."""
+    left = [str(c) for c in left or []]
+    right = [str(c) for c in right or []]
+    if left == right:
+        return " ".join(left)
+    return " ".join(left) + " = " + " ".join(right)
+
+
+def join_block(measured: dict[str, Any]) -> tuple[str, str]:
+    """(the status, the reason) of a measured block on one join, or ("", "").
+
+    Two of the measured blocks live here: an m:m join and a join whose
+    two sides share no value. The third, a column with fractional
+    values, stops the column before anything is measured.
+    """
+    if measured.get("cardinality") == "m:m":
+        return MANY_TO_MANY, ("neither side is unique on the join columns, "
+                              "so the join would be m:m and would invent "
+                              "rows")
+    if not measured.get("distinct_shared"):
+        return NO_OVERLAP, ("the two sides share no value of the join "
+                            "columns, so the join would match no row")
+    return "", ""
+
+
+def master_side_phrase(source: str, files, master: str = "") -> str:
+    """Where the master-side columns come from, in a few words."""
+    files = [str(name) for name in files or [] if name]
+    if len(files) > 1:
+        return (f"from {files[0]} with " + ", ".join(files[1:])
+                + " appended")
+    if source and master and source != master:
+        return f"from {source}, a U dataset the plan joins first"
+    return f"from {source or (files[0] if files else 'the master')}"
+
+
+def join_counts_sentence(dataset: str, source: str, files,
+                         measured: dict[str, Any]) -> str:
+    """The counts of one join measurement, in sentences. Counts only."""
+    files = [str(name) for name in files or [] if name] or [source]
+    side = (files[0] if len(files) == 1 else
+            files[0] + " with " + ", ".join(files[1:]) + " appended")
+
+    def unique(flag) -> str:
+        return "unique" if flag else "not unique"
+
+    rows_a, rows_b = int(measured.get("rows_a") or 0), \
+        int(measured.get("rows_b") or 0)
+    return (f"the master side, {side}, holds {rows_a} row(s) with "
+            f"{int(measured.get('distinct_a') or 0)} distinct "
+            f"combination(s), {unique(measured.get('unique_a'))}; {dataset} "
+            f"holds {rows_b} row(s) with "
+            f"{int(measured.get('distinct_b') or 0)}, "
+            f"{unique(measured.get('unique_b'))}. "
+            f"{int(measured.get('distinct_shared') or 0)} distinct "
+            f"combination(s) are on both sides: "
+            f"{int(measured.get('matched_rows_a') or 0)} of {rows_a} row(s) "
+            f"of the master side and {int(measured.get('matched_rows_b') or 0)}"
+            f" of {rows_b} row(s) of {dataset} find a partner.")
+
+
+def join_sentence(join: dict[str, Any], master: str = "") -> str:
+    """One accepted join as the reports say it: the pairs, where the
+    master side comes from, the measured cardinality, the counts and the
+    model's reason."""
+    measured = join.get("measured") or {}
+    said = (f"{join.get('dataset')} joins the master on "
+            f"{join_pairs(join.get('master_columns'), join.get('columns'))}, "
+            + master_side_phrase(join.get("from_dataset", ""),
+                                 join.get("master_side"), master)
+            + f", measured {join.get('cardinality')}: "
+            + join_counts_sentence(str(join.get("dataset")),
+                                   str(join.get("from_dataset") or ""),
+                                   join.get("master_side"), measured))
+    reason = str(join.get("reason") or "").strip().rstrip(".")
+    if reason:
+        said += f" The model's reason: {reason}."
+    return said
+
+
+# The advice a refusal ends with. It is for the model, not for the record.
+_REFUSAL_ADVICE = " Reason again from the names"
+
+
+def attempt_sentence(attempt: dict[str, Any]) -> str:
+    """One refused join attempt, with its measured reason."""
+    pairs = join_pairs(attempt.get("master_columns"), attempt.get("columns"))
+    source = attempt.get("from_dataset")
+    said = (pairs or "(no column)") + (f" from {source}" if source else "")
+    refusal = str(attempt.get("refusal") or "").strip()
+    refusal = refusal.split(": ", 1)[1] if refusal.startswith(
+        "submit_join refused") and ": " in refusal else refusal
+    refusal = refusal.split(_REFUSAL_ADVICE, 1)[0]
+    times = int(attempt.get("times") or 1)
+    return (said + " was refused" + (f" {times} times" if times > 1 else "")
+            + ": " + _first_line(refusal).rstrip("."))
+
+
+def distinct_attempts(attempts) -> list[dict[str, Any]]:
+    """The refused attempts, each distinct one once, with how many times.
+
+    A model that submits the same refused join again adds nothing to the
+    reason a person reads, only a count.
+    """
+    out: list[dict[str, Any]] = []
+    seen: dict[tuple, dict[str, Any]] = {}
+    for attempt in attempts or []:
+        here = (str(attempt.get("from_dataset") or ""),
+                tuple(attempt.get("master_columns") or []),
+                tuple(attempt.get("columns") or []),
+                str(attempt.get("status") or ""))
+        if here in seen:
+            seen[here]["times"] = int(seen[here].get("times") or 1) + 1
+            continue
+        entry = dict(attempt)
+        seen[here] = entry
+        out.append(entry)
+    return out
+
+
+def merge_rank(record: dict) -> tuple[int, int, str]:
+    """Coarsest level first, then the shortest key, then the file name.
+
+    The order matters because a 1:m step makes the running master repeat
+    its key. A household file merged onto a household master is 1:1 or
+    m:1 and changes nothing; the person roster then joins 1:m; the job
+    roster then joins 1:m on the deeper key the person roster brought
+    in. A lookup, a crosswalk or an aggregate table goes last: it joins
+    m:1 on a code the survey files bring in.
+    """
+    level = str(record.get("grain") or record.get("level") or "")
+    rank = (key_columns.LEVELS.index(level) if level in key_columns.LEVELS
+            else len(key_columns.LEVELS))
+    return rank, len(record.get("key") or []), str(record.get("dataset"))
+
+
+def names_after_join(columns, left, right) -> dict[str, str]:
+    """Each column of a U dataset, with the name the running master holds
+    it under after the merge of that dataset.
+
+    ``left`` and ``right`` are the join, paired by position: the running
+    master's columns and the U dataset's columns. A join column of the U
+    dataset takes the master's name. A column of the U dataset that has
+    one of those names already, and is not a join column, is dropped
+    before the merge, because the master's key column wins. It maps to
+    "": the running master does not hold it. Every other column keeps its
+    name. ``assembly.merge_details`` writes the rename and the drop of
+    the do-file with this rule, so the plan and Stata agree.
+    """
+    rename = {str(theirs): str(ours) for ours, theirs
+              in zip(left or [], right or []) if ours != theirs}
+    targets = set(rename.values())
+    return {str(column): (rename[str(column)] if str(column) in rename
+                          else "" if str(column) in targets
+                          else str(column))
+            for column in columns or []}
+
+
+def running_names(join: dict, held_as: dict[str, dict[str, str]]
+                  ) -> list[str]:
+    """The master columns of a join, in the names the running master holds.
+
+    A join can take its master columns from another U dataset, in that
+    dataset's own names. The merge of that dataset renamed its join
+    columns to the running master's names, so ``held_as[from_dataset]``
+    translates them (``names_after_join``). A column that merge dropped
+    gives "". The master and its slices keep their own names.
+    """
+    names = held_as.get(str(join.get("from_dataset") or "")) or {}
+    return [names.get(str(c), str(c)) for c in join.get("master_columns")
+            or []]
+
+
+def _m_to_m_reason(name: str, join: dict, own: list[str], left: list[str],
+                   counted_on: list[str], multiplied: list[str],
+                   running_key: list[str], running_unique: bool,
+                   stack: list[str]) -> str:
+    """Why one join would be m:m at its place, in the words of what decided.
+
+    The reason says "the running master repeats" only when a count showed
+    it: ``counted_on`` names the files whose rows were counted. When only
+    the key rule decides, the reason says that the plan cannot show that
+    the running master is unique on the columns, and why.
+    """
+    source = str(join.get("from_dataset") or "")
+    right = [str(c) for c in join.get("columns") or []]
+    said = (f"its join {join_pairs(own, right)} was measured "
+            f"{join.get('cardinality')} against {source}, but ")
+    held_here = ("" if left == own else
+                 f" (in the running master, {' '.join(left)})")
+    if counted_on:
+        files = (counted_on[0] if len(counted_on) == 1 else
+                 ", ".join(counted_on[:-1]) + " and " + counted_on[-1]
+                 + " together")
+        return (said + f"the running master repeats {' '.join(own)}"
+                f"{held_here}: a count of the rows of {files} shows it, and "
+                f"{name} repeats it too, so the join would be m:m and would "
+                "invent rows")
+    if multiplied:
+        why = (f" after {', '.join(multiplied)} joined 1:m: the running "
+               f"master then holds one row per row of {multiplied[-1]}, "
+               f"keyed on {' '.join(running_key)}")
+    else:
+        files = ("the master" if len(stack) < 2 else
+                 "the master and its appended slices")
+        why = (f": no count of the rows of {files} covers "
+               f"{' '.join(left)}, and the running master is keyed on "
+               f"{' '.join(running_key)}")
+    cover = (f", which {' '.join(left)} does not cover" if running_unique
+             else "; the plan cannot show that it is unique even on that "
+                  "key")
+    return (said + "the plan cannot show that the running master is unique "
+            f"on {' '.join(own)}{held_here}{why}{cover}. {name} repeats "
+            f"{' '.join(right)}, so the join could be m:m and would invent "
+            "rows")
+
+
+def place_joins(joins: dict[str, dict], records: dict[str, dict],
+                stack: list[str], running_key: list[str],
+                running_unique: bool,
+                columns: dict[str, list[str]] | None = None,
+                stack_unique=None
+                ) -> tuple[list[tuple[str, str]], dict[str, dict]]:
+    """(the joins in plan order with the cardinality each has there, the
+    joins that do not fit with their status and reason).
+
+    Every join is decided against the RUNNING master: the master after
+    the appends and after every join placed before it. ``running_key``
+    and ``running_unique`` describe it after the appends (the append key
+    and ``assembly._appended_is_unique``). A join whose master side comes
+    from another U dataset waits until that dataset is placed. Its master
+    columns are read in the names the running master holds them under
+    (``running_names``): the merge of that dataset renamed its own join
+    columns to the master's names.
+
+    The uniqueness of the master side is COUNTED when a count can show
+    it. Before any 1:m step, the running master holds the rows of the
+    stack of the master and its slices, so ``stack_unique(names)``
+    counts the stack on the running names. It gives None when a file of
+    the stack lacks one of them, and then a join from the stack keeps the
+    uniqueness submit_join measured. A 1:m step makes the running master
+    hold one row per row of that dataset. After it, and for a column no
+    file of the stack holds, only the key rule decides: the running
+    master is unique on the join columns when they cover its key, the
+    key of the last 1:m dataset in the master's names. A join that would
+    be m:m against the running master, and a join that waits for a
+    dataset the plan cannot place, do not fit. The reason says "repeats"
+    only when a count showed it. The order among the joins that fit is
+    ``merge_rank``. ``records`` are the key records by dataset.
+
+    ``columns`` gives the columns of each file of the stack and of each
+    U dataset. With it, a join whose master column the running master
+    does not hold at its place does not fit either: Stata would stop
+    with r(111) on it.
+    """
+    placed = set(stack)
+    running_key = list(running_key or [])
+    running_unique = bool(running_unique)
+    multiplied: list[str] = []
+    order: list[tuple[str, str]] = []
+    waiting = [name for name in joins]
+    why: dict[str, dict] = {}
+    # Each placed dataset: its own column -> the running master's name.
+    held_as: dict[str, dict[str, str]] = {}
+    held: set[str] | None = None
+    if columns is not None:
+        held = {str(c) for name in stack for c in columns.get(name) or []}
+    while waiting:
+        chosen = None
+        why = {}
+        for name in sorted(waiting, key=lambda n: merge_rank(
+                records.get(n) or {"dataset": n})):
+            join = joins[name]
+            source = str(join.get("from_dataset") or "")
+            own = list(join.get("master_columns") or [])
+            pairs = join_pairs(own, join.get("columns"))
+            if source not in placed:
+                pending = source not in joins
+                why[name] = {
+                    "status": JOIN_DOES_NOT_FIT,
+                    "waits_for": source if pending else "",
+                    "reason": (f"its join {pairs}"
+                               f" takes {' '.join(own)} from {source}, and "
+                               + (f"{source} has no join of its own"
+                                  if pending else
+                                  f"the plan cannot place {source} before "
+                                  "it"))}
+                continue
+            left = running_names(join, held_as)
+            if held is not None:
+                gone = [(mine, now) for mine, now in zip(own, left)
+                        if not now or now not in held]
+                if gone:
+                    why[name] = {
+                        "status": JOIN_DOES_NOT_FIT,
+                        "reason": (f"its join {pairs} takes "
+                                   f"{' '.join(own)} from {source}, but "
+                                   + "; ".join(
+                                       (f"the merge of {source} drops its "
+                                        f"column {mine}, because a join "
+                                        f"column of {source} takes the "
+                                        f"name {mine}" if not now else
+                                        f"the running master holds no "
+                                        f"column {now} at this step")
+                                       for mine, now in gone)
+                                   + ", so Stata would find no such column")}
+                    continue
+            measured = join.get("measured") or {}
+            using_unique = bool(measured.get("unique_b"))
+            # The files whose rows a count showed the master side on, and
+            # that count. None: no count decides, and the key rule does.
+            counted: bool | None = None
+            counted_on: list[str] = []
+            if not multiplied:
+                if stack_unique is not None:
+                    counted = stack_unique(list(left))
+                    counted_on = list(stack)
+                if counted is None and source in stack:
+                    counted = bool(measured.get("unique_a"))
+                    counted_on = [str(n) for n in join.get("master_side")
+                                  or [source]]
+            master_unique = (bool(counted) if counted is not None else
+                             running_unique
+                             and set(running_key) <= set(left))
+            word = key_tools.cardinality_word(master_unique, using_unique)
+            if word == "m:m":
+                why[name] = {
+                    "status": JOIN_DOES_NOT_FIT,
+                    "reason": _m_to_m_reason(
+                        name, join, own, left,
+                        counted_on if counted is not None else [],
+                        multiplied, running_key, running_unique, stack)}
+                continue
+            chosen = (name, word)
+            break
+        if chosen is None:
+            break
+        name, word = chosen
+        waiting.remove(name)
+        order.append(chosen)
+        placed.add(name)
+        join = joins[name]
+        right = [str(c) for c in join.get("columns") or []]
+        mapping = names_after_join(
+            columns.get(name) or right if columns is not None else right,
+            running_names(join, held_as), right)
+        held_as[name] = mapping
+        if held is not None:
+            held |= {now for now in mapping.values() if now}
+        if word == "1:m":
+            multiplied.append(name)
+            record = records.get(name) or {}
+            key = list(record.get("key") or right)
+            running_key = [mapping.get(column) or column for column in key]
+            running_unique = (bool(record.get("unique"))
+                              if record.get("key") else
+                              bool((join.get("measured") or {})
+                                   .get("unique_b")))
+    return order, {name: why.get(name, {
+        "status": JOIN_DOES_NOT_FIT,
+        "reason": "the plan could not place its join"}) for name in waiting}
 
 
 # ---------------------------------------------------------------------------
@@ -1639,8 +2845,11 @@ def view_line(entry: dict[str, Any], mark: str = "") -> str:
                  None: "no value"}[entry.get("whole_numbers")]
     else:
         whole = "text"
+    label = _cell(entry.get("label"))
+    if label and entry.get("label_mark"):
+        label += f" ({_cell(entry['label_mark'])})"
     parts = [_cell(entry["variable"]),
-             _cell(entry.get("label")) or "(no label)",
+             label or "(no label)",
              _cell(entry.get("storage_type")),
              whole,
              f"{entry.get('distinct', 0)} distinct",
@@ -1658,7 +2867,9 @@ def view_line(entry: dict[str, Any], mark: str = "") -> str:
 def variable_view_text(session: KeySession, dataset: str) -> list[str]:
     """The lines of one dataset's view: every variable, in file order."""
     lines = []
-    for entry in key_tools.variable_view(session.reader, dataset):
+    for entry in key_tools.variable_view(
+            session.reader, dataset,
+            proposed=session.proposed_labels.get(dataset)):
         mark = column_mark(session, dataset, entry["variable"])
         lines.append("  " + view_line(entry, mark))
     return lines
@@ -1693,45 +2904,125 @@ def opening_prompt(session: KeySession, survey_id: str) -> str:
         "or not | distinct count | missing count, then the categories its "
         "value labels define, then the flags the code reads and the block "
         "when a measured fact stops the variable. These are metadata and "
-        "counts. No data value is shown.",
+        "counts. No data value is shown. A label that only repeats the "
+        "variable name, and a category text that only repeats its code, "
+        "are shown as no label. A label marked \"" + PROPOSED_MARK + "\" "
+        "came from the survey's label proposals, not from the file.",
         "",
     ]
-    for name in session.datasets:
+    for name in session.work_order():
         frame = session.reader.frame(name)
         lines.append(f"{name}: {len(frame)} rows, {len(frame.columns)} "
                      "variables.")
         lines.append("  The classification says it is "
                      + key_columns.role_sentence(session.role(name)) + ".")
+        if session.master:
+            lines.append("  " + position_sentence(session, name))
         lines += variable_view_text(session, name)
         lines.append("")
+    order = session.work_order()
     lines += [
-        f"Caps: at most {session.max_measurements} key measurements for the "
-        "whole survey. Each measure_key and each explain_duplicates call "
-        "counts one. Measure, do not guess.",
+        f"Each dataset has its own share: at most "
+        f"{session.requests_per_dataset} model requests, "
+        f"{session.measurements_per_dataset} key measurements and "
+        f"{int(session.seconds_per_dataset)} seconds. Each measure_key and "
+        "each explain_duplicates call on a dataset counts one of its "
+        "measurements. When a share is spent, the session tells you to move "
+        "on. Measure, do not guess.",
         "",
-        "Call submit_universe for every dataset first. Then work dataset by "
-        "dataset, and give a reason with every measurement. Call submit_key "
-        "once per dataset, with a reason for each flagged column you keep, "
-        "and stop when every dataset is submitted."]
+        "Work dataset by dataset, in this order: " + ", ".join(order)
+        + ". Give a reason with every measurement. Call submit_key once per "
+          "dataset, with a reason for each flagged column you keep"
+        + (", and submit_join once per U dataset" if session.master else "")
+        + ".",
+        "",
+        f"Start with {order[0]} now: submit its identification universe and "
+        "test plan, then measure its key."
+        if order else ""]
     return "\n".join(lines)
 
 
-def nudge(session: KeySession) -> str:
-    """The next turn: what is still open."""
-    stop = session.budget_note()
-    if stop:
-        return stop
-    missing = [name for name in session.open_datasets()
-               if not session.has_universe(name)]
-    if missing:
-        return ("Still without an identification universe: "
-                + ", ".join(missing) + ". Call submit_universe for each of "
-                "them first, then measure keys inside it. A dataset with no "
-                "universe gets no key.")
-    return ("Still open: " + ", ".join(session.open_datasets())
-            + ". Measure the next key set of your plan, with a reason, then "
-              "call submit_key for each of them. Submit the best key you "
-              "have even when it leaves duplicates.")
+def position_sentence(session: KeySession, name: str) -> str:
+    """Where one dataset stands, as the prompt says it."""
+    where = session.position(name)
+    if where == MASTER_POSITION:
+        return "The classification marks it M, the master."
+    if where == APPENDED:
+        return ("It is a period slice of the master's module: the plan "
+                "appends it to the master, and it needs no join.")
+    return ("The classification marks it U: it must join the master, and "
+            "you submit its join with submit_join.")
+
+
+def focus_prompt(session: KeySession, name: str) -> str:
+    """The next turn in the focus of one dataset: what is still missing."""
+    lines = [f"Work on {name} now. " + position_sentence(session, name)
+             if session.master else f"Work on {name} now."]
+    if not session.has_universe(name):
+        lines.append("It has no identification universe yet. Call "
+                     "submit_universe for it with its test plan, then "
+                     "measure keys inside it.")
+    elif name not in session.submissions:
+        lines.append("Measure the next key set of its plan, with a reason, "
+                     "then call submit_key. Submit the best key you have "
+                     "even when it leaves duplicates.")
+    if session.needs_join(name) and not session.joined(name):
+        misfit = session.placement()[1].get(name)
+        if misfit:
+            lines.append("Its accepted join does not fit the plan: "
+                         + misfit["reason"] + ". Submit another join.")
+        else:
+            lines.append("Submit its join to the master with submit_join: "
+                         "the master's columns and its own columns that "
+                         "hold the same codes, by position."
+                         + session.suggestion_text(name))
+    lines.append(f"Its share has {session.share_left(name)} left.")
+    rest = [other for other in session.open_datasets() if other != name]
+    if rest:
+        lines.append("Still open after it: " + ", ".join(rest) + ".")
+    return "\n".join(lines)
+
+
+def extra_prompt(session: KeySession, name: str) -> str:
+    """The one more turn of a U dataset that has no join that fits.
+
+    It names the accepted join that does not fit, with the reason, and
+    each refused attempt with its measured reason, so the model reasons
+    again from what was measured. The code's suggestion is never one of
+    those joins (``suggestion_text``). Names, counts and the model's
+    words only.
+    """
+    misfit = session.placement()[1].get(name)
+    join = session.joins.get(name) if misfit else None
+    if join:
+        pairs = join_pairs(join.get("master_columns"), join.get("columns"))
+        accepted = (f"its accepted join, {pairs}, from "
+                    f"{join.get('from_dataset') or session.master}, does not "
+                    f"fit the plan: {misfit['reason']}.")
+    else:
+        accepted = "it has no accepted join to the master."
+    lines = [f"One more turn for {name}. Its share is spent, and "
+             + accepted]
+    attempts = distinct_attempts(session.join_attempts.get(name) or [])
+    if attempts:
+        lines.append("Each refused join attempt so far, with its measured "
+                     "reason:")
+        lines += [f"  {number}. {attempt_sentence(attempt)}."
+                  for number, attempt in enumerate(attempts, 1)]
+    elif join:
+        lines.append("No join of it was refused. The accepted join above is "
+                     "the only join submitted for it.")
+    else:
+        lines.append("No join of it was submitted yet.")
+    lines.append("Submit a join with submit_join: the master's columns and "
+                 f"the columns of {name} that hold the same codes, by "
+                 "position. The names may differ. The master side may be the "
+                 "master, a slice appended to it, or another U dataset named "
+                 "in from_dataset." + session.suggestion_text(name))
+    lines.append(f"When no join of {name} can hold, submit none: the plan "
+                 f"then names {name} as a dataset with no join, and a person "
+                 "sets it.")
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -1771,6 +3062,12 @@ def path_lines(record: dict | None) -> list[str]:
     lines = []
     for step in path:
         columns = " ".join(step.get("columns") or []) or "(no column)"
+        if "master_columns" in step:
+            # A join attempt: the master's columns, then the dataset's.
+            columns = (join_pairs(step.get("master_columns"),
+                                  step.get("columns")) or "(no column)")
+            if step.get("from_dataset"):
+                columns += f", from {step['from_dataset']}"
         line = (f"{step.get('step')}. {step.get('tool')} {columns}. "
                 f"Reason: {_sentence(step.get('reason') or NO_REASON)} "
                 f"Result: {_sentence(step.get('outcome'))}")
@@ -1830,6 +3127,44 @@ def universe_lines(record: dict | None) -> list[str]:
     return lines
 
 
+def join_lines(record: dict | None, master: str = "") -> list[str]:
+    """The join of one key record to the master, as plain text lines.
+
+    The master and a slice appended to it need no join. A U dataset shows
+    its accepted join, the master's columns = its columns, the measured
+    cardinality, the counts and the model's reason, or that it has none,
+    and each refused attempt with its measured reason. Names, counts and
+    the model's words only.
+    """
+    record = record or {}
+    position = record.get("position")
+    if position == MASTER_POSITION:
+        return ["The master: every U dataset joins it."]
+    if position == APPENDED:
+        return ["A period slice of the master's module: the plan appends "
+                "it, so it needs no join."]
+    if position != USED:
+        return []
+    lines = []
+    join = record.get("join")
+    if join:
+        lines.append(_sentence(join_sentence(join, master)))
+        for row in join.get("flags") or []:
+            lines.append("Flag: " + _flag_phrase(row) + ".")
+    elif record.get("join_problem"):
+        lines.append(f"No join that fits the plan: "
+                     f"{_sentence(record['join_problem'])}")
+    else:
+        lines.append("No join: the key agent submitted no join that the "
+                     "measurement accepts.")
+    attempts = distinct_attempts(record.get("join_attempts") or [])
+    if attempts:
+        lines.append("Refused join attempts:")
+        lines += [f"{number}. {_sentence(attempt_sentence(attempt))}"
+                  for number, attempt in enumerate(attempts, 1)]
+    return lines
+
+
 # ---------------------------------------------------------------------------
 # the session
 # ---------------------------------------------------------------------------
@@ -1860,13 +3195,26 @@ def _requests_of(runner) -> int:
 
 
 def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
-                  max_requests: int = MAX_REQUESTS,
-                  max_turns: int = MAX_TURNS,
+                  max_requests: int | None = None,
+                  max_turns: int | None = None,
                   overrides=None) -> dict[str, Any]:
     """One bounded session over every dataset of one survey.
 
     The caller builds the session first, because the runner needs the
     session's tools and its dispatch before the first request.
+
+    The session works dataset by dataset, in the work order: the master,
+    the slices appended to it, then the U datasets. Each turn has one
+    dataset in focus, and its requests, its seconds and the turn itself
+    go to that dataset's share. A dataset gets turns until it is done (a
+    key, and for a U dataset a join that fits the plan) or its share is
+    spent, and then the session moves on. So one hard dataset cannot
+    starve the others. After that, each U dataset with no join that fits
+    gets one more focused turn, with the measured reason of each failed
+    attempt (``extra_prompt``).
+
+    ``max_requests`` and ``max_turns`` are hard ceilings for the whole
+    session. None gives the worst case of the shares (``survey_caps``).
 
     ``overrides`` is the person's decisions, a set of (dataset, column)
     pairs the block on fractional values may not stop. None keeps the
@@ -1881,63 +3229,146 @@ def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
     datasets = session.datasets
     if overrides is not None:
         session.set_overrides(overrides)
-    session.requests_left = lambda: max_requests - _requests_of(runner)
+    caps = survey_caps(len(datasets), len(session.join_datasets()))
+    ceiling = (caps["worst_case_sends"] if max_requests is None
+               else int(max_requests))
+    turn_cap = caps["max_turns"] if max_turns is None else int(max_turns)
+    session.requests_left = lambda: ceiling - _requests_of(runner)
+    session.requests_used = lambda: _requests_of(runner)
     result: dict[str, Any] = {"survey": survey_id, "datasets": [],
                               "errors": [], "turns": 0, "requests": 0,
                               "measurements": 0, "seconds": 0.0,
-                              "stop_reason": "", "status": "done"}
+                              "stop_reason": "", "status": "done",
+                              "caps": dict(caps, request_ceiling=ceiling,
+                                           turn_cap=turn_cap),
+                              "extra_turns": []}
     if not datasets:
         result["stop_reason"] = "the survey holds no dataset"
         result["status"] = "no_datasets"
         return result
 
-    text = opening_prompt(session, survey_id or "this survey")
-    idle = 0
-    while True:
-        if session.all_submitted():
-            result["stop_reason"] = "every dataset has a key"
-            break
-        if result["turns"] >= max_turns:
-            result["stop_reason"] = f"the turn cap of {max_turns}"
-            break
-        if _requests_of(runner) >= max_requests:
-            result["stop_reason"] = (f"the model request cap of "
-                                     f"{max_requests}")
-            break
+    opening = opening_prompt(session, survey_id or "this survey")
+    # "note" is what the session tells the model when it moves on from a
+    # dataset whose share is spent. It opens the next turn.
+    state = {"first": True, "worked": False, "stop": "", "failed": False,
+             "note": ""}
+
+    def ceiling_reached() -> str:
+        if result["turns"] >= turn_cap:
+            return f"the turn cap of {turn_cap}"
+        if _requests_of(runner) >= ceiling:
+            return f"the model request cap of {ceiling}"
         if session.out_of_time():
-            result["stop_reason"] = (f"the time limit of "
-                                     f"{int(session.deadline_seconds)}s")
-            break
-        before = (len(session.submissions), session.measurement_count,
-                  session.universe_submissions)
+            return f"the time limit of {int(session.deadline_seconds)}s"
+        return ""
+
+    def turn(name: str, text: str, extra: bool = False) -> bool | None:
+        """One turn in the focus of ``name``. True when it did something,
+        False when it was idle, None when the model call failed."""
+        before = session.progress()
+        session.begin_turn(name)
         try:
             runner.run_turn(text)
         except Exception as exc:  # noqa: BLE001 - one row, never a crash
+            session.end_turn(extra)
             result["errors"].append(f"{type(exc).__name__}: {exc}")
-            result["stop_reason"] = "the model call failed"
-            break
+            state["stop"] = "the model call failed"
+            state["failed"] = True
+            return None
+        session.end_turn(extra)
         result["turns"] += 1
-        if (len(session.submissions), session.measurement_count,
-                session.universe_submissions) == before:
+        return session.progress() != before
+
+    last_call = False
+    for name in session.work_order():
+        idle = 0
+        while not session.done(name) and not state["stop"]:
+            if session.out_of_measurements():
+                if last_call:
+                    state["stop"] = (f"the measurement cap of "
+                                     f"{session.max_measurements}")
+                    break
+                # One last turn to collect the submissions, then stop.
+                last_call = True
+                text = session.budget_note()
+            else:
+                why = session.share_spent(name)
+                if why:
+                    session.spend[name]["stop"] = why
+                    state["note"] = session.move_on_note(name, why)
+                    break
+                text = opening if state["first"] else focus_prompt(session,
+                                                                   name)
+                if state["note"] and not state["first"]:
+                    text = state["note"] + "\n\n" + text
+                state["note"] = ""
+            stop = ceiling_reached()
+            if stop:
+                state["stop"] = stop
+                break
+            state["first"] = False
+            worked = turn(name, text)
+            if worked is None:
+                break
+            if worked:
+                idle = 0
+                state["worked"] = True
+                continue
             idle += 1
             if idle >= MAX_IDLE_TURNS:
-                result["stop_reason"] = ("the agent stopped measuring and "
-                                         "stopped submitting")
+                if not state["worked"]:
+                    state["stop"] = ("the agent stopped measuring and "
+                                     "stopped submitting")
+                else:
+                    session.spend[name]["stop"] = ("the agent stopped "
+                                                   "working on it")
                 break
-        else:
-            idle = 0
-        if session.out_of_measurements() and not session.all_submitted():
-            # One last turn to collect the submissions, then stop.
-            text = session.budget_note()
-            continue
-        text = nudge(session)
+        if state["stop"] or session.all_done():
+            break
 
+    # One more focused turn for each U dataset with no join that fits,
+    # with the measured reason of each failed attempt. It is skipped only
+    # when the model failed, stopped answering, or a ceiling was reached.
+    if not state["stop"] or state["stop"].startswith("the measurement cap"):
+        for name in session.join_datasets():
+            if session.joined(name, strict=True):
+                continue
+            stop = ceiling_reached()
+            if stop:
+                state["stop"] = stop
+                break
+            result["extra_turns"].append(name)
+            if turn(name, extra_prompt(session, name), extra=True) is None:
+                break
+
+    if session.all_done() and not session.unjoined():
+        result["stop_reason"] = ("every dataset has a key"
+                                 + (" and every U dataset a join"
+                                    if session.join_datasets() else ""))
+    elif state["stop"]:
+        result["stop_reason"] = state["stop"]
+    else:
+        result["stop_reason"] = "the share of every open dataset is spent"
+    misfits = session.placement()[1]
     for name in datasets:
         record = session.submissions.get(name)
         if record is None:
             record = session.unsolved_record(
-                name, "the agent did not submit a key for this dataset "
-                      f"({result['stop_reason']})")
+                name, "the agent did not submit a key for this dataset ("
+                      + (session.spend[name]["stop"]
+                         or result["stop_reason"]) + ")")
+        record = dict(record)
+        record["path"] = session.path_of(name)
+        record["share"] = dict(session.spend[name])
+        if session.master:
+            record["position"] = session.position(name)
+        if session.needs_join(name):
+            record["join"] = session.joins.get(name)
+            record["join_attempts"] = [
+                dict(attempt) for attempt in session.join_attempts.get(name)
+                or []]
+            if name in misfits:
+                record["join_problem"] = misfits[name]["reason"]
         result["datasets"].append(record)
     result["requests"] = _requests_of(runner)
     result["measurements"] = session.measurement_count
@@ -1949,8 +3380,13 @@ def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
         {"dataset": dataset, "column": column,
          "decision": key_columns.PERSON_DECISION}
         for dataset, column in sorted(session.overrides)]
+    result["joins"] = {name: dict(join)
+                       for name, join in session.joins.items()}
+    result["no_join"] = session.unjoined()
+    result["shares"] = {name: dict(spent)
+                        for name, spent in session.spend.items()}
     if result["errors"]:
         result["status"] = "failed"
-    elif any(not r["key"] for r in result["datasets"]):
+    elif any(not r["key"] for r in result["datasets"]) or result["no_join"]:
         result["status"] = "incomplete"
     return result

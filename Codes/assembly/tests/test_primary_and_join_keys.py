@@ -844,10 +844,12 @@ def build_refused_only(root: Path) -> Path:
 
 
 REFUSED_ANSWER = {"datasets": [
-    {"file": "extras.dta", "classification": "labor",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "extras.dta", "classification": "labor",
      "concepts": ["age", "wage payment", "an answer"],
      "note": "Extra answers."},
-    {"file": "persons.dta", "classification": "demog",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "persons.dta", "classification": "demog",
      "concepts": ["age", "household and person keys", "the roster"],
      "note": "The roster."}]}
 
@@ -909,9 +911,15 @@ class TestAStatusSaysWhatWasMeasured(unittest.TestCase):
         self.assertTrue(all(row["block"] for row in record["universe"]))
 
     def test_the_plan_says_why_and_claims_no_measurement(self):
-        gone = self.result["left_out"][0]
+        """CHANGED (2026-09-19, every U dataset needs a join). extras.dta
+        was left out with the status no_allowed_candidate. A U dataset is
+        never left out now: it has no join, the plan is incomplete, and
+        the reason carries the key status and why."""
+        self.assertEqual([], self.result["left_out"])
+        gone = self.result["no_join"][0]
         self.assertEqual("extras.dta", gone["dataset"])
-        self.assertEqual("no_allowed_candidate", gone["status"])
+        self.assertEqual("no_join", gone["status"])
+        self.assertIn("status no_allowed_candidate", gone["reason"])
         self.assertIn("refused as a key column before anything was measured",
                       gone["reason"])
         text = json.dumps(self.result) + (self.built["out"]
@@ -920,8 +928,11 @@ class TestAStatusSaysWhatWasMeasured(unittest.TestCase):
         self.assertNotIn("No unique ID key was found", text)
 
     def test_the_do_file_carries_the_same_status(self):
+        """CHANGED (2026-09-19). The line said "is left out of the plan";
+        it says "has no join", with the same key status."""
         text = Path(self.result["do_file"]).read_text()
-        self.assertIn("* extras.dta is left out of the plan, status "
+        self.assertIn("* NO JOIN. extras.dta has no join to the master, "
+                      "status no_join: its key step stopped with status "
                       "no_allowed_candidate", text)
 
     def test_an_agent_that_measured_nothing_says_so(self):
@@ -961,8 +972,13 @@ class TestAStatusSaysWhatWasMeasured(unittest.TestCase):
         record = next(k for k in built["result"]["keys"]
                       if k["dataset"] == lf.THA_CROSSWALK)
         self.assertEqual("candidates_measured_not_unique", record["status"])
-        gone = built["result"]["left_out"][0]
-        self.assertEqual("candidates_measured_not_unique", gone["status"])
+        # CHANGED (2026-09-19, every U dataset needs a join). The
+        # crosswalk was left out with the key status. It has no join now,
+        # and the no-join reason carries the key status and why.
+        gone = built["result"]["no_join"][0]
+        self.assertEqual("no_join", gone["status"])
+        self.assertIn("status candidates_measured_not_unique",
+                      gone["reason"])
         self.assertIn("none of them identifies its rows", gone["reason"])
 
     def test_the_old_words_are_read_as_what_they_meant(self):
@@ -1008,7 +1024,25 @@ class TestEveryManyToManyIsRefused(unittest.TestCase):
         self.assertIn("m:m", reason)
 
     def test_the_plan_never_makes_an_m_to_m_link(self):
+        """CHANGED (2026-09-19, the key agent decides each merge). The
+        test handed build_plan an m:m link, and the plan left the
+        crosswalk out. build_plan reads no link now: it reads the join
+        the key agent submitted. So the test holds the three places an
+        m:m join could enter: submit_join refuses it with its counts, an
+        m:m link handed to build_plan makes no step, and a key record
+        that carries an m:m join makes no step either: the plan names the
+        dataset in no_join."""
         result = self.built["result"]
+        session = self.built["session"]
+        answer = session.dispatch("submit_join", {
+            "dataset": lf.THA_CROSSWALK, "master_columns": ["cwd"],
+            "columns": ["subnatid2_prev"], "reason": "a wrong join"})
+        self.assertIn("submit_join refused the join", answer)
+        self.assertIn("m:m", answer)
+        self.assertEqual(["cwd"],
+                         session.joins[lf.THA_CROSSWALK]["master_columns"])
+        self.assertEqual(["subnatid2"],
+                         session.joins[lf.THA_CROSSWALK]["columns"])
         link = {"left_dataset": lf.THA_MASTER_FILE, "left_key": ["cwd"],
                 "right_dataset": lf.THA_CROSSWALK,
                 "right_key": ["subnatid2_prev"], "expected_cardinality": "",
@@ -1018,10 +1052,35 @@ class TestEveryManyToManyIsRefused(unittest.TestCase):
                 "measured": {}}
         classification = self.built["classification"]
         records = dc.collect_facts(self.built["stata"])
-        plan = assembly.build_plan(classification, result["keys"], records,
+        keys = json.loads(json.dumps(result["keys"]))
+        for record in keys:
+            if record["dataset"] == lf.THA_CROSSWALK:
+                record["join"] = None
+        plan = assembly.build_plan(classification, keys, records,
                                    self.reader, links=[link])
         self.assertEqual([], plan["steps"])
-        self.assertEqual("unsafe_many_to_many", plan["left_out"][0]["status"])
+        self.assertEqual([lf.THA_CROSSWALK],
+                         [g["dataset"] for g in plan["no_join"]])
+        found = key_tools.measure_link(self.reader, lf.THA_MASTER_FILE,
+                                       ["cwd"], lf.THA_CROSSWALK,
+                                       ["subnatid2_prev"])
+        for record in keys:
+            if record["dataset"] == lf.THA_CROSSWALK:
+                record["join"] = {
+                    "from_dataset": lf.THA_MASTER_FILE,
+                    "master_side": [lf.THA_MASTER_FILE],
+                    "master_columns": ["cwd"],
+                    "columns": ["subnatid2_prev"],
+                    "cardinality": found["cardinality"],
+                    "measured": key_agent._join_counts(found),
+                    "reason": "a forged record", "flags": []}
+        plan = assembly.build_plan(classification, keys, records,
+                                   self.reader)
+        self.assertEqual([], plan["steps"])
+        self.assertEqual([[lf.THA_CROSSWALK, "join_does_not_fit"]],
+                         [[g["dataset"], g["status"]]
+                          for g in plan["no_join"]])
+        self.assertIn("m:m", plan["no_join"][0]["reason"])
 
     def test_the_count_walk_refuses_an_m_to_m_step_with_two_names(self):
         """CHANGED. This was test_the_run_stops_an_m_to_m_step_with_two_
@@ -1230,17 +1289,31 @@ class TestTheLogicIsGeneral(unittest.TestCase):
         self.assertEqual(len(lf.alt_persons_frame()), counts["merge3"])
         self.assertEqual("assembled", self.result["status"])
 
-    def test_without_the_do_file_line_nothing_is_joined(self):
+    def test_without_the_do_file_line_the_model_joins_by_meaning(self):
+        """CHANGED (2026-09-19, the key agent decides each merge). This was
+        test_without_the_do_file_line_nothing_is_joined: without a
+        do-file line no rule could pair prov_code with subnatid1, and the
+        lookup was left out with needs_mapping_evidence. The model now
+        decides the join by meaning, and the code measures it. The
+        scripted agent pairs the two geography columns of its universes,
+        and the measurement accepts prov_code = subnatid1 as m:1. The
+        evidence is the model's reason, not a do-file line, and the code's
+        own link still says it found no evidence."""
         with tempfile.TemporaryDirectory() as tmp:
             built = assemble(Path(tmp),
                              lambda r: lf.build_alt(r, do_file=False),
                              lf.alt_stata_dir, lf.ALT_ANSWER)
         result = built["result"]
-        self.assertEqual([], result["steps"])
-        gone = result["left_out"][0]
-        self.assertEqual(lf.ALT_LOOKUP, gone["dataset"])
-        self.assertEqual("needs_mapping_evidence", gone["status"])
-        self.assertIn("no name, label or document", gone["reason"])
+        self.assertEqual([], result["no_join"])
+        step = step_of(result, lf.ALT_LOOKUP)
+        self.assertEqual(["prov_code"], step["left_key"])
+        self.assertEqual(["subnatid1"], step["right_key"])
+        self.assertEqual("m:1", step["expected"])
+        self.assertIn("the key agent's reason", step["link"]["evidence"])
+        self.assertNotIn("do-file", step["link"]["evidence"])
+        link = next(l for l in result["links"]
+                    if l["right_dataset"] == lf.ALT_LOOKUP)
+        self.assertEqual("needs_mapping_evidence", link["status"])
 
     def test_a_documented_link_whose_values_never_meet_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1253,8 +1326,14 @@ class TestTheLogicIsGeneral(unittest.TestCase):
 
             built = assemble(Path(tmp), build, lf.alt_stata_dir,
                              lf.ALT_ANSWER)
-        gone = built["result"]["left_out"][0]
-        self.assertEqual("no_value_overlap", gone["status"])
+        # CHANGED (2026-09-19, every U dataset needs a join). The lookup
+        # was left out with no_value_overlap. submit_join refuses the join
+        # with no_value_overlap now, and the plan names the lookup in
+        # no_join with that attempt.
+        gone = built["result"]["no_join"][0]
+        self.assertEqual("no_join", gone["status"])
+        self.assertEqual({"no_value_overlap"},
+                         {a["status"] for a in gone["attempts"]})
         self.assertEqual([], built["result"]["steps"])
 
     def test_the_decision_code_names_no_local_term(self):
@@ -1450,9 +1529,18 @@ class TestTheStructuralClassifications(unittest.TestCase):
                              lf.IND_ANSWER)
         result = built["result"]
         self.assertEqual([], result["steps"])
-        gone = result["left_out"][0]
+        # CHANGED (2026-09-19, every U dataset needs a join). The lookup
+        # was left out with its key status. The join the key agent
+        # submits repeats the code on both sides, so submit_join refuses
+        # it as m:m, and the plan names the lookup in no_join.
+        record = next(k for k in result["keys"]
+                      if k["dataset"] == lf.IND_LOOKUP)
+        self.assertEqual("candidates_measured_not_unique", record["status"])
+        gone = result["no_join"][0]
         self.assertEqual(lf.IND_LOOKUP, gone["dataset"])
-        self.assertEqual("candidates_measured_not_unique", gone["status"])
+        self.assertEqual("no_join", gone["status"])
+        self.assertIn("unsafe_many_to_many",
+                      {a["status"] for a in gone["attempts"]})
 
 
 # ---------------------------------------------------------------------------
@@ -1554,7 +1642,18 @@ class TestThePrepChatWithoutEvidence(unittest.TestCase):
     because no word list explained it. No hard veto names a province
     code, so a person may now join on it: the chat measures the join and
     asks before it writes. The test that proves it builds its own survey,
-    because the join it makes changes the plan the class shares."""
+    because the join it makes changes the plan the class shares.
+
+    CHANGED (2026-09-19, the key agent decides each merge). The model
+    now joins the crosswalk by meaning even without the do-file line. To
+    keep a plan the chat must complete, the scripted agent here submits
+    no join (``join=False``): the crosswalk has no join, and the plan is
+    incomplete. The chat then sets the join with set_assembly_step
+    restore, and the plan is complete."""
+
+    @staticmethod
+    def no_join(session):
+        return fakes.GreedySearch(session, join=False)
 
     @classmethod
     def setUpClass(cls):
@@ -1563,7 +1662,8 @@ class TestThePrepChatWithoutEvidence(unittest.TestCase):
         cls._tmp = tempfile.TemporaryDirectory()
         cls.built = assemble(Path(cls._tmp.name),
                              lambda r: lf.build_tha(r, do_file=False),
-                             lf.tha_stata_dir, lf.THA_ANSWER)
+                             lf.tha_stata_dir, lf.THA_ANSWER,
+                             runner=cls.no_join)
         cls.chat = prep_tools.PrepTools(cls.built["survey"],
                                         metadata_dir=cls.built["out"])
 
@@ -1571,12 +1671,18 @@ class TestThePrepChatWithoutEvidence(unittest.TestCase):
     def tearDownClass(cls):
         cls._tmp.cleanup()
 
-    def test_the_plan_says_the_crosswalk_needs_mapping_evidence(self):
+    def test_the_plan_says_the_crosswalk_has_no_join(self):
+        """CHANGED (2026-09-19). The crosswalk was in left_out with
+        needs_mapping_evidence. It is in no_join now, and the plan says it
+        is incomplete. The code's link still says what it found."""
         blob = json.loads(self.chat.read_assembly_plan().split("\n", 1)[1]
                           .rsplit("\n", 1)[0])
         self.assertEqual([], blob["steps"])
-        self.assertEqual("needs_mapping_evidence",
-                         blob["left_out"][0]["status"])
+        self.assertEqual([], blob["left_out"])
+        self.assertTrue(blob["incomplete"])
+        self.assertEqual([[lf.THA_CROSSWALK, "no_join"]],
+                         [[g["dataset"], g["status"]]
+                          for g in blob["no_join"]])
         self.assertEqual("needs_mapping_evidence", blob["links"][0]["status"])
         statuses = {k["dataset"]: k["status"] for k in blob["keys"]}
         self.assertEqual("unique_primary_key_found",
@@ -1595,7 +1701,8 @@ class TestThePrepChatWithoutEvidence(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             built = assemble(Path(tmp),
                              lambda r: lf.build_tha(r, do_file=False),
-                             lf.tha_stata_dir, lf.THA_ANSWER)
+                             lf.tha_stata_dir, lf.THA_ANSWER,
+                             runner=self.no_join)
             chat = prep_tools.PrepTools(built["survey"],
                                         metadata_dir=built["out"])
             keyboard = Keyboard("yes")
@@ -1606,10 +1713,18 @@ class TestThePrepChatWithoutEvidence(unittest.TestCase):
                 money = chat.set_assembly_step(
                     "restore", lf.THA_CROSSWALK, key=["weight"],
                     using_key=["subnatid2"], confirm=Keyboard("yes"))
+            blob = json.loads((built["out"]
+                               / assembly.JSON_NAME).read_text())
         self.assertIn("changed:", answer)
         self.assertIn("cwd = subnatid2", answer)
         self.assertEqual(1, len(keyboard.prompts))
         self.assertIn("weight is refused", money)
+        # New at 2026-09-19: the join completes the plan.
+        self.assertEqual([], blob["no_join"])
+        self.assertEqual("planned", blob["status"])
+        step = blob["steps"][0]
+        self.assertEqual(["cwd"], step["join"]["master_columns"])
+        self.assertEqual("m:1", step["join"]["cardinality"])
 
 
 class TestThePrepChatChangesATwoNameStep(unittest.TestCase):
@@ -2076,10 +2191,12 @@ def build_household_occupation(root: Path) -> Path:
 
 
 HOUSEHOLD_OCCUPATION_ANSWER = {"datasets": [
-    {"file": "hh.dta", "classification": "demog household-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "hh.dta", "classification": "demog household-only",
      "concepts": ["sampling design", "household keys"],
      "note": "One row per household."},
-    {"file": "persons.dta", "classification": "labor",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "persons.dta", "classification": "labor",
      "concepts": ["age", "occupation", "household and person keys"],
      "note": "Three persons per household."},
 ]}

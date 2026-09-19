@@ -1,14 +1,23 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["datasets"],
+  "required": [
+    "datasets"
+  ],
   "properties": {
     "datasets": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["file", "classification", "concepts", "note"],
+        "required": [
+          "file",
+          "classification",
+          "concepts",
+          "note",
+          "relevant",
+          "relevance_reason"
+        ],
         "properties": {
           "file": {
             "type": "string",
@@ -21,11 +30,21 @@
           "concepts": {
             "type": "array",
             "description": "about five GLD concepts the dataset holds",
-            "items": {"type": "string"}
+            "items": {
+              "type": "string"
+            }
           },
           "note": {
             "type": "string",
             "description": "one paragraph saying what the dataset holds, in GLD concepts"
+          },
+          "relevant": {
+            "type": "boolean",
+            "description": "true when a GLD variable can come from the dataset, or a merge needs it to join another relevant dataset; false otherwise"
+          },
+          "relevance_reason": {
+            "type": "string",
+            "description": "one line, drawn from what the dataset holds, saying why it is or is not relevant to GLD"
           }
         }
       }

@@ -253,3 +253,26 @@ def write(path: Path | str, items: list[dict]) -> dict:
     os.replace(temporary, target)
     return {"path": target, "labels": written, "datasets": datasets,
             "held_back": held, "replaced": replaced}
+
+
+def proposed_labels(folder: Path | str) -> dict[str, dict[str, str]]:
+    """{dataset file name: {variable: label}} of every label ``offer`` makes
+    from the reports in ``folder``, the prep folder.
+
+    The dataset classification and the key agent read these when the
+    variable and categories profile and the labels ran. Each one is a
+    label the file does not carry: a model proposal for a variable the
+    label check found with no label, or an exact recovery from a source
+    file. The callers show each one marked
+    category_labels.PROPOSED_MARK. Nothing is written.
+    """
+    folder = Path(folder)
+    if not folder.is_dir():
+        return {}
+    items, _ = offer(sorted(folder.rglob("document_label_proposals.json")),
+                     sorted(folder.rglob("variable_completeness.json")))
+    found: dict[str, dict[str, str]] = {}
+    for item in items:
+        dataset, variable = item["key"]
+        found.setdefault(str(dataset), {})[str(variable)] = str(item["label"])
+    return found

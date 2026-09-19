@@ -13,10 +13,17 @@ over-15 sample, ``january-only`` for a month slice. The words come from
 checks them against the file and counts every word the file does not
 hold, so a reader sees what the vocabulary is missing.
 
-The position says which dataset is the MASTER and which ones are used.
-The master is computed here, in code, and never asked of a model. The
-rule is Angelo's, it must give the same answer on every run, and a model
-cannot promise that. In order:
+The position says which dataset is the MASTER (M), which ones are used
+(U), and which ones are not relevant to GLD (X). The model says, for each
+dataset, whether it is relevant to GLD and why, from what the dataset
+holds: a dataset is not relevant when no GLD variable can come from it
+and no merge needs it to join another relevant dataset. The model's
+answer alone sets X. No word list and no rule in the code decides
+relevance. An X dataset gets no key search and is not merged.
+
+The master is computed here, in code, among the relevant datasets only,
+and never asked of a model. The rule is Angelo's, it must give the same
+answer on every run, and a model cannot promise that. In order:
 
   0. A survey file before a lookup, crosswalk or aggregate table, when
      the survey holds both kinds.
@@ -29,15 +36,23 @@ cannot promise that. In order:
   e. Then over-15 over under-15.
   f. Then the first file name, so the answer is stable.
 
-Exactly one dataset is the master. Every other row is U. The master's
-note ends with the rule that chose it, in plain words.
+Exactly one relevant dataset is the master, and every other relevant
+dataset is U. When no dataset is relevant there is no master and no
+plan. The master's note ends with the rule that chose it, in plain
+words, and an X dataset's note ends with the model's reason.
 
 ONE model call covers the whole survey, because a per-dataset call cannot
 see that two files are slices of one another. The payload carries, per
 dataset: the file name, the row count, the variable count, every variable
 name with its label, the number of categories of every categorical
 variable, and the profile's own facts about sampling variables, keys and
-a period variable. NO data value and no category value ever enters it.
+a period variable. A label that only repeats the variable name is sent
+as no label (category_labels.is_real_variable_label). When the variable
+and categories profile and the labels ran, a variable with no label in
+the file carries the proposed label, marked "proposed from the
+questionnaire, not in the file", and a categorical variable carries the
+texts of its value labels, without the ones that only repeat their own
+code. Value labels are metadata. NO data value ever enters the payload.
 ``payload_entry`` is an allow list, and a test greps the payload for two
 sentinels that sit in the fixture's data cells.
 
@@ -70,8 +85,8 @@ SCHEMA_PATH = HERE / "schemas" / "dataset-classification.schema.json"
 SYSTEM_SENTENCE = (
     "You read the metadata of one survey's datasets and return exactly "
     "one JSON object that matches the given schema, saying what each "
-    "dataset is and what it holds, for every file you were given and for "
-    "no other file."
+    "dataset is, what it holds and whether it is relevant to GLD, for "
+    "every file you were given and for no other file."
 )
 
 CACHE_NAME = "classification_answers.json"
@@ -86,6 +101,13 @@ MAX_NOTE_CHARS = 600
 # enough to put the whole run in review.
 MIN_CONCEPTS = 3
 MAX_CONCEPTS = 8
+# The value-label texts one categorical variable sends at most. A code
+# list of several hundred occupations would fill the call on its own.
+MAX_CATEGORY_TEXTS = 30
+# The position of a dataset the model found not relevant to GLD.
+NOT_RELEVANT = "X"
+NO_RELEVANT_SENTENCE = ("no dataset is relevant to GLD, so there is no "
+                        "master and no assembly plan")
 
 
 # ---------------------------------------------------------------------------
@@ -133,6 +155,8 @@ def render_vocabulary(vocabulary: dict[str, Any]) -> str:
         + ", ".join(vocabulary.get("structures") or []),
         f'two modules join with "{vocabulary["join"]}"',
         f"the whole string is at most {vocabulary['max_length']} characters",
+        "no word says whether a dataset is relevant to GLD: answer "
+        "relevant and relevance_reason from what the dataset holds",
     ]
     return "\n".join(f"- {line}" for line in lines)
 
@@ -155,7 +179,8 @@ def load_schema() -> dict[str, Any]:
 
 CLASSIFICATION_SCHEMA = load_schema()
 
-_ALLOWED_KEYS = {"file", "classification", "concepts", "note"}
+_ALLOWED_KEYS = {"file", "classification", "concepts", "note", "relevant",
+                 "relevance_reason"}
 
 
 def validate_classification(obj: Any) -> None:
@@ -174,10 +199,12 @@ def validate_classification(obj: Any) -> None:
         unknown = set(item) - _ALLOWED_KEYS
         if unknown:
             raise ValueError(f"unknown keys: {sorted(unknown)}")
-        for field in ("file", "classification", "note"):
+        for field in ("file", "classification", "note", "relevance_reason"):
             value = item.get(field)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{field} must be a non-empty string")
+        if not isinstance(item.get("relevant"), bool):
+            raise ValueError("relevant must be true or false")
         concepts = item.get("concepts")
         if not isinstance(concepts, list) or not concepts:
             raise ValueError("concepts must be a non-empty list")
@@ -259,7 +286,9 @@ def _flag(names: list[str], pattern: re.Pattern[str]) -> list[str]:
 
 
 def facts_from_profile_rows(file_name: str, rows: list[dict],
-                            constant_values: dict[str, Any] | None = None
+                            constant_values: dict[str, Any] | None = None,
+                            value_labels: dict[str, dict] | None = None,
+                            proposed: dict[str, str] | None = None
                             ) -> dict[str, Any]:
     """One dataset's record, from the profile rows python_profiles builds.
 
@@ -271,21 +300,43 @@ def facts_from_profile_rows(file_name: str, rows: list[dict],
     file. The profile leaves the min and the max of a constant column
     empty, and the append rule needs that one value to put january before
     february. The caller reads it; nothing else does.
+
+    A label that is empty or only repeats the variable name is no label.
+    ``proposed`` maps a variable name to the label the label proposals
+    supplied; it fills a variable with no label, and the column then
+    carries ``label_mark``. A proposal that only repeats the name fills
+    nothing. ``value_labels`` maps a variable name to its
+    value labels, {code: text}, from the file header. Given, each
+    categorical variable carries the texts, without the ones that only
+    repeat their own code. The codes stay here.
     """
     varprofile = str(CODES / "varprofile")
     if varprofile not in sys.path:
         sys.path.insert(0, varprofile)
+    import category_labels  # noqa: PLC0415
     from python_profiles import CATEGORICAL_TYPES  # noqa: PLC0415
 
     names = [str(row["variable"]) for row in rows]
     columns = []
     for row in rows:
-        entry: dict[str, Any] = {
-            "name": str(row["variable"]),
-            "label": str(row.get("variable_label") or ""),
-        }
+        name = str(row["variable"])
+        label = str(row.get("variable_label") or "")
+        if not category_labels.is_real_variable_label(name, label):
+            label = ""
+        entry: dict[str, Any] = {"name": name, "label": label}
+        said = str((proposed or {}).get(name) or "").strip()
+        # A proposal that only repeats the name is no label either.
+        if not label and category_labels.is_real_variable_label(name, said):
+            entry["label"] = said
+            entry["label_mark"] = category_labels.PROPOSED_MARK
         if row.get("rule_based_type") in CATEGORICAL_TYPES:
             entry["categories"] = int(row.get("distinct_nonmissing") or 0)
+            if value_labels is not None:
+                texts = category_texts(value_labels.get(name) or {})
+                entry["category_labels"] = texts[:MAX_CATEGORY_TEXTS]
+                if len(texts) > MAX_CATEGORY_TEXTS:
+                    entry["category_labels_cut"] = (len(texts)
+                                                    - MAX_CATEGORY_TEXTS)
         columns.append(entry)
 
     psu = _flag(names, PSU_NAMES)
@@ -349,12 +400,39 @@ def facts_from_profile_rows(file_name: str, rows: list[dict],
     }
 
 
-def collect_facts(stata_dir: Path | str) -> list[dict[str, Any]]:
+def category_texts(mapping: dict) -> list[str]:
+    """The texts of one variable's value labels, in code order, without
+    the ones that only repeat their own code. The codes are not returned.
+    """
+    varprofile = str(CODES / "varprofile")
+    if varprofile not in sys.path:
+        sys.path.insert(0, varprofile)
+    import category_labels  # noqa: PLC0415
+
+    texts: list[str] = []
+    for code, text in (mapping or {}).items():
+        said = " ".join(str("" if text is None else text).split())
+        if not said or category_labels.is_value_as_label(code, said):
+            continue
+        if said not in texts:
+            texts.append(said)
+    return texts
+
+
+def collect_facts(stata_dir: Path | str, *,
+                  proposed: dict[str, dict[str, str]] | None = None,
+                  categories: bool = False) -> list[dict[str, Any]]:
     """One record per .dta in the folder, in file name order.
 
     One read per dataset. The profile rows come from python_profiles,
-    the code behind the agent's variable_profile tool, so the facts here
-    and the facts that tool shows cannot disagree.
+    the code behind the agent's variable_profile tool and the profile
+    workbook, so the facts here and the facts that tool shows cannot
+    disagree.
+
+    ``proposed`` is {dataset file name: {variable: label}}, the labels
+    the label proposals supplied. ``categories`` adds the value-label
+    texts of each categorical variable. harmonization-prep passes both
+    when the variable and categories profile and the labels ran.
     """
     varprofile = str(CODES / "varprofile")
     if varprofile not in sys.path:
@@ -370,7 +448,11 @@ def collect_facts(stata_dir: Path | str) -> list[dict[str, Any]]:
             values = frame[name].dropna().unique()
             if len(values) == 1:
                 constants[name] = values[0]
-        records.append(facts_from_profile_rows(path.name, rows, constants))
+        value_labels = (dict(getattr(meta, "variable_value_labels", None)
+                             or {}) if categories else None)
+        records.append(facts_from_profile_rows(
+            path.name, rows, constants, value_labels=value_labels,
+            proposed=(proposed or {}).get(path.name)))
         del frame
     return records
 
@@ -383,7 +465,8 @@ def collect_facts(stata_dir: Path | str) -> list[dict[str, Any]]:
 # key here is the one place a leak can be introduced, so the boundary
 # test greps the built payload for the fixture's data sentinels.
 PAYLOAD_KEYS = ("file", "rows", "variables", "columns", "facts")
-PAYLOAD_COLUMN_KEYS = ("name", "label", "categories")
+PAYLOAD_COLUMN_KEYS = ("name", "label", "label_mark", "categories",
+                       "category_labels", "category_labels_cut")
 PAYLOAD_FACT_KEYS = ("has_psu", "has_strata", "has_weight",
                      "has_household_id", "has_person_id", "has_period",
                      "period_is_constant")
@@ -1016,6 +1099,7 @@ def classify(survey_id: str, records: list[dict[str, Any]], out_dir: Path,
         "own_words": [],
         "over_length": [],
         "dropped_variable_names": {},
+        "not_relevant": [],
         "cache_hits": 0,
         "errors": [],
     }
@@ -1082,8 +1166,11 @@ def classify(survey_id: str, records: list[dict[str, Any]], out_dir: Path,
             answer["note"], record["variable_names"], vocabulary)
         concepts, dropped_concepts = clean_concepts(
             answer["concepts"], record["variable_names"], vocabulary)
+        why, dropped_why = clean_note(
+            answer["relevance_reason"], record["variable_names"], vocabulary)
         dropped = dropped_note + [word for word in dropped_concepts
-                                  if word not in dropped_note]
+                                  + dropped_why if word not in dropped_note]
+        dropped = list(dict.fromkeys(dropped))
         entry = {
             "file": record["file"],
             "rows": record["rows"],
@@ -1096,13 +1183,22 @@ def classify(survey_id: str, records: list[dict[str, Any]], out_dir: Path,
             "note": note,
             "concepts": concepts,
             "dropped": dropped,
+            # The model's answer alone. No word and no rule changes it.
+            "relevant": answer["relevant"] is True,
+            "relevance_reason": why,
             **_entry_words(check, vocabulary),
         }
         entries.append(entry)
 
-    master, reason = choose_master(entries)
-    result["master"] = master
+    # The master rule runs over the relevant datasets only. An X dataset
+    # is never the master, and never U.
+    relevant = [entry for entry in entries if entry["relevant"]]
+    master, reason = choose_master(relevant)
+    result["master"] = master or None
     result["master_rule"] = reason
+    result["not_relevant"] = [
+        {"dataset": entry["file"], "reason": entry["relevance_reason"]}
+        for entry in entries if not entry["relevant"]]
 
     notes: list[str] = []
     extra: list[str] = []
@@ -1122,6 +1218,8 @@ def classify(survey_id: str, records: list[dict[str, Any]], out_dir: Path,
                          "characters the vocabulary allows.")
         if entry["file"] == master:
             parts.append(reason)
+        if not entry["relevant"]:
+            parts.append(not_relevant_sentence(entry["relevance_reason"]))
         notes.append(" ".join(parts).strip())
         if entry["dropped"]:
             result["dropped_variable_names"][entry["file"]] = entry["dropped"]
@@ -1133,12 +1231,17 @@ def classify(survey_id: str, records: list[dict[str, Any]], out_dir: Path,
         result["rows"].append({
             "dataset": entry["file"],
             "classification": entry["classification"],
-            "position": "M" if entry["file"] == master else "U",
+            "position": ("M" if entry["file"] == master else
+                         "U" if entry["relevant"] else NOT_RELEVANT),
+            "relevant": entry["relevant"],
+            "relevance_reason": entry["relevance_reason"],
             "note": position,
         })
     result["notes"] = notes + extra
     result["thin_concepts"] = [entry["file"] for entry in entries
                                if len(entry["concepts"]) < MIN_CONCEPTS]
+    if not relevant:
+        result["no_relevant_dataset"] = True
     result["attribution"] = adapter.attribution() \
         if hasattr(adapter, "attribution") else {}
     result["status"] = "classified"
@@ -1146,9 +1249,43 @@ def classify(survey_id: str, records: list[dict[str, Any]], out_dir: Path,
     return result
 
 
+def not_relevant_sentence(reason: str) -> str:
+    """The end of an X dataset's note: the model's reason, in one line."""
+    said = " ".join(str(reason or "").split()).rstrip(".")
+    return ("It is not relevant to GLD (X): "
+            + (said or "the model's reason held only raw variable names")
+            + ".")
+
+
+def relevant_datasets(classification: dict[str, Any] | None,
+                      names: list[str] | None = None) -> list[str]:
+    """The datasets the assembly works on: every one that is not X.
+
+    ``names`` are the datasets on disk. A dataset the classification does
+    not name is kept, so an older table without the relevance answer
+    leaves every dataset in.
+    """
+    rows = (classification or {}).get("rows") or []
+    excluded = {str(row.get("dataset")) for row in rows
+                if row.get("position") == NOT_RELEVANT}
+    if names is None:
+        names = [str(row.get("dataset")) for row in rows]
+    return [name for name in names if name not in excluded]
+
+
+def not_relevant(classification: dict[str, Any] | None) -> list[dict]:
+    """[{"dataset", "reason"}] for every X dataset, in table order."""
+    return [{"dataset": str(row.get("dataset")),
+             "reason": str(row.get("relevance_reason") or "")}
+            for row in (classification or {}).get("rows") or []
+            if row.get("position") == NOT_RELEVANT]
+
+
 def needs_review(result: dict[str, Any]) -> str:
     """Why a person should look at the table, or "" when nothing asks."""
     problems = []
+    if result.get("no_relevant_dataset"):
+        problems.append(NO_RELEVANT_SENTENCE)
     if result.get("own_words"):
         words = sorted({item["word"] for item in result["own_words"]})
         problems.append(f"{len(words)} word(s) outside the vocabulary: "
@@ -1171,7 +1308,7 @@ def needs_review(result: dict[str, Any]) -> str:
 
 COLUMNS = ["dataset", "classification", "position", "note"]
 JUSTIFY = {"position": "center", "note": "right"}
-POSITION_STYLES = {"M": "bold", "U": ""}
+POSITION_STYLES = {"M": "bold", "U": "", NOT_RELEVANT: "dim"}
 
 
 def render(result: dict[str, Any], ui: Any = None) -> None:
@@ -1206,9 +1343,12 @@ def _markdown(result: dict[str, Any]) -> str:
         "# Dataset classification",
         "",
         "One row per dataset. The position says which dataset is the "
-        "master (M) and which ones are used (U). The master is chosen by "
-        "a rule in the code, not by a model, so two runs on one survey "
-        "give the same answer.",
+        "master (M), which ones are used (U), and which ones are not "
+        "relevant to GLD (X). The model says whether a dataset is "
+        "relevant, and an X dataset's note gives its reason. X datasets "
+        "get no key search and are not merged. The master is chosen by a "
+        "rule in the code among the relevant datasets, not by a model, so "
+        "two runs on one survey give the same answer.",
         "",
         f"- Survey: `{result.get('survey')}`",
         f"- Status: `{result.get('status')}`",
@@ -1287,9 +1427,18 @@ def remove_stale_outputs(out_dir: Path) -> list[str]:
 
 
 def run(survey: Path, stata_dir: Path, out_dir: Path, adapter: Any,
-        vocabulary: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The whole step for one survey: classify, then write every output."""
-    records = collect_facts(stata_dir)
+        vocabulary: dict[str, Any] | None = None, *,
+        proposed: dict[str, dict[str, str]] | None = None,
+        categories: bool = False) -> dict[str, Any]:
+    """The whole step for one survey: classify, then write every output.
+
+    ``proposed`` and ``categories`` go to collect_facts. harmonization-prep
+    passes them when the variable and categories profile and the labels
+    ran, so the one model call reviews the datasets with the proposed
+    labels and the category texts.
+    """
+    records = collect_facts(stata_dir, proposed=proposed,
+                            categories=categories)
     result = classify(Path(survey).name, records, out_dir, adapter,
                       vocabulary=vocabulary)
     write_reports(result, out_dir)
@@ -1339,6 +1488,8 @@ def main() -> None:
     render(result)
     print(f"{result.get('survey')}: {result['status']}, "
           f"master {result.get('master') or '(none)'}")
+    if result.get("no_relevant_dataset"):
+        print(NO_RELEVANT_SENTENCE[0].upper() + NO_RELEVANT_SENTENCE[1:] + ".")
 
 
 if __name__ == "__main__":

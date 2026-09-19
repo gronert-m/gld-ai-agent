@@ -189,6 +189,11 @@ CODE_ITEM = ("codes.dta, key column code: flag, the label says it is an "
              "amount of money")
 AGENT_REASON = ("The model's reason: the scripted agent keeps it: the "
                 "measured key needs it to identify a row.")
+# The scripted agent's reason for each flagged column of the join it
+# submits. New at 2026-09-19: the key agent submits the join, so a
+# flagged join column carries the model's own reason for the flag.
+JOIN_REASON = ("The model's reason: the scripted agent joins on it: the "
+               "columns hold the same codes.")
 
 
 # ---------------------------------------------------------------------------
@@ -232,14 +237,17 @@ class TestThePipelinePanelsListTheFlags(unittest.TestCase):
             self.assertIn(assembly.FLAGS_HEAD, panel)
             self.assertIn(CODE_ITEM, text)
             self.assertIn(AGENT_REASON, text)
-            # The link carries the flag on both sides, with the model's
-            # universe reason.
+            # The join carries the flag on both sides, with the model's
+            # reason for it.
+            # CHANGED (2026-09-19). The code proposed the join as a link,
+            # so the panel gave the model's universe reason. The key agent
+            # submits the join now, and a flagged join column needs the
+            # model's own reason for the flag, so the panel gives that.
             for dataset in (lf.LNK_PERSONS, lf.LNK_CODES):
                 self.assertIn(f"{dataset}, join key column code of step 1: "
                               "flag, the label says it is an amount of "
                               "money", text)
-            self.assertIn("The model's universe reason: the label says "
-                          "area code", text)
+            self.assertIn(JOIN_REASON, text)
 
     def test_the_keep_question_lists_the_flags_of_its_step(self):
         printed = self.flagged["printed"]
@@ -408,28 +416,36 @@ class TestTheReportShowsTheWholePath(unittest.TestCase):
         self.assertEqual(["code"], [row["column"] for row in codes["flags"]])
         self.assertTrue(codes["flags"][0]["model_reason"])
 
-    def test_the_link_of_a_step_carries_its_flags(self):
+    def test_the_join_of_a_step_carries_its_flags(self):
+        """CHANGED (2026-09-19). The flags were in step["link"], with the
+        model's universe reason. A same-name join has no link now: the
+        step carries the join the key agent submitted, and its flags
+        carry the model's reason for each flag."""
         step = self.flagged["result"]["steps"][0]
         self.assertEqual([(lf.LNK_PERSONS, "code"), (lf.LNK_CODES, "code")],
                          [(row["dataset"], row["column"])
-                          for row in step["link"]["flags"]])
-        for row in step["link"]["flags"]:
-            self.assertTrue(row["universe_reason"])
+                          for row in step["join"]["flags"]])
+        for row in step["join"]["flags"]:
+            self.assertTrue(row["model_reason"])
 
-    def test_the_step_note_shows_the_flags_of_the_link(self):
+    def test_the_step_note_shows_the_flags_of_the_join(self):
+        """CHANGED (2026-09-19). The note gave the model's universe
+        reason, and gives the model's reason for the flag now."""
         notes = " ".join(self.flagged["result"]["notes"])
         self.assertIn("The join key carries flags, and a flag never stops "
                       "a join: code in persons.dta: the label says it is an "
                       "amount of money", notes)
-        self.assertIn("(the model's universe reason: the label says area "
-                      "code", notes)
+        self.assertIn("(the model's reason: the scripted agent joins on it",
+                      notes)
         md = (self.flagged["out"] / assembly.MD_NAME).read_text()
         self.assertIn("The join key carries flags", md)
 
-    def test_a_link_with_no_flag_adds_no_note(self):
-        """The direction that must not block correct work."""
+    def test_a_join_with_no_flag_adds_no_note(self):
+        """The direction that must not block correct work.
+
+        CHANGED (2026-09-19). It read step["link"]; it reads the join."""
         step = self.plain["result"]["steps"][0]
-        self.assertEqual([], step["link"]["flags"])
+        self.assertEqual([], step["join"]["flags"])
         self.assertNotIn("The join key carries flags",
                          " ".join(self.plain["result"]["notes"]))
 
@@ -470,8 +486,13 @@ SAME_NAME_ANSWER = af.USING_ONLY_ROWS_ANSWER
 
 class TestASameNameMergeWithNoSharedValueIsLeftOut(unittest.TestCase):
     """A same-name merge is measured before it becomes a step. When its
-    two sides share no value, the dataset is left out with the status
-    no_value_overlap, as a link is. A normal merge still plans."""
+    two sides share no value, the join is refused with the status
+    no_value_overlap, as a link is. A normal merge still plans.
+
+    CHANGED (2026-09-19, every U dataset needs a join). The dataset was
+    left out with no_value_overlap. The key agent submits the join now,
+    submit_join refuses it with no_value_overlap, and the plan names the
+    dataset in no_join with that attempt. The plan is incomplete."""
 
     def run_case(self, disjoint: bool) -> dict:
         tmp = tempfile.TemporaryDirectory()
@@ -485,15 +506,22 @@ class TestASameNameMergeWithNoSharedValueIsLeftOut(unittest.TestCase):
         result = self.run_case(disjoint=True)
         self.assertEqual("hh.dta", result["master"])
         self.assertEqual([], result["steps"])
-        self.assertEqual(1, len(result["left_out"]))
-        gone = result["left_out"][0]
+        self.assertEqual([], result["left_out"])
+        self.assertEqual(1, len(result["no_join"]))
+        gone = result["no_join"][0]
         self.assertEqual("persons.dta", gone["dataset"])
-        self.assertEqual(key_agent.NO_OVERLAP, gone["status"])
-        self.assertIn("the two sides share no value of it", gone["reason"])
-        self.assertIn("0 distinct values are on both sides", gone["reason"])
+        self.assertEqual(key_agent.NO_JOIN, gone["status"])
+        self.assertEqual({key_agent.NO_OVERLAP},
+                         {a["status"] for a in gone["attempts"]})
+        self.assertIn("the two sides share no value of the join columns",
+                      gone["reason"])
+        self.assertIn("0 distinct combination(s) are on both sides",
+                      gone["reason"])
+        self.assertEqual("incomplete", result["status"])
         text = Path(result["do_file"]).read_text()
-        self.assertIn("* persons.dta is left out of the plan, status "
-                      "no_value_overlap", text)
+        self.assertIn("* NO JOIN. persons.dta has no join to the master, "
+                      "status no_join", text)
+        self.assertIn("no_value_overlap", json.dumps(gone["attempts"]))
         self.assertNotIn("merge 1:m hhid", text)
 
     def test_a_normal_merge_still_plans(self):
@@ -599,7 +627,8 @@ def build_slices(root: Path, column: str, values, label: str) -> Path:
 
 
 SLICES_ANSWER = {"datasets": [
-    {"file": f"persons_{word}.dta", "classification": f"labor {word}-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": f"persons_{word}.dta", "classification": f"labor {word}-only",
      "concepts": ["labor status", "household and person keys"],
      "note": f"The labor module for {word}."}
     for word in ("february", "january")]}

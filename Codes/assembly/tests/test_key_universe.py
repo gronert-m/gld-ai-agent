@@ -752,9 +752,17 @@ class TestNoUniverseMeansNoKey(unittest.TestCase):
         self.assertEqual("unique_primary_key_found",
                          records[lf.THA_MASTER_FILE]["status"])
         # The report says so.
-        self.assertEqual([[lf.THA_CROSSWALK, "no_universe_from_model"]],
+        # CHANGED (2026-09-19, every U dataset needs a join). The crosswalk
+        # was left out with the status no_universe_from_model. A U dataset
+        # is never left out now: it has no join, the plan is incomplete,
+        # and its reason carries the key status.
+        self.assertEqual([], result["left_out"])
+        self.assertEqual([[lf.THA_CROSSWALK, "no_join"]],
                          [[g["dataset"], g["status"]]
-                          for g in result["left_out"]])
+                          for g in result["no_join"]])
+        self.assertIn("no_universe_from_model",
+                      result["no_join"][0]["reason"])
+        self.assertEqual("incomplete", result["status"])
         self.assertIn("status no_universe_from_model", text)
         self.assertEqual([lf.THA_CROSSWALK],
                          result["agent"]["no_universe_from_model"])
@@ -795,7 +803,14 @@ class TestNoUniverseMeansNoKey(unittest.TestCase):
     def test_a_link_column_outside_the_universe_never_joins(self):
         """The do-file maps cwd to subnatid2, but the model left cwd out
         of the survey file's universe. The link needs a universe column,
-        so the crosswalk is left out, and no rule fills in."""
+        so the crosswalk is not joined, and no rule fills in.
+
+        CHANGED (2026-09-19, every U dataset needs a join). The crosswalk
+        was left out with needs_mapping_evidence. The key agent submits
+        the join now. The scripted agent pairs the geography columns of
+        its universes, reg = subnatid2, which shares no value and is
+        refused. A join on cwd is refused because cwd is outside the
+        universe. The plan names the crosswalk in no_join."""
         universe = dict(THA_UNIVERSE)
         universe[lf.THA_MASTER_FILE] = [
             r for r in THA_UNIVERSE[lf.THA_MASTER_FILE]
@@ -807,9 +822,16 @@ class TestNoUniverseMeansNoKey(unittest.TestCase):
                                  session, universe=universe))
         result = built["result"]
         self.assertEqual([], result["steps"])
-        self.assertEqual("needs_mapping_evidence",
-                         result["left_out"][0]["status"])
+        self.assertEqual("no_join", result["no_join"][0]["status"])
+        self.assertEqual("incomplete", result["status"])
         self.assertNotIn("cwd", json.dumps(result["links"]))
+        self.assertNotIn('"cwd"', json.dumps(result["no_join"]))
+        answer = built["session"].dispatch("submit_join", {
+            "dataset": lf.THA_CROSSWALK, "master_columns": ["cwd"],
+            "columns": ["subnatid2"], "reason": "the do-file maps them"})
+        self.assertIn("cwd is refused", answer)
+        self.assertIn("not in the identification universe", answer)
+        self.assertNotIn(lf.THA_CROSSWALK, built["session"].joins)
 
 
 # ---------------------------------------------------------------------------

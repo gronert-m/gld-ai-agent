@@ -23,7 +23,12 @@ them.
 
 CHANGE AND WRITE. Each one prints the exact change and waits for the
 person at the keyboard to type yes. ``set_assembly_step`` changes a key,
-changes the order, drops a dataset from the plan or puts one back.
+changes the order, drops a dataset from the plan, which marks it X, or
+sets the join of a U dataset that has none: the master's columns in key
+and the dataset's columns in using_key. The join is measured first, and
+the plan is complete when every U dataset has one. It also puts back a
+dataset the classification marked X, not relevant to GLD, and the
+classification then shows it as U.
 ``set_merge_keep`` sets what one merge keeps: _merge == 3 alone, or with
 the rows of one side or both. ``write_assembly_do`` writes or refreshes
 assembly.do. Each panel, and the panel of ``run_assembly_do``, lists the
@@ -31,8 +36,10 @@ flagged key columns of the steps it approves, with the flag and the
 model's reason, so a flagged column in an accepted key is never hidden
 from the person.
 
-RUN IN STATA. ``run_assembly_do`` is the one place Stata runs. Behind one
-typed yes it runs assembly.do through the guard in ``stata_exec``, reads
+RUN IN STATA. ``run_assembly_do`` is the one place Stata runs. It does
+not run an incomplete plan: a U dataset with no join stops it before it
+asks. Behind one typed yes it runs assembly.do through the guard in
+``stata_exec``, reads
 the log, and answers with the _merge counts of each merge, the rows
 after each step, and whether the run succeeded. When every merge has a
 keep rule, Stata saves the assembled dataset in the survey's durable
@@ -125,12 +132,27 @@ THE TWO TABLES the prep run already wrote, and what they mean:
   chosen by a fixed rule in code, from the classification, and neither you
   nor the person in this chat can change it. Read the rule in the table's
   own master_rule field and quote it; do not offer to pick another master.
+  A dataset marked X is not relevant to GLD: the classification's model
+  found that no GLD variable can come from it and no merge needs it, and
+  its note gives the reason. An X dataset got no key search and is not
+  merged. restore in set_assembly_step puts it back as a merge step after
+  a typed yes, and the classification then shows it as U. Measure its key
+  with measure_key first.
 - The assembly plan (read_assembly_plan) is the ordered list of steps that
   turns the separate files into one dataset. An append adds the rows of a
-  period slice of the master's own module. A merge joins another dataset
-  on the columns both sides carry. Each step names its key and what it
-  expects to do to the row count: 1:1, m:1, 1:m, or rows add. A dataset
-  the plan could not join is in left_out with the reason.
+  period slice of the master's own module. A merge joins a U dataset on
+  its JOIN: the master's columns = the dataset's columns, which the key
+  agent's model submitted and the code measured with counts. Each step
+  names its key, its join with the model's reason, and what it expects
+  to do to the row count: 1:1, m:1, 1:m, or rows add. Every U dataset
+  must join the master. A U dataset with no join, or with a join that
+  does not fit the running master, is in no_join with the measured
+  reason, and the plan is INCOMPLETE: Stata does not run it. Set its
+  join: measure it with measure_link, then give it with set_assembly_step
+  restore, key for the master's columns and using_key for the dataset's
+  columns. A dataset the classification marked X is in not_relevant with
+  the model's reason; it was never planned. drop takes a dataset out of
+  the plan and marks it X, with the person's decision as the reason.
 
 THE KEY RULE. The code states it, and the key agent read the same rule:
 
@@ -266,7 +288,8 @@ the person the new counts and ask again what to keep."""
 # them out of build_plan's answer, and do_file_text and measure_plan
 # read them back under these names.
 PLAN_FIELDS = ("master", "master_key", "append_key", "steps", "left_out",
-               "reason", "shared_period_column", "period_order_read")
+               "reason", "shared_period_column", "period_order_read",
+               "not_relevant", "no_join")
 
 
 def plan_of(result: dict) -> dict:
@@ -274,6 +297,8 @@ def plan_of(result: dict) -> dict:
     plan = {name: result.get(name) for name in PLAN_FIELDS}
     plan["steps"] = list(plan.get("steps") or [])
     plan["left_out"] = list(plan.get("left_out") or [])
+    plan["not_relevant"] = list(plan.get("not_relevant") or [])
+    plan["no_join"] = list(plan.get("no_join") or [])
     plan["master_key"] = list(plan.get("master_key") or [])
     plan["append_key"] = list(plan.get("append_key") or [])
     return json.loads(json.dumps(plan, default=str))
@@ -602,10 +627,16 @@ class PrepTools:
             "rows": blob.get("rows") or [],
             "notes": blob.get("notes") or [],
             "words_outside_the_vocabulary": blob.get("own_words") or [],
+            "not_relevant_to_gld": [
+                {"dataset": gone.get("dataset"), "position": dc.NOT_RELEVANT,
+                 "reason": gone.get("reason")}
+                for gone in blob.get("not_relevant") or []],
             "review_reason": blob.get("review_reason") or "",
             "the_master_rule_is_fixed": (
-                "the code chooses the master from the classification. This "
-                "chat cannot change it."),
+                "the code chooses the master from the classification, among "
+                "the datasets relevant to GLD. This chat cannot change it. "
+                "An X dataset is not relevant to GLD; restore in "
+                "set_assembly_step puts one back, and it becomes U."),
         }
         return _capped(f'<report name="{dc.JSON_NAME}">\n'
                        + json.dumps(out, indent=2, default=str)
@@ -692,10 +723,28 @@ class PrepTools:
                      if name != "n"} or None,
                  "level": step.get("level"),
                  "reason": step.get("reason"),
+                 "join": ({name: (step.get("join") or {}).get(name)
+                           for name in ("from_dataset", "master_columns",
+                                        "columns", "cardinality", "reason",
+                                        "measured")}
+                          if step.get("join") else None),
                  "key_columns_stata_fixes":
                      [fix.get("column") for fix in step.get("fixes") or []]}
                 for step in blob.get("steps") or []],
+            "incomplete": bool(blob.get("no_join")),
+            "no_join": [
+                {"dataset": gone.get("dataset"),
+                 "status": gone.get("status"),
+                 "reason": gone.get("reason"),
+                 "said": assembly.no_join_sentence(gone)}
+                for gone in blob.get("no_join") or []],
             "left_out": blob.get("left_out") or [],
+            "not_relevant": [
+                {"dataset": gone.get("dataset"),
+                 "position": dc.NOT_RELEVANT,
+                 "reason": gone.get("reason"),
+                 "said": assembly.not_relevant_sentence(gone)}
+                for gone in blob.get("not_relevant") or []],
             "keys": [
                 {"dataset": record.get("dataset"),
                  "key": record.get("key") or [],
@@ -1109,24 +1158,44 @@ class PrepTools:
                             "are: " + ", ".join(by_input) + ".")
             steps.remove(step)
             _renumber(steps)
-            left_out.append({
+            # A relevant dataset is never left out of the plan: a person
+            # who drops it marks it not relevant to GLD (X), with this
+            # reason, and restore puts it back as U.
+            plan.setdefault("not_relevant", []).append({
                 "dataset": dataset,
                 "reason": "a person dropped it from the plan in the prep chat"})
-            return f"{dataset} is dropped from the plan", ""
+            return (f"{dataset} is dropped from the plan and marked not "
+                    "relevant to GLD (X)"), ""
         if action == "restore":
+            not_relevant = plan.setdefault("not_relevant", [])
+            no_join = plan.setdefault("no_join", [])
             gone = [entry for entry in left_out
                     if entry.get("dataset") == dataset]
-            if not gone:
-                return "", (f"{dataset} is not in left_out. The datasets left "
-                            "out are: "
+            outside = [entry for entry in not_relevant
+                       if entry.get("dataset") == dataset]
+            unjoined = [entry for entry in no_join
+                        if entry.get("dataset") == dataset]
+            if not gone and not outside and not unjoined:
+                return "", (f"{dataset} has no join to set and is not "
+                            "marked X. The datasets with no join are: "
                             + (", ".join(str(entry.get("dataset"))
-                                         for entry in left_out) or "(none)")
-                            + ".")
+                                         for entry in no_join + left_out)
+                               or "(none)")
+                            + ". The datasets not relevant to GLD (X) are: "
+                            + (", ".join(str(entry.get("dataset"))
+                                         for entry in not_relevant)
+                               or "(none)") + ".")
             if not key:
-                return "", ("restore needs the key the merge joins on. "
-                            "Measure it first with measure_key.")
+                return "", ("restore needs the join: key for the master's "
+                            "columns and, when the names differ, using_key "
+                            "for the columns of " + dataset + ". Measure it "
+                            "first with measure_link.")
             for entry in gone:
                 left_out.remove(entry)
+            for entry in outside:
+                not_relevant.remove(entry)
+            for entry in unjoined:
+                no_join.remove(entry)
             using = list(using_key or key)
             step = {
                 "n": len(steps) + 1,
@@ -1145,10 +1214,28 @@ class PrepTools:
                 step["link"] = {"left_key": list(key), "right_key": using,
                                 "evidence": "a person set this key in the "
                                             "prep chat"}
+            if outside:
+                step["reason"] = ("a person put it back into the plan in the "
+                                  "prep chat, on the key " + " ".join(key)
+                                  + "; the classification had marked it not "
+                                  "relevant to GLD (X)")
+            step["join"] = {"master_columns": list(key),
+                            "columns": list(using),
+                            "reason": "a person set this join in the prep "
+                                      "chat"}
             steps.append(step)
             _renumber(steps)
-            return (f"{dataset} goes back into the plan as step "
-                    f"{len(steps)}, joined on {assembly.key_cell(step)}"), ""
+            said = (f"{dataset} goes back into the plan as step "
+                    f"{len(steps)}, joined on {assembly.key_cell(step)}")
+            if unjoined:
+                said = (f"{dataset} gets its join, "
+                        f"{assembly.key_cell(step)}, as step {len(steps)}")
+            if outside:
+                said += (". The classification marked it not relevant to "
+                         "GLD (X): " + " ".join(str(outside[0].get("reason")
+                                                    or "").split()).rstrip(".")
+                         + ". It becomes U in the dataset classification")
+            return said, ""
         return "", ("action must be one of " + ", ".join(ACTIONS) + ".")
 
     def set_assembly_step(self, action: str = "", dataset: str = "",
@@ -1255,6 +1342,8 @@ class PrepTools:
         problem = self._unique_side_problem(plan, action, dataset)
         if problem:
             return problem
+        if action in ("restore", "set_key"):
+            self._measure_join(plan, dataset)
         # A keep rule was typed against the counts of the old plan, and a
         # changed plan changes those counts. Every rule is cleared, and
         # the person types them again after the next Stata run.
@@ -1283,6 +1372,18 @@ class PrepTools:
         for gone in plan["left_out"]:
             lines.append(f"    -  {gone['dataset']} is left out: "
                          f"{gone['reason']}")
+        for gone in plan.get("no_join") or []:
+            lines.append(f"    -  {gone['dataset']} has no join yet: "
+                         f"{gone.get('reason')}")
+        for gone in plan.get("not_relevant") or []:
+            lines.append("    -  " + assembly.not_relevant_sentence(gone))
+        if plan.get("no_join"):
+            lines += ["", "  The plan stays incomplete after this change: "
+                      + assembly.incomplete_text(plan) + ". Stata does not "
+                      "run it until each has a join."]
+        elif plan_of(result).get("no_join"):
+            lines += ["", "  After this change every relevant dataset has a "
+                      "join, and the plan is complete."]
         repeats = [step for step in plan["steps"]
                    if step.get("operation") == "append"
                    and step.get("duplicates_on_the_key")]
@@ -1310,9 +1411,18 @@ class PrepTools:
                       "  The keep rules of step(s) "
                       + ", ".join(str(n) for n in cleared) + " are cleared, "
                       "because the counts they were chosen from change."]
+        restores_x = action == "restore" and any(
+            str(gone.get("dataset")) == dataset
+            for gone in plan_of(result).get("not_relevant") or [])
+        drops_x = action == "drop"
         lines += ["",
                   f"  {assembly.JSON_NAME} and {assembly.MD_NAME} are "
-                  "rewritten. Stata does not run, no dataset is written, and "
+                  "rewritten"
+                  + (f", and so are {dc.JSON_NAME} and {dc.MD_NAME}, where "
+                     f"{dataset} becomes U" if restores_x else
+                     f", and so are {dc.JSON_NAME} and {dc.MD_NAME}, where "
+                     f"{dataset} becomes X" if drops_x else "")
+                  + ". Stata does not run, no dataset is written, and "
                   f"{assembly.DO_NAME} is not rewritten either."]
 
         if not ui.gate_confirm("change the assembly plan", lines, confirm):
@@ -1320,13 +1430,26 @@ class PrepTools:
             return ("the person at the keyboard did not confirm; nothing "
                     "changed.")
 
+        before_x = {str(gone.get("dataset")) for gone in
+                    plan_of(result).get("not_relevant") or []}
+        after_x = {str(gone.get("dataset")) for gone in plan["not_relevant"]}
+        was_x = before_x - after_x
+        now_x = after_x - before_x
         for name in PLAN_FIELDS:
             result[name] = plan[name]
+        result["incomplete"] = bool(plan.get("no_join"))
+        if was_x:
+            self._make_used(was_x)
+        if now_x:
+            self._make_not_relevant(now_x)
         rows, notes = assembly.screen(plan, None, result.get("keys") or [])
         result["rows"] = rows
         result["notes"] = notes
-        result["status"] = "planned" if plan["steps"] else "no_plan"
-        result["stata"] = {"status": "not run since the plan changed",
+        result["status"] = ("incomplete" if plan.get("no_join") else
+                            "planned" if plan["steps"] else "no_plan")
+        result["stata"] = {"status": ("not_run_incomplete"
+                                      if plan.get("no_join") else
+                                      "not run since the plan changed"),
                            "check_run": None, "final_run": None}
         result["saved"] = ""
         result["review_reason"] = assembly.needs_review(result)
@@ -1365,6 +1488,134 @@ class PrepTools:
                 + (" The keep rules were cleared; set them again with "
                    "set_merge_keep after the next Stata run." if cleared
                    else ""))
+
+    def _make_used(self, datasets: set[str]) -> None:
+        """Mark datasets the classification had as X used (U), on disk.
+
+        Called after the typed yes of a restore. The row keeps the
+        model's reason, and its note says a person put it back. The master
+        does not change: the master rule chose it among the relevant
+        datasets, and a restored dataset joins onto it.
+        """
+        blob, _ = self._load_report(dc.JSON_NAME)
+        if not blob:
+            return
+        notes = list(blob.get("notes") or [])
+        for row in blob.get("rows") or []:
+            if str(row.get("dataset")) not in datasets:
+                continue
+            row["position"] = "U"
+            row["relevant"] = True
+            row["restored_by_person"] = True
+            said = (f"A person put {row.get('dataset')} back into the plan "
+                    "in the prep chat, so it is used (U).")
+            number = row.get("note")
+            if isinstance(number, int) and 0 < number <= len(notes):
+                notes[number - 1] = f"{notes[number - 1]} {said}".strip()
+            else:
+                notes.append(said)
+                row["note"] = len(notes)
+        blob["notes"] = notes
+        blob["not_relevant"] = [gone for gone in blob.get("not_relevant") or []
+                                if str(gone.get("dataset")) not in datasets]
+        if blob.get("rows") and any(row.get("position") != dc.NOT_RELEVANT
+                                    for row in blob["rows"]):
+            blob.pop("no_relevant_dataset", None)
+        blob["review_reason"] = dc.needs_review(blob)
+        try:
+            dc.write_reports(blob, self.prep_dir)
+        except OSError:
+            return
+        self._roles_cache = None
+
+    def _make_not_relevant(self, datasets: set[str]) -> None:
+        """Mark datasets a person dropped as not relevant (X), on disk.
+
+        Called after the typed yes of a drop. The row says a person
+        dropped it, and the classification lists it with that reason.
+        The master does not change: a person cannot drop the master.
+        """
+        blob, _ = self._load_report(dc.JSON_NAME)
+        if not blob:
+            return
+        reason = "a person dropped it from the plan in the prep chat"
+        notes = list(blob.get("notes") or [])
+        listed = {str(gone.get("dataset"))
+                  for gone in blob.get("not_relevant") or []}
+        for row in blob.get("rows") or []:
+            name = str(row.get("dataset"))
+            if name not in datasets or row.get("position") == "M":
+                continue
+            row["position"] = dc.NOT_RELEVANT
+            row["relevant"] = False
+            row["relevance_reason"] = reason
+            row["dropped_by_person"] = True
+            said = (f"A person dropped {name} from the plan in the prep "
+                    "chat, so it is not relevant to GLD (X).")
+            number = row.get("note")
+            if isinstance(number, int) and 0 < number <= len(notes):
+                notes[number - 1] = f"{notes[number - 1]} {said}".strip()
+            else:
+                notes.append(said)
+                row["note"] = len(notes)
+            if name not in listed:
+                blob.setdefault("not_relevant", []).append(
+                    {"dataset": name, "reason": reason})
+        blob["notes"] = notes
+        blob["review_reason"] = dc.needs_review(blob)
+        try:
+            dc.write_reports(blob, self.prep_dir)
+        except OSError:
+            return
+        self._roles_cache = None
+
+    def _measure_join(self, plan: dict, dataset: str) -> None:
+        """Measure the join of one merge step, as the key agent's joins are.
+
+        The master side is the first dataset of the plan, before the
+        step, that holds every master column: the master with its
+        appended slices, or an earlier merged dataset. Counts only.
+        """
+        step = next((one for one in plan.get("steps") or []
+                     if one.get("input") == dataset
+                     and one.get("operation") == "merge"), None)
+        if step is None:
+            return
+        left, right = assembly.step_keys(step)
+        reader = self.reader()
+        master = str(plan.get("master") or "")
+        stack = [master] + [one["input"] for one in plan.get("steps") or []
+                            if one.get("operation") == "append"]
+        earlier = [one["input"] for one in plan.get("steps") or []
+                   if one.get("operation") == "merge"
+                   and one["n"] < step["n"]]
+
+        def holds(name: str) -> bool:
+            try:
+                present = dict(reader.columns(name))
+            except Exception:  # noqa: BLE001 - a file Stata will report
+                return False
+            return all(column in present for column in left)
+
+        files = [name for name in stack if name and holds(name)]
+        source = master
+        if not files:
+            source = next((name for name in earlier if holds(name)), "")
+            files = [source] if source else []
+        if not files:
+            return
+        try:
+            measured = key_tools.measure_link(reader, files, left, dataset,
+                                              right)
+        except (KeyError, ValueError):
+            return
+        join = dict(step.get("join") or {})
+        join.update({"from_dataset": source, "master_side": files,
+                     "master_columns": list(left), "columns": list(right),
+                     "cardinality": measured["cardinality"],
+                     "measured": key_agent._join_counts(measured)})
+        join.setdefault("reason", "a person set this join in the prep chat")
+        step["join"] = join
 
     def _change_flag_lines(self, result: dict, plan: dict, action: str,
                            dataset: str, columns: list[str],
@@ -1734,6 +1985,14 @@ class PrepTools:
             return (problem + " Run harmonization-prep first, so the "
                     "assembly plan exists, then write assembly.do.")
         plan = plan_of(result)
+        if plan.get("no_join"):
+            return ("the plan is incomplete: "
+                    + assembly.incomplete_text(plan) + " ("
+                    + ", ".join(str(gone.get("dataset"))
+                                for gone in plan["no_join"])
+                    + "). Stata does not run an incomplete plan, so nothing "
+                    "ran. Measure each join with measure_link, then set it "
+                    "with set_assembly_step restore, key and using_key.")
         if not plan.get("steps"):
             return ("the plan holds no step, so assembly.do assembles "
                     "nothing and there is nothing to run. "
@@ -2087,8 +2346,9 @@ def tool_schemas() -> list[dict]:
             "name": "read_assembly_plan",
             "description": (
                 "Read the assembly plan: the ordered appends and merges, "
-                "the key and the expected cardinality of each step, the "
-                "datasets left out with their reason, the measured key of "
+                "the key, the join and the expected cardinality of each "
+                "step, the U datasets with no join and their measured "
+                "reason (the plan is then incomplete), the measured key of "
                 "every dataset, and whether assembly.do and the assembled "
                 "dataset still match the plan."),
             "input_schema": {"type": "object", "properties": {},
@@ -2212,8 +2472,11 @@ def tool_schemas() -> list[dict]:
             "description": (
                 "Change the assembly plan: set_key changes the key of one "
                 "step, set_order moves a step to another position, drop "
-                "takes a dataset out of the plan, and restore puts a "
-                "left-out dataset back. The changed plan is measured first "
+                "takes a dataset out of the plan and marks it X (not "
+                "relevant to GLD), and restore sets the join of a U dataset "
+                "that has none (key for the master's columns, using_key for "
+                "the dataset's), or puts back a dataset marked X, which then "
+                "becomes U. The changed plan is measured first "
                 "with counts only, every cardinality is measured again, and "
                 "a change that makes any join m:m is refused. A change "
                 "clears the keep rules. The person at the keyboard sees the "

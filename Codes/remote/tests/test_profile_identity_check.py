@@ -283,14 +283,9 @@ def test_mailbox_timeout_reports_the_diagnostic_budget(survey, tmp_path, monkeyp
     assert "180s" in status["error"]
 
 
-# CHANGED (2026-09-18, no workbook). Was
-# test_profiles_only_is_allowed_for_prep_and_not_other_commands, which
-# required the flag for prep. --profiles-only left prep with the workbook
-# step, so no command admits it now.
-def test_profiles_only_is_allowed_for_no_command():
-    for command in ("harmonization-prep", "harmonization-readiness"):
-        assert "--profiles-only" not in watcher._allowed_flags({"command": command})
-    assert "--no-labels" in watcher._allowed_flags({"command": "harmonization-prep"})
+def test_profiles_only_is_allowed_for_prep_and_not_other_commands():
+    assert "--profiles-only" in watcher._allowed_flags({"command": "harmonization-prep"})
+    assert "--profiles-only" not in watcher._allowed_flags({"command": "harmonization-readiness"})
 
 
 @pytest.mark.parametrize("args", [[], ["--dataset=x.dta"], ["--dataset=../x.dta", "--variable=x"],

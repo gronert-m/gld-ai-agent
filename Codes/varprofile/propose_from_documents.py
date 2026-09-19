@@ -27,10 +27,18 @@ no-fabrication rules. No personal API key is read. Certainty is binary on
 purpose: a label is ``sure`` when the document states it plainly, and
 ``unsure`` otherwise. There is no numeric score.
 
-Model calls are billable. The readiness pipeline runs this step after the
-person types yes to its one billable-steps question, or without asking when
---docs-live is given. This command line is for the person who runs the step
-by hand:
+What the model gets, per call: the survey and dataset name, the counts of
+variables and documents in the call, and for each variable that needs a
+label its name, its status, its current label and up to 40 distinct
+observed values from the data (VALUE_SAMPLE, the smallest first). The
+call also holds the excerpts of the survey's ranked documents. The
+observed values are data values. The owner keeps them in the packet (2026-09-19), and every
+text that asks for the consent names them.
+
+Model calls are billable. harmonization-prep runs this step after the yes
+to its profile question, after the yes at its label gate, or without asking
+when --profile or --labels-live is given. This command line is for the
+person who runs the step by hand, and running it is the consent:
 
     python3 propose_from_documents.py <survey folder> \\
         --completeness-json <.../variable_completeness.json> [--out DIR]
@@ -307,6 +315,10 @@ def unresolved_records(summary: dict) -> list[dict]:
 
 
 def _variable_block(record: dict) -> dict:
+    # observed_values are data values. The owner decided on 2026-09-19 to
+    # keep them here and to say so: the profile question, the label gate,
+    # the flags, SECURITY.md and the READMEs name them. A change here must
+    # change those texts too (test_profile_question_and_gate.py).
     return {
         "variable": record["variable"],
         "missing": record["status"],

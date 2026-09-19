@@ -25,6 +25,21 @@ CHANGED, for the 2026-09-18 flags. At 6fa9853 a flagged column was a
 vetoed column, and the scripted agent never saw it among the usable
 columns. Now the usable columns hold it, so the default order puts it
 last. On the fixtures the plans are the plans of 6fa9853.
+
+CHANGED, for the 2026-09-19 joins. The model now decides each merge:
+every U dataset needs a join to the master, submitted with submit_join.
+``careful_joins`` is what the scripted agent tries, in order: the code's
+suggestion, then pairs by the ROLES the scripted agent itself gave the
+columns in its universes (a household serial meets a household serial,
+a person line meets a person line, a geography code meets a geography
+code), the dataset that brings the most pairs first. The measurement
+decides: a refused join is on the path with its measured reason, and
+the agent tries the next one. Like the careful reader, this is TEST DATA
+that stands where the model stands. The decision code holds no such
+list. ``GreedySearch`` submits the keys of every open dataset first and
+then the joins, so a job file sees the person roster's key. With
+``focused=True`` it works only on the dataset the session has in focus,
+as a model that follows the session's order does.
 """
 from __future__ import annotations
 
@@ -129,6 +144,72 @@ def careful_universe(session, dataset: str) -> list[dict]:
     return out
 
 
+def careful_joins(session, dataset: str, limit: int = 8) -> list[dict]:
+    """The joins a careful reader tries for one U dataset, in order.
+
+    The code's suggestion first. Then, for each dataset that can bring
+    master-side columns (the master, then the other datasets with a
+    universe), each column of this dataset's key, or of its universe when
+    it has no unique key, pairs with the columns of the same role in that
+    dataset's universe. The dataset with the most pairs comes first, and
+    the master breaks a tie. Every combination of partners is one try.
+    Names and roles only: the scripted agent reads what the model reads.
+    """
+    tries: list[dict] = []
+
+    def add(source, left, right, reason):
+        entry = {"from_dataset": source, "master_columns": list(left),
+                 "columns": list(right), "reason": reason}
+        same = [(t["from_dataset"], t["master_columns"], t["columns"])
+                for t in tries]
+        if left and (source, list(left), list(right)) not in same:
+            tries.append(entry)
+
+    found = session.suggested_join(dataset)
+    if found and not found.get("hint"):
+        add(found["from_dataset"], found["master_columns"], found["columns"],
+            "the code suggests it: " + found["evidence"])
+    record = session.submissions.get(dataset) or {}
+    own = (list(record.get("key") or []) if record.get("unique") else [])
+    own = own or [entry["variable"] for entry in session._entries(dataset)]
+    sources = [session.master] + [
+        name for name in session.work_order()
+        if name not in (dataset, session.master)
+        and name not in session.group and session.has_universe(name)
+        and session.position(name) != "X"]
+    options = []
+    for source in sources:
+        if not source or not session.has_universe(source):
+            continue
+        partners = []
+        for column in own:
+            role = session.universe_role(dataset, column)
+            same = [entry["variable"] for entry in session._entries(source)
+                    if role and entry["role"] == role]
+            if same:
+                partners.append((column, same))
+        if partners:
+            options.append((len(partners), source, partners))
+    options.sort(key=lambda option: (-option[0],
+                                     sources.index(option[1])))
+    for _, source, partners in options:
+        # A master column meets one column of the dataset, never two.
+        combos = [[]]
+        for column, same in partners:
+            combos = [combo + [(partner, column)] for combo in combos
+                      for partner in same
+                      if partner not in {left for left, _ in combo}][:limit]
+        for combo in combos:
+            left = [partner for partner, _ in combo]
+            right = [column for _, column in combo]
+            add(source, left, right,
+                "the roles match: " + ", ".join(
+                    f"{partner} and {column} are both "
+                    f"{session.universe_role(dataset, column)} columns"
+                    for partner, column in combo))
+    return tries[:limit]
+
+
 def universe_rows(pairs) -> list[dict]:
     """A universe written as (variable, role, reason) triples."""
     return [{"variable": name, "role": role, "reason": reason}
@@ -155,7 +236,8 @@ class GreedySearch:
 
     def __init__(self, session, *, order=None, per_turn=None,
                  submit_when_not_unique=True, universe=None,
-                 explain_flags=True, explain=False):
+                 explain_flags=True, explain=False, joins=None,
+                 join=True, focused=False, clock=None, seconds_per_turn=0):
         self.session = session
         self.order = dict(order or {})
         self.per_turn = per_turn
@@ -163,6 +245,16 @@ class GreedySearch:
         self.universe = dict(universe or {})
         self.explain_flags = explain_flags
         self.explain = explain
+        # ``joins`` gives the joins to try per dataset, as a list of
+        # {"master_columns", "columns", "reason", "from_dataset"} dicts,
+        # when a test wants a particular answer. The default is
+        # careful_joins. ``join`` False never submits a join.
+        self.joins = dict(joins or {})
+        self.join = join
+        self.focused = focused
+        # A slow agent: each turn moves a test clock this many seconds.
+        self.clock = clock
+        self.seconds_per_turn = seconds_per_turn
         self.requests = 0
         self.turns: list[str] = []
         self.answers: list[str] = []
@@ -248,17 +340,64 @@ class GreedySearch:
                 args["flag_reasons"] = kept
         self._call("submit_key", args)
 
+    def submit_join(self, dataset: str) -> None:
+        """Try the joins of one U dataset until one fits the plan."""
+        needs_join = getattr(self.session, "needs_join", None)
+        if not self.join or needs_join is None or not needs_join(dataset):
+            return
+        tries = (list(self.joins[dataset]) if dataset in self.joins
+                 else careful_joins(self.session, dataset))
+        for attempt in tries:
+            if self.session.joined(dataset):
+                return
+            args = {"dataset": dataset,
+                    "master_columns": list(attempt["master_columns"]),
+                    "columns": list(attempt["columns"]),
+                    "reason": attempt.get("reason") or "the columns hold "
+                                                       "the same codes"}
+            if attempt.get("from_dataset"):
+                args["from_dataset"] = attempt["from_dataset"]
+            flagged = {}
+            for side, columns in (
+                    (args.get("from_dataset") or self.session.master,
+                     args["master_columns"]),
+                    (dataset, args["columns"])):
+                try:
+                    rows = self.session.flagged(side, columns,
+                                                kc.JOIN_KEY)
+                except Exception:  # noqa: BLE001 - the tool will say it
+                    rows = []
+                for row in rows:
+                    flagged[row["column"]] = ("the scripted agent joins on it: "
+                                              "the columns hold the same "
+                                              "codes")
+            if flagged and self.explain_flags:
+                args["flag_reasons"] = flagged
+            self._call("submit_join", args)
+
     def run_turn(self, text: str) -> str:
         self.turns.append(text)
         self.requests += 1
-        open_now = list(self.session.open_datasets())
+        if self.clock is not None:
+            self.clock.now += self.seconds_per_turn
+        focus = getattr(self.session, "focus", "")
+        if self.focused:
+            # The dataset the session has in focus. A session without a
+            # focus gets the first open dataset, one per turn.
+            open_now = ([focus] if focus
+                        else list(self.session.open_datasets())[:1])
+        else:
+            open_now = list(self.session.open_datasets())
         if self.per_turn is not None:
             open_now = open_now[:self.per_turn]
         for dataset in open_now:
             if not self.session.has_universe(dataset):
                 self.submit_universe(dataset)
         for dataset in open_now:
-            self._solve(dataset)
+            if dataset not in self.session.submissions:
+                self._solve(dataset)
+        for dataset in open_now:
+            self.submit_join(dataset)
         return "done"
 
 

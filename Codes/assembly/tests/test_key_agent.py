@@ -327,10 +327,29 @@ class TestTheCaps(unittest.TestCase):
         self.assertEqual({"no_universe_from_model"},
                          {r["status"] for r in result["datasets"]})
 
-    def test_the_caps_are_the_numbers_angelo_named(self):
-        self.assertEqual(40, key_agent.MAX_REQUESTS)
-        self.assertEqual(120, key_agent.MAX_MEASUREMENTS)
-        self.assertEqual(600, key_agent.DEADLINE_SECONDS)
+    def test_the_shares_come_from_the_numbers_angelo_named(self):
+        """CHANGED (2026-09-19, a budget for each dataset). The test held
+        the survey caps 40, 120 and 600. The owner asked that each
+        dataset get its own share, so one hard dataset cannot starve the
+        others, and that the survey cap be the share times the number of
+        datasets. His caps were for a survey of about five datasets, so
+        a share is a fifth of them, with two requests more for the join.
+        The test now holds the shares and the survey caps they give."""
+        self.assertEqual(10, key_agent.REQUESTS_PER_DATASET)
+        self.assertEqual(24, key_agent.MEASUREMENTS_PER_DATASET)
+        self.assertEqual(120, key_agent.SECONDS_PER_DATASET)
+        self.assertEqual(3, key_agent.TURNS_PER_DATASET)
+        caps = key_agent.survey_caps(5)
+        self.assertEqual(120, caps["max_measurements"])
+        self.assertEqual(600, caps["deadline_seconds"])
+        self.assertEqual(50, caps["max_requests"])
+        nine = key_agent.survey_caps(9)
+        self.assertEqual(9 * 10, nine["max_requests"])
+        self.assertEqual(9 * 24, nine["max_measurements"])
+        self.assertEqual(9 * 120, nine["deadline_seconds"])
+        # The worst case: each dataset's share plus one turn of tool
+        # rounds, and one extra turn for each of the 8 U datasets.
+        self.assertEqual(9 * (10 + 24) + 8 * 24, nine["worst_case_sends"])
 
     def test_the_rounds_per_turn_matches_the_chat_loop(self):
         """The consent box states the request cap plus one turn of tool
@@ -420,14 +439,17 @@ class TestTheBoundary(unittest.TestCase):
 
         readiness_chat.assert_no_gated_tools(key_agent.TOOL_SCHEMAS)
 
-    def test_the_agent_has_exactly_five_tools(self):
+    def test_the_agent_has_exactly_six_tools(self):
         """CHANGED. The list was measure_key, explain_duplicates,
         compare_columns and submit_key. The owner asked that the model
         choose the candidate universe, so submit_universe comes first.
-        The test still holds the whole list exactly."""
+
+        CHANGED (2026-09-19). The owner asked that the key agent decide
+        each merge, so submit_join comes last: the list had five tools
+        and has six. The test still holds the whole list exactly."""
         self.assertEqual(["submit_universe", "measure_key",
                           "explain_duplicates", "compare_columns",
-                          "submit_key"],
+                          "submit_key", "submit_join"],
                          [t["name"] for t in key_agent.TOOL_SCHEMAS])
 
     def test_an_unknown_tool_is_answered_and_never_raises(self):

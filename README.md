@@ -18,6 +18,7 @@ The system is organized around two layers: a standing context that encodes the G
 - `Codes/Summarized Data`: Stata and Python workflow for creating a
   harmonizer-facing raw metadata and category workbook from Stata-ready survey
   files. The workbook is descriptive and supports intake/mapping review; it
-  does not make final harmonization decisions. harmonization-prep no longer
-  builds it (2026-09-18): the agent's `variable_profile` tool gives the same
-  numbers for one dataset on demand.
+  does not make final harmonization decisions. harmonization-prep builds it
+  in `Work/harmonization-prep/varprofile` after the yes to its profile
+  question, and the agent's `variable_profile` tool gives the same numbers
+  for one dataset on demand.

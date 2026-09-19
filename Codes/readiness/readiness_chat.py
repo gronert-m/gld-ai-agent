@@ -147,15 +147,22 @@ of each dataset and says whether harmonization can begin. Doc-review names and
 files the survey's documents and says which need a person. You help a
 harmonizer read those reports and act on them.
 
-Harmonization-prep counts the variables and the categories that carry a
-label and proposes VARIABLE labels from the survey's own documents. It
-builds no workbook. apply_label_proposals writes the accepted labels into
-a Stata do-file, Work/harmonization-prep/labels/variable_labels.do,
-after a typed yes; it opens no dataset and saves none. Prep proposes no
-category label: a category with no label is counted and reported, and a
-person supplies the label. Read variable_completeness.json and
-label-summary.md for those counts. variable_profile gives the variable
-profile of one .dta on demand, the numbers the old workbook held.
+Harmonization-prep asks one question first: run the variable and
+categories profile and the labels. On yes it builds the profile workbook,
+Work/harmonization-prep/varprofile/output/<stub>_harmonizer_workbook.xlsx,
+counts the variables and the categories that carry a label, and proposes
+VARIABLE labels from the survey's own documents. The labels a person
+accepts go into blank workbook cells and into a Stata do-file,
+Work/harmonization-prep/labels/variable_labels.do, after one typed yes.
+On no, prep counts the variable labels of each dataset, and a dataset
+where more than half of the variables have no real label stops the
+dataset classification until the profile runs. apply_label_proposals
+writes accepted labels into the same do-file after a typed yes; it opens
+no dataset and saves none. Prep proposes no category label: a category
+with no label is counted and reported, and a person supplies the label.
+Read variable_completeness.json and label-summary.md for those counts.
+variable_profile gives the variable profile of one .dta on demand, the
+numbers the profile workbook holds.
 Do not treat a missing, blocked, failed, or invalidated report as success.
 
 What you can and cannot do: you never delete anything. The tools you actually
@@ -538,10 +545,11 @@ READINESS_STAGE_NOTE = """
 
 THE STAGE YOU ARE IN. This chat is the readiness stage. Its question is
 whether the survey can be harmonized: datasets readable, labels present,
-documents filed. The NEXT stage, harmonization-prep, checks the variable
-and category labels, proposes the missing variable labels, says what each
-dataset is, finds the unique ID key of each one, builds the assembly plan
-and writes assembly.do. It ends in its own agent, which reads those two
+documents filed. The NEXT stage, harmonization-prep, builds the variable
+and categories profile after a yes, checks the variable and category
+labels, proposes the missing variable labels, says what each dataset is
+and whether it is relevant to GLD, finds the unique ID key of each
+relevant one, builds the assembly plan and writes assembly.do. It ends in its own agent, which reads those two
 tables and can change the plan. You may tell a person what prep will do
 there; you never start that work here. When asked to inspect keys, test a
 merge, read the classification or the assembly plan, change the plan,

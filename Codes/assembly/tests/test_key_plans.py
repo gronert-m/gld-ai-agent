@@ -14,6 +14,27 @@ by construction, because it records 6fa9853's plans. The second test
 fails at 6fa9853, because no record carried a path then.
 
 No model and no network. The scripted agent is agent_fakes.GreedySearch.
+
+CHANGED (2026-09-19, every U dataset joins the master on a join the key
+agent submitted and the code measured). Every plan shape now carries
+no_join, the U datasets with no join, and the plans are compared with
+it. Nineteen of the 22 plans are the plans of 6fa9853. Three change, and
+the table holds the new plan of each:
+
+  * THA_NO_DO. Without the do-file line, 6fa9853 left the crosswalk out
+    with needs_mapping_evidence, because no rule could pair cwd with
+    subnatid2. The model now decides the join by meaning: the scripted
+    agent pairs the geography columns, the measurement refuses reg =
+    subnatid2 (no shared value) and accepts cwd = subnatid2 (m:1). The
+    crosswalk is merged, as in THA with the do-file.
+  * ALT_NO_DO, the anti-overfit case, for the same reason: prov_code =
+    subnatid1 is submitted by meaning and measured m:1, and the lookup is
+    merged, as in ALT with the do-file.
+  * TWO_ROSTERS. The second roster was left out as unsafe_many_to_many.
+    A U dataset is never left out now: its join, hhid, was measured 1:m
+    against hh.dta, but after dwell.dta joins 1:m the running master
+    repeats hhid, so the join does not fit. The plan is incomplete and
+    names persons.dta in no_join with join_does_not_fit.
 """
 from __future__ import annotations
 
@@ -125,6 +146,8 @@ def plan_of(result: dict) -> dict:
                   for s in result["steps"]],
         "left_out": [[g["dataset"], g["status"]]
                      for g in result["left_out"]],
+        "no_join": [[g["dataset"], g["status"]]
+                    for g in result.get("no_join") or []],
         "keys": [[k["dataset"], k["key"], k["status"], k["grain"]]
                  for k in result["keys"]],
     }
@@ -159,6 +182,7 @@ PLANS_AT_6FA9853 = {
              "join_key_names_differ"],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["persons.dta", ["psu", "hhid", "pid"],
              "unique_primary_key_found", "person"],
@@ -170,10 +194,12 @@ PLANS_AT_6FA9853 = {
         "master": "persons.dta",
         "master_key": ["psu", "hhid", "pid"],
         "append_key": ["psu", "hhid", "pid"],
-        "steps": [],
-        "left_out": [
-            ["prov_lookup.dta", "needs_mapping_evidence"],
+        "steps": [
+            ["merge", "prov_lookup.dta", ["prov_code"], ["subnatid1"], "m:1",
+             "join_key_names_differ"],
         ],
+        "left_out": [],
+        "no_join": [],
         "keys": [
             ["persons.dta", ["psu", "hhid", "pid"],
              "unique_primary_key_found", "person"],
@@ -190,6 +216,7 @@ PLANS_AT_6FA9853 = {
              "join_key_names_differ"],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["persons.dta", ["psu", "hhid", "pid"],
              "unique_primary_key_found", "person"],
@@ -206,6 +233,7 @@ PLANS_AT_6FA9853 = {
              ["psu", "area", "hhno"], "m:1", None],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["households.dta", ["psu", "area", "hhno"],
              "unique_primary_key_found", "household"],
@@ -225,6 +253,7 @@ PLANS_AT_6FA9853 = {
              ["hhid", "pid", "month"], "1:1", None],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["educ.dta", ["hhid", "pid", "month"], "unique_primary_key_found",
              "person"],
@@ -243,6 +272,7 @@ PLANS_AT_6FA9853 = {
             ["merge", "hh.dta", ["hhid"], ["hhid"], "m:1", None],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["hh.dta", ["hhid"], "unique_primary_key_found", "household"],
             ["people.dta", ["hhid", "region"],
@@ -255,6 +285,7 @@ PLANS_AT_6FA9853 = {
         "append_key": ["psu", "hhno", "line", "month", "region"],
         "steps": [],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["roster.dta", ["psu", "hhno", "line", "month", "region"],
              "candidates_measured_not_unique", "person"],
@@ -270,6 +301,7 @@ PLANS_AT_6FA9853 = {
              None],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["hh.dta", ["hhid"], "unique_primary_key_found", "household"],
             ["jobs.dta", ["hhid", "pid", "recordno"],
@@ -287,6 +319,7 @@ PLANS_AT_6FA9853 = {
              "join_key_names_differ"],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["isic_lookup.dta", ["isic4"], "unique_primary_key_found",
              "industry"],
@@ -305,6 +338,7 @@ PLANS_AT_6FA9853 = {
              "m:1", "join_key_names_differ"],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["isco_lookup.dta", ["isco08"], "unique_primary_key_found",
              "occupation"],
@@ -325,6 +359,7 @@ PLANS_AT_6FA9853 = {
              "m:1", "join_key_names_differ"],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["isco_lookup.dta", ["isco08"], "unique_primary_key_found",
              "occupation"],
@@ -345,6 +380,7 @@ PLANS_AT_6FA9853 = {
              ["hhid", "pid", "month"], "1:1", None],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["health.dta", ["hhid", "pid", "month"],
              "unique_primary_key_found", "person"],
@@ -362,6 +398,7 @@ PLANS_AT_6FA9853 = {
             ["merge", "persons.dta", ["hhid"], ["hhid"], "1:m", None],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["hh.dta", ["hhid"], "unique_primary_key_found", "household"],
             ["persons.dta", ["hhid", "pid"], "unique_primary_key_found",
@@ -376,6 +413,7 @@ PLANS_AT_6FA9853 = {
             ["merge", "persons.dta", ["hhid"], ["hhid"], "1:m", None],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["hh.dta", ["hhid"], "unique_primary_key_found", "household"],
             ["persons.dta", ["hhid", "pid"], "unique_primary_key_found",
@@ -393,6 +431,7 @@ PLANS_AT_6FA9853 = {
              ["hhid", "pid", "month"], "rows add", None],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["persons_april.dta", ["hhid", "pid"], "unique_primary_key_found",
              "person"],
@@ -411,6 +450,7 @@ PLANS_AT_6FA9853 = {
              "m:1", "join_key_names_differ"],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["changwad_subnatid2_prev.dta", ["subnatid2"],
              "unique_primary_key_found", "crosswalk"],
@@ -422,10 +462,12 @@ PLANS_AT_6FA9853 = {
         "master": "lfs461.dta",
         "master_key": ["ea", "hhno", "mem_no"],
         "append_key": ["ea", "hhno", "mem_no"],
-        "steps": [],
-        "left_out": [
-            ["changwad_subnatid2_prev.dta", "needs_mapping_evidence"],
+        "steps": [
+            ["merge", "changwad_subnatid2_prev.dta", ["cwd"], ["subnatid2"],
+             "m:1", "join_key_names_differ"],
         ],
+        "left_out": [],
+        "no_join": [],
         "keys": [
             ["changwad_subnatid2_prev.dta", ["subnatid2"],
              "unique_primary_key_found", "crosswalk"],
@@ -442,6 +484,7 @@ PLANS_AT_6FA9853 = {
              "m:1", "join_key_names_differ"],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["changwad_subnatid2_prev.dta", ["subnatid2"],
              "unique_primary_key_found", "crosswalk"],
@@ -456,8 +499,9 @@ PLANS_AT_6FA9853 = {
         "steps": [
             ["merge", "dwell.dta", ["hhid"], ["hhid"], "1:m", None],
         ],
-        "left_out": [
-            ["persons.dta", "unsafe_many_to_many"],
+        "left_out": [],
+        "no_join": [
+            ["persons.dta", "join_does_not_fit"],
         ],
         "keys": [
             ["dwell.dta", ["hhid", "dwellno"], "unique_primary_key_found",
@@ -475,6 +519,7 @@ PLANS_AT_6FA9853 = {
             ["merge", "persons.dta", ["hhid"], ["hhid"], "1:m", None],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["hh.dta", ["hhid"], "unique_primary_key_found", "household"],
             ["persons.dta", ["hhid", "pid"], "unique_primary_key_found",
@@ -489,6 +534,7 @@ PLANS_AT_6FA9853 = {
             ["merge", "persons.dta", ["hhid"], ["hhid"], "1:m", None],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["hh.dta", ["hhid"], "unique_primary_key_found", "household"],
             ["persons.dta", ["hhid", "pid"], "unique_primary_key_found",
@@ -504,6 +550,7 @@ PLANS_AT_6FA9853 = {
             ["merge", "persons.dta", ["hhid"], ["hhid"], "1:m", None],
         ],
         "left_out": [],
+        "no_join": [],
         "keys": [
             ["dwell.dta", ["hhid"], "unique_primary_key_found", "household"],
             ["hh.dta", ["hhid"], "unique_primary_key_found", "household"],
@@ -532,8 +579,13 @@ class TestTheFixturesPlanAsAt6fa9853(unittest.TestCase):
 
     def test_every_submitted_record_carries_its_path(self):
         """New at 2026-09-18. Every key the scripted agent submitted has a
-        test plan and a path that ends in the submission, and each step
-        of the path carries a reason."""
+        test plan and a path that holds the submission, and each step
+        of the path carries a reason.
+
+        CHANGED (2026-09-19). The path ended in submit_key. A U dataset
+        now also submits its join after its key, so the path holds the
+        submit_key step, and every step after it is a submit_join step.
+        The test finds the last submit_key and checks both."""
         checked = 0
         for name, result in self.results.items():
             for record in result["keys"]:
@@ -542,11 +594,41 @@ class TestTheFixturesPlanAsAt6fa9853(unittest.TestCase):
                 with self.subTest(case=name, dataset=record["dataset"]):
                     self.assertTrue(record["test_plan"])
                     path = record["path"]
-                    self.assertEqual("submit_key", path[-1]["tool"])
-                    self.assertEqual(record["key"], path[-1]["columns"])
+                    keyed = [step for step in path
+                             if step["tool"] == "submit_key"]
+                    self.assertTrue(keyed)
+                    self.assertEqual(record["key"], keyed[-1]["columns"])
+                    after = path[path.index(keyed[-1]) + 1:]
+                    self.assertTrue(all(step["tool"] == "submit_join"
+                                        for step in after))
                     self.assertTrue(all(step["reason"] for step in path))
                     checked += 1
         self.assertGreater(checked, 30)
+
+    def test_every_merge_is_a_submitted_join(self):
+        """New at 2026-09-19. Every merge step of every plan is the join
+        the key agent submitted and the code accepted, and every U dataset
+        is merged or named in no_join."""
+        for name, result in self.results.items():
+            keys = {k["dataset"]: k for k in result["keys"]}
+            merged = set()
+            for step in result["steps"]:
+                if step["operation"] != "merge":
+                    continue
+                with self.subTest(case=name, dataset=step["input"]):
+                    join = keys[step["input"]]["join"]
+                    self.assertEqual(join["master_columns"],
+                                     step["left_key"])
+                    self.assertEqual(join["columns"], step["right_key"])
+                    self.assertEqual(join["master_columns"],
+                                     step["join"]["master_columns"])
+                    merged.add(step["input"])
+            used = {k["dataset"] for k in result["keys"]
+                    if k.get("position") == key_agent.USED}
+            missing = {g["dataset"] for g in result["no_join"]}
+            with self.subTest(case=name):
+                self.assertEqual(used, merged | missing)
+                self.assertFalse(merged & missing)
 
 
 if __name__ == "__main__":

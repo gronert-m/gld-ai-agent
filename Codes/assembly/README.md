@@ -55,6 +55,38 @@ dataset's note says it is the model's own word, and the result counts it,
 so a reader sees what the vocabulary is missing. Add the missing word to
 `classification_vocabulary.yaml` and the next run accepts it.
 
+### Relevance: position X
+
+The model also answers, for each dataset, `relevant` (true or false) and
+`relevance_reason`, one line drawn from what the dataset holds. It first
+says what the dataset is, then whether it is relevant. A dataset is not
+relevant to GLD when no GLD variable can come from it and no merge needs
+it to join another relevant dataset; a geography crosswalk that maps a
+local code to `subnatid` is relevant. The model's answer alone sets `X`.
+No word list and no rule in the code decides relevance, and a structure
+word such as `lookup` never makes a dataset `X`. An answer without the two
+fields is invalid, and the adapter asks for a repair as it does for any
+answer the schema refuses.
+
+An `X` dataset:
+
+- is never the master, and never `U`: the master rule runs over the
+  relevant datasets only;
+- shows `X` in the position column, and its note ends with "It is not
+  relevant to GLD (X): <the model's reason>.";
+- gets no key search, because the key agent's session holds the relevant
+  datasets only, and is not merged;
+- appears in the assembly plan, its screen and `assembly.do` as
+  "<file>: not relevant to GLD (X): <reason>". Only X datasets are
+  outside the plan.
+
+The prep chat puts an `X` dataset back with `set_assembly_step restore`,
+behind a typed yes: it becomes a merge step on the join the person gives,
+and the classification table shows it as `U`. A person who drops a
+dataset with `set_assembly_step drop` marks it `X`, with that reason. When no dataset is relevant,
+there is no master and no plan, the key agent never starts, and the screen
+says so.
+
 ### The master
 
 The master is computed here, in code. It is never asked of a model,
@@ -88,7 +120,8 @@ The rules run in order, and each one only narrows the field:
 5. Then over-15 over under-15.
 6. Then the first file name, so the answer is stable.
 
-Exactly one dataset is the master. Every other row is `U`. The master's
+Exactly one relevant dataset is the master. Every other relevant row is
+`U`, and every dataset the model found not relevant is `X`. The master's
 note ends with the rule that chose it, in plain words.
 
 Each rule is its own function, and each has its own tests. A change to the
@@ -106,9 +139,17 @@ categories of every categorical variable, and whether the file carries
 psu, strata, a weight, a household identifier, a person identifier and a
 period variable, and whether a period variable is constant in that file.
 
-No data value and no category value enters it. `payload_entry` is an allow
-list, and a test greps the built payload for two sentinels that sit in the
-fixture's data cells.
+A label that only repeats the variable name is sent as no label. When
+harmonization-prep ran the variable and categories profile and the labels,
+the payload also carries, for a variable with no label in the file, the
+proposed label with `label_mark` "proposed from the questionnaire, not in
+the file", and for each categorical variable the texts of its value labels
+(`category_labels`, at most `MAX_CATEGORY_TEXTS`), without a text that only
+repeats its code. Value labels are metadata.
+
+No data value enters it. Without the profile no category text enters it
+either. `payload_entry` is an allow list, and a test greps the built
+payload for two sentinels that sit in the fixture's data cells.
 
 The answer is kept in `classification_answers.json`, keyed on a hash of
 the exact payload plus the model id and the question. An unchanged survey
@@ -155,14 +196,19 @@ together, and what breaks when I do? The output is one table.
 
 The table is BY EXCEPTION. A step where the join held, nothing was
 unmatched, no duplicate was created and no type had to be fixed carries
-no note. A note on the screen means a person has to look. A step that
-joins on a link whose columns carry flags gets a note that names each
-flag with the model's universe reason.
+no note. A note on the screen means a person has to look. A step whose
+join columns carry flags gets a note that names each flag with the
+model's reason from `submit_join`.
 
 A note appears for unmatched rows, duplicates left after the best key,
 missing values in a key, a type or leading-zero mismatch, a cardinality
-that did not hold, and a dataset left out of the plan. The same table and
-the same notes go into `assembly-plan.json` and `assembly-plan.md`.
+that did not hold, and a U dataset with no join, as a row "no join" with
+the measured reason. The same table and the same notes go into
+`assembly-plan.json` and `assembly-plan.md`. `assembly-plan.md` also has a
+"Joins" table: one row per U dataset with the master's columns = its
+columns, where the master side comes from, the cardinality, the rows with
+a partner on each side and the model's reason, or NO JOIN with the
+measured reason.
 
 A note about the duplicates left after the best key also says why they
 are there, from parts 2 and 3 of `explain_duplicates`. An example is
@@ -199,13 +245,16 @@ only. It holds no data value.
 
 After the keys are measured and before the assembly plan is built or Stata
 runs, PowerShell shows a **uniqueness** section. Its table has dataset name,
-duplicate cases and unique ID. Every cell in a zero-duplicate row is green;
+duplicate cases, unique ID and the join to the master: "master", "appended
+to the master", the join with its cardinality (`hhid pid = hhid line
+(1:1)`), or `NO JOIN`. Every cell in a zero-duplicate row is green;
 a positive duplicate count is yellow and also says `FLAGGED`, so plain or
-redirected output keeps the warning without colour. The **assembly** section
-starts only after this table.
+redirected output keeps the warning without colour. `NO JOIN` is yellow,
+and a line under the table names each U dataset with no join and its
+measured reason. The **assembly** section starts only after this table.
 
 At that same boundary the prep run writes `unique-id-findings.md` and
-`unique-id-findings.json`. The Markdown starts with the same three-column
+`unique-id-findings.json`. The Markdown starts with the same four-column
 summary table, then gives one compact finding per dataset: the selected
 candidate key, rows, distinct combinations, duplicate rows, missing-key rows
 and verdict. They count the distinct candidate key
@@ -213,7 +262,13 @@ combinations explored before selection and in total. Repeated measurements
 of the same combination count once. A per-variable table covers every
 variable in the identification universe and says whether it is in the
 selected ID, its role, whether it may key, the model's reason, and any flag
-or block. A final table lists the measured candidate combinations in order.
+or block. A table lists the measured candidate combinations in order. The
+section "Join to the master" gives the join of a U dataset: the master's
+columns, its columns, where the master side comes from, the cardinality,
+the rows on each side, the distinct combinations on both sides, the rows
+with a partner on each side and the model's reason, then each refused
+attempt with its measured reason. The JSON carries the same fields under
+`join`, `join_problem` and `join_attempts`.
 
 When a dataset has no key, the reason says what happened, by its status.
 The model submitted no identification universe for it
@@ -231,13 +286,13 @@ or a Stata run lists each flagged key column of the steps it approves.
 The list starts with the line "Flagged key columns. A flag never stops a
 column. Read each flag and the reason before you type yes:". Each item
 names the dataset, the column, the flag and the model's reason from the
-key record. A link's flagged column carries the model's universe reason.
-A key with no flag adds no line.
+key record. A flagged join column carries the model's reason from
+`submit_join`. A key with no flag adds no line.
 
 `assembly.flag_items(plan, keys, numbers)` builds the items. For the
 whole plan (the Stata runs and `write_assembly_do`) they are the flags of
 the master's key and of every step. For one merge step (a keep rule)
-they are the flags of the input's key, of its link, and of an earlier
+they are the flags of the input's key, of its join, and of an earlier
 key whose flagged column is in the step's key on the master's side. For
 an append step they are the flags of the master and of the slice. The
 pipeline shows them before each Stata run and in each keep question.
@@ -453,6 +508,15 @@ row first. A new `submit_universe` call for a dataset replaces its old
 list. The universe comes from the model's own turns in the same session,
 so it adds no paid call.
 
+The session holds the relevant datasets only: a dataset the
+classification marked `X` is not in it. The variable view in the opening
+prompt shows each variable's name, label, type, counts and categories. A
+label that only repeats the variable name shows as no label, and a
+category whose text only repeats its code is left out. When the profile
+and the labels ran, a variable with no label in the file shows its
+proposed label with the mark "proposed from the questionnaire, not in the
+file" (`KeySession.set_context(proposed=...)`).
+
 The prompt tells the model how to work: test the first set of the plan;
 when it repeats, call `explain_duplicates`, reason about why, and try
 again; give a reason with every attempt (`reason` on `measure_key` and
@@ -482,10 +546,28 @@ universe as a table with the flags and the model's reasons, then the test
 plan. `assembly-plan.md` shows both under each dataset (see "The
 report").
 
-Four caps: at most 40 model requests, at most 120 key measurements
-(each `measure_key` and each `explain_duplicates` call counts one), a
-wall-clock deadline of 600 seconds, and a stop as soon as every dataset
-has a key. A dataset the agent cannot solve does not stop the rest.
+Each dataset the key agent works on, the master and every U dataset,
+gets its own SHARE: at most 10 model requests, at most 24 key
+measurements (each `measure_key` and each `explain_duplicates` call on
+the dataset counts one), at most 120 seconds and at most 3 turns
+(`REQUESTS_PER_DATASET`, `MEASUREMENTS_PER_DATASET`,
+`SECONDS_PER_DATASET`, `TURNS_PER_DATASET` in `key_agent.py`). The
+survey's caps are the shares times the number of datasets
+(`key_agent.survey_caps`). The session works dataset by dataset, in the
+work order: the master, the slices appended to it, then the U datasets.
+Each turn has one dataset in focus, and its requests and its seconds go
+to that dataset's share. When a share is spent, the tools refuse a
+measurement on that dataset with "The share of <dataset> is spent", and
+the session moves on. One hard dataset therefore cannot starve the
+others. A U dataset with no accepted join when its share is spent gets
+one more focused turn, with the measured reason of each failed attempt.
+The session stops as soon as every dataset has a key and every U dataset
+a join. A dataset the agent cannot solve does not stop the rest.
+
+The consent box states the worst case: for each dataset its request
+share plus one turn of 24 tool rounds, because a share is read before a
+turn, and for each U dataset one extra turn of 24 tool rounds. For 9
+datasets that is (10 + 24) x 9 + 24 x 8 = 498 sends.
 
 Each dataset's record says what one row is (`grain`: household, person,
 job, activity, or the table's kind), the columns that identify its rows
@@ -501,10 +583,68 @@ happened, and a status never claims a measurement nobody made:
 | `no_allowed_candidate` | the model's universe holds no column a key may use: it is empty, or a block stops every column of it |
 | `candidates_not_measured` | usable universe columns exist, and the agent measured none |
 
+### The joins
+
+The keys identify rows. The JOINS connect every U dataset to the master,
+and the key agent's model decides each one with `submit_join`: which
+master-side columns meet which columns of the U dataset, by position, so
+the names may differ, with a one-line reason. The master side may use
+the master's columns, the columns of the slices appended to it, and the
+columns of another U dataset that joins first (`from_dataset`). The code
+measures the join first with counts only: `key_tools.measure_link` on
+the master side (the master and its appended slices as one stack) and
+the U dataset, and the uniqueness of each side on its join columns. It
+accepts the join only when it is `1:1`, `m:1` or `1:m` and no measured
+block applies: an `m:m` join (`unsafe_many_to_many`), a join whose sides
+share no value (`no_value_overlap`), and a column with fractional values.
+A join column must be in the universe of its dataset, and a flagged join
+column needs one sentence in `flag_reasons`. The answer names the
+cardinality and the counts. The key record keeps the accepted join
+(`join`: the columns, where the master side comes from, the cardinality,
+the counts, the model's reason and the flags) and every refused attempt
+with its measured reason (`join_attempts`). The path records each
+attempt, and `path_lines` shows it as `submit_join hhid pid = hhid line,
+from persons.dta`.
+
+After every accepted join the session places the joins against the
+running master (`key_agent.place_joins`). The session and the plan start
+from the same running master: the master after the appends, with the
+append key and the uniqueness of `assembly.appended_start`
+(`KeySession.running_start`). Before any 1:m step, the uniqueness of the
+master side is COUNTED: `key_tools.stacked_unique` counts the master and
+its appended slices on the join columns, in the names the running master
+holds. Example: the master keys a person on `ea hhno mem_no`, and
+`jobs.dta` joins `hhid line, from educ.dta`, which the running master
+holds as `hhno mem_no`. The count shows that the master holds each `hhno
+mem_no` once, so the join is 1:m. After a 1:m step, and for a column no
+file of the stack holds, a rule decides: the running master is unique on
+the join columns when they cover its key. A join that would be m:m there
+does not fit, and the answer says so, so the model can submit another.
+The reason says "the running master repeats" only when a count showed
+it. When the rule decides, it says that the plan cannot show that the
+running master is unique, and why.
+A join from another U dataset names that dataset's own columns. The
+merge of that dataset renames its join columns to the master's names,
+so the placement reads the later join in the names the running master
+holds (`key_agent.running_names`, with the one rename rule of
+`key_agent.names_after_join`). Example: `educ.dta` joins `hhno mem_no =
+hhid line`, and `hh1.dta` joins `hhid, from educ.dta`. The step joins
+`hh1.dta` on `hhno = hhid`. A join on a column that the merge of its
+source dataset drops does not fit, and its reason names the column.
+
+The same-name rule and the links below only SUGGEST a join in the
+model's view: the answer to `submit_key` and the prompt of a U dataset
+name the suggestion. Only a measured, submitted join becomes a step. The
+suggestion is never a join that was refused, or the accepted join that
+does not fit (`KeySession.tried_joins`). The extra turn of a U dataset
+names its accepted join that does not fit, with the reason, and each
+refused attempt.
+
 ### The links
 
-The keys identify rows. The links connect datasets, and they are a
-separate question, decided in code after the agent's session.
+The links are the code's own proposals, computed after the agent's
+session for the report and during it for the suggestions. They never
+become a step on their own.
 `key_agent.find_links` takes every dataset whose key is unique, drops the
 key columns it does not need, and looks for a partner for each key column
 among the columns of the other datasets. Both sides come from the
@@ -538,7 +678,7 @@ each of them.
 
 ### The plan
 
-Built in code from the classification and the keys.
+Built in code from the classification and the joins.
 
 1. The period slices of the master's own module are appended first, in
    period order, starting from the master. The order comes from the
@@ -555,40 +695,45 @@ Built in code from the classification and the keys.
    When several columns pass, the one whose values tell every slice
    apart comes first. A period column the model left out of the universe
    is not added.
-3. Then every remaining dataset is merged onto the master, one step at a
-   time, from the coarsest level to the finest. Each step joins on the
-   columns the using file's key shares with the key of the RUNNING
-   master, which is the dataset the earlier steps leave behind. The
-   cardinality comes from the keys: `1:1` when the shared columns are
-   both keys whole, `m:1` when they are the using file's key alone, `1:m`
-   when they are the running master's key alone. A side whose measured
-   key leaves duplicates does not count as unique, because Stata refuses
-   a `merge 1:1` whose master repeats a key.
-4. A 1:m step makes the running master repeat its key, and the key of the
-   running master then becomes the using file's key. A household file, a
-   person roster and a job roster give two 1:m steps: the first on
-   `hhid`, the second on `hhid pid`. Decided against the master FILE both
-   steps would join on `hhid`, the second one would be m:m, and the job
-   of one person would be paired with the age of another.
-5. A dataset whose key shares no column with the key of the running
-   master joins on its confirmed link instead, when the running master
-   holds the link's columns. Such a step stores `left_key`, the master's
-   columns, and `right_key`, the using file's, and it is `m:1`. The table
-   shows it as `cwd = subnatid2`, and its note gives the evidence and the
-   overlap measured before the plan. The lookup, crosswalk and aggregate
-   tables go last.
-6. A dataset that cannot be joined is left out of the plan with its
-   status and its reason: no key could be measured for it, its key shares
-   no column with the key of the running master and nothing documents a
-   link, the two sides share no value, or the shared columns identify
-   neither side and the join would be m:m. The plan never writes a step
-   Stata refuses, and nothing is ever saved from an m:m join.
-   A merge on columns of the same name is measured before it becomes a
-   step. `key_tools.measure_link` counts the values the two sides share,
-   on each file whose rows the running master holds and that carries the
-   whole key. When none of them shares a value, the dataset is left out
-   with the status `no_value_overlap`, as a link is. When no such file
-   carries the whole key, nothing is measured and nothing is blocked.
+3. Then every U dataset is merged onto the master on the join the key
+   agent submitted and the code measured, and on nothing else. The step
+   stores `left_key`, the master's columns, `right_key`, the using file's,
+   and `join`, the submitted join with its measurement and the model's
+   reason. The table shows the key as `hhid pid = hhid line`, or the
+   names once when both sides share them.
+4. `key_agent.place_joins` orders the joins against the RUNNING master,
+   which is the dataset the earlier steps leave behind: from the coarsest
+   level to the finest, the lookup, crosswalk and aggregate tables last,
+   and a join whose master columns come from another U dataset after
+   that dataset. The cardinality of a step is the one the join has at its
+   place. The plan starts from the running master after the appends
+   (`appended_start`), and the key agent's session starts from the same
+   one. Before any 1:m step, the master side of a join is counted on the
+   master and its slices, in the running master's names
+   (`key_tools.stacked_unique`), so a join from another U dataset is
+   counted too. A 1:m step makes the running master repeat its key, and
+   the key of the running master then becomes the using file's key, in
+   the master's names. A household file,
+   a person roster and a job roster give two 1:m steps: the first on
+   `hhid`, the second on `hhid pid` from the person roster. A join whose
+   master columns come from another U dataset is read in the names the
+   running master holds, and the step's `join` keeps them as
+   `running_columns`. `build_plan` also refuses a step whose master
+   column the running master does not hold, so Stata never gets a merge
+   that stops with r(111).
+5. A U dataset with no accepted join, or with a join that would be m:m
+   against the running master, is in `no_join`, with the status `no_join`
+   or `join_does_not_fit`, its measured reason and its attempts. The plan
+   is INCOMPLETE: `assembly.do` names the dataset and saves nothing, Stata
+   does not start, the uniqueness screen and the assembly screen show it
+   as "no join" with the reason, `assembly-plan.md` opens with "The plan
+   is incomplete", and the board row says "incomplete: N relevant
+   dataset(s) have no join". The prep chat sets the join with
+   `set_assembly_step restore`, `key` and `using_key`, after it measures
+   it with `measure_link`. No U dataset is left out: only X datasets are
+   outside the plan, with their reason.
+6. The plan never writes a step Stata refuses, and nothing is ever saved
+   from an m:m join.
 7. A non-key column both files carry is kept from the master on a row
    both files hold. On a row that only the using file holds the master
    has no value, so the using file's value is kept. The step names the
@@ -831,7 +976,7 @@ Read and measure. Free, local, silent, never a data value:
 | tool | what it answers |
 |---|---|
 | `read_classification` | what each dataset is, and which one the code marked the master |
-| `read_assembly_plan` | the ordered steps, their keys, what was left out, and whether the do-file and the dataset still match |
+| `read_assembly_plan` | the ordered steps with their keys and joins, the U datasets with no join and whether the plan is incomplete, and whether the do-file and the dataset still match |
 | `describe_datasets` | the columns of each dataset, what each column is, whether a key may use it, its role in the key agent's identification universe, and its flags |
 | `measure_key` | the rows, the distinct combinations and the duplicates of one candidate key |
 | `explain_duplicates` | why a key leaves duplicates: copies, missing keys, the column that would split them, and how many units they sit in |
@@ -918,6 +1063,9 @@ that way before anything is measured. The key of a merge identifies the
 rows of the side that is unique on it: the using file of an m:1 or a 1:1
 merge, and the running master of a 1:m merge. The count walk says which
 side that is, so the check runs after the walk and before the question.
+After a 1:m step the count walk reads the running key in the master's
+names, as the plan does, so a later 1:m step on that key is not called
+m:m.
 A column with fractional values is refused there. An education code that
 happens to be unique inside each household carries a flag and no block,
 so the chat measures it and asks the person, and nothing changes without

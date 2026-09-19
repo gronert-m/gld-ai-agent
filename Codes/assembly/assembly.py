@@ -11,23 +11,29 @@ saved from Python.
 
 The step runs in four parts.
 
-  1. THE KEYS. A bounded agent session proposes a key per dataset and the
-     code measures it. The agent never sees a value. The rule about what
-     a key column may be lives in ``key_columns.py`` and is enforced in
-     code. See ``key_agent.py``.
-  2. THE PLAN, built here, in code, from the classification, the keys
-     and the links. The period slices of one module are appended first,
-     in period order, starting from the master. Then every remaining
-     dataset is merged on, from the coarsest level to the finest, and the
-     lookup, crosswalk and aggregate tables last. Every step is decided
-     against the RUNNING master, which is the dataset the earlier steps
-     leave behind. A step joins on the deepest key both sides carry, or,
-     when the keys share no name, on a LINK: a join key that may repeat
-     on the master's side and may carry another name on each side, which
-     ``key_agent.find_links`` proposed and measured. A dataset that would
-     multiply the rows is left out with its reason and its status. Each
-     merge carries the _merge counts that ``key_tools.measure_link``
-     expects, measured with counts only.
+  1. THE KEYS AND THE JOINS. A bounded agent session proposes a key per
+     dataset and the code measures it. For every dataset marked U, the
+     same session submits the JOIN to the master: the master's columns =
+     the dataset's columns, by position, with a one-line reason. The code
+     measures each join with counts and accepts only 1:1, m:1 or 1:m. The
+     agent never sees a value. Each dataset has its own share of
+     requests, measurements and time. The rule about what a key column
+     may be lives in ``key_columns.py`` and is enforced in code. See
+     ``key_agent.py``.
+  2. THE PLAN, built here, in code, from the classification and the
+     joins. The period slices of one module are appended first, in period
+     order, starting from the master. Then every U dataset is merged on
+     its submitted join, and on nothing else, in the order
+     ``key_agent.place_joins`` gives: from the coarsest level to the
+     finest, the lookup, crosswalk and aggregate tables last, and a join
+     that takes its master columns from another U dataset after it. Every
+     step is decided against the RUNNING master, which is the dataset
+     the earlier steps leave behind. A U dataset with no accepted join,
+     or with a join that would be m:m against the running master, is in
+     ``no_join`` with its measured reason, and the plan is INCOMPLETE:
+     Stata does not run it, and every screen and report names it. No U
+     dataset is left out. Each merge carries the _merge counts that
+     ``key_tools.measure_link`` expects, measured with counts only.
   3. THE DO-FILE. ``assembly.do`` holds every step, in plan order, with
      the type and leading-zero fixes and the renames. After each merge it
      writes the three _merge counts and the rows to the log on GLD_STEP
@@ -49,6 +55,14 @@ model's reason (``flag_lines``). A flagged column in an accepted key is
 never hidden from the person. The report, assembly-plan.md, ends with
 the keys: under each dataset the universe, the test plan, the path of
 every attempt and the flags (``key_report_lines``).
+
+A dataset the classification marked X, not relevant to GLD, gets no key
+search: the key agent never sees it. It is not merged, and the plan, the
+screen and assembly.do show it as "not relevant to GLD (X)" with the
+model's reason. The prep chat can put it back with set_assembly_step
+restore, and it is then U. When no dataset is relevant there is no plan.
+Only X datasets are outside the plan: a person who drops a dataset in the
+prep chat marks it X with that reason.
 
 No model call happens here. The one model session is the key agent's, and
 the pipeline asks before it starts.
@@ -300,10 +314,11 @@ def renamed_keys(step: dict) -> list[tuple[str, str]]:
 
 
 def key_cell(step: dict) -> str:
-    """The key as the table shows it: ``dist_code = subnatid2`` for two names."""
+    """The key as the table shows it: the master's columns = the using
+    file's columns, ``hhid pid = hhid line``, or the names once when the
+    two sides share them."""
     left, right = step_keys(step)
-    return " ".join(l if l == r else f"{l} = {r}"
-                    for l, r in zip(left, right))
+    return key_agent.join_pairs(left, right)
 
 
 def using_columns(step: dict, reader) -> set[str]:
@@ -471,18 +486,10 @@ def expected_counts(reader, step: dict, source_of: dict[str, str]
 def _merge_order(record: dict) -> tuple[int, int, str]:
     """Coarsest level first, then the shortest key, then the file name.
 
-    The order matters because a 1:m step makes the running master repeat
-    its key. A household file merged onto a household master is 1:1 or
-    m:1 and changes nothing; the person roster then joins 1:m; the job
-    roster then joins 1:m on the deeper key the person roster brought
-    in. The other way round the plan would meet a master it can no
-    longer join cleanly. A lookup, a crosswalk or an aggregate table goes
-    last: it joins m:1 on a code the survey files bring in.
+    ``key_agent.merge_rank``, which ``key_agent.place_joins`` orders the
+    joins with.
     """
-    level = str(record.get("grain") or record.get("level") or "")
-    rank = (key_columns.LEVELS.index(level) if level in key_columns.LEVELS
-            else len(key_columns.LEVELS))
-    return rank, len(record.get("key") or []), str(record["dataset"])
+    return key_agent.merge_rank(record)
 
 
 def no_key_reason(record: dict | None) -> str:
@@ -520,59 +527,61 @@ def no_key_reason(record: dict | None) -> str:
             "column(s)")
 
 
-def _left_out_entry(record: dict, reason: str, links: list[dict] | None,
-                    source_of: dict[str, str]) -> dict:
-    """One dataset the plan cannot join, with its status and its reason."""
-    name = record["dataset"]
+def no_join_entry(name: str, record: dict | None) -> dict:
+    """One U dataset with no accepted join, with the measured reason.
+
+    The reason names each refused attempt with its measured reason, and
+    why its key step stopped when that is why there was no attempt.
+    Counts, names and the model's words only.
+    """
+    record = record or {}
+    attempts = [dict(attempt) for attempt in record.get("join_attempts")
+                or []]
     status = key_agent.key_status(record)
-    if status != key_agent.UNIQUE_KEY:
-        return {"dataset": name, "status": status, "reason": reason}
-    proposed = [link for link in links or []
-                if link.get("right_dataset") == name]
-    for link in proposed:
-        if link.get("status") in key_agent.CONFIRMED_LINKS:
-            missing = [c for c in link["left_key"] if c not in source_of]
-            return {"dataset": name, "status": "join_columns_not_in_plan",
-                    "reason": (f"it joins on {', '.join(missing)} of "
-                               f"{link['left_dataset']}, which the plan "
-                               "does not hold")}
-        if link["status"] == key_agent.NEEDS_EVIDENCE:
-            return {"dataset": name, "status": link["status"],
-                    "reason": f"{reason}. No join was made: "
-                              f"{link['reason']}"}
-        return {"dataset": name, "status": link["status"],
-                "reason": f"{reason}. The join the code proposed, "
-                          f"{link_text(link)}, was not made: "
-                          f"{link['reason']}"}
-    if "m:m" in reason:
-        return {"dataset": name, "status": key_agent.MANY_TO_MANY,
-                "reason": reason}
-    return {"dataset": name, "status": key_agent.NEEDS_EVIDENCE,
-            "reason": reason + ", and no name, label or document connects "
-                      "its key to a column the master holds"}
+    keyless = bool(record) and not record.get("key")
+    if not record:
+        reason = "the key agent did not report on it"
+    elif status == key_agent.NO_UNIVERSE:
+        reason = ("its key step stopped with status "
+                  f"{key_agent.NO_UNIVERSE}: the model submitted no "
+                  "identification universe for it, so no join column could "
+                  "be named, and no rule filled in")
+    else:
+        reason = (f"its key step stopped with status {status}: "
+                  + no_key_reason(record) + ". " if keyless else "")
+        if attempts:
+            reason += ("No join the measurement accepts: " + "; ".join(
+                key_agent.attempt_sentence(attempt) for attempt
+                in key_agent.distinct_attempts(attempts)))
+        else:
+            reason += "The key agent submitted no join for it"
+        reason = reason[0].lower() + reason[1:]
+    stopped = str((record.get("share") or {}).get("stop") or "")
+    if stopped and not attempts:
+        reason += f" ({stopped})"
+    return {"dataset": name, "status": key_agent.NO_JOIN,
+            "reason": reason, "attempts": attempts}
 
 
-def link_text(link: dict) -> str:
-    """A proposed link as one short phrase: ``dist_code = subnatid2``."""
-    left = list(link.get("left_key") or [])
-    right = list(link.get("right_key") or [])
-    if not left:
-        return " ".join(right) + " of " + str(link.get("right_dataset"))
-    return " ".join(l if l == r else f"{l} = {r}"
-                    for l, r in zip(left, right))
+def step_join(join: dict) -> dict:
+    """The join a step carries: the submitted join and its measurement."""
+    return {name: (list(join[name]) if isinstance(join.get(name), list)
+                   else join.get(name))
+            for name in ("from_dataset", "master_side", "master_columns",
+                         "columns", "cardinality", "reason", "measured",
+                         "flags", "suggested_by")
+            if name in join}
 
 
-def _usable_link(name: str, links: list[dict] | None,
-                 source_of: dict[str, str]) -> dict | None:
-    """A confirmed link whose master columns the running master holds."""
-    for link in links or []:
-        if link.get("right_dataset") != name:
-            continue
-        if link.get("status") not in key_agent.CONFIRMED_LINKS:
-            continue
-        if all(column in source_of for column in link["left_key"]):
-            return link
-    return None
+def join_evidence(join: dict) -> str:
+    """Why two differently named join columns hold the same codes."""
+    said = str(join.get("reason") or "").strip().rstrip(".")
+    evidence = f"the key agent's reason: {said}" if said else ""
+    suggested = str(join.get("suggested_by") or "")
+    if suggested and suggested not in evidence:
+        evidence += ("; " if evidence else "") + (
+            "the code suggested it: " + suggested)
+    return evidence
 
 
 def merge_details(reader, name: str, left: list[str], right: list[str],
@@ -588,9 +597,11 @@ def merge_details(reader, name: str, left: list[str], right: list[str],
         names = [column for column, _ in reader.columns(name)]
     except Exception:  # noqa: BLE001 - Stata reports a file it cannot read
         names = []
-    rename = {r: l for l, r in zip(left, right) if l != r}
-    dropped = [c for c in names if c in rename.values() and c not in rename]
-    after = [rename.get(c, c) for c in names if c not in dropped]
+    # One rule for the rename and the drop, shared with the placement of
+    # the joins (key_agent.names_after_join).
+    held = key_agent.names_after_join(names, left, right)
+    dropped = [c for c in names if not held.get(c)]
+    after = [held[c] for c in names if held.get(c)]
     details = _fillable_columns(reader, name,
                                 [c for c in after if c in source_of
                                  and c not in left], source_of)
@@ -598,42 +609,6 @@ def merge_details(reader, name: str, left: list[str], right: list[str],
                                    {l: r for l, r in zip(left, right)})
     details["using_columns_dropped"] = dropped
     return details
-
-
-def _decide_merge(record: dict, running_key: list[str], running_unique: bool,
-                  after_a_step: bool) -> tuple[tuple | None, str]:
-    """((the merge key, the cardinality), "") or (None, the reason).
-
-    Both answers are decided against the RUNNING master, which is the
-    dataset as the earlier steps leave it, and never against the master
-    file on disk. The key of the running master grows with every 1:m
-    step, so the deepest key both sides carry is the one to join on. A
-    step where neither side identifies the shared columns is m:m: it
-    pairs every row of one side with every row of the other and invents
-    rows that neither file holds.
-    """
-    using_key = list(record["key"])
-    shared = [c for c in running_key if c in using_key]
-    if not shared:
-        return None, ("its key " + " ".join(using_key) + " shares no column "
-                      "with the master's key " + " ".join(running_key))
-    # The shared columns are a subset of both keys, so a key is covered
-    # whole when the count matches. The count and not the order: the
-    # agent may submit hhid pid where the master says pid hhid, and the
-    # same two columns identify the same row either way.
-    master_unique = len(shared) == len(running_key) and bool(running_unique)
-    using_unique = len(shared) == len(using_key) and bool(record.get("unique"))
-    if master_unique and using_unique:
-        return (shared, ONE_TO_ONE), ""
-    if using_unique:
-        return (shared, MANY_TO_ONE), ""
-    if master_unique:
-        return (shared, ONE_TO_MANY), ""
-    where = (" the master carries after the earlier steps" if after_a_step
-             else " it shares with the master")
-    return None, ("the columns" + where + ", " + " ".join(shared)
-                  + ", identify neither file, so the join would be m:m and "
-                  "would multiply rows")
 
 
 def _no_shared_value(reader, name: str, key: list[str], placed: list[str],
@@ -730,37 +705,91 @@ def _appended_is_unique(master_record: dict, ordered: list[dict],
     return len(set(values)) == len(values)
 
 
+def appended_start(ordered: list[dict], reader, master_record: dict,
+                   by_key: dict) -> dict[str, Any]:
+    """The running master after the appends, before any merge.
+
+    ``ordered`` holds the master first and then its period slices, each
+    as a dict with its "file". Returns ``{"append_key", "period_column",
+    "unique"}``: the master's key with the shared period column when
+    slices are appended, and ``_appended_is_unique``. build_plan starts
+    from it, and so does the key agent's trial placement
+    (``session_start``), so the two cannot start from different masters.
+    """
+    append_key = list(master_record.get("key") or [])
+    period_column = ""
+    values = None
+    if len(ordered) > 1:
+        period_column = _shared_period_column(ordered, reader, master_record)
+        values = period_values(ordered, reader, period_column)
+        if period_column and period_column not in append_key:
+            append_key.append(period_column)
+    return {"append_key": append_key, "period_column": period_column,
+            "unique": _appended_is_unique(master_record, ordered, by_key,
+                                          period_column, values)}
+
+
+def session_start(reader):
+    """The start the key agent's session gives its trial placement.
+
+    ``start(submissions, stack)`` gives (the append key, whether it is
+    unique) by ``appended_start``, with the key records the session
+    holds and the session's stack: the master first, then its slices.
+    The order of the slices does not change the key or the answer.
+    """
+    def start(submissions: dict, stack: list[str]
+              ) -> tuple[list[str], bool]:
+        record = submissions.get(stack[0]) if stack else None
+        if not record or not record.get("key"):
+            return [], False
+        found = appended_start([{"file": name} for name in stack], reader,
+                               record, submissions)
+        return found["append_key"], found["unique"]
+
+    return start
+
+
 def build_plan(classification: dict, keys: list[dict], records: list[dict],
                reader, vocabulary: dict | None = None,
                links: list[dict] | None = None) -> dict[str, Any]:
-    """The ordered steps, in code, from the classification and the keys.
+    """The ordered steps, in code, from the classification and the joins.
 
-    Returns ``{"master", "master_key", "steps", "left_out", "notes_seed"}``.
+    Returns ``{"master", "master_key", "append_key", "steps", "no_join",
+    "incomplete", "not_relevant", ...}``. A dataset the classification
+    marked X is in ``not_relevant`` with the model's reason, and nowhere
+    else: it is not an append slice and not a step. ``left_out`` stays
+    empty: a U dataset is never left out.
+
+    The period slices of the master's module are appended first, as
+    before. Then every other relevant dataset, every U, is merged on the
+    JOIN the key agent submitted and the code measured (its ``join`` in
+    the key record), and on nothing else: the old same-name rule and a
+    link ``find_links`` proposed were suggestions to the key agent, and
+    ``links`` is not read here. ``key_agent.place_joins`` orders the
+    joins against the RUNNING master: a join whose master side comes
+    from another U dataset comes after it, and each join gets the
+    cardinality it has at its place. A U dataset with no accepted join,
+    or with a join that does not fit the running master, is in
+    ``no_join`` with its measured reason, and the plan is INCOMPLETE.
     Nothing is read from a model here: the master comes from the
-    classification step's own rule and every key comes from a
-    measurement.
-
-    Every step is decided against the RUNNING master: the appended,
-    merged dataset the earlier steps leave behind, and not the master
-    file on disk. The steps run from the coarsest level to the finest,
-    each one on the deepest key both sides carry. A dataset whose key
-    shares no name with the running master joins on a confirmed LINK
-    from ``links`` instead, when the running master holds the link's
-    columns: a join key that may repeat on the master's side and may
-    carry other names in the using file. A step that is still m:m is not
-    planned at all, and the dataset is left out with its reason and its
-    status.
+    classification step's own rule and every join from a measurement.
     """
     plan: dict[str, Any] = {
         "master": "", "master_key": [], "master_level": "",
-        "append_key": [], "steps": [], "left_out": [],
+        "append_key": [], "steps": [], "left_out": [], "no_join": [],
+        "incomplete": False,
         "period_order_read": True, "shared_period_column": "",
-        "reason": "",
+        "reason": "", "not_relevant": dc.not_relevant(classification),
     }
+    excluded = {gone["dataset"] for gone in plan["not_relevant"]}
+    records = [record for record in records
+               if record["file"] not in excluded]
     by_key = {record["dataset"]: record for record in keys}
     master = str(classification.get("master") or "")
     if not master:
-        plan["reason"] = "the classification named no master"
+        plan["reason"] = (dc.NO_RELEVANT_SENTENCE if excluded
+                          and classification.get("no_relevant_dataset")
+                          else "the classification named no master")
         return plan
     master_key_record = by_key.get(master)
     if not master_key_record or not master_key_record["key"]:
@@ -794,15 +823,9 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
         ordered = ([by_file[master]]
                    + [m for m in ordered if m["file"] != master])
 
-    append_key = list(plan["master_key"])
-    slice_values = None
-    if len(ordered) > 1:
-        period_column = _shared_period_column(ordered, reader,
-                                              master_key_record)
-        plan["shared_period_column"] = period_column
-        slice_values = period_values(ordered, reader, period_column)
-        if period_column and period_column not in append_key:
-            append_key.append(period_column)
+    start = appended_start(ordered, reader, master_key_record, by_key)
+    append_key = start["append_key"]
+    plan["shared_period_column"] = start["period_column"]
     plan["append_key"] = append_key
 
     # The running master, as the plan builds it. ``source_of`` says which
@@ -837,76 +860,81 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
         })
 
     running_key = list(append_key)
-    running_unique = _appended_is_unique(master_key_record, ordered, by_key,
-                                         plan["shared_period_column"],
-                                         slice_values)
-    # The files whose rows the running master holds. A same-name merge is
-    # measured against them before it becomes a step.
-    placed = [master] + [member["file"] for member in ordered[1:]]
-    overlap_cache: dict[tuple, str] = {}
+    running_unique = start["unique"]
 
-    waiting = []
+    # Every other relevant dataset is U, and it joins the master on the
+    # join the key agent submitted and the code measured. Nothing else
+    # makes a step: the same names and a proposed link were suggestions.
+    joins: dict[str, dict] = {}
     for record in records:
         name = record["file"]
         if name == master or name in in_group:
             continue
         found = by_key.get(name)
-        if found is None or not found["key"]:
-            plan["left_out"].append({
-                "dataset": name,
-                "status": key_agent.key_status(found),
-                "reason": no_key_reason(found)
-                + ", so there is nothing to join on"})
+        join = (found or {}).get("join")
+        if not join:
+            plan["no_join"].append(no_join_entry(name, found))
             continue
-        waiting.append(found)
+        joins[name] = join
+    stack = [master] + [member["file"] for member in ordered[1:]]
+    columns: dict[str, list[str]] = {}
+    for name in stack + list(joins):
+        try:
+            columns[name] = [column for column, _ in reader.columns(name)]
+        except Exception:  # noqa: BLE001 - Stata reports a file it cannot read
+            columns[name] = []
+    # Before any 1:m step the master side of a join is counted on the
+    # stack, as the session's trial counts it (KeySession.stack_unique).
+    counts: dict[tuple[str, ...], bool | None] = {}
 
-    # One step at a time, because every step changes the master the next
-    # step is decided against. The coarsest level goes first, and a
-    # dataset that no longer fits waits for the key of the running master
-    # to grow.
-    while waiting:
-        chosen = None
-        refused: dict[str, str] = {}
-        disjoint: dict[str, str] = {}
-        for found in sorted(waiting, key=_merge_order):
-            decided, reason = _decide_merge(found, running_key,
-                                            running_unique, bool(plan["steps"]))
-            if decided:
-                shared, expected = decided
-                apart = _no_shared_value(reader, found["dataset"], shared,
-                                         placed, overlap_cache)
-                if not apart:
-                    chosen = (found, shared, shared, expected, None)
-                    break
-                disjoint[found["dataset"]] = apart
-                reason = apart
-            link = _usable_link(found["dataset"], links, source_of)
-            if link:
-                left = list(link["left_key"])
-                expected = (ONE_TO_ONE if sorted(left) == sorted(running_key)
-                            and running_unique else MANY_TO_ONE)
-                chosen = (found, left, list(link["right_key"]), expected,
-                          link)
-                break
-            refused[found["dataset"]] = reason
-        if chosen is None:
-            for found in sorted(waiting, key=_merge_order):
-                if found["dataset"] in disjoint:
-                    # The third measured block: a join whose two sides
-                    # share no value matches no row.
-                    plan["left_out"].append({
-                        "dataset": found["dataset"],
-                        "status": key_agent.NO_OVERLAP,
-                        "reason": disjoint[found["dataset"]]})
-                    continue
-                plan["left_out"].append(_left_out_entry(
-                    found, refused[found["dataset"]], links, source_of))
-            break
-        found, left, right, expected, link = chosen
-        waiting.remove(found)
-        name = found["dataset"]
+    def stack_unique(names: list[str]) -> bool | None:
+        here = tuple(names)
+        if here not in counts:
+            counts[here] = key_tools.stacked_unique(reader, stack, names)
+        return counts[here]
+
+    placed, misfits = key_agent.place_joins(joins, by_key, stack,
+                                            running_key, running_unique,
+                                            columns=columns,
+                                            stack_unique=stack_unique)
+    # A join can take its master columns from another U dataset, in that
+    # dataset's own names. That dataset's merge renamed its join columns
+    # to the running master's names, so the step reads them through
+    # ``held_as``, as place_joins did. Without it the do-file would say
+    # "merge m:1 hhid" after hhid became hhno, and Stata stops with r(111).
+    held_as: dict[str, dict[str, str]] = {}
+    for name, expected in placed:
+        found = by_key[name]
+        join = joins[name]
+        right = list(join["columns"])
+        origin = str(join.get("from_dataset") or "")
+        if origin and origin not in stack and origin not in held_as:
+            misfits[name] = {
+                "status": key_agent.JOIN_DOES_NOT_FIT,
+                "reason": ("its join " + key_agent.join_pairs(
+                    join["master_columns"], right) + " takes "
+                    + " ".join(join["master_columns"]) + f" from {origin}, "
+                    f"and {origin} has no join that fits")}
+            continue
+        left = key_agent.running_names(join, held_as)
+        missing = [column or mine for mine, column
+                   in zip(join["master_columns"], left)
+                   if not column or column not in source_of]
+        if missing:
+            # place_joins refuses the same join first. This guard keeps a
+            # column Stata cannot find out of the do-file in any case.
+            misfits[name] = {
+                "status": key_agent.JOIN_DOES_NOT_FIT,
+                "reason": ("its join " + key_agent.join_pairs(
+                    join["master_columns"], right) + " needs "
+                    + " ".join(missing) + ", and the running master holds "
+                    "no such column at this step")}
+            continue
+        held_as[name] = key_agent.names_after_join(
+            columns.get(name) or right, left, right)
         number += 1
-        grain = str(found.get("grain") or found["level"])
+        grain = str(found.get("grain") or found.get("level") or "")
+        source = str(join.get("from_dataset") or master)
         step = {
             "n": number,
             "operation": "merge",
@@ -922,32 +950,51 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
             # differently, a number here and text there, is not filled:
             # see _fillable_columns.
             **merge_details(reader, name, left, right, source_of),
-            "reason": ("its key is " + " ".join(found["key"])
-                       + f", at the {grain} level"),
+            "reason": ("its key is " + " ".join(found.get("key") or right)
+                       + f", at the {grain or 'unknown'} level"),
+            "join": step_join(join),
         }
+        if left != list(join["master_columns"]):
+            # The key agent named the columns of another U dataset, and
+            # that dataset's merge renamed them. The step joins on the
+            # names the running master holds.
+            step["join"]["running_columns"] = list(left)
         step["expected_counts"] = expected_counts(reader, step, source_of)
-        if link is not None:
-            step["link"] = {k: link[k] for k in (
-                "left_dataset", "left_key", "right_dataset", "right_key",
-                "expected_cardinality", "evidence", "status", "measured")}
-            step["link"]["flags"] = [dict(row) for row in
-                                     link.get("flags") or []]
-            step["reason"] = (f"it is {key_columns.with_article(grain)} "
-                              "table keyed on "
-                              + " ".join(right) + ", and it joins "
-                              + link_text(link) + " "
-                              + ("from the master" if link["left_dataset"]
-                                 == master else "from "
-                                 + link["left_dataset"]))
+        if left != right:
+            # The key carries another name on each side. The link says
+            # so for the note, the do-file and the flags, with the
+            # model's reason as the evidence.
+            step["link"] = {
+                "left_dataset": source, "left_key": list(left),
+                "right_dataset": name, "right_key": list(right),
+                "expected_cardinality": join.get("cardinality"),
+                "evidence": join_evidence(join),
+                "status": key_agent.NAMES_DIFFER,
+                "measured": dict(join.get("measured") or {}),
+                "flags": [dict(row) for row in join.get("flags") or []]}
+            step["reason"] = ("it is "
+                              + (key_columns.with_article(grain) if grain
+                                 else "a")
+                              + " table keyed on "
+                              + " ".join(found.get("key") or right)
+                              + ", and it joins "
+                              + key_agent.join_pairs(left, right) + " "
+                              + ("from the master" if source == master
+                                 else "from " + source)
+                              + renamed_by_sentence(step, "; "))
         plan["steps"].append(step)
-        placed.append(name)
-        if expected == ONE_TO_MANY:
-            # The running master now holds one row per row of the using
-            # file, so its key is the using file's key.
-            running_key = list(found["key"])
-            running_unique = bool(found.get("unique"))
         for column in using_columns(step, reader):
             source_of.setdefault(column, name)
+    for name, gone in misfits.items():
+        plan["no_join"].append({
+            "dataset": name, "status": gone["status"],
+            "reason": gone["reason"],
+            "join": step_join(joins[name]),
+            "attempts": [dict(a) for a in
+                         (by_key.get(name) or {}).get("join_attempts") or []]})
+    order = {record["file"]: index for index, record in enumerate(records)}
+    plan["no_join"].sort(key=lambda gone: order.get(gone["dataset"], 0))
+    plan["incomplete"] = bool(plan["no_join"])
 
     _carry_fixes(plan["steps"], reader)
     return plan
@@ -993,32 +1040,11 @@ def _stacked_duplicates(reader, files: list[str], columns: list[str]
 def _stacked_unique(reader, files: list[str], columns: list[str]) -> bool:
     """Whether the rows of several files together hold each key once.
 
-    The appends stack the master and its period slices. This counts the
-    key combinations of each file and never builds the stacked dataset.
-    A combination with a missing value counts as one more value, as Stata
-    counts it, so two such rows repeat the key.
+    The appends stack the master and its period slices. The count is
+    ``key_tools.stacked_unique``, which the placement of the joins uses
+    too. When the counts cannot show it, the answer is no.
     """
-    if not columns:
-        return False
-    seen: set = set()
-    missing = 0
-    for name in files:
-        try:
-            frame = reader.frame(name)
-        except Exception:  # noqa: BLE001 - an unreadable file proves nothing
-            return False
-        if any(column not in frame.columns for column in columns):
-            return False
-        for combo in key_tools._combinations(frame, columns):
-            if combo is None:
-                missing += 1
-                if missing > 1:
-                    return False
-                continue
-            if combo in seen:
-                return False
-            seen.add(combo)
-    return True
+    return bool(key_tools.stacked_unique(reader, files, columns))
 
 
 def measure_plan(plan: dict, reader, keys: list[dict] | None = None
@@ -1127,7 +1153,12 @@ def measure_plan(plan: dict, reader, keys: list[dict] | None = None
         step["expected_counts"] = expected_counts(reader, step, source_of)
         if word == ONE_TO_MANY:
             record = by_key.get(name) or {}
-            running_key = list(record.get("key") or left)
+            # The running master holds the key of this dataset in the
+            # master's names: its merge renamed the join columns, as
+            # key_agent.place_joins reads it.
+            key = list(record.get("key") or right)
+            held = key_agent.names_after_join(key, left, right)
+            running_key = [held.get(column) or column for column in key]
             running_unique = (bool(record.get("unique")) if record.get("key")
                               else using_unique)
             multiplied = True
@@ -1167,6 +1198,15 @@ def plan_fingerprint(plan: dict, keep: bool = True) -> str:
         "left_out": sorted(str(gone.get("dataset"))
                            for gone in plan.get("left_out") or []),
     }
+    if plan.get("not_relevant"):
+        # Only when there is one, so a plan written before position X
+        # existed keeps its fingerprint.
+        shape["not_relevant"] = sorted(str(gone.get("dataset"))
+                                       for gone in plan["not_relevant"])
+    if plan.get("no_join"):
+        # The same for the U datasets with no join.
+        shape["no_join"] = sorted(str(gone.get("dataset"))
+                                  for gone in plan["no_join"])
     text = json.dumps(shape, sort_keys=True, default=str)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -1339,13 +1379,15 @@ def do_file_text(plan: dict, stata_dir: Path, save_dir: Path,
         "",
     ]
     if not master:
-        lines += ["* There is no plan: " + (plan.get("reason") or "no master"),
-                  ""]
+        lines += _comment_lines("There is no plan: "
+                                + (plan.get("reason") or "no master")) + [""]
+        lines += not_relevant_lines(plan)
         return "\n".join(lines)
     if not plan.get("master_key") and plan.get("reason"):
         # The reason names the status of the master's key record, such
         # as no_universe_from_model, so the do-file says why too.
-        lines += ["* There is no plan: " + plan["reason"] + ".", ""]
+        lines += _comment_lines("There is no plan: " + plan["reason"]
+                                + ".") + [""]
     lines += [
         f"* The master is {master}. Its key is "
         + (" ".join(plan.get("master_key") or []) or "(none)") + ".",
@@ -1364,9 +1406,23 @@ def do_file_text(plan: dict, stata_dir: Path, save_dir: Path,
                       + " ".join(plan.get("append_key") or []) + ".", ""]
         lines += _do_step(step)
     for gone in plan.get("left_out") or []:
-        lines.append("* " + left_out_sentence(gone))
+        lines += _comment_lines(left_out_sentence(gone))
     if plan.get("left_out"):
         lines.append("")
+    for gone in plan.get("no_join") or []:
+        lines += _comment_lines("NO JOIN. " + no_join_sentence(gone))
+    if plan.get("no_join"):
+        lines.append("")
+    lines += not_relevant_lines(plan)
+    if plan.get("no_join"):
+        # An assembled dataset that leaves a relevant dataset out would
+        # read as the whole survey. The file saves nothing until every U
+        # dataset has a join.
+        lines += [f"* The plan is incomplete: {incomplete_text(plan)}. This "
+                  "file saves nothing",
+                  "* until every relevant dataset has a join. Set the joins "
+                  "in the prep chat first.", ""]
+        return "\n".join(lines)
     if not steps:
         # Saving the master under another name would look like an
         # assembled dataset that nothing was assembled into.
@@ -1441,6 +1497,12 @@ def link_sentence(step: dict) -> str:
     where = link.get("left_dataset") or "the master"
     said = (f"The key is {' '.join(left)} in {where} and {' '.join(right)} "
             f"in {step['input']}.")
+    renamed_by = renamed_by_sentence(step)
+    if renamed_by:
+        # The key agent named the columns of another U dataset, and that
+        # dataset's merge renamed them: it does not hold these names.
+        said = (f"The key is {' '.join(left)} in the running master and "
+                f"{' '.join(right)} in {step['input']}: {renamed_by}.")
     if link.get("evidence"):
         said += f" The evidence: {link['evidence']}."
     measured = link.get("measured") or {}
@@ -1456,24 +1518,43 @@ def link_sentence(step: dict) -> str:
     return said
 
 
-def link_flags_sentence(step: dict) -> str:
-    """The flags of a link's columns, for the step note, or "".
+def join_flags(step: dict) -> list[dict]:
+    """The flagged join columns of one merge step.
 
-    A flag never stops a join, so the link was made, and the person reads
-    each flag with the model's reason for putting the column in its
-    universe. Names and the model's words only.
+    The flags of the submitted join, each with the model's reason from
+    submit_join. A step of a plan written before the joins carries them
+    in its link, with the model's universe reason.
     """
-    rows = (step.get("link") or {}).get("flags") or []
+    return list((step.get("join") or {}).get("flags")
+                or (step.get("link") or {}).get("flags") or [])
+
+
+def _flag_reason_phrase(row: dict) -> str:
+    """The model's reason for one flagged join column, as a phrase."""
+    if row.get("universe_reason"):
+        reason = str(row["universe_reason"]).strip().rstrip(".")
+        return f"the model's universe reason: {reason}"
+    reason = str(row.get("model_reason") or "").strip().rstrip(".")
+    return f"the model's reason: {reason}" if reason else ""
+
+
+def link_flags_sentence(step: dict) -> str:
+    """The flags of a join's columns, for the step note, or "".
+
+    A flag never stops a join, so the join was made, and the person reads
+    each flag with the model's reason for it. Names and the model's words
+    only.
+    """
+    rows = join_flags(step)
     if not rows:
         return ""
     parts = []
     for row in rows:
         part = (f"{row.get('column')} in {row.get('dataset')}: "
                 + "; ".join(str(f) for f in row.get("flags") or []))
-        reason = str(row.get("universe_reason") or row.get("model_reason")
-                     or "").strip().rstrip(".")
+        reason = _flag_reason_phrase(row)
         if reason:
-            part += f" (the model's universe reason: {reason})"
+            part += f" ({reason})"
         parts.append(part)
     return ("The join key carries flags, and a flag never stops a join: "
             + "; ".join(parts) + ".")
@@ -1500,6 +1581,97 @@ def unfilled_column_sentence(step: dict, left: dict) -> str:
             "Filling it would turn the whole column into text, and Stata's "
             f"merge stops with r(106) on such a column, so the copy in "
             f"{step['input']} is dropped before the merge.")
+
+
+def _comment_lines(text: str, prefix: str = "* ") -> list[str]:
+    """One sentence as a do-file comment line that Stata reads as one.
+
+    A comment can carry the model's own words. Stata reads "/*" as the
+    start of a block comment, "*/" as its end and "//" as a comment
+    inside a line, even inside a line that starts with "*", so each of
+    them is broken with a space.
+    """
+    said = " ".join(str(text or "").split())
+    for mark, safe in (("/*", "/ *"), ("*/", "* /"), ("//", "/ /")):
+        while mark in said:
+            said = said.replace(mark, safe)
+    return [prefix + said] if said else []
+
+
+def renamed_by_sentence(step: dict, lead: str = "") -> str:
+    """The rename that a join from another U dataset reads through, or "".
+
+    ``the merge of educ.dta renamed its hhid to hhno``, after ``lead``.
+    The key agent names the columns of that dataset in its own names, and
+    the step joins on the names the running master holds.
+    """
+    join = step.get("join") or {}
+    source = str(join.get("from_dataset") or "")
+    pairs = [(mine, held) for mine, held in
+             zip(join.get("master_columns") or [],
+                 join.get("running_columns") or [])
+             if held and mine != held]
+    if not source or not pairs:
+        return ""
+    return (f"{lead}the merge of {source} renamed its "
+            + " ".join(mine for mine, _ in pairs) + " to "
+            + " ".join(held for _, held in pairs))
+
+
+def join_step_sentence(step: dict) -> str:
+    """The join of one merge step, for the do-file and the plan.
+
+    The master's columns = the using file's columns, where the master side
+    comes from, the cardinality at this place of the plan, the counts the
+    key agent's join was measured with, and the model's reason. When the
+    key agent named the columns of another U dataset that its own merge
+    renamed, the sentence gives the submitted join, then the rename and
+    the columns the step joins on.
+    """
+    join = step.get("join") or {}
+    left, right = step_keys(step)
+    measured = join.get("measured") or {}
+    renamed = renamed_by_sentence(step)
+    submitted = (join.get("master_columns") or left) if renamed else left
+    said = (f"The join, submitted by the key agent: "
+            f"{key_agent.join_pairs(submitted, right)}, "
+            + key_agent.master_side_phrase(join.get("from_dataset", ""),
+                                           join.get("master_side")))
+    if renamed:
+        said += (f". {renamed[0].upper()}{renamed[1:]}, so this step joins "
+                 f"on {key_agent.join_pairs(left, right)}")
+    said += f". It is {step.get('expected')} at this step"
+    if join.get("cardinality") and join.get("cardinality") \
+            != step.get("expected"):
+        said += f", and it was measured {join['cardinality']}"
+    counts = key_agent.join_counts_sentence(
+        step["input"], str(join.get("from_dataset") or ""),
+        join.get("master_side"), measured)
+    said += ". " + counts[0].upper() + counts[1:]
+    reason = str(join.get("reason") or "").strip().rstrip(".")
+    if reason:
+        said += f" The model's reason: {reason}."
+    return said
+
+
+def incomplete_text(plan: dict) -> str:
+    """``2 relevant dataset(s) have no join``, for the plan's own words."""
+    count = len(plan.get("no_join") or [])
+    return f"{count} relevant dataset(s) have no join"
+
+
+def no_join_sentence(gone: dict) -> str:
+    """One U dataset with no join, with its measured reason and what to do.
+
+    One text, for the note under the table, the do-file and the plan.
+    """
+    reason = " ".join(str(gone.get("reason") or "").split()).rstrip(".")
+    return (f"{gone['dataset']} has no join to the master, status "
+            f"{gone.get('status') or key_agent.NO_JOIN}: {reason}. The plan "
+            "is incomplete, so Stata does not run it. Set the join in the "
+            "prep chat: measure it with measure_link, then give it with "
+            "set_assembly_step restore, key (the master's columns) and "
+            "using_key (the columns of " + str(gone["dataset"]) + ").")
 
 
 def _rename_command(renamed: list[tuple[str, str]]) -> str:
@@ -1530,8 +1702,14 @@ def _do_step(step: dict) -> list[str]:
     # its own column, so the using file's copy goes before the merge.
     unfilled = [left["column"] for left in step.get("columns_not_filled")
                 or []] if step["operation"] == "merge" else []
-    if renamed:
-        lines.append("*   " + link_sentence(step))
+    if step["operation"] == "merge" and step.get("join"):
+        lines += _comment_lines(join_step_sentence(step), "*   ")
+        if renamed:
+            names = ", ".join(f"{r} becomes {l}" for r, l in renamed)
+            lines.append("*   The using file's key is renamed before the "
+                         f"merge: {names}.")
+    elif renamed:
+        lines += _comment_lines(link_sentence(step), "*   ")
     for column in dropped:
         lines.append("*   " + dropped_column_sentence(step, column))
     for fix in fixes:
@@ -2122,7 +2300,8 @@ def screen(plan: dict, outcome: dict | None,
         # speak for itself. Angelo asked for the duplicates that remain
         # after the best key, and a run that builds no plan is exactly
         # where a person needs them.
-        left_out = {gone["dataset"] for gone in plan.get("left_out") or []}
+        left_out = {gone["dataset"] for gone in (plan.get("left_out") or [])
+                    + (plan.get("no_join") or [])}
         for record in keys:
             if record["dataset"] == master:
                 continue
@@ -2134,7 +2313,7 @@ def screen(plan: dict, outcome: dict | None,
                 master_said.append(f"{record['dataset']} has no key, status "
                                    f"{key_agent.key_status(record)}: "
                                    f"{no_key_reason(record)}.")
-    if master and plan.get("steps"):
+    if master and (plan.get("steps") or plan.get("no_join")):
         number = 0
         if master_said:
             notes.append(" ".join(master_said))
@@ -2190,15 +2369,53 @@ def screen(plan: dict, outcome: dict | None,
             "note": number,
         })
     for gone in plan.get("left_out") or []:
+        # A plan written before every U dataset needed a join.
         notes.append(left_out_sentence(gone))
         rows.append({
             "step": "-", "operation": "left out", "input": gone["dataset"],
             "key": "", "merge1": "", "merge2": "", "merge3": "",
             "rows_after": "not joined", "keep": "", "note": len(notes),
         })
+    for gone in plan.get("no_join") or []:
+        notes.append(no_join_sentence(gone))
+        rows.append({
+            "step": "-", "operation": "no join", "input": gone["dataset"],
+            "key": "", "merge1": "", "merge2": "", "merge3": "",
+            "rows_after": "not joined", "keep": "", "note": len(notes),
+        })
+    for gone in plan.get("not_relevant") or []:
+        notes.append(not_relevant_sentence(gone))
+        rows.append({
+            "step": "-", "operation": "not relevant (X)",
+            "input": gone["dataset"],
+            "key": "", "merge1": "", "merge2": "", "merge3": "",
+            "rows_after": "not merged", "keep": "", "note": len(notes),
+        })
     if master_said:
         notes.append(" ".join(master_said))
     return rows, notes
+
+
+def not_relevant_sentence(gone: dict) -> str:
+    """One dataset the classification marked X, with the model's reason.
+
+    One text, for the note under the table, the do-file and the plan.
+    """
+    said = " ".join(str(gone.get("reason") or "").split()).rstrip(".")
+    return (f"{gone['dataset']}: not relevant to GLD (X): "
+            + (said or "the classification gave no reason") + ".")
+
+
+def not_relevant_lines(plan: dict) -> list[str]:
+    """The do-file comments of the X datasets, then a blank line."""
+    gone = plan.get("not_relevant") or []
+    if not gone:
+        return []
+    # The reason is the model's own words, so each line goes through
+    # _comment_lines: a "/*" in it would open a block comment that hides
+    # the rest of the do-file, the save included.
+    return [line for entry in gone
+            for line in _comment_lines(not_relevant_sentence(entry))] + [""]
 
 
 def left_out_sentence(gone: dict) -> str:
@@ -2229,6 +2446,10 @@ def stata_lines(result: dict) -> list[str]:
             "no_stata": "Stata was not found, so assembly.do was written "
                         "and not run.",
             "declined": "Stata did not run: the run was not confirmed.",
+            "not_run_incomplete": "Stata did not run: the plan is "
+                                  "incomplete, "
+                                  + incomplete_text(_plan_view(result))
+                                  + ".",
         }.get(stata.get("status"), "Stata has not run assembly.do yet.")
         return [said]
     kind = "the final run" if outcome.get("saves") else "the check run"
@@ -2248,7 +2469,8 @@ def stata_lines(result: dict) -> list[str]:
 def _plan_view(result: dict) -> dict:
     return {name: result.get(name) for name in (
         "master", "master_key", "append_key", "steps", "left_out", "reason",
-        "shared_period_column", "period_order_read")}
+        "shared_period_column", "period_order_read", "not_relevant",
+        "no_join", "incomplete")}
 
 
 def last_outcome(result: dict) -> dict | None:
@@ -2269,12 +2491,13 @@ def render(result: dict, ui: Any = None) -> None:
     notes = result.get("notes") or []
     if rows:
         ui.flat_table(COLUMNS, table_cells(rows), justify=JUSTIFY)
-    elif result.get("reason"):
-        # No step, so no table. The uniqueness work still has to reach
-        # the screen: the duplicates a key could not remove are exactly
-        # what a person has to look at when no plan was built.
+    if result.get("reason") and (not rows or not result.get("steps")):
+        # No step. The uniqueness work still has to reach the screen: the
+        # duplicates a key could not remove are exactly what a person has
+        # to look at when no plan was built. The rows of a plan with no
+        # step are the datasets it left out or found not relevant.
         ui.styled(f"   no plan: {result['reason']}", "dim")
-    if rows:
+    if rows and (result.get("steps") or not result.get("reason")):
         for line in stata_lines(result):
             ui.styled(f"   {line}", "dim")
     if notes:
@@ -2312,6 +2535,11 @@ def _markdown(result: dict) -> str:
         f"- Assembled dataset: `{result.get('saved') or 'not saved'}`",
         "",
     ]
+    if result.get("no_join"):
+        lines += [f"**The plan is incomplete: {incomplete_text(result)}.** "
+                  "Stata does not run it until every relevant dataset has a "
+                  "join. The datasets with no join are named below with the "
+                  "measured reason.", ""]
     rows = result.get("rows") or []
     notes = result.get("notes") or []
     if not rows:
@@ -2321,8 +2549,11 @@ def _markdown(result: dict) -> str:
             for number, note in enumerate(notes, 1):
                 lines.append(f"{number}. {cell(note)}")
             lines.append("")
-        lines += key_report_lines(result.get("keys") or [])
+        lines += key_report_lines(result.get("keys") or [],
+                                  str(result.get("master") or ""))
         return "\n".join(lines)
+    if not result.get("steps") and result.get("reason"):
+        lines += [f"No plan was built: {cell(result.get('reason'))}", ""]
     lines += ["| " + " | ".join(COLUMNS) + " |",
               "|" + "|".join(["---"] * len(COLUMNS)) + "|"]
     for row in rows:
@@ -2339,13 +2570,63 @@ def _markdown(result: dict) -> str:
                      + " of Stata.")
         lines.append("")
     lines += _keep_rule_lines(result, outcome)
+    lines += join_table_lines(result)
     if notes:
         lines += [f"## Notes ({len(notes)})", ""]
         for number, note in enumerate(notes, 1):
             lines.append(f"{number}. {cell(note)}")
         lines.append("")
-    lines += key_report_lines(result.get("keys") or [])
+    lines += key_report_lines(result.get("keys") or [],
+                              str(result.get("master") or ""))
     return "\n".join(lines)
+
+
+def join_table_lines(result: dict) -> list[str]:
+    """The Markdown table of the joins: one row per U dataset.
+
+    Each merge step gives the master's columns = the using file's
+    columns, where the master side comes from, the cardinality at its
+    step, the rows with a partner on each side, and the model's reason.
+    Each U dataset with no join gives NO JOIN and its measured reason.
+    """
+    steps = [step for step in result.get("steps") or []
+             if step.get("operation") == "merge" and step.get("join")]
+    missing = list(result.get("no_join") or [])
+    if not steps and not missing:
+        return []
+
+    def cell(text: Any) -> str:
+        return " ".join(str(text).split()).replace("|", "\\|")
+
+    lines = ["## Joins", "",
+             "Every U dataset joins the master on the join the key agent "
+             "submitted and the code measured with counts. \"master side\" "
+             "is where the master's columns come from. The rows with a "
+             "partner are the master side's, then the dataset's.", "",
+             "| step | dataset | join | master side | cardinality | "
+             "rows with a partner | the model's reason |",
+             "|---:|---|---|---|---|---|---|"]
+    for step in steps:
+        join = step["join"]
+        measured = join.get("measured") or {}
+        left, right = step_keys(step)
+        side = (key_agent.master_side_phrase(join.get("from_dataset", ""),
+                                             join.get("master_side"))
+                + renamed_by_sentence(step, "; "))
+        lines.append(
+            f"| {step['n']} | `{cell(step['input'])}` "
+            f"| {cell(key_agent.join_pairs(left, right))} "
+            f"| {cell(side)} "
+            f"| {cell(step.get('expected'))} "
+            f"| {measured.get('matched_rows_a', '')} of "
+            f"{measured.get('rows_a', '')}; {measured.get('matched_rows_b', '')}"
+            f" of {measured.get('rows_b', '')} "
+            f"| {cell(join.get('reason') or '')} |")
+    for gone in missing:
+        lines.append(f"| - | `{cell(gone['dataset'])}` | **NO JOIN** | | "
+                     f"| | {cell(gone.get('reason') or '')} |")
+    lines.append("")
+    return lines
 
 
 def _blocks(text_lines: list[str]) -> list[str]:
@@ -2358,7 +2639,7 @@ def _blocks(text_lines: list[str]) -> list[str]:
     return out
 
 
-def key_report_lines(keys: list[dict]) -> list[str]:
+def key_report_lines(keys: list[dict], master: str = "") -> list[str]:
     """The Markdown section on the keys: one part per dataset.
 
     Each part gives the key and its status, each flagged key column with
@@ -2395,6 +2676,10 @@ def key_report_lines(keys: list[dict]) -> list[str]:
         if not record.get("key"):
             lines.append("- Why there is no key: "
                          + cell(no_key_reason(record)) + ".")
+        joined = key_agent.join_lines(record, master)
+        if joined:
+            lines += ["", "Join to the master:", ""]
+            lines += [cell(line) for line in joined]
         lines += ["", "Identification universe:", ""]
         lines += _blocks(key_agent.universe_lines(record))
         lines += ["", "Path:", ""]
@@ -2496,7 +2781,40 @@ def _candidate_combinations(record: dict) -> list[dict]:
     return candidates
 
 
-UNIQUE_ID_COLUMNS = ["dataset name", "duplicate cases", "unique ID"]
+UNIQUE_ID_COLUMNS = ["dataset name", "duplicate cases", "unique ID",
+                     "join to the master"]
+
+
+def join_cell(record: dict) -> str:
+    """The join of one key record in a few words, for the tables.
+
+    "master", "appended", "hhid pid = hhid line (1:1)", or "NO JOIN".
+    An empty text for a record of a session that knew no master.
+    """
+    position = record.get("position")
+    if position == key_agent.MASTER_POSITION:
+        return "master"
+    if position == key_agent.APPENDED:
+        return "appended to the master"
+    if position != key_agent.USED:
+        return ""
+    join = record.get("join")
+    if not join or record.get("join_problem"):
+        return "NO JOIN"
+    return (key_agent.join_pairs(join.get("master_columns"),
+                                 join.get("columns"))
+            + f" ({join.get('cardinality')})")
+
+
+def no_join_reason(record: dict) -> str:
+    """Why one U key record has no join that fits, or ""."""
+    if record.get("position") != key_agent.USED:
+        return ""
+    if record.get("join_problem"):
+        return str(record["join_problem"])
+    if record.get("join"):
+        return ""
+    return no_join_entry(str(record.get("dataset")), record)["reason"]
 
 
 def unique_id_findings(result: dict) -> dict:
@@ -2523,9 +2841,19 @@ def unique_id_findings(result: dict) -> dict:
                 "flags": [flag for flag in flags if flag],
                 "block": row.get("block") or "",
             })
+        join = record.get("join") or None
         datasets.append({
             "dataset": record.get("dataset"),
             "candidate_key": key,
+            "position": record.get("position") or "",
+            "join_to_the_master": join_cell(record),
+            "join": ({name: join.get(name) for name in (
+                "from_dataset", "master_side", "master_columns", "columns",
+                "cardinality", "measured", "reason", "flags")}
+                if join else None),
+            "join_problem": no_join_reason(record),
+            "join_attempts": [dict(attempt) for attempt in
+                              record.get("join_attempts") or []],
             "status": key_agent.key_status(record),
             "verdict": ("unique primary key confirmed"
                         if record.get("unique") else "no unique key confirmed"),
@@ -2557,8 +2885,10 @@ def unique_id_table_cells(report: dict) -> list[list[Any]]:
                           else f"{duplicates} FLAGGED")
         key = " ".join(finding.get("candidate_key") or []) or "(none)"
         style = "green" if duplicates == 0 else "yellow"
+        joined = str(finding.get("join_to_the_master") or "")
         rows.append([(str(finding.get("dataset") or ""), style),
-                     (duplicate_cell, style), (key, style)])
+                     (duplicate_cell, style), (key, style),
+                     (joined, "yellow" if joined == "NO JOIN" else style)])
     return rows
 
 
@@ -2572,6 +2902,10 @@ def render_uniqueness(result: dict, ui: Any = None) -> None:
                       justify={"duplicate cases": "right"})
     else:
         ui.styled("   no dataset received a key finding.", "yellow")
+    for finding in report.get("datasets") or []:
+        if finding.get("join_problem"):
+            ui.styled(f"   {finding['dataset']} has no join to the master: "
+                      f"{finding['join_problem']}.", "yellow")
 
 
 def write_unique_id_reports(result: dict, out_dir: Path) -> dict[str, Path]:
@@ -2601,17 +2935,21 @@ def _unique_id_markdown(report: dict) -> str:
              "measurements of the same set count once.", "",
              f"- Survey: `{cell(report.get('survey'))}`", "",
              "## Uniqueness summary", "",
-             "| Dataset name | Duplicate cases | Unique ID |",
-             "|---|---:|---|"]
+             "| Dataset name | Duplicate cases | Unique ID | Join to the "
+             "master |",
+             "|---|---:|---|---|"]
     for finding in report.get("datasets") or []:
         duplicates = finding["duplicate_rows_on_key"]
         duplicate_cell = (str(duplicates) if duplicates == 0
                           else f"{duplicates} **FLAGGED**")
         key = " ".join(finding["candidate_key"]) or "(none)"
+        joined = finding.get("join_to_the_master") or ""
         lines.append("| " + " | ".join([
-            cell(finding["dataset"]), duplicate_cell, f"`{cell(key)}`"]) + " |")
+            cell(finding["dataset"]), duplicate_cell, f"`{cell(key)}`",
+            ("**NO JOIN**" if joined == "NO JOIN" else cell(joined))])
+            + " |")
     if not report.get("datasets"):
-        lines.append("| (none) |  |  |")
+        lines.append("| (none) |  |  |  |")
     lines.append("")
     for finding in report.get("datasets") or []:
         key = " ".join(finding["candidate_key"]) or "(none)"
@@ -2658,7 +2996,60 @@ def _unique_id_markdown(report: dict) -> str:
         if not finding["candidate_combinations"]:
             lines.append("|  | (none measured) |  |  |  |  |  |")
         lines.append("")
+        lines += _unique_id_join_lines(finding, cell)
     return "\n".join(lines)
+
+
+def _unique_id_join_lines(finding: dict, cell) -> list[str]:
+    """The join section of one dataset in unique-id-findings.md.
+
+    A U dataset shows the master's columns = its columns, where the master
+    side comes from, the measured cardinality, the counts and the model's
+    reason, or why it has no join; then each refused attempt with its
+    measured reason. The master and an appended slice say they need no
+    join. A record of a session with no master shows nothing.
+    """
+    position = finding.get("position")
+    if not position:
+        return []
+    lines = ["### Join to the master", ""]
+    if position == key_agent.MASTER_POSITION:
+        return lines + ["The master: every U dataset joins it.", ""]
+    if position == key_agent.APPENDED:
+        return lines + ["A period slice of the master's module: the plan "
+                        "appends it, so it needs no join.", ""]
+    join = finding.get("join")
+    name = cell(finding.get("dataset"))
+    if join:
+        measured = join.get("measured") or {}
+        side = key_agent.master_side_phrase(join.get("from_dataset", ""),
+                                            join.get("master_side"))
+        lines += ["| Measure | Result |", "|---|---|",
+                  f"| Master columns | `{cell(' '.join(join.get('master_columns') or []))}` |",
+                  f"| Columns of {name} | `{cell(' '.join(join.get('columns') or []))}` |",
+                  f"| Master side | {cell(side)} |",
+                  f"| Cardinality | {cell(join.get('cardinality'))} |",
+                  f"| Rows of the master side | {cell(measured.get('rows_a'))} |",
+                  f"| Rows of {name} | {cell(measured.get('rows_b'))} |",
+                  "| Distinct combinations on both sides | "
+                  f"{cell(measured.get('distinct_shared'))} |",
+                  "| Rows of the master side with a partner | "
+                  f"{cell(measured.get('matched_rows_a'))} of "
+                  f"{cell(measured.get('rows_a'))} |",
+                  f"| Rows of {name} with a partner | "
+                  f"{cell(measured.get('matched_rows_b'))} of "
+                  f"{cell(measured.get('rows_b'))} |",
+                  f"| The model's reason | {cell(join.get('reason'))} |", ""]
+    if finding.get("join_problem"):
+        lines += [f"**No join.** {cell(finding['join_problem'])}.", ""]
+    attempts = key_agent.distinct_attempts(finding.get("join_attempts")
+                                           or [])
+    if attempts:
+        lines += ["Refused join attempts:", ""]
+        lines += [f"{number}. {cell(key_agent.attempt_sentence(attempt))}."
+                  for number, attempt in enumerate(attempts, 1)]
+        lines.append("")
+    return lines
 
 
 def write_reports(result: dict, out_dir: Path) -> dict[str, Path]:
@@ -2732,18 +3123,20 @@ def key_flag_item(dataset: str, row: dict,
 
 
 def link_flag_item(number, row: dict) -> str:
-    """One flagged column of a link, as a panel item.
+    """One flagged join column of a step, as a panel item.
 
-    A link is proposed by the code, so its reason is the model's reason
-    for putting the column in the universe (``universe_reason``).
+    The key agent submitted the join, so the reason is the model's reason
+    for the flag, from submit_join (``model_reason``). A step of a plan
+    written before the joins carries the model's reason for putting the
+    column in the universe (``universe_reason``).
     """
     flags = "; ".join(str(f) for f in row.get("flags") or []) or "a flag"
     said = (f"{row.get('dataset')}, join key column {row.get('column')} of "
             f"step {number}: flag, {flags}.")
-    reason = _sentence_end(row.get("universe_reason")
-                           or row.get("model_reason"))
-    return said + (f" The model's universe reason: {reason}" if reason
-                   else "")
+    reason = _flag_reason_phrase(row)
+    if not reason:
+        return said
+    return said + " " + reason[0].upper() + reason[1:] + "."
 
 
 def flag_items(plan: dict, keys: list[dict] | None,
@@ -2786,7 +3179,7 @@ def flag_items(plan: dict, keys: list[dict] | None,
                 for earlier in placed:
                     record_items(earlier, set(left))
                 record_items(step["input"])
-                for row in (step.get("link") or {}).get("flags") or []:
+                for row in join_flags(step):
                     add(link_flag_item(number, row))
         placed.append(step["input"])
     return items
@@ -3085,7 +3478,9 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
         ask=None, stata=None, save_dir: Path | None = None,
         caps: dict | None = None, vocabulary: dict | None = None,
         reader=None, session=None, survey_root: Path | None = None,
-        ui: Any = None) -> dict[str, Any]:
+        ui: Any = None,
+        proposed_labels: dict[str, dict[str, str]] | None = None
+        ) -> dict[str, Any]:
     """The whole step for one survey: the keys, the plan, the do-file, Stata.
 
     ``runner`` is any object with ``run_turn(text)``; the pipeline passes
@@ -3115,6 +3510,19 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
     harmonization do-files. They are read, never written, for the lines
     that map a local code to a GLD identifier. Without it, the folder is
     found from ``stata_dir``.
+
+    The key agent works on the relevant datasets only. A dataset the
+    classification marked X is not in its session, and the plan names it
+    as not relevant. When no dataset is relevant, the runner is never
+    called and there is no plan. ``proposed_labels`` is {dataset:
+    {variable: label}}, the labels the label proposals supplied; the key
+    agent's view shows each one with its mark.
+
+    The key agent learns the master and the period slices appended to it
+    before it starts, so it knows which datasets are U and must submit a
+    join. When a U dataset has no join that fits, the status is
+    "incomplete", Stata does not start, and the reports name the dataset
+    with the measured reason.
     """
     caps = dict(caps or {})
     out_dir = Path(out_dir)
@@ -3124,11 +3532,12 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
         "assembled_at_utc": datetime.now(timezone.utc).isoformat(),
         "status": "no_datasets",
         "master": "", "master_key": [], "append_key": [],
-        "steps": [], "left_out": [], "keys": [], "rows": [], "notes": [],
+        "steps": [], "left_out": [], "no_join": [], "incomplete": False,
+        "keys": [], "rows": [], "notes": [],
         "links": [], "mapping_evidence": [], "dataset_roles": {},
         "stata": {"status": "not_run", "check_run": None, "final_run": None},
         "agent": {}, "saved": "", "save_dir": "", "do_file": "",
-        "reason": "", "errors": [],
+        "reason": "", "errors": [], "not_relevant": [],
     }
     reader = reader or key_tools.DatasetReader(stata_dir)
     datasets = reader.names()
@@ -3141,6 +3550,35 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
                             "there is no master to assemble onto")
         return result
 
+    relevant = dc.relevant_datasets(classification, datasets)
+    if not relevant:
+        # No dataset is relevant to GLD. Nothing is measured and nothing
+        # is sent: the key agent has no dataset to work on.
+        plan = {"master": "", "master_key": [], "append_key": [],
+                "steps": [], "left_out": [], "no_join": [],
+                "reason": dc.NO_RELEVANT_SENTENCE,
+                "shared_period_column": "", "period_order_read": True,
+                "not_relevant": dc.not_relevant(classification)}
+        _copy_plan(plan, result)
+        result["status"] = "no_plan"
+        root = (Path(survey_root) if survey_root
+                else link_evidence.survey_root_of(stata_dir))
+        if save_dir is None:
+            save_dir = (stata_run.durable_save_dir(root) if root
+                        else Path(durable_text(out_dir))
+                        / stata_run.SAVE_FOLDERS[-1])
+        result["save_dir"] = durable_text(save_dir)
+        do_path = out_dir / DO_NAME
+        do_path.write_text(do_file_text(plan, resolved(stata_dir),
+                                        Path(save_dir), survey_id),
+                           encoding="utf-8")
+        result["do_file"] = durable_text(do_path)
+        rows, notes = screen(plan, None, [])
+        result["rows"] = rows
+        result["notes"] = notes
+        result["review_reason"] = needs_review(result)
+        write_reports(result, out_dir)
+        return result
     records = records if records is not None else dc.collect_facts(stata_dir)
     roles = key_agent.dataset_roles(classification, vocabulary)
     root = (Path(survey_root) if survey_root
@@ -3151,16 +3589,26 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
     result["mapping_evidence"] = mappings
     if session is None:
         session = key_agent.KeySession(
-            reader, datasets,
-            max_measurements=caps.get("max_measurements",
-                                      key_agent.MAX_MEASUREMENTS),
-            deadline_seconds=caps.get("deadline_seconds",
-                                      key_agent.DEADLINE_SECONDS))
-    session.set_context(roles, documented)
+            reader, relevant,
+            max_measurements=caps.get("max_measurements"),
+            deadline_seconds=caps.get("deadline_seconds"))
+    # The master and the period slices appended to it, by the same rule
+    # the plan uses, so the key agent knows which datasets are U and must
+    # join the master.
+    master = str(classification.get("master") or "")
+    stack = [entry["file"] for entry in master_group(
+        plan_entries([record for record in records
+                      if record["file"] in relevant],
+                     classification, vocabulary), master)] if master else []
+    session.set_context(roles, documented, proposed=proposed_labels,
+                        master=master, group=stack,
+                        outside=[name for name in datasets
+                                 if name not in relevant],
+                        start=session_start(reader))
     agent = key_agent.run_key_agent(
         session, runner, survey_id,
-        max_requests=caps.get("max_requests", key_agent.MAX_REQUESTS),
-        max_turns=caps.get("max_turns", key_agent.MAX_TURNS))
+        max_requests=caps.get("max_requests"),
+        max_turns=caps.get("max_turns"))
     result["agent"] = {k: v for k, v in agent.items() if k != "datasets"}
     result["keys"] = agent["datasets"]
     result["errors"] = list(agent.get("errors") or [])
@@ -3205,7 +3653,12 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
     result["do_file"] = durable_text(do_path)
 
     outcome = None
-    if not plan["steps"]:
+    if plan.get("no_join"):
+        # Every U dataset joins the master, or Stata does not start: an
+        # assembled dataset that left one out would read as the survey.
+        result["status"] = "incomplete"
+        result["stata"]["status"] = "not_run_incomplete"
+    elif not plan["steps"]:
         result["status"] = "no_plan"
         if not result["reason"]:
             result["reason"] = ("no dataset could be joined onto the master"
@@ -3267,6 +3720,9 @@ def _copy_plan(plan: dict, result: dict) -> None:
     result["append_key"] = plan["append_key"]
     result["steps"] = plan["steps"]
     result["left_out"] = plan["left_out"]
+    result["no_join"] = plan.get("no_join") or []
+    result["incomplete"] = bool(plan.get("no_join"))
+    result["not_relevant"] = plan.get("not_relevant") or []
     result["reason"] = plan["reason"]
     result["shared_period_column"] = plan["shared_period_column"]
     result["period_order_read"] = plan["period_order_read"]
@@ -3275,6 +3731,10 @@ def _copy_plan(plan: dict, result: dict) -> None:
 def needs_review(result: dict) -> str:
     """Why a person should look at the table, or "" when nothing asks."""
     problems = []
+    if result.get("reason") == dc.NO_RELEVANT_SENTENCE:
+        problems.append(dc.NO_RELEVANT_SENTENCE)
+    if result.get("no_join"):
+        problems.append("incomplete: " + incomplete_text(result))
     if result.get("left_out"):
         problems.append(f"{len(result['left_out'])} dataset(s) left out of "
                         "the plan")

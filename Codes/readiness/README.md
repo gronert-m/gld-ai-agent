@@ -59,7 +59,8 @@ chat opens. `--no-chat` runs the checks and stops.
 
 Every file prep and its agent write goes into ONE folder, the survey's
 `Work/harmonization-prep` (the Work folder of the newest `_A_GLD` folder, or
-`<survey>/Work`): the classification table, the assembly plan, `assembly.do`,
+`<survey>/Work`): the profile workbook with its CSVs, receipt and logs in
+`varprofile`, the classification table, the assembly plan, `assembly.do`,
 the label reports and `label-summary.md`, the prep log, the Stata logs and
 scratch in `stata_scratch`, the assembled dataset in
 `assembly/assembled.dta`, and the label do-file in `labels`. The readiness
@@ -105,48 +106,108 @@ There is no point checking the labels of a dataset that is still going to be
 converted, or labelling a survey whose documents nobody has filed. `--force`
 runs it anyway, and says so.
 
-Prep builds no variable profile workbook since 2026-09-18 ("No we dont need
-it. Just give the agent a tool to do this"). No agent read the workbook. The
-agent's `variable_profile` tool gives the same numbers for one dataset on
-demand, and `apply_label_proposals` writes the accepted labels into a do-file.
-The options `--profiles-only`, `--fresh-workbook`, `--workbook` and
-`--apply-proposed-labels` are gone; each one now stops with one sentence that
-says so.
+Prep asks one question first:
 
-1. **completeness** prints a table of which variables and which categories
+```
+Run the variable and categories profile and the labels? This builds the
+profile workbook, checks the labels and asks the model to propose variable
+labels from the survey's documents, which is billable. For each variable
+that needs a label, the model gets the name, the current label and up to
+40 distinct observed values from the data. (y/n)
+```
+
+The observed values are data values. The owner keeps them in the label
+proposals (2026-09-19), and `SECURITY.md` lists them.
+
+One yes covers the profile, the label check and the label proposals; the
+proposals ask nothing more. `--profile` answers yes and `--no-profile`
+answers no. A run with no person at the keyboard takes no. The labels never
+run without the profile. The owner brought the profile back on 2026-09-19,
+after its removal on 2026-09-18.
+
+1. **the variable and categories profile** builds the harmonizer workbook
+   in Python: `Work/harmonization-prep/varprofile/output/<stub>_harmonizer_workbook.xlsx`,
+   with the profile CSVs, the build receipt and the logs beside it. Raw
+   data are never changed. `--profiles-only` builds the workbook alone and
+   runs no other step. `--fresh-workbook` builds it without the labels and
+   notes of the earlier workbook, and replaces the old one only after the
+   new build validates.
+2. **completeness** prints a table of which variables and which categories
    have no label, one row per dataset. Short dataset IDs remain the same in
    the proposal table. The counts are variables, not individual category
    codes, and describe the check before label application. Text-coded
    variables are listed separately for review; this does not require
    converting them or changing their original codes.
-2. **label proposals** ask whether to spend, now that the table has said how
-   many datasets have a gap. `--labels-live` authorizes the model calls. The
+3. **label proposals** run under the yes of the one question.
+   `--labels-live` is the older spelling of `--profile`, and `--no-labels`
+   skips the proposals while the profile and the label check still run. The
    result table separates proposals, no eligible gaps, nothing found,
    unreadable documents and failures. Only VARIABLE labels are proposed. A
    category with no label is counted and reported; no model is asked to write
    one, because that costs a call per dataset for a guess a person still has
-   to check code by code. Prep writes no label. In the agent,
-   `apply_label_proposals` lists the proposals and the exact recoveries of
-   the label check, and after a typed yes it writes the chosen ones into
+   to check code by code.
+4. **labels into the variable profile** lists the proposals and the exact
+   recoveries, numbered per dataset. You write all of a group, choose
+   numbers, or press Enter to skip, and one typed yes at the end writes the
+   chosen labels into the BLANK cells of the workbook, with a
+   `label_source` column, and into
    `Work/harmonization-prep/labels/variable_labels.do`: a comment per
-   dataset, then one `label variable` line per label. The tool opens no
-   dataset and the file saves none; you run it in Stata after `use`. A
-   second write replaces the file. Only a variable the label check found
-   with no label is offered.
-3. **dataset classification** asks whether to spend, then makes ONE model
+   dataset, then one `label variable` line per label the workbook accepted.
+   The do-file opens no dataset and saves none; you run it in Stata after
+   `use`. `--apply-proposed-labels` writes every eligible label without a
+   question, and `--workbook` names the workbook when the prep folder holds
+   more than one. In the agent, `apply_label_proposals` writes a chosen set
+   into the same do-file after a typed yes.
+5. **the label gate** runs when the profile did not run. It counts the
+   variable labels of each dataset, from the file header only. A dataset
+   is unlabelled when more than 50 percent of its variables have no real
+   label: an empty label, a label of spaces, or a label that only repeats
+   the variable name (`Q1.03` for `q1_03`). The same 50 percent holds for
+   every file. An unlabelled dataset stops the run before the
+   classification:
+
+   ```
+   The dataset classification cannot be done because the variables are unlabelled:
+     hh.dta: 180 of 200 variables have no label
+   The variable and categories profile is necessary. A yes builds the
+   profile workbook, checks the labels and asks the model to propose
+   variable labels from the survey's documents, which is billable. For each
+   variable that needs a label, the model gets the name, the current label
+   and up to 40 distinct observed values from the data. Confirm (y/n)
+   ```
+
+   On yes prep runs the profile, the labels and then the classification.
+   On no the classification and the steps after it do not run, and the
+   board and the screen say why. `--profile` answers yes before the gate is
+   needed; `--no-profile` and a run with no person stop with the same
+   sentences. The share is one named constant,
+   `label_gate.UNLABELLED_SHARE` in `Codes/varprofile/label_gate.py`.
+6. **dataset classification** asks whether to spend, then makes ONE model
    call for the whole survey and prints a table: dataset, classification,
    position, note. The classification says what the dataset is in at most 20
    characters, from the vocabulary in
-   `Codes/assembly/classification_vocabulary.yaml`. The position marks one
-   master (`M`) and every other file as used (`U`). The master is chosen by a
-   rule in the code, never by the model, so two runs on one survey give the
-   same answer. The note cell holds a number and the words sit under the
+   `Codes/assembly/classification_vocabulary.yaml`. The model also says
+   whether each dataset is relevant to GLD, with a one-line reason from what
+   the dataset holds. A dataset is not relevant when no GLD variable can
+   come from it and no merge needs it to join another relevant dataset. The
+   model's answer alone sets `X`: no word list and no code rule decides
+   relevance. The position marks one master (`M`) among the relevant
+   datasets, every other relevant file as used (`U`), and every file the
+   model found not relevant as `X`, with the reason in its note. The master
+   is chosen by a rule in the code, never by the model, so two runs on one
+   survey give the same answer. When no dataset is relevant there is no
+   master and no plan. The note cell holds a number and the words sit under the
    table. `--classify-live` authorizes the call; `--no-classify` skips the
    step. The answer is kept on a hash of the payload, so an unchanged survey
    costs nothing on the next run. The payload carries metadata only: file
    names, row counts, variable names and labels, how many categories each
    categorical variable has, and whether the file carries sampling
-   variables, keys and a period variable. No data value is sent. One call
+   variables, keys and a period variable. A label that only repeats the
+   variable name is sent as no label. When the profile and the labels ran,
+   a variable with no label in the file carries its proposed label, marked
+   "proposed from the questionnaire, not in the file", and each categorical
+   variable carries the texts of its value labels, without a text that only
+   repeats its code. No data value is sent. One call
    is the question, a reply the schema refuses costs a repair call, and a
    call that fails on the way is sent again, so the worst case is six
    sends for the one question. The step writes
@@ -154,9 +215,18 @@ says so.
    the other prep outputs, and it removes the pair an earlier run wrote
    before it does anything else, so a skipped or declined step never
    leaves yesterday's table reading as today's.
-4. **assembly** asks whether to spend, then runs a bounded agent session
-   that finds the unique ID key of each dataset, builds the plan in code
-   from the classification and those keys, and writes `assembly.do`.
+7. **assembly** asks whether to spend, then runs a bounded agent session
+   that finds the unique ID key of each relevant dataset and decides the
+   join of each `U` dataset to the master, builds the plan in code
+   from the classification and those joins, and writes `assembly.do`.
+   Each dataset has its own share of model requests, key measurements
+   and time, so one hard dataset cannot starve the others, and the
+   question states the caps and the worst case of sends. The code
+   measures each join with counts and accepts only 1:1, m:1 or 1:m. When
+   a `U` dataset has no join, the plan is incomplete: Stata does not
+   run, the screens and `assembly-plan.md` name the dataset with the
+   measured reason, and the board row says "incomplete: N relevant
+   dataset(s) have no join". Set the join in the agent (step 8).
    `assembly.do` opens with the GLD template's section 1.1 and section
    1.2, with the survey's own folders in the template's locals, and every
    raw file is read as `"`path_in_stata'/<file>.dta"`.
@@ -171,12 +241,17 @@ says so.
    folder when it is missing. `assembly.do` creates it too, so you can
    run the file by hand in Stata. Python saves no dataset.
    `--assemble-live` authorizes the model calls; `--no-assemble` skips
-   the step. See `Codes/assembly/README.md`.
-5. **the harmonization-prep agent** opens over everything the command
+   the step. An `X` dataset gets no key search and is not merged; the
+   plan and `assembly.do` show it as "not relevant to GLD (X): <reason>".
+   The key agent's view shows the proposed labels with the same mark as
+   the classification. See `Codes/assembly/README.md`.
+8. **the harmonization-prep agent** opens over everything the command
    wrote, unless `--no-chat` was given. It is the readiness agent's loop
    with the prep stage's tools: it reads the classification table and the
    assembly plan, it measures a key or compares a column for free and
-   silently, and it can change the plan, set a keep rule, refresh
+   silently, and it can change the plan, set the join of a `U` dataset
+   that has none or put an `X` dataset back as `U` with
+   `set_assembly_step restore`, set a keep rule, refresh
    `assembly.do` and run it in Stata. A keep rule set before Stata
    counted its merge never reaches a save: the next Stata run only
    counts. Each of those four prints the exact
@@ -223,7 +298,8 @@ The survey's `Work/harmonization-prep/` contains:
 
 | Location | What to review |
 | --- | --- |
-| `dataset-classification.json` and `.md` | What each dataset is, and which one is the master |
+| `varprofile/output/<stub>_harmonizer_workbook.xlsx` | The variable and categories profile: one row per variable and one per observed category, with `label_source`; the build receipt `<stub>_build.json` and the CSVs sit beside it, the logs in `varprofile/logs` |
+| `dataset-classification.json` and `.md` | What each dataset is, whether it is relevant to GLD, and which one is the master |
 | `classification_answers.json` | The kept model answer of the classification, so a second run does not pay again |
 | `assembly-plan.json` and `.md` | The appends and merges in plan order, with the keys; the `.json` also holds the key records |
 | `assembly.do` | The assembly plan as Stata code, in the template's sections 1.1 to 1.3 |
@@ -234,8 +310,8 @@ The survey's `Work/harmonization-prep/` contains:
 | `document_label_proposals.json` and `.md` | Every proposed variable label, its certainty and the document it cites |
 | `apply_labels_FROM_DOCS_PROPOSED.do` | The sure proposals as a do-file nobody has run |
 | `label-summary.md` | One page: the gaps, the proposal results and the links to each dataset's reports |
-| `labels/variable_labels.do` | The labels you accepted in the agent, one `label variable` line each; written only by `apply_label_proposals` after a typed yes |
-| `prep_log.jsonl` and `prep_log.md` | The prep log: the agent's plan changes, keep rules, `assembly.do` writes, Stata runs and label do-file writes. The agent reads it with `read_run_log prep` |
+| `labels/variable_labels.do` | The labels you accepted, one `label variable` line each; written after a typed yes, by the label step with the workbook or by `apply_label_proposals` |
+| `prep_log.jsonl` and `prep_log.md` | The prep log: the answers to the profile question and the label gate, the label writes, the agent's plan changes, keep rules, `assembly.do` writes, Stata runs and label do-file writes. The agent reads it with `read_run_log prep` |
 
 The readiness outputs stay in `Work/harmonization-readiness/`. Prep reads
 them there for its gate and writes nothing there.
@@ -356,7 +432,7 @@ confined to the survey folder and size-capped:
   columns: the sneak peek at real rows. `tabulate_column` sends a column's
   values with their counts. `profile_dataset` and `compare_datasets` send
   the smallest, largest, mean and median of a column. `variable_profile`
-  sends what the old profile workbook held for one .dta: each variable's
+  sends what the profile workbook holds for one .dta: each variable's
   mean, smallest and largest value, and the codes of each categorical
   variable with their counts. `read_document` sends
   a plain-text file as it is and `search_document` sends the text around

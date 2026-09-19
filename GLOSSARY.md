@@ -225,8 +225,34 @@ into one longer dataset and keeps the source of each observation.
 **Assembly plan.** The ordered list of appends and merges that turns a
 survey's delivered files into one dataset. It starts from the master,
 appends the period slices of the master's own module in period order, and
-then merges every remaining dataset, from the coarsest level to the
-finest. A dataset the plan cannot join is **left out** with its reason.
+then merges every U dataset on its **join**, from the coarsest level to
+the finest. No U dataset is left out: a U dataset with no join makes the
+plan **incomplete**.
+
+**Join (of a U dataset).** Which columns of the master meet which columns
+of a U dataset, paired by position, such as `hhid pid = hhid line`. The
+key agent's model decides it by meaning, with a one-line reason, and the
+code measures it with counts before it accepts it. It is accepted only
+when it is 1:1, m:1 or 1:m, the two sides share a value, and no column
+holds fractional values. The master side may be the master, a period
+slice appended to it, or another U dataset that joins first. A join from
+another U dataset names that dataset's own columns. The merge of that
+dataset renames them to the master's names, so the step joins on the
+names the running master holds. Only an accepted join becomes a merge
+step. The same names and a link only suggest a join.
+
+**Incomplete plan.** A plan in which at least one U dataset has no join
+that holds against the running master. Stata does not run it,
+`assembly.do` saves nothing, the screens and `assembly-plan.md` name each
+such dataset with the measured reason, and the board row says
+"incomplete: N relevant dataset(s) have no join". The prep agent sets the
+missing join with `set_assembly_step restore`.
+
+**Share (of the key agent).** The budget of one dataset in the key
+agent's session: at most 10 model requests, 24 key measurements, 120
+seconds and 3 turns. Each dataset has its own share, so one hard dataset
+cannot use up the budget of the others. The survey's caps are the shares
+times the number of datasets.
 
 **Key after the appends.** The one key every append step of a plan runs
 on. It is the master's key, plus the period column when the master's
@@ -243,14 +269,23 @@ after the appends and after every merge already done. It is not the
 master file on disk. Each step is decided against the running master,
 because a 1:m step makes the running master repeat its key, and a second
 step decided against the file would multiply rows. The key of the running
-master grows with every 1:m step, so a later step joins on the deepest
-key both sides carry. A household file, a person roster and a job roster
-assemble to one row per job, on hhid and then on hhid pid.
+master grows with every 1:m step, so a later join takes the deepest key
+the running master carries: the key agent joins a job roster to the
+person roster on hhid pid, and the plan places it after the person
+roster. A household file, a person roster and a job roster assemble to
+one row per job, on hhid and then on hhid pid. Before any 1:m step, the
+code counts the master and its appended slices to learn whether the
+running master is unique on a join's columns. After a 1:m step, a rule
+decides, and a reason then says that the plan cannot show uniqueness.
+It says "repeats" only when a count shows it. The key agent's session
+and the plan start from the same running master.
 
 **m:m.** A join where neither side identifies the shared columns. It
 pairs every row of one side with every row of the other and invents rows
-that neither file holds. The plan never writes one: the dataset is left
-out with its reason. The prep agent measures a changed plan with counts
+that neither file holds. The plan never writes one: the key agent's
+`submit_join` refuses it, and a join that would become m:m against the
+running master does not fit, so the dataset has no join and the plan is
+incomplete. The prep agent measures a changed plan with counts
 before it asks, and refuses a change that makes a join m:m. If the data
 turns out worse than the keys the agent measured, Stata stops the merge
 with r(459), and the screen names the step and the file.
@@ -265,8 +300,8 @@ them and says so. Open it again later with
 `harmonization-prep <survey> --chat-only`.
 
 **Plan fingerprint.** One checksum over everything that decides what the
-assembly plan does: the master, the keys, the ordered steps and the
-datasets left out, and the keep rules. `assembly.do` and each Stata run
+assembly plan does: the master, the keys, the ordered steps, the
+datasets with no join, and the keep rules. `assembly.do` and each Stata run
 carry the fingerprint of the plan they were built from. Equal
 fingerprints mean they agree. A change to the plan gives the plan a new
 one, and the do-file and the Stata counts then read as stale until they
@@ -295,10 +330,20 @@ or `all-in-one` for a survey delivered as one file. Two modules join as
 `educ & labor`. A module and a subset join as `labor over-15`.
 
 **Master.** The one dataset a person opens first when putting a survey
-together. Every other dataset is a **using** dataset. The classification
-table marks the master `M` and every using dataset `U`. The code chooses
-the master, not a model, so the same survey gives the same answer on
-every run.
+together. Every other relevant dataset is a **using** dataset. The
+classification table marks the master `M` and every using dataset `U`. The
+code chooses the master among the relevant datasets, not a model, so the
+same survey gives the same answer on every run.
+
+**Not relevant (X).** A dataset the classification's model found not
+relevant to GLD: no GLD variable can come from it and no merge needs it to
+join another relevant dataset. The model's answer alone decides, with a
+one-line reason; no word list decides. The table marks it `X`. It gets no
+key search and is not merged, and the plan and `assembly.do` show it as
+"not relevant to GLD (X): <reason>". The prep chat can put it back with
+`set_assembly_step restore` after a typed yes, and it is then `U`. Only X
+datasets are outside the plan: a person who drops a dataset in the prep
+chat marks it X, with that reason.
 
 **Twin.** Two datasets with the same columns and the same people.
 A twin can represent either of these situations; answers help detect duplication,
@@ -342,30 +387,68 @@ changes anything by itself; a person reads it and agrees or not.
   (`apply_labels_PROPOSED.do`, `apply_labels_FROM_DOCS_PROPOSED.do`).
   The saving line is switched off; a person runs it only after reading.
 
-**Label choice.** The agent's `apply_label_proposals` tool offers the
-proposed variable labels as one numbered list: the model's proposals and
-the exact recoveries of the label check. A person names `all` or some
-numbers (like `1-3,7`). The one typed yes covers exactly the chosen
-labels, and the tool writes them into the **label do-file**. A label not
-chosen stays a proposal, and a later call offers it again. A typed no is
-recorded in the prep log as a decline. Until 2026-09-18 prep offered the
-labels itself and wrote them into the harmonizer workbook.
+**Label choice.** The proposed variable labels are offered as one
+numbered list, grouped per dataset: the model's proposals and the exact
+recoveries of the label check. In prep, for each group a person types
+`all`, some numbers (like `1-3,7`), or Enter to skip, and the one typed
+yes at the end writes exactly the chosen labels into blank cells of the
+harmonizer workbook and into the **label do-file**. In the agent,
+`apply_label_proposals` offers the same list and writes the chosen labels
+into the label do-file. A label not chosen stays a proposal, and a later
+run offers it again. A skip and a typed no are recorded in the prep log
+as declines.
 
 **Label do-file.** `Work/harmonization-prep/labels/variable_labels.do`
-in the survey's **prep folder**. `apply_label_proposals` writes it
-after a typed yes: a comment that names each dataset, then one
-`label variable` line per accepted label, with a comment that says where
-the label came from. The tool opens no dataset, and the file saves none. A
-person opens the dataset in Stata and runs its lines. A second write
-replaces the file.
+in the survey's **prep folder**. Prep writes it after the typed yes that
+writes the workbook, with every label the workbook accepted, and
+`apply_label_proposals` writes it after its own typed yes: a comment that
+names each dataset, then one `label variable` line per accepted label,
+with a comment that says where the label came from. Nothing opens a
+dataset, and the file saves none. A person opens the dataset in Stata and
+runs its lines. A write replaces the file.
+
+**Profile question.** The one question prep asks before the variable and
+categories profile: "Run the variable and categories profile and the
+labels?". One yes covers the profile, the label check and the label
+proposals. `--profile` answers yes, `--no-profile` answers no, and a run
+with no person at the keyboard takes no. The question and the label gate
+say what the label proposals send: for each variable that needs a label,
+the name, the current label and up to 40 distinct **observed values**.
+
+**Observed values.** The distinct values that one variable holds in the
+data, the smallest first: the values of a numeric column whose values are
+all whole numbers, or the texts of a text column with at most 12 distinct
+short texts. They are data values. The label proposals send up to 40
+distinct observed values of each variable that needs a label. The owner
+keeps this (2026-09-19), and `SECURITY.md` lists it.
+
+**Label gate.** The count prep makes before the classification when the
+profile did not run. A dataset is **unlabelled** when more than 50
+percent of its variables have no real label: an empty label, a label of
+spaces, or a label that only repeats the variable name. An unlabelled
+dataset stops the run before the classification until a person confirms
+the profile. The label check uses the same rule, so the label proposals
+are asked for every variable the gate counts as having no label.
+
+**Proposed label.** A variable label the file does not carry, supplied by
+the label proposals. The classification and the key agent see it marked
+"proposed from the questionnaire, not in the file". A proposed label that
+only repeats the variable name is no label, and they see no label.
 
 **Variable profile.** What `variable_profile` returns for one Stata .dta:
 per variable the storage type, the variable label, the display format,
 the value-label set, the counts, the mean, the smallest and the largest
 value, the rule-based type with its reason, and the review flag, and for
 a categorical variable the codes that occur with their counts and value
-labels. These are the numbers the harmonizer workbook held, from the same
-code. The tool sends values.
+labels. These are the numbers the harmonizer workbook holds, from the
+same code. The tool sends values.
+
+**Harmonizer workbook.** The variable and categories profile of the raw
+datasets, built by prep after the profile question's yes:
+`Work/harmonization-prep/varprofile/output/<stub>_harmonizer_workbook.xlsx`,
+with a `raw_variable_profile` sheet and a `categorical_values` sheet.
+Accepted labels fill only its blank cells, and each row's `label_source`
+says where its label came from.
 
 **Typed yes.** Nothing changes files without a person typing yes at
 the keyboard, one yes per action. Silence, a closed window, or an
@@ -403,8 +486,7 @@ waive it, open the agent, or leave it.
 workbook. It retains previous rows that disappeared or whose source
 metadata changed, including their review decisions and notes. A changed
 variable is marked `needs_review` in the current profile; the earlier
-decision remains readable in the archive. Prep builds no workbook since
-2026-09-18, so only a workbook built before then holds this sheet.
+decision remains readable in the archive.
 
 **Run log.** The survey's memory: one line per decision and per
 change, kept in three files that are never rewritten, only added to.

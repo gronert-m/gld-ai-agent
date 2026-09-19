@@ -125,7 +125,7 @@ class Yes:
 
 def assemble(root: Path, builder, master_folder: str, answer: dict, *,
              stata=None, keeps=(), yes=None, order=None,
-             out: Path | None = None, ui=None):
+             out: Path | None = None, ui=None, joins=None):
     """Build a survey, classify it, find its keys, plan it, run Stata.
 
     ``stata`` is None (Stata does not run), "real", or a script dict for
@@ -141,7 +141,7 @@ def assemble(root: Path, builder, master_folder: str, answer: dict, *,
                                  FakeAdapter(answer))
     reader = key_tools.DatasetReader(stata_dir)
     session = key_agent.KeySession(reader, reader.names())
-    runner = fakes.GreedySearch(session, order=order)
+    runner = fakes.GreedySearch(session, order=order, joins=joins)
     if stata == "real":
         runner_stata = stata_run.GuardedStata(survey, STATA,
                                               stata_dir=stata_dir)
@@ -1112,45 +1112,68 @@ class TestTheCardinalityTheDataHolds(unittest.TestCase):
 
 
 class TestADatasetThatCannotBeJoined(unittest.TestCase):
-    def test_it_is_left_out_of_the_plan_with_its_reason(self):
-        """hh.dta is given only region to key on, so no key is found for
-        it. The plan says so rather than joining on a column that
-        identifies nothing."""
+    """CHANGED (2026-09-19, every U dataset needs a join). The class held a
+    dataset the plan LEFT OUT. A U dataset is never left out now: it has a
+    join that the key agent submitted and the code measured, or the plan
+    is incomplete and names it with the measured reason. The scripted
+    agent keys hh.dta on region alone and offers one join, hhid = region,
+    which shares no value with the master. The assertions on "left out"
+    became assertions on "no join", and the plan is incomplete."""
+
+    JOINS = {"hh.dta": [{"master_columns": ["hhid"], "columns": ["region"],
+                         "reason": "a join a careless model might try"}]}
+
+    def test_it_has_no_join_and_the_plan_says_why(self):
+        """hh.dta is given only region to key on and one join that is
+        refused. The plan says so rather than joining on a column that
+        matches nothing."""
         with tempfile.TemporaryDirectory() as tmp:
             result, out, _ = assemble(
                 Path(tmp), fixtures.build, fixtures.MASTER_FOLDER,
                 fixtures.CLASSIFICATION_ANSWER,
-                order={"hh.dta": ["region"]})
+                order={"hh.dta": ["region"]}, joins=self.JOINS)
             markdown = (out / assembly.MD_NAME).read_text()
         self.assertEqual(["educ.dta"],
                          [s["input"] for s in result["steps"]
                           if s["operation"] == "merge"])
-        left = result["left_out"]
-        self.assertEqual(["hh.dta"], [g["dataset"] for g in left])
-        self.assertIn("region", left[0]["reason"])
+        self.assertEqual([], result["left_out"])
+        missing = result["no_join"]
+        self.assertEqual(["hh.dta"], [g["dataset"] for g in missing])
+        self.assertEqual("no_join", missing[0]["status"])
+        self.assertIn("hhid = region", missing[0]["reason"])
+        self.assertIn("m:m", missing[0]["reason"])
+        self.assertIn("0 distinct combination(s) are on both sides",
+                      missing[0]["reason"])
+        self.assertEqual("incomplete", result["status"])
         row = next(r for r in result["rows"] if r["input"] == "hh.dta")
-        self.assertEqual("left out", row["operation"])
+        self.assertEqual("no join", row["operation"])
         self.assertTrue(row["note"])
-        self.assertIn("left out of the plan",
+        self.assertIn("hh.dta has no join to the master",
                       result["notes"][row["note"] - 1])
-        self.assertIn("left out of the plan", markdown)
+        self.assertIn("The plan is incomplete", markdown)
+        self.assertIn("**NO JOIN**", markdown)
 
-    def test_the_do_file_says_which_dataset_it_could_not_join(self):
+    def test_the_do_file_says_which_dataset_has_no_join(self):
         with tempfile.TemporaryDirectory() as tmp:
             result, _, _ = assemble(
                 Path(tmp), fixtures.build, fixtures.MASTER_FOLDER,
                 fixtures.CLASSIFICATION_ANSWER,
-                order={"hh.dta": ["region"]})
+                order={"hh.dta": ["region"]}, joins=self.JOINS)
             text = Path(result["do_file"]).read_text()
-        self.assertIn("* hh.dta is left out of the plan", text)
+        self.assertIn("* NO JOIN. hh.dta has no join to the master", text)
         # CHANGED (2026-09-19, the template's locals): the raw files are
         # read through the GLD template's path_in_stata, where they were
         # read through `raw'.
         self.assertNotIn('using "`path_in_stata\'/hh.dta"', text)
+        # An incomplete plan saves nothing, even when a person runs the
+        # file by hand.
+        self.assertNotIn("save ", text)
+        self.assertIn("This file saves nothing", text)
 
 
 DUPLICATED_ANSWER = {"datasets": [
-    {"file": "people.dta", "classification": "labor",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "people.dta", "classification": "labor",
      "concepts": ["wage payment", "area of residence", "household keys"],
      "note": "Three rows per household."}]}
 
@@ -1383,7 +1406,16 @@ class TestThreeLevelsInOnePlan(unittest.TestCase):
 
 class TestAStepThatWouldBeManyToMany(unittest.TestCase):
     """Two rosters that do not nest. The second one meets a master that
-    already repeats hhid, and it is left out of the plan."""
+    already repeats hhid, so its join does not fit the plan.
+
+    CHANGED (2026-09-19, every U dataset needs a join). The second roster
+    was LEFT OUT and Stata saved the rest. A U dataset is never left out
+    now: the key agent's join of persons.dta, hhid, was measured 1:m
+    against hh.dta, but after dwell.dta joins 1:m the running master
+    repeats hhid, so the join does not fit. The plan is incomplete, names
+    persons.dta with that measured reason, and Stata does not start. The
+    assertions on "left out" became assertions on "no join", and the
+    Stata test now asserts that nothing is saved at all."""
 
     @classmethod
     def setUpClass(cls):
@@ -1398,26 +1430,26 @@ class TestAStepThatWouldBeManyToMany(unittest.TestCase):
     def tearDownClass(cls):
         cls._tmp.cleanup()
 
-    def test_the_second_roster_is_left_out_with_its_reason(self):
+    def test_the_second_roster_has_no_join_with_its_reason(self):
         self.assertEqual(["dwell.dta"],
                          [s["input"] for s in self.result["steps"]])
         self.assertEqual(["persons.dta"],
-                         [g["dataset"] for g in self.result["left_out"]])
-        reason = self.result["left_out"][0]["reason"]
+                         [g["dataset"] for g in self.result["no_join"]])
+        self.assertEqual("join_does_not_fit",
+                         self.result["no_join"][0]["status"])
+        reason = self.result["no_join"][0]["reason"]
         self.assertIn("m:m", reason)
         self.assertIn("hhid", reason)
+        self.assertIn("dwell.dta joined 1:m", reason)
 
-    @needs_stata
-    def test_nothing_from_a_cross_product_is_saved(self):
-        """CHANGED. The 40 rows were read from the pandas run. Stata's
-        saved file holds them now: 20 matched rows and 20 households with
-        no dwelling. The m:m join would have made 120."""
-        frame = saved_frame(self.result)
-        self.assertEqual(40, len(frame))
-        self.assertNotIn("pid", list(frame.columns))
-        counts = assembly.run_counts(self.result["stata"]["final_run"], 1)
-        self.assertEqual((20, 0, 20), (counts["merge1"], counts["merge2"],
-                                       counts["merge3"]))
+    def test_stata_does_not_start_and_nothing_is_saved(self):
+        """An m:m join would have made 120 rows, and a plan that left
+        persons.dta out would read as the survey. Stata does not start."""
+        self.assertEqual("incomplete", self.result["status"])
+        self.assertEqual("not_run_incomplete",
+                         self.result["stata"]["status"])
+        self.assertIsNone(self.result["stata"]["check_run"])
+        self.assertEqual("", self.result["saved"])
 
     def test_the_do_file_holds_no_step_stata_refuses(self):
         self.assertEqual(1, self.text.count("merge 1:m"))
@@ -1426,15 +1458,17 @@ class TestAStepThatWouldBeManyToMany(unittest.TestCase):
         # read through `raw'.
         self.assertIn('merge 1:m hhid using "`path_in_stata\'/dwell.dta"',
                       self.text)
-        self.assertIn("* persons.dta is left out of the plan", self.text)
+        self.assertIn("* NO JOIN. persons.dta has no join to the master",
+                      self.text)
         self.assertNotIn('using "`path_in_stata\'/persons.dta"', self.text)
 
-    def test_the_screen_and_the_board_say_which_dataset_is_left_out(self):
+    def test_the_screen_and_the_board_say_which_dataset_has_no_join(self):
         row = next(r for r in self.result["rows"]
                    if r["input"] == "persons.dta")
-        self.assertEqual("left out", row["operation"])
+        self.assertEqual("no join", row["operation"])
         self.assertIn("m:m", self.result["notes"][row["note"] - 1])
-        self.assertIn("left out of the plan", self.result["review_reason"])
+        self.assertIn("incomplete: 1 relevant dataset(s) have no join",
+                      self.result["review_reason"])
 
     def test_the_count_walk_refuses_the_m_to_m_step(self):
         """CHANGED. This was test_a_step_that_turns_m_to_m_at_the_join_
@@ -1660,6 +1694,9 @@ class TestTheEdges(unittest.TestCase):
                                   "FOU_2026_LFS_V01_M",
                                   {"datasets": [
                                       {"file": "roster.dta",
+                                       "relevant": True,
+                                       "relevance_reason": "A GLD variable "
+                                                           "can come from it.",
                                        "classification": "all-in-one",
                                        "concepts": ["age", "wage payment",
                                                     "household and person "

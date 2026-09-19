@@ -49,7 +49,7 @@ MASTER = "GEO_2024_LFS_V01_M"
 HARMONIZED = MASTER + "_V01_A_GLD"
 
 VARIABLE_LABELS = {"pid": "Person id", "hhid": "Household id",
-                   "age": "Age in years", "sex": "Sex"}
+                   "age": "Age in years", "sex": "Sex of the person"}
 SEX_LABELS = {1: "Male", 2: "Female"}
 # The delivered ind.dta has no labels. pid and hhid lack a variable label,
 # age lacks a variable label, and sex lacks both kinds.
@@ -185,7 +185,7 @@ def write_dta(folder: Path) -> str:
 def write_sps(folder: Path) -> str:
     (folder / "labels.sps").write_text(
         "VARIABLE LABELS pid 'Person id' /hhid 'Household id'\n"
-        " /age 'Age in years' /sex 'Sex'.\n"
+        " /age 'Age in years' /sex 'Sex of the person'.\n"
         "VALUE LABELS sex 1 'Male' 2 'Female'.\n", encoding="utf-8")
     return "labels.sps"
 
@@ -195,7 +195,7 @@ def write_do(folder: Path) -> str:
         'label variable pid "Person id"\n'
         'label variable hhid "Household id"\n'
         'label variable age "Age in years"\n'
-        'label variable sex "Sex"\n'
+        'label variable sex "Sex of the person"\n'
         'label define sexlbl 1 "Male" 2 "Female"\n'
         "label values sex sexlbl\n", encoding="utf-8")
     return "labels.do"
@@ -209,7 +209,7 @@ def write_ddi(folder: Path) -> str:
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<codeBook xmlns="ddi:codebook:2_5"><dataDscr>'
         f"{variables}"
-        '<var name="sex"><labl>Sex</labl>'
+        '<var name="sex"><labl>Sex of the person</labl>'
         "<catgry><catValu>1</catValu><labl>Male</labl></catgry>"
         "<catgry><catValu>2</catValu><labl>Female</labl></catgry>"
         "</var></dataDscr></codeBook>", encoding="utf-8")

@@ -131,13 +131,25 @@ class TestThePlan(unittest.TestCase):
     def test_the_plan_states_the_worst_case_number_of_sends(self):
         """A person approves a number. The number has to be the worst
         case, which is the request cap plus the tool rounds of the turn
-        that crosses it, not the comfortable case."""
+        that crosses it, not the comfortable case.
+
+        CHANGED (2026-09-19, a budget for each dataset). The box stated
+        one survey cap, 40 requests and 120 measurements, and a worst
+        case of 40 + 24 = 64 sends. Each dataset has its own share now,
+        and the survey cap is the share times the number of datasets. For
+        4 datasets: 10 requests and 24 measurements each, 40 and 96 for
+        the survey. The worst case adds one turn of 24 tool rounds for
+        each dataset and one extra turn for each of the at most 3 U
+        datasets: (10 + 24) x 4 + 24 x 3 = 208 sends."""
         _, lines, _ = self.plan()
         text = " ".join(lines)
-        self.assertIn("The worst case is 64 sends", text)
+        self.assertIn("The worst case is 208 sends", text)
         self.assertIn("no repair call and no transport retry", text)
-        self.assertIn("at most 40 model requests", text)
-        self.assertIn("at most 120 key measurements", text)
+        self.assertIn("its own share of at most 10 model requests, at most "
+                      "24 key measurements and 120 seconds", text)
+        self.assertIn("at most 40 model requests, at most 96 key "
+                      "measurements and 480 seconds", text)
+        self.assertIn("gets one more turn", text)
 
     def test_the_plan_says_no_data_value_is_sent(self):
         _, lines, _ = self.plan()
@@ -300,7 +312,12 @@ class TestTheRun(unittest.TestCase):
                                   side_effect=lambda prompt: next(replies,
                                                                   "")), \
                 contextlib.redirect_stdout(output):
+            # --no-profile (2026-09-19): the profile question comes
+            # first, and these tests are about the assembly. The typed
+            # answers are for the Stata runs. The fixture's datasets carry
+            # their labels, so the label gate lets the run through.
             code = prep.main([str(self.survey), "--force", "--no-labels",
+                              "--no-profile",
                               "--no-chat", "--no-install", "--no-short-paths",
                               classify, *extra])
         return code, output.getvalue()
@@ -505,22 +522,22 @@ class TestTheRun(unittest.TestCase):
         self.assertEqual(tuple(assembly.OUTPUT_NAMES),
                          tuple(prep.ASSEMBLY_OUTPUTS))
 
-    # CHANGED (2026-09-18, no workbook). --profiles-only left prep with
-    # the workbook step. It now stops the command at the parse, so the
-    # test also expects SystemExit. The step is still never reached.
+    # RESTORED (2026-09-19, the profile is back). --profiles-only runs
+    # again, so the test is the version before commit ac23170: the
+    # profile step is replaced, the command returns, and the step is
+    # never reached.
     def test_profiles_only_never_reaches_the_step(self):
         with mock.patch.object(prep, "ensure_dependencies"), \
+                mock.patch.object(prep, "build_the_profiles"), \
                 mock.patch.object(key_agent, "build_runner",
                                   side_effect=AssertionError("no runner")), \
-                contextlib.redirect_stderr(io.StringIO()), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
-            with self.assertRaises(SystemExit):
-                prep.main([str(self.survey), "--profiles-only", "--no-chat",
-                           "--no-install", "--no-short-paths"])
+            prep.main([str(self.survey), "--profiles-only", "--no-chat",
+                       "--no-install", "--no-short-paths"])
         self.assertNotIn("=== assembly ===", output.getvalue())
 
-    # The SystemExit now comes from the removed --profiles-only itself,
-    # not from its conflict with --assemble-live.
+    # RESTORED (2026-09-19): the SystemExit comes from the conflict of
+    # --profiles-only with --assemble-live again.
     def test_profiles_only_refuses_the_flag(self):
         with self.assertRaises(SystemExit):
             prep.main([str(self.survey), "--profiles-only", "--assemble-live"])

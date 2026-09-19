@@ -13,7 +13,9 @@ This folder is the mailbox between machines.
 
 A requested run has no keyboard. Interactive questions receive no
 answer. The billable label step runs only when the request explicitly records
-that consent with `--allow-billable`.
+that consent with `--allow-billable`. The label proposals send the model up
+to 40 distinct observed values of each variable that needs a label, with its
+name and its current label (see `SECURITY.md`).
 Workbook changes require a separate `--allow-file-change` entry matching each
 requested change; paid-step consent alone does not authorize them.
 
@@ -40,13 +42,20 @@ This example is entered on the asking machine; the survey path is on the laptop:
 ```sh
 python3 Codes/remote/request_run.py 'C:\path\to\GEO_2024_LFS' \
   --command harmonization-prep \
-  --arg=--labels-live --allow-billable labels \
+  --arg=--profile --allow-billable labels \
+  --arg=--apply-proposed-labels --allow-file-change apply-proposed-labels \
   --arg=--no-chat
 ```
 
-The request stores `billable_ok: ["labels"]`, and the watcher copies this
-consent into the returned status. `--force` only overrides the readiness
-gate; it supplies no consent.
+`--profile` answers yes to prep's one question, so the profile, the label
+check and the billable label proposals run. It needs the same recorded
+consent as `--labels-live`. The request stores `billable_ok: ["labels"]`
+separately from `file_changes_ok: ["apply-proposed-labels"]`. Each workbook
+flag (`--fresh-workbook`, `--apply-proposed-labels`) needs its own matching
+entry, and workbook-change consent is accepted only for
+`harmonization-prep`. The watcher copies these consents into the returned
+status. `--force` only overrides the readiness gate; it supplies no
+consent.
 
 The returned artifacts come from the survey's prep folder,
 `Work/harmonization-prep`: `variable_completeness.json` and
@@ -59,15 +68,22 @@ the unresolved labels across the dataset files. Only VARIABLE labels are
 proposed. A category with no label is counted and reported, never proposed.
 
 `--arg=--no-labels` skips the label proposals without paid permission.
+`--arg=--no-profile` answers no to the profile question, as a run with no
+keyboard does anyway; then the label gate stops the classification when a
+dataset is unlabelled. `--arg=--profiles-only` rebuilds the profiles and the
+workbook and stops.
 
-Prep builds no workbook and writes no label since 2026-09-18. The flags
-`--profiles-only`, `--fresh-workbook`, `--workbook` and
-`--apply-proposed-labels` are gone, the watcher refuses them whatever a
-request records, and `request_run.py` has no `--allow-file-change` option.
-The labels a person accepts go into
-`Work/harmonization-prep/labels/variable_labels.do` through the agent's
-`apply_label_proposals` tool, behind a typed yes. A remote run has no keyboard,
-so it never writes that file.
+Fresh mode rereads the existing raw datasets and rebuilds the profiles and
+workbook without carrying forward old labels, notes, approvals or custom
+sheets. The old workbook remains until the replacement validates. Raw data
+are never overwritten. Label application fills only empty cells and writes
+the accepted labels into `Work/harmonization-prep/labels/variable_labels.do`.
+Exact recoveries retain `recovered (exact)` provenance; model proposals
+retain `proposed (sure)` or `proposed (unsure)`, without being promoted to
+human approval. `--apply-proposed-labels` requires `--profile` or
+`--labels-live`. Only VARIABLE labels are written. A category with no label
+is counted and reported, never proposed. Without `--apply-proposed-labels`
+a remote run has no keyboard, so it writes no label.
 
 Explicitly requested work that cannot run because its model backend is
 unavailable is a failed step. Read the final board as well as the exit code.

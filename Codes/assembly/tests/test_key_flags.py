@@ -436,6 +436,21 @@ class TestOnlyMeasuredFactsBlock(unittest.TestCase):
                 "the label says area code"))
             self.assertNotIn("model_reason", row)
 
+    def no_join(self, built):
+        """The U datasets with no join, and the measured blocks that
+        refused their join attempts.
+
+        CHANGED (2026-09-19, every U dataset needs a join). The tests of
+        blocks (i) to (iii) read the dataset from left_out with the
+        block as its status. A U dataset is never left out now: the
+        scripted agent submits the join, the block refuses it, and the
+        plan names the dataset in no_join, with the refused attempts and
+        their measured statuses. The same block must stop the same join.
+        """
+        return [[g["dataset"], g["status"],
+                 sorted({a["status"] for a in g.get("attempts") or []})]
+                for g in built["result"]["no_join"]]
+
     def test_i_a_key_that_repeats_is_never_a_key(self):
         for overrides in ((), ALL_OVERRIDES):
             with self.subTest(overrides=bool(overrides)):
@@ -446,9 +461,12 @@ class TestOnlyMeasuredFactsBlock(unittest.TestCase):
                 self.assertEqual([], record["primary_key"])
                 self.assertEqual([], self.link_to_codes(built))
                 self.assertEqual([], built["result"]["steps"])
-                self.assertEqual([[lf.LNK_CODES, key_agent.NOT_UNIQUE]],
-                                 [[g["dataset"], g["status"]] for g in
-                                  built["result"]["left_out"]])
+                self.assertEqual([], built["result"]["left_out"])
+                # The code repeats on both sides, so the join is m:m.
+                self.assertEqual([[lf.LNK_CODES, key_agent.NO_JOIN,
+                                   [key_agent.MANY_TO_MANY]]],
+                                 self.no_join(built))
+                self.assertEqual("incomplete", built["result"]["status"])
         # Through the key session: the model says the key is unique and
         # explains every flag. The record is measured, not believed.
         session = built["session"]
@@ -474,9 +492,10 @@ class TestOnlyMeasuredFactsBlock(unittest.TestCase):
                 self.assertEqual("m:m", link["measured"]["cardinality"])
                 self.assertEqual("", link["expected_cardinality"])
                 self.assertEqual([], built["result"]["steps"])
-                self.assertEqual([[lf.LNK_CODES, key_agent.MANY_TO_MANY]],
-                                 [[g["dataset"], g["status"]] for g in
-                                  built["result"]["left_out"]])
+                self.assertEqual([], built["result"]["left_out"])
+                self.assertEqual([[lf.LNK_CODES, key_agent.NO_JOIN,
+                                   [key_agent.MANY_TO_MANY]]],
+                                 self.no_join(built))
 
     def test_iii_a_join_whose_sides_share_no_value_is_never_made(self):
         for overrides in ((), ALL_OVERRIDES):
@@ -486,9 +505,10 @@ class TestOnlyMeasuredFactsBlock(unittest.TestCase):
                 self.assertEqual(key_agent.NO_OVERLAP, link["status"])
                 self.assertEqual(0, link["measured"]["distinct_shared"])
                 self.assertEqual([], built["result"]["steps"])
-                self.assertEqual([[lf.LNK_CODES, key_agent.NO_OVERLAP]],
-                                 [[g["dataset"], g["status"]] for g in
-                                  built["result"]["left_out"]])
+                self.assertEqual([], built["result"]["left_out"])
+                self.assertEqual([[lf.LNK_CODES, key_agent.NO_JOIN,
+                                   [key_agent.NO_OVERLAP]]],
+                                 self.no_join(built))
 
     def test_iv_a_decimal_column_is_never_a_key_column(self):
         built = self.run_case("decimal")

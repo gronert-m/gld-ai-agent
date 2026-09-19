@@ -44,6 +44,37 @@ MAX_SOURCE_BYTES = 4_000_000
 ARCHIVE_DIRNAME = "archive"
 ARCHIVE_PARENTS = ("data", "doc")
 
+# harmonization-prep writes its outputs into Work/harmonization-prep: the
+# labels a person accepted (model proposals among them) in
+# labels/variable_labels.do, and the proposals themselves. None of them
+# is a source. The name is prep_paths.PREP_DIRNAME in Codes/readiness,
+# copied here because the varprofile modules import nothing from
+# readiness. Change them together.
+PREP_OUTPUT_DIRNAME = "harmonization-prep"
+PREP_OUTPUT_PARENT = "work"
+# The do-files of this check and of the label proposals. The first holds
+# exact recoveries of an earlier run, the second a model's proposals.
+OWN_OUTPUT_NAMES = ("apply_labels_PROPOSED.do",
+                    "apply_labels_FROM_DOCS_PROPOSED.do")
+
+
+def is_prep_output(root: Path | str, path: Path | str) -> bool:
+    """True when ``path`` lies inside a Work/harmonization-prep folder.
+
+    A folder counts when it is named harmonization-prep in any capitals
+    and its parent is named Work in any capitals. A path outside ``root``
+    is never a prep output.
+    """
+    root = Path(root)
+    try:
+        rel = Path(path).relative_to(root)
+    except ValueError:
+        return False
+    names = [root.name, *rel.parts]
+    return any(names[i].casefold() == PREP_OUTPUT_DIRNAME
+               and names[i - 1].casefold() == PREP_OUTPUT_PARENT
+               for i in range(1, len(names)))
+
 
 def is_archived(root: Path | str, path: Path | str) -> bool:
     """True when ``path`` lies inside a Data/Archive or Doc/Archive folder.
@@ -666,8 +697,11 @@ def harvest_folder(root: Path, limit: int = 400) -> tuple[Harvest, list[str]]:
             continue
         # Never read the completeness check's own output back in as a
         # source: a second run must not treat run one's proposal as a fact.
-        if path.name == "apply_labels_PROPOSED.do" \
-                or "variable_completeness" in rel_parts:
+        # The same holds for a model's proposals and for every output of
+        # harmonization-prep, the do-file of accepted labels included.
+        if path.name in OWN_OUTPUT_NAMES \
+                or "variable_completeness" in rel_parts \
+                or is_prep_output(root, path):
             continue
         try:
             if path.stat().st_size > MAX_SOURCE_BYTES:

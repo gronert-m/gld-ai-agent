@@ -29,20 +29,24 @@ import run_harmonization_prep as prep  # noqa: E402
 
 
 ANSWER = {"datasets": [
-    {"file": "educ.dta", "classification": "educ",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "educ.dta", "classification": "educ",
      "concepts": ["years of education", "education level",
                   "current school attendance", "vocational training",
                   "household and person keys"],
      "note": "The education module."},
-    {"file": "hh.dta", "classification": "demog household-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "hh.dta", "classification": "demog household-only",
      "concepts": ["sampling design", "household weight", "area of residence",
                   "household size", "household income"],
      "note": "One row per household, with the sampling design."},
-    {"file": "persons_feb.dta", "classification": "labor february-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "persons_feb.dta", "classification": "labor february-only",
      "concepts": ["labor status", "secondary activities", "age", "sex",
                   "wage payment"],
      "note": "The labor module for February."},
-    {"file": "persons_jan.dta", "classification": "labor january-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "persons_jan.dta", "classification": "labor january-only",
      "concepts": ["labor status", "secondary activities", "age", "sex",
                   "wage payment"],
      "note": "The labor module for January."},
@@ -214,7 +218,12 @@ class TestTheRun(unittest.TestCase):
                 mock.patch.object(prep.ui, "ask",
                                   side_effect=AssertionError("no keyboard")), \
                 contextlib.redirect_stdout(output):
+            # --no-profile (2026-09-19): the profile question comes
+            # before this step, and these tests are about the
+            # classification. The fixture's datasets carry their labels,
+            # so the label gate lets the run through.
             code = prep.main([str(self.survey), "--force", "--no-labels",
+                              "--no-profile",
                               "--no-chat", "--no-install", "--no-short-paths",
                               # The assembly step runs after this one and
                               # asks its own question. These tests are
@@ -358,18 +367,18 @@ class TestTheRun(unittest.TestCase):
         self.assertEqual(tuple(dc.OUTPUT_NAMES),
                          tuple(prep.CLASSIFICATION_OUTPUTS))
 
-    # CHANGED (2026-09-18, no workbook). --profiles-only left prep with
-    # the workbook step. It now stops the command at the parse, so the
-    # test also expects SystemExit. The step is still never reached.
+    # RESTORED (2026-09-19, the profile is back). --profiles-only runs
+    # again, so the test is the version before commit ac23170: the
+    # profile step is replaced, the command returns, and the step is
+    # never reached.
     def test_profiles_only_never_reaches_the_step(self):
         with mock.patch.object(prep, "ensure_dependencies"), \
+                mock.patch.object(prep, "build_the_profiles"), \
                 mock.patch.object(dc, "build_adapter",
                                   side_effect=AssertionError("no adapter")), \
-                contextlib.redirect_stderr(io.StringIO()), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
-            with self.assertRaises(SystemExit):
-                prep.main([str(self.survey), "--profiles-only", "--no-chat",
-                           "--no-install", "--no-short-paths"])
+            prep.main([str(self.survey), "--profiles-only", "--no-chat",
+                       "--no-install", "--no-short-paths"])
         self.assertNotIn("dataset classification", output.getvalue())
 
 

@@ -636,11 +636,17 @@ class TestAChangeIsMeasuredFirst(unittest.TestCase):
         self.assertEqual(before, snapshot(self.out))
 
     def test_restoring_a_dataset_the_plan_refused_stays_refused(self):
+        """CHANGED (2026-09-19, every U dataset needs a join). The second
+        roster was in left_out. A U dataset is never left out now: its
+        join does not fit the running master, so it is in no_join, and
+        the plan is incomplete. Setting its join on hhid is still m:m,
+        and the chat still refuses it before it asks."""
         self.build(fixtures.build_two_rosters, "TWO_2026_LFS_V01_M",
                    fixtures.TWO_ROSTERS_ANSWER)
         plan = plan_on_disk(self.out)
-        left_out = [gone["dataset"] for gone in plan["left_out"]]
-        self.assertTrue(left_out, "the fixture must leave one roster out")
+        left_out = [gone["dataset"] for gone in plan["no_join"]]
+        self.assertTrue(left_out, "the fixture must leave one roster "
+                                  "without a join")
         keyboard = Keyboard("yes")
         with redirect_stdout(io.StringIO()):
             answer = self.prep.set_assembly_step(
@@ -719,25 +725,36 @@ class TestAChangeIsMeasuredFirst(unittest.TestCase):
                          [g["dataset"] for g in blob["left_out"]])
 
     def test_the_chat_reads_m_to_m_the_way_the_step_does(self):
-        """key_tools.cardinality_word and _decide_merge must give the same
-        word for the same pair of measurements.
+        """key_tools.cardinality_word and the plan's own placement must give
+        the same word for the same pair of measurements.
 
         CHANGED. prep_tools.cardinality_of read the pandas run and is
         gone. The count walk of the chat, assembly.measure_plan, names a
         step with key_tools.cardinality_word, so that is the word held to
-        _decide_merge here."""
+        _decide_merge here.
+
+        CHANGED (2026-09-19, the key agent decides each merge).
+        _decide_merge is gone: the plan places the joins the key agent
+        submitted with key_agent.place_joins. The test holds that
+        function to cardinality_word: a join is placed with the same
+        word, and a join the word calls m:m does not fit."""
         for master_unique in (True, False):
             for using_unique in (True, False):
                 mine = key_tools.cardinality_word(master_unique,
                                                   using_unique)
-                decided, reason = assembly._decide_merge(
-                    {"key": ["hhid"], "unique": using_unique},
-                    ["hhid"], master_unique, True)
-                if decided is None:
-                    self.assertEqual("m:m", mine)
-                    self.assertIn("m:m", reason)
+                join = {"from_dataset": "hh.dta",
+                        "master_columns": ["hhid"], "columns": ["hhid"],
+                        "cardinality": mine,
+                        "measured": {"unique_a": master_unique,
+                                     "unique_b": using_unique}}
+                placed, misfits = key_agent.place_joins(
+                    {"persons.dta": join}, {}, ["hh.dta"], ["hhid"],
+                    master_unique)
+                if mine == "m:m":
+                    self.assertEqual([], placed)
+                    self.assertIn("m:m", misfits["persons.dta"]["reason"])
                 else:
-                    self.assertEqual(decided[1], mine)
+                    self.assertEqual([("persons.dta", mine)], placed)
 
     def test_the_panel_shows_the_measured_plan_before_the_question(self):
         self.build()
@@ -797,11 +814,20 @@ class TestTheChangeRunAndDoFileAgree(unittest.TestCase):
         return plan_on_disk(self.out)
 
     def test_the_change_went_in(self):
+        """CHANGED (2026-09-19, every U dataset needs a join). A dropped
+        dataset was in left_out. A relevant dataset is never left out
+        now: a person who drops it marks it not relevant (X), with that
+        reason, in the plan and in the classification."""
         self.assertIn("changed:", self.changed)
         blob = self.plan()
         self.assertNotIn("hh.dta", [s["input"] for s in blob["steps"]])
+        self.assertEqual([], blob["left_out"])
         self.assertIn("hh.dta",
-                      [g["dataset"] for g in blob["left_out"]])
+                      [g["dataset"] for g in blob["not_relevant"]])
+        table = json.loads((self.out / "dataset-classification.json")
+                           .read_text())
+        row = next(r for r in table["rows"] if r["dataset"] == "hh.dta")
+        self.assertEqual("X", row["position"])
 
     def test_the_fingerprints_are_one_fingerprint(self):
         """CHANGED. The assembled_fingerprint of the pandas dataset is

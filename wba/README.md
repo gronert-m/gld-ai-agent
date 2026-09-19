@@ -58,7 +58,7 @@ refused.
   peek at real rows. `tabulate_column` sends a column's values with their
   counts. `profile_dataset` and `compare_datasets` send the
   smallest, largest, mean and median of a column. `variable_profile` sends
-  what the old profile workbook held for one .dta: each variable's mean,
+  what the profile workbook of harmonization-prep holds for one .dta: each variable's mean,
   smallest and largest value, and the codes of each categorical variable
   with their counts. `read_document` sends a
   plain-text file as it is and `search_document` sends the text around

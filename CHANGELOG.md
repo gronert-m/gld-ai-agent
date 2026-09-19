@@ -17,6 +17,205 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-19: Every relevant dataset joins the master, on a join the key agent decides
+
+**Commits:** not committed yet. The hash is stamped when the change is
+committed.
+
+**What changed.** Four things change.
+
+1. **A budget for each dataset.** The key agent had one budget for the
+   whole survey: 40 model requests, 120 key measurements and 600
+   seconds. On a survey with many datasets it ran out, and every dataset
+   it did not reach got no key and was left out. Now each dataset it
+   works on, the master and every dataset marked U, gets its own
+   **share**: at most 10 model requests, 24 key measurements, 120
+   seconds and 3 turns. The survey's caps are the share times the number
+   of datasets. The session works dataset by dataset. When a dataset's
+   share is spent, the session tells the model to move on. The question
+   before the step states the shares, the survey's caps and the worst
+   case of sends: for 9 datasets it is (10 + 24) x 9 + 24 x 8 = 498.
+2. **The key agent decides each merge.** For every U dataset, the model
+   now submits the **join** to the master with a new tool, `submit_join`:
+   which master columns meet which columns of the dataset, by position,
+   so the names may differ (`hhno mem_no = hhid line`), with a one-line
+   reason. The master side may be the master, a period slice appended to
+   it, or another U dataset that joins first. The code measures the join
+   with counts before it accepts it, and it accepts only a 1:1, m:1 or
+   1:m join whose two sides share a value and whose columns hold no
+   fractional values. The answer names the cardinality and the counts. A
+   flagged join column needs the model's reason. The same names and the
+   code's links now only suggest a join: only a measured, submitted join
+   becomes a step.
+3. **The plan merges every U dataset.** Each U dataset is merged on its
+   join, in an order that holds against the running master. No U dataset
+   is left out. A U dataset that has no join when its share is spent gets
+   one more turn, with the measured reason of each failed attempt. If it
+   still has none, the plan is **incomplete**: Stata does not start,
+   `assembly.do` saves nothing, and the uniqueness screen, the assembly
+   screen and `assembly-plan.md` name the dataset with the measured
+   reason. The board row says "incomplete: N relevant dataset(s) have no
+   join". In the prep agent, `set_assembly_step restore` with `key` and
+   `using_key` sets the join, measures it, and completes the plan, and
+   `run_assembly_do` refuses an incomplete plan. Only X datasets are
+   outside the plan: `drop` in the prep agent now marks a dataset X,
+   with the person's decision as the reason.
+4. **The reports show each join.** The uniqueness table and
+   `unique-id-findings` get a column "join to the master" and a section
+   "Join to the master" with the columns, the cardinality, the counts,
+   the model's reason and each refused attempt. `assembly-plan.md` gets a
+   "Joins" table, and `assembly.do` says the join above each merge.
+
+**Why it changed.** Angelo asked for it: "it doesnt do the merging for
+all the datasets. it only did it for the master and one using. It has to
+do it for each.... against the master", and "the goal is to merge all
+the datasets that are relevant. those tagged as U during the
+classification into Master dataset (M), and there should be none of
+those U set that is left out".
+
+**What you will see differently.** The question before the key search
+states the shares and a larger worst case. The uniqueness table has a
+fourth column. A module whose key names differ from the master's, or
+that shares only part of its key by name (`hhid pid` against `hhid
+line`), is now merged. Three plans of the test fixtures change: the
+Thai crosswalk and the province lookup of the second fixture are now
+merged without a do-file line, because the model pairs the codes by
+meaning; and the survey with two rosters that do not nest is now
+incomplete, where it used to save the assembly without the second
+roster. A plan that is incomplete does not run in Stata until you set
+the missing join in the prep agent.
+
+**A fix from the review.** The model can join a dataset on the columns
+of another U dataset, in that dataset's own names: `hhid, from
+educ.dta`. The merge of `educ.dta` renames its `hhid` to the master's
+`hhno`. The plan now reads such a join in the names that the master
+holds at that step, so the step joins on `hhno = hhid`. `assembly.do`
+and `assembly-plan.md` say which merge renamed the column. Before the
+fix, the do-file said `merge m:1 hhid`, and Stata stopped with "variable
+hhid not found". The same fix lets a job file join 1:m from a person
+roster whose household column was renamed. Before the fix, the plan
+called that join m:m, and the plan was incomplete. A join on a column
+that the merge of its source dataset drops does not fit, and its reason
+names the column. Also, the model's words in the `assembly.do` comments
+about datasets not relevant to GLD can no longer hide the rest of the
+file, the save included, from Stata.
+
+**A second fix from the review.** The plan refused a correct join and
+gave a false reason. The master keys a person on `ea hhno mem_no`, and
+`jobs.dta` joins from `educ.dta` on `hhid line`, which the master holds
+as `hhno mem_no`. The plan said "the running master repeats hhid line",
+but the master holds each `hhno mem_no` once. Now the plan counts the
+master and its appended slices on the join columns before any 1:m step.
+The job file joins 1:m, and the lookup that joins from it joins too.
+After a 1:m step, a rule decides, and the reason says that the plan
+cannot show that the master is unique. It says "repeats" only when a
+count shows it. The key agent's session and the plan now start from the
+same master after the appends. Before, with the master in two quarter
+slices, the session accepted a join that the plan refused, and the model
+never got its extra turn. That extra turn now names the accepted join
+that does not fit, with its reason. The code no longer suggests a join
+that was refused or does not fit. The prep chat's count check had a
+similar fault after a 1:m step from a renamed dataset: it called the
+next correct 1:m step m:m and refused every change. It reads the key in
+the master's names now.
+
+---
+
+## 2026-09-19: The profile comes back, behind one question; a label gate; and datasets not relevant to GLD (X)
+
+**Commits:** not committed yet. The hash is stamped when the change is
+committed.
+
+**What changed.** Four things change.
+
+1. **The variable and categories profile is back, in full.** Prep builds
+   the **harmonizer workbook** again, with its profile CSVs, its build
+   receipt and its logs, all under `Work/harmonization-prep/varprofile`.
+   The options `--profiles-only`, `--fresh-workbook`, `--workbook` and
+   `--apply-proposed-labels` work again. The labels you accept go into the
+   blank cells of the workbook AND into
+   `Work/harmonization-prep/labels/variable_labels.do`, after the same typed
+   yes. The agent's `variable_profile` and `apply_label_proposals` tools
+   stay.
+2. **One question before the profile.** Prep asks once: "Run the variable
+   and categories profile and the labels? This builds the profile workbook,
+   checks the labels and asks the model to propose variable labels from the
+   survey's documents, which is billable. For each variable that needs a
+   label, the model gets the name, the current label and up to 40 distinct
+   observed values from the data. (y/n)". One yes covers the profile, the
+   label check and the label proposals; there is no second question for
+   the proposals. The label proposals send up to 40 distinct observed
+   values of each variable that needs a label, and every text that asks
+   for consent says so. On no, prep skips the profile and the
+   labels. `--profile` answers yes and `--no-profile` answers no. A run with
+   no person at the keyboard takes no. `--labels-live` is the older
+   spelling of `--profile`. The mailbox admits `--no-profile`, and
+   `--profile` only with the billable consent `labels`; `--fresh-workbook`
+   and `--apply-proposed-labels` need their `file_changes_ok` consent again.
+3. **The label gate.** When the profile did not run, prep counts the
+   variable labels of each dataset before the dataset classification. A
+   dataset is unlabelled when more than 50 percent of its variables have
+   no real label: an empty label, a label of spaces, or a label that only
+   repeats the variable name ("Q1.03" for q1_03). The same 50 percent holds
+   for every file. An unlabelled dataset stops the run:
+
+   ```
+   The dataset classification cannot be done because the variables are unlabelled:
+     hh.dta: 180 of 200 variables have no label
+   The variable and categories profile is necessary. A yes builds the
+   profile workbook, checks the labels and asks the model to propose
+   variable labels from the survey's documents, which is billable. For each
+   variable that needs a label, the model gets the name, the current label
+   and up to 40 distinct observed values from the data. Confirm (y/n)
+   ```
+
+   On yes prep runs the profile, then the labels, then the classification.
+   On no the classification and the steps after it do not run, and the
+   board and the screen say why. The label check uses the same rule: a
+   label that only repeats the name counts as no label, so the label
+   proposals are asked for that variable. A proposal that is a real label
+   then fills the workbook cell, although the cell holds the name and is
+   marked `raw`. A rebuild of the workbook keeps the accepted label. The
+   label check does not read anything under `Work/harmonization-prep`
+   back in as a source, so an accepted proposal in `variable_labels.do`
+   does not become an exact recovery on the next run.
+4. **The classification reviews the labels, and marks X.** When the
+   profile and the labels ran, the classification's one model call and
+   the key agent's view show each variable's proposed label, marked
+   "proposed from the questionnaire, not in the file", and the texts of
+   each categorical variable's value labels. A label that repeats the
+   name, a proposed label that repeats the name, and a category `1 = 1`,
+   show as no label. The classification and the key agent get no data
+   value.
+   The model also says, for each dataset, whether it is relevant to GLD,
+   with a one-line reason. A dataset it finds not relevant gets the
+   position **X** ("not relevant (X)" in the glossary). An X dataset gets
+   no key search, is not merged, and shows in the plan and in
+   `assembly.do` as "not relevant to GLD (X): <reason>". The master is
+   chosen among the relevant datasets only. The prep chat can put an X
+   dataset back with `set_assembly_step restore`, after a typed yes, and
+   it becomes U. When no dataset is relevant, there is no plan, and the
+   screen says so.
+
+**Why it changed.** Angelo asked for it: "i want the variable profile
+entirety back ... but instead, i want a question", "if there is no
+variable profile there is nothing to label", the gate at "same just 50",
+and "a new category called X, on top of U and M ... This has to be
+reasoned out, not deterministic code".
+
+**What you will see differently.** The profile question comes first. A
+survey with mostly unlabelled datasets stops before the classification
+until you confirm the profile. The classification table can show X, with
+the reason in the note. The workbook is back in
+`Work/harmonization-prep/varprofile/output`, and the accepted labels are in
+the workbook and in `variable_labels.do`. The first classification after
+this change asks the model again, because the question changed. A label
+such as "Sex" for `sex` or "Q1.03" for `q1_03` is now a label gap in the
+label check, so the first profile run after this change can ask for more
+label proposals than before.
+
+---
+
 ## 2026-09-19: Prep shows the unique-ID findings before the assembly
 
 **Commits:** [f31bd1e](https://github.com/gronert-m/gld-ai-agent/commit/f31bd1e), [5a07424](https://github.com/gronert-m/gld-ai-agent/commit/5a07424), merged in

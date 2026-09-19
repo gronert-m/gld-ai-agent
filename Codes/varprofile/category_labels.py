@@ -52,3 +52,37 @@ def keep_real_labels(mapping: dict) -> dict:
     """The mapping without the entries whose label repeats its own key."""
     return {key: text for key, text in (mapping or {}).items()
             if not is_value_as_label(key, text)}
+
+
+# The mark a label carries when the file does not hold it: the label
+# proposals of harmonization-prep supplied it. The classification payload
+# and the key agent's view show it beside the label, so a model never
+# reads a proposed label as a label the NSO delivered.
+PROPOSED_MARK = "proposed from the questionnaire, not in the file"
+
+
+def _letters_and_digits(text: Any) -> str:
+    """The text in lower case, with every character that is not a letter
+    or a digit removed."""
+    return "".join(ch for ch in str(text).casefold() if ch.isalnum())
+
+
+def is_name_as_label(name: Any, label: Any) -> bool:
+    """True when a variable label only repeats the variable name.
+
+    The comparison folds the case and removes every character that is
+    not a letter or a digit, so the label "Q1.03" repeats the name q1_03.
+    An empty label is already missing, so it returns False.
+    """
+    folded = _letters_and_digits("" if label is None else label)
+    return bool(folded) and folded == _letters_and_digits(name)
+
+
+def is_real_variable_label(name: Any, label: Any) -> bool:
+    """Whether a variable label says something.
+
+    A label is not real when it is empty, when it holds only spaces, or
+    when it only repeats the variable name (is_name_as_label).
+    """
+    text = str("" if label is None else label)
+    return bool(text.strip()) and not is_name_as_label(name, text)

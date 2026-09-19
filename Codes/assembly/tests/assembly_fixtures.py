@@ -166,20 +166,24 @@ def build(root: Path) -> Path:
 # return it. The assembly tests hand this to the classification step's
 # fake adapter, so the master comes from the real master rule.
 CLASSIFICATION_ANSWER = {"datasets": [
-    {"file": "educ.dta", "classification": "educ",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "educ.dta", "classification": "educ",
      "concepts": ["years of education", "education level",
                   "current school attendance", "household and person keys",
                   "the month of the interview"],
      "note": "The education module, one row per person per month."},
-    {"file": "hh.dta", "classification": "demog household-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "hh.dta", "classification": "demog household-only",
      "concepts": ["sampling design", "area of residence", "household size",
                   "household income", "household keys"],
      "note": "One row per household, with the sampling design."},
-    {"file": "persons_feb.dta", "classification": "labor february-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "persons_feb.dta", "classification": "labor february-only",
      "concepts": ["labor status", "age", "sex", "wage payment",
                   "household and person keys"],
      "note": "The labor module for February."},
-    {"file": "persons_jan.dta", "classification": "labor january-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "persons_jan.dta", "classification": "labor january-only",
      "concepts": ["labor status", "age", "sex", "wage payment",
                   "household and person keys"],
      "note": "The labor module for January."},
@@ -248,7 +252,8 @@ def build_three_slices(root: Path) -> Path:
 
 
 SLICE_ANSWER = {"datasets": [
-    {"file": f"persons_{word}.dta", "classification": f"labor {word}-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": f"persons_{word}.dta", "classification": f"labor {word}-only",
      "concepts": ["labor status", "age", "sex", "wage payment",
                   "household and person keys"],
      "note": f"The labor module for {word}."}
@@ -283,11 +288,13 @@ def build_type_mismatch(root: Path) -> Path:
 
 
 TYPE_MISMATCH_ANSWER = {"datasets": [
-    {"file": "hh.dta", "classification": "demog household-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "hh.dta", "classification": "demog household-only",
      "concepts": ["sampling design", "area of residence", "household size",
                   "household keys"],
      "note": "One row per household."},
-    {"file": "persons.dta", "classification": "labor",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "persons.dta", "classification": "labor",
      "concepts": ["age", "household and person keys", "the person roster"],
      "note": "One row per person."},
 ]}
@@ -334,14 +341,17 @@ def build_zero_padded(root: Path) -> Path:
 
 
 ZERO_PADDED_ANSWER = {"datasets": [
-    {"file": "dwell.dta", "classification": "housing",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "dwell.dta", "classification": "housing",
      "concepts": ["the dwelling", "sampling design", "household keys"],
      "note": "One row per dwelling."},
-    {"file": "hh.dta", "classification": "demog household-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "hh.dta", "classification": "demog household-only",
      "concepts": ["sampling design", "area of residence", "household size",
                   "household keys"],
      "note": "One row per household."},
-    {"file": "persons.dta", "classification": "labor",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "persons.dta", "classification": "labor",
      "concepts": ["age", "household and person keys", "the person roster"],
      "note": "One row per person."},
 ]}
@@ -377,10 +387,12 @@ def build_duplicated_master(root: Path) -> Path:
 
 
 DUPLICATED_MASTER_ANSWER = {"datasets": [
-    {"file": "hh.dta", "classification": "demog household-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "hh.dta", "classification": "demog household-only",
      "concepts": ["area of residence", "household size", "household keys"],
      "note": "One row per household."},
-    {"file": "people.dta", "classification": "labor",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "people.dta", "classification": "labor",
      "concepts": ["wage payment", "area of residence", "household keys"],
      "note": "Three rows per household."},
 ]}
@@ -476,15 +488,18 @@ def build_household_person_job(root: Path) -> Path:
 
 
 HOUSEHOLD_PERSON_JOB_ANSWER = {"datasets": [
-    {"file": "hh.dta", "classification": "demog household-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "hh.dta", "classification": "demog household-only",
      "concepts": ["sampling design", "area of residence", "household size",
                   "household keys"],
      "note": "One row per household."},
-    {"file": "jobs.dta", "classification": "labor",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "jobs.dta", "classification": "labor",
      "concepts": ["wage payment", "the record inside the person",
                   "household and person keys"],
      "note": "Two records per person."},
-    {"file": "persons.dta", "classification": "labor",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "persons.dta", "classification": "labor",
      "concepts": ["age", "sex", "labor status",
                   "household and person keys"],
      "note": "Three persons per household."},
@@ -540,14 +555,17 @@ def build_two_rosters(root: Path) -> Path:
 
 
 TWO_ROSTERS_ANSWER = {"datasets": [
-    {"file": "dwell.dta", "classification": "housing",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "dwell.dta", "classification": "housing",
      "concepts": ["the dwelling", "household keys"],
      "note": "Two dwellings for each of ten households."},
-    {"file": "hh.dta", "classification": "demog household-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "hh.dta", "classification": "demog household-only",
      "concepts": ["sampling design", "area of residence", "household size",
                   "household keys"],
      "note": "One row per household."},
-    {"file": "persons.dta", "classification": "labor",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "persons.dta", "classification": "labor",
      "concepts": ["age", "sex", "household and person keys"],
      "note": "Three persons per household."},
 ]}
@@ -594,11 +612,13 @@ def build_using_only_rows(root: Path) -> Path:
 
 
 USING_ONLY_ROWS_ANSWER = {"datasets": [
-    {"file": "hh.dta", "classification": "demog household-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "hh.dta", "classification": "demog household-only",
      "concepts": ["sampling design", "area of residence", "household size",
                   "household keys"],
      "note": "One row per household."},
-    {"file": "persons.dta", "classification": "labor",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "persons.dta", "classification": "labor",
      "concepts": ["age", "area of residence", "household and person keys"],
      "note": "Two persons per household."},
 ]}
@@ -642,11 +662,13 @@ def build_shared_type_mismatch(root: Path, *, master_is_text: bool) -> Path:
 
 
 SHARED_TYPE_MISMATCH_ANSWER = {"datasets": [
-    {"file": "hh.dta", "classification": "demog household-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "hh.dta", "classification": "demog household-only",
      "concepts": ["sampling design", "area of residence", "household size",
                   "household keys"],
      "note": "One row per household."},
-    {"file": "persons.dta", "classification": "labor",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "persons.dta", "classification": "labor",
      "concepts": ["age", "area of residence", "household and person keys"],
      "note": "Two persons per household."},
 ]}
@@ -719,7 +741,8 @@ def build_explained(root: Path) -> Path:
 
 
 EXPLAINED_ANSWER = {"datasets": [
-    {"file": "roster.dta", "classification": "all-in-one",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": "roster.dta", "classification": "all-in-one",
      "concepts": ["age", "wage payment", "household and person keys"],
      "note": "The whole survey, with repeated rows."}]}
 

@@ -54,6 +54,8 @@ a personal API key. Two checks run before any client is built:
 | Document and text-file contents | readiness and prep chats, wba (`read_document`, `search_document`) | `read_document` sends the text of a PDF, a Word file or a plain-text file as it is, so a .csv, .tsv or .txt dataset sends its rows. It also sends the text of a DDI `.xml` codebook, a `.pptx`, an `.odt`, an `.rtf`, an `.html`, a `.yaml` and a syntax file, so an `.asc` dataset sends its rows. `search_document` sends the text around each match |
 | File facts and first bytes | readiness and prep chats (`inspect_file`) | The type, the size and the checksum of one file. For a text file or a document outside a `Data` folder, also its first bytes, so a .csv or .txt dataset kept outside `Data` sends its first rows. A file under `Data`, a file with a survey data extension such as `.dta`, and every other binary file send only their type, size and checksum |
 | Arbitrary file contents | wba (`read_file`) | `read_file` sends whatever file the user asks it to read, as raw text, so a dataset sends its values too |
+| Dataset metadata for the classification and the key search | harmonization-prep (dataset classification, key agent) | No data value: file names, row counts, variable names and labels, category counts, and the key agent's counts. When the profile and the labels ran, also the proposed variable labels, marked "proposed from the questionnaire, not in the file", and the texts of the value labels (metadata). A label that repeats the variable name and a category text that repeats its code are sent as no label |
+| **Observed data values for the label proposals** | harmonization-prep (label proposals, after the yes to the profile question or at the label gate, or with `--profile` or `--labels-live`) | The variable names, the current label, up to 40 distinct observed values of each variable that needs a label, counts (the variables and the documents in the call), the survey and dataset name, and the survey document excerpts. The observed values are data values: the smallest distinct values of a numeric column whose values are all whole numbers, or the texts of a text column with at most 12 distinct short texts. A column with fractional values sends no value. A variable whose label only repeats its name needs a label, so it is sent with its values. The profile question and the label gate name the values before the yes. The owner keeps this path (2026-09-19) |
 | Dataset and variable names | Nesstar conversion | Names from inside the container, in the tool's result |
 | Command output | wba | Whatever a confirmed command printed |
 
@@ -73,8 +75,10 @@ largest, mean and median of a column. `variable_profile` sends each
 variable's mean, smallest and largest value, and the codes of each
 categorical variable with their counts. `tabulate_column` and
 `analyze_gld_classification` send a column's values or codes with their
-counts. The reports that the chats read hold summaries and category values
-too. The owner checked the data policy himself and keeps these tools as
+counts. The label proposals of harmonization-prep send up to 40
+distinct observed values of each variable that needs a label. The reports
+that the chats read hold summaries and category values too. The owner
+checked the data policy himself and keeps these tools and this path as
 they are, `preview_rows` included. The prompts tell the model to use
 `describe_dataset` and `value_shapes` for the shape of a dataset, and
 `preview_rows` for a sneak peek at real rows when the person wants one.
@@ -298,7 +302,7 @@ continue for any new capability.
 | One model route | Every model call goes to the Bank gateway; no personal-key route exists, and a test fails if one returns | What IT permits to transit the gateway |
 | Team-name stop | Every entry point stops before a client is built when `WB_TEAM_NAME` is missing | A wrong team name, which the gateway rejects |
 | Gateway address guard | A changed `MAIFACTORY_BASE_URL`, `OPENAI_BASE_URL` or `OPENAI_API_KEY` cannot send a request outside `worldbank.org` | DNS or proxy settings of the machine |
-| Value-free data tools | `describe_dataset` and `value_shapes` send no data value | The tools that do send values: `preview_rows`, `tabulate_column`, `analyze_gld_classification`, `profile_dataset`, `variable_profile`, `compare_datasets`, `read_document` and `search_document` on a plain-text dataset, wba's `read_file`, and the reports |
+| Value-free data tools | `describe_dataset` and `value_shapes` send no data value | The tools that do send values: `preview_rows`, `tabulate_column`, `analyze_gld_classification`, `profile_dataset`, `variable_profile`, `compare_datasets`, `read_document` and `search_document` on a plain-text dataset, wba's `read_file`, the label proposals of harmonization-prep, and the reports |
 | Path confinement | All file tools in both programs | Shell commands |
 | Typed confirmation | Writes, moves, copies, waivers, conversions, commands | A user who approves without reading |
 | No delete tool | Both programs | A confirmed shell command that deletes |

@@ -12,6 +12,11 @@
 # The file also carries gld_concepts. That list is not part of a
 # classification. It names the GLD concepts a note may use even when the
 # dataset carries a raw variable with the same name.
+#
+# No word here decides whether a dataset is relevant to GLD. The model
+# answers relevant and relevance_reason for each dataset from what the
+# dataset holds, and a dataset it finds not relevant gets the position X.
+# A structure word such as lookup or crosswalk never makes a dataset X.
 
 # What the dataset is about.
 modules:

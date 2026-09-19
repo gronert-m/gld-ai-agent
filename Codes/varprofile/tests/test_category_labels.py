@@ -72,7 +72,8 @@ class TestOnARealStataFile(unittest.TestCase):
                               "sex": [1, 2, 1, 2]})
         pyreadstat.write_dta(
             frame, str(cls.dataset),
-            column_labels=["Education level", "Grade reached", "Sex"],
+            column_labels=["Education level", "Grade reached",
+                           "Sex of the person"],
             variable_value_labels={
                 # 1 and 2 carry their own code back as a label; 3 carries
                 # a real one.

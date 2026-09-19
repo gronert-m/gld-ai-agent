@@ -95,24 +95,19 @@ def test_metadata_remains_in_harmonized_work_after_alias_closes(tmp_path, monkey
         finally:
             alias.unlink()
 
-    # CHANGED (2026-09-18, no workbook). The step that wrote through the
-    # alias was build_the_profiles, run with --profiles-only. Both are
-    # gone, so the dataset classification step writes the file now, and
-    # the run skips the model steps. The assertions are the same.
-    # CHANGED (2026-09-19): the classification step writes into the prep
+    # RESTORED (2026-09-19, the profile is back). The step that writes
+    # through the alias is build_the_profiles again, run with
+    # --profiles-only, as before commit ac23170. It writes into the prep
     # folder itself, alias, where it wrote into alias / "metadata".
-    def classify(survey_root, stata_dir, metadata_dir, backend, args):
-        assert metadata_dir == alias
-        (metadata_dir / "example.json").write_text('{"status": "built"}')
-        prep.board_row("ok", "dataset classification", "built")
+    def build(survey_root, output, permanent, **kwargs):
+        assert output == alias and permanent == durable
+        (output / "example.json").write_text('{"status": "built"}')
+        prep.board_row("ok", "variable and categories profile", "built")
 
     monkeypatch.setattr(prep, "ensure_dependencies", lambda **kw: None)
     monkeypatch.setattr(prep, "short_output_path", mapping)
-    monkeypatch.setattr(prep, "detect_model_backend", lambda: None)
-    monkeypatch.setattr(prep, "classify_the_datasets", classify)
-    monkeypatch.setattr(prep, "assemble_the_datasets", lambda *a: None)
-    assert prep.main([str(harmonized), "--force", "--no-labels",
-                      "--no-chat"]) == 0
+    monkeypatch.setattr(prep, "build_the_profiles", build)
+    assert prep.main([str(harmonized), "--profiles-only", "--no-chat"]) == 0
     assert not alias.exists()
     assert (durable / "example.json").is_file()
     assert not (survey / "Work").exists()
@@ -155,10 +150,88 @@ def test_chat_preserves_report_alias_and_canonical_survey_guard(tmp_path):
         tools._inside(str(tmp_path / "foreign"))
 
 
-# Three tests stood here: test_workbook_override_normalizes_parent_segments_
-# before_alias_mapping, test_workbook_choices_show_permanent_paths and
-# test_profile_setup_error_shows_permanent_location. They tested the
-# workbook label write and the profile build, both removed on 2026-09-18.
+# RESTORED (2026-09-19, the profile is back): the three tests of the
+# workbook label write and the profile build, from before commit ac23170.
+# The durable root is the prep folder, Work/harmonization-prep, where it
+# was Work/harmonization-readiness. Prep finds its workbook in its own
+# folder now (prep.workbooks_in), so the second test patches that, with
+# the workbooks in the alias spelling the search returns.
+@pytest.mark.parametrize("outside", [False, True])
+def test_workbook_override_normalizes_parent_segments_before_alias_mapping(tmp_path, monkeypatch, outside):
+    survey = tmp_path / "survey"
+    durable = survey / "Work" / prep.PREP_DIRNAME
+    short = tmp_path / "short"
+    if outside:
+        override = durable / ".." / "older" / "book.xlsx"
+        expected = durable.parent / "older" / "book.xlsx"
+    else:
+        override = durable / "varprofile" / "output" / "book.xlsx"
+        expected = short / "varprofile" / "output" / "book.xlsx"
+    proposals = {"variables": {("data.dta", "q1"): ("Question", "sure")}, "values": {}}
+    planned = []
+
+    def plan(workbook, loaded):
+        assert loaded == proposals
+        planned.append(workbook)
+        return {"filled": [], "missing": []}
+
+    labels = SimpleNamespace(
+        load_proposals=lambda reports: proposals,
+        find_workbooks=lambda *args: pytest.fail("an explicit workbook must not trigger discovery"),
+        plan=plan,
+    )
+    monkeypatch.setitem(sys.modules, "workbook_labels", labels)
+    monkeypatch.setattr(prep, "workbooks_in",
+                        lambda *args: pytest.fail("an explicit workbook must not trigger discovery"))
+
+    prep.write_labels_to_workbook(
+        survey, [(survey / "data.dta", short / "metadata")], override,
+        short / "metadata", output_roots=(durable, short),
+    )
+
+    assert planned == [expected]
+    assert ".." not in planned[0].parts
+
+
+def test_workbook_choices_show_permanent_paths(tmp_path, monkeypatch, capsys):
+    survey = tmp_path / "survey"
+    durable = survey / "Work" / prep.PREP_DIRNAME
+    short = tmp_path / "short"
+    books = [short / "first_harmonizer_workbook.xlsx",
+             short / "second_harmonizer_workbook.xlsx"]
+    labels = SimpleNamespace(
+        WORKBOOK_GLOB="*_harmonizer_workbook.xlsx",
+        load_proposals=lambda reports: {
+            "variables": {("data.dta", "q1"): ("Question", "sure")}, "values": {}},
+        plan=lambda *args: pytest.fail("ambiguous workbooks must not be changed"),
+    )
+    monkeypatch.setitem(sys.modules, "workbook_labels", labels)
+    monkeypatch.setattr(prep, "workbooks_in", lambda *args: books)
+    prep.write_labels_to_workbook(
+        survey, [(survey / "data.dta", short / "metadata")], None,
+        short, output_roots=(durable, short),
+    )
+    output = capsys.readouterr().out
+    assert "2 harmonizer workbooks found" in output
+    assert all(str(durable / book.name) in output for book in books)
+    assert str(short) not in output
+
+
+def test_profile_setup_error_shows_permanent_location(tmp_path, monkeypatch, capsys):
+    durable = tmp_path / "survey" / "Work" / prep.PREP_DIRNAME
+    short = tmp_path / "short"
+
+    def failed_build(*args, **kwargs):
+        raise PermissionError(13, "Access denied", str(short / "varprofile" / "config.do"))
+
+    monkeypatch.setitem(sys.modules, "build_profiles", SimpleNamespace(build=failed_build))
+    prep._PREP_BOARD.clear()
+    prep.build_the_profiles(tmp_path / "survey", short, durable)
+    output = capsys.readouterr().out
+    assert str(durable / "varprofile" / "config.do") in output
+    assert str(short) not in output
+    assert prep._PREP_BOARD[-1][0] == "FAIL"
+    assert str(short) not in prep._PREP_BOARD[-1][2]
 
 
 def test_completeness_error_in_saved_summary_uses_permanent_location(tmp_path, monkeypatch):
@@ -187,8 +260,13 @@ def test_completeness_error_in_saved_summary_uses_permanent_location(tmp_path, m
     monkeypatch.setitem(sys.modules, "completeness", completeness)
     monkeypatch.setitem(sys.modules, "propose_from_documents", SimpleNamespace())
     monkeypatch.setattr(prep, "detect_model_backend", lambda: None)
+    monkeypatch.setattr(prep, "build_the_profiles", lambda *args, **kwargs: None)
     monkeypatch.setattr(prep, "_find_stata_dir", lambda *args: raw)
-    args = SimpleNamespace(force=True, labels_live=False, no_chat=True)
+    # CHANGED (2026-09-19, the question): profile_live=True answers the
+    # question before the profile. The label check runs only after a yes.
+    # build_the_profiles is replaced again, as it was before ac23170.
+    args = SimpleNamespace(force=True, labels_live=False, no_chat=True,
+                           profile_live=True)
     assert prep._run_prep(args, survey, alias, durable) == 1
     alias.unlink()
     saved = (durable / "label-summary.md").read_text().replace("\\_", "_")

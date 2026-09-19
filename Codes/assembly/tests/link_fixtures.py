@@ -163,11 +163,14 @@ def tha_stata_dir(survey: Path) -> Path:
 
 
 THA_ANSWER = {"datasets": [
-    {"file": THA_CROSSWALK, "classification": "crosswalk",
+    {"relevant": True, "relevance_reason": "A merge needs it: it maps the "
+                                           "province code onto subnatid.",
+     "file": THA_CROSSWALK, "classification": "crosswalk",
      "concepts": ["province codes", "previous province codes",
                   "geography"],
      "note": "Maps each province code to the code it had before."},
-    {"file": THA_MASTER_FILE, "classification": "labor",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": THA_MASTER_FILE, "classification": "labor",
      "concepts": ["labor status", "age", "sex", "wage payment",
                   "household and person keys"],
      "note": "The labor force survey, one row per person."},
@@ -250,11 +253,13 @@ def alt_stata_dir(survey: Path) -> Path:
 
 
 ALT_ANSWER = {"datasets": [
-    {"file": ALT_PERSONS, "classification": "labor",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": ALT_PERSONS, "classification": "labor",
      "concepts": ["age", "sex", "wage payment", "housing cost",
                   "household and person keys"],
      "note": "One row per person."},
-    {"file": ALT_LOOKUP, "classification": "geography-lookup",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": ALT_LOOKUP, "classification": "geography-lookup",
      "concepts": ["province codes", "urban share", "geography"],
      "note": "One row per province."},
 ]}
@@ -308,10 +313,12 @@ def ind_stata_dir(survey: Path) -> Path:
 
 
 IND_ANSWER = {"datasets": [
-    {"file": IND_LOOKUP, "classification": "industry-lookup",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": IND_LOOKUP, "classification": "industry-lookup",
      "concepts": ["industry codes", "broad sectors"],
      "note": "One row per industry code."},
-    {"file": IND_PERSONS, "classification": "labor",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": IND_PERSONS, "classification": "labor",
      "concepts": ["age", "industry", "household and person keys"],
      "note": "One row per person."},
 ]}
@@ -389,13 +396,16 @@ def job_stata_dir(survey: Path) -> Path:
 
 
 JOB_ANSWER = {"datasets": [
-    {"file": JOB_ISIC, "classification": "industry-lookup",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": JOB_ISIC, "classification": "industry-lookup",
      "concepts": ["industry codes", "broad sectors"],
      "note": "One row per ISIC class."},
-    {"file": JOB_ISCO, "classification": "occupation-lookup",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": JOB_ISCO, "classification": "occupation-lookup",
      "concepts": ["occupation codes", "skill levels"],
      "note": "One row per ISCO unit group."},
-    {"file": JOB_PERSONS, "classification": "labor",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": JOB_PERSONS, "classification": "labor",
      "concepts": ["industry", "occupation", "hours", "age",
                   "household and person keys"],
      "note": "One row per person."},
@@ -452,13 +462,16 @@ def pf_stata_dir(survey: Path) -> Path:
 
 
 PF_ANSWER = {"datasets": [
-    {"file": PF_HEALTH, "classification": "health",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": PF_HEALTH, "classification": "health",
      "concepts": ["illness", "education level", "household and person keys"],
      "note": "The health module, one row per person per month."},
-    {"file": PF_FEB, "classification": "labor february-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": PF_FEB, "classification": "labor february-only",
      "concepts": ["age", "education level", "household and person keys"],
      "note": "The labor module for February."},
-    {"file": PF_JAN, "classification": "labor january-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": PF_JAN, "classification": "labor january-only",
      "concepts": ["age", "education level", "household and person keys"],
      "note": "The labor module for January."},
 ]}
@@ -540,11 +553,13 @@ def area_stata_dir(survey: Path) -> Path:
 
 
 AREA_ANSWER = {"datasets": [
-    {"file": AREA_HOUSEHOLDS, "classification": "demog household-only",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": AREA_HOUSEHOLDS, "classification": "demog household-only",
      "concepts": ["sampling design", "area type", "household size",
                   "household income"],
      "note": "One row per household."},
-    {"file": AREA_PERSONS, "classification": "labor",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": AREA_PERSONS, "classification": "labor",
      "concepts": ["sex", "age", "wage payment", "household and person keys"],
      "note": "One row per person."},
 ]}
@@ -682,10 +697,12 @@ LNK_CODES = "codes.dta"
 LNK_CASES = ("match", "repeat", "m:m", "no_overlap", "decimal")
 
 LNK_ANSWER = {"datasets": [
-    {"file": LNK_CODES, "classification": "lookup",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": LNK_CODES, "classification": "lookup",
      "concepts": ["area codes", "area names"],
      "note": "One row per area code."},
-    {"file": LNK_PERSONS, "classification": "labor",
+    {"relevant": True, "relevance_reason": "A GLD variable can come from it.",
+     "file": LNK_PERSONS, "classification": "labor",
      "concepts": ["household and person keys", "area code"],
      "note": "One row per person."},
 ]}

@@ -2024,7 +2024,7 @@ class SurveyTools:
     PROFILE_MAX_CODES = 40
 
     def variable_profile(self, path: str, variables=None) -> str:
-        """The variable profile of one .dta, on demand, as the workbook held it.
+        """The variable profile of one .dta, on demand, as the workbook holds it.
 
         Per variable: the storage type, the variable label, the display
         format, the value-label set, total_obs, nonmissing, missing,
@@ -2032,7 +2032,7 @@ class SurveyTools:
         classification_reason and review_flag. For a categorical variable
         also the codes that occur, with their counts and value labels (the
         old categorical_values sheet). python_profiles computes them, the
-        code that built the harmonizer workbook, and the mean, min and max
+        code that builds the harmonizer workbook, and the mean, min and max
         pass through the same 16-digit rendering, so the numbers are the
         workbook's numbers.
 
@@ -4382,7 +4382,7 @@ def tool_schemas() -> list[dict]:
         {
             "name": "variable_profile",
             "description": "The variable profile of one Stata .dta, the "
-                           "numbers the old harmonizer workbook held, "
+                           "numbers the harmonizer workbook holds, "
                            "computed on demand by the same code: per "
                            "variable the storage type, variable label, "
                            "display format, value-label set, total_obs, "

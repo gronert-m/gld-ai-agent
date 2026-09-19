@@ -243,6 +243,32 @@ dictionary using raw.txt {
             self.assertEqual(read, ["prep.do"])
             self.assertEqual(harvest.variable_labels, {"c": "real"})
 
+    def test_prep_outputs_and_model_proposals_are_never_harvested(self):
+        # harmonization-prep writes the labels a person accepted, model
+        # proposals among them, into Work/harmonization-prep. A second run
+        # must not read them back in as exact sources.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prep = root / "GEO_V01_M_V01_A_GLD" / "Work" / "harmonization-prep"
+            (prep / "labels").mkdir(parents=True)
+            (prep / "labels" / "variable_labels.do").write_text(
+                'label var a "accepted in prep"')
+            (prep / "assembly.do").write_text('label var b "prep output"')
+            (root / "Programs").mkdir()
+            (root / "Programs" / "apply_labels_FROM_DOCS_PROPOSED.do").write_text(
+                'label var d "a model proposal"')
+            (root / "Programs" / "prep.do").write_text('label var c "real"')
+            # A person's own folder with the same name, not under Work, is
+            # still read.
+            (root / "Programs" / "harmonization-prep").mkdir()
+            (root / "Programs" / "harmonization-prep" / "own.do").write_text(
+                'label var e "a person wrote it"')
+            harvest, read = label_sources.harvest_folder(root)
+            self.assertEqual(["Programs/harmonization-prep/own.do",
+                              "Programs/prep.do"], read)
+            self.assertEqual({"c": "real", "e": "a person wrote it"},
+                             harvest.variable_labels)
+
     def test_comment_edge_cases(self):
         h = self.parse('﻿label variable first "On the BOM line"\n'
                        'label variable src "See https://x.org//docs"\n'
@@ -305,7 +331,10 @@ def build_survey(tmp: Path, *, label_the_dta: bool = False,
             variable_value_labels={"sex": {1: "Male", 2: "Female", 9: "Refused"}})
     kwargs = {}
     if label_the_dta:
-        kwargs = {"column_labels": ["Household ID", "Sex", "Income", "Region"],
+        # Real labels: a label that only repeats the name ("Sex" for sex)
+        # is no label since the rule of 2026-09-19.
+        kwargs = {"column_labels": ["Household ID", "Sex of the member",
+                                    "Income last month", "Region code"],
                   "variable_value_labels": {"sex": {1: "Male", 2: "Female",
                                                     9: "Refused"},
                                             "region": {1: "Urban", 2: "Rural"}}}
@@ -354,7 +383,7 @@ class TestCompleteness(unittest.TestCase):
         self.assertEqual(summary["counts"]["labelled_in_dataset"], 4)
         by_name = {r["variable"]: r for r in summary["variables"]}
         # an exact source never overwrites what the dataset already says
-        self.assertEqual(by_name["sex"]["variable_label"], "Sex")
+        self.assertEqual(by_name["sex"]["variable_label"], "Sex of the member")
         self.assertIsNone(by_name["sex"]["proposed_variable_label"])
 
     def test_partial_value_labels_are_caught(self):
@@ -365,7 +394,7 @@ class TestCompleteness(unittest.TestCase):
         frame = pd.DataFrame({"sex": [1, 2, 9]})
         pyreadstat.write_dta(
             frame, str(survey / "Data" / "Stata" / "partial.dta"),
-            column_labels=["Sex"],
+            column_labels=["Sex of the person"],
             variable_value_labels={"sex": {1: "Male", 2: "Female"}})
         summary = completeness.check(
             survey, survey / "Data" / "Stata" / "partial.dta")
@@ -394,7 +423,7 @@ class TestCompleteness(unittest.TestCase):
         frame = pd.DataFrame({"industry_code": codes})
         pyreadstat.write_dta(
             frame, str(survey / "Data" / "Stata" / "big.dta"),
-            column_labels=["Industry code"])
+            column_labels=["Industry code of the main job"])
         pairs = " ".join(f'{v} "Industry {v}"' for v in range(1, 251))
         (survey / "Programs" / "codes.do").write_text(
             f"label define indlbl {pairs}\n"
@@ -419,7 +448,7 @@ class TestCompleteness(unittest.TestCase):
         frame = pd.DataFrame({"industry_code": list(range(1, 61)) * 2})
         pyreadstat.write_dta(
             frame, str(survey / "Data" / "Stata" / "wide.dta"),
-            column_labels=["Industry code"])
+            column_labels=["Industry code of the main job"])
         pairs = " ".join(f'{v} "Industry {v}"' for v in range(1, 51))
         (survey / "Programs" / "codes.do").write_text(
             f"label define indlbl {pairs}\n"
@@ -460,7 +489,7 @@ class TestCompleteness(unittest.TestCase):
         frame = pd.DataFrame({"sex": [1, 2, 9]})
         pyreadstat.write_dta(
             frame, str(survey / "Data" / "Stata" / "partial.dta"),
-            column_labels=["Sex"],
+            column_labels=["Sex of the person"],
             variable_value_labels={"sex": {1: "Male", 2: "Female"}})
         (survey / "Programs" / "prep.do").write_text(
             'label define sexlbl 1 "HOMBRE" 2 "MUJER" 9 "Refused"\n'
@@ -501,7 +530,7 @@ class TestCompleteness(unittest.TestCase):
         frame = pd.DataFrame({"sex": [1, 1, 2, 9]})
         pyreadstat.write_dta(
             frame, str(survey / "Data" / "Stata" / "grp.dta"),
-            column_labels=["Sex"])
+            column_labels=["Sex of the person"])
         (survey / "Programs" / "prep.do").write_text(
             'label define s 1 "One" 2 "Two" 9 "Nine"\n'
             "label values se* s\n"
@@ -700,6 +729,86 @@ class TestProposedDoFile(unittest.TestCase):
         summary = {"dataset": "d.dta", "checked_at_utc": "now", "variables": []}
         self.assertIsNone(completeness.write_apply_labels_do(
             summary, Path("d.dta"), self.tmp / "out"))
+
+
+class TestALabelThatRepeatsTheNameIsNoLabel(unittest.TestCase):
+    """The owner's rule of 2026-09-19. A variable label that only repeats
+    the variable name is no label. The comparison folds the case and keeps
+    only letters and digits (category_labels.is_name_as_label). The label
+    check asks for a label for such a variable, as the label gate counts
+    it, so the label proposals can fix what stopped the gate."""
+
+    def profile(self, labels):
+        import pandas as pd
+
+        frame = pd.DataFrame({"q1_03": list(range(20)),
+                              "hhid": list(range(20)),
+                              "age": list(range(20, 40))})
+        return {record.variable: record for record in
+                completeness.profile_variables(frame, FakeMeta(labels))}
+
+    def test_a_label_that_repeats_the_name_needs_a_label(self):
+        records = self.profile({"q1_03": "Q1.03", "hhid": " HHID ",
+                                "age": "Age of the person"})
+        for name, text in (("q1_03", "Q1.03"), ("hhid", "HHID")):
+            with self.subTest(variable=name):
+                record = records[name]
+                self.assertTrue(record.needs_variable_label)
+                self.assertEqual(completeness.STATUS_NO_VAR_LABEL,
+                                 record.status)
+                self.assertIsNone(record.variable_label)
+                # The file's own text is kept for the report.
+                self.assertEqual(text, record.label_repeats_name)
+
+    def test_a_real_label_is_kept_and_needs_nothing(self):
+        records = self.profile({"q1_03": "Q1.03 Age of the member",
+                                "hhid": "Household identifier",
+                                "age": "Age of the person"})
+        for name, text in (("q1_03", "Q1.03 Age of the member"),
+                           ("hhid", "Household identifier"),
+                           ("age", "Age of the person")):
+            with self.subTest(variable=name):
+                record = records[name]
+                self.assertFalse(record.needs_variable_label)
+                self.assertEqual(text, record.variable_label)
+                self.assertIsNone(record.label_repeats_name)
+
+    def test_the_check_counts_it_and_the_report_names_the_text(self):
+        import pandas as pd
+        import pyreadstat
+
+        with tempfile.TemporaryDirectory() as tmp:
+            survey = Path(tmp) / "GEO_2024_LFS_V01_M"
+            stata = survey / "Data" / "Stata"
+            stata.mkdir(parents=True)
+            pyreadstat.write_dta(
+                pd.DataFrame({"hhid": [1, 2, 3], "sex": [1, 2, 1]}),
+                str(stata / "hh.dta"),
+                column_labels={"hhid": "HHID", "sex": "Sex of the person"})
+            summary = completeness.check(survey, stata / "hh.dta")
+            written = completeness.write_reports(summary, Path(tmp) / "out")
+            markdown = written["md"].read_text(encoding="utf-8")
+        self.assertEqual(1, summary["counts"]["no_variable_label"])
+        by_name = {entry["variable"]: entry for entry in summary["variables"]}
+        self.assertTrue(by_name["hhid"]["needs_variable_label"])
+        self.assertEqual("HHID", by_name["hhid"]["label_repeats_name"])
+        self.assertFalse(by_name["sex"]["needs_variable_label"])
+        self.assertIn("only repeats the variable name (HHID)", markdown)
+
+    def test_a_source_label_that_repeats_the_name_closes_nothing(self):
+        """An exact source that gives the name back describes nothing, as
+        a category text that gives its code back describes nothing."""
+        records = list(self.profile({"age": "Age of the person"}).values())
+        completeness.apply_sibling_source(
+            records, FakeMeta({"q1_03": "Q1_03",
+                               "hhid": "Household identifier"}),
+            "Data/Original/hh.sav")
+        by_name = {record.variable: record for record in records}
+        self.assertTrue(by_name["q1_03"].needs_variable_label)
+        self.assertIsNone(by_name["q1_03"].proposed_variable_label)
+        self.assertFalse(by_name["hhid"].needs_variable_label)
+        self.assertEqual("Household identifier",
+                         by_name["hhid"].proposed_variable_label)
 
 
 class TestOutputDirs(unittest.TestCase):
@@ -953,11 +1062,8 @@ class TestConflictsAndCollisions(unittest.TestCase):
         self.assertEqual([], harvest.conflicts,
                          "a file refining its own set is normal Stata")
 
-    # CHANGED (2026-09-18, no workbook): the loader moved from
-    # workbook_labels to label_dofile with the same collision rule. The
-    # assertions are the same.
     def test_colliding_workbook_names_hold_both_back(self):
-        import label_dofile as workbook_labels
+        import workbook_labels
         import json
         import tempfile
         from pathlib import Path as P
@@ -981,7 +1087,7 @@ class TestConflictsAndCollisions(unittest.TestCase):
                          "neither quarter's labels may write")
 
     def test_a_single_dataset_by_that_name_still_writes(self):
-        import label_dofile as workbook_labels
+        import workbook_labels
         import json
         import tempfile
         from pathlib import Path as P
