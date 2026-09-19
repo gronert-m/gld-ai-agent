@@ -17,10 +17,33 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-19: Prep shows the unique-ID findings before the assembly
+
+**Commits:** [f31bd1e](https://github.com/gronert-m/gld-ai-agent/commit/f31bd1e), [5a07424](https://github.com/gronert-m/gld-ai-agent/commit/5a07424), merged in
+[5f475ca](https://github.com/gronert-m/gld-ai-agent/commit/5f475ca) and [0610840](https://github.com/gronert-m/gld-ai-agent/commit/0610840) (pull requests 37 and 38)
+
+**What changed.** After the key agent measures the keys, prep writes
+`unique-id-findings.md` and `unique-id-findings.json`, before the assembly
+plan and the Stata run. For each dataset they show the chosen unique ID,
+its counts (rows, distinct values, duplicates, rows with a missing key
+value), the variables the agent considered, and every key combination it
+tried, in order. A new "uniqueness" section on the screen shows each
+dataset, its duplicate cases and its key variables. A row with no
+duplicate is green. A row with duplicates is yellow and marked FLAGGED.
+The final summary has a "uniqueness" row.
+
+**Why it changed.** Angelo wanted to see the unique IDs and their
+duplicates before the datasets are merged.
+
+**What you will see differently.** A "uniqueness" table comes before the
+assembly on the screen, and the two reports sit in
+`Work/harmonization-prep` with the plan.
+
+---
+
 ## 2026-09-19: Prep keeps everything in Work/harmonization-prep, and assembly.do uses the template's locals
 
-**Commits:** This change is not committed yet. The owner commits it, and
-the hash is stamped in the next push.
+**Commits:** [ef82d54](https://github.com/gronert-m/gld-ai-agent/commit/ef82d54), merged in [72c5fcd](https://github.com/gronert-m/gld-ai-agent/commit/72c5fcd)
 
 **What changed.** Three things change.
 
