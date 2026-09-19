@@ -2486,6 +2486,9 @@ def _candidate_combinations(record: dict) -> list[dict]:
     return candidates
 
 
+UNIQUE_ID_COLUMNS = ["dataset name", "duplicate cases", "unique ID"]
+
+
 def unique_id_findings(result: dict) -> dict:
     """A compact, auditable key report for every dataset in the prep run."""
     datasets = []
@@ -2530,6 +2533,50 @@ def unique_id_findings(result: dict) -> dict:
     return {"survey": result.get("survey"), "datasets": datasets}
 
 
+def unique_id_table_cells(report: dict) -> list[list[Any]]:
+    """The three-column uniqueness table, with one style for each row.
+
+    A zero-duplicate row is green. Any positive duplicate count is marked in
+    words as well as yellow, so redirected and plain PowerShell output keeps
+    the warning when colour is unavailable.
+    """
+    rows = []
+    for finding in report.get("datasets") or []:
+        duplicates = int(finding.get("duplicate_rows_on_key") or 0)
+        duplicate_cell = (str(duplicates) if duplicates == 0
+                          else f"{duplicates} FLAGGED")
+        key = " ".join(finding.get("candidate_key") or []) or "(none)"
+        style = "green" if duplicates == 0 else "yellow"
+        rows.append([(str(finding.get("dataset") or ""), style),
+                     (duplicate_cell, style), (key, style)])
+    return rows
+
+
+def render_uniqueness(result: dict, ui: Any = None) -> None:
+    """Show the key findings before any assembly plan or Stata run."""
+    ui = ui or _ui()
+    report = unique_id_findings(result)
+    rows = unique_id_table_cells(report)
+    if rows:
+        ui.flat_table(UNIQUE_ID_COLUMNS, rows,
+                      justify={"duplicate cases": "right"})
+    else:
+        ui.styled("   no dataset received a key finding.", "yellow")
+
+
+def write_unique_id_reports(result: dict, out_dir: Path) -> dict[str, Path]:
+    """Write the uniqueness reports as soon as key measurement finishes."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report = unique_id_findings(result)
+    json_path = out_dir / UNIQUE_ID_JSON_NAME
+    json_path.write_text(json.dumps(report, indent=2, default=str),
+                         encoding="utf-8")
+    md_path = out_dir / UNIQUE_ID_MD_NAME
+    md_path.write_text(_unique_id_markdown(report), encoding="utf-8")
+    return {"unique_id_json": json_path, "unique_id_md": md_path}
+
+
 def _unique_id_markdown(report: dict) -> str:
     """Human-readable companion to unique-id-findings.json."""
     def cell(value: Any) -> str:
@@ -2542,7 +2589,20 @@ def _unique_id_markdown(report: dict) -> str:
              "One section per dataset. Candidate-combination counts are "
              "distinct key sets measured by harmonization-prep; repeated "
              "measurements of the same set count once.", "",
-             f"- Survey: `{cell(report.get('survey'))}`", ""]
+             f"- Survey: `{cell(report.get('survey'))}`", "",
+             "## Uniqueness summary", "",
+             "| Dataset name | Duplicate cases | Unique ID |",
+             "|---|---:|---|"]
+    for finding in report.get("datasets") or []:
+        duplicates = finding["duplicate_rows_on_key"]
+        duplicate_cell = (str(duplicates) if duplicates == 0
+                          else f"{duplicates} **FLAGGED**")
+        key = " ".join(finding["candidate_key"]) or "(none)"
+        lines.append("| " + " | ".join([
+            cell(finding["dataset"]), duplicate_cell, f"`{cell(key)}`"]) + " |")
+    if not report.get("datasets"):
+        lines.append("| (none) |  |  |")
+    lines.append("")
     for finding in report.get("datasets") or []:
         key = " ".join(finding["candidate_key"]) or "(none)"
         lines += [f"## `{cell(finding['dataset'])}`", "",
@@ -2602,14 +2662,7 @@ def write_reports(result: dict, out_dir: Path) -> dict[str, Path]:
     md_path = out_dir / MD_NAME
     md_path.write_text(_markdown(result), encoding="utf-8")
     written["md"] = md_path
-    unique_ids = unique_id_findings(result)
-    unique_json = out_dir / UNIQUE_ID_JSON_NAME
-    unique_json.write_text(json.dumps(unique_ids, indent=2, default=str),
-                           encoding="utf-8")
-    written["unique_id_json"] = unique_json
-    unique_md = out_dir / UNIQUE_ID_MD_NAME
-    unique_md.write_text(_unique_id_markdown(unique_ids), encoding="utf-8")
-    written["unique_id_md"] = unique_md
+    written.update(write_unique_id_reports(result, out_dir))
     return written
 
 
@@ -3084,6 +3137,16 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
     result["keys"] = agent["datasets"]
     result["errors"] = list(agent.get("errors") or [])
 
+    # Key finding is its own visible stage. Publish and show it before the
+    # plan is built, assembly.do is written, or Stata is allowed to run.
+    write_unique_id_reports(result, out_dir)
+    shown = ui or _ui()
+    render_uniqueness(result, shown)
+    if hasattr(shown, "step"):
+        shown.step("assembly")
+    else:
+        shown.styled("=== assembly ===", "bold cyan")
+
     order = [record["dataset"] for record
              in sorted(agent["datasets"], key=_merge_order)]
     links = key_agent.find_links(reader, agent["datasets"], roles,
@@ -3120,8 +3183,6 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
         result["status"] = "planned"
         result["stata"]["status"] = "declined"
     else:
-        shown = ui or _ui()
-
         def show_table(check: dict, title: str) -> None:
             rows, notes = screen(plan, check, agent["datasets"])
             shown.styled(f"   {title}", "dim")
