@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
-"""Python profile classification, source preservation, and default execution.
+"""Python profile classification and source preservation.
 
-The historical Stata statistics comparison lives in test_engine_equivalence.py.
-All tests run without launching Stata.
+CHANGED (2026-09-18, no workbook). TestTheTwinBuild (11 tests of
+build_profiles.build and the workbook it published) and
+test_the_final_sort_orders_codes_as_strings (write_categorical_csv) are
+gone with the workbook step. The historical Stata statistics comparison
+lives in Codes/readiness/tests/test_variable_profile.py now. All tests
+run without launching Stata.
 """
 from __future__ import annotations
 
-import math
-import shutil
 import sys
-import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import build_profiles as bp  # noqa: E402
 import python_profiles as pp  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -182,177 +181,6 @@ class TestCategoricalRows(unittest.TestCase):
     def test_a_long_value_label_is_complete(self) -> None:
         rows = {r["raw_value"]: r for r in self.rows_for("region")}
         self.assertEqual(self.meta.variable_value_labels["region"][13], rows["13.0"]["value_label"])
-
-    def test_the_final_sort_orders_codes_as_strings(self) -> None:
-        rows = [{"source_dataset": "d", "variable": "v",
-                 "variable_label": "", "raw_value": v,
-                 "value_label": v, "n_obs": 1.0, "value_kind": "string"}
-                for v in ("2", "10", "1", "11")]
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "cat.csv"
-            pp.write_categorical_csv(rows, out)
-            body = out.read_text(encoding="utf-8").splitlines()[1:]
-        self.assertEqual(["1", "10", "11", "2"],
-                         [line.split(",")[3] for line in body])
-
-
-class TestTheTwinBuild(unittest.TestCase):
-    """bp.build with engine='python', end to end on the fixtures."""
-
-    def make_survey(self, letter: str, name: str) -> tuple[Path, Path]:
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp, True)
-        survey = tmp / name
-        stata_dir = survey / "Data" / "Stata"
-        stata_dir.mkdir(parents=True)
-        for dta in sorted((FIXTURES / "dta" / letter).glob("*.dta")):
-            shutil.copy2(dta, stata_dir / dta.name)
-        return survey, tmp / "out"
-
-    def test_the_default_engine_is_python(self) -> None:
-        """All ordinary callers build without discovering or launching Stata."""
-        survey, out = self.make_survey("A", "TWINFIX_2021_LFS")
-        result = bp.build(survey, out, "")
-        self.assertEqual("built", result["status"], result["reason"])
-        self.assertEqual("python", result["engine"])
-
-    def test_an_unknown_engine_is_refused(self) -> None:
-        survey, out = self.make_survey("A", "TWINFIX_2021_LFS")
-        result = bp.build(survey, out, "", engine="excel")
-        self.assertEqual("failed", result["status"])
-        self.assertIn("engine", result["reason"])
-
-    def test_auto_without_stata_builds_with_the_twin(self) -> None:
-        survey, out = self.make_survey("A", "TWINFIX_2021_LFS")
-        result = bp.build(survey, out, "", engine="auto")
-        self.assertEqual("built", result["status"], result["reason"])
-        self.assertEqual("python", result["engine"])
-        self.assertTrue(Path(result["workbook"]).is_file())
-
-    def test_auto_with_stata_still_uses_python(self) -> None:
-        """Installed Stata does not change the profiling engine."""
-        survey, out = self.make_survey("A", "TWINFIX_2021_LFS")
-        calls = []
-
-        def runner(cmd, **kwargs):
-            calls.append(cmd)
-            import types
-            return types.SimpleNamespace(returncode=0)
-        result = bp.build(survey, out, "/somewhere/stata-mp",
-                          runner=runner, engine="auto")
-        self.assertEqual("python", result["engine"])
-        self.assertEqual("built", result["status"], result["reason"])
-        self.assertEqual([], calls)
-
-    def test_the_result_dict_keeps_its_shape(self) -> None:
-        """run_harmonization_prep prints from these keys; the twin
-        must fill the same ones."""
-        survey, out = self.make_survey("A", "TWINFIX_2021_LFS")
-        result = bp.build(survey, out, "", engine="python")
-        for key in ("status", "workbook", "returncode", "reason", "log",
-                    "engine", "datasets"):
-            self.assertIn(key, result)
-        self.assertIsNone(result["returncode"])
-        self.assertTrue(Path(result["log"]).is_file())
-
-    def output_alias(self, durable):
-        durable.mkdir(parents=True, exist_ok=True)
-        alias = durable.with_name("temporary-output-alias")
-        try:
-            alias.symlink_to(durable, target_is_directory=True)
-        except OSError:
-            self.skipTest("Directory aliases are unavailable on this test host")
-        return alias
-
-    def test_public_result_paths_and_saved_log_survive_alias_removal(self):
-        survey, durable = self.make_survey("A", "TWINFIX_2021_LFS")
-        alias = self.output_alias(durable)
-        result = bp.build(survey, alias, durable_out_root=durable)
-        self.assertEqual("built", result["status"], result["reason"])
-        alias.unlink()
-        for field in ("workbook", "log", "receipt"):
-            self.assertTrue(Path(result[field]).is_relative_to(durable))
-            self.assertTrue(Path(result[field]).is_file(), result[field])
-        log = Path(result["log"]).read_text()
-        self.assertNotIn(str(alias), log)
-        self.assertIn(str(durable), log)
-        self.assertIn("Done. Workbook:", log)
-        self.assertNotIn(str(alias), Path(result["receipt"]).read_text())
-
-    def test_failed_child_stdout_and_errors_keep_durable_locations_after_cleanup(self):
-        survey, durable = self.make_survey("A", "TWINFIX_2021_LFS")
-        for raises in (False, True):
-            with self.subTest(raises=raises):
-                alias = self.output_alias(durable)
-                def failed_child(python_exe, script, arguments, log_lines):
-                    self.assertTrue(script.is_relative_to(alias))
-                    log_lines.append("Child output: " + str(script))
-                    message = "Could not build " + repr(str(script.parent / "review.xlsx"))
-                    if raises:
-                        raise OSError(message)
-                    return message
-                with mock.patch.object(pp, "_run_script", side_effect=failed_child):
-                    result = bp.build(survey, alias, durable_out_root=durable)
-                self.assertEqual("failed", result["status"])
-                alias.unlink()
-                self.assertTrue(Path(result["log"]).is_file())
-                self.assertNotIn(str(alias), result["reason"])
-                self.assertIn(str(durable), result["reason"])
-                log = Path(result["log"]).read_text()
-                self.assertNotIn(str(alias), log)
-                self.assertIn("Child output: " + str(durable), log)
-                self.assertIn("FAILED:", log)
-
-    def test_a_survey_with_no_categoricals_gets_an_empty_sheet(self) -> None:
-        """An empty categorical result is valid when all variables are other kinds."""
-        survey, out = self.make_survey("C", "TWINC_2023_TEST")
-        result = bp.build(survey, out, "", engine="python")
-        from openpyxl import load_workbook
-        self.assertEqual("built", result["status"], result["reason"])
-        book = load_workbook(result["workbook"])
-        self.addCleanup(book.close)
-        self.assertEqual(1, book["categorical_values"].max_row)
-
-    def test_numeric_code_cells_are_lossless_text_with_explicit_kind(
-            self) -> None:
-        """One string categorical anywhere turns the whole raw_value
-        column into text; fixture B has none, so the codes must be
-        int cells, as in the live workbook."""
-        from openpyxl import load_workbook
-        survey, out = self.make_survey("B", "TWINB_2022_TEST")
-        result = bp.build(survey, out, "", engine="python")
-        self.assertEqual("built", result["status"], result["reason"])
-        sheet = load_workbook(result["workbook"])["categorical_values"]
-        codes = [row[3].value for row in sheet.iter_rows(min_row=2)]
-        self.assertTrue(codes)
-        self.assertTrue(all(isinstance(code, str) for code in codes),
-                        codes)
-
-    def test_no_candidates_keeps_the_degraded_column_order(self) -> None:
-        """With no strong or moderate candidate the profile sheet
-        keeps the 16 postfile columns in postfile order and appends
-        the 8 hint columns after review_flag."""
-        from openpyxl import load_workbook
-        survey, out = self.make_survey("D", "TWIND_2024_TEST")
-        result = bp.build(survey, out, "", engine="python")
-        self.assertEqual("built", result["status"], result["reason"])
-        sheet = load_workbook(result["workbook"])["raw_variable_profile"]
-        header = [cell.value for cell in next(sheet.iter_rows())]
-        self.assertEqual(pp.PROFILE_COLUMNS, header[:16])
-        self.assertEqual("review_flag", header[15])
-        self.assertEqual(["harmonizer_note", "label_source"], header[-2:])
-
-    def test_the_workbook_carries_no_engine_marker(self) -> None:
-        """Engine attribution lives in the result dict and the logs
-        only. A marker inside the workbook would break the
-        cell-for-cell equality on purpose."""
-        from openpyxl import load_workbook
-        survey, out = self.make_survey("B", "TWINB_2022_TEST")
-        result = bp.build(survey, out, "", engine="python")
-        book = load_workbook(result["workbook"])
-        self.assertEqual(["instructions", "column_dictionary",
-                          "raw_variable_profile", "categorical_values"],
-                         book.sheetnames)
 
 
 class TestMeanAccumulation(unittest.TestCase):

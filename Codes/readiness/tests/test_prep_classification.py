@@ -202,7 +202,6 @@ class TestTheRun(unittest.TestCase):
         adapter = adapter or FakeAdapter(answer)
         output = io.StringIO()
         with mock.patch.object(prep, "ensure_dependencies"), \
-                mock.patch.object(prep, "build_the_profiles"), \
                 mock.patch.object(prep, "detect_model_backend",
                                   return_value=backend), \
                 mock.patch.object(dc, "build_adapter",
@@ -354,14 +353,18 @@ class TestTheRun(unittest.TestCase):
         self.assertEqual(tuple(dc.OUTPUT_NAMES),
                          tuple(prep.CLASSIFICATION_OUTPUTS))
 
+    # CHANGED (2026-09-18, no workbook). --profiles-only left prep with
+    # the workbook step. It now stops the command at the parse, so the
+    # test also expects SystemExit. The step is still never reached.
     def test_profiles_only_never_reaches_the_step(self):
         with mock.patch.object(prep, "ensure_dependencies"), \
-                mock.patch.object(prep, "build_the_profiles"), \
                 mock.patch.object(dc, "build_adapter",
                                   side_effect=AssertionError("no adapter")), \
+                contextlib.redirect_stderr(io.StringIO()), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
-            prep.main([str(self.survey), "--profiles-only", "--no-chat",
-                       "--no-install", "--no-short-paths"])
+            with self.assertRaises(SystemExit):
+                prep.main([str(self.survey), "--profiles-only", "--no-chat",
+                           "--no-install", "--no-short-paths"])
         self.assertNotIn("dataset classification", output.getvalue())
 
 

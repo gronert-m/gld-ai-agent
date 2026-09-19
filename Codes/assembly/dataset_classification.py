@@ -352,9 +352,9 @@ def facts_from_profile_rows(file_name: str, rows: list[dict],
 def collect_facts(stata_dir: Path | str) -> list[dict[str, Any]]:
     """One record per .dta in the folder, in file name order.
 
-    One read per dataset. The profile rows come from the same profiler
-    the prep run already uses, so the facts here and the facts in the
-    workbook cannot disagree.
+    One read per dataset. The profile rows come from python_profiles,
+    the code behind the agent's variable_profile tool, so the facts here
+    and the facts that tool shows cannot disagree.
     """
     varprofile = str(CODES / "varprofile")
     if varprofile not in sys.path:

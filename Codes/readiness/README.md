@@ -61,9 +61,9 @@ On Windows, prep temporarily gives its report folder an unused drive letter,
 such as `Z:\`. Python and Stata use that short path while the files remain
 in the survey's original `Work/harmonization-readiness` folder. No survey
 folder or dataset is renamed or moved. Prep uses the same Work folder as
-readiness and creates the report folders when needed. The console, workbook
-links, saved profile logs and profile configuration show the permanent Work
-location; the drive shortcut is used internally for file access. The mailbox
+readiness and creates the report folders when needed. The console and the
+saved reports show the permanent Work location; the drive shortcut is used
+internally for file access. The mailbox
 uses a fresh alias to collect reports after prep exits.
 
 Existing drive letters, including disconnected saved network drives, are
@@ -88,34 +88,39 @@ not run: doc-review's last recorded run was REVIEW, not clean.
 Run harmonization-readiness GEO_2024_LFS first, or pass --force to override.
 ```
 
-There is no point profiling variables in a dataset that is still going to be
+There is no point checking the labels of a dataset that is still going to be
 converted, or labelling a survey whose documents nobody has filed. `--force`
 runs it anyway, and says so.
 
-1. **the profiles** are built in Python from the raw datasets: the variable
-   profile and the categories profile, into a harmonizer workbook under the
-   survey's own `Work` folder. Raw datasets are read only; there is no automatic
-   retry through Stata. Refreshes preserve existing review work by default.
-2. **completeness** prints a table of which variables and which categories
+Prep builds no variable profile workbook since 2026-09-18 ("No we dont need
+it. Just give the agent a tool to do this"). No agent read the workbook. The
+agent's `variable_profile` tool gives the same numbers for one dataset on
+demand, and `apply_label_proposals` writes the accepted labels into a do-file.
+The options `--profiles-only`, `--fresh-workbook`, `--workbook` and
+`--apply-proposed-labels` are gone; each one now stops with one sentence that
+says so.
+
+1. **completeness** prints a table of which variables and which categories
    have no label, one row per dataset. Short dataset IDs remain the same in
    the proposal table. The counts are variables, not individual category
    codes, and describe the check before label application. Text-coded
    variables are listed separately for review; this does not require
    converting them or changing their original codes.
-3. **label proposals** ask whether to spend, now that the table has said how
-   many datasets have a gap, and then offer to write the proposals into the
-   workbook. `--labels-live` authorizes the model calls; writing labels is a
-   separate choice. Exact source recoveries and model proposals are applied
-   when `--apply-proposed-labels` is given. The result table separates
-   proposals, no eligible gaps, nothing found, unreadable documents and
-   failures. Only VARIABLE labels are proposed. A category with no label is
-   counted and reported; no model is asked to write one, because that costs a
-   call per dataset for a guess a person still has to check code by code.
-4. **labels into the variable profile** writes the accepted labels into blank
-   workbook cells only. A label the survey already carries is never
-   overwritten, and every row gets a `label_source` column. Raw `.dta` files
-   are not touched.
-5. **dataset classification** asks whether to spend, then makes ONE model
+2. **label proposals** ask whether to spend, now that the table has said how
+   many datasets have a gap. `--labels-live` authorizes the model calls. The
+   result table separates proposals, no eligible gaps, nothing found,
+   unreadable documents and failures. Only VARIABLE labels are proposed. A
+   category with no label is counted and reported; no model is asked to write
+   one, because that costs a call per dataset for a guess a person still has
+   to check code by code. Prep writes no label. In the agent,
+   `apply_label_proposals` lists the proposals and the exact recoveries of
+   the label check, and after a typed yes it writes the chosen ones into
+   `Work/harmonization-readiness/labels/variable_labels.do`: a comment per
+   dataset, then one `label variable` line per label. The tool opens no
+   dataset and the file saves none; you run it in Stata after `use`. A
+   second write replaces the file. Only a variable the label check found
+   with no label is offered.
+3. **dataset classification** asks whether to spend, then makes ONE model
    call for the whole survey and prints a table: dataset, classification,
    position, note. The classification says what the dataset is in at most 20
    characters, from the vocabulary in
@@ -136,7 +141,7 @@ runs it anyway, and says so.
    the other prep outputs, and it removes the pair an earlier run wrote
    before it does anything else, so a skipped or declined step never
    leaves yesterday's table reading as today's.
-6. **assembly** asks whether to spend, then runs a bounded agent session
+4. **assembly** asks whether to spend, then runs a bounded agent session
    that finds the unique ID key of each dataset, builds the plan in code
    from the classification and those keys, and writes `assembly.do`.
    Python plans and Stata merges. After a typed yes Stata runs
@@ -151,7 +156,7 @@ runs it anyway, and says so.
    run the file by hand in Stata. Python saves no dataset.
    `--assemble-live` authorizes the model calls; `--no-assemble` skips
    the step. See `Codes/assembly/README.md`.
-7. **the harmonization-prep agent** opens over everything the command
+5. **the harmonization-prep agent** opens over everything the command
    wrote, unless `--no-chat` was given. It is the readiness agent's loop
    with the prep stage's tools: it reads the classification table and the
    assembly plan, it measures a key or compares a column for free and
@@ -177,8 +182,8 @@ runs it anyway, and says so.
 ### What a category label is
 
 A label that only repeats its own value is not a label. A category with the
-value `01` and the label `01` counts as MISSING, and the workbook leaves its
-`value_label` cell blank. The comparison strips the white space at both ends,
+value `01` and the label `01` counts as MISSING, and `variable_profile` shows
+its `value_label` blank. The comparison strips the white space at both ends,
 ignores capitals, and reads both sides as numbers when both sides are numbers,
 so the value `01` and the label `1` are equal too. A real label, such as
 `Primary`, still counts as present.
@@ -190,35 +195,8 @@ survey, whichever command you happen to run.
 `metadata/label-summary.md` keeps the full dataset filenames, variable-level
 gaps, proposal results, errors and links to each dataset's reports. The console
 uses shortened names to avoid repeated wrapped paragraphs. The mailbox carries
-this summary back with the console. Existing detailed reports and workbook
-review fields remain available.
-
-### Explicit rebuild and label application
-
-To discard the previous workbook's labels, notes, approvals and custom sheets,
-rebuild both profiles from the existing raw datasets, then run the remaining prep
-steps without keyboard prompts:
-
-```sh
-harmonization-prep /path/to/GEO_2024_LFS --fresh-workbook --labels-live \
-  --apply-proposed-labels --no-chat
-```
-
-`--fresh-workbook` replaces the old workbook only after the new build validates.
-A failed build or a concurrent workbook edit keeps the old file. This option
-does not convert, rename or overwrite raw data, and cannot be combined with
-`--workbook`. For just the rebuild, use `--profiles-only --fresh-workbook`;
-profile-only mode excludes the paid step, label application and chat.
-
-`--apply-proposed-labels` requires `--labels-live`. It fills eligible blank cells
-from the current completeness checks and model reports, without changing labels
-already present. Exact recoveries require source evidence and carry
-`recovered (exact)`; model results retain `proposed (sure)` or
-`proposed (unsure)`. None of these marks means a person approved the label.
-An exact recovery takes precedence over a model proposal for the same code.
-Ambiguous dataset names or conflicting exact recoveries prevent the write.
-Without this explicit write flag, the interactive selection and confirmation
-remain in place; authorizing model calls alone does not authorize workbook edits.
+this summary back with the console. Existing detailed reports remain
+available.
 
 An explicitly requested model step with work to do reports `FAIL` if its
 backend is unavailable. Failed steps produce a nonzero prep exit; the summary
@@ -230,12 +208,12 @@ The survey's `Work/harmonization-readiness/` contains:
 
 | Location | What to review |
 | --- | --- |
-| `varprofile/output/*_harmonizer_workbook.xlsx` | The variable profile and the categories profile, with the label cells |
 | `metadata/variable_completeness.json`, `.md` and `.csv` | Per variable: the label state, the categories with and without a label, and the sources that closed a gap |
 | `metadata/variable_completeness/<dataset>/` | The same reports per dataset when the survey holds more than one |
 | `metadata/document_label_proposals.json` and `.md` | Every proposed variable label, its certainty and the document it cites |
 | `metadata/apply_labels_FROM_DOCS_PROPOSED.do` | The sure proposals as a do-file nobody has run |
 | `metadata/label-summary.md` | One page: the gaps, the proposal results and the links to each dataset's reports |
+| `labels/variable_labels.do` | The labels you accepted in the agent, one `label variable` line each; written only by `apply_label_proposals` after a typed yes |
 
 The mailbox run returns these reports with the console. Saved paths use the
 permanent output folder even when a short Windows drive alias was used during
@@ -333,7 +311,7 @@ When started through the one command it also carries survey tools, all
 confined to the survey folder and size-capped:
 
 - **look**: `list_files`, `describe_dataset`, `value_shapes`,
-  `profile_dataset`, `compare_datasets` (data-check's own six-criteria
+  `profile_dataset`, `variable_profile`, `compare_datasets` (data-check's own six-criteria
   engine), `tabulate_column`, `preview_rows` (raw values, capped),
   `read_document`, `search_document`.
   `describe_dataset` reads a dataset's header only, like Stata's describe:
@@ -345,7 +323,10 @@ confined to the survey folder and size-capped:
   the first rows of a dataset with actual values, at most 15 rows and 25
   columns: the sneak peek at real rows. `tabulate_column` sends a column's
   values with their counts. `profile_dataset` and `compare_datasets` send
-  the smallest, largest, mean and median of a column. `read_document` sends
+  the smallest, largest, mean and median of a column. `variable_profile`
+  sends what the old profile workbook held for one .dta: each variable's
+  mean, smallest and largest value, and the codes of each categorical
+  variable with their counts. `read_document` sends
   a plain-text file as it is and `search_document` sends the text around
   each match, so on a .csv, .tsv or .txt dataset they send its rows. The
   chat uses `describe_dataset` and `value_shapes` for the shape of a

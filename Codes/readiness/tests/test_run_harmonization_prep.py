@@ -179,88 +179,25 @@ class TestTheCLIRefuses(unittest.TestCase):
         self.assertTrue((out_root / "metadata").is_dir())
 
 
-class TestProfilesOnly(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.survey = Path(self.tmp.name) / "GEO_2024_LFS"
-        (self.survey / "Data" / "Stata").mkdir(parents=True)
-
-    def test_only_profiles_run_without_readiness_model_stata_or_chat(self):
-        cases = (
-            ({"status": "built", "datasets": ["raw.dta"], "workbook": "new.xlsx"},
-             0, "ok", "Profile generation completed."),
-            ({"status": "failed", "reason": "duplicate category identity"},
-             1, "FAIL", "Profile generation failed."),
-            ({"status": "no_datasets", "reason": "no .dta in Data/Stata"},
-             0, "skip", "Profile generation skipped; no workbook was built."),
-        )
-        for result, expected_code, mark, ending in cases:
-            with self.subTest(status=result["status"]), contextlib.ExitStack() as stack:
-                module = mock.Mock()
-                module.build.return_value = result
-                stack.enter_context(mock.patch.dict(sys.modules, {"build_profiles": module}))
-                stack.enter_context(mock.patch.object(prep, "ensure_dependencies"))
-                forbidden = [stack.enter_context(mock.patch.object(
-                    prep, name, side_effect=AssertionError(f"unexpected {name}")))
-                    for name in ("last_check_state", "readiness_gate",
-                                 "detect_model_backend",
-                                 "write_labels_to_workbook")]
-                launch = stack.enter_context(mock.patch.object(
-                    prep.subprocess, "run", side_effect=AssertionError("unexpected child process")))
-                output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-                code = prep.main([str(self.survey), "--profiles-only", "--no-install",
-                                  "--no-short-paths"])
-
-                self.assertEqual(expected_code, code)
-                self.assertIn(ending, output.getvalue())
-                self.assertIn("=== summary ===", output.getvalue())
-                self.assertEqual([mark], [row[0] for row in prep._PREP_BOARD])
-                module.build.assert_called_once_with(
-                    self.survey.resolve(), self.survey.resolve() / "Work" / prep.OUT_DIRNAME,
-                    "", engine="python")
-                for action in (*forbidden, launch):
-                    action.assert_not_called()
-
-    def test_conflicting_requested_work_is_rejected_before_any_setup(self):
-        for flag in ("--labels-live", "--apply-proposed-labels"):
-            with self.subTest(flag=flag), \
-                    mock.patch.object(prep, "ensure_dependencies") as setup, \
-                    mock.patch.object(prep, "build_the_profiles") as build, \
-                    contextlib.redirect_stderr(io.StringIO()) as errors:
-                with self.assertRaises(SystemExit) as caught:
-                    prep.main([str(self.survey), "--profiles-only", flag])
-                self.assertEqual(2, caught.exception.code)
-                self.assertIn("--profiles-only cannot be combined", errors.getvalue())
-                setup.assert_not_called()
-                build.assert_not_called()
-
-    def test_fresh_workbook_reaches_python_builder(self):
-        module = mock.Mock()
-        module.build.return_value = {"status": "built", "datasets": ["raw.dta"], "workbook": "new.xlsx"}
-        with mock.patch.dict(sys.modules, {"build_profiles": module}), \
-                mock.patch.object(prep, "ensure_dependencies"), \
-                contextlib.redirect_stdout(io.StringIO()):
-            code = prep.main([str(self.survey), "--profiles-only", "--fresh-workbook",
-                              "--no-install", "--no-short-paths"])
-        self.assertEqual(0, code)
-        self.assertTrue(module.build.call_args.kwargs["fresh_workbook"])
-        self.assertEqual("python", module.build.call_args.kwargs["engine"])
-
-    def test_incompatible_workbook_options_fail_before_starting(self):
-        for flags in (["--fresh-workbook", "--workbook", "old.xlsx"],
-                      ["--apply-proposed-labels"],
-                      ["--apply-proposed-labels", "--no-labels"]):
-            with self.subTest(flags=flags), mock.patch.object(prep, "ensure_dependencies") as setup, \
-                    contextlib.redirect_stderr(io.StringIO()):
-                with self.assertRaises(SystemExit) as caught:
-                    prep.main([str(self.survey), *flags])
-                self.assertEqual(2, caught.exception.code)
-                setup.assert_not_called()
+# CHANGED (2026-09-18, no workbook). TestProfilesOnly stood here: four
+# tests of --profiles-only, --fresh-workbook, --workbook and
+# --apply-proposed-labels. The options left prep with the workbook step.
+# test_no_workbook.TestTheRemovedOptions proves that each one now stops
+# with one plain sentence before any setup.
 
 
 class TestFullLabelCompletion(unittest.TestCase):
-    """Exercise the full CLI with real workbook writes and no model or Stata."""
+    """Exercise the full CLI with a fake model and no Stata.
+
+    CHANGED (2026-09-18, no workbook). run_full used to build a workbook
+    with a fake builder, pass --fresh-workbook and --apply-proposed-labels,
+    and read the labels back from the workbook cells. Prep writes no label
+    now: the agent's apply_label_proposals writes accepted labels into a
+    do-file. So run_full checks the reports instead. The events are
+    ["model"], where they were ["profile", "model"], and the failure tests
+    keep every assertion: a failed current call still removes the earlier
+    report, so the agent never offers a stale label.
+    """
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -272,7 +209,6 @@ class TestFullLabelCompletion(unittest.TestCase):
             (self.stata / name).write_bytes(b"synthetic fixture; never read")
         self.out = self.survey / "Work" / prep.OUT_DIRNAME
         self.metadata = self.out / "metadata"
-        self.book = self.out / "varprofile" / "output" / "geo_harmonizer_workbook.xlsx"
         self.targets = {name: self.metadata / "variable_completeness" / name
                         for name in ("exact", "gapped")}
         self.events = []
@@ -294,28 +230,8 @@ class TestFullLabelCompletion(unittest.TestCase):
         }
 
     def run_full(self, *, proposal_fails=False, adapter_fails=False):
-        import openpyxl
-
         with mock.patch.object(sys, "path", [str(prep.CODES / "varprofile"), *sys.path]):
             import propose_from_documents
-
-        def build(survey, output, stata, **kwargs):
-            self.events.append("profile")
-            self.assertTrue(kwargs["fresh_workbook"])
-            self.assertEqual("python", kwargs["engine"])
-            self.book.parent.mkdir(parents=True)
-            book = openpyxl.Workbook()
-            sheet = book.active
-            sheet.title = "raw_variable_profile"
-            sheet.append(["source_dataset", "variable", "variable_label", "storage_type"])
-            sheet.append(["exact.dta", "age", None, "int"])
-            sheet.append(["gapped.dta", "age", None, "int"])
-            values = book.create_sheet("categorical_values")
-            values.append(["source_dataset", "variable", "raw_value", "value_label"])
-            book.save(self.book)
-            book.close()
-            return {"status": "built", "datasets": ["exact.dta", "gapped.dta"],
-                    "workbook": str(self.book)}
 
         def write_summary(summary, target):
             target.mkdir(parents=True, exist_ok=True)
@@ -328,8 +244,6 @@ class TestFullLabelCompletion(unittest.TestCase):
             lambda dataset, survey, output, several: output / dataset.stem)
         completeness.write_reports.side_effect = write_summary
         completeness.write_apply_labels_do.return_value = None
-        builder = mock.Mock()
-        builder.build.side_effect = build
 
         def new_adapter(backend):
             self.assertFalse((self.targets["gapped"] / "document_label_proposals.json").exists())
@@ -351,15 +265,6 @@ class TestFullLabelCompletion(unittest.TestCase):
                 json.dumps(report), encoding="utf-8")
             return report
 
-        def current_labels():
-            book = openpyxl.load_workbook(self.book, read_only=True)
-            try:
-                rows = book["raw_variable_profile"].iter_rows(values_only=True)
-                headers = next(rows)
-                return {row[0]: dict(zip(headers, row)) for row in rows}
-            finally:
-                book.close()
-
         old_report = self.targets["gapped"] / "document_label_proposals.json"
         old_report.parent.mkdir(parents=True)
         old_report.write_text(json.dumps({
@@ -367,49 +272,46 @@ class TestFullLabelCompletion(unittest.TestCase):
                 "variable": "age", "proposed_variable_label": "STALE LABEL"}],
             "proposals_unsure": [],
         }), encoding="utf-8")
-        with mock.patch.dict(sys.modules, {"build_profiles": builder, "completeness": completeness}), \
+        with mock.patch.dict(sys.modules, {"completeness": completeness}), \
                 mock.patch.object(prep, "ensure_dependencies"), \
                 mock.patch.object(prep, "last_check_state", side_effect=lambda m, w: prep.CLEAN_STATE[w]), \
-                mock.patch.object(prep, "detect_model_backend", return_value="anthropic"), \
+                mock.patch.object(prep, "detect_model_backend", return_value="company"), \
                 mock.patch.object(propose_from_documents, "build_adapter", side_effect=new_adapter), \
                 mock.patch.object(propose_from_documents, "run", side_effect=propose) as model, \
-                mock.patch.object(prep, "write_labels_to_workbook", wraps=prep.write_labels_to_workbook) as writer, \
                 mock.patch.object(prep.subprocess, "run", side_effect=AssertionError("no subprocess")), \
                 mock.patch.object(prep.ui, "ask", side_effect=AssertionError("no keyboard")), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
-            code = prep.main([str(self.survey), "--fresh-workbook", "--labels-live",
-                              "--apply-proposed-labels", "--no-classify",
-                              "--no-install", "--no-chat", "--no-short-paths"])
+            code = prep.main([str(self.survey), "--labels-live", "--no-classify",
+                              "--no-assemble", "--no-install", "--no-chat",
+                              "--no-short-paths"])
 
-        self.assertEqual(["profile"] if adapter_fails else ["profile", "model"],
-                         self.events)
+        self.assertEqual([] if adapter_fails else ["model"], self.events)
         self.assertEqual(0 if adapter_fails else 1, model.call_count)
-        writer.assert_called_once()
-        self.assertTrue(writer.call_args.kwargs["apply_proposals"])
-        # Only variable labels are ever written.
-        self.assertTrue(writer.call_args.kwargs["write_variables"])
-        self.assertEqual([(self.stata / f"{name}.dta", self.targets[name])
-                          for name in ("exact", "gapped")], writer.call_args.args[1])
-        labels = current_labels()
-        self.assertEqual("Age from import script", labels["exact.dta"]["variable_label"])
-        self.assertEqual("recovered (exact)", labels["exact.dta"]["label_source"])
-        self.assertEqual(None if proposal_fails or adapter_fails else "Age from document",
-                         labels["gapped.dta"]["variable_label"])
-        self.assertEqual(None if proposal_fails or adapter_fails else "proposed (unsure)",
-                         labels["gapped.dta"]["label_source"])
+        # Prep writes no label and builds no workbook.
+        self.assertEqual([], list(self.survey.rglob("*.xlsx")))
+        self.assertFalse((self.out / "labels").exists())
         self.assertEqual(b"synthetic fixture; never read", (self.stata / "exact.dta").read_bytes())
         return code, output.getvalue(), old_report
 
-    def test_full_mode_applies_the_exact_and_the_model_labels(self):
+    # CHANGED (2026-09-18, no workbook). Was
+    # test_full_mode_applies_the_exact_and_the_model_labels, which required
+    # "2 labels written (0 sure, 1 unsure, 1 exact)" on the screen. Prep
+    # writes no label now. The proposals run, the report holds the model's
+    # label, and the board counts it.
+    def test_the_label_check_and_the_proposals_still_run(self):
         code, screen, _ = self.run_full()
         self.assertEqual(0, code)
-        self.assertIn("2 labels written (0 sure, 1 unsure, 1 exact)", screen)
+        self.assertIn("0 sure, 1 unsure", screen)
+        report = json.loads((self.targets["gapped"]
+                             / "document_label_proposals.json").read_text())
+        self.assertEqual("Age from document",
+                         report["proposals_unsure"][0]["proposed_variable_label"])
         self.assertIn("D01", screen)
         self.assertIn("D02", screen)
         self.assertNotIn("variable(s) without a label:", screen)
-        report = (self.metadata / "label-summary.md").read_text()
-        self.assertIn("exact.dta", report)
-        self.assertIn("gapped.dta", report)
+        summary = (self.metadata / "label-summary.md").read_text()
+        self.assertIn("exact.dta", summary)
+        self.assertIn("gapped.dta", summary)
 
     def test_failed_current_model_call_cannot_apply_its_previous_report(self):
         code, screen, old_report = self.run_full(proposal_fails=True)
@@ -495,21 +397,24 @@ class TestCurrentRunResults(unittest.TestCase):
         import pandas as pd
         pd.DataFrame({"id": [1]}).to_stata(self.survey / "Data" / "Stata" / "persons.dta", write_index=False)
 
-    def run_main(self, *, profile_mark="ok", extra_row=None, chat=False):
+    # CHANGED (2026-09-18, no workbook). run_main planted its fixture row
+    # through build_the_profiles, as the step "variable and categories
+    # profile". That step is gone, so the row comes through the dataset
+    # classification step, "dataset classification". The tests assert the
+    # same exit codes and board counts.
+    def run_main(self, *, step_mark="ok", extra_row=None, chat=False):
         output = io.StringIO()
-        self.workbook_writer = mock.Mock()
 
-        def profiles(*args, **kwargs):
-            prep.board_row(profile_mark, "variable and categories profile",
-                           "fixture")
+        def classify(*args, **kwargs):
+            prep.board_row(step_mark, "dataset classification", "fixture")
             if extra_row:
                 prep.board_row(*extra_row)
+            return None
 
         with mock.patch.object(prep, "ensure_dependencies"), \
                 mock.patch.object(prep, "last_check_state", side_effect=lambda m, w: prep.CLEAN_STATE[w]), \
-                mock.patch.object(prep, "detect_model_backend", return_value="anthropic"), \
-                mock.patch.object(prep, "build_the_profiles", side_effect=profiles), \
-                mock.patch.object(prep, "write_labels_to_workbook", self.workbook_writer), \
+                mock.patch.object(prep, "detect_model_backend", return_value="company"), \
+                mock.patch.object(prep, "classify_the_datasets", side_effect=classify), \
                 mock.patch.object(prep.subprocess, "run", return_value=mock.Mock(returncode=0)), \
                 contextlib.redirect_stdout(output):
             args = [str(self.survey), "--no-labels", "--no-classify",
@@ -517,25 +422,21 @@ class TestCurrentRunResults(unittest.TestCase):
             code = prep.main(args + ([] if chat else ["--no-chat"]))
         return code, output.getvalue()
 
-    def test_profile_failure_survives_successful_later_steps_and_chat(self):
+    # ASSERTION CHANGED: the failed step on the screen is "dataset
+    # classification", where it was "variable and categories profile".
+    def test_a_step_failure_survives_successful_later_steps_and_chat(self):
         for chat in (False, True):
             with self.subTest(chat=chat):
-                code, screen = self.run_main(profile_mark="FAIL", chat=chat)
+                code, screen = self.run_main(step_mark="FAIL", chat=chat)
                 self.assertEqual(1, code)
-                self.assertIn("variable and categories profile", screen)
+                self.assertIn("dataset classification", screen)
                 self.assertIn("1 failed step", screen)
 
-    def test_failed_profile_refresh_does_not_offer_writes_into_retained_workbook(self):
-        workbook = self.metadata.parent / "prior_workbook.xlsx"
-        workbook.write_bytes(b"previous successful workbook")
-        code, screen = self.run_main(profile_mark="FAIL")
-        self.assertEqual(1, code)
-        self.workbook_writer.assert_not_called()
-        self.assertEqual(b"previous successful workbook", workbook.read_bytes())
-        self.assertIn("existing workbook was left unchanged", screen)
+    # test_failed_profile_refresh_does_not_offer_writes_into_retained_workbook
+    # is gone: there is no workbook and no write into one.
 
     def test_review_and_declines_are_success_and_previous_run_failure_does_not_leak(self):
-        self.run_main(profile_mark="FAIL")
+        self.run_main(step_mark="FAIL")
         code, screen = self.run_main(
             extra_row=("skip", "optional step", "not confirmed"))
         self.assertEqual(0, code)
@@ -569,53 +470,11 @@ class TestCurrentRunResults(unittest.TestCase):
         self.assertIn("1 failed", screen)
         self.assertIn("variable completeness", screen)
 
-    def test_profile_builder_failure_is_in_the_board(self):
-        module = mock.Mock()
-        module.build.return_value = {"status": "failed", "reason": "one file unreadable"}
-        prep._PREP_BOARD.clear()
-        with mock.patch.dict(sys.modules, {"build_profiles": module}), \
-                contextlib.redirect_stdout(io.StringIO()):
-            prep.build_the_profiles(self.survey, self.metadata.parent)
-        self.assertEqual("FAIL", prep._PREP_BOARD[-1][0])
-        self.assertIn("unreadable", prep._PREP_BOARD[-1][2])
-
-    def test_profile_failure_never_discovers_or_falls_back_to_stata(self):
-        # Prep no longer knows how to find Stata at all. The assertion
-        # used to patch prep.find_stata; that name is gone with the
-        # assembly steps, so the guard is now structural.
-        self.assertFalse(hasattr(prep, "find_stata"))
-        module = mock.Mock()
-        module.build.return_value = {
-            "status": "failed", "reason": "duplicate category identity",
-            "log": "profile-build.log",
-        }
-        prep._PREP_BOARD.clear()
-        output = io.StringIO()
-        with mock.patch.dict(sys.modules, {"build_profiles": module}), \
-                contextlib.redirect_stdout(output):
-            prep.build_the_profiles(self.survey, self.metadata.parent)
-
-        module.build.assert_called_once_with(self.survey, self.metadata.parent, "", engine="python")
-        self.assertEqual("FAIL", prep._PREP_BOARD[-1][0])
-        self.assertIn("duplicate category identity", output.getvalue())
-        self.assertIn("profile-build.log", output.getvalue())
-        self.assertNotIn("trying Stata", output.getvalue())
-
-    def test_profile_success_uses_python_and_forwards_durable_output_root(self):
-        module = mock.Mock()
-        module.build.return_value = {
-            "status": "built", "datasets": ["data.dta"], "workbook": "current.xlsx",
-        }
-        short = self.survey / "short"
-        durable = self.metadata.parent
-        prep._PREP_BOARD.clear()
-        with mock.patch.dict(sys.modules, {"build_profiles": module}), \
-                contextlib.redirect_stdout(io.StringIO()):
-            prep.build_the_profiles(self.survey, short, durable)
-
-        module.build.assert_called_once_with(self.survey, short, "", engine="python",
-                                             durable_out_root=durable)
-        self.assertEqual("ok", prep._PREP_BOARD[-1][0])
+    # Three tests of build_the_profiles stood here:
+    # test_profile_builder_failure_is_in_the_board,
+    # test_profile_failure_never_discovers_or_falls_back_to_stata and
+    # test_profile_success_uses_python_and_forwards_durable_output_root.
+    # They are gone with the workbook step (2026-09-18).
 
 
 class TestMasterRootedEntry(unittest.TestCase):

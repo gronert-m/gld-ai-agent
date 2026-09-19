@@ -1,27 +1,24 @@
-"""Read Stata datasets in Python and publish lossless review profiles.
+"""Read Stata datasets in Python and profile each variable, losslessly.
 
 Names, labels and category values retain their source text. Numeric category
 codes use round-trip-safe text and an explicit value kind. Statistical
 classification retains the historical profiler rules; display formatting never
-serves as category identity. Each build stages its artifacts and publishes a
-receipt only with a validated workbook, without changing raw datasets.
+serves as category identity. Nothing here changes a raw dataset or writes a
+file.
+
+These rows were the two sheets of the harmonizer workbook, which prep built
+until 2026-09-18. The workbook step is gone. The agent's variable_profile tool
+(survey_tools.py) returns the same rows on demand, and the classification and
+the key tools read datasets through read_dta and storage_type.
 """
 from __future__ import annotations
 
-import csv
-from contextlib import contextmanager
-import hashlib
 import importlib.util
-import json
-import os
-import shutil
-import uuid
 import math
 import re
-import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -36,8 +33,8 @@ from long_paths import resolved as _long_path_resolved  # noqa: E402
 # intentional differences from the historical Stata profiles
 # ---------------------------------------------------------------------------
 
-# Historical statistical fixtures still pin classification and counts.
-# Identity correctness is covered by lossless source-to-workbook tests.
+# Historical statistical fixtures still pin classification and counts
+# (tests/fixtures/golden and test_variable_profile.py).
 KNOWN_DIVERGENCES = [
     {"name": "lossless_identity", "detail": "Names and category values are never truncated or cleaned."},
     {"name": "typed_codes", "detail": "Category codes use lossless text plus an explicit value_kind."},
@@ -184,14 +181,6 @@ def _original_names(path: Path) -> tuple[dict, str, str]:
         return {row["target_name"]: row for row in result["columns"]}, "verified", source_name
     except (OSError, ValueError, KeyError, TypeError):
         return {}, "invalid", ""
-
-
-# The columns the 01 driver flattens before export (lines 83-98).
-PROFILE_STRING_COLUMNS = (
-    "source_dataset", "variable", "storage_type", "variable_label",
-    "display_format", "value_label_name", "rule_based_type",
-    "classification_reason", "review_flag",
-)
 
 
 def _sequential_sum(values) -> float:
@@ -359,25 +348,6 @@ def _profile_frame(frame, meta, path: Path, dataset_name: str) -> list[dict]:
     return rows
 
 
-def write_profile_csv(rows: list[dict], out_csv: Path) -> None:
-    """Write complete source text with CSV quoting and a stable row order."""
-    rows = sorted(rows, key=lambda r: (r["source_dataset"], r["variable"]))
-    out_csv.parent.mkdir(parents=True, exist_ok=True)
-    with open(out_csv, "w", encoding="utf-8", newline="") as handle:
-        writer = csv.writer(handle, lineterminator="\n")
-        columns = PROFILE_COLUMNS + (list(NAME_COLUMNS) if any("name_mapping_status" in row for row in rows) else [])
-        writer.writerow(columns)
-        for row in rows:
-            record = []
-            for col in columns:
-                value = row.get(col, "")
-                if col in PROFILE_STRING_COLUMNS or col in NAME_COLUMNS:
-                    record.append(value)
-                else:
-                    record.append(g16(value))
-            writer.writerow(record)
-
-
 # ---------------------------------------------------------------------------
 # step 02: the categorical breakdown
 # ---------------------------------------------------------------------------
@@ -446,238 +416,3 @@ def categorical_rows_for_variable(series, meta: Any, name: str,
                      "value_label": lab,
                      "n_obs": float(n), "value_kind": "numeric"})
     return rows
-
-
-def write_categorical_csv(rows: list[dict], out_csv: Path) -> None:
-    """Write typed, lossless values; sorting affects presentation only."""
-    rows = sorted(rows, key=lambda r: (r["source_dataset"], r["variable"],
-                                       r["raw_value"]))
-    out_csv.parent.mkdir(parents=True, exist_ok=True)
-    with open(out_csv, "w", encoding="utf-8", newline="") as handle:
-        writer = csv.writer(handle, lineterminator="\n")
-        writer.writerow(CATEGORICAL_COLUMNS)
-        for row in rows:
-            record = []
-            for col in CATEGORICAL_COLUMNS:
-                value = row[col]
-                if col == "n_obs":
-                    record.append(g16(value))
-                else:
-                    record.append(value)
-            writer.writerow(record)
-
-
-# ---------------------------------------------------------------------------
-# the whole build, mirroring run_all.do
-# ---------------------------------------------------------------------------
-
-def _run_script(python_exe: str, script: Path, args: list[str],
-                log_lines: list[str]) -> str:
-    """Keep the actual builder error in both the result and the engine log."""
-    log_lines.append(f"$ {script.name}")
-    try:
-        completed = subprocess.run(
-            [python_exe, str(script), *args], capture_output=True, text=True,
-            timeout=300)
-    except subprocess.TimeoutExpired:
-        return f"{script.name} exceeded 300 seconds"
-    if completed.stdout:
-        log_lines.append(completed.stdout.rstrip())
-    if completed.stderr:
-        log_lines.append(completed.stderr.rstrip())
-    if completed.returncode != 0:
-        detail = (completed.stderr or completed.stdout or "no error output").strip().splitlines()[-1]
-        return f"{script.name} exited with {completed.returncode}: {detail}"
-    return ""
-
-
-def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _fingerprint(path: Path) -> str | None:
-    return file_sha256(path) if path.exists() else None
-
-
-@contextmanager
-def _publication_lock(output: Path):
-    """An OS-owned lock is released even when a build process is terminated."""
-    output.mkdir(parents=True, exist_ok=True)
-    with (output / ".profile.lock").open("a+b") as handle:
-        handle.seek(0, os.SEEK_END)
-        if not handle.tell():
-            handle.write(b"0")
-            handle.flush()
-        handle.seek(0)
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        try:
-            yield
-        finally:
-            handle.seek(0)
-            if os.name == "nt":
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-
-
-def build_from_datasets(project_root: Path, stata_dir: Path, stub: str,
-                        workbook: Path, files: list[str], log_path: Path,
-                        *, build_id: str | None = None,
-                        fresh_workbook: bool = False,
-                        public_text: Callable[[str], str] = str) -> str:
-    """Stage a complete build, preserving the previous workbook on failure.
-
-    A receipt binds the final workbook and intermediates to this invocation and
-    these input bytes. Failed intermediates remain in their own build directory.
-    Fresh mode discards prior review content only when the newly built workbook
-    is validated and ready to replace the existing file.
-    public_text translates temporary aliases only in saved log/error text; all
-    dataset, workbook, script and receipt I/O retains the supplied active paths.
-    """
-    project_root, stata_dir, workbook = map(Path, (project_root, stata_dir, workbook))
-    build_id = build_id or uuid.uuid4().hex
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", build_id):
-        return "invalid profile build identifier"
-    output = project_root / "output"
-    stage = output / "builds" / build_id
-    mode = "fresh" if fresh_workbook else "preserve_reviews"
-    log_lines = [f"Python profile build {build_id} for {stub}",
-                 f"Workbook mode: {mode}"]
-
-    def finish(reason: str) -> str:
-        log_lines.append(f"FAILED: {reason}" if reason else f"Done. Workbook: {workbook}")
-        try:
-            log_path.parent.mkdir(parents=True, exist_ok=True)
-            log_path.write_text(public_text("\n".join(log_lines) + "\n"), encoding="utf-8")
-        except OSError as exc:
-            # Publication success is independent of writing a second log copy.
-            print(public_text(f"Profile log could not be saved: {exc}"), file=sys.stderr)
-        return public_text(reason)
-
-    try:
-        with _publication_lock(output):
-            stage.mkdir(parents=True, exist_ok=False)
-            before_workbook = _fingerprint(workbook)
-            inputs = []
-            sidecar_hashes = {}
-            print(f"   Checking {len(files)} input dataset(s).", flush=True)
-            for name in files:
-                if Path(name).name != name or not (stata_dir / name).is_file():
-                    raise ValueError(f"raw Stata file not found or invalid name: {name}")
-                inputs.append({"name": name, "sha256": file_sha256(stata_dir / name)})
-                sidecar_hashes[name] = _fingerprint(Path(str(stata_dir / name) + ".names.json"))
-            if len({entry["name"] for entry in inputs}) != len(inputs):
-                raise ValueError("duplicate raw dataset names")
-
-            profile_rows = []
-            categorical_rows = []
-            for index, name in enumerate(files, 1):
-                log_lines.append(f"Profiling {name}")
-                print(f"   Profiling {index}/{len(files)}: {name}", flush=True)
-                frame, meta = read_dta(stata_dir / name)
-                rows = _profile_frame(frame, meta, stata_dir / name, name)
-                profile_rows.extend(rows)
-                wanted = [r["variable"] for r in rows if r["rule_based_type"] in CATEGORICAL_TYPES]
-                if wanted:
-                    for variable in wanted:
-                        categorical_rows.extend(categorical_rows_for_variable(
-                            frame[variable], meta, variable, name))
-                del frame
-            if not profile_rows:
-                raise ValueError("no raw variables were profiled")
-
-            profile_csv = stage / "csv" / f"{stub}_variable_profile_combined.csv"
-            categorical_csv = stage / "categorical_csv" / f"{stub}_categorical_breakdown_combined.csv"
-            candidate_csv = stage / "candidate_csv" / f"{stub}_gld_candidate_mapping.csv"
-            candidate_xlsx = stage / "candidate_xlsx" / f"{stub}_gld_candidate_mapping.xlsx"
-            write_profile_csv(profile_rows, profile_csv)
-            write_categorical_csv(categorical_rows, categorical_csv)
-            scripts = project_root / "scripts"
-            print("   Building a fresh workbook from raw profiles; prior reviews are not carried forward."
-                  if fresh_workbook else "   Building workbook and preserving review work.",
-                  flush=True)
-            reason = _run_script(sys.executable, scripts / "build_candidate_mapping.py",
-                ["--project-root", str(project_root), "--output-stub", stub,
-                 "--profile-csv", str(profile_csv), "--out-csv", str(candidate_csv),
-                 "--out-xlsx", str(candidate_xlsx)], log_lines)
-            if reason:
-                return finish(reason)
-            if not candidate_csv.is_file():
-                raise ValueError("build_candidate_mapping.py wrote no candidate CSV")
-
-            # A distinct filename keeps historical staged books out of discovery.
-            staged_book = stage / "review.xlsx"
-            if workbook.exists() and not fresh_workbook:
-                shutil.copy2(workbook, staged_book)
-            reason = _run_script(sys.executable, scripts / "build_harmonizer_workbook.py",
-                ["--project-root", str(project_root), "--output-stub", stub,
-                 "--profile-csv", str(profile_csv), "--categorical-csv", str(categorical_csv),
-                 "--candidate-csv", str(candidate_csv), "--out-xlsx", str(staged_book),
-                 "--build-id", build_id], log_lines)
-            if reason:
-                return finish(reason)
-            if not staged_book.is_file():
-                raise ValueError("build_harmonizer_workbook.py wrote no workbook")
-            staged_receipt = json.loads(staged_book.with_suffix(".built.json").read_text(encoding="utf-8"))
-            if (staged_receipt.get("build_id") != build_id or
-                    staged_receipt.get("workbook_sha256") != file_sha256(staged_book)):
-                raise ValueError("workbook builder did not confirm this build")
-            import openpyxl
-            check = openpyxl.load_workbook(staged_book, read_only=True)
-            try:
-                if not {"raw_variable_profile", "categorical_values"}.issubset(check.sheetnames):
-                    raise ValueError("built workbook is missing profile sheets")
-            finally:
-                check.close()
-            print("   Verifying inputs and workbook before publication.", flush=True)
-            for entry in inputs:
-                if file_sha256(stata_dir / entry["name"]) != entry["sha256"]:
-                    raise ValueError(f"raw dataset changed during profiling: {entry['name']}")
-                path = stata_dir / entry["name"]
-                if _fingerprint(Path(str(path) + ".names.json")) != sidecar_hashes[entry["name"]]:
-                    raise ValueError(f"name mapping changed during profiling: {entry['name']}")
-                if any(row["source_dataset"] == entry["name"] and
-                       row.get("name_mapping_status") == "verified" for row in profile_rows):
-                    if _original_names(path)[1] != "verified":
-                        raise ValueError(f"original source changed during profiling: {entry['name']}")
-            if _fingerprint(workbook) != before_workbook:
-                raise ValueError("the workbook changed during refresh; the newer workbook was kept")
-
-            workbook_sha = file_sha256(staged_book)
-            artifacts = {str(path.relative_to(project_root).as_posix()): file_sha256(path)
-                         for path in (profile_csv, categorical_csv, candidate_csv, candidate_xlsx)}
-            artifacts[workbook.relative_to(project_root).as_posix()] = workbook_sha
-            receipt = {"schema_version": 2, "state": "complete", "build_id": build_id,
-                       "workbook": workbook.name, "workbook_sha256": workbook_sha,
-                       "inputs": inputs, "artifacts": artifacts,
-                       "name_mapping_sha256": sidecar_hashes,
-                       "fresh_workbook": fresh_workbook, "workbook_mode": mode}
-            receipt_path = output / f"{stub}_build.json"
-            receipt_temp = stage / "receipt.json"
-            receipt_temp.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
-            old_receipt = receipt_path.read_bytes() if receipt_path.exists() else None
-            receipt_temp.replace(receipt_path)
-            try:
-                if _fingerprint(workbook) != before_workbook:
-                    raise ValueError("the workbook changed during refresh; the newer workbook was kept")
-                staged_book.replace(workbook)
-            except (OSError, ValueError):
-                # Until this last swap, the prior workbook has not been touched.
-                if old_receipt is None:
-                    receipt_path.unlink(missing_ok=True)
-                else:
-                    receipt_temp.write_bytes(old_receipt)
-                    receipt_temp.replace(receipt_path)
-                raise
-    except Exception as exc:
-        return finish(f"{type(exc).__name__}: {exc}")
-    return finish("")

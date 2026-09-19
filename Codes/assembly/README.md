@@ -326,7 +326,8 @@ facts it counts in the data:
 4. A column with fractional values is never a key column, for any purpose.
    A count of non-whole values is a measured fact, and a decimal key does
    not merge safely in Stata. This is the one block `key_columns.decide`
-   holds (`Decision.block`, `FRACTIONAL_BLOCK`).
+   holds (`Decision.block`, `FRACTIONAL_BLOCK`). The owner decided on
+   2026-09-18 to keep this block.
 
 **A person can lift block 4.** `KeySession(overrides=...)`,
 `KeySession.set_overrides(...)` and `run_key_agent(..., overrides=...)`

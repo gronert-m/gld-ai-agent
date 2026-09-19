@@ -186,8 +186,12 @@ class TestDocPendingItems(unittest.TestCase):
 
 
 class TestClosingLines(unittest.TestCase):
-    NEXT = ("next: harmonization-prep GEO_2024_LFS for the variable and "
-            "category profile, the label check and the variable labels")
+    # ASSERTION CHANGED (2026-09-18, no workbook). The line named "the
+    # variable and category profile", a step prep no longer runs. It now
+    # names the four steps prep runs.
+    NEXT = ("next: harmonization-prep GEO_2024_LFS for the label check, "
+            "the variable labels, the dataset classification and the "
+            "assembly")
 
     def test_both_settled_prints_the_next_line_exactly_as_today(self):
         lines = run_readiness.closing_lines([], [], "GEO_2024_LFS")

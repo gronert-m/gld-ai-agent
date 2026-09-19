@@ -168,9 +168,9 @@ counts, column types, labels, shapes and yes/no answers, and never a data
 value. They ask the person nothing, so use them as often as the question
 needs. preview_rows sends the first rows of a dataset with actual values;
 use it when the person wants a sneak peek at real rows. tabulate_column,
-profile_dataset and compare_datasets send values, and read_document and
-search_document send the rows of a .csv, .tsv or .txt dataset; use them
-on a dataset only when the question needs a value.
+profile_dataset, variable_profile and compare_datasets send values, and
+read_document and search_document send the rows of a .csv, .tsv or .txt
+dataset; use them on a dataset only when the question needs a value.
 read_pipeline_file shows how a step works. Say what you measured.
 Do not describe what the data says, do not guess a row count, and do not
 propose a key you have not measured on both sides of the join. When a

@@ -65,7 +65,8 @@ NOT_CONTRACTS = {"Workplan AI Assisted Document Review.md"}
 # The readiness chat's look tools this agent reuses, unchanged: same code,
 # same confinement, same caps. Only their names are listed here.
 LOOK_TOOLS = ("read_document", "search_document", "describe_dataset",
-              "value_shapes", "profile_dataset", "tabulate_column",
+              "value_shapes", "profile_dataset", "variable_profile",
+              "tabulate_column",
               "preview_rows", "compare_datasets", "survey_board",
               "file_hash", "read_run_log", "read_proposals", "diff_reports",
               "read_pipeline_file", "search_pipeline")
@@ -128,18 +129,20 @@ For documents and data, use the reading tools rather than read_file:
 read_document extracts the text of a PDF with page numbers (a page range on
 request), a Word file, or a text file; search_document finds a phrase and
 says on which page; describe_dataset, value_shapes, profile_dataset,
-tabulate_column, preview_rows and compare_datasets open datasets without
-changing them. describe_dataset and value_shapes send no data value:
-describe_dataset reads a file's header (names, storage types, variable
-labels, value labels), and value_shapes shows what a column holds as
+variable_profile, tabulate_column, preview_rows and compare_datasets open
+datasets without changing them. describe_dataset and value_shapes send no
+data value: describe_dataset reads a file's header (names, storage types,
+variable labels, value labels), and value_shapes shows what a column holds as
 shapes, where a letter is A and a digit is 9, with counts. Use them first
 for the format of an ID or a date, for codes against free text, for broken
 encodings, and for what a column holds. Other tools do send values.
 preview_rows sends the first rows of a dataset with actual values, at most
 15 rows and 25 columns. tabulate_column sends a column's values with their
 counts. profile_dataset and compare_datasets send the smallest, largest,
-mean and median of a column. read_document sends a plain-text file as it
-is and search_document sends the text around each match, so on a .csv,
+mean and median of a column. variable_profile sends the mean, the smallest
+and the largest value of each variable of a .dta, and the codes of each
+categorical variable with their counts. read_document sends a plain-text
+file as it is and search_document sends the text around each match, so on a .csv,
 .tsv or .txt dataset they send its rows. read_file sends any file's raw
 text, a dataset included, and run_command sends what a command prints. For
 the shape of a dataset, use describe_dataset and value_shapes. For a sneak
@@ -1184,6 +1187,9 @@ def build_dispatch(tools: WorkspaceTools, registry=None):
                                                  args.get("columns"))
             if name == "profile_dataset":
                 return tools.survey.profile_dataset(str(args.get("path", "")))
+            if name == "variable_profile":
+                return tools.survey.variable_profile(
+                    str(args.get("path", "")), args.get("variables"))
             if name == "tabulate_column":
                 return tools.survey.tabulate_column(str(args.get("path", "")),
                                                     str(args.get("column", "")))

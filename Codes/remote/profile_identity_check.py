@@ -3,6 +3,8 @@
 
 Only aggregate values/counts for the requested variable are printed. This fixed
 diagnostic never opens a workbook, executes survey code, or rebuilds a profile.
+Prep stopped building the profile CSVs and the workbook on 2026-09-18, so only a
+survey profiled before then has saved CSVs; the raw read works on every survey.
 """
 from __future__ import annotations
 
@@ -377,7 +379,8 @@ def collect(survey: Path, dataset: str, variable: str) -> dict:
                         "Ordinary/extended Stata missings and empty strings are counted as missing, not category values."]}
     result["raw"] = _raw_categories(data_path, variable, started)
     if not csv_pairs:
-        result["issues"].append("No existing combined profile CSV was found; no CSV collision conclusion is available.")
+        result["issues"].append("No existing combined profile CSV was found; no CSV collision conclusion is available. "
+                                "Prep no longer builds these CSVs (since 2026-09-18); the raw categories are still read in full.")
     for profile, category, receipt in csv_pairs:
         try:
             _deadline(started)

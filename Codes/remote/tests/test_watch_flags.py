@@ -4,8 +4,8 @@
 --labels-live is billable. It lives ONLY in BILLABLE_FLAGS, never in
 ALLOWED_REQUEST_FLAGS: a request runs it only when the request records
 the person's consent for that exact kind. --apply-proposed-labels and
---fresh-workbook change files, so they ride file_changes_ok. The prep
-reports ride back with the other artifacts. No test runs a real command
+--fresh-workbook left prep with the workbook step on 2026-09-18, so no
+consent admits them. The prep reports ride back with the other artifacts. No test runs a real command
 or makes a model call; the runner is always a fake.
 """
 from __future__ import annotations
@@ -103,31 +103,29 @@ class WatchFlagCase(unittest.TestCase):
                     file_changes_ok=["fresh-workbook", "write-assembly"]))
                 self.assertIn("look-and-report", status["refused"])
 
-    # ---- the file-changes flags -------------------------------------
+    # ---- the removed workbook flags ----------------------------------
 
-    def test_apply_proposed_labels_rides_file_changes_ok(self):
-        self.assertEqual(
-            "apply-proposed-labels",
-            watcher.WORKBOOK_CHANGE_FLAGS["--apply-proposed-labels"])
-        status, command = self.run_ok(self.write_request(
-            "apl", args=["--apply-proposed-labels"],
-            file_changes_ok=["apply-proposed-labels"], requested_by="angelo"))
-        self.assertEqual(0, status["exit_code"])
-        self.assertIn("--apply-proposed-labels", command)
-        self.assertEqual(["apply-proposed-labels"], status["file_changes_ok"])
-        self.assertEqual("angelo", status["requested_by"])
-
-    def test_a_file_change_without_its_consent_is_refused(self):
-        # No consent at all, and billable consent alone, both refuse.
-        # A model-call consent never authorizes a file change.
-        for run_id, over in (("bare", {}),
-                             ("billable", {"billable_ok": ["labels"]}),
-                             ("other", {"file_changes_ok":
-                                        ["fresh-workbook"]})):
-            with self.subTest(over=over):
-                status = self.run_refused(self.write_request(
-                    run_id, args=["--apply-proposed-labels"], **over))
-                self.assertIn("file_changes_ok", status["refused"])
+    # CHANGED (2026-09-18, no workbook). Two tests stood here:
+    # test_apply_proposed_labels_rides_file_changes_ok, which ran the flag
+    # under its file_changes_ok consent, and
+    # test_a_file_change_without_its_consent_is_refused, which required
+    # "file_changes_ok" in the refusal. Prep has no workbook flag now, so
+    # every consent is refused and the refusal names billable_ok only.
+    def test_the_removed_workbook_flags_are_refused_with_any_consent(self):
+        self.assertFalse(hasattr(watcher, "WORKBOOK_CHANGE_FLAGS"))
+        for index, flag in enumerate(("--apply-proposed-labels",
+                                      "--fresh-workbook", "--profiles-only",
+                                      "--workbook")):
+            for second, over in enumerate((
+                    {}, {"billable_ok": ["labels"]},
+                    {"file_changes_ok": ["apply-proposed-labels",
+                                         "fresh-workbook"]})):
+                with self.subTest(flag=flag, over=over):
+                    status = self.run_refused(self.write_request(
+                        f"wb{index}{second}", args=[flag], **over))
+                    self.assertIn("look-and-report", status["refused"])
+                    self.assertNotIn("file_changes_ok", status["refused"])
+                    self.assertNotIn("file_changes_ok", status)
 
     # ---- the artifacts that ride back -------------------------------
 

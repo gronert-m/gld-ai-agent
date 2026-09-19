@@ -69,7 +69,7 @@ def _read_dta(path: Path):
     """(frame, metadata) through the profiler's own reader.
 
     The same reader the variable profile uses, so the types here and the
-    types in the workbook cannot disagree.
+    types variable_profile shows cannot disagree.
     """
     varprofile = str(CODES / "varprofile")
     if varprofile not in sys.path:

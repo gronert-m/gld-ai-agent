@@ -141,7 +141,8 @@ measured block stops a key or a join.
    such a dataset out with the status `no_value_overlap`.
 4. A column with fractional values is never a key column, because a
    decimal key does not merge safely in Stata. A **person's decision**
-   lifts this block and no other.
+   lifts this block and no other. Angelo decided on 2026-09-18 to keep
+   this block.
 
 **Person's decision.** A person's decision to lift the block on
 fractional values for one column of one dataset. A flagged column needs
@@ -291,12 +292,30 @@ changes anything by itself; a person reads it and agrees or not.
   (`apply_labels_PROPOSED.do`, `apply_labels_FROM_DOCS_PROPOSED.do`).
   The saving line is switched off; a person runs it only after reading.
 
-**Label choice.** The proposed workbook labels are offered as one
-numbered list, grouped per dataset. For each group a person types
-`all`, some numbers (like `1-3,7`), or Enter to skip. The one typed
-yes at the end covers exactly the chosen labels. A skipped label
-stays a proposal, and a later run offers it again. Every skip is
-recorded in the data log as a decline.
+**Label choice.** The agent's `apply_label_proposals` tool offers the
+proposed variable labels as one numbered list: the model's proposals and
+the exact recoveries of the label check. A person names `all` or some
+numbers (like `1-3,7`). The one typed yes covers exactly the chosen
+labels, and the tool writes them into the **label do-file**. A label not
+chosen stays a proposal, and a later call offers it again. A typed no is
+recorded in the data log as a decline. Until 2026-09-18 prep offered the
+labels itself and wrote them into the harmonizer workbook.
+
+**Label do-file.** `Work/harmonization-readiness/labels/variable_labels.do`
+in the survey's durable Work folder. `apply_label_proposals` writes it
+after a typed yes: a comment that names each dataset, then one
+`label variable` line per accepted label, with a comment that says where
+the label came from. The tool opens no dataset, and the file saves none. A
+person opens the dataset in Stata and runs its lines. A second write
+replaces the file.
+
+**Variable profile.** What `variable_profile` returns for one Stata .dta:
+per variable the storage type, the variable label, the display format,
+the value-label set, the counts, the mean, the smallest and the largest
+value, the rule-based type with its reason, and the review flag, and for
+a categorical variable the codes that occur with their counts and value
+labels. These are the numbers the harmonizer workbook held, from the same
+code. The tool sends values.
 
 **Typed yes.** Nothing changes files without a person typing yes at
 the keyboard, one yes per action. Silence, a closed window, or an
@@ -334,7 +353,8 @@ waive it, open the agent, or leave it.
 workbook. It retains previous rows that disappeared or whose source
 metadata changed, including their review decisions and notes. A changed
 variable is marked `needs_review` in the current profile; the earlier
-decision remains readable in the archive.
+decision remains readable in the archive. Prep builds no workbook since
+2026-09-18, so only a workbook built before then holds this sheet.
 
 **Run log.** The survey's memory: one line per decision and per
 change, kept in two files that are never rewritten, only added to.
@@ -573,6 +593,8 @@ shape of a dataset.
 a column's values with their counts, and `analyze_gld_classification`
 sends the ISIC or ISCO codes that match no code list. `profile_dataset` and
 `compare_datasets` send the smallest, largest, mean and median of a column.
+`variable_profile` sends each variable's mean, smallest and largest value,
+and the codes of each categorical variable with their counts.
 `read_document` and `search_document` send the rows of a .csv, .tsv or .txt
 dataset. wba's `read_file` sends any file as raw text, and its
 `run_command` sends what a command prints. The reports the chats read hold

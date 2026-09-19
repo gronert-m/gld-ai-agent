@@ -4,13 +4,15 @@ set more off
 set varabbrev off
 
 /*
-Builds the fixture datasets for the engine-equivalence tests.
+Builds the fixture datasets of the profile tests.
 
 Run from this folder:  stata -b do make_fixtures.do
 The .dta files land under dta/A, dta/B, dta/C, dta/D and are committed,
 so the tests run without Stata. Rebuild them only when the fixture
-design changes, and rebuild the golden workbook in the same sitting
-(see build_golden.py).
+design changes. The workbook step and its golden builder were removed on
+2026-09-18. golden/ keeps two frozen references built from survey A: the
+Stata workbook of 2026-09-13 and the sheets of the Python workbook at
+commit 2537883. A rebuilt dta/A no longer matches them.
 
 Four fixture surveys, one folder each:
 

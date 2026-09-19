@@ -1,12 +1,15 @@
 """The self-test for the prep fixtures.
 
-It proves the four builders in both directions. The fixtures carry
+It proves the three builders in both directions. The fixtures carry
 what the boundary and behavior tests need: the sentinels sit in data
 cells, the merge and the append qualify under the real analyzer, the
-completeness reports carry the real field set, and the workbook holds
-a protected human decision beside every machine state. And the
-fixtures block nothing: the real analyzer and the real pipeline
-readers accept them without a special case.
+completeness reports carry the real field set. And the fixtures block
+nothing: the real analyzer and the real pipeline readers accept them
+without a special case.
+
+CHANGED (2026-09-18, no workbook). TestMappedSurvey (three tests of a
+fixture harmonizer workbook with human decisions) is gone, with
+make_mapped_survey, because prep builds and reads no workbook now.
 """
 from __future__ import annotations
 
@@ -197,59 +200,6 @@ class TestUnlabelledSurvey(unittest.TestCase):
             frames = read_all(fx)
             self.assertIn(pf.SENTINEL_TEXT,
                           set(frames["persons_visit1.dta"]["contact"]))
-
-
-class TestMappedSurvey(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls._tmp = tempfile.TemporaryDirectory()
-        cls.fx = pf.make_mapped_survey(Path(cls._tmp.name))
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
-
-    def _profile_rows(self):
-        import openpyxl
-
-        book = openpyxl.load_workbook(self.fx["workbook"])
-        self.addCleanup(book.close)
-        rows = list(book["raw_variable_profile"].values)
-        header = list(rows[0])
-        return book, [dict(zip(header, row)) for row in rows[1:]]
-
-    def test_the_workbook_sits_where_the_pipeline_looks(self):
-        wl = load("workbook_labels")
-        self.assertEqual([self.fx["workbook"]],
-                         wl.find_workbooks(self.fx["survey"]))
-
-    def test_every_review_state_is_present_and_the_human_row_is_marked(self):
-        book, rows = self._profile_rows()
-        states = {(row["harmonizer_review_status"] or "") for row in rows}
-        self.assertEqual({"", "not_reviewed", "machine_proposed",
-                          "needs_review", "approved"}, states)
-        by_var = {(r["source_dataset"], r["variable"]): r for r in rows}
-        human = by_var[("persons_visit1.dta", "age")]
-        self.assertEqual("approved", human["harmonizer_review_status"])
-        self.assertEqual("age", human["selected_gld_target"])
-        flagged = by_var[("persons_visit1.dta", "empstat")]
-        self.assertEqual("needs_review",
-                         flagged["harmonizer_review_status"])
-        self.assertEqual("a data refresh flagged this row",
-                         flagged["harmonizer_note"])
-        wage = by_var[("persons_visit1.dta", "wage")]
-        self.assertEqual(float(pf.SENTINEL_NUMBER), float(wage["max"]))
-        values = list(book["categorical_values"].values)
-        header = list(values[0])
-        value_rows = [dict(zip(header, row)) for row in values[1:]]
-        self.assertTrue(any(r["variable"] == "sex"
-                            and r["value_label"] == "Male"
-                            for r in value_rows))
-
-    def test_the_mapped_survey_still_carries_the_mini_datasets(self):
-        frames = read_all(self.fx)
-        self.assertEqual(3, len(frames))
-        self.assertEqual((180, 9), frames["persons_visit1.dta"].shape)
 
 
 if __name__ == "__main__":

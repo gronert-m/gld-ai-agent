@@ -13,7 +13,9 @@ preview_rows sends the first rows of a dataset, actual values, at most
 PREVIEW_ROWS rows and PREVIEW_COLS columns: the sneak peek at real rows.
 tabulate_column sends a column's values with their counts. profile_dataset
 and compare_datasets send the smallest, largest, mean and median of a
-column. read_document sends a plain-text file as it is, so a .csv, .tsv or
+column. variable_profile sends the mean, the smallest and the largest value
+of each variable, and the codes of each categorical variable with their
+counts. read_document sends a plain-text file as it is, so a .csv, .tsv or
 .txt dataset goes with its rows, and search_document sends the text around
 each match in such a file.
 
@@ -1385,69 +1387,179 @@ class SurveyTools:
         return (f"wrote {rel}: {total} pages. Contents: " + "; ".join(contents)
                 + f". Each source is a bookmark. Recorded in {CHANGES_FILENAME}.")
 
-    def _label_proposal_menu(self):
-        """The numbered, writable label proposals, deterministic.
+    # -- the variable profile and the labels ---------------------------------
+    # The caps of variable_profile when no variable is named.
+    PROFILE_MAX_VARIABLES = 60
+    PROFILE_MAX_CODES = 40
 
-        Built from workbook_labels.plan over the one workbook, so a
-        number always names a change the write can actually make (a
-        blank cell in an existing row). A proposal for a variable the
-        workbook does not hold is never offered; the pipeline's own
-        chooser follows the same rule.
+    def variable_profile(self, path: str, variables=None) -> str:
+        """The variable profile of one .dta, on demand, as the workbook held it.
+
+        Per variable: the storage type, the variable label, the display
+        format, the value-label set, total_obs, nonmissing, missing,
+        distinct_nonmissing, mean, min, max, rule_based_type,
+        classification_reason and review_flag. For a categorical variable
+        also the codes that occur, with their counts and value labels (the
+        old categorical_values sheet). python_profiles computes them, the
+        code that built the harmonizer workbook, and the mean, min and max
+        pass through the same 16-digit rendering, so the numbers are the
+        workbook's numbers.
+
+        It sends values: the mean, the smallest and the largest value,
+        and the codes. ``variables`` narrows the answer. Without it the
+        answer holds at most PROFILE_MAX_VARIABLES variables and
+        PROFILE_MAX_CODES codes per variable, stays under MAX_TEXT_CHARS,
+        and says what was cut. Nothing is written.
         """
+        target = self._inside(path)
+        if not target.is_file():
+            return f"{path!r} is not a file in this survey."
+        if target.suffix.lower() != ".dta":
+            return (f"{path!r} is not a .dta. variable_profile reads Stata "
+                    "datasets; describe_dataset and profile_dataset read the "
+                    "other formats.")
+        wanted: list[str] = []
+        raw = (re.split(r"[\s,]+", variables) if isinstance(variables, str)
+               else list(variables or []))
+        for name in (str(n).strip() for n in raw):
+            if name and name not in wanted:
+                wanted.append(name)
         varprofile = str(Path(__file__).resolve().parent.parent
                          / "varprofile")
         if varprofile not in sys.path:
             sys.path.insert(0, varprofile)
-        import workbook_labels  # noqa: PLC0415
+        import python_profiles as pp  # noqa: PLC0415
 
+        try:
+            frame, meta = pp.read_dta(target)
+            rows = pp._profile_frame(frame, meta, target, target.name)
+        except Exception as exc:  # noqa: BLE001 - one unreadable file
+            return f"could not read {path!r}: {type(exc).__name__}: {exc}"
+        by_name = {str(row["variable"]): row for row in rows}
+        unknown = [name for name in wanted if name not in by_name]
+        if unknown:
+            return (f"no variable {', '.join(map(repr, unknown))} in "
+                    f"{path!r}. Variables: {list(by_name)[:40]}")
+        chosen = [by_name[name] for name in wanted] if wanted else rows
+
+        def number(value):
+            text = pp.g16(value)
+            return float(text) if text else None
+
+        def entry_for(row: dict) -> dict:
+            entry = {key: value for key, value in row.items()
+                     if key != "source_dataset"}
+            for key in ("total_obs", "nonmissing", "missing",
+                        "distinct_nonmissing"):
+                entry[key] = int(row[key])
+            for key in ("mean", "min", "max"):
+                entry[key] = number(row[key])
+            if row["rule_based_type"] in pp.CATEGORICAL_TYPES:
+                codes = pp.categorical_rows_for_variable(
+                    frame[row["variable"]], meta, row["variable"],
+                    target.name)
+                codes.sort(key=lambda c: (-c["n_obs"], c["raw_value"]))
+                cap = MAX_LIST_ENTRIES if wanted else self.PROFILE_MAX_CODES
+                entry["value_kind"] = codes[0]["value_kind"] if codes else ""
+                entry["categorical_values"] = [
+                    {"raw_value": c["raw_value"],
+                     "value_label": c["value_label"], "n_obs": int(c["n_obs"])}
+                    for c in codes[:cap]]
+                if len(codes) > cap:
+                    entry["codes_not_shown"] = len(codes) - cap
+            return entry
+
+        rel = target.relative_to(self.root).as_posix()
+        out: dict = {
+            "variable_profile": rel, "rows": len(frame),
+            "variables_in_file": len(rows),
+            "sends": ("values: the mean, the smallest and the largest value "
+                      "of each numeric variable, and the codes of each "
+                      "categorical variable with their counts"),
+            "variables": []}
+        size = len(json.dumps(out, ensure_ascii=False))
+        for row in chosen:
+            if not wanted and len(out["variables"]) >= self.PROFILE_MAX_VARIABLES:
+                break
+            entry = entry_for(row)
+            grown = len(json.dumps(entry, ensure_ascii=False, default=str)) + 2
+            if out["variables"] and size + grown > MAX_TEXT_CHARS - 1000:
+                break
+            out["variables"].append(entry)
+            size += grown
+        rest = [str(row["variable"]) for row in chosen[len(out["variables"]):]]
+        if rest:
+            more = f" and {len(rest) - 40} more" if len(rest) > 40 else ""
+            out["not_shown"] = (
+                f"{len(rest)} variable(s) not shown, to keep the answer "
+                f"short: {', '.join(rest[:40])}{more}. Name them in "
+                "variables to see them.")
+        if any("codes_not_shown" in e for e in out["variables"]):
+            out["codes_cut"] = ("codes_not_shown counts the rarest codes "
+                                "left out. Name the variable in variables "
+                                f"to see up to {MAX_LIST_ENTRIES} codes.")
+        return _capped(json.dumps(out, ensure_ascii=False, default=str))
+
+    def _label_dofile_module(self):
+        varprofile = str(Path(__file__).resolve().parent.parent
+                         / "varprofile")
+        if varprofile not in sys.path:
+            sys.path.insert(0, varprofile)
+        import label_dofile  # noqa: PLC0415
+
+        return label_dofile
+
+    def _label_dofile_path(self) -> Path:
+        """Work/harmonization-readiness/labels/variable_labels.do.
+
+        In the survey's durable Work folder, found from the survey folder.
+        It is never the metadata folder, which sits on prep's short drive
+        alias on Windows, a drive that is gone after the run.
+        """
+        import stata_exec  # noqa: PLC0415 - the Work folder rule
+
+        work = stata_exec._work_path(survey_folder_of(self.root))
+        return self._label_dofile_module().dofile_path(work)
+
+    def _label_proposal_menu(self):
+        """The numbered label proposals the do-file can take, and the held back.
+
+        Built by label_dofile.offer from prep's reports: the model's
+        proposals and the exact recoveries of the label check. A model
+        proposal is offered only for a variable the label check found
+        with no label, so a number always names a label for a variable
+        the dataset holds. The order is fixed.
+        """
         if self.metadata_dir is None:
-            return None, None, None, _NO_LOG_HOME
-        reports = sorted(self.metadata_dir.rglob(
-            "document_label_proposals.json"))
-        proposals = workbook_labels.load_proposals(reports)
-        books = workbook_labels.find_workbooks(self.root)
-        if not books:
-            return None, None, None, (
-                "no harmonizer workbook under this survey's Work "
-                "folder; run harmonization-prep first.")
-        if len(books) > 1:
-            return None, None, None, (
-                f"{len(books)} harmonizer workbooks found, so none was "
-                "chosen: " + ", ".join(b.name for b in books))
-        outline = workbook_labels.plan(books[0], proposals)
-        menu = []
-        for sheet_name in sorted(outline.get("sheets") or {}):
-            for change in outline["sheets"][sheet_name]["changes"]:
-                if change.get("label") is None:
-                    continue
-                key = tuple(change["key"])
-                shown_key = (*key[:2], change.get("raw_value", key[2])) if len(key) == 3 else key
-                shown = " ".join(str(part) for part in shown_key)
-                menu.append((key, f'{shown}: "{change["label"]}"'))
-        menu.sort(key=lambda item: item[0])
-        return menu, proposals, books[0], None
+            return None, [], _NO_LOG_HOME
+        menu, held = self._label_dofile_module().offer(
+            sorted(self.metadata_dir.rglob("document_label_proposals.json")),
+            sorted(self.metadata_dir.rglob("variable_completeness.json")))
+        return menu, held, None
 
     def apply_label_proposals(self, numbers="", confirm=input) -> str:
-        """List the writable label proposals, or write a chosen subset.
+        """List the label proposals, or write a chosen subset into a do-file.
 
         With no numbers: the numbered listing, read-only. With numbers
-        ("1,3", "1-4", or "all"): the chosen labels are written into
-        the harmonizer workbook behind one typed yes, blank cells
-        only, the same rule the pipeline's own chooser follows.
+        ("1,3", "1-4", or "all"): the chosen labels go into
+        Work/harmonization-readiness/labels/variable_labels.do behind one
+        typed yes, one ``label variable`` line per label. The tool opens
+        no dataset and saves none; a second write replaces the file.
         """
-        menu, proposals, book, problem = self._label_proposal_menu()
+        menu, held, problem = self._label_proposal_menu()
         if problem:
             return problem
+        held_note = ("\nHeld back: " + " ".join(held)) if held else ""
         if not menu:
-            return ("no writable label proposals for this survey; run "
-                    "harmonization-prep's label step first.")
-        listing = "\n".join(f"  {i}. {line}"
-                            for i, (_, line) in enumerate(menu, 1))
+            return ("no label proposals to write for this survey; run "
+                    "harmonization-prep's label step first." + held_note)
+        target = self._label_dofile_path()
+        listing = "\n".join(f"  {i}. {item['text']}"
+                            for i, item in enumerate(menu, 1))
         if not str(numbers).strip():
-            return (f"{len(menu)} writable label proposal(s):\n"
-                    f"{listing}\n"
-                    "Call again with numbers (like 1-3,7) or all to "
-                    "write a chosen set.")
+            return (f"{len(menu)} label proposal(s):\n{listing}\n"
+                    "Call again with numbers (like 1-3,7) or all to write "
+                    f"a chosen set into {target}." + held_note)
         text = str(numbers).strip().lower()
         chosen: set[int] = set()
         if text == "all":
@@ -1468,40 +1580,44 @@ class SurveyTools:
         if bad:
             return (f"there is no proposal {bad[0]}; the list runs 1 "
                     f"to {len(menu)}. Nothing was written.")
-        varprofile = str(Path(__file__).resolve().parent.parent
-                         / "varprofile")
-        if varprofile not in sys.path:
-            sys.path.insert(0, varprofile)
-        import workbook_labels  # noqa: PLC0415
-
-        keys = {menu[n - 1][0] for n in sorted(chosen)}
-        picked = [menu[n - 1][1] for n in sorted(chosen)]
-        ui.confirm_panel("write labels into the workbook", [
-            f"The chat proposes to WRITE {len(keys)} chosen label(s) "
-            f"into {book.name}:",
-            *[f"  {line}" for line in picked[:10]],
+        if not chosen:
+            return "no number was given; nothing was written."
+        picked = [menu[n - 1] for n in sorted(chosen)]
+        name = target.name
+        ui.confirm_panel("write labels into a do-file", [
+            f"The chat proposes to WRITE {len(picked)} chosen label(s) "
+            f"into {target}:",
+            *[f"  {item['text']}" for item in picked[:10]],
             *(["  ..."] if len(picked) > 10 else []),
-            "Only BLANK cells are filled; the raw datasets are not "
-            "touched.",
+            "One label variable line per label, under a comment that names "
+            "its dataset. The tool opens no dataset and saves none; Stata "
+            "applies the labels when a person runs the file.",
+            *([f"{name} exists, and this write replaces it."]
+              if target.exists() else []),
         ])
         answer = confirm("  Type yes to write the chosen labels: ")
         if not ui.is_yes(str(answer).strip().lower()):
             self._record_decline(
-                f"write {len(keys)} chosen label(s) into {book.name}",
-                "Data/x")
+                f"write {len(picked)} chosen label(s) into {name}", "Data/x")
             return ("the person at the keyboard did not confirm; "
                     "nothing was written.")
-        outcome = workbook_labels.apply(book, proposals, keys=keys)
+        outcome = self._label_dofile_module().write(target, picked)
         log = self._run_log("Data/x")
         if log is not None:
             log.record("consent", actor="person via chat", answer="yes",
-                       question=(f"write {len(keys)} chosen label(s) "
-                                 f"into {book.name}")[:120],
-                       labels=len(keys))
-        written = outcome.get("filled", len(keys)) if isinstance(
-            outcome, dict) else len(keys)
-        return (f"{written} label(s) written into {book.name}. Blank "
-                "cells only; the rest of the proposals stay recorded.")
+                       question=(f"write {len(picked)} chosen label(s) "
+                                 f"into {name}")[:120],
+                       labels=outcome["labels"])
+        answer = (f"{outcome['labels']} label(s) for {outcome['datasets']} "
+                  f"dataset(s) written into {outcome['path']}.")
+        if outcome["replaced"]:
+            answer += " It replaced the earlier file."
+        if outcome["held_back"]:
+            answer += (f" {len(outcome['held_back'])} held back: "
+                       + "; ".join(outcome["held_back"]) + ".")
+        return (answer + " No dataset was opened or saved. To apply the "
+                "labels, open each dataset in Stata with use and run its "
+                "block of the file.")
 
     def promote_doc(self, confirm=input) -> str:
         """Copy the settled Doc into the harmonized _A_GLD folder.
@@ -3491,14 +3607,47 @@ def tool_schemas() -> list[dict]:
             },
         },
         {
+            "name": "variable_profile",
+            "description": "The variable profile of one Stata .dta, the "
+                           "numbers the old harmonizer workbook held, "
+                           "computed on demand by the same code: per "
+                           "variable the storage type, variable label, "
+                           "display format, value-label set, total_obs, "
+                           "nonmissing, missing, distinct_nonmissing, mean, "
+                           "min, max, rule_based_type, classification_reason "
+                           "and review_flag, and for a categorical variable "
+                           "the codes that occur with their counts and "
+                           "value labels. It sends values: the mean, the "
+                           "smallest and the largest value, and the codes. "
+                           "Name variables to narrow it; without them the "
+                           "answer holds at most "
+                           f"{SurveyTools.PROFILE_MAX_VARIABLES} variables and "
+                           f"{SurveyTools.PROFILE_MAX_CODES} codes per "
+                           "variable, and says what was cut. Read-only.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "variables": {"type": "array",
+                                  "items": {"type": "string"},
+                                  "description": "the variable names to "
+                                                 "profile; leave out for "
+                                                 "every variable"},
+                },
+                "required": ["path"],
+            },
+        },
+        {
             "name": "apply_label_proposals",
-            "description": "List the writable label proposals for this "
-                           "survey, or write a chosen subset into the "
-                           "harmonizer workbook. Call with no numbers "
-                           "to see the numbered list; call with "
-                           "numbers like 1-3,7 or all to write those "
-                           "labels behind one typed yes. Blank cells "
-                           "only; the raw datasets are never touched.",
+            "description": "List the variable label proposals for this "
+                           "survey, or write a chosen subset into a Stata "
+                           "do-file, Work/harmonization-readiness/labels/"
+                           "variable_labels.do. Call with no numbers to see "
+                           "the numbered list; call with numbers like 1-3,7 "
+                           "or all to write those labels behind one typed "
+                           "yes, one label variable line per label. It "
+                           "opens no dataset and saves none, and a second "
+                           "write replaces the file.",
             "input_schema": {
                 "type": "object",
                 "properties": {

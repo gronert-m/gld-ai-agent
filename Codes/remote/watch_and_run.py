@@ -180,8 +180,7 @@ NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board", "verify-fol
 # gate: it makes no model call and changes nothing outside Work.
 ALLOWED_REQUEST_FLAGS = {
     "harmonization-readiness": frozenset({"--no-chat", "--no-docs"}),
-    "harmonization-prep": frozenset({"--no-chat", "--force",
-                                     "--profiles-only", "--no-labels"}),
+    "harmonization-prep": frozenset({"--no-chat", "--force", "--no-labels"}),
     "survey-board": frozenset(),
     "setup-shortcuts": frozenset(),
     "set-watch-interval": frozenset({"--minutes", "--check"}),
@@ -205,8 +204,9 @@ def _identity_args_error(request: dict, extra: list[str]) -> str | None:
 # never join ALLOWED_REQUEST_FLAGS; the recorded consent is the only
 # door.
 BILLABLE_FLAGS = {"--labels-live": "labels"}
-WORKBOOK_CHANGE_FLAGS = {"--fresh-workbook": "fresh-workbook",
-                         "--apply-proposed-labels": "apply-proposed-labels"}
+# The workbook flags (--profiles-only, --fresh-workbook,
+# --apply-proposed-labels) left prep on 2026-09-18 with the workbook step.
+# No recorded consent admits them, and file_changes_ok admits nothing.
 
 
 def _recorded_consents(request: dict, field: str) -> set[str]:
@@ -220,9 +220,6 @@ def _allowed_flags(request: dict) -> frozenset:
     consented = _recorded_consents(request, "billable_ok")
     extra = {flag for flag, kind in BILLABLE_FLAGS.items()
              if kind in consented}
-    if request.get("command") == "harmonization-prep":
-        changes = _recorded_consents(request, "file_changes_ok")
-        extra.update(flag for flag, kind in WORKBOOK_CHANGE_FLAGS.items() if kind in changes)
     return frozenset(base | extra)
 
 
@@ -1144,10 +1141,6 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
         # of who authorized the spend travels with the output.
         status["billable_ok"] = list(request["billable_ok"])
         status["requested_by"] = request.get("requested_by")
-    changes = _recorded_consents(request, "file_changes_ok")
-    if changes:
-        status["file_changes_ok"] = sorted(changes)
-        status["requested_by"] = request.get("requested_by")
     launcher = _launchers().get(str(request.get("command") or ""))
     survey = Path(str(request.get("survey") or ""))
     extra = [str(a) for a in (request.get("args") or [])]
@@ -1169,8 +1162,7 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
             "without recorded consent, requests are look-and-report; "
             "this request permits only these flags: "
             + (", ".join(allowed) if allowed else "none for this command")
-            + ". Billable steps require billable_ok; workbook changes require "
-            "the matching file_changes_ok entry in the request.")
+            + ". Billable steps require billable_ok.")
     elif _identity_args_error(request, extra):
         status["exit_code"] = None
         status["refused"] = _identity_args_error(request, extra)

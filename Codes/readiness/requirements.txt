@@ -8,7 +8,7 @@ pypdf           # PDF handover and document reading
 pyyaml          # classifier config files
 python-docx     # Word document conversion
 rich            # styled terminal output (falls back to plain everywhere else)
-openpyxl        # the harmonizer workbook, read and written in place
+openpyxl        # .xlsx documents and datasets, read only
 xlrd            # the pre-2007 .xls format, which openpyxl cannot open
 chardet         # what encoding a non-UTF-8 document is really in
 charset-normalizer  # a second opinion on the encoding; neither is right alone

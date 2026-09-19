@@ -10,9 +10,10 @@ runs/results/<id>/. Pull a few minutes later and read what happened.
 
 The survey path is a path ON THE MACHINE THAT RUNS, not on this one.
 
-A requested run has no keyboard. Paid steps and workbook changes require
-explicit consent recorded in the request; unanswered interactive questions
-still decline their actions.
+A requested run has no keyboard. Paid steps require explicit consent
+recorded in the request; unanswered interactive questions still decline
+their actions. Prep builds no workbook since 2026-09-18, so a request has
+no workbook change to consent to.
 """
 from __future__ import annotations
 
@@ -46,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
                         choices=COMMANDS)
     parser.add_argument("--arg", action="append", default=[],
                         help="Extra flag for the command (repeatable), "
-                             "e.g. --arg=--no-docs or --arg=--profiles-only.")
+                             "e.g. --arg=--no-docs or --arg=--no-labels.")
     parser.add_argument("--note", default="", help="Why this run, in words.")
     parser.add_argument("--allow-billable", action="append", default=[],
                         choices=["labels"],
@@ -55,13 +56,6 @@ def main(argv: list[str] | None = None) -> int:
                              "then accepts the matching flag; without this "
                              "the flag is refused there. 'labels' admits "
                              "--labels-live.")
-    parser.add_argument("--allow-file-change", action="append", default=[],
-                        choices=["fresh-workbook", "apply-proposed-labels"],
-                        help="record consent for the matching prep workbook flag. "
-                             "fresh-workbook discards old workbook labels/reviews; "
-                             "apply-proposed-labels fills empty workbook label cells "
-                             "while retaining proposal provenance. Never changes "
-                             "raw data")
     parser.add_argument("--no-push", action="store_true",
                         help="Write the request file only; commit and push "
                              "by hand.")
@@ -78,7 +72,6 @@ def main(argv: list[str] | None = None) -> int:
         "args": list(args.arg),
         "note": args.note,
         "billable_ok": list(args.allow_billable),
-        "file_changes_ok": list(args.allow_file_change),
         "requested_by": getpass.getuser(),
         "requested_at": datetime.now(timezone.utc).isoformat(),
     }, indent=2) + "\n", encoding="utf-8")
@@ -87,9 +80,6 @@ def main(argv: list[str] | None = None) -> int:
         print("this request AUTHORIZES billable model calls for: "
               + ", ".join(args.allow_billable)
               + ". The consent is recorded in the request under your name.")
-    if args.allow_file_change:
-        print("this request AUTHORIZES workbook changes: "
-              + ", ".join(args.allow_file_change))
     if args.no_push:
         print("not pushed (--no-push). Commit and push it yourself.")
         return 0
