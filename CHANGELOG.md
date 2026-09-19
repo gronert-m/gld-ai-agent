@@ -21,8 +21,8 @@ written for a person, not for a programmer. The rules:
 
 **Commits:** This entry covers the merge of `integrate/2026-09-17` at
 [49ac64f](https://github.com/gronert-m/gld-ai-agent/commit/49ac64f), which
-holds 15 commits after `71ff534`. The merge commit gets its hash in the
-next push.
+holds 15 commits after `71ff534`. The merge commit is
+[ffcc98e](https://github.com/gronert-m/gld-ai-agent/commit/ffcc98e).
 
 **What changed.** harmonization-prep-2 now holds the work of the branch
 `integrate/2026-09-17`. Each part has its own entry below, dated
@@ -81,8 +81,7 @@ before the readiness data agent opens lists the tools that send values.
 
 ## 2026-09-18: Prep builds no workbook; the agent profiles a dataset and writes the labels into a do-file
 
-**Commits:** not committed yet. The hash is stamped when the owner merges
-this branch (`feat/no-workbook`).
+**Commits:** [ac23170](https://github.com/gronert-m/gld-ai-agent/commit/ac23170), merged in [f8cab11](https://github.com/gronert-m/gld-ai-agent/commit/f8cab11)
 
 **What changed.**
 
