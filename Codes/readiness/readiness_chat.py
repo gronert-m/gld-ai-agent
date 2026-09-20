@@ -1362,6 +1362,19 @@ def assert_no_gated_tools(tools) -> None:
             "gated tool(s) in a headless mount: " + ", ".join(offenders))
 
 
+def _expired_sign_in(exc: Exception) -> bool:
+    """Whether an error says the bank sign-in is no longer accepted.
+
+    The gateway answers 401 when the short-lived token expired. The
+    openai library raises AuthenticationError for it; any error carrying
+    status_code 401 counts too. Nothing else does: a 400 is a real
+    request fault, and a retry would only repeat it.
+    """
+    if getattr(exc, "status_code", None) == 401:
+        return True
+    return type(exc).__name__ == "AuthenticationError"
+
+
 class ChatRunner:
     """One provider session: the client, the transport, and the history.
 
@@ -1379,12 +1392,14 @@ class ChatRunner:
     """
 
     def __init__(self, provider: str, model: str, history: list, turn,
-                 repair=None) -> None:
+                 repair=None, refresh=None) -> None:
         self.provider = provider
         self.model = model
         self._history = history
         self._turn = turn
         self._repair = repair
+        self._refresh = refresh
+        self.refreshed = 0
         self.repaired = 0
         self._baseline = dict(SESSION_USAGE)
 
@@ -1392,7 +1407,19 @@ class ChatRunner:
         if self._repair is not None:
             self.repaired += int(self._repair() or 0)
         self._history.append({"role": "user", "content": text})
-        return self._turn(text)
+        try:
+            return self._turn(text)
+        except Exception as exc:  # noqa: BLE001 - one retry, then it raises
+            if self._refresh is None or not _expired_sign_in(exc):
+                raise
+            # The bank token expired mid-session. Sign in again, answer
+            # any tool calls the dead turn left open, and run the turn
+            # once more. One retry: a second 401 is a real fault.
+            self._refresh()
+            self.refreshed += 1
+            if self._repair is not None:
+                self.repaired += int(self._repair() or 0)
+            return self._turn(text)
 
     def request_count(self) -> int:
         return SESSION_USAGE["requests"] - self._baseline["requests"]
@@ -1420,13 +1447,23 @@ def build_runner(provider: str, system_text: str, tools, dispatch) -> ChatRunner
         raise ValueError(
             f"unknown provider: {provider!r}. The only model route is the "
             "World Bank gateway (company).")
-    client = wb_auth.company_client()
+    # The bank's tokens are short-lived, and wb_auth says a session that
+    # starts getting 401s should simply sign in again. The client lives
+    # in a box, so a refresh swaps it under the running session: a long
+    # run (the keys phase, then the person's own wait at the duplicate
+    # step, then the joins) no longer dies on the first call after the
+    # token expired.
+    box = {"client": wb_auth.company_client()}
+
+    def refresh() -> None:
+        box["client"] = wb_auth.company_client()
+
     model = wb_auth.company_model()
     transport = gld_settings.get("MAIFACTORY_API", "responses").lower()
     if transport == "chat":
         messages: list[dict] = [{"role": "system", "content": system_text}]
         run_turn = lambda text: turn_openai(
-            client, model, messages, tools, dispatch
+            box["client"], model, messages, tools, dispatch
         )
         history = messages
         repair = lambda: repair_openai(messages)
@@ -1440,10 +1477,11 @@ def build_runner(provider: str, system_text: str, tools, dispatch) -> ChatRunner
         }
         history = state["input"]  # user turns are appended here
         run_turn = lambda text: turn_responses(
-            client, model, state, tools, dispatch
+            box["client"], model, state, tools, dispatch
         )
         repair = lambda: repair_responses(state)
-    return ChatRunner(provider, model, history, run_turn, repair)
+    return ChatRunner(provider, model, history, run_turn, repair,
+                      refresh=refresh)
 
 
 # ---------------------------------------------------------------------------

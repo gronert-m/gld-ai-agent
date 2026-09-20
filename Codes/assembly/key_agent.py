@@ -3600,7 +3600,26 @@ def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
     ceiling = (caps["worst_case_sends"] if max_requests is None
                else int(max_requests))
     turn_cap = caps["max_turns"] if max_turns is None else int(max_turns)
-    session.requests_left = lambda: ceiling - _requests_of(runner)
+    # The joins phase gets its own clock, its own ceilings and fresh
+    # shares. The keys phase, the uniqueness table and the duplicate
+    # step, with the wait for the person's own typed yes, run before it
+    # on the same session, the same runner and the same wall clock.
+    # Without the reset, a big survey opens the joins phase with the
+    # whole budget spent: the phase stops before its first turn, and
+    # every U dataset reads "the key agent submitted no join for it"
+    # with no attempt and no reason.
+    base_requests = _requests_of(runner) if phase == PHASE_JOINS else 0
+    base_turns = session.turns_used if phase == PHASE_JOINS else 0
+    if phase == PHASE_JOINS:
+        session.started = session._clock()
+        for name in session.join_order():
+            spent = session.spend.get(name)
+            if spent is None or session.done(name):
+                continue
+            spent.update(requests=0, measurements=0, seconds=0.0,
+                         turns=0, extra_turns=0, stop="")
+    session.requests_left = lambda: ceiling - (_requests_of(runner)
+                                               - base_requests)
     session.requests_used = lambda: _requests_of(runner)
     result: dict[str, Any] = {"survey": survey_id, "datasets": [],
                               "errors": [], "turns": 0, "requests": 0,
@@ -3624,9 +3643,9 @@ def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
              "failed": False, "note": ""}
 
     def ceiling_reached() -> str:
-        if session.turns_used >= turn_cap:
+        if session.turns_used - base_turns >= turn_cap:
             return f"the turn cap of {turn_cap}"
-        if _requests_of(runner) >= ceiling:
+        if _requests_of(runner) - base_requests >= ceiling:
             return f"the model request cap of {ceiling}"
         if session.out_of_time():
             return f"the time limit of {int(session.deadline_seconds)}s"
@@ -3714,6 +3733,21 @@ def run_key_agent(session: KeySession, runner, survey_id: str = "", *,
             result["extra_turns"].append(name)
             if turn(name, extra_prompt(session, name), extra=True) is None:
                 break
+
+    if phase == PHASE_JOINS and state["stop"]:
+        # The stop hit the whole phase. A dataset the stop reached before
+        # its first turn would otherwise read as if the model chose to
+        # submit nothing for it.
+        for name in order:
+            spent = session.spend.get(name)
+            if spent is None or session.done(name) or spent.get("stop"):
+                continue
+            turns_here = (int(spent.get("turns") or 0)
+                          + int(spent.get("extra_turns") or 0))
+            spent["stop"] = ("the joins phase stopped "
+                             + ("before its turn" if not turns_here
+                                else "during its turn")
+                             + f": {state['stop']}")
 
     if phase == PHASE_KEYS and all(name in session.submissions
                                    for name in datasets):

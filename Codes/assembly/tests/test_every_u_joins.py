@@ -216,19 +216,32 @@ class TestEveryDatasetGetsItsShare(unittest.TestCase):
                                     in merges(self.result)})
 
     def test_every_dataset_had_its_own_turn_inside_its_share(self):
+        # CHANGED (2026-09-20, the joins phase has its own budget). The
+        # shares reset when the joins phase opens, so the final shares
+        # count the joins phase alone: the master keeps its one keys
+        # turn, and each U dataset shows its joins turns, at least one.
+        # Before the change the shares ran over both phases and each U
+        # dataset showed exactly 2.
         agent = self.result["agent"]
         shares = agent["shares"]
         self.assertEqual(9, len(shares))
         for name, spent in shares.items():
             with self.subTest(dataset=name):
-                self.assertEqual(1 if name == "persons.dta" else 2,
-                                 spent["turns"])
+                if name == "persons.dta":
+                    self.assertEqual(1, spent["turns"])
+                else:
+                    self.assertGreaterEqual(spent["turns"], 1)
+                    self.assertLessEqual(spent["turns"],
+                                         key_agent.TURNS_PER_DATASET)
                 self.assertLessEqual(spent["requests"],
                                      key_agent.REQUESTS_PER_DATASET)
                 self.assertLessEqual(spent["seconds"],
                                      key_agent.SECONDS_PER_DATASET)
-        # The whole session went past the old survey caps.
-        self.assertGreater(agent["seconds"], 600)
+        # The whole session went past the old survey caps. CHANGED
+        # (2026-09-20): "seconds" covers the joins phase alone now, so
+        # the two phases are added.
+        self.assertGreater(agent["phases"]["keys"]["seconds"]
+                           + agent["phases"]["joins"]["seconds"], 600)
         self.assertGreater(agent["requests"], 40)
         self.assertEqual("every dataset has a key and every U dataset a "
                          "join", agent["stop_reason"])
@@ -243,6 +256,123 @@ class TestEveryDatasetGetsItsShare(unittest.TestCase):
                          caps["max_measurements"])
         self.assertEqual(9 * key_agent.SECONDS_PER_DATASET,
                          caps["deadline_seconds"])
+
+
+class TestTheJoinsPhaseHasItsOwnBudget(unittest.TestCase):
+    """The keys phase, the uniqueness table and the duplicate step run
+    before the joins phase, on the same session, the same runner and the
+    same wall clock, and the wait for the person's typed yes counts on
+    that clock. On IND_1999_EUS (16 datasets, 2026-09-20) the joins phase
+    opened with the whole time budget spent and stopped before its first
+    turn: every U dataset read "the key agent submitted no join for it",
+    with no attempt and no share note. The joins phase now has its own
+    clock, its own ceilings and fresh shares. The first test failed at
+    e02fe3a with 8 datasets in no_join."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        clock = Clock()
+
+        def runner_for(session):
+            # The hard deadline assembly.run gives its own session, so
+            # the old shared clock really stopped the joins phase here.
+            caps = key_agent.survey_caps(9)
+            session.deadline_seconds = float(caps["deadline_seconds"])
+            session.hard_deadline = True
+            apply = session.apply_resolutions
+
+            def wait_then_apply(*args, **kwargs):
+                # One hour passes between the phases: the uniqueness
+                # table, the duplicate step, and the person away from
+                # the keyboard before the typed yes.
+                clock.now += 3600.0
+                return apply(*args, **kwargs)
+
+            session.apply_resolutions = wait_then_apply
+            return fakes.GreedySearch(session, focused=True, explain=True,
+                                      clock=clock, seconds_per_turn=55)
+
+        cls.clock = clock
+        cls.built = run_prep(Path(cls._tmp.name), jf.build_eight,
+                             jf.EIGHT_ANSWER, runner_for, clock=clock)
+        cls.result = cls.built["result"]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_every_u_dataset_still_gets_its_join(self):
+        self.assertEqual([], self.result["no_join"])
+        self.assertEqual(sorted(jf.EIGHT),
+                         sorted(name for name, _, _, _
+                                in merges(self.result)))
+        self.assertNotEqual("incomplete", self.result["status"])
+
+    def test_the_joins_phase_ran_after_the_hour(self):
+        """The control: the hour really passed on the shared clock, far
+        past the survey's whole time budget, and the phase worked."""
+        caps = self.result["agent"]["caps"]
+        self.assertGreater(self.clock.now, 3600)
+        self.assertGreater(self.clock.now, caps["deadline_seconds"])
+        self.assertEqual("every dataset has a key and every U dataset a "
+                         "join", self.result["agent"]["stop_reason"])
+
+
+class TestAStoppedJoinsPhaseSaysSoOnEachDataset(unittest.TestCase):
+    """When the joins phase stops for the whole session, a dataset the
+    stop reached before its first turn says so in its share note, so the
+    no-join line carries the reason instead of the bare "the key agent
+    submitted no join for it". These tests failed at e02fe3a: the share
+    note stayed empty."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        root = Path(cls._tmp.name)
+        survey = jf.build_eight(root)
+        cls.reader = key_tools.DatasetReader(jf.stata_dir(survey))
+        records = dc.collect_facts(jf.stata_dir(survey))
+        classification = dc.classify(survey.name, records,
+                                     root / "out-says-so",
+                                     FakeAdapter(jf.EIGHT_ANSWER))
+        cls.session = key_agent.KeySession(cls.reader, cls.reader.names())
+        cls.session.set_context(
+            key_agent.dataset_roles(classification),
+            master=classification["master"])
+        runner = fakes.GreedySearch(cls.session, focused=True)
+        keyed = key_agent.run_key_agent(cls.session, runner, "T",
+                                        phase=key_agent.PHASE_KEYS)
+        assert keyed["stop_reason"] == "every dataset has a key"
+        cls.session.phase = key_agent.PHASE_JOINS
+        cls.joined = key_agent.run_key_agent(cls.session, runner, "T",
+                                             max_requests=0,
+                                             phase=key_agent.PHASE_JOINS)
+        cls.records = {record["dataset"]: record
+                       for record in cls.joined["datasets"]}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_the_phase_stopped_at_the_request_cap(self):
+        self.assertEqual("the model request cap of 0",
+                         self.joined["stop_reason"])
+
+    def test_each_untouched_dataset_names_the_phase_stop(self):
+        for name in sorted(jf.EIGHT):
+            with self.subTest(dataset=name):
+                stop = str((self.records[name].get("share") or {})
+                           .get("stop") or "")
+                self.assertEqual("the joins phase stopped before its "
+                                 "turn: the model request cap of 0", stop)
+
+    def test_the_no_join_line_carries_the_reason(self):
+        first = sorted(jf.EIGHT)[0]
+        gone = assembly.no_join_entry(first, self.records[first])
+        self.assertIn("the key agent submitted no join for it "
+                      "(the joins phase stopped before its turn: "
+                      "the model request cap of 0)", gone["reason"])
 
 
 class StuckOnOne:

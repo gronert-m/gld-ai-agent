@@ -508,6 +508,67 @@ def a_signed_in_bank_machine(token="bank-token-123"):
         yield signed_in
 
 
+class TestAnExpiredTokenRefreshesTheSignIn(unittest.TestCase):
+    """The bank token is short-lived. A turn that fails with a 401 signs
+    in again, repairs the open tool calls of the dead turn, and runs the
+    turn once more. Any other error, and a second 401, still raise. The
+    first two tests failed before the fix: ChatRunner raised on the
+    first 401."""
+
+    class Expired(Exception):
+        status_code = 401
+
+    def runner(self, turns, refreshed, repairs):
+        sys.path.insert(0, str(CODES / "readiness"))
+        import readiness_chat as rc  # noqa: PLC0415
+
+        def turn(text):
+            outcome = turns.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        return rc.ChatRunner(
+            "company", "m", [], turn,
+            repair=lambda: repairs.append(1) or 0,
+            refresh=lambda: refreshed.append(1))
+
+    def test_a_401_signs_in_again_and_the_turn_runs(self):
+        refreshed, repairs = [], []
+        runner = self.runner([self.Expired("token expired"), "answered"],
+                             refreshed, repairs)
+        self.assertEqual("answered", runner.run_turn("go"))
+        self.assertEqual(1, len(refreshed))
+        self.assertEqual(1, runner.refreshed)
+        # The repair ran before the turn and again before the retry.
+        self.assertEqual(2, len(repairs))
+
+    def test_an_authentication_error_by_name_counts_too(self):
+        AuthenticationError = type("AuthenticationError", (Exception,), {})
+        refreshed = []
+        runner = self.runner([AuthenticationError("401"), "answered"],
+                             refreshed, [])
+        self.assertEqual("answered", runner.run_turn("go"))
+        self.assertEqual(1, len(refreshed))
+
+    def test_any_other_error_still_raises_with_no_new_sign_in(self):
+        refreshed = []
+        bad = type("BadRequestError", (Exception,), {"status_code": 400})
+        runner = self.runner([bad("schema refused")], refreshed, [])
+        with self.assertRaises(Exception) as stop:
+            runner.run_turn("go")
+        self.assertEqual("schema refused", str(stop.exception))
+        self.assertEqual([], refreshed)
+
+    def test_a_second_401_raises(self):
+        refreshed = []
+        runner = self.runner([self.Expired("one"), self.Expired("two")],
+                             refreshed, [])
+        with self.assertRaises(self.Expired):
+            runner.run_turn("go")
+        self.assertEqual(1, len(refreshed))
+
+
 class TestTheGatewayAddressGuard(unittest.TestCase):
 
     def test_the_guard_refuses_every_address_outside_the_bank(self):

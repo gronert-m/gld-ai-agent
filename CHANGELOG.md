@@ -17,6 +17,36 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-20: The joins phase gets its own budget, says why it stopped, and survives an expired sign-in
+
+**Commit:** [f761909](https://github.com/gronert-m/gld-ai-agent/commit/f761909)
+
+**What changed.** On IND_1999_EUS, every U dataset read "the key agent
+submitted no join for it", with no attempt and no reason, and the plan
+stopped as incomplete. Three fixes close that hole.
+
+1. The joins phase now has its own clock, its own request and turn
+   ceilings, and fresh per-dataset shares. Before, one budget ran over
+   the keys phase, the uniqueness table, the duplicate step and the
+   joins, and the wait for your typed yes counted on the same clock. A
+   big survey could open the joins phase with everything spent.
+2. When the joins phase stops for the whole session, every dataset the
+   stop reached now says so in its no-join line, for example "(the joins
+   phase stopped before its turn: the model call failed)". Before, the
+   line read as if the model chose to submit nothing.
+3. A model call that fails with a 401 signs in to the bank gateway
+   again and runs the turn once more. The bank token is short-lived,
+   and a long run could outlive it between the keys and the joins. Any
+   other error, and a second 401, still stop the turn as before.
+
+**Why it changed.** Angelo's IND_1999_EUS run found 15 keys and then
+submitted not one join, and the report did not say why.
+
+**What you will see differently.** The joins phase runs with fresh
+budgets after the duplicate step, a stopped phase names its reason on
+every affected dataset, and an expired sign-in no longer ends the run.
+
+---
 ## 2026-09-19: The best key is kept and flagged, and a duplicate step resolves its duplicates
 
 **Commit:** [c509491](https://github.com/gronert-m/gld-ai-agent/commit/c509491)

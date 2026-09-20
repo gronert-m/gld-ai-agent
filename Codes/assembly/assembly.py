@@ -3836,11 +3836,16 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
     # the prep chat's tests do, measures and submits as in one session.
     session.phase = key_agent.PHASE_BOTH
     agent["turns"] = session.turns_used
+    # Each phase has its own clock and its own ceilings, so "seconds"
+    # and "requests" of the joins result cover that phase alone. The
+    # snapshot keeps both phases' numbers side by side.
     agent["phases"] = {
         "keys": {name: keyed.get(name) for name in (
-            "turns", "stop_reason", "status", "extra_turns")},
+            "turns", "stop_reason", "status", "extra_turns",
+            "seconds", "requests")},
         "joins": {name: agent.get(name) for name in (
-            "turns", "stop_reason", "status", "extra_turns")}}
+            "turns", "stop_reason", "status", "extra_turns",
+            "seconds", "requests")}}
     result["agent"] = {k: v for k, v in agent.items() if k != "datasets"}
     result["keys"] = agent["datasets"]
     result["errors"] = list(agent.get("errors") or [])
