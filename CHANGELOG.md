@@ -19,7 +19,7 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-20: The joins phase gets its own budget, says why it stopped, and survives an expired sign-in
 
-**Commit:** [f761909](https://github.com/gronert-m/gld-ai-agent/commit/f761909)
+**Commit:** [41e920e](https://github.com/gronert-m/gld-ai-agent/commit/41e920e)
 
 **What changed.** On IND_1999_EUS, every U dataset read "the key agent
 submitted no join for it", with no attempt and no reason, and the plan
