@@ -375,6 +375,59 @@ class TestAStoppedJoinsPhaseSaysSoOnEachDataset(unittest.TestCase):
                       "the model request cap of 0)", gone["reason"])
 
 
+class FailsOnTurn:
+    """The scripted agent, until turn ``number``: that model call raises."""
+
+    def __init__(self, session, number: int):
+        self.inner = fakes.GreedySearch(session, focused=True, explain=True)
+        self.calls = 0
+        self.number = number
+
+    def run_turn(self, text):
+        self.calls += 1
+        if self.calls == self.number:
+            raise RuntimeError("the gateway closed the connection")
+        return self.inner.run_turn(text)
+
+    def request_count(self):
+        return self.inner.request_count()
+
+
+class TestASkippedJoinsPhaseNamesTheKeysFailure(unittest.TestCase):
+    """When the model fails in the phase of the keys, the joins phase is
+    skipped, and every U dataset's no-join line says so, with the error.
+    Before the fix the line was the bare "the key agent submitted no
+    join for it". The bare line misled the IND_1999_EUS reading."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.built = run_prep(Path(cls._tmp.name), jf.build_eight,
+                             jf.EIGHT_ANSWER,
+                             lambda session: FailsOnTurn(session, 2))
+        cls.result = cls.built["result"]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_the_no_join_lines_name_the_keys_failure(self):
+        self.assertEqual("failed", self.result["agent"]["status"])
+        self.assertTrue(self.result["no_join"])
+        for gone in self.result["no_join"]:
+            with self.subTest(dataset=gone["dataset"]):
+                self.assertIn("the joins phase was not run: the model "
+                              "failed in the phase of the keys "
+                              "(RuntimeError: the gateway closed the "
+                              "connection)", gone["reason"])
+
+    def test_the_report_names_the_agent_stop_and_the_error(self):
+        text = (self.built["out"] / "assembly-plan.md").read_text()
+        self.assertIn("- Key agent:", text)
+        self.assertIn("- Key agent error: RuntimeError: the gateway "
+                      "closed the connection", text)
+
+
 class StuckOnOne:
     """Measures one key of one dataset again and again and never submits
     it. Every other dataset gets the honest scripted agent."""

@@ -569,6 +569,61 @@ class TestAnExpiredTokenRefreshesTheSignIn(unittest.TestCase):
         self.assertEqual(1, len(refreshed))
 
 
+class TestALostServerChainStartsAFreshOne(unittest.TestCase):
+    """The gateway keeps the Responses chain in server mode, and it can
+    forget it after a long pause. The runner then clears previous_id and
+    the pending calls, and runs the turn once more on a fresh chain.
+    These tests failed before the fix: the error raised."""
+
+    def runner(self, turns, state):
+        sys.path.insert(0, str(CODES / "readiness"))
+        import readiness_chat as rc  # noqa: PLC0415
+
+        def recover(exc):
+            if state["mode"] != "server" or not rc._lost_server_state(exc):
+                return False
+            state["previous_id"] = None
+            state["pending_calls"] = []
+            return True
+
+        def turn(text):
+            outcome = turns.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        return rc.ChatRunner("company", "m", [], turn, recover=recover)
+
+    def test_a_forgotten_previous_response_retries_on_a_fresh_chain(self):
+        state = {"mode": "server", "previous_id": "resp_old",
+                 "pending_calls": [{"call": "open"}]}
+        gone = type("BadRequestError", (Exception,), {"status_code": 400})
+        runner = self.runner(
+            [gone("Previous_response_id 'resp_old' not found"), "answered"],
+            state)
+        self.assertEqual("answered", runner.run_turn("go"))
+        self.assertEqual(1, runner.recovered)
+        self.assertIsNone(state["previous_id"])
+        self.assertEqual([], state["pending_calls"])
+
+    def test_client_state_never_recovers_this_way(self):
+        state = {"mode": "client", "previous_id": None, "pending_calls": []}
+        gone = type("BadRequestError", (Exception,), {"status_code": 400})
+        runner = self.runner([gone("response not found")], state)
+        with self.assertRaises(Exception):
+            runner.run_turn("go")
+        self.assertEqual(0, runner.recovered)
+
+    def test_an_unrelated_400_still_raises(self):
+        state = {"mode": "server", "previous_id": "resp_old",
+                 "pending_calls": []}
+        gone = type("BadRequestError", (Exception,), {"status_code": 400})
+        runner = self.runner([gone("the schema was refused")], state)
+        with self.assertRaises(Exception):
+            runner.run_turn("go")
+        self.assertEqual("resp_old", state["previous_id"])
+
+
 class TestTheGatewayAddressGuard(unittest.TestCase):
 
     def test_the_guard_refuses_every_address_outside_the_bank(self):

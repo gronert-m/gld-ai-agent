@@ -2620,6 +2620,18 @@ def _markdown(result: dict) -> str:
         f"- Assembled dataset: `{result.get('saved') or 'not saved'}`",
         "",
     ]
+    # The key agent's own outcome, so a stopped session is never read as
+    # the model choosing to submit nothing. Errors come first: the first
+    # one is the cause.
+    agent = result.get("agent") or {}
+    if result.get("no_join") or result.get("errors")             or agent.get("status") == "failed":
+        said = str(agent.get("stop_reason") or "")
+        if said:
+            lines.insert(len(lines) - 1,
+                         f"- Key agent: {cell(said)}")
+        for error in (result.get("errors") or [])[:5]:
+            lines.insert(len(lines) - 1,
+                         f"- Key agent error: {cell(error)}")
     if result.get("no_join"):
         lines += [f"**The plan is incomplete: {incomplete_text(result)}.** "
                   "Stata does not run it until every relevant dataset has a "
@@ -3823,6 +3835,15 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
     # A model that failed in the phase of the keys is not asked again.
     session.phase = key_agent.PHASE_JOINS
     if keyed.get("status") == "failed":
+        # The joins phase is skipped, so run_key_agent cannot stamp the
+        # reason. Without the stamp every U dataset would read as if the
+        # model chose to submit nothing.
+        why = (keyed.get("errors") or ["the model failed"])[0]
+        for name in session.join_order():
+            spent = session.spend.get(name)
+            if spent is not None and not session.done(name)                     and not spent.get("stop"):
+                spent["stop"] = ("the joins phase was not run: the model "
+                                 f"failed in the phase of the keys ({why})")
         agent = key_agent.close_session(session, runner, dict(
             keyed, datasets=[], phase=key_agent.PHASE_JOINS))
     else:

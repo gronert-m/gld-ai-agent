@@ -17,6 +17,34 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-20: Three more holes around the joins phase are closed
+
+**Commit:** (stamped in the next push)
+
+**What changed.**
+
+1. When the model fails in the phase of the keys, the joins phase is
+   skipped, and every U dataset's no-join line now says so, with the
+   error. Before, the line was the bare "the key agent submitted no
+   join for it".
+2. The assembly plan report now names the key agent's outcome. When the
+   plan is incomplete or the agent failed, `assembly-plan.md` carries a
+   "Key agent:" line with the stop reason and a "Key agent error:" line
+   per error, so the cause is in the report and not only on a screen
+   that scrolled away.
+3. The gateway can forget the conversation chain of a long session
+   (server-state Responses). The runner then starts a fresh chain and
+   runs the turn once more, instead of dying on "previous response not
+   found". An unrelated error still stops the turn.
+
+**Why it changed.** Angelo's IND_1999_EUS report read as if the model
+chose to submit no join, and the true cause was nowhere in it.
+
+**What you will see differently.** A failed or stopped session names
+its reason on every affected dataset and in the plan report.
+
+---
+
 ## 2026-09-20: The joins phase gets its own budget, says why it stopped, and survives an expired sign-in
 
 **Commit:** [41e920e](https://github.com/gronert-m/gld-ai-agent/commit/41e920e)

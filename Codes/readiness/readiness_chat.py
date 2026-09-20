@@ -1362,6 +1362,20 @@ def assert_no_gated_tools(tools) -> None:
             "gated tool(s) in a headless mount: " + ", ".join(offenders))
 
 
+def _lost_server_state(exc: Exception) -> bool:
+    """Whether the gateway forgot the Responses chain of this session.
+
+    In server mode each request names the previous response, and the
+    gateway keeps the conversation. After a long pause it can drop it,
+    and the next request fails with an error that names
+    previous_response_id or "response not found". The session then
+    starts a fresh chain; the turn texts carry their own context.
+    """
+    said = str(exc).lower()
+    return ("previous_response" in said
+            or ("response" in said and "not found" in said))
+
+
 def _expired_sign_in(exc: Exception) -> bool:
     """Whether an error says the bank sign-in is no longer accepted.
 
@@ -1392,13 +1406,15 @@ class ChatRunner:
     """
 
     def __init__(self, provider: str, model: str, history: list, turn,
-                 repair=None, refresh=None) -> None:
+                 repair=None, refresh=None, recover=None) -> None:
         self.provider = provider
         self.model = model
         self._history = history
         self._turn = turn
         self._repair = repair
         self._refresh = refresh
+        self._recover = recover
+        self.recovered = 0
         self.refreshed = 0
         self.repaired = 0
         self._baseline = dict(SESSION_USAGE)
@@ -1410,16 +1426,22 @@ class ChatRunner:
         try:
             return self._turn(text)
         except Exception as exc:  # noqa: BLE001 - one retry, then it raises
-            if self._refresh is None or not _expired_sign_in(exc):
-                raise
-            # The bank token expired mid-session. Sign in again, answer
-            # any tool calls the dead turn left open, and run the turn
-            # once more. One retry: a second 401 is a real fault.
-            self._refresh()
-            self.refreshed += 1
-            if self._repair is not None:
-                self.repaired += int(self._repair() or 0)
-            return self._turn(text)
+            if self._refresh is not None and _expired_sign_in(exc):
+                # The bank token expired mid-session. Sign in again,
+                # answer any tool calls the dead turn left open, and run
+                # the turn once more. One retry: a second 401 is a real
+                # fault.
+                self._refresh()
+                self.refreshed += 1
+                if self._repair is not None:
+                    self.repaired += int(self._repair() or 0)
+                return self._turn(text)
+            if self._recover is not None and self._recover(exc):
+                # The gateway forgot the conversation chain. The recover
+                # call reset it, so this turn opens a fresh one.
+                self.recovered += 1
+                return self._turn(text)
+            raise
 
     def request_count(self) -> int:
         return SESSION_USAGE["requests"] - self._baseline["requests"]
@@ -1480,8 +1502,16 @@ def build_runner(provider: str, system_text: str, tools, dispatch) -> ChatRunner
             box["client"], model, state, tools, dispatch
         )
         repair = lambda: repair_responses(state)
+
+        def recover(exc: Exception) -> bool:
+            if state["mode"] != "server" or not _lost_server_state(exc):
+                return False
+            state["previous_id"] = None
+            state["pending_calls"] = []
+            return True
     return ChatRunner(provider, model, history, run_turn, repair,
-                      refresh=refresh)
+                      refresh=refresh,
+                      recover=recover if transport != "chat" else None)
 
 
 # ---------------------------------------------------------------------------
