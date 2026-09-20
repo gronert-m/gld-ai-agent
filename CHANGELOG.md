@@ -19,7 +19,7 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-20: Three more holes around the joins phase are closed
 
-**Commit:** (stamped in the next push)
+**Commit:** [602aa93](https://github.com/gronert-m/gld-ai-agent/commit/602aa93)
 
 **What changed.**
 
