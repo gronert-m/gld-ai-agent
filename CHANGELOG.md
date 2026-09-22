@@ -19,7 +19,7 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-21: The question index encodes the questionnaire
 
-**Commit:** (stamped at the push)
+**Commit:** [02f9be1](https://github.com/gronert-m/gld-ai-agent/commit/02f9be1)
 
 **What changed.** A new step, `Codes/harmonization/question_index.py`,
 encodes one survey's questionnaire into the **question index**, the
