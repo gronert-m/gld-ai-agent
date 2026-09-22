@@ -17,6 +17,48 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-22: The variable agent
+
+**Commit:** unpushed; the hash lands in the next push.
+
+**What changed.** The harmonization block gains its **variable agent**,
+`Codes/harmonization/variable_agent.py`, step 5 of the build plan. It
+is one fresh, bounded model session per GLD variable, fed by one
+brief. The session runs in two stages. First the agent submits its
+classification facts; code verifies every quote and every named
+variable against the real files, derives the case letter itself, and
+bounces a fault back once. A second fault ends the session and flags
+the variable for a person. Then the agent iterates its Stata block
+through the execution engine, measures its cross tables with a
+counts-only tool, and submits the coding answer; code runs the block,
+fills the numbers, and builds the card through the duty tables. An
+accepted card is saved with the review state `pending_review`, and it
+carries the verified facts and the whole path of attempts under
+`provenance`. The tools also hold an **enumeration boundary**: an
+answer lists a column's values only when the column is a coded
+categorical, with at most 40 distinct values that are integer codes,
+digit-like texts, or labeled values. For free text and continuous
+measurements, `try_block` withholds the enumeration and keeps the
+counts, `crosstab` refuses with the reason named, and `submit_coding`
+refuses a mapping source whose raw values would fill the card's
+category counts. A session that fails saves a failed card with the
+measured reason in `Work/harmonization/failed/`; it never saves
+nothing. The card schema gains the `provenance` member and the two new
+review states; the coding-answer schema gains the transform entries. A
+small command line runs one variable behind a typed yes, and the calls
+are billable.
+
+**Why.** The design note's rule is that the model reasons and code
+computes. The session is the wall between the two: the agent never
+picks its own case letter, never computes a number, and never sees a
+data row, and every budget it can spend has a named cap a person can
+read before the run.
+
+**What you will see differently.** Nothing runs by itself. On a test
+survey, a scripted session produces `Work/harmonization/cards/
+<variable>.json` waiting for review, or `Work/harmonization/failed/
+<variable>.json` with the reason. The real run needs the typed yes.
+
 ## 2026-09-22: The Stata fidelity run
 
 **Commit:** [65a5450](https://github.com/gronert-m/gld-ai-agent/commit/65a5450)

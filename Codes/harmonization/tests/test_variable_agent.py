@@ -1,0 +1,376 @@
+"""Tests for the variable agent. No model, no network.
+
+The fixture survey is invented; see varagent_fixtures. The fakes stand
+where the model stands and drive the real session, the real engine and
+the real duty tables; see varagent_fakes. Both directions are tested:
+the session accepts the correct work, and it refuses or bounces the
+wrong work with the fault named.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+CODES = HERE.parent.parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(CODES / "assembly"))
+sys.path.insert(0, str(CODES / "readiness"))
+
+import brief as brief_mod  # noqa: E402
+import key_tools  # noqa: E402
+import short_paths  # noqa: E402
+import varagent_fakes as fakes  # noqa: E402
+import varagent_fixtures as fx  # noqa: E402
+import variable_agent as va  # noqa: E402
+
+
+class AgentCase(unittest.TestCase):
+    """One temporary fixture survey per test."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.paths = fx.write_survey(self.root)
+        self.reader = key_tools.DatasetReader(self.paths["data_dir"])
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def run_one(self, variable: str, fake_class, **kwargs):
+        """Build the brief and the session, run the fake, and return
+        (result, fake, session)."""
+        brief = brief_mod.build_brief(variable, self.paths)
+        session = va.VariableSession(brief, self.reader,
+                                     question_index=fx.QUESTION_INDEX)
+        fake = fake_class(session, **kwargs)
+        result = va.run_variable_agent(brief, self.reader, fake,
+                                       session=session,
+                                       cards_dir=self.paths["cards_dir"])
+        return result, fake, session
+
+
+class TestHappyPathCaseA(AgentCase):
+    def test_the_card_lands_pending_review_with_numbers_and_path(self):
+        result, fake, session = self.run_one("wage", fakes.HappyA)
+        self.assertEqual(result["status"], "pending_review")
+        card = result["card"]
+        self.assertEqual(card["case"], "A")
+        self.assertEqual(card["review"]["state"], "pending_review")
+        engine_numbers = card["numbers"]["engine"]
+        self.assertEqual(engine_numbers["n"], 60)
+        self.assertEqual(engine_numbers["missing"], 0)
+        self.assertEqual(engine_numbers["by_category"],
+                         {"1": 20, "2": 20, "3": 20})
+        self.assertEqual(engine_numbers["min"], 60)
+        self.assertEqual(engine_numbers["max"], 750)
+        # The path of attempts is on the card, with the outcome in
+        # counts, and the facts object sits under provenance.
+        attempts = card["provenance"]["attempts"]
+        self.assertTrue(any(entry["tool"] == "try_block"
+                            and entry["outcome"].startswith("ran:")
+                            for entry in attempts))
+        self.assertTrue(any(entry["outcome"].startswith("accepted:")
+                            for entry in attempts))
+        self.assertEqual(card["provenance"]["case_derived"], "A")
+        self.assertEqual(card["provenance"]["facts"]["variable"], "wage")
+        # The saved file is the returned card.
+        saved_path = Path(self.paths["cards_dir"]) / "wage.json"
+        self.assertTrue(saved_path.is_file())
+        saved = json.loads(saved_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved, json.loads(json.dumps(card)))
+
+
+class TestCaseB1(AgentCase):
+    def test_the_comparison_duty_lands_in_case_evidence(self):
+        result, fake, session = self.run_one("empstat", fakes.RebuildsB1)
+        self.assertEqual(result["status"], "pending_review")
+        card = result["card"]
+        self.assertEqual(card["case"], "B1")
+        comparison = card["case_evidence"]["comparison"]
+        self.assertAlmostEqual(comparison["agreement_share"],
+                               fx.AGREEMENT_SHARE, places=6)
+        self.assertEqual(comparison["choice"], "rebuilt")
+        # The cross table was measured in this session and is on the
+        # path.
+        attempts = card["provenance"]["attempts"]
+        self.assertTrue(any(entry["tool"] == "crosstab"
+                            for entry in attempts))
+        self.assertIn(fx.AGREEMENT_SHARE, session.measured_shares)
+
+    def test_the_same_fake_without_the_comparison_is_refused(self):
+        result, fake, session = self.run_one("empstat", fakes.RebuildsB1,
+                                             with_comparison=False)
+        duty = "owes the provided-versus-rebuilt comparison"
+        refusals = [answer for answer in fake.answers
+                    if answer.startswith("fault:") and duty in answer]
+        self.assertTrue(refusals, "no refusal named the B1 duty")
+        # The fake repeats the fault, so the session ends flagged.
+        self.assertEqual(result["status"], "agent_failed")
+        self.assertIn(duty, result["reason"])
+        self.assertIn(duty, result["card"]["reason"])
+
+
+class TestGroundingFault(AgentCase):
+    def test_a_wrong_quote_bounces_once_with_the_fault_named(self):
+        result, fake, session = self.run_one("wage", fakes.WrongQuote,
+                                             fix=True)
+        first = fake.answers[0]
+        self.assertTrue(first.startswith("fault:"))
+        self.assertIn("components_in_data", first)
+        self.assertIn("does not match", first)
+        self.assertIn("correct it once", first)
+        # The corrected facts pass, and the session finishes the card.
+        self.assertEqual(result["status"], "pending_review")
+        self.assertEqual(result["card"]["case"], "A")
+
+    def test_a_second_fault_ends_the_session_with_the_reason(self):
+        result, fake, session = self.run_one("wage", fakes.WrongQuote,
+                                             fix=False)
+        self.assertEqual(result["status"], "agent_failed")
+        self.assertTrue(result["reason"].startswith(
+            "the second fault ended the session:"))
+        self.assertIn("does not match", result["reason"])
+        card = result["card"]
+        self.assertEqual(card["review"]["state"], "agent_failed")
+        self.assertEqual(card["reason"], result["reason"])
+        # The failed card lands beside the cards folder, never inside
+        # it, and it is never nothing.
+        failed_path = Path(self.paths["cards_dir"]).parent / "failed" \
+            / "wage.json"
+        self.assertTrue(failed_path.is_file())
+        self.assertFalse((Path(self.paths["cards_dir"])
+                          / "wage.json").is_file())
+
+
+class TestSubsetRefusal(AgentCase):
+    def test_the_refusal_names_the_line_and_the_session_survives(self):
+        result, fake, session = self.run_one("wage", fakes.SubsetTrip)
+        refusal = fakes._as_json(fake.answers[1])
+        self.assertIsNotNone(refusal)
+        self.assertIn("line 1", refusal["refusal"])
+        self.assertIn("outside the engine's Stata subset",
+                      refusal["refusal"])
+        # The refusal is on the path, and the session went on to the
+        # accepted card.
+        self.assertEqual(result["status"], "pending_review")
+        attempts = result["card"]["provenance"]["attempts"]
+        self.assertTrue(any(entry["outcome"].startswith("refused:")
+                            for entry in attempts))
+
+
+class TestBudgets(AgentCase):
+    def test_a_looping_fake_runs_out_and_the_card_says_which_budget(self):
+        result, fake, session = self.run_one("wage", fakes.LoopsForever)
+        self.assertEqual(result["status"], "agent_failed")
+        self.assertEqual(result["reason"],
+                         f"the model request budget of {va.MAX_REQUESTS} "
+                         "is spent")
+        self.assertEqual(result["card"]["reason"], result["reason"])
+
+    def test_the_try_block_cap_answers_without_running(self):
+        result, fake, session = self.run_one("wage", fakes.LoopsForever)
+        note = f"the try_block budget of {va.MAX_TRY_BLOCKS} is spent."
+        self.assertIn(note, fake.answers)
+        ran = [entry for entry in session.attempts
+               if entry["outcome"].startswith("ran:")]
+        self.assertEqual(len(ran), va.MAX_TRY_BLOCKS)
+
+    def test_a_model_failure_saves_the_measured_reason(self):
+        result, fake, session = self.run_one("wage", fakes.Boom)
+        self.assertEqual(result["status"], "agent_failed")
+        self.assertIn("the model call failed", result["reason"])
+        self.assertIn("the gateway said no", result["reason"])
+
+
+class TestBoundary(AgentCase):
+    def test_a_planted_raw_value_reaches_no_answer_prompt_or_card(self):
+        """The two sentinels sit in data cells of columns no block
+        touches. Neither may appear in any tool answer, any turn text,
+        the card, or the saved file."""
+        result, fake, session = self.run_one("wage", fakes.HappyA)
+        self.assertEqual(result["status"], "pending_review")
+        saved = (Path(self.paths["cards_dir"]) / "wage.json") \
+            .read_text(encoding="utf-8")
+        for name, text in (
+                ("the tool answers", json.dumps(fake.answers)),
+                ("the turn texts", json.dumps(fake.turns)),
+                ("the card", json.dumps(result["card"])),
+                ("the saved card file", saved)):
+            self.assertNotIn("424242", text,
+                             f"the number sentinel leaked into {name}")
+            self.assertNotIn(fx.SENTINEL_TEXT, text,
+                             f"the string sentinel leaked into {name}")
+
+
+class TestRawValueBoundary(AgentCase):
+    """The enumeration boundary: a tool answer and a card field list a
+    column's values only when the column is a coded categorical. Free
+    text and continuous measurements stay behind the wall, and the
+    probing fake proves it end to end."""
+
+    def classified_session(self, variable: str = "wage"):
+        brief = brief_mod.build_brief(variable, self.paths)
+        session = va.VariableSession(brief, self.reader,
+                                     question_index=fx.QUESTION_INDEX)
+        answer = session.dispatch(
+            "submit_classification",
+            {"classification": fakes.wage_facts()})
+        self.assertIn('"case"', answer)
+        return session
+
+    def test_a_probing_fake_extracts_no_sentinel(self):
+        result, fake, session = self.run_one("wage", fakes.ProbesRaw)
+        self.assertEqual(result["status"], "pending_review")
+        saved = (Path(self.paths["cards_dir"]) / "wage.json") \
+            .read_text(encoding="utf-8")
+        for name, text in (
+                ("the tool answers", json.dumps(fake.answers)),
+                ("the turn texts", json.dumps(fake.turns)),
+                ("the card", json.dumps(result["card"])),
+                ("the saved card file", saved)):
+            self.assertNotIn("424242", text,
+                             f"the number sentinel leaked into {name}")
+            self.assertNotIn(fx.SENTINEL_TEXT, text,
+                             f"the string sentinel leaked into {name}")
+        # The probes were refused with the reasons named, and the good
+        # answer still landed.
+        joined = "\n".join(fake.answers)
+        self.assertIn("free text", joined)
+        self.assertIn("over the cap", joined)
+        self.assertIn("pay_note", joined)
+
+    def test_a_free_text_copy_withholds_the_categories(self):
+        session = self.classified_session()
+        answer = session.dispatch(
+            "try_block", {"stata_block": "gen cop_note = pay_note"})
+        self.assertNotIn(fx.SENTINEL_TEXT, answer)
+        found = json.loads(answer)["stats"]["cop_note"]
+        self.assertNotIn("by_category", found)
+        self.assertNotIn("labels", found)
+        withheld = found["categories_withheld"]
+        self.assertEqual(withheld["distinct_values"], 3)
+        self.assertIn("free text", withheld["reason"])
+        # The counts stay: n and missing are aggregates, not values.
+        self.assertEqual(found["n"], 60)
+
+    def test_a_crosstab_of_free_text_or_continuous_is_refused(self):
+        session = self.classified_session()
+        text_answer = session.dispatch("crosstab", {"a": "pay_note",
+                                                    "b": "pay_note"})
+        self.assertNotIn(fx.SENTINEL_TEXT, text_answer)
+        self.assertIn("refused", text_answer)
+        self.assertIn("free text", text_answer)
+        number_answer = session.dispatch("crosstab", {"a": "wage_amt",
+                                                      "b": "wage_amt"})
+        self.assertNotIn("424242", number_answer)
+        self.assertIn("refused", number_answer)
+        self.assertIn("over the cap", number_answer)
+        # Both refusals sit on the path of attempts, so the review can
+        # see that the agent tried a cross table and was refused.
+        refused = [entry for entry in session.attempts
+                   if entry["tool"] == "crosstab"
+                   and entry["outcome"].startswith("refused:")]
+        self.assertEqual(len(refused), 2)
+
+    def test_a_free_text_mapping_source_is_refused_with_the_fault(self):
+        session = self.classified_session()
+        session.dispatch("try_block", {"stata_block": fakes.WAGE_BLOCK})
+        answer = session.dispatch(
+            "submit_coding",
+            {"answer": fakes.wage_answer_free_text_source()})
+        self.assertTrue(answer.startswith("fault:"), answer)
+        self.assertIn("pay_note", answer)
+        self.assertIn("free text", answer)
+        self.assertNotIn(fx.SENTINEL_TEXT, answer)
+        self.assertIsNone(session.card)
+
+    def test_a_string_coded_categorical_still_enumerates(self):
+        session = self.classified_session()
+        answer = session.dispatch(
+            "try_block", {"stata_block": "gen paych = pay_code"})
+        found = json.loads(answer)["stats"]["paych"]
+        self.assertEqual(found["by_category"], {"1": 30, "2": 30})
+
+    def test_a_labeled_categorical_crosstab_still_works(self):
+        session = self.classified_session()
+        answer = session.dispatch("crosstab", {"a": "work1",
+                                               "b": "emp_nso"})
+        found = json.loads(answer)
+        self.assertEqual(found["both_nonmissing"], 60)
+        self.assertIn("table", found)
+
+
+class TestGiveUpPath(AgentCase):
+    def test_not_asked_facts_produce_the_case_d_card(self):
+        result, fake, session = self.run_one("contract", fakes.GivesUpD)
+        self.assertEqual(result["status"], "pending_review")
+        card = result["card"]
+        self.assertEqual(card["case"], "D")
+        self.assertIn("gen contract = .",
+                      card["logic"]["stata_block"])
+        self.assertEqual(card["numbers"]["engine"]["n"], 0)
+        self.assertEqual(card["numbers"]["engine"]["missing"], 60)
+        self.assertEqual(card["case_evidence"]["not_captured"]["searched"],
+                         ["D1"])
+        self.assertEqual(card["review"]["state"], "pending_review")
+
+
+class TestPurity(AgentCase):
+    def test_the_readers_cached_frame_is_unchanged(self):
+        before = self.reader.frame("persons.dta").copy(deep=True)
+        self.run_one("wage", fakes.HappyA)
+        pd.testing.assert_frame_equal(self.reader.frame("persons.dta"),
+                                      before)
+
+    def test_briefs_and_cards_land_under_work_harmonization(self):
+        result, fake, session = self.run_one("wage", fakes.HappyA)
+        brief_path = brief_mod.brief_path(self.paths, "wage")
+        card_path = Path(self.paths["cards_dir"]) / "wage.json"
+        for path in (brief_path, card_path):
+            self.assertTrue(path.is_file())
+            parts = path.parts
+            at = parts.index("Work")
+            self.assertEqual(parts[at + 1], "harmonization")
+
+    def test_the_result_paths_show_no_drive_alias(self):
+        durable = "/durable/gld-surveys"
+        with short_paths.shown_as(str(self.root), durable):
+            result, fake, session = self.run_one("wage", fakes.HappyA)
+        self.assertTrue(result["path"].startswith(durable),
+                        result["path"])
+        self.assertNotIn(str(self.root), result["path"])
+        self.assertNotIn(str(self.root), result["sentence"])
+
+
+class TestSessionGuards(AgentCase):
+    def test_code_before_classification_is_turned_back(self):
+        brief = brief_mod.build_brief("wage", self.paths)
+        session = va.VariableSession(brief, self.reader,
+                                     question_index=fx.QUESTION_INDEX)
+        answer = session.dispatch("try_block",
+                                  {"stata_block": fakes.WAGE_BLOCK})
+        self.assertIn("classify first", answer)
+        self.assertEqual(session.attempts, [])
+
+    def test_a_transform_on_case_d_is_a_classification_fault(self):
+        brief = brief_mod.build_brief("contract", self.paths)
+        session = va.VariableSession(brief, self.reader,
+                                     question_index=fx.QUESTION_INDEX)
+        obj = fakes.contract_facts()
+        obj["expected_transforms"] = [{"type": "imputation",
+                                       "why": "invented"}]
+        answer = session.dispatch("submit_classification",
+                                  {"classification": obj})
+        self.assertTrue(answer.startswith("fault:"))
+        self.assertIn("never carries a transform", answer)
+
+
+if __name__ == "__main__":
+    unittest.main()

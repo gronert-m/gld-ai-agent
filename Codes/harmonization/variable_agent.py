@@ -1,0 +1,1271 @@
+"""The bounded agent session that codes one GLD variable. Step 5.
+
+One fresh model session per variable, in the key-agent idiom: the model
+reasons, and code computes, verifies and never pre-selects. The input is
+one brief from brief.py. The session runs in two stages.
+
+Stage one, CLASSIFY. The agent submits the classification facts object.
+Code verifies the groundings (``classification.verify_facts`` against
+the inventory and the question index), derives the case
+(``classification.derive_case``) and checks VALID_PAIRS. A fault
+bounces back once with the named fault. A second fault ends the session
+and flags the variable for the person.
+
+Stage two, CODE. The agent iterates its Stata block through the engine
+with ``try_block`` and submits the coding answer. Code runs the block
+(``engine.run_coding`` on the assembled frame), fills numbers.engine
+(``engine.card_numbers``), and builds the card (``card.build_card``)
+with the duty tables. A duty refusal bounces back with the duty named,
+bounded by the same fault rule. An accepted card is saved with the
+review state ``pending_review``.
+
+The session is bounded by named budgets: model requests, turns, tool
+calls per turn, seconds, and one cap per tool. A variable is small, so
+the budgets are modest. The runner comes from the existing
+``build_runner`` convention (provider "company" only); the tests inject
+scripted fakes that drive ``dispatch`` directly, in the pattern of
+Codes/assembly/tests/agent_fakes.py.
+
+Every tool answers counts and metadata only. The statistics come from
+the engine's own allow-listed measures, and no raw data value enters a
+tool answer, a prompt text or a card field. A category enumeration is
+listed only for a coded categorical: at most MAX_ENUMERATED_VALUES
+distinct nonmissing values, each an integer code, a digit-like text,
+or a labeled value. For any other column, try_block withholds the
+enumeration and keeps the counts, crosstab refuses with the reason
+named, and submit_coding refuses a mapping source whose raw values
+would fill the card's category counts.
+
+The outcome, ``run_variable_agent``, returns and saves the card. The
+accepted card carries the facts object under ``provenance`` and the
+path of attempts, every ``try_block`` with its outcome in counts, so
+the review can show the whole argument. A session that ends without an
+accepted card saves a card with the state ``agent_failed`` and the
+measured reason: the budget, the second fault, or the model failure. It
+never saves nothing. The failed card lands in its own folder, beside
+the cards folder, because ``fidelity.load_cards`` reads every card in
+the cards folder and a failed card is not a finished card.
+
+The command line runs ONE variable behind a typed yes, in the pattern
+of the question-index encoder. The calls are BILLABLE.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+CODES = HERE.parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import brief as brief_mod  # noqa: E402
+import card as card_mod  # noqa: E402
+import classification  # noqa: E402
+import engine  # noqa: E402
+
+CLASSIFICATION_SCHEMA_PATH = HERE / "schemas" / "classification.schema.json"
+CODING_SCHEMA_PATH = HERE / "schemas" / "coding-answer.schema.json"
+
+# The budgets of one session. A variable is small, so they are modest.
+MAX_REQUESTS = 12
+MAX_TURNS = 6
+MAX_TOOL_CALLS_PER_TURN = 8
+MAX_SECONDS = 300.0
+# Two turns in a row with no tool call end the session: the next turn
+# buys the same silence at the same price.
+MAX_IDLE_TURNS = 2
+
+# The caps of the tools. read_question and read_page share one cap, as
+# the brief's system text promises the model.
+MAX_QUESTION_PULLS = 3
+MAX_TRY_BLOCKS = 6
+MAX_CROSSTABS = 4
+MAX_SEARCHES = 4
+MAX_MANUAL_READS = 2
+MAX_SEARCH_RESULTS = 10
+
+# A fault bounces back this many times. The next fault ends the session.
+FAULT_BOUNCES = 1
+
+# The review states this module writes.
+STATE_PENDING = "pending_review"
+STATE_FAILED = "agent_failed"
+
+# Where a failed card lands: beside the cards folder, never inside it,
+# because fidelity.load_cards checks every card in the cards folder.
+FAILED_DIRNAME = "failed"
+
+# A measured B1 agreement share and the submitted one compare within
+# this closeness.
+SHARE_TOLERANCE = 5e-4
+
+# The enumeration cap. A tool answer and a card field list a column's
+# distinct values only when the column is a coded categorical: at most
+# this many distinct nonmissing values, and every value an integer
+# code, a digit-like text, or a key of the column's value-label map.
+# Free text and continuous measurements stay behind this wall.
+MAX_ENUMERATED_VALUES = 40
+
+# A string value that is a code, not free text.
+_CODE_TEXT = re.compile(r"[+-]?\d+")
+
+# The system text is block 1 of the brief, identical for every variable
+# agent, so the runner and the brief carry one text.
+SYSTEM = brief_mod.SYSTEM_TEXT
+
+# The task rules the opening turn adds after the brief's six blocks.
+TASK_RULES = """\
+The rules of this session:
+
+1. Two stages. First submit_classification with the facts object; code
+   derives the case and answers it. Then iterate with try_block and
+   finish with submit_coding. No code runs before the facts are
+   accepted.
+2. The engine accepts a small Stata subset: gen and replace with if
+   qualifiers, the listed functions, merge m:1, the label commands, and
+   drop or keep of helper columns the block itself created. A line
+   outside the subset is refused with the line named. Fix the line and
+   try again; a refusal costs no fault.
+3. The flag rule: a flagged column needs its one-sentence reason in
+   flag_reasons. A flag never silences itself.
+4. The give-up rule: when you cannot ground a mapping, say so through
+   the not_asked or absent facts of submit_classification. Never invent
+   a mapping. A case D or F card codes gen <variable> = . with the
+   searched evidence, and that is a correct answer.
+"""
+
+
+def _durable(value: Any) -> str:
+    """A path or a sentence as text, never through a drive alias."""
+    readiness = str(CODES / "readiness")
+    if readiness not in sys.path:
+        sys.path.insert(0, readiness)
+    try:
+        import short_paths  # noqa: PLC0415
+    except ImportError:
+        return str(value)
+    return short_paths.durable_text(value)
+
+
+def _load_schema(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def enumeration_fault(series: Any, labeled: set[str]) -> str:
+    """Empty when the column's distinct values may be listed in a tool
+    answer or a card field; else the reason they may not.
+
+    ``labeled`` holds the column's value-label keys as code texts. The
+    check reads the engine's own column view (``engine._to_value``),
+    so a value counts as missing exactly where the engine counts it.
+    """
+    value = engine._to_value(series)
+    if value.kind == "num":
+        held = value.arr[~engine._is_missing(value.arr)]
+        distinct = np.unique(held)
+        if distinct.size > MAX_ENUMERATED_VALUES:
+            return (f"the column has {distinct.size} distinct values, "
+                    f"over the cap of {MAX_ENUMERATED_VALUES}")
+        for one in distinct:
+            if engine._code_text(float(one)) in labeled:
+                continue
+            if float(one).is_integer():
+                continue
+            return ("the values are continuous measurements, not "
+                    "integer codes")
+        return ""
+    texts = {text for text in value.arr if text != ""}
+    if len(texts) > MAX_ENUMERATED_VALUES:
+        return (f"the column has {len(texts)} distinct values, over "
+                f"the cap of {MAX_ENUMERATED_VALUES}")
+    for text in texts:
+        if text in labeled or _CODE_TEXT.fullmatch(text.strip()):
+            continue
+        return "the values are free text, not codes"
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# the tools, schema-forced
+# ---------------------------------------------------------------------------
+
+
+TOOL_SCHEMAS = [
+    {
+        "name": "submit_classification",
+        "description": (
+            "Stage one's answer: the classification facts object of "
+            "classification.schema.json. Code verifies every grounding "
+            "against the inventory and the question index, derives the "
+            "case letter, and checks the expected transforms against it. "
+            "The answer names the derived case, or the faults. A fault "
+            "bounces back once; a second fault ends the session."),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "classification": {
+                    "type": "object",
+                    "description": "the whole classification object: "
+                                   "variable, facts, expected_transforms, "
+                                   "sure, note"},
+            },
+            "required": ["classification"],
+        },
+    },
+    {
+        "name": "try_block",
+        "description": (
+            "Run one candidate Stata block through the engine on a "
+            "scratch copy of the frame. Returns the created and changed "
+            "columns with their counts, or the refusal with its line "
+            "named. Never a raw value. At most "
+            f"{MAX_TRY_BLOCKS} tries."),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "stata_block": {"type": "string",
+                                "description": "the candidate block"},
+            },
+            "required": ["stata_block"],
+        },
+    },
+    {
+        "name": "crosstab",
+        "description": (
+            "Cross two codings on the frame as the last try_block left "
+            "it, for the B1 provided-versus-rebuilt comparison and the I "
+            "twins duty. Returns counts, the agreement share and the "
+            "disagreeing cells, never a raw value. At most "
+            f"{MAX_CROSSTABS} calls."),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "a": {"type": "string", "description": "one variable"},
+                "b": {"type": "string", "description": "the other"},
+            },
+            "required": ["a", "b"],
+        },
+    },
+    {
+        "name": "read_question",
+        "description": (
+            "One entry of the question index, by its id. Shares a cap of "
+            f"{MAX_QUESTION_PULLS} calls with read_page."),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "the question id"},
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "read_page",
+        "description": (
+            "The question entries of one questionnaire page, with the "
+            "one-page PDF reference. Shares a cap of "
+            f"{MAX_QUESTION_PULLS} calls with read_question."),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "page": {"type": "integer", "description": "the page "
+                                                           "number"},
+            },
+            "required": ["page"],
+        },
+    },
+    {
+        "name": "search_variables",
+        "description": (
+            "A bounded lookup over the inventory's names and labels, "
+            f"metadata only. At most {MAX_SEARCH_RESULTS} rows per call "
+            f"and {MAX_SEARCHES} calls."),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "words": {"type": "array", "items": {"type": "string"},
+                          "description": "the words to look for"},
+            },
+            "required": ["words"],
+        },
+    },
+    {
+        "name": "read_manual",
+        "description": (
+            "The variable's GLD schema page, or one named section of it. "
+            f"At most {MAX_MANUAL_READS} calls."),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "section": {"type": "string",
+                            "description": "a section heading; empty for "
+                                           "the whole page"},
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "submit_coding",
+        "description": (
+            "Stage two's answer: the coding answer of "
+            "coding-answer.schema.json. Code runs the block, fills the "
+            "numbers, and builds the card with the duty tables. The "
+            "answer names the acceptance, or the refusal with the duty "
+            "named. A refusal bounces back once; a second ends the "
+            "session."),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "answer": {
+                    "type": "object",
+                    "description": "the whole coding answer: variable, "
+                                   "mapping, case_evidence, logic, "
+                                   "transforms, flag_reasons"},
+            },
+            "required": ["answer"],
+        },
+    },
+]
+
+
+# ---------------------------------------------------------------------------
+# the session
+# ---------------------------------------------------------------------------
+
+
+class VariableSession:
+    """One variable's work: the brief, the reader, the frame, the caps.
+
+    The session owns every rule the agent cannot be trusted with. It
+    verifies the classification's groundings, derives the case itself,
+    runs every block itself, measures every cross table itself, builds
+    the card through the duty tables, and counts every call against its
+    cap. It keeps the path of attempts, refused ones included.
+    """
+
+    def __init__(self, brief: dict, reader: Any, *,
+                 dataset: str | None = None,
+                 question_index: dict | None = None,
+                 crosswalks: list[str] | None = None,
+                 using: Any = None,
+                 clock=time.monotonic,
+                 max_try_blocks: int = MAX_TRY_BLOCKS,
+                 max_crosstabs: int = MAX_CROSSTABS,
+                 max_question_pulls: int = MAX_QUESTION_PULLS,
+                 max_searches: int = MAX_SEARCHES,
+                 max_manual_reads: int = MAX_MANUAL_READS,
+                 max_tool_calls_per_turn: int = MAX_TOOL_CALLS_PER_TURN
+                 ) -> None:
+        """``dataset`` is the file the block runs on; the default is the
+        dataset of the first candidate row. ``question_index`` is the
+        survey's whole index; the default is the brief's cited slice.
+        ``crosswalks`` is the merge allow-list, and ``using`` resolves a
+        merge path; both pass through to the engine."""
+        self.brief = brief
+        self.reader = reader
+        self.blocks = {str(block.get("name")): block
+                       for block in brief.get("blocks") or []}
+        self.variable = str(brief.get("variable") or "")
+        self.survey = str(brief.get("survey") or "")
+        self.section = str((self.blocks.get("candidates") or {})
+                           .get("section") or "")
+        context = (self.blocks.get("survey_context") or {}).get("content") \
+            or {}
+        self.legend: dict[str, str] = {
+            str(k): str(v) for k, v in (context.get("datasets") or {}).items()}
+        entry = (self.blocks.get("candidates") or {}).get("entry") or {}
+        rows = brief_mod._candidate_rows(entry)
+        if dataset is None:
+            for row in rows:
+                handle = str(row.get("dataset") or "")
+                if handle:
+                    dataset = self.legend.get(handle, handle)
+                    break
+        if dataset is None:
+            dataset = next(iter(self.legend.values()), "")
+        self.dataset = str(dataset)
+        self.index = question_index if question_index is not None else {
+            "document": ((self.blocks.get("evidence_pack") or {})
+                         .get("pages") or [{}])[0].get("document"),
+            "entries": (self.blocks.get("evidence_pack") or {})
+            .get("questions") or []}
+        self.crosswalks = crosswalks
+        self.using = using
+        self._clock = clock
+        self.started = clock()
+
+        # The inventory: names and labels of every dataset of the
+        # legend, metadata only. verify_facts and search_variables read
+        # it; nothing here holds a data value.
+        self.inventory_rows: list[dict[str, str]] = []
+        self.inventory_labels: dict[str, str] = {}
+        for handle, file_name in self.legend.items():
+            try:
+                pairs = reader.columns(file_name)
+            except FileNotFoundError:
+                continue
+            for name, label in pairs:
+                self.inventory_rows.append({"dataset": handle,
+                                            "variable": str(name),
+                                            "label": str(label or "")})
+                self.inventory_labels.setdefault(str(name), str(label or ""))
+
+        # The caps and the spend bookkeeping.
+        self.caps = {"try_block": int(max_try_blocks),
+                     "crosstab": int(max_crosstabs),
+                     "question_pulls": int(max_question_pulls),
+                     "search_variables": int(max_searches),
+                     "read_manual": int(max_manual_reads)}
+        self.max_tool_calls_per_turn = int(max_tool_calls_per_turn)
+        self.tool_counts = {name: 0 for name in self.caps}
+        self.tool_calls = 0
+        self.tool_calls_turn = 0
+        self.turns_used = 0
+
+        # The stages. classification and case fill at the end of stage
+        # one; card fills at the end of stage two; failed_reason ends
+        # the session early.
+        self.classification: dict | None = None
+        self.case: str | None = None
+        self.card: dict | None = None
+        self.failed_reason = ""
+        self.classify_faults = 0
+        self.coding_faults = 0
+
+        # The path of attempts, the key-agent idiom: every try_block and
+        # crosstab in order, with its outcome in counts.
+        self.attempts: list[dict[str, Any]] = []
+        # The last successful run's created and changed columns, so
+        # crosstab reads the frame as the last try_block left it.
+        self.last_columns = None
+        # The last successful run's labels map, so the boundary check
+        # knows which values the block itself labeled.
+        self.last_labels: dict | None = None
+        # The agreement shares the session measured, for the B1 duty.
+        self.measured_shares: list[float] = []
+
+    # -- small readings ------------------------------------------------------
+
+    def elapsed(self) -> float:
+        return self._clock() - self.started
+
+    def finished(self) -> bool:
+        return self.card is not None or bool(self.failed_reason)
+
+    def begin_turn(self) -> None:
+        self.tool_calls_turn = 0
+
+    def end_turn(self) -> None:
+        self.turns_used += 1
+
+    def spend(self) -> dict[str, Any]:
+        return {"turns": self.turns_used, "tool_calls": self.tool_calls,
+                "seconds": round(self.elapsed(), 2),
+                "tool_counts": dict(self.tool_counts),
+                "classify_faults": self.classify_faults,
+                "coding_faults": self.coding_faults}
+
+    def definition(self) -> str:
+        """The WHAT line: the canonical label of the GLD knowledge page,
+        or the variable name when the page carries none."""
+        text = str((self.blocks.get("gld_knowledge") or {}).get("text")
+                   or "")
+        for line in text.splitlines():
+            if line.strip().startswith("canonical_label:"):
+                found = line.split(":", 1)[1].strip().strip('"')
+                if found:
+                    return found
+        return self.variable
+
+    def _entries(self) -> list[dict]:
+        entries = self.index
+        if isinstance(entries, dict):
+            entries = entries.get("entries") or []
+        return [e for e in entries or () if isinstance(e, dict)]
+
+    def _record(self, tool: str, outcome: str,
+                code_lines: int | None = None) -> None:
+        entry: dict[str, Any] = {"attempt": len(self.attempts) + 1,
+                                 "tool": tool, "outcome": outcome}
+        if code_lines is not None:
+            entry["code_lines"] = int(code_lines)
+        self.attempts.append(entry)
+
+    # -- the fault rule ------------------------------------------------------
+
+    def _fault(self, stage: str, sentence: str) -> str:
+        """One fault of a stage: bounce once, end on the next one."""
+        if stage == "classify":
+            self.classify_faults += 1
+            count = self.classify_faults
+        else:
+            self.coding_faults += 1
+            count = self.coding_faults
+        if count > FAULT_BOUNCES:
+            self.failed_reason = ("the second fault ended the session: "
+                                  + sentence)
+            return ("fault: " + sentence + " The session has ended, and "
+                    "the variable is flagged for the person.")
+        return ("fault: " + sentence + " You may correct it once; a "
+                "second fault ends the session.")
+
+    def _budget_note(self, what: str, cap: int) -> str:
+        return f"the {what} budget of {cap} is spent"
+
+    def _capped(self, name: str, what: str) -> str | None:
+        """The budget answer when a tool's cap is spent, else None. A
+        call under the cap is counted here."""
+        if self.tool_counts[name] >= self.caps[name]:
+            return self._budget_note(what, self.caps[name]) + "."
+        self.tool_counts[name] += 1
+        return None
+
+    # -- stage one -----------------------------------------------------------
+
+    def submit_classification(self, obj: Any) -> str:
+        if self.classification is not None:
+            return ("the classification is already accepted; the session "
+                    "is in the coding stage.")
+        if not isinstance(obj, dict):
+            return self._fault("classify", "the classification must be "
+                                           "one JSON object.")
+        import jsonschema  # noqa: PLC0415
+
+        try:
+            jsonschema.validate(obj, _load_schema(CLASSIFICATION_SCHEMA_PATH))
+        except jsonschema.ValidationError as exc:
+            where = ".".join(str(p) for p in exc.absolute_path) \
+                or "classification"
+            return self._fault("classify",
+                               "the classification does not fit "
+                               f"classification.schema.json at {where}: "
+                               f"{exc.message}.")
+        if str(obj.get("variable")) != self.variable:
+            return self._fault("classify",
+                               f"the classification names the variable "
+                               f"{obj.get('variable')!r}, and this session "
+                               f"codes {self.variable}.")
+        facts = obj.get("facts") or {}
+        try:
+            classification.verify_facts(facts, self.index,
+                                        self.inventory_labels)
+            case = classification.derive_case(facts)
+            classification.check_transforms_allowed(
+                case, obj.get("expected_transforms") or [])
+        except ValueError as exc:
+            return self._fault("classify", str(exc))
+        self.classification = obj
+        self.case = case
+        return json.dumps({
+            "case": case,
+            "sentence": (f"the facts are verified and the case is {case}. "
+                         "Now iterate the Stata block with try_block and "
+                         "finish with submit_coding.")})
+
+    # -- the enumeration boundary --------------------------------------------
+
+    def _labeled_keys(self, column: str) -> set[str]:
+        """The value-label keys of one column as code texts: the
+        file's own labels plus the labels the last run defined."""
+        held: set[str] = set()
+        try:
+            file_map = (self.reader.value_labels(self.dataset) or {}) \
+                .get(column) or {}
+        except (FileNotFoundError, AttributeError):
+            file_map = {}
+        run = self.last_labels or {}
+        run_name = (run.get("values") or {}).get(column)
+        run_map = (run.get("definitions") or {}).get(run_name) or {} \
+            if run_name else {}
+        for mapping in (file_map, run_map):
+            for code in mapping:
+                try:
+                    held.add(engine._code_text(float(code)))
+                except (TypeError, ValueError):
+                    held.add(str(code))
+        return held
+
+    def _column_fault(self, frame, column: str) -> str:
+        """Empty when the column's values may be listed; else the
+        reason. A column the frame does not hold answers empty, so the
+        engine names its own missing-column refusal."""
+        if column not in frame.columns:
+            return ""
+        return enumeration_fault(frame[column], self._labeled_keys(column))
+
+    def _stats_for_answer(self, name: str, found: dict,
+                          columns) -> dict:
+        """One stats entry as the tool answer may carry it: the
+        category enumeration is withheld, with the reason, when the
+        column is not a coded categorical. The counts stay."""
+        if not isinstance(found, dict) or "by_category" not in found:
+            return found
+        why = ""
+        if columns is not None and name in columns.columns:
+            why = enumeration_fault(columns[name],
+                                    self._labeled_keys(name))
+        if not why:
+            return found
+        held = {key: value for key, value in found.items()
+                if key not in ("by_category", "labels")}
+        held["categories_withheld"] = {
+            "distinct_values": len(found.get("by_category") or {}),
+            "reason": why}
+        return held
+
+    # -- stage two: the iteration loop --------------------------------------
+
+    def _run_block(self, block: str) -> dict[str, Any]:
+        using = self.using
+        if using is None:
+            def using(name: str):
+                return self.reader.frame(name)
+        return engine.run_coding(self.reader, self.dataset, block,
+                                 using=using, inventory=self.crosswalks)
+
+    def _count_lines(self, block: str) -> int:
+        try:
+            return len(engine.code_lines(block))
+        except engine.Refusal:
+            return len([line for line in str(block).splitlines()
+                        if line.strip()])
+
+    def try_block(self, block: Any) -> str:
+        if self.case is None:
+            return ("classify first: submit the classification facts "
+                    "object before any code runs.")
+        block = str(block or "")
+        note = self._capped("try_block", "try_block")
+        if note:
+            self._record("try_block", "not run: " + note,
+                         self._count_lines(block))
+            return note
+        try:
+            run = self._run_block(block)
+        except engine.Refusal as refusal:
+            run = {"refusal": refusal.sentence, "columns_created": [],
+                   "columns_changed": [], "stats": {}}
+        lines = self._count_lines(block)
+        if run["refusal"]:
+            self._record("try_block", "refused: " + run["refusal"], lines)
+            return json.dumps({"refusal": run["refusal"]})
+        self.last_columns = run["columns"]
+        self.last_labels = run["labels"]
+        made = run["stats"].get(self.variable) \
+            or next(iter(run["stats"].values()), {})
+        outcome = ("ran: created " + ", ".join(run["columns_created"])
+                   + (", changed " + ", ".join(run["columns_changed"])
+                      if run["columns_changed"] else "")
+                   + f"; n {made.get('n', 0)}, missing "
+                   f"{made.get('missing', 0)}")
+        self._record("try_block", outcome, lines)
+        safe = {name: self._stats_for_answer(name, found, run["columns"])
+                for name, found in run["stats"].items()}
+        return json.dumps({"columns_created": run["columns_created"],
+                           "columns_changed": run["columns_changed"],
+                           "stats": safe}, default=str)
+
+    def _measure_frame(self):
+        """The frame as the last try_block left it: the base frame with
+        the run's created and changed columns overlaid, on a copy. The
+        reader's cached frame never changes."""
+        base = self.reader.frame(self.dataset).copy(deep=True)
+        if self.last_columns is not None:
+            for name in self.last_columns.columns:
+                base[name] = self.last_columns[name].to_numpy(copy=True)
+        return base
+
+    def crosstab(self, a: Any, b: Any) -> str:
+        if self.case is None:
+            return ("classify first: submit the classification facts "
+                    "object before any code runs.")
+        note = self._capped("crosstab", "crosstab")
+        if note:
+            self._record("crosstab", "not run: " + note)
+            return note
+        frame = self._measure_frame()
+        for name in (str(a), str(b)):
+            why = self._column_fault(frame, name)
+            if why:
+                sentence = (f"the crosstab of {name} is refused: "
+                            f"{why}.")
+                self._record("crosstab", "refused: " + sentence)
+                return sentence
+        try:
+            found = engine.crosstab(frame, str(a), str(b))
+        except engine.Refusal as refusal:
+            self._record("crosstab", "refused: " + refusal.sentence)
+            return refusal.sentence
+        share = found.get("agreement_share")
+        if share is not None:
+            self.measured_shares.append(float(share))
+        self._record("crosstab",
+                     f"{a} x {b}: both nonmissing "
+                     f"{found['both_nonmissing']}, equal "
+                     f"{found['equal_rows']}, agreement_share {share}")
+        return json.dumps(found, default=str)
+
+    # -- the pull tools ------------------------------------------------------
+
+    def read_question(self, question_id: Any) -> str:
+        note = self._capped("question_pulls", "read_question and read_page")
+        if note:
+            return note
+        wanted = str(question_id or "")
+        for entry in self._entries():
+            if str(entry.get("id")) == wanted:
+                return json.dumps(entry, default=str)
+        return f"the question {wanted} is not in the question index."
+
+    def read_page(self, page: Any) -> str:
+        note = self._capped("question_pulls", "read_question and read_page")
+        if note:
+            return note
+        try:
+            number = int(page)
+        except (TypeError, ValueError):
+            return f"{page!r} is not a page number."
+        entries = [entry for entry in self._entries()
+                   if entry.get("page") == number]
+        document = self.index.get("document") \
+            if isinstance(self.index, dict) else None
+        return json.dumps({"document": document, "page": number,
+                           "entries": entries}, default=str)
+
+    def search_variables(self, words: Any) -> str:
+        note = self._capped("search_variables", "search_variables")
+        if note:
+            return note
+        if isinstance(words, str):
+            words = words.split()
+        terms = [str(word).casefold() for word in words or [] if str(word)]
+        if not terms:
+            return "search_variables needs at least one word."
+        hits = []
+        for row in self.inventory_rows:
+            text = (row["variable"] + " " + row["label"]).casefold()
+            if any(term in text for term in terms):
+                hits.append(row)
+            if len(hits) >= MAX_SEARCH_RESULTS:
+                break
+        return json.dumps({"matches": hits, "shown": len(hits)})
+
+    def read_manual(self, section: Any = None) -> str:
+        note = self._capped("read_manual", "read_manual")
+        if note:
+            return note
+        text = str((self.blocks.get("gld_knowledge") or {}).get("text")
+                   or "")
+        wanted = str(section or "").strip()
+        if not wanted:
+            return text
+        lines = text.splitlines()
+        held: list[str] = []
+        inside = False
+        for line in lines:
+            if line.startswith("#"):
+                inside = line.lstrip("#").strip().casefold() \
+                    == wanted.casefold()
+                if inside:
+                    held.append(line)
+                continue
+            if inside:
+                held.append(line)
+        if held:
+            return "\n".join(held)
+        return f"the page has no section named {wanted}."
+
+    # -- stage two: the answer ----------------------------------------------
+
+    def submit_coding(self, answer: Any) -> str:
+        if self.card is not None:
+            return "the card is already accepted."
+        if self.case is None:
+            return ("classify first: submit the classification facts "
+                    "object before the coding answer.")
+        if not isinstance(answer, dict):
+            return self._fault("code", "the coding answer must be one "
+                                       "JSON object.")
+        import jsonschema  # noqa: PLC0415
+
+        try:
+            jsonschema.validate(answer, _load_schema(CODING_SCHEMA_PATH))
+        except jsonschema.ValidationError as exc:
+            where = ".".join(str(p) for p in exc.absolute_path) or "answer"
+            return self._fault("code",
+                               "the coding answer does not fit "
+                               f"coding-answer.schema.json at {where}: "
+                               f"{exc.message}.")
+        if str(answer.get("variable")) != self.variable:
+            return self._fault("code",
+                               f"the coding answer names the variable "
+                               f"{answer.get('variable')!r}, and this "
+                               f"session codes {self.variable}.")
+
+        expected = sorted(t.get("type")
+                          for t in (self.classification or {})
+                          .get("expected_transforms") or [])
+        given = sorted(t.get("type")
+                       for t in answer.get("transforms") or [])
+        if expected != given:
+            return self._fault("code",
+                               "the coding answer's transforms name the "
+                               f"types {given or 'none'}, and the "
+                               "classification expected "
+                               f"{expected or 'none'}.")
+
+        block = str((answer.get("logic") or {}).get("stata_block") or "")
+        run = self._run_block(block)
+        lines = self._count_lines(block)
+        if run["refusal"]:
+            self._record("try_block",
+                         "refused at submit: " + run["refusal"], lines)
+            return self._fault("code", "the engine refuses the block: "
+                               + run["refusal"])
+        if self.variable not in run["columns_created"]:
+            self._record("try_block",
+                         "ran at submit, but the block does not create "
+                         f"{self.variable}", lines)
+            return self._fault("code", "the block does not create the "
+                                       f"variable {self.variable}.")
+        self.last_columns = run["columns"]
+        self.last_labels = run["labels"]
+        frame = self._measure_frame()
+        fault = self._mapping_fault(answer, frame)
+        if fault:
+            return self._fault("code", fault)
+        numbers = engine.card_numbers(answer, frame,
+                                      labels=run["labels"])
+
+        if self.case == "B1":
+            fault = self._comparison_fault(answer)
+            if fault:
+                return self._fault("code", fault)
+
+        try:
+            card = card_mod.build_card(
+                survey=self.survey, section=self.section,
+                variable=self.variable, definition=self.definition(),
+                case=self.case,
+                transforms=answer.get("transforms") or [],
+                mapping=answer.get("mapping") or {},
+                case_evidence=answer.get("case_evidence") or {},
+                logic=answer.get("logic") or {},
+                numbers=numbers,
+                review={"state": STATE_PENDING, "history": [],
+                        "approved_by": None, "approved_at": None})
+        except ValueError as exc:
+            return self._fault("code", str(exc))
+        made = numbers["engine"]
+        self._record("try_block",
+                     f"accepted: n {made['n']}, missing {made['missing']}",
+                     lines)
+        card["provenance"] = {"facts": self.classification,
+                              "case_derived": self.case,
+                              "attempts": list(self.attempts),
+                              "spend": self.spend()}
+        self.card = card
+        return json.dumps({"accepted": True, "case": self.case,
+                           "n": made["n"], "missing": made["missing"],
+                           "sentence": "the card is accepted and waits "
+                                       "for the person's review."})
+
+    def _mapping_fault(self, answer: dict, frame) -> str:
+        """The boundary check of the card's category counts.
+
+        ``engine.card_numbers`` fills ``numbers.engine.by_category``
+        from the first mapping source present in the frame when the
+        answer maps responses. That source must be a coded
+        categorical, or the card would carry raw values. The check
+        mirrors the engine's own pick of the source."""
+        if not ((answer.get("logic") or {}).get("response_map") or []):
+            return ""
+        for source in (answer.get("mapping") or {}).get("sources") or []:
+            name = str(source.get("variable") or "")
+            if not name or name not in frame.columns:
+                continue
+            why = self._column_fault(frame, name)
+            if why:
+                return (f"the mapping names the source {name}, and the "
+                        "card cannot enumerate its raw values: "
+                        f"{why}.")
+            return ""
+        return ""
+
+    def _comparison_fault(self, answer: dict) -> str:
+        """The B1 duty the session itself verifies: the cross table was
+        measured here, and the submitted share is a measured share."""
+        comparison = (answer.get("case_evidence") or {}) \
+            .get("comparison") or {}
+        if not self.measured_shares:
+            return ("the case B1 card owes the provided-versus-rebuilt "
+                    "comparison, and this session measured no cross "
+                    "table: call crosstab before submit_coding.")
+        share = comparison.get("agreement_share")
+        if share is None:
+            return ""  # build_card refuses the missing field itself.
+        if not any(abs(float(share) - measured) <= SHARE_TOLERANCE
+                   for measured in self.measured_shares):
+            return ("the case B1 card owes the measured agreement share: "
+                    f"the answer says {share}, and the session measured "
+                    + ", ".join(f"{m:.4f}" for m in self.measured_shares)
+                    + ".")
+        return ""
+
+    # -- the dispatch --------------------------------------------------------
+
+    def dispatch(self, name: str, args: dict) -> str:
+        self.tool_calls += 1
+        self.tool_calls_turn += 1
+        if self.failed_reason:
+            return ("the session has ended: " + self.failed_reason)
+        if self.tool_calls_turn > self.max_tool_calls_per_turn:
+            return self._budget_note("tool calls per turn",
+                                     self.max_tool_calls_per_turn) + "."
+        try:
+            args = args or {}
+            if name == "submit_classification":
+                return self.submit_classification(
+                    args.get("classification", args))
+            if name == "try_block":
+                return self.try_block(args.get("stata_block"))
+            if name == "crosstab":
+                return self.crosstab(args.get("a"), args.get("b"))
+            if name == "read_question":
+                return self.read_question(args.get("id"))
+            if name == "read_page":
+                return self.read_page(args.get("page"))
+            if name == "search_variables":
+                return self.search_variables(args.get("words"))
+            if name == "read_manual":
+                return self.read_manual(args.get("section"))
+            if name == "submit_coding":
+                return self.submit_coding(args.get("answer", args))
+            return f"unknown tool: {name}"
+        except Exception as exc:  # noqa: BLE001 - surfaced, never a crash
+            return f"tool {name} failed: {type(exc).__name__}: {exc}"
+
+
+# ---------------------------------------------------------------------------
+# the prompts
+# ---------------------------------------------------------------------------
+
+
+def opening_text(brief: dict) -> str:
+    """The opening turn: blocks 2 to 6 of the brief as text, the page
+    references as read_page pointers, then the task rules. Block 1 is
+    the runner's system text and is not repeated."""
+    parts = brief_mod.prompt_parts(brief)
+    held: list[str] = []
+    for part in parts:
+        if part.get("block") == "system":
+            continue
+        if part.get("type") == "text":
+            held.append(f"[{part.get('block')}]\n{part.get('text') or ''}")
+        elif part.get("type") == "input_file":
+            held.append(f"[page image] {part.get('document')} page "
+                        f"{part.get('page')} - pull it with "
+                        f"read_page({part.get('page')}).")
+    held.append(TASK_RULES)
+    return "\n\n".join(held)
+
+
+def stage_note(session: VariableSession) -> str:
+    """What a later turn tells the model, by the stage it is in."""
+    if session.case is None:
+        return ("Continue. Submit the classification facts object with "
+                "submit_classification.")
+    return (f"Continue. The case is {session.case}. Iterate with "
+            "try_block and finish with submit_coding.")
+
+
+# ---------------------------------------------------------------------------
+# the runner and the outcome
+# ---------------------------------------------------------------------------
+
+
+def build_runner(provider: str, tools, dispatch):
+    """The chat runner, from the readiness chat's own builder.
+
+    Imported here so the tests, which inject a fake runner, never import
+    an SDK or reach a network.
+    """
+    readiness = str(CODES / "readiness")
+    if readiness not in sys.path:
+        sys.path.insert(0, readiness)
+    import readiness_chat  # noqa: PLC0415
+
+    readiness_chat.assert_no_gated_tools(tools)
+    return readiness_chat.build_runner(provider, SYSTEM, tools, dispatch)
+
+
+def _requests_of(runner) -> int:
+    try:
+        return int(runner.request_count())
+    except Exception:  # noqa: BLE001 - a fake runner need not count
+        return 0
+
+
+def failed_card(session: VariableSession, reason: str) -> dict[str, Any]:
+    """The card of a session that ends without an accepted card: the
+    state agent_failed and the measured reason, never nothing."""
+    return {"survey": session.survey, "section": session.section,
+            "variable": session.variable,
+            "review": {"state": STATE_FAILED, "history": [],
+                       "approved_by": None, "approved_at": None},
+            "reason": reason,
+            "provenance": {"facts": session.classification,
+                           "case_derived": session.case,
+                           "attempts": list(session.attempts),
+                           "spend": session.spend()}}
+
+
+def run_variable_agent(brief: dict, reader: Any, runner, *,
+                       session: VariableSession | None = None,
+                       cards_dir: Path | str | None = None,
+                       failed_dir: Path | str | None = None,
+                       max_requests: int = MAX_REQUESTS,
+                       max_turns: int = MAX_TURNS,
+                       max_seconds: float = MAX_SECONDS
+                       ) -> dict[str, Any]:
+    """One bounded session for one variable. Returns and saves the card.
+
+    ``session`` exists for the tests, which build it first so a scripted
+    fake can drive its dispatch; the default builds a fresh one from the
+    brief and the reader. ``cards_dir`` receives an accepted card as
+    ``<variable>.json``; ``failed_dir`` receives a failed one, and its
+    default is the folder ``failed`` beside ``cards_dir``. With no
+    ``cards_dir`` nothing is written and the result says so.
+
+    A model failure, a spent budget, two idle turns and a second fault
+    all end the session the same way: a card with the state agent_failed
+    and the measured reason.
+    """
+    if session is None:
+        session = VariableSession(brief, reader)
+    base_requests = _requests_of(runner)
+
+    def budget_spent() -> str:
+        if session.turns_used >= max_turns:
+            return session._budget_note("turn", max_turns)
+        if _requests_of(runner) - base_requests >= max_requests:
+            return session._budget_note("model request", max_requests)
+        if session.elapsed() >= max_seconds:
+            return (f"the time budget of {int(max_seconds)} seconds is "
+                    "spent")
+        return ""
+
+    reason = ""
+    idle = 0
+    first = True
+    while not session.finished():
+        why = budget_spent()
+        if why:
+            reason = why
+            break
+        text = opening_text(brief) if first else stage_note(session)
+        first = False
+        before = session.tool_calls
+        session.begin_turn()
+        try:
+            runner.run_turn(text)
+        except Exception as exc:  # noqa: BLE001 - measured, never a crash
+            session.end_turn()
+            reason = f"the model call failed: {type(exc).__name__}: {exc}"
+            break
+        session.end_turn()
+        if session.tool_calls == before:
+            idle += 1
+            if idle >= MAX_IDLE_TURNS:
+                reason = "the agent stopped calling tools"
+                break
+        else:
+            idle = 0
+
+    result: dict[str, Any] = {
+        "variable": session.variable,
+        "survey": session.survey,
+        "requests": _requests_of(runner) - base_requests,
+        "spend": session.spend(),
+    }
+    if session.card is not None:
+        card = session.card
+        result["status"] = STATE_PENDING
+        result["card"] = card
+        if cards_dir is not None:
+            import fidelity  # noqa: PLC0415
+
+            path = fidelity.save_card(card, cards_dir)
+            result["path"] = _durable(str(path))
+        result["sentence"] = _durable(
+            f"{session.variable}: the card is saved pending review"
+            + (f" at {result.get('path')}" if result.get("path") else "")
+            + ".")
+        return result
+
+    reason = session.failed_reason or reason or "the session ended " \
+        "without an accepted card"
+    card = failed_card(session, reason)
+    result["status"] = STATE_FAILED
+    result["reason"] = reason
+    result["card"] = card
+    if cards_dir is not None:
+        folder = Path(failed_dir) if failed_dir is not None \
+            else Path(cards_dir).parent / FAILED_DIRNAME
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{session.variable}.json"
+        path.write_text(json.dumps(card, indent=2, default=str) + "\n",
+                        encoding="utf-8")
+        result["path"] = _durable(str(path))
+    result["sentence"] = _durable(
+        f"{session.variable}: the agent failed ({reason})"
+        + (f"; the card is at {result.get('path')}"
+           if result.get("path") else "") + ".")
+    return result
+
+
+# ---------------------------------------------------------------------------
+# the command line: one variable, behind a typed yes
+# ---------------------------------------------------------------------------
+
+
+def _ui():
+    readiness = str(CODES / "readiness")
+    if readiness not in sys.path:
+        sys.path.insert(0, readiness)
+    import ui  # noqa: PLC0415
+
+    return ui
+
+
+def consent_lines(variable: str, survey_id: str) -> list[str]:
+    """What the person reads before the step spends anything."""
+    return [
+        "This step runs one variable agent on the World Bank gateway "
+        "and the calls are BILLABLE.", "",
+        f"  Survey: {survey_id}",
+        f"  Variable: {variable}",
+        f"  Budget: at most {MAX_REQUESTS} model requests, {MAX_TURNS} "
+        f"turns, {int(MAX_SECONDS)} seconds.",
+        "  The model reads the brief: metadata, counts and the cited "
+        "question entries.",
+        "  No data row is sent. Every number on the card comes from the "
+        "engine.", "",
+        "  The output is one card, pending review, under "
+        "Work/harmonization/cards.",
+        "  A failed session writes the failure card under "
+        "Work/harmonization/failed.",
+    ]
+
+
+def run_step(survey_dir: Path | str, variable: str, *,
+             gld_schema: Path | str, candidates: Path | str,
+             run_flag: bool | None = None, runner=None,
+             ask=None) -> dict[str, Any]:
+    """The whole step for one variable, for the laptop trial.
+
+    ``run_flag`` carries the command line: None asks the person for the
+    typed yes, True is the consent of a run with no person, and False
+    refuses and makes no call. ``runner`` and ``ask`` exist for the
+    tests; the command line passes neither.
+    """
+    survey = Path(survey_dir)
+    work = survey / "Work" / "harmonization"
+    paths = {"gld_schema": Path(gld_schema),
+             "survey_context": work / "survey_context.json",
+             "candidates": Path(candidates),
+             "question_index": work / "question_index.json",
+             "data_dir": survey / "Data" / "Stata",
+             "cards_dir": work / "cards",
+             "briefs": work / "briefs"}
+
+    if run_flag is False:
+        return {"status": "refused",
+                "sentence": "--no-run was given: no model call was made."}
+    lines = consent_lines(variable, survey.name)
+    if run_flag is None:
+        ui = _ui()
+        _on = str(CODES / "readiness")
+        if _on not in sys.path:
+            sys.path.insert(0, _on)
+        from run_readiness import CONSENT_CONTRACT  # noqa: PLC0415
+
+        ui.confirm_panel("billable model calls: run the variable agent",
+                         [*lines, "", CONSENT_CONTRACT])
+        try:
+            answer = (ask or ui.ask)("  Type yes to run the variable "
+                                     "agent: ")
+        except EOFError:
+            answer = ""
+        if not ui.is_yes(answer):
+            return {"status": "declined", "sentence":
+                    "not confirmed. No model call was made."}
+    else:
+        for line in lines:
+            print("   " + line)
+        print("   --run was given, and that is the consent.")
+
+    brief = brief_mod.build_brief(variable, paths)
+    assembly = str(CODES / "assembly")
+    if assembly not in sys.path:
+        sys.path.insert(0, assembly)
+    import key_tools  # noqa: PLC0415
+
+    reader = key_tools.DatasetReader(paths["data_dir"])
+    index = json.loads(Path(paths["question_index"])
+                       .read_text(encoding="utf-8"))
+    session = VariableSession(brief, reader, question_index=index)
+    if runner is None:
+        runner = build_runner("company", TOOL_SCHEMAS, session.dispatch)
+    result = run_variable_agent(brief, reader, runner, session=session,
+                                cards_dir=paths["cards_dir"])
+    result["consent"] = lines
+    return result
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("survey_dir", type=Path,
+                        help="the survey folder")
+    parser.add_argument("variable", help="the one GLD variable to code")
+    parser.add_argument("--gld-schema", type=Path, required=True,
+                        help="the GLD Schema folder with the VAR pages")
+    parser.add_argument("--candidates", type=Path, required=True,
+                        help="the section's candidates file")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--run", dest="run", action="store_true",
+                       default=None,
+                       help="the consent for a run with no person; the "
+                            "calls are billable")
+    group.add_argument("--no-run", dest="run", action="store_false",
+                       help="refuse and exit; no model call is made")
+    args = parser.parse_args()
+
+    if args.run is not False:
+        readiness = str(CODES / "readiness")
+        if readiness not in sys.path:
+            sys.path.insert(0, readiness)
+        import wb_auth  # noqa: PLC0415
+
+        if not wb_auth.team_name():
+            sys.exit(wb_auth.NO_TEAM_SENTENCE)
+
+    result = run_step(args.survey_dir, args.variable,
+                      gld_schema=args.gld_schema,
+                      candidates=args.candidates, run_flag=args.run)
+    if result.get("sentence"):
+        print(result["sentence"])
+    if result.get("status") in ("refused", "declined", STATE_FAILED):
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

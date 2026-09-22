@@ -325,12 +325,37 @@
         }
       }
     },
+    "provenance": {
+      "type": "object",
+      "description": "How the agent session argued the card: the verified classification facts object, the derived case, the path of attempts with each outcome in counts, and what the session spent. Code writes it; the agent never does.",
+      "additionalProperties": false,
+      "required": ["facts", "case_derived", "attempts", "spend"],
+      "properties": {
+        "facts": {"type": "object", "description": "The classification object the session verified, as submitted."},
+        "case_derived": {"type": "string"},
+        "attempts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["attempt", "tool", "outcome"],
+            "properties": {
+              "attempt": {"type": "integer", "minimum": 1},
+              "tool": {"type": "string"},
+              "code_lines": {"type": "integer", "minimum": 0},
+              "outcome": {"type": "string", "description": "What happened, in counts, never a raw value."}
+            }
+          }
+        },
+        "spend": {"type": "object"}
+      }
+    },
     "review": {
       "type": "object",
       "additionalProperties": false,
       "required": ["state", "history", "approved_by", "approved_at"],
       "properties": {
-        "state": {"enum": ["pending", "approved", "skipped", "blocked"]},
+        "state": {"enum": ["pending", "pending_review", "approved", "skipped", "blocked", "agent_failed"]},
         "history": {"type": "array"},
         "approved_by": {"type": ["string", "null"]},
         "approved_at": {"type": ["string", "null"]}

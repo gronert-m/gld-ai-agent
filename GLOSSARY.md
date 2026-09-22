@@ -565,9 +565,8 @@ fact. Frozen in `classification.schema.json`.
 
 **Coding answer.** The object a variable agent returns to fill the
 card: the mapping with its evidence, the case evidence, the logic
-block, and the agent's own doubt notes. Frozen in
-`coding-answer.schema.json`. No agent exists yet; the schema is the
-contract.
+block, the transform entries, and the agent's own doubt notes. Frozen
+in `coding-answer.schema.json`.
 
 **Duty table.** The rule tables the card checker reads: one row per
 source case and one row per transform type, each naming the evidence
@@ -601,6 +600,49 @@ person fills it. Written by a free pass over prep-2's outputs.
 datasets the classification marked as lookups, crosswalks or
 aggregate tables, each with its key columns and its measured key
 status. Written by a free pass over prep-2's outputs.
+
+## The variable agent
+
+**Variable agent.** One fresh, bounded model session per GLD variable
+(`Codes/harmonization/variable_agent.py`). Its input is one brief. It
+runs in two stages: it classifies first, then it codes. The model
+reasons; code verifies every grounding, derives the case, runs every
+block, and builds the card. An accepted card waits for the person with
+the review state `pending_review`.
+
+**Fault bounce.** What happens when the session refuses an agent's
+answer: the answer comes back once with the fault named, and the agent
+may correct it. A second fault in the same stage ends the session and
+flags the variable for the person.
+
+**Path of attempts.** The record of everything the agent tried, in
+order: every block run with its outcome in counts, refused tries
+included, and every cross table measured. It is stored on the card
+under `provenance`, beside the verified facts object, so the review
+can show the whole argument.
+
+**Give-up rule.** An agent that cannot ground a mapping says so
+through the not-asked or absent facts of its classification. It never
+invents a mapping. The result is a case D or F card whose code is
+`gen <variable> = .` with the searched evidence, and that is a correct
+answer.
+
+**Enumeration boundary.** The rule that a tool answer and a card
+field list a column's distinct values only when the column is a coded
+categorical: at most `MAX_ENUMERATED_VALUES` (40) distinct nonmissing
+values, each an integer code, a digit-like text, or a key of the
+column's value-label map. Free text and continuous measurements stay
+behind the wall: `try_block` withholds the enumeration and keeps the
+counts, `crosstab` refuses with the reason named, and `submit_coding`
+refuses a mapping source that would fill the card's category counts
+with raw values.
+
+**Failed card.** The card a session saves when it ends without an
+accepted card: the review state `agent_failed`, the measured reason
+(the budget, the second fault, or the model failure), and the path of
+attempts. It lands in `Work/harmonization/failed/`, beside the cards
+folder and never inside it, because the fidelity run reads every card
+in the cards folder. A session never saves nothing.
 
 ## The execution engine
 
