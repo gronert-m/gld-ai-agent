@@ -17,6 +17,47 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-22: The execution engine
+
+**Commit:** (stamped at the push)
+
+**What changed.** The harmonization block gains its **execution
+engine**, `Codes/harmonization/engine.py`, all pure code with no
+model and no network. The AI never computes; this engine does. It
+executes the card's own Stata block through a strict interpreter of a
+small **Stata subset** over pandas, so one block is the single source
+of truth: it runs in Python today and in real Stata at the step 4
+fidelity run. The engine also computes the numbers the duties need:
+`stats` (counts, the missing split with the extended codes, the
+categories joined with the labels, min, max and mean, weighted or
+not), `crosstab` (the agreement share and the who-differs cells for
+the B1 and twins duties), `sensitivity` (the **three-point
+sensitivity** of an imputation), `universe_counts` (rows inside and
+outside a universe line), `run_coding` (the safe wrapper over a
+dataset reader) and `card_numbers` (fills the card's engine numbers,
+ready for the step 5 variable agent).
+
+**Why.** The card can only be trusted if its numbers come from the
+code that will ship. Running the Stata block itself, with Stata's own
+semantics, removes the translation step where an error could hide.
+The **missing sorts high** rule, missing-as-true logic, float storage
+of the default `gen` and half-up rounding are copied exactly, and the
+**Stata agreement test** proves it against real Stata on this
+machine, number for number. A line outside the subset is refused with
+a plain sentence naming the line; a command that would drop rows is
+always refused, because variable coding must never change the row
+set.
+
+**What you will see.** Nothing on screen yet: the engine is a
+library. New tests live in `Codes/harmonization/tests`
+(`test_engine_semantics.py`, `test_engine_numbers.py`,
+`test_engine_stata_agreement.py` with its shared fixtures in
+`engine_fixtures.py`). The agreement test runs only where Stata is
+installed. New terms are defined in [GLOSSARY.md](GLOSSARY.md) under
+"The execution engine".
+
+---
+
 ## 2026-09-22: The variable card, the classification and the brief builder
 
 **Commit:** [e5ce9a5](https://github.com/gronert-m/gld-ai-agent/commit/e5ce9a5)
