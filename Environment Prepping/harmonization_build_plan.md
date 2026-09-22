@@ -56,12 +56,16 @@ pass.
    compares number for number and stamps numbers.stata_agrees, with
    the diffs on a false. Saves nothing; the lint refuses any save.
    35 tests, ten against real Stata. NEXT IS STEP 5.
-5. The variable agent: a bounded session in the key-agent pattern
-   (Codes/assembly/key_agent.py is the model), fresh per variable,
-   input one brief (brief.py), output the classification facts object
-   then the coding answer, tools capped (read_question, read_page,
-   search_variables, read_manual, run_stats through the engine).
-   Scripted fakes in tests.
+5. DONE: variable_agent.py, spec in build_specs/step5. Two stages
+   (classify from verified facts, then code through the engine), the
+   enumeration boundary in code (a tool lists values only for coded
+   categoricals, at most 40 codes; free text and continuous withhold),
+   every outcome a saved card with the path of attempts. The laptop
+   trial of one real variable is Angelo's:
+   python3 Codes/harmonization/variable_agent.py <survey> <variable>
+   --gld-schema <folder> --candidates <file>. NEXT IS STEP 6, the
+   section agent (it must produce the candidates file the brief and
+   this CLI still take by hand).
 6. The section agent: the checker-supervisor. Opening view = the FULL
    variable inventory (the model chooses candidates; no word list
    selects, Angelo's standing rule). Produces the candidates file;
