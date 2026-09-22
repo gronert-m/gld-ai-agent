@@ -602,6 +602,40 @@ datasets the classification marked as lookups, crosswalks or
 aggregate tables, each with its key columns and its measured key
 status. Written by a free pass over prep-2's outputs.
 
+## The execution engine
+
+**Execution engine.** The code that runs a candidate coding against
+the data and computes every number a variable card shows
+(`Codes/harmonization/engine.py`). The model never computes; the
+engine does. It executes the card's own Stata block through a strict
+interpreter of a small Stata subset over pandas, so the block on the
+card is the thing that runs.
+
+**Stata subset.** The commands and expressions the engine accepts:
+`gen`, `replace`, one `merge m:1`, the label commands, `drop` and
+`keep` of helper columns, and plain expressions with the common
+operators and ten functions. A line outside the subset is refused
+with a plain sentence that names the line; nothing is guessed and no
+line is skipped silently. A command that drops rows is always
+refused, because variable coding must never change the row set.
+
+**Missing sorts high.** Stata's rule that a numeric missing compares
+greater than every number, and `.a` to `.z` greater than `.`. So
+`age > 98` is true for a missing age, and a missing condition is true
+to `if`. The engine copies this rule exactly; it is the reason real
+do-files write `if age > 98 & age != .`.
+
+**Stata agreement test.** The test that runs the same block twice, in
+the engine and in batch Stata behind the existing guard, and asserts
+every measured count and mean is equal. It is the pre-proof of the
+step 4 fidelity run and is skipped on a machine without Stata.
+
+**Three-point sensitivity.** The engine's measure for an imputation:
+the mean of the imputed values under the lower bound, the midpoint
+and the upper bound of each bracket, with the top bracket set by the
+"factor x lower bound" rule. The imputation duty on the card shows
+these three numbers before the approval.
+
 ## The record of what happened
 
 **Review archive.** The `review_archive` sheet in a refreshed harmonizer
