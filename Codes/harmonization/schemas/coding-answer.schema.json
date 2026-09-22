@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "coding_answer",
-  "description": "What a variable agent returns to fill the variable card: the mapping with its evidence, the case evidence, the logic block, and flag-reason notes. No agent exists yet; this schema is the contract. Code adds the numbers, the checker verdict and the review block.",
+  "description": "What a variable agent returns to fill the variable card: the mapping with its evidence, the case evidence, the logic block, the transform entries, and flag-reason notes. variable_agent.py holds the session that submits it. Code adds the numbers, the checker verdict and the review block.",
   "type": "object",
   "additionalProperties": false,
   "required": ["variable", "mapping", "case_evidence", "logic", "flag_reasons"],
@@ -168,6 +168,20 @@
         "depends_on": {"type": "array", "items": {"type": "string"}},
         "feeds": {"type": "array", "items": {"type": "string"}},
         "map_note": {"type": "string"}
+      }
+    },
+    "transforms": {
+      "type": "array",
+      "description": "The transform entries of the card, in the card schema's own shape. The list must name the same types the classification expected. Leave it out, or empty, when the classification expected none.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "detail"],
+        "properties": {
+          "type": {"enum": ["arithmetic", "lookup", "imputation"]},
+          "component": {"type": ["string", "null"]},
+          "detail": {"type": "object", "description": "The transform's own facts. TRANSFORM_REQUIREMENTS in card.py says which fields each type owes."}
+        }
       }
     },
     "flag_reasons": {
