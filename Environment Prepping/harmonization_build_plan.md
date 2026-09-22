@@ -50,12 +50,12 @@ pass.
    ties up), proved equal to real Stata by agreement tests. Plus
    stats, crosstab, sensitivity, universe_counts, run_coding and
    card_numbers. 59 tests.
-4. NEXT: the Stata fidelity run. Per section, put the agents' Stata
-   blocks into a scratch do-file, run in batch Stata through prep-2's
-   guarded runner (Codes/readiness/stata_exec.py, the marker
-   conventions of Codes/assembly/stata_run.py), read the counts back,
-   compare with engine.stats number for number, and set
-   numbers.stata_agrees per card. No model.
+4. DONE (65a5450): fidelity.py. Per section, the cards' blocks run in
+   guarded batch Stata against the assembled dataset, upstream blocks
+   first in dependency order; markers carry the statistics back; code
+   compares number for number and stamps numbers.stata_agrees, with
+   the diffs on a false. Saves nothing; the lint refuses any save.
+   35 tests, ten against real Stata. NEXT IS STEP 5.
 5. The variable agent: a bounded session in the key-agent pattern
    (Codes/assembly/key_agent.py is the model), fresh per variable,
    input one brief (brief.py), output the classification facts object
