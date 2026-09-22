@@ -17,6 +17,50 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-22: The Stata fidelity run
+
+**Commit:** [65a5450](https://github.com/gronert-m/gld-ai-agent/commit/65a5450)
+
+**What changed.** The harmonization block gains its **fidelity run**,
+`Codes/harmonization/fidelity.py`, step 4 of the build plan. Once per
+section, the cards' own Stata blocks run in real batch Stata against
+the assembled dataset, behind one typed yes and the same guard the
+assembly runs use. Stata computes the same statistics the engine
+computed, and code compares them number for number: the row count,
+the missing count with its split over the extended codes, one count
+per observed category plus the **none-of-those counts**, min and max
+for a numeric, and the weighted forms when the card carries them.
+Each card's `numbers.stata_agrees` becomes a measured true or false,
+and a false carries `numbers.stata_diffs`, biggest difference first.
+The card schema gains the optional fields these stamps need
+(`missing_codes`, `weight`, `weighted` and `stata_diffs`). No model
+is called anywhere.
+
+**Why.** The engine's numbers are what a person approves, so those
+numbers must be proved in the Stata that ships, not only in the
+mirror. The do-file the run writes saves nothing: fidelity verifies,
+and only prep-2's assembly saves datasets. The guard's lint refuses a
+save if one ever appears. A log with any r() error is never
+interpreted; the refusal names the variable whose block was running.
+A marker missing from a clean log refuses too, because a number must
+be measured, never guessed.
+
+**What you will see.** One command:
+`python3 fidelity.py <survey_dir> --section <name> [--yes]`. The
+panel shows what runs, how many blocks and statistics, the do-file
+sha256, that the data is read-only, that nothing is saved and that no
+model is called. After the run the screen prints one section summary
+line, and a disagreeing variable prints its biggest difference. The
+**fidelity report** lands at
+`Work/harmonization/fidelity/<section>.json`. New tests live in
+`Codes/harmonization/tests` (`test_fidelity_do_writer.py`,
+`test_fidelity_log_parser.py`, `test_fidelity_compare.py`,
+`test_fidelity_run.py` and `test_fidelity_stata.py`, the last one
+skipped where Stata is absent). New terms are defined in
+[GLOSSARY.md](GLOSSARY.md) under "The fidelity run".
+
+---
+
 ## 2026-09-22: The execution engine
 
 **Commit:** [3daa728](https://github.com/gronert-m/gld-ai-agent/commit/3daa728)
