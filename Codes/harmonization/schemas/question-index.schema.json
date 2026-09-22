@@ -1,0 +1,105 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "question_index_call_answer",
+  "description": "One call's answer: the language of the pages and one entry per printed question, in reading order.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["language", "entries"],
+  "properties": {
+    "language": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The language of the pages, named in English, or 'multi' when the pages print two languages."
+    },
+    "entries": {
+      "type": "array",
+      "description": "One entry per question printed on the pages, in reading order. A page with no questions contributes no entries.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "block", "number", "page", "text", "options", "universe", "goto", "source", "sure", "continues_from"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A short stable id from the printed block and number, like 'B4_q5'. Unique within the answer."
+          },
+          "block": {
+            "type": ["string", "null"],
+            "description": "The block or section number as printed, or null."
+          },
+          "number": {
+            "type": ["string", "null"],
+            "description": "The question number as printed, or null."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The page number of the one-page PDF the entry comes from, as its filename gives it."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The question wording, always in English."
+          },
+          "text_orig": {
+            "type": ["string", "null"],
+            "description": "The question wording exactly as printed, only when the printed language is not English."
+          },
+          "options": {
+            "type": "array",
+            "description": "The printed answer options, in printed order.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["code", "label"],
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "description": "The printed option code."
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The printed option wording, always in English."
+                },
+                "label_orig": {
+                  "type": ["string", "null"],
+                  "description": "The option wording exactly as printed, only when the printed language is not English."
+                },
+                "goto": {
+                  "type": ["string", "null"],
+                  "description": "The printed skip arrow beside this option, copied as printed, or absent."
+                }
+              }
+            }
+          },
+          "universe": {
+            "type": ["string", "null"],
+            "description": "The printed ask-condition of the question, in English, or null when none is printed."
+          },
+          "universe_orig": {
+            "type": ["string", "null"],
+            "description": "The ask-condition exactly as printed, only when the printed language is not English."
+          },
+          "goto": {
+            "type": ["string", "null"],
+            "description": "The printed unconditional jump after the question, copied as printed, or null."
+          },
+          "source": {
+            "const": "page_model",
+            "description": "Always exactly 'page_model'."
+          },
+          "sure": {
+            "type": "boolean",
+            "description": "True only when the whole entry is certain: the reading, the translation, and every skip arrow."
+          },
+          "continues_from": {
+            "type": ["string", "null"],
+            "description": "The id of the entry this entry continues, when a question runs across a page break, else null."
+          }
+        }
+      }
+    }
+  }
+}

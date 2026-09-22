@@ -514,6 +514,25 @@ waive it, open the agent, or leave it.
 - **WA** — a person decided already: waived, with a reason.
 - **BL** — blocks the whole batch until settled.
 
+## The question index
+
+**Question index.** The survey's questionnaire, encoded as one JSON
+file, `Work/harmonization/question_index.json`. The model reads every
+page of the questionnaire and returns one entry per printed question:
+the id, the block, the number, the page, the wording in English, the
+options, the printed skips, and a sure flag. When the printed language
+is not English, the `_orig` fields keep the wording as printed. Code
+never parses a questionnaire; it splits the pages, batches the calls,
+and stitches a question that runs across a page break. The index is
+built once per survey, then frozen and reused. It is the only output:
+the questionnaire itself is the human version.
+
+**Encoding receipt.** One line in `Work/harmonization/encode/
+receipts.jsonl` for every model call the question index paid for: the
+pages sent, the mode, the request size, the raw answer, and the number
+of retries. A dropped duplicate entry gets its own line. The receipts
+are the money trail of the encoding, and they survive a stopped run.
+
 ## The record of what happened
 
 **Review archive.** The `review_archive` sheet in a refreshed harmonizer

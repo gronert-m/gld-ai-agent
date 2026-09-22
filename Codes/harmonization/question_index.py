@@ -1,0 +1,914 @@
+"""Encode one survey's questionnaire into the question index.
+
+This is the first piece of the harmonization block. The model reads
+EVERY questionnaire; code never parses one. There is no tiered input:
+every page goes to the model as a one-page PDF, split with pypdf, and
+never as code-extracted text. Extracting the text layer of a boxed form
+scrambles the reading order, so there is one mode and one code path.
+
+The model returns, per call of PAGES_PER_CALL pages, one JSON object
+with the language of the pages and one entry per printed question. Code
+does the bookkeeping: the split, the batching, the stitch of a question
+across a page break, and the receipts. The output is the JSON only;
+there is no human-readable render, because the questionnaire itself is
+the human version.
+
+The step never reads the survey data. No dataset is opened, and linking
+variables to questions happens later, in another step.
+
+Model calls are billable. The consent, in the pattern of the other
+billable steps, names the document, the page count and the estimated
+tokens before anything is sent. A typed yes runs the step; --encode is
+the consent for a run with no person; --no-encode refuses and exits.
+
+A failed call after the retries stops the step with a plain sentence.
+The partial index is saved with its unread pages, so a rerun continues
+from there instead of paying again.
+
+    python3 question_index.py <survey_dir> [--document <path>]
+                              [--encode | --no-encode]
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import csv
+import io
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+CODES = HERE.parent
+
+PROMPT_PATH = HERE / "prompts" / "question-index.md"
+SCHEMA_PATH = HERE / "schemas" / "question-index.schema.json"
+
+# The batch size the design note names: 3 to 5 pages per call, the same
+# instruction and the same entry schema for every call.
+PAGES_PER_CALL = 4
+
+# The one source value of this step. Every entry carries it.
+SOURCE = "page_model"
+
+# The payload kind of this step's packets. The gateway adapter subclass
+# sends each page of such a packet as its own one-page PDF file.
+KIND_PAGES = "pages"
+
+# The mode named in every receipt. There is only one.
+MODE = "page_pdf"
+
+SCHEMA_VERSION = 1
+HARMONIZATION_DIRNAME = "harmonization"
+ENCODE_DIRNAME = "encode"
+INDEX_NAME = "question_index.json"
+RECEIPTS_NAME = "receipts.jsonl"
+QUESTIONNAIRE_TYPE = "questionnaire"
+
+# The consent's token estimate. Both numbers are invented scale numbers,
+# not measurements: one page sent as a PDF costs on the order of a few
+# thousand input tokens, and each call pays the instruction and the
+# schema once more. The consent text says the number is a scale.
+PAGE_TOKENS_ESTIMATE = 3000
+CALL_TOKENS_ESTIMATE = 3000
+
+SYSTEM_SENTENCE = (
+    "You read pages of one survey questionnaire, each attached as a "
+    "one-page PDF, and return exactly one JSON object that matches the "
+    "given schema, encoding every question printed on the pages you "
+    "were given and nothing else.")
+
+CONSENT_ACTION = "encode the questionnaire"
+
+
+# ---------------------------------------------------------------------------
+# the shared modules of the other steps
+# ---------------------------------------------------------------------------
+
+
+def _on_path(folder: str) -> None:
+    path = str(CODES / folder)
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+
+def _ui():
+    _on_path("readiness")
+    import ui  # noqa: PLC0415
+
+    return ui
+
+
+def _durable(text: str) -> str:
+    """``text`` with a live drive alias shown as the durable folder.
+
+    Same rule as the other steps: a file and a screen line outlive the
+    alias, so both name the durable folder. With no live alias the text
+    comes back unchanged.
+    """
+    _on_path("readiness")
+    try:
+        from short_paths import durable_text  # noqa: PLC0415
+    except ImportError:
+        return text
+    return durable_text(text)
+
+
+# ---------------------------------------------------------------------------
+# the prompt, the schema and the answer contract
+# ---------------------------------------------------------------------------
+
+
+def load_prompt() -> str:
+    """The prompt text. ``{{OUTPUT_SCHEMA}}`` and ``{{FILE_CONTEXT}}``
+    stay in it: the adapter fills those two."""
+    return PROMPT_PATH.read_text(encoding="utf-8")
+
+
+def load_schema() -> dict[str, Any]:
+    return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+
+
+ANSWER_SCHEMA = load_schema()
+
+_ENTRY_REQUIRED = ("id", "block", "number", "page", "text", "options",
+                   "universe", "goto", "source", "sure", "continues_from")
+_ENTRY_OPTIONAL = ("text_orig", "universe_orig")
+_OPTION_REQUIRED = ("code", "label")
+_OPTION_OPTIONAL = ("label_orig", "goto")
+
+# The write order of an entry's fields, so two runs write the same file.
+_ENTRY_ORDER = ("id", "block", "number", "page", "text", "text_orig",
+                "options", "universe", "universe_orig", "goto", "source",
+                "sure", "continues_from")
+_OPTION_ORDER = ("code", "label", "label_orig", "goto")
+
+
+def _text_or_null(item: dict, field: str, where: str) -> None:
+    value = item.get(field)
+    if value is not None and not isinstance(value, str):
+        raise ValueError(f"{where}: {field} must be a string or null")
+
+
+def validate_entry(item: Any) -> None:
+    """Raise ValueError when one entry does not fit the schema."""
+    if not isinstance(item, dict):
+        raise ValueError("each entry must be an object")
+    where = f"entry {item.get('id')!r}"
+    unknown = set(item) - set(_ENTRY_REQUIRED) - set(_ENTRY_OPTIONAL)
+    if unknown:
+        raise ValueError(f"{where}: unknown fields {sorted(unknown)}")
+    missing = [key for key in _ENTRY_REQUIRED if key not in item]
+    if missing:
+        raise ValueError(f"{where}: missing fields {missing}")
+    for field in ("id", "text"):
+        value = item.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{where}: {field} must be a non-empty string")
+    page = item.get("page")
+    if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+        raise ValueError(f"{where}: page must be an integer of 1 or more")
+    if item.get("source") != SOURCE:
+        raise ValueError(f'{where}: source must be exactly "{SOURCE}"')
+    if not isinstance(item.get("sure"), bool):
+        raise ValueError(f"{where}: sure must be true or false")
+    for field in ("block", "number", "universe", "goto", "continues_from",
+                  "text_orig", "universe_orig"):
+        _text_or_null(item, field, where)
+    options = item.get("options")
+    if not isinstance(options, list):
+        raise ValueError(f"{where}: options must be a list")
+    for option in options:
+        if not isinstance(option, dict):
+            raise ValueError(f"{where}: each option must be an object")
+        unknown = set(option) - set(_OPTION_REQUIRED) - set(_OPTION_OPTIONAL)
+        if unknown:
+            raise ValueError(f"{where}: unknown option fields "
+                             f"{sorted(unknown)}")
+        if not isinstance(option.get("code"), str):
+            raise ValueError(f"{where}: an option code must be a string")
+        label = option.get("label")
+        if not isinstance(label, str) or not label.strip():
+            raise ValueError(f"{where}: an option label must be a "
+                             "non-empty string")
+        for field in _OPTION_OPTIONAL:
+            _text_or_null(option, field, where)
+
+
+def validate_answer(obj: Any) -> None:
+    """Raise ValueError when one call's answer does not fit the contract."""
+    if not isinstance(obj, dict) or set(obj) != {"language", "entries"}:
+        raise ValueError("expected exactly two keys: language and entries")
+    language = obj.get("language")
+    if not isinstance(language, str) or not language.strip():
+        raise ValueError("language must be a non-empty string")
+    if not isinstance(obj["entries"], list):
+        raise ValueError("entries must be a list")
+    for item in obj["entries"]:
+        validate_entry(item)
+
+
+class QuestionContracts:
+    """The two contract hooks the adapter stack reads, nothing more."""
+
+    raw = {"ai_classifier_schema": ANSWER_SCHEMA}
+
+    @staticmethod
+    def validate_classifier_output(obj: Any) -> None:
+        validate_answer(obj)
+
+
+# ---------------------------------------------------------------------------
+# the pages: split with pypdf, sent as one-page PDFs
+# ---------------------------------------------------------------------------
+
+
+def page_count(document: Path | str) -> int:
+    from pypdf import PdfReader  # noqa: PLC0415
+
+    return len(PdfReader(str(document)).pages)
+
+
+def page_parts(reader: Any, pages: list[int]) -> list[dict[str, Any]]:
+    """One part per page: a one-page PDF, split with pypdf.
+
+    This is the only input mode. A page with a text layer is still sent
+    as the page, because the text layer of a boxed form scrambles the
+    reading order. No text is extracted anywhere in this step.
+    """
+    from pypdf import PdfWriter  # noqa: PLC0415
+
+    parts = []
+    for number in pages:
+        writer = PdfWriter()
+        writer.add_page(reader.pages[number - 1])
+        buffer = io.BytesIO()
+        writer.write(buffer)
+        data = buffer.getvalue()
+        parts.append({
+            "page": int(number),
+            "media_type": "application/pdf",
+            "label": f"page {number}",
+            "base64": base64.b64encode(data).decode("ascii"),
+            "bytes": len(data),
+        })
+    return parts
+
+
+def batches(pages: list[int], per_call: int = PAGES_PER_CALL) -> list[list[int]]:
+    per_call = max(1, int(per_call))
+    return [list(pages[i:i + per_call])
+            for i in range(0, len(pages), per_call)]
+
+
+def build_packet(survey_id: str, document_name: str,
+                 parts: list[dict[str, Any]], total_pages: int
+                 ) -> dict[str, Any]:
+    """One call's packet: the pages of one batch, as one-page PDFs."""
+    pages = [part["page"] for part in parts]
+    return {
+        "current_file_name": document_name,
+        "extension": Path(document_name).suffix,
+        "payload_kind": KIND_PAGES,
+        "survey_identifier": survey_id,
+        "survey_identifier_determined": True,
+        "total_pages": total_pages,
+        "page_selection": pages,
+        "notes": ["each attached file is one page of the questionnaire, "
+                  "as a one-page PDF; its filename gives the page number"],
+        "pages": parts,
+        "buildable": True,
+    }
+
+
+# ---------------------------------------------------------------------------
+# the model backend (doc-review's adapter stack)
+# ---------------------------------------------------------------------------
+
+_ADAPTER_CLASS = None
+
+
+def gateway_adapter_class():
+    """The gateway adapter subclass that sends page packets.
+
+    Built on first use, so the tests, which inject a fake, never import
+    the SDK. The subclass changes two things only: a ``pages`` packet
+    becomes one input_file part per page, and the instructions carry
+    this step's system sentence. Everything else, the prompt rendering,
+    the repair and transient loops and the schema gate, is inherited.
+    """
+    global _ADAPTER_CLASS
+    if _ADAPTER_CLASS is not None:
+        return _ADAPTER_CLASS
+    _on_path("docreview")
+    import gateway_adapter  # noqa: PLC0415
+    from model_adapter import ModelCallError  # noqa: PLC0415
+
+    class GatewayQuestionAdapter(gateway_adapter.GatewayAdapter):
+        def build_document_input(self, packet: Any) -> list[dict[str, Any]]:
+            if not (isinstance(packet, dict)
+                    and packet.get("payload_kind") == KIND_PAGES):
+                return super().build_document_input(packet)
+            parts: list[dict[str, Any]] = []
+            for page in packet.get("pages") or []:
+                data = page.get("base64", "")
+                if not data:
+                    raise ModelCallError(
+                        f"page {page.get('page')} carries no document "
+                        "bytes; refusing to call the gateway")
+                media = page.get("media_type", "application/pdf")
+                parts.append({
+                    "type": "input_file",
+                    "filename": f"page_{int(page['page']):03d}.pdf",
+                    "file_data": f"data:{media};base64,{data}",
+                })
+            if not parts:
+                raise ModelCallError(
+                    "the packet carries no pages; refusing to call the "
+                    "gateway with nothing attached")
+            return parts
+
+        def build_request(self, packet, history=()):
+            request = super().build_request(packet, history)
+            request["instructions"] = SYSTEM_SENTENCE
+            return request
+
+    _ADAPTER_CLASS = GatewayQuestionAdapter
+    return _ADAPTER_CLASS
+
+
+def build_adapter(provider: str = "wb_gateway"):
+    """A live adapter on the World Bank gateway, the only model route.
+
+    Any other provider name raises ValueError before anything is built.
+    Imports are deferred so the tests, which inject a fake, never touch
+    the SDK or the gateway.
+    """
+    if provider != "wb_gateway":
+        raise ValueError(f"unknown provider: {provider!r}. The only model "
+                         "route is the World Bank gateway (wb_gateway).")
+    import dataclasses  # noqa: PLC0415
+
+    _on_path("docreview")
+    import classifier_config  # noqa: PLC0415
+    import model_adapter  # noqa: PLC0415
+
+    _on_path("readiness")
+    import gld_settings  # noqa: PLC0415
+
+    config = dataclasses.replace(classifier_config.default_config(),
+                                 mode="live")
+    config = dataclasses.replace(
+        config,
+        model=dataclasses.replace(
+            config.model, provider="wb_gateway",
+            id=gld_settings.get("MAIFACTORY_MODEL", "gpt-5.6-sol")))
+    budget = model_adapter.CallBudget(config.cost.max_total_model_calls)
+    cls = gateway_adapter_class()
+    return cls(config, QuestionContracts(), prompt_text=load_prompt(),
+               budget=budget)
+
+
+# ---------------------------------------------------------------------------
+# stitching and duplicates, in code
+# ---------------------------------------------------------------------------
+
+
+def stitch(entries: list[dict[str, Any]]
+           ) -> tuple[list[dict[str, Any]], list[tuple[str, str]]]:
+    """Merge each continuation into the entry it continues.
+
+    An entry whose ``continues_from`` names the PREVIOUS entry merges
+    into it: the text is appended, the options are appended, the earlier
+    page number is kept, and sure is true only when both parts are sure.
+    ``text_orig`` is appended the same way as ``text``. A field the
+    first part left null (universe, universe_orig, goto) takes the
+    continuation's value, so a skip printed after the page break is not
+    lost. A ``continues_from`` that names anything else is kept as it
+    came, unmerged.
+    """
+    stitched: list[dict[str, Any]] = []
+    merges: list[tuple[str, str]] = []
+    for entry in entries:
+        previous = stitched[-1] if stitched else None
+        target = entry.get("continues_from")
+        if previous is not None and target and target == previous["id"]:
+            previous["text"] = " ".join(
+                part for part in (previous.get("text"), entry.get("text"))
+                if part)
+            orig = [part for part in (previous.get("text_orig"),
+                                      entry.get("text_orig")) if part]
+            if orig:
+                previous["text_orig"] = " ".join(orig)
+            previous["options"] = (list(previous.get("options") or [])
+                                   + list(entry.get("options") or []))
+            previous["sure"] = bool(previous.get("sure")) and \
+                bool(entry.get("sure"))
+            for field in ("universe", "universe_orig", "goto"):
+                if not previous.get(field) and entry.get(field):
+                    previous[field] = entry[field]
+            merges.append((previous["id"], entry["id"]))
+            continue
+        stitched.append(dict(entry))
+    return stitched, merges
+
+
+def drop_duplicate_ids(entries: list[dict[str, Any]]
+                       ) -> tuple[list[dict[str, Any]],
+                                  list[tuple[dict[str, Any], dict[str, Any]]]]:
+    """Keep the first entry of every id. Returns (kept, dropped pairs).
+
+    Overlapping calls can answer one entry twice, a resumed run most of
+    all. The first answer is kept, and each dropped one is recorded in
+    the receipts by the caller.
+    """
+    kept: list[dict[str, Any]] = []
+    first: dict[str, dict[str, Any]] = {}
+    dropped: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for entry in entries:
+        key = entry["id"]
+        if key in first:
+            dropped.append((first[key], entry))
+            continue
+        first[key] = entry
+        kept.append(entry)
+    return kept, dropped
+
+
+def header_language(languages: list[str | None]) -> str | None:
+    """The document's language: the one answer, or "multi"."""
+    unique = list(dict.fromkeys(l for l in languages if l))
+    if not unique:
+        return None
+    if len(unique) == 1:
+        return unique[0]
+    return "multi"
+
+
+def canonical_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    """The entry with its fields in one order and null _orig fields
+    dropped, so two runs write the same file."""
+    out: dict[str, Any] = {}
+    for field in _ENTRY_ORDER:
+        if field in ("text_orig", "universe_orig") and not entry.get(field):
+            continue
+        if field == "options":
+            out["options"] = [
+                {key: option[key] for key in _OPTION_ORDER
+                 if option.get(key) is not None}
+                for option in entry.get("options") or []]
+            continue
+        if field in entry:
+            out[field] = entry[field]
+    return out
+
+
+# ---------------------------------------------------------------------------
+# the folders, the saved index and the receipts
+# ---------------------------------------------------------------------------
+
+
+def harmonization_folder(survey: Path | str) -> Path:
+    """<Work>/harmonization of the survey, by the prep_paths convention.
+    Nothing is created here."""
+    _on_path("readiness")
+    import prep_paths  # noqa: PLC0415
+
+    return prep_paths.work_folder(survey) / HARMONIZATION_DIRNAME
+
+
+def load_index(path: Path) -> dict[str, Any] | None:
+    """The saved index, or None. A damaged file is None too: it cannot
+    say which pages are unread, so a rerun starts from page one, and
+    the receipts keep the raw answers as the money trail."""
+    if not Path(path).is_file():
+        return None
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def write_index(index: dict[str, Any], path: Path) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_durable(json.dumps(index, indent=2, default=str)),
+                    encoding="utf-8")
+
+
+def write_receipt(path: Path, record: dict[str, Any]) -> None:
+    """One line in encode/receipts.jsonl. A receipt problem must never
+    lose a paid answer, so nothing here raises."""
+    try:
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        line = _durable(json.dumps(record, sort_keys=True, default=str))
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+    except OSError:
+        pass
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _pages_text(pages: list[int]) -> str:
+    return ", ".join(str(page) for page in pages)
+
+
+# ---------------------------------------------------------------------------
+# the encoding step
+# ---------------------------------------------------------------------------
+
+
+def encode(survey_id: str, document: Path, out_dir: Path, adapter: Any, *,
+           pages: list[int], total: int,
+           prior: dict[str, Any] | None = None,
+           per_call: int = PAGES_PER_CALL) -> dict[str, Any]:
+    """Send the unread pages, batch by batch, and save the index.
+
+    ``pages`` are the pages still to read; a fresh run passes them all.
+    ``prior`` is the saved partial index a rerun continues from. The
+    index is saved on every outcome, complete or stopped, so no paid
+    answer is ever lost.
+    """
+    from pypdf import PdfReader  # noqa: PLC0415
+
+    out_dir = Path(out_dir)
+    receipts_path = out_dir / ENCODE_DIRNAME / RECEIPTS_NAME
+    reader = PdfReader(str(document))
+
+    prior_entries = list((prior or {}).get("entries") or [])
+    languages: list[str | None] = [(prior or {}).get("language")]
+    new_entries: list[dict[str, Any]] = []
+    read: list[int] = []
+    sentence = ""
+
+    for call_number, batch in enumerate(batches(pages, per_call), 1):
+        parts = page_parts(reader, batch)
+        packet = build_packet(survey_id, document.name, parts, total)
+        record: dict[str, Any] = {
+            "when": _now(),
+            "call": call_number,
+            "pages_sent": list(batch),
+            "mode": MODE,
+            "request_bytes": sum(part["bytes"] for part in parts),
+        }
+        try:
+            outcome = adapter.classify(packet)
+        except Exception as exc:  # noqa: BLE001 - transport, refusal, the cap
+            record["error"] = f"{type(exc).__name__}: {exc}"
+            write_receipt(receipts_path, record)
+            sentence = (f"the model call for page(s) {_pages_text(batch)} "
+                        f"failed after the retries: {exc}")
+            break
+        record["raw_answer"] = str(getattr(outcome, "raw_text", "") or "")
+        record["retries"] = int(getattr(outcome, "repair_rounds", 0) or 0)
+        record["valid"] = bool(outcome.valid)
+        record["errors"] = [str(e) for e in getattr(outcome, "errors", ())]
+        write_receipt(receipts_path, record)
+        if not outcome.valid:
+            sentence = (f"the answer for page(s) {_pages_text(batch)} did "
+                        "not fit the schema after the retries")
+            break
+        obj = outcome.obj
+        try:
+            # The adapter validated already; this re-check is the guard
+            # against an adapter that did not (a fake, or a future bug).
+            validate_answer(obj)
+        except ValueError as exc:
+            sentence = (f"the answer for page(s) {_pages_text(batch)} did "
+                        f"not fit the schema: {exc}")
+            break
+        languages.append(obj["language"])
+        new_entries.extend(obj["entries"])
+        read.extend(batch)
+
+    seen = set(read)
+    unread = [page for page in pages if page not in seen]
+
+    combined = prior_entries + new_entries
+    kept, duplicates = drop_duplicate_ids(combined)
+    for first, second in duplicates:
+        write_receipt(receipts_path, {
+            "when": _now(),
+            "duplicate_id": second["id"],
+            "kept_page": first.get("page"),
+            "dropped_page": second.get("page"),
+        })
+    entries, _merges = stitch(kept)
+    doubtful = sum(1 for entry in entries if not entry.get("sure"))
+
+    index = {
+        "survey": survey_id,
+        "document": _durable(str(document)),
+        "language": header_language(languages),
+        "pages": total,
+        "encoded_on": _now(),
+        "schema": SCHEMA_VERSION,
+        "entries": [canonical_entry(entry) for entry in entries],
+        "unread_pages": unread,
+        "doubtful": doubtful,
+    }
+    index_path = out_dir / INDEX_NAME
+    write_index(index, index_path)
+
+    return {
+        "status": "encoded" if not unread else "stopped",
+        "sentence": sentence,
+        "pages_read": total - len(unread),
+        "pages": total,
+        "entries": len(entries),
+        "doubtful": doubtful,
+        "unread_pages": unread,
+        "index_path": index_path,
+    }
+
+
+# ---------------------------------------------------------------------------
+# the document: named, offered, or asked for
+# ---------------------------------------------------------------------------
+
+
+def questionnaire_candidates(survey: Path) -> list[Path] | None:
+    """The files doc-review's classification filed as questionnaires.
+
+    Read from review_table.csv in the survey's readiness docreview
+    folder. Returns None when that report does not exist, and a list,
+    possibly empty, when it does. A row resolves through the proposed
+    filename first (the file may have been filed under it) and the
+    original filename second; a row whose file is gone resolves to
+    nothing and is left out.
+    """
+    _on_path("readiness")
+    import prep_paths  # noqa: PLC0415
+
+    table = (prep_paths.work_folder(survey) / prep_paths.READINESS_DIRNAME
+             / "docreview" / "review_table.csv")
+    if not table.is_file():
+        return None
+    survey = Path(survey)
+    found: list[Path] = []
+    try:
+        with open(table, newline="", encoding="utf-8") as handle:
+            rows = list(csv.DictReader(handle))
+    except (OSError, csv.Error):
+        return None
+    for row in rows:
+        if str(row.get("type") or "").strip() != QUESTIONNAIRE_TYPE:
+            continue
+        for field in ("proposed_filename", "original_filename"):
+            name = str(row.get(field) or "").strip()
+            if not name:
+                continue
+            hits = sorted(survey.rglob(name))
+            if hits:
+                if hits[0] not in found:
+                    found.append(hits[0])
+                break
+    return found
+
+
+def choose_document(candidates: list[Path] | None, ask) -> Path | None:
+    """Offer the candidates and read the choice. Never guess silently.
+
+    With candidates, the person types a number or a path. With none,
+    the person types a path. An empty answer chooses nothing.
+    """
+    if candidates:
+        print("doc-review's classification filed these as questionnaires:")
+        for position, path in enumerate(candidates, 1):
+            print(f"  {position}. {path.name}")
+        prompt = "  Type the number, or the path of a different document: "
+    else:
+        prompt = "  Type the path of the questionnaire PDF: "
+    try:
+        answer = str(ask(prompt) or "").strip()
+    except EOFError:
+        answer = ""
+    if not answer:
+        return None
+    if candidates and answer.isdigit():
+        position = int(answer)
+        if 1 <= position <= len(candidates):
+            return candidates[position - 1]
+        return None
+    return Path(answer)
+
+
+# ---------------------------------------------------------------------------
+# the consent
+# ---------------------------------------------------------------------------
+
+
+def consent_lines(document: Path, pages_count: int, total: int, calls: int,
+                  per_call: int, backend: str,
+                  resumed: bool = False) -> list[str]:
+    """What the person reads before the step spends anything."""
+    tokens = calls * CALL_TOKENS_ESTIMATE + pages_count * PAGE_TOKENS_ESTIMATE
+    if resumed:
+        page_line = (f"  Pages: {pages_count} unread of {total}, sent in "
+                     f"{calls} call(s) of at most {per_call} page(s). The "
+                     "saved partial index already holds the read pages, and "
+                     "they are not sent again.")
+    else:
+        page_line = (f"  Pages: {total}, sent in {calls} call(s) of at most "
+                     f"{per_call} page(s).")
+    return [
+        f"This step sends the questionnaire to {backend} and the calls "
+        "are BILLABLE.", "",
+        f"  Document: {document.name}",
+        page_line,
+        f"  Estimated tokens: about {tokens:,}. The number is a scale, "
+        "not a bill.", "",
+        "  The model reads every page and encodes its questions as JSON.",
+        "  Each page is sent as a one-page PDF, split from the document.",
+        "  Code extracts no text from any page.",
+        "  The pages of the questionnaire are sent to the World Bank "
+        "gateway.",
+        "  No survey data is sent, and this step never opens a dataset.", "",
+        "  An answer the schema refuses costs a repair call, and a call "
+        "that",
+        "  fails on the way is sent again. The worst case is six sends "
+        "for",
+        "  one call. A call that still fails stops the step, the partial",
+        "  index is saved, and a rerun pays only for the unread pages.", "",
+        "  The output is question_index.json. There is no other render.",
+    ]
+
+
+def ask_consent(lines: list[str], ask=None) -> bool:
+    """Show the consent box and read the typed answer."""
+    ui = _ui()
+    _on_path("readiness")
+    from run_readiness import CONSENT_CONTRACT  # noqa: PLC0415
+
+    ui.confirm_panel(f"billable model calls: {CONSENT_ACTION}",
+                     [*lines, "", CONSENT_CONTRACT])
+    try:
+        answer = (ask or ui.ask)(f"  Type yes to {CONSENT_ACTION}: ")
+    except EOFError:
+        # A run with no keyboard, and silence is never consent.
+        answer = ""
+    return ui.is_yes(answer)
+
+
+# ---------------------------------------------------------------------------
+# the whole step
+# ---------------------------------------------------------------------------
+
+
+def _summary(survey_id: str, result: dict[str, Any]) -> str:
+    return _durable(
+        f"{survey_id}: {result['pages_read']} of {result['pages']} page(s) "
+        f"read, {result['entries']} entry(s), {result['doubtful']} "
+        f"doubtful, {result['index_path']}")
+
+
+def run_step(survey_dir: Path | str, *, document: Path | str | None = None,
+             encode_flag: bool | None = None, adapter: Any = None,
+             ask=None, per_call: int = PAGES_PER_CALL) -> dict[str, Any]:
+    """The whole step for one survey. Returns what happened.
+
+    ``encode_flag`` carries the command line: None asks the person for
+    the typed yes, True is the consent of a run with no person, and
+    False refuses and makes no call. ``adapter`` and ``ask`` exist for
+    the tests; the command line passes neither.
+    """
+    survey = Path(survey_dir)
+    survey_id = survey.name
+    out_dir = harmonization_folder(survey)
+    index_path = out_dir / INDEX_NAME
+    prior = load_index(index_path)
+
+    if prior is not None and not prior.get("unread_pages"):
+        entries = len(prior.get("entries") or [])
+        summary = _durable(
+            f"{survey_id}: already encoded, {prior.get('pages')} page(s), "
+            f"{entries} entry(s), {prior.get('doubtful')} doubtful, "
+            f"{index_path}. Nothing was sent. Delete the file to encode "
+            "again.")
+        return {"status": "already_encoded", "summary": summary,
+                "index_path": index_path}
+
+    if encode_flag is False:
+        return {"status": "refused",
+                "sentence": "--no-encode was given: no model call was made."}
+
+    # The document. Named, resumed, offered, or asked for; never guessed
+    # silently.
+    if document is not None:
+        document = Path(document)
+    elif prior is not None and prior.get("document"):
+        document = Path(str(prior["document"]))
+        if not document.is_file():
+            return {"status": "needs_document", "sentence": (
+                "the saved partial index names "
+                f"{_durable(str(document))}, which does not exist any "
+                "more. Name the questionnaire with --document.")}
+    else:
+        candidates = questionnaire_candidates(survey)
+        if encode_flag is None:
+            document = choose_document(candidates, ask or _ui().ask)
+            if document is None:
+                return {"status": "needs_document", "sentence": (
+                    "no document was chosen, and no model call was made.")}
+        elif candidates and len(candidates) == 1:
+            document = candidates[0]
+        elif candidates:
+            names = ", ".join(path.name for path in candidates)
+            return {"status": "needs_document", "sentence": (
+                f"doc-review filed {len(candidates)} questionnaires "
+                f"({names}). Name one with --document; nothing was "
+                "guessed and no model call was made.")}
+        else:
+            return {"status": "needs_document", "sentence": (
+                "no questionnaire is on record for this survey. Name one "
+                "with --document; no model call was made.")}
+
+    if not document.is_file():
+        return {"status": "bad_document", "sentence": (
+            f"{_durable(str(document))} does not exist. "
+            "No model call was made.")}
+    if document.suffix.lower() != ".pdf":
+        return {"status": "bad_document", "sentence": (
+            f"{document.name} is not a PDF. This step splits a PDF with "
+            "pypdf and sends its pages; convert the document first. "
+            "No model call was made.")}
+    if prior is not None and prior.get("document") and \
+            Path(str(prior["document"])).name != document.name:
+        return {"status": "needs_document", "sentence": (
+            "the saved partial index is for "
+            f"{Path(str(prior['document'])).name}, not {document.name}. "
+            "Finish or delete it first. No model call was made.")}
+
+    total = page_count(document)
+    pages = [int(page) for page in (prior or {}).get("unread_pages") or []]
+    resumed = bool(pages)
+    if not pages:
+        pages = list(range(1, total + 1))
+    calls = len(batches(pages, per_call))
+
+    lines = consent_lines(document, len(pages), total, calls, per_call,
+                          backend="wb_gateway", resumed=resumed)
+    if encode_flag is None:
+        if not ask_consent(lines, ask):
+            return {"status": "declined", "consent": lines, "sentence":
+                    "not confirmed. No model call was made."}
+    else:
+        for line in lines:
+            print("   " + line)
+        print("   --encode was given, and that is the consent.")
+
+    if adapter is None:
+        adapter = build_adapter()
+    result = encode(survey_id, document, out_dir, adapter, pages=pages,
+                    total=total, prior=prior, per_call=per_call)
+    result["consent"] = lines
+    result["document"] = _durable(str(document))
+    result["summary"] = _summary(survey_id, result)
+    return result
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("survey_dir", type=Path,
+                        help="the survey folder whose questionnaire is "
+                             "encoded")
+    parser.add_argument("--document", type=Path, default=None,
+                        help="the questionnaire PDF; without it, the "
+                             "candidates doc-review filed are offered")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--encode", dest="encode", action="store_true",
+                       default=None,
+                       help="the consent for a run with no person; the "
+                            "calls are billable")
+    group.add_argument("--no-encode", dest="encode", action="store_false",
+                       help="refuse and exit; no model call is made")
+    args = parser.parse_args()
+
+    # Before anything is offered or asked: without the team name the
+    # gateway cannot be reached, and there is no other route.
+    if args.encode is not False:
+        _on_path("readiness")
+        import wb_auth  # noqa: PLC0415
+
+        if not wb_auth.team_name():
+            sys.exit(wb_auth.NO_TEAM_SENTENCE)
+
+    result = run_step(args.survey_dir, document=args.document,
+                      encode_flag=args.encode)
+    if result.get("summary"):
+        print(result["summary"])
+    if result.get("sentence"):
+        print(result["sentence"])
+    if result.get("status") in ("stopped", "bad_document", "needs_document"):
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

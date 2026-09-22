@@ -17,6 +17,41 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-21: The question index encodes the questionnaire
+
+**Commit:** (stamped at the push)
+
+**What changed.** A new step, `Codes/harmonization/question_index.py`,
+encodes one survey's questionnaire into the **question index**, the
+first piece of the harmonization block. The model reads every page;
+code never parses a questionnaire, because most questionnaires are a
+mess of boxes and inconsistent layouts. There is no tiered input:
+every page goes to the model as a one-page PDF, split with pypdf, and
+never as code-extracted text, because extracting the text layer of a
+boxed form scrambles the reading order.
+
+**What is sent.** The pages of the questionnaire, 3 to 5 per call, to
+the World Bank gateway. No survey data is sent, and the step never
+opens a dataset. The model returns the question list as JSON: one
+entry per printed question, with the wording in English, the printed
+wording kept beside it when the language is not English, and the skips
+exactly as printed, never computed.
+
+**What it costs.** The calls are billable. The consent names the
+document, the page count and the estimated tokens before anything is
+sent, and it takes a typed yes. `--encode` is the consent for a run
+with no person, and `--no-encode` refuses and exits. A failed call
+stops the step and saves the partial index, so a rerun pays only for
+the unread pages. Every call leaves an **encoding receipt**.
+
+**What you will see differently.** After a run,
+`Work/harmonization/question_index.json` holds the index and one
+screen line says what was read and where the file landed. The output
+is the JSON only. There is no human-readable render, because the
+questionnaire itself is the human version.
+
+---
+
 ## 2026-09-20: Three more holes around the joins phase are closed
 
 **Commit:** [602aa93](https://github.com/gronert-m/gld-ai-agent/commit/602aa93)
