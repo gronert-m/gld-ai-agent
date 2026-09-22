@@ -320,6 +320,123 @@ Core schema (shared by every case):
 }
 ```
 
+### 7.1 The approved renderings (the ground truth for the screen)
+
+Angelo approved these three screens. The renderer must match their
+shape exactly: the header line, the block order, the blank line
+between blocks, the column layout of the tables, and the key row.
+Every number in them is invented.
+
+A plain variable, empty transform list, checker ok:
+
+```
+-- demography 2 of 9: age -------------------------[ A ]--[card 2]--
+
+  WHAT       Individual age  (GLD: integer, years)
+
+  SOURCE     variable   in    question                          page
+             --------   --    ------------------------------   ----
+             B4_q5      D1    B4 q5  "Age in completed years"     12
+
+  UNIVERSE   all household members
+
+  LOGIC      gen age = B4_q5
+             replace age = 98 if age > 98 & age != .
+
+  NUMBERS    n 596,686   missing 214   min 0  max 98   Stata agrees
+
+  CHECKER    ok
+
+  [a]pprove     [s]pawn agent with a note     [k]skip
+```
+
+A lookup, the TRANSFORM block above the key row:
+
+```
+-- labor 12 of 31: occup_isco --------------[ A + lookup ]--[card 38]--
+
+  WHAT       Occupation, ISCO-88  (GLD: 4-digit code)
+
+  SOURCE     variable   in    question                          page
+             --------   --    ------------------------------   ----
+             B51_q6     D3    B5.1 q6 "Occupation (NCO-68)"       28
+             nco_68     D14   (crosswalk: India_occup_corr...)     -
+
+  LOGIC      merge m:1 nco_68 using "`path_in_stata'/India_occup..."
+             gen occup_isco = isco_88
+
+  MAP        (300 codes; the 15 biggest shown; 285 more in the card file)
+
+  NUMBERS    n 227,802   missing 1,204   Stata agrees
+
+  TRANSFORM  lookup: NCO-68 -> ISCO-88 through India_occup_correspondences.dta
+             unmatched: 3 codes, 412 rows -> missing   [listed in the card]
+
+  CHECKER    ok
+
+  [a]pprove     [s]pawn agent with a note     [k]skip
+```
+
+An imputation on a provided-only source, the changed approve key:
+
+```
+-- labor 19 of 31: wage --------------[ B2 + imputation ]--[card 45]--
+
+  WHAT       Wage, main job  (GLD: continuous, local currency)
+
+  SOURCE     variable   in    question                          page
+             --------   --    ------------------------------   ----
+             wage_band  D3    B5.3 q15 "Weekly wage bracket"      31
+             (none)     -     components asked, not captured       -
+
+  UNIVERSE   employed wage workers
+
+  LOGIC      gen wage = 60  if wage_band == 1    // bracket 20-100
+             gen wage = ...
+
+  MAP        12 brackets -> midpoints  [full table in the card file]
+
+  NUMBERS    n 84,310   missing 2,101   Stata agrees
+             mean under lower bound 1,050 | midpoint 1,240 | upper 1,430
+
+  TRANSFORM  imputation: bracket midpoint; top bracket = 1.5 x its
+             lower bound (4.1% of earners sit there)
+             note: NSO bands only; the exact wage was never captured (B2)
+
+  CHECKER    ok
+
+  [a]pprove (this accepts the stated assumption)   [s]pawn   [k]skip
+```
+
+The MAP table's full form, when it renders (raw label and gld label
+paired, the rows column joined in from the engine's counts, a
+"rejected:" line under SOURCE when alternatives were rejected):
+
+```
+  SOURCE     variable   in    question                             page
+             --------   --    ---------------------------------   ----
+             B4_q6      D1    B4 q6  "Current marital status?"      12
+
+             rejected: B4_q9 (refers to the spouse)
+
+  MAP        raw   raw label            ->   gld   gld label          rows
+             ---   ------------------        ---   --------------  -------
+             1     never married             1     Never married    301,422
+             2     currently married         2     Married          260,050
+             9     not recorded              .     (missing)            214
+```
+
+The SOURCE geometry for the empty-side cases: a data row with no
+question reads "(not asked: NSO-derived)" in the question column; a
+question with no variable reads "(none)" in the variable column. A
+FLAG from the checker renders as the CHECKER block's content with the
+suggestion on the next line, as in:
+
+```
+  CHECKER    FLAG (universe): 3,120 persons aged 0-9 are married
+             suggestion: add the age >= 10 universe, as 1994 did
+```
+
 One SOURCE row is one pairing claim: "this variable answers this
 question". Rows may have one side empty; the geometry carries the
 case.

@@ -1,0 +1,462 @@
+"""Tests for the variable card: the duty tables and the renderer.
+
+The golden texts of the three approved screens are copied, letter for
+letter, from design note section 7.1, "Environment Prepping/
+harmonization_block_design.md". One test re-reads the note and proves
+the copies still match it. The marital golden reproduces the note's
+supplementary snippets, the "rejected:" line and the MAP table's full
+form, on the renderer's own SOURCE anchor; its MAP and CHECKER lines
+are proved against the note's own snippets, letter for letter. Every
+number is the note's invented number.
+"""
+from __future__ import annotations
+
+import copy
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+
+import card as card_mod  # noqa: E402
+import card_fixtures as fx  # noqa: E402
+import classification  # noqa: E402
+
+NOTE_PATH = (HERE.parent.parent.parent / "Environment Prepping"
+             / "harmonization_block_design.md")
+
+# The three approved screens of note section 7.1, letter for
+# letter. Every number in them is the note's invented number.
+GOLDEN_AGE = """\
+-- demography 2 of 9: age -------------------------[ A ]--[card 2]--
+
+  WHAT       Individual age  (GLD: integer, years)
+
+  SOURCE     variable   in    question                          page
+             --------   --    ------------------------------   ----
+             B4_q5      D1    B4 q5  "Age in completed years"     12
+
+  UNIVERSE   all household members
+
+  LOGIC      gen age = B4_q5
+             replace age = 98 if age > 98 & age != .
+
+  NUMBERS    n 596,686   missing 214   min 0  max 98   Stata agrees
+
+  CHECKER    ok
+
+  [a]pprove     [s]pawn agent with a note     [k]skip
+"""[:-1]
+
+GOLDEN_OCCUP = """\
+-- labor 12 of 31: occup_isco --------------[ A + lookup ]--[card 38]--
+
+  WHAT       Occupation, ISCO-88  (GLD: 4-digit code)
+
+  SOURCE     variable   in    question                          page
+             --------   --    ------------------------------   ----
+             B51_q6     D3    B5.1 q6 "Occupation (NCO-68)"       28
+             nco_68     D14   (crosswalk: India_occup_corr...)     -
+
+  LOGIC      merge m:1 nco_68 using "`path_in_stata'/India_occup..."
+             gen occup_isco = isco_88
+
+  MAP        (300 codes; the 15 biggest shown; 285 more in the card file)
+
+  NUMBERS    n 227,802   missing 1,204   Stata agrees
+
+  TRANSFORM  lookup: NCO-68 -> ISCO-88 through India_occup_correspondences.dta
+             unmatched: 3 codes, 412 rows -> missing   [listed in the card]
+
+  CHECKER    ok
+
+  [a]pprove     [s]pawn agent with a note     [k]skip
+"""[:-1]
+
+GOLDEN_WAGE = """\
+-- labor 19 of 31: wage --------------[ B2 + imputation ]--[card 45]--
+
+  WHAT       Wage, main job  (GLD: continuous, local currency)
+
+  SOURCE     variable   in    question                          page
+             --------   --    ------------------------------   ----
+             wage_band  D3    B5.3 q15 "Weekly wage bracket"      31
+             (none)     -     components asked, not captured       -
+
+  UNIVERSE   employed wage workers
+
+  LOGIC      gen wage = 60  if wage_band == 1    // bracket 20-100
+             gen wage = ...
+
+  MAP        12 brackets -> midpoints  [full table in the card file]
+
+  NUMBERS    n 84,310   missing 2,101   Stata agrees
+             mean under lower bound 1,050 | midpoint 1,240 | upper 1,430
+
+  TRANSFORM  imputation: bracket midpoint; top bracket = 1.5 x its
+             lower bound (4.1% of earners sit there)
+             note: NSO bands only; the exact wage was never captured (B2)
+
+  CHECKER    ok
+
+  [a]pprove (this accepts the stated assumption)   [s]pawn   [k]skip
+"""[:-1]
+
+# The marital card: the note's supplementary snippets (the
+# rejected line, the MAP full form) on the renderer's SOURCE
+# anchor. The MAP and CHECKER lines are proved against the
+# note's snippets in the tests below.
+GOLDEN_MARITAL = """\
+-- demography 3 of 9: marital ---------------------[ A ]--[card 3]--
+
+  WHAT       Marital status  (GLD: 5 categories)
+
+  SOURCE     variable   in    question                          page
+             --------   --    ------------------------------   ----
+             B4_q6      D1    B4 q6  "Current marital status?"    12
+
+             rejected: B4_q9 (refers to the spouse)
+
+  UNIVERSE   all household members
+
+  LOGIC      gen marital = .
+
+  MAP        raw   raw label            ->   gld   gld label          rows
+             ---   ------------------        ---   --------------  -------
+             1     never married             1     Never married    301,422
+             2     currently married         2     Married          260,050
+             9     not recorded              .     (missing)            214
+
+  NUMBERS    n 561,472   missing 214   Stata agrees
+
+  CHECKER    ok
+
+  [a]pprove     [s]pawn agent with a note     [k]skip
+"""[:-1]
+
+
+def note_blocks() -> list[str]:
+    """The code blocks of note section 7.1, straight from the note."""
+    text = NOTE_PATH.read_text(encoding="utf-8")
+    section = text[text.index("### 7.1"): text.index("## 8.")]
+    parts = section.split("```")
+    return [parts[i].strip("\n") for i in range(1, len(parts), 2)]
+
+
+class TestGoldenScreens(unittest.TestCase):
+    """The renderer must match the approved screens line for line."""
+
+    def test_age_screen(self):
+        drawn = card_mod.render_card(fx.age_card(), {}, fx.AGE_PLACE)
+        self.assertEqual(drawn, GOLDEN_AGE)
+
+    def test_occup_screen(self):
+        drawn = card_mod.render_card(fx.occup_card(), {}, fx.OCCUP_PLACE)
+        self.assertEqual(drawn, GOLDEN_OCCUP)
+
+    def test_wage_screen(self):
+        drawn = card_mod.render_card(fx.wage_card(), {}, fx.WAGE_PLACE)
+        self.assertEqual(drawn, GOLDEN_WAGE)
+
+    def test_the_goldens_are_the_note_screens(self):
+        """The three copies in this file still match the note itself."""
+        blocks = note_blocks()
+        self.assertEqual(GOLDEN_AGE, blocks[0])
+        self.assertEqual(GOLDEN_OCCUP, blocks[1])
+        self.assertEqual(GOLDEN_WAGE, blocks[2])
+
+    def test_marital_screen(self):
+        drawn = card_mod.render_card(fx.marital_card(), {},
+                                     fx.MARITAL_PLACE)
+        self.assertEqual(drawn, GOLDEN_MARITAL)
+
+    def test_marital_map_and_rejected_line_match_the_note(self):
+        """The MAP full form and the rejected line, letter for letter
+        against the note's own snippet (block 4 of section 7.1)."""
+        snippet = note_blocks()[3]
+        drawn = card_mod.render_card(fx.marital_card(), {},
+                                     fx.MARITAL_PLACE)
+        lines = snippet.split("\n")
+        start = next(number for number, line in enumerate(lines)
+                     if line.strip().startswith("MAP"))
+        map_lines = [line for line in lines[start:] if line.strip()]
+        for line in map_lines:
+            self.assertIn(line, drawn.split("\n"))
+        rejected = next(line for line in snippet.split("\n")
+                        if "rejected:" in line)
+        self.assertIn(rejected, drawn.split("\n"))
+        at = drawn.split("\n")
+        self.assertEqual(at[at.index(rejected) - 1], "",
+                         "one empty line sits before the rejected line")
+
+    def test_checker_flag_matches_the_note(self):
+        """The FLAG rendering, letter for letter against the note's
+        own snippet (block 5 of section 7.1)."""
+        snippet = note_blocks()[4]
+        card = fx.marital_card()
+        card["checker"] = {"verdict": "flag", "flags": [
+            {"kind": "universe",
+             "text": "3,120 persons aged 0-9 are married",
+             "suggestion": "add the age >= 10 universe, as 1994 did"}]}
+        drawn = card_mod.render_card(card, {}, fx.MARITAL_PLACE)
+        for line in snippet.split("\n"):
+            self.assertIn(line, drawn.split("\n"))
+
+    def test_unmapped_observed_code(self):
+        """An observed raw code the map does not handle renders as
+        '?? unmapped' with its count."""
+        parts = fx.marital_parts()
+        parts["numbers"]["engine"]["by_category"]["7"] = 1204
+        drawn = card_mod.render_card(card_mod.build_card(**parts), {},
+                                     fx.MARITAL_PLACE)
+        line = next(l for l in drawn.split("\n") if "?? unmapped" in l)
+        self.assertIn("7", line)
+        self.assertTrue(line.endswith("1,204"))
+
+    def test_map_truncates_over_15_rows(self):
+        """A MAP over 15 rows shows the 15 biggest plus the count
+        line; the smallest rows stay in the card file."""
+        parts = fx.marital_parts()
+        parts["logic"]["response_map"] = [
+            {"raw": str(code), "raw_label": f"answer {code}",
+             "gld": code, "gld_label": f"category {code}"}
+            for code in range(1, 19)]
+        parts["numbers"]["engine"]["by_category"] = {
+            str(code): 1000 * (19 - code) for code in range(1, 19)}
+        drawn = card_mod.render_card(card_mod.build_card(**parts), {},
+                                     fx.MARITAL_PLACE)
+        lines = drawn.split("\n")
+        self.assertIn(" " * 13 + "(3 more rows in the card file)", lines)
+        self.assertTrue(any("answer 1 " in line for line in lines))
+        self.assertFalse(any("answer 18" in line for line in lines),
+                         "the smallest row stays in the card file")
+        shown = [line for line in lines if "answer " in line]
+        self.assertEqual(len(shown), 15)
+
+    def test_report_by_exception(self):
+        """An empty universe, a null benchmark and an empty transform
+        list print nothing."""
+        drawn = card_mod.render_card(fx.occup_card(), {}, fx.OCCUP_PLACE)
+        self.assertNotIn("UNIVERSE", drawn)
+        self.assertNotIn("benchmark", drawn)
+        aged = card_mod.render_card(fx.age_card(), {}, fx.AGE_PLACE)
+        self.assertNotIn("TRANSFORM", aged)
+        self.assertNotIn("prior year", aged)
+
+    def test_not_asked_row_for_a_derived_source(self):
+        """A data row with no question and no note reads
+        '(not asked: NSO-derived)' in the question column."""
+        card = valid_case_card("E")
+        drawn = card_mod.render_card(
+            card, {}, {"section": "sampling", "n": 1, "of": 3, "card": 1})
+        self.assertIn("(not asked: NSO-derived)", drawn)
+
+    def test_legend_maps_a_dataset_to_its_handle(self):
+        parts = fx.age_parts()
+        parts["mapping"]["sources"][0]["dataset"] = "persons.dta"
+        drawn = card_mod.render_card(card_mod.build_card(**parts),
+                                     {"persons.dta": "D1"}, fx.AGE_PLACE)
+        self.assertEqual(drawn, GOLDEN_AGE)
+
+    def test_imputation_key_row_only_with_an_imputation(self):
+        self.assertTrue(GOLDEN_WAGE.endswith(card_mod.KEY_ROW_IMPUTATION))
+        self.assertTrue(GOLDEN_AGE.endswith(card_mod.KEY_ROW))
+        self.assertTrue(GOLDEN_OCCUP.endswith(card_mod.KEY_ROW))
+
+
+# ---------------------------------------------------------------------------
+# the duty tables
+# ---------------------------------------------------------------------------
+
+
+def valid_case_card(case: str) -> dict:
+    """One complete, passing card per source case."""
+    parts = fx.age_parts()
+    parts["case"] = case
+    if case == "B1":
+        parts["variable"] = "employed"
+        parts["case_evidence"] = {"comparison": {
+            "provided": "employed", "rebuilt_from": ["B51_q3", "B51_q4"],
+            "agreement_share": 0.984,
+            "who_differs": "unpaid family workers", "choice": "rebuilt",
+            "why": "GLD follows ICLS; the NSO definition excludes unpaid "
+                   "family work"}}
+    elif case == "B2":
+        parts["case_evidence"] = {"comparison": {
+            "provided": "employed", "rebuilt_from": [],
+            "choice": "provided",
+            "why": "components not captured; the GLD definition cannot "
+                   "be applied"}}
+    elif case == "C":
+        parts["case_evidence"] = {"construction": {
+            "order": ["employment first", "then unemployment",
+                      "then OLF"],
+            "rule": "ICLS-13 priority order",
+            "components_missing_handling": "a person with every "
+            "component missing stays missing"}}
+    elif case == "D":
+        parts["case_evidence"] = {"not_captured": {
+            "searched": ["D1", "D2"],
+            "note": "no variable in any dataset matches"}}
+    elif case == "E":
+        parts["case_evidence"] = {"derived": {
+            "accepted_because": "sampling design variable; the design "
+            "documents describe it", "document": "none found"}}
+        parts["mapping"]["sources"] = [
+            {"variable": "wgt", "dataset": "D1", "question": None,
+             "note": ""}]
+    elif case == "F":
+        parts["case_evidence"] = {"absent": {
+            "index_searched": True,
+            "candidates_rejected": [{"id": "B4_q9",
+                                     "why": "refers to the spouse"}]}}
+    elif case == "I":
+        parts["case_evidence"] = {"twins": {
+            "candidates": [
+                {"variable": "B3_q2", "dataset": "D1", "n": 555000,
+                 "missing": 6900},
+                {"variable": "B4_q6", "dataset": "D1", "n": 561472,
+                 "missing": 214}],
+            "disagreement_share": 0.021, "winner": "B4_q6",
+            "why": "asked of the person, not the head; fewer missing"}}
+    return card_mod.build_card(**parts)
+
+
+class TestDutyTables(unittest.TestCase):
+    def test_nine_source_rows_and_three_transform_rows(self):
+        self.assertEqual(len(card_mod.SOURCE_REQUIREMENTS), 9)
+        self.assertEqual([row["case"]
+                          for row in card_mod.SOURCE_REQUIREMENTS],
+                         list(classification.CASES))
+        self.assertEqual([row["type"]
+                          for row in card_mod.TRANSFORM_REQUIREMENTS],
+                         list(classification.TRANSFORM_TYPES))
+
+    def test_a_complete_card_passes_for_every_case(self):
+        for case in classification.CASES:
+            card = valid_case_card(case)
+            self.assertEqual(card["case"], case)
+
+    def test_b1_without_the_comparison_refuses_with_the_duty_named(self):
+        parts = fx.age_parts()
+        parts["case"] = "B1"
+        with self.assertRaises(ValueError) as caught:
+            card_mod.build_card(**parts)
+        self.assertIn("the case B1 card owes the provided-versus-rebuilt "
+                      "comparison", str(caught.exception))
+
+    def test_each_owing_case_refuses_without_its_evidence(self):
+        duties = {row["case"]: row for row in card_mod.SOURCE_REQUIREMENTS}
+        for case in ("B2", "C", "D", "E", "F", "I"):
+            card = valid_case_card(case)
+            card["case_evidence"] = {}
+            with self.assertRaises(ValueError) as caught:
+                card_mod.check_card(card)
+            self.assertIn(duties[case]["duty"], str(caught.exception))
+
+    def test_a_and_h_owe_nothing_extra(self):
+        for case in ("A", "H"):
+            card = valid_case_card(case)
+            card["case_evidence"] = {}
+            card_mod.check_card(card)
+
+    def test_a_lookup_without_the_unmatched_counts_refuses(self):
+        parts = fx.occup_parts()
+        del parts["transforms"][0]["detail"]["unmatched"]
+        with self.assertRaises(ValueError) as caught:
+            card_mod.build_card(**parts)
+        self.assertIn("the crosswalk file and the unmatched counts",
+                      str(caught.exception))
+        self.assertIn("missing unmatched", str(caught.exception))
+
+    def test_an_imputation_without_the_sensitivity_refuses(self):
+        parts = fx.wage_parts()
+        del parts["transforms"][0]["detail"]["sensitivity"]
+        with self.assertRaises(ValueError) as caught:
+            card_mod.build_card(**parts)
+        self.assertIn("the assumption sentence, the three-point "
+                      "sensitivity and the top-bracket rule",
+                      str(caught.exception))
+
+    def test_an_arithmetic_without_the_formula_refuses(self):
+        parts = fx.age_parts()
+        parts["transforms"] = [{"type": "arithmetic", "detail": {}}]
+        with self.assertRaises(ValueError) as caught:
+            card_mod.build_card(**parts)
+        self.assertIn("owes the formula", str(caught.exception))
+
+    def test_complete_transforms_pass(self):
+        fx.occup_card()
+        fx.wage_card()
+
+    def test_valid_pairs_hold_both_ways(self):
+        for case in ("D", "F", "H"):
+            self.assertFalse(classification.VALID_PAIRS[case])
+            card = valid_case_card(case)
+            card["transforms"] = [{"type": "arithmetic",
+                                   "detail": {"formula": "x / 12"}}]
+            with self.assertRaises(ValueError) as caught:
+                card_mod.check_card(card)
+            self.assertIn(f"the case {case} never carries a transform",
+                          str(caught.exception))
+            valid_case_card(case)
+        for case in ("A", "B1", "B2", "C", "E", "I"):
+            self.assertTrue(classification.VALID_PAIRS[case])
+        fx.occup_card()
+
+    def test_a_merge_without_a_lookup_transform_refuses(self):
+        parts = fx.occup_parts()
+        parts["transforms"] = []
+        del parts["logic"]["map_note"]
+        with self.assertRaises(ValueError) as caught:
+            card_mod.build_card(**parts)
+        self.assertIn("carries no lookup", str(caught.exception))
+
+
+class TestBuildCard(unittest.TestCase):
+    def test_display_case_is_written_by_the_fixed_function(self):
+        self.assertEqual(fx.wage_card()["display_case"],
+                         "B2 + imputation")
+        self.assertEqual(fx.occup_card()["display_case"], "A + lookup")
+        self.assertEqual(fx.age_card()["display_case"], "A")
+
+    def test_display_case_names_the_component(self):
+        parts = fx.wage_parts()
+        parts["transforms"][0]["component"] = "brackets"
+        card = card_mod.build_card(**parts)
+        self.assertEqual(card["display_case"], "B2 + imputation(brackets)")
+
+    def test_a_card_that_breaks_the_schema_refuses(self):
+        parts = fx.age_parts()
+        parts["case"] = "G"
+        with self.assertRaises(ValueError) as caught:
+            card_mod.build_card(**parts)
+        self.assertIn("variable-card.schema.json", str(caught.exception))
+
+    def test_an_unknown_transform_type_refuses(self):
+        parts = fx.age_parts()
+        parts["transforms"] = [{"type": "translation", "detail": {}}]
+        with self.assertRaises(ValueError):
+            card_mod.build_card(**parts)
+
+    def test_the_built_card_carries_the_core_members(self):
+        card = fx.age_card()
+        for member in ("survey", "section", "variable", "definition",
+                       "case", "transforms", "display_case", "mapping",
+                       "case_evidence", "logic", "numbers", "checker",
+                       "review"):
+            self.assertIn(member, card)
+        self.assertEqual(card["review"]["state"], "pending")
+        self.assertEqual(card["checker"]["verdict"], "ok")
+
+    def test_check_card_leaves_the_card_unchanged(self):
+        card = fx.wage_card()
+        before = copy.deepcopy(card)
+        card_mod.check_card(card)
+        self.assertEqual(card, before)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,310 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "variable_card",
+  "description": "One variable's card, as section 7 of the harmonization block design note defines it. Code builds the card from the agent's answer, the engine's numbers and the checker's flags. The screen renders it, the file keeps it, and the approval is stamped into it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["survey", "section", "variable", "definition", "case", "transforms", "display_case", "mapping", "case_evidence", "logic", "numbers", "checker", "review"],
+  "properties": {
+    "survey": {"type": "string", "minLength": 1},
+    "section": {"type": "string", "minLength": 1},
+    "variable": {"type": "string", "minLength": 1},
+    "definition": {
+      "type": "string",
+      "description": "The WHAT line of the card, for example 'Individual age  (GLD: integer, years)'."
+    },
+    "case": {
+      "enum": ["A", "B1", "B2", "C", "D", "E", "F", "H", "I"],
+      "description": "The source case: where the value comes from. The letters G and J are retired. A lookup and an imputation are transforms, not cases."
+    },
+    "transforms": {
+      "type": "array",
+      "description": "What was done to the value. The empty list is the spelling of 'no transform'. There is no 'none' value.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "detail"],
+        "properties": {
+          "type": {"enum": ["arithmetic", "lookup", "imputation"]},
+          "component": {
+            "type": ["string", "null"],
+            "description": "The component the transform applies to, when the variable has more than one. Null when it applies to the whole."
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "The transform's own facts. TRANSFORM_REQUIREMENTS in card.py says which fields each type owes.",
+            "properties": {
+              "formula": {"type": "string", "description": "The arithmetic formula, one line."},
+              "crosswalk": {"type": "string", "description": "The crosswalk file name of a lookup."},
+              "from": {"type": "string", "description": "The code list a lookup translates from."},
+              "to": {"type": "string", "description": "The code list a lookup translates to."},
+              "unmatched": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["codes", "rows"],
+                "properties": {
+                  "codes": {"type": "integer", "minimum": 0},
+                  "rows": {"type": "integer", "minimum": 0},
+                  "to": {"type": "string", "description": "What an unmatched row becomes, usually 'missing'."},
+                  "listed": {"type": "array", "items": {"type": ["string", "number"]}, "description": "The unmatched codes themselves."}
+                }
+              },
+              "assumption": {"type": "string", "description": "The one-sentence assumption of an imputation."},
+              "sensitivity": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["statistic", "lower", "midpoint", "upper"],
+                "properties": {
+                  "statistic": {"type": "string"},
+                  "lower": {"type": "number"},
+                  "midpoint": {"type": "number"},
+                  "upper": {"type": "number"}
+                },
+                "description": "The three-point sensitivity: the statistic under the lower bound, the midpoint and the upper bound."
+              },
+              "top_bracket": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["rule", "share"],
+                "properties": {
+                  "rule": {"type": "string"},
+                  "share": {"type": "string", "description": "The share of earners in the top bracket, as printed, for example '4.1%'."}
+                }
+              },
+              "note": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "display_case": {
+      "type": "string",
+      "description": "Derived and render-only, for example 'B2 + imputation'. A fixed function writes it, never the agent."
+    },
+    "mapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sources", "evidence", "alternatives_rejected"],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "description": "One row per pairing claim: this variable answers this question. A row may have one side empty; the geometry carries the case.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["note"],
+            "properties": {
+              "variable": {"type": ["string", "null"]},
+              "dataset": {"type": ["string", "null"]},
+              "question": {
+                "type": ["object", "null"],
+                "additionalProperties": false,
+                "required": ["id", "text", "page"],
+                "properties": {
+                  "id": {"type": "string", "minLength": 1},
+                  "text": {"type": "string"},
+                  "page": {"type": ["integer", "null"], "minimum": 1}
+                }
+              },
+              "note": {"type": "string"}
+            }
+          }
+        },
+        "evidence": {"type": "string"},
+        "alternatives_rejected": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "why"],
+            "properties": {
+              "id": {"type": "string"},
+              "why": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "case_evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The evidence the source case owes. SOURCE_REQUIREMENTS in card.py says which member each case must fill.",
+      "properties": {
+        "comparison": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["provided", "rebuilt_from", "choice", "why"],
+          "properties": {
+            "provided": {"type": "string"},
+            "rebuilt_from": {"type": "array", "items": {"type": "string"}},
+            "agreement_share": {"type": ["number", "null"]},
+            "who_differs": {"type": ["string", "null"]},
+            "choice": {"enum": ["provided", "rebuilt"]},
+            "why": {"type": "string"}
+          }
+        },
+        "construction": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["order", "rule", "components_missing_handling"],
+          "properties": {
+            "order": {"type": "array", "items": {"type": "string"}},
+            "rule": {"type": "string"},
+            "components_missing_handling": {"type": "string"}
+          }
+        },
+        "not_captured": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["searched", "note"],
+          "properties": {
+            "searched": {"type": "array", "items": {"type": "string"}},
+            "note": {"type": "string"}
+          }
+        },
+        "derived": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["accepted_because"],
+          "properties": {
+            "accepted_because": {"type": "string"},
+            "document": {"type": ["string", "null"]}
+          }
+        },
+        "absent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["index_searched", "candidates_rejected"],
+          "properties": {
+            "index_searched": {"type": "boolean"},
+            "candidates_rejected": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "why"],
+                "properties": {
+                  "id": {"type": "string"},
+                  "why": {"type": "string"}
+                }
+              }
+            }
+          }
+        },
+        "twins": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["candidates", "disagreement_share", "winner", "why"],
+          "properties": {
+            "candidates": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["variable", "dataset", "n", "missing"],
+                "properties": {
+                  "variable": {"type": "string"},
+                  "dataset": {"type": "string"},
+                  "n": {"type": "integer"},
+                  "missing": {"type": "integer"}
+                }
+              }
+            },
+            "disagreement_share": {"type": "number"},
+            "winner": {"type": "string"},
+            "why": {"type": "string"}
+          }
+        }
+      }
+    },
+    "logic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["universe", "stata_block", "response_map", "missing_tokens", "depends_on", "feeds"],
+      "properties": {
+        "universe": {"type": "string", "description": "Empty when the variable covers everyone. The screen then prints no UNIVERSE row."},
+        "stata_block": {"type": "string"},
+        "response_map": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["raw", "raw_label", "gld", "gld_label"],
+            "properties": {
+              "raw": {"type": ["string", "number"]},
+              "raw_label": {"type": "string"},
+              "gld": {"type": ["number", "string", "null"]},
+              "gld_label": {"type": "string"}
+            }
+          }
+        },
+        "missing_tokens": {"type": "array", "items": {"type": ["string", "number"]}},
+        "depends_on": {"type": "array", "items": {"type": "string"}},
+        "feeds": {"type": "array", "items": {"type": "string"}},
+        "map_note": {
+          "type": "string",
+          "description": "The one-line stand-in the MAP block shows when the full map lives in the card file, for example '12 brackets -> midpoints  [full table in the card file]'. When it is set the screen draws no map table."
+        }
+      }
+    },
+    "numbers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["engine", "stata_agrees", "prior_year", "benchmark"],
+      "properties": {
+        "engine": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["n", "missing", "by_category"],
+          "properties": {
+            "n": {"type": "integer", "minimum": 0},
+            "missing": {"type": "integer", "minimum": 0},
+            "by_category": {
+              "type": "object",
+              "additionalProperties": {"type": "integer"},
+              "description": "The observed raw codes with their counts, keyed by the code as text."
+            },
+            "min": {"type": ["number", "null"]},
+            "max": {"type": ["number", "null"]}
+          }
+        },
+        "stata_agrees": {"type": ["boolean", "null"]},
+        "prior_year": {"type": ["object", "number", "string", "null"], "description": "Nullable so a fetcher can switch it on later."},
+        "benchmark": {"type": ["object", "number", "string", "null"], "description": "Nullable so a fetcher can switch it on later."}
+      }
+    },
+    "checker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict", "flags"],
+      "properties": {
+        "verdict": {"enum": ["ok", "flag"]},
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "text"],
+            "properties": {
+              "kind": {"type": "string"},
+              "text": {"type": "string"},
+              "suggestion": {"type": ["string", "null"]}
+            }
+          }
+        }
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "history", "approved_by", "approved_at"],
+      "properties": {
+        "state": {"enum": ["pending", "approved", "skipped", "blocked"]},
+        "history": {"type": "array"},
+        "approved_by": {"type": ["string", "null"]},
+        "approved_at": {"type": ["string", "null"]}
+      }
+    }
+  }
+}

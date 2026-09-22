@@ -1,0 +1,55 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "classification_facts",
+  "description": "The classification object of section 8.1 of the design note. The agent asserts facts; code derives the case letter through one decision tree. A wrong letter is then impossible, only a wrong fact, and code verifies most facts for free.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["variable", "facts", "expected_transforms", "sure", "note"],
+  "properties": {
+    "variable": {"type": "string", "minLength": 1},
+    "facts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provided_in_data", "components_in_data", "asked_in_questionnaire", "captured_exactly", "twins", "constant_from_identity"],
+      "properties": {
+        "provided_in_data": {"$ref": "#/definitions/fact"},
+        "components_in_data": {"$ref": "#/definitions/fact"},
+        "asked_in_questionnaire": {"$ref": "#/definitions/fact"},
+        "captured_exactly": {"$ref": "#/definitions/fact"},
+        "twins": {"$ref": "#/definitions/fact"},
+        "constant_from_identity": {"$ref": "#/definitions/fact"}
+      }
+    },
+    "expected_transforms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "why"],
+        "properties": {
+          "type": {"enum": ["arithmetic", "lookup", "imputation"]},
+          "why": {"type": "string"}
+        }
+      }
+    },
+    "sure": {"type": "boolean"},
+    "note": {"type": "string"}
+  },
+  "definitions": {
+    "fact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["answer"],
+      "description": "One answer plus its grounding. A named variable must exist in the inventory. A named question must be in the question index. A quote must match the real label or question text. A false data or questionnaire answer must carry the searched lists.",
+      "properties": {
+        "answer": {"type": "boolean"},
+        "variable": {"type": "string", "minLength": 1},
+        "variables": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "quote": {"type": "string"},
+        "question": {"type": "string", "minLength": 1},
+        "searched": {"type": "array", "items": {"type": "string"}},
+        "why": {"type": "string"}
+      }
+    }
+  }
+}

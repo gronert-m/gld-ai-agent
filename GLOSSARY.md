@@ -533,6 +533,75 @@ pages sent, the mode, the request size, the raw answer, and the number
 of retries. A dropped duplicate entry gets its own line. The receipts
 are the money trail of the encoding, and they survive a stopped run.
 
+## The variable card and the brief
+
+**Variable card.** One record per harmonized variable: what it is,
+where its value comes from, the code, the numbers, the checker's
+verdict and the review state. Code builds it, the screen renders it,
+the file keeps it, and the approval is stamped into it. Its shape is
+frozen in `variable-card.schema.json`.
+
+**Source case.** One letter on the card that says where the value
+comes from: A direct, B1 provided and rebuilt, B2 provided only, C
+built from components, D asked but not captured, E provided with no
+question, F absent, H a constant from the survey's identity, I
+conflicting twins. The letters G and J are retired.
+
+**Transform.** What was done to the value, listed on the card apart
+from the source case. Three types: **arithmetic** changes units and
+loses nothing, a **lookup** translates codes through a crosswalk file
+and invents nothing, an **imputation** invents a value inside a known
+range. An empty list means no transform.
+
+**Display case.** The header text of a card's screen, for example
+`B2 + imputation`. A fixed function writes it from the case and the
+transforms; an agent never writes it.
+
+**Classification facts.** The object a variable agent must return
+before any code: six true-or-false facts about the source, each with
+its grounding. Code derives the case letter from the facts through
+one decision tree, so a wrong letter is impossible, only a wrong
+fact. Frozen in `classification.schema.json`.
+
+**Coding answer.** The object a variable agent returns to fill the
+card: the mapping with its evidence, the case evidence, the logic
+block, and the agent's own doubt notes. Frozen in
+`coding-answer.schema.json`. No agent exists yet; the schema is the
+contract.
+
+**Duty table.** The rule tables the card checker reads: one row per
+source case and one row per transform type, each naming the evidence
+that case or type owes. A card missing a duty is refused with the
+duty named.
+
+**Brief.** One variable agent's whole input, six blocks assembled
+from files on disk and saved as
+`Work/harmonization/briefs/<variable>.json`: the fixed system text,
+the GLD knowledge page, the survey context, the candidates entry, the
+evidence pack, and the task with the schemas. (The remote-run brief,
+`brief.md`, is a different thing; see Remote runs.)
+
+**Candidates file.** The section agent's reading of one section: per
+GLD variable, the provided candidate, the component candidates, or
+"nothing here", each with a reason. It is an opinion the variable
+agent may overrule. Today the tests hand-write it; the section agent
+will produce it later.
+
+**Response card.** The part of a brief that describes a candidate
+variable from the data: labels, counts, categories and value labels,
+from the profile machinery. Metadata and counts only; no raw data
+value enters a brief.
+
+**Survey context.** `Work/harmonization/survey_context.json`: the
+survey's identity as the template locals parse it, the dataset
+legend (D1, D2, ...), and the currency, null with a note until a
+person fills it. Written by a free pass over prep-2's outputs.
+
+**Crosswalk inventory.** `Work/harmonization/crosswalks.json`: the
+datasets the classification marked as lookups, crosswalks or
+aggregate tables, each with its key columns and its measured key
+status. Written by a free pass over prep-2's outputs.
+
 ## The record of what happened
 
 **Review archive.** The `review_archive` sheet in a refreshed harmonizer

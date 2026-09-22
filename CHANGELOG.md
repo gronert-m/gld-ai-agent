@@ -17,6 +17,52 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-22: The variable card, the classification and the brief builder
+
+**Commit:** (stamped at the push)
+
+**What changed.** The harmonization block gains its card layer and its
+brief layer, all pure code, with no model anywhere. Three frozen
+schemas land under `Codes/harmonization/schemas`: the **variable
+card** (`variable-card.schema.json`), the **classification facts**
+(`classification.schema.json`), and the **coding answer**
+(`coding-answer.schema.json`), the contract a future variable agent
+must return. Four modules implement them:
+
+- `classification.py` derives the **source case** letter from the
+  facts through one decision tree, written once as a data table. It
+  also runs the free checks: a named variable must exist, a named
+  question must be in the question index, a quote must match the real
+  text, and a false answer must carry its searched lists. The pair
+  rule refuses a transform on case D, F or H.
+- `card.py` builds and checks one variable card against the schema
+  and the two **duty tables**: nine source rows (what each case owes
+  in evidence) and three transform rows (what arithmetic, lookup and
+  imputation owe). A card missing a duty is refused with the duty
+  named. `render_card` draws the card exactly as the three approved
+  screens of the design note show it, and the approve key changes
+  when an imputation is on the card.
+- `brief.py` assembles the six blocks of one variable agent's
+  **brief** from files on disk and saves it under
+  `Work/harmonization/briefs/`. The **response card** inside it
+  carries metadata and counts only; a planted sentinel value proves
+  that no raw data value can enter a brief.
+- `survey_context.py` and `crosswalk_inventory.py` are two free
+  passes over prep-2's outputs: the survey identity with the dataset
+  legend, and the lookup and crosswalk tables with their measured
+  keys.
+
+**Why.** The card is the audit record a person approves, and the
+design note fixed its screens, its duties and its typology. Building
+the free parts first proves the risky shapes before any billable
+agent exists.
+
+**What you will see.** Nothing runs by itself yet. The two passes
+have command lines and write `survey_context.json` and
+`crosswalks.json` into `Work/harmonization/`. The renderer and the
+schemas wait for the review loop. The new tests pin the three
+approved screens line for line against the design note itself.
+
 ## 2026-09-21: The question index encodes the questionnaire
 
 **Commit:** [02f9be1](https://github.com/gronert-m/gld-ai-agent/commit/02f9be1)

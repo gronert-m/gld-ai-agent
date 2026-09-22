@@ -1,0 +1,187 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "coding_answer",
+  "description": "What a variable agent returns to fill the variable card: the mapping with its evidence, the case evidence, the logic block, and flag-reason notes. No agent exists yet; this schema is the contract. Code adds the numbers, the checker verdict and the review block.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["variable", "mapping", "case_evidence", "logic", "flag_reasons"],
+  "properties": {
+    "variable": {"type": "string", "minLength": 1},
+    "mapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sources", "evidence", "alternatives_rejected"],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "description": "One row per pairing claim: this variable answers this question. A row may have one side empty.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["note"],
+            "properties": {
+              "variable": {"type": ["string", "null"]},
+              "dataset": {"type": ["string", "null"]},
+              "question": {
+                "type": ["object", "null"],
+                "additionalProperties": false,
+                "required": ["id", "text", "page"],
+                "properties": {
+                  "id": {"type": "string", "minLength": 1},
+                  "text": {"type": "string"},
+                  "page": {"type": ["integer", "null"], "minimum": 1}
+                }
+              },
+              "note": {"type": "string"}
+            }
+          }
+        },
+        "evidence": {"type": "string", "description": "The grounding for the pairing, quoted from the label or the question text."},
+        "alternatives_rejected": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "why"],
+            "properties": {
+              "id": {"type": "string"},
+              "why": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "case_evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The evidence the source case owes. SOURCE_REQUIREMENTS in card.py says which member each case must fill.",
+      "properties": {
+        "comparison": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["provided", "rebuilt_from", "choice", "why"],
+          "properties": {
+            "provided": {"type": "string"},
+            "rebuilt_from": {"type": "array", "items": {"type": "string"}},
+            "agreement_share": {"type": ["number", "null"]},
+            "who_differs": {"type": ["string", "null"]},
+            "choice": {"enum": ["provided", "rebuilt"]},
+            "why": {"type": "string"}
+          }
+        },
+        "construction": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["order", "rule", "components_missing_handling"],
+          "properties": {
+            "order": {"type": "array", "items": {"type": "string"}},
+            "rule": {"type": "string"},
+            "components_missing_handling": {"type": "string"}
+          }
+        },
+        "not_captured": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["searched", "note"],
+          "properties": {
+            "searched": {"type": "array", "items": {"type": "string"}},
+            "note": {"type": "string"}
+          }
+        },
+        "derived": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["accepted_because"],
+          "properties": {
+            "accepted_because": {"type": "string"},
+            "document": {"type": ["string", "null"]}
+          }
+        },
+        "absent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["index_searched", "candidates_rejected"],
+          "properties": {
+            "index_searched": {"type": "boolean"},
+            "candidates_rejected": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "why"],
+                "properties": {
+                  "id": {"type": "string"},
+                  "why": {"type": "string"}
+                }
+              }
+            }
+          }
+        },
+        "twins": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["candidates", "disagreement_share", "winner", "why"],
+          "properties": {
+            "candidates": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["variable", "dataset", "n", "missing"],
+                "properties": {
+                  "variable": {"type": "string"},
+                  "dataset": {"type": "string"},
+                  "n": {"type": "integer"},
+                  "missing": {"type": "integer"}
+                }
+              }
+            },
+            "disagreement_share": {"type": "number"},
+            "winner": {"type": "string"},
+            "why": {"type": "string"}
+          }
+        }
+      }
+    },
+    "logic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["universe", "stata_block", "response_map", "missing_tokens", "depends_on", "feeds"],
+      "properties": {
+        "universe": {"type": "string"},
+        "stata_block": {"type": "string"},
+        "response_map": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["raw", "raw_label", "gld", "gld_label"],
+            "properties": {
+              "raw": {"type": ["string", "number"]},
+              "raw_label": {"type": "string"},
+              "gld": {"type": ["number", "string", "null"]},
+              "gld_label": {"type": "string"}
+            }
+          }
+        },
+        "missing_tokens": {"type": "array", "items": {"type": ["string", "number"]}},
+        "depends_on": {"type": "array", "items": {"type": "string"}},
+        "feeds": {"type": "array", "items": {"type": "string"}},
+        "map_note": {"type": "string"}
+      }
+    },
+    "flag_reasons": {
+      "type": "array",
+      "description": "What the agent itself is unsure about, one note per doubt. The checker reads them; they never silence a measured flag.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["about", "reason"],
+        "properties": {
+          "about": {"type": "string"},
+          "reason": {"type": "string"}
+        }
+      }
+    }
+  }
+}
