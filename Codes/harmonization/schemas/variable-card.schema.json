@@ -266,10 +266,40 @@
               "description": "The observed raw codes with their counts, keyed by the code as text."
             },
             "min": {"type": ["number", "null"]},
-            "max": {"type": ["number", "null"]}
+            "max": {"type": ["number", "null"]},
+            "missing_codes": {
+              "type": "object",
+              "additionalProperties": {"type": "integer"},
+              "description": "The missing count split over the dot and the extended codes, keyed by the token, for example \".\" and \".a\". The fidelity run measures each listed token in Stata."
+            },
+            "weight": {"type": ["string", "null"], "description": "The weight column, when the card's numbers carry weighted forms."},
+            "weighted": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["rows", "mean"],
+              "description": "The weighted forms the fidelity run measures with summarize [aw=weight].",
+              "properties": {
+                "rows": {"type": "integer", "minimum": 0, "description": "The rows summarize counts under the analytic weight: the variable and the weight both nonmissing."},
+                "mean": {"type": ["number", "null"]}
+              }
+            }
           }
         },
         "stata_agrees": {"type": ["boolean", "null"]},
+        "stata_diffs": {
+          "type": "array",
+          "description": "Present only when stata_agrees is false: the disagreeing statistics, biggest difference first, written by the fidelity run.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["statistic", "engine", "stata"],
+            "properties": {
+              "statistic": {"type": "string"},
+              "engine": {"type": ["number", "null"]},
+              "stata": {"type": ["number", "null"]}
+            }
+          }
+        },
         "prior_year": {"type": ["object", "number", "string", "null"], "description": "Nullable so a fetcher can switch it on later."},
         "benchmark": {"type": ["object", "number", "string", "null"], "description": "Nullable so a fetcher can switch it on later."}
       }

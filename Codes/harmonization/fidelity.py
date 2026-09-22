@@ -1,0 +1,761 @@
+"""The Stata fidelity run of build plan step 4.
+
+Python iterates, Stata verifies, and the deliverable is the do-file.
+The engine already computed every number a card shows. This module
+proves those numbers in real batch Stata, once per section: the cards'
+own Stata blocks run against the assembled dataset, Stata computes the
+same statistics, and code compares them number for number. Each card's
+``numbers.stata_agrees`` becomes a measured true or false, and a false
+carries ``numbers.stata_diffs``, biggest difference first.
+
+The do-file the run writes:
+
+* ``use`` of the assembled dataset that prep-2's assembly saved;
+* the blocks of the already approved upstream cards, in dependency
+  order, because a section's variables may read variables that earlier
+  sections created;
+* the section's candidate blocks, same ordering rule;
+* after each candidate block, one marker line per statistic:
+
+      GLD_FIDELITY <variable> BEGIN            the block starts
+      GLD_FIDELITY <variable> <statistic> <n>  one measured number
+
+The statistics per card: the row count, the nonmissing and missing
+counts, the missing split over the dot and the extended codes, one
+count per category the engine observed plus one count of rows in none
+of those categories, min and max for a numeric, and the weighted forms
+when the card's numbers carry them. The none-of-those count catches a
+code Stata produces that the engine never saw.
+
+The file saves nothing. There is no save, no export and no outfile,
+and the guard's lint refuses a save if one ever appears, because the
+writer lints its own output and ``stata_exec.run_guarded`` lints it
+again. Fidelity verifies; only prep-2's assembly saves datasets.
+
+The run goes through ``stata_exec.run_guarded`` with the raw Data
+folders and the assembled dataset read-only, behind one typed yes in
+the pattern of prep-2's Stata panels. A log whose run hit any r()
+error is never interpreted: the refusal names the variable whose block
+was running, from the BEGIN markers. A marker missing from a clean log
+refuses rather than guesses.
+
+No model call and no network call happens anywhere in this module.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+CODES = HERE.parent
+for _folder in (HERE, CODES / "readiness", CODES / "assembly"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import card as card_mod  # noqa: E402
+import stata_exec  # noqa: E402
+import stata_run  # noqa: E402
+
+MARKER = "GLD_FIDELITY"
+DO_NAME = "fidelity.do"
+
+# The cards and the report live in the survey's Work folder, beside
+# prep-2's own harmonization-prep folder.
+CARDS_FOLDERS = ("harmonization", "cards")
+REPORT_FOLDERS = ("harmonization", "fidelity")
+
+# A real statistic compares within this closeness, the tolerance the
+# engine agreement test proved. A count compares exactly.
+FLOAT_REL_TOL = 1e-12
+FLOAT_ABS_TOL = 1e-12
+
+# One marker line of the log: the variable, the statistic, and the
+# value. A BEGIN line has no value. The command echo in the log starts
+# with ". display", so only the printed line matches from column one.
+_MARK = re.compile(rf"^{MARKER} (\S+) (\S+)(?:\s+(\S+))?\s*$")
+_R_CODE = re.compile(r"^r\((\d+)\);$")
+
+
+def _durable(value: Any) -> str:
+    """A path as text, never through a drive alias."""
+    import short_paths  # noqa: PLC0415
+
+    return short_paths.durable_text(value)
+
+
+# ---------------------------------------------------------------------------
+# the order the blocks run in
+# ---------------------------------------------------------------------------
+
+
+def ordered(cards: list[dict],
+            satisfied: frozenset[str] | set[str] = frozenset()
+            ) -> list[dict]:
+    """The cards in an order every ``logic.depends_on`` allows.
+
+    ``satisfied`` names variables an earlier group already created, so
+    a candidate may depend on an approved upstream card. A dependency
+    that no card and no ``satisfied`` name provides refuses with the
+    names, and so does a cycle. The sort is stable: a card runs as
+    early as its dependencies allow, in the given order.
+    """
+    by_name = {str(c["variable"]): c for c in cards}
+    waiting = list(cards)
+    placed: set[str] = set(satisfied)
+    missing: list[str] = []
+    for c in cards:
+        for dep in (c.get("logic") or {}).get("depends_on") or []:
+            if str(dep) not in by_name and str(dep) not in placed:
+                missing.append(f"the card for {c['variable']} depends on "
+                               f"{dep}, and no card in the run provides "
+                               f"{dep}")
+    if missing:
+        raise ValueError("the fidelity run refuses: "
+                         + "; ".join(missing))
+    out: list[dict] = []
+    while waiting:
+        ready = [c for c in waiting
+                 if all(str(d) in placed for d in
+                        (c.get("logic") or {}).get("depends_on") or [])]
+        if not ready:
+            names = ", ".join(sorted(str(c["variable"]) for c in waiting))
+            raise ValueError("the fidelity run refuses: the cards "
+                             f"{names} depend on each other in a cycle, "
+                             "so no run order exists")
+        for c in ready:
+            out.append(c)
+            placed.add(str(c["variable"]))
+            waiting.remove(c)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# the statistics: what is measured and what the engine expects
+# ---------------------------------------------------------------------------
+
+
+def _is_string(engine: dict) -> bool:
+    """Whether the card's variable is a string, read from the observed
+    categories: a category that is not a number is a string code."""
+    for key in engine.get("by_category") or {}:
+        try:
+            float(key)
+        except ValueError:
+            return True
+    return False
+
+
+def measurements(engine: dict) -> list[dict]:
+    """The measured statistics of one card, in marker order.
+
+    Each entry carries ``statistic`` (the marker token), ``engine``
+    (the expected value), ``kind`` ("count" compares exactly, "real"
+    within FLOAT tolerance) and, for a category, ``label`` (the words
+    a diff shows) and ``code`` (the code text).
+    """
+    n = int(engine.get("n") or 0)
+    missing = int(engine.get("missing") or 0)
+    out: list[dict] = [
+        {"statistic": "rows", "engine": n + missing, "kind": "count",
+         "label": "rows"},
+        {"statistic": "n", "engine": n, "kind": "count", "label": "n"},
+        {"statistic": "missing", "engine": missing, "kind": "count",
+         "label": "missing"},
+    ]
+    string_var = _is_string(engine)
+    if not string_var:
+        codes = dict(engine.get("missing_codes") or {})
+        # A card that never split its missing count expects every
+        # missing row on the dot, and the extended codes at zero.
+        dot = int(codes.get(".", 0) if codes else missing)
+        out.append({"statistic": "miss_dot", "engine": dot,
+                    "kind": "count", "label": "missing ."})
+        for token in sorted(codes):
+            if token == ".":
+                continue
+            out.append({"statistic": f"miss_{token[1:]}",
+                        "engine": int(codes[token]), "kind": "count",
+                        "label": f"missing {token}"})
+        out.append({"statistic": "miss_other", "engine": 0,
+                    "kind": "count",
+                    "label": "missing codes the engine never saw"})
+    categories = list((engine.get("by_category") or {}).items())
+    for at, (code, count) in enumerate(categories, 1):
+        out.append({"statistic": f"cat{at}", "engine": int(count),
+                    "kind": "count", "label": f"category {code}",
+                    "code": str(code)})
+    if categories:
+        out.append({"statistic": "cat_other", "engine": 0,
+                    "kind": "count",
+                    "label": "rows in none of the observed categories"})
+    if not string_var and engine.get("min") is not None:
+        out.append({"statistic": "min", "engine": float(engine["min"]),
+                    "kind": "real", "label": "min"})
+        out.append({"statistic": "max", "engine": float(engine["max"]),
+                    "kind": "real", "label": "max"})
+    weighted = engine.get("weighted") or {}
+    if engine.get("weight") and weighted:
+        out.append({"statistic": "wrows",
+                    "engine": int(weighted.get("rows") or 0),
+                    "kind": "count", "label": "weighted rows"})
+        if weighted.get("mean") is not None:
+            out.append({"statistic": "wmean",
+                        "engine": float(weighted["mean"]),
+                        "kind": "real", "label": "weighted mean"})
+    return out
+
+
+def _code_literal(code: str, string_var: bool) -> str:
+    """One category code as a Stata literal."""
+    if not string_var:
+        return code
+    if '"' in code:
+        raise ValueError("the fidelity run refuses: the category "
+                         f"{code!r} holds a quote, which a Stata "
+                         "condition cannot carry")
+    return f'"{code}"'
+
+
+def measurement_lines(variable: str, engine: dict) -> list[str]:
+    """The Stata lines that print one card's markers.
+
+    One ``quietly count`` or ``quietly summarize`` per statistic, then
+    one display line in the fixed marker form. No data value reaches
+    the log: every printed number is a count or a summary statistic.
+    """
+    string_var = _is_string(engine)
+    lines: list[str] = []
+
+    def count(statistic: str, condition: str | None) -> None:
+        lines.append("quietly count" + (f" if {condition}"
+                                        if condition else ""))
+        lines.append(f'display "{MARKER} {variable} {statistic} " r(N)')
+
+    marks = {m["statistic"]: m for m in measurements(engine)}
+    count("rows", None)
+    count("n", f"!mi({variable})")
+    count("missing", f"mi({variable})")
+    if not string_var:
+        listed = [f".{name[5:]}" for name in marks
+                  if name.startswith("miss_") and name != "miss_dot"
+                  and name != "miss_other"]
+        count("miss_dot", f"{variable} == .")
+        for token in listed:
+            count(f"miss_{token[1:]}", f"{variable} == {token}")
+        other = f"mi({variable}) & {variable} != ."
+        for token in listed:
+            other += f" & {variable} != {token}"
+        count("miss_other", other)
+    categories = [(name, marks[name]["code"]) for name in marks
+                  if name.startswith("cat") and name != "cat_other"]
+    for name, code in categories:
+        count(name, f"{variable} == {_code_literal(code, string_var)}")
+    if categories:
+        other = f"!mi({variable})"
+        for _, code in categories:
+            other += (f" & {variable} != "
+                      f"{_code_literal(code, string_var)}")
+        count("cat_other", other)
+    if "min" in marks:
+        lines.append(f"quietly summarize {variable}")
+        lines.append(f'display "{MARKER} {variable} min " %20.0g r(min)')
+        lines.append(f'display "{MARKER} {variable} max " %20.0g r(max)')
+    if "wrows" in marks:
+        weight = str(engine.get("weight"))
+        lines.append(f"quietly summarize {variable} [aw={weight}]")
+        lines.append(f'display "{MARKER} {variable} wrows " r(N)')
+        if "wmean" in marks:
+            lines.append(f'display "{MARKER} {variable} wmean " '
+                         "%20.0g r(mean)")
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# the do-file writer
+# ---------------------------------------------------------------------------
+
+
+def _block_lines(card: dict) -> list[str]:
+    block = str((card.get("logic") or {}).get("stata_block") or "")
+    return [line for line in block.splitlines() if line.strip()]
+
+
+def fidelity_do_text(cards: list[dict], assembled_path: str | Path,
+                     upstream: list[dict] | tuple = ()) -> str:
+    """The whole fidelity do-file as text. Raises ValueError.
+
+    ``cards`` are the section's candidates and ``upstream`` the
+    already approved cards of earlier sections. An upstream card whose
+    review state is not "approved" refuses, an impossible dependency
+    order refuses (``ordered``), and a file the guard's lint flags,
+    for example one whose block carries a save, refuses with the lines
+    named. The file saves nothing by construction.
+    """
+    for c in upstream:
+        state = (c.get("review") or {}).get("state")
+        if state != "approved":
+            raise ValueError("the fidelity run refuses: the upstream "
+                             f"card {c.get('variable')} is not approved "
+                             f"(state: {state}), and only approved "
+                             "upstream blocks run")
+    ordered_up = ordered(list(upstream))
+    placed = {str(c["variable"]) for c in ordered_up}
+    ordered_cand = ordered(list(cards), satisfied=placed)
+
+    lines = ["* The fidelity run of harmonization step 4. Written by "
+             "fidelity.py.",
+             "* This file verifies and saves nothing. Only prep-2's "
+             "assembly saves datasets.",
+             f'use "{Path(assembled_path).as_posix()}", clear',
+             ""]
+    for c in ordered_up:
+        lines.append(f'display "{MARKER} {c["variable"]} BEGIN"')
+        lines += _block_lines(c)
+        lines.append("")
+    for c in ordered_cand:
+        lines.append(f'display "{MARKER} {c["variable"]} BEGIN"')
+        lines += _block_lines(c)
+        lines += measurement_lines(str(c["variable"]),
+                                   (c.get("numbers") or {}).get("engine")
+                                   or {})
+        lines.append("")
+    text = "\n".join(lines).rstrip("\n") + "\n"
+
+    flagged = stata_exec.lint(text)
+    if flagged:
+        said = "; ".join(f"line {f['line']}: {f['reason']}"
+                         for f in flagged)
+        raise ValueError("the guard's lint refuses the fidelity "
+                         f"do-file: {said}")
+    return text
+
+
+def write_fidelity_do(cards: list[dict], assembled_path: str | Path,
+                      out_dir: str | Path,
+                      upstream: list[dict] | tuple = ()) -> dict:
+    """Write the fidelity do-file into ``out_dir`` and describe it.
+
+    Returns ``{"path", "text", "sha256", "blocks"}``. The text is the
+    one ``fidelity_do_text`` builds, already linted.
+    """
+    text = fidelity_do_text(cards, assembled_path, upstream)
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / DO_NAME
+    path.write_text(text, encoding="utf-8")
+    return {"path": str(path), "text": text,
+            "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "blocks": len(upstream) + len(cards)}
+
+
+# ---------------------------------------------------------------------------
+# the log
+# ---------------------------------------------------------------------------
+
+
+def parse_fidelity_log(text: str) -> dict[str, Any]:
+    """The marker numbers of one fidelity log, and its errors.
+
+    Returns ``{"numbers", "r_codes", "error_lines",
+    "error_variable"}``. ``numbers`` maps a variable to its
+    ``{statistic: value}``; a value Stata printed as the dot reads as
+    None. ``error_variable`` is the variable whose block was running
+    when the first r() error hit, from the BEGIN markers. Only marker
+    lines and error lines are read, so no data value leaves the log.
+    """
+    numbers: dict[str, dict[str, float | None]] = {}
+    running: str | None = None
+    error_variable: str | None = None
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        match = _MARK.match(line)
+        if match:
+            variable, statistic, value = match.groups()
+            if statistic == "BEGIN":
+                running = variable
+                continue
+            if value is None:
+                continue
+            try:
+                parsed = None if value == "." else float(value)
+            except ValueError:
+                continue
+            numbers.setdefault(variable, {})[statistic] = parsed
+            continue
+        if _R_CODE.match(line.strip()) and error_variable is None:
+            error_variable = running
+    return {"numbers": numbers,
+            "r_codes": stata_run.r_codes(text),
+            "error_lines": stata_run.error_lines(text),
+            "error_variable": error_variable}
+
+
+def missing_markers(parsed: dict, cards: list[dict]) -> list[str]:
+    """Every expected marker the log does not hold, as "variable
+    statistic". A non-empty answer refuses the run: a missing marker
+    is never guessed."""
+    missing: list[str] = []
+    for c in cards:
+        variable = str(c["variable"])
+        found = parsed.get("numbers", {}).get(variable, {})
+        engine = (c.get("numbers") or {}).get("engine") or {}
+        for m in measurements(engine):
+            if m["statistic"] not in found:
+                missing.append(f"{variable} {m['statistic']}")
+    return missing
+
+
+# ---------------------------------------------------------------------------
+# the comparison
+# ---------------------------------------------------------------------------
+
+
+def compare(engine_numbers: dict, stata_numbers: dict) -> dict[str, Any]:
+    """One card's numbers against Stata's, number for number.
+
+    ``engine_numbers`` is the card's ``numbers.engine``;
+    ``stata_numbers`` maps this variable's marker statistics to the
+    values Stata printed. A count compares exactly and a real within
+    the fixed tolerance. Returns ``{"agrees", "diffs"}`` with the
+    diffs biggest difference first, each ``{statistic, engine,
+    stata}``. A statistic the log never delivered raises ValueError:
+    a missing number is refused, never guessed.
+    """
+    diffs: list[tuple[float, dict]] = []
+    for m in measurements(engine_numbers):
+        name = m["statistic"]
+        if name not in stata_numbers:
+            raise ValueError("the comparison refuses: the log holds no "
+                             f"{name} marker, so that number cannot be "
+                             "compared")
+        stata_value = stata_numbers[name]
+        engine_value = m["engine"]
+        if stata_value is None:
+            agree = False
+            size = math.inf
+        elif m["kind"] == "real":
+            agree = math.isclose(float(engine_value), float(stata_value),
+                                 rel_tol=FLOAT_REL_TOL,
+                                 abs_tol=FLOAT_ABS_TOL)
+            size = abs(float(engine_value) - float(stata_value))
+        else:
+            agree = float(engine_value) == float(stata_value)
+            size = abs(float(engine_value) - float(stata_value))
+        if not agree:
+            shown = (stata_value if (stata_value is None
+                                     or m["kind"] == "real")
+                     else int(stata_value))
+            diffs.append((size, {"statistic": m["label"],
+                                 "engine": engine_value,
+                                 "stata": shown}))
+    diffs.sort(key=lambda pair: -pair[0])
+    return {"agrees": not diffs, "diffs": [d for _, d in diffs]}
+
+
+# ---------------------------------------------------------------------------
+# the cards and the report on disk
+# ---------------------------------------------------------------------------
+
+
+def cards_folder(survey_root: str | Path) -> Path:
+    work = stata_exec._work_path(Path(survey_root).resolve())
+    return work.joinpath(*CARDS_FOLDERS)
+
+
+def report_folder(survey_root: str | Path) -> Path:
+    work = stata_exec._work_path(Path(survey_root).resolve())
+    return work.joinpath(*REPORT_FOLDERS)
+
+
+def load_cards(cards_dir: str | Path) -> list[dict]:
+    """Every card in the folder, checked, sorted by file name.
+
+    A card that does not fit the schema or its duties refuses with the
+    file named, because a fidelity verdict stamped into a broken card
+    would hide the break.
+    """
+    folder = Path(cards_dir)
+    cards: list[dict] = []
+    for path in sorted(folder.glob("*.json")):
+        try:
+            card = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"the card file {path.name} does not read "
+                             f"as JSON: {exc}") from exc
+        try:
+            card_mod.check_card(card)
+        except ValueError as exc:
+            raise ValueError(f"the card file {path.name} is not a valid "
+                             f"card: {exc}") from exc
+        cards.append(card)
+    return cards
+
+
+def save_card(card: dict, cards_dir: str | Path) -> Path:
+    """Write one card through the card machinery: checked again, then
+    ``<variable>.json`` in the cards folder."""
+    card_mod.check_card(card)
+    folder = Path(cards_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{card['variable']}.json"
+    path.write_text(json.dumps(card, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+# ---------------------------------------------------------------------------
+# the run
+# ---------------------------------------------------------------------------
+
+
+def panel_lines(survey_id: str, section: str, do_path: Path, sha256: str,
+                upstream: list[dict] | tuple,
+                candidates: list[dict]) -> list[str]:
+    """What the person is asked before the fidelity run."""
+    variables = ", ".join(str(c["variable"]) for c in candidates)
+    marks = sum(len(measurements((c.get("numbers") or {}).get("engine")
+                                 or {})) for c in candidates)
+    return [
+        f"RUN the fidelity do-file IN STATA for {survey_id}, section "
+        f"{section}:",
+        f"  do-file: {_durable(do_path)} (written after this yes)",
+        f"  sha256 : {sha256}",
+        "",
+        f"  {len(upstream)} approved upstream block(s) run first, then "
+        f"{len(candidates)} candidate block(s): {variables}",
+        f"  Stata computes {marks} statistics, and code compares each "
+        "one with the engine's number.",
+        "",
+        "  Stata runs in batch, with a time limit of "
+        f"{stata_run.TIME_LIMIT_MINUTES} minutes. On expiry Stata is "
+        "stopped.",
+        "  The raw Data folders and the assembled dataset are read-only "
+        "for the run.",
+        "  The do-file saves nothing: the guard's lint refuses any "
+        "save. Only counts and",
+        "  summary statistics leave the log. No data value does.",
+        "  No model is called and nothing leaves the machine.",
+    ]
+
+
+def _keyboard_confirm(lines: list[str]) -> bool:
+    import ui  # noqa: PLC0415
+
+    return ui.gate_confirm("run the fidelity do-file in Stata", lines,
+                           ui.ask)
+
+
+def _refused(sentence: str) -> dict[str, Any]:
+    return {"status": "refused", "refusal": sentence, "verdicts": {},
+            "report": None}
+
+
+def run_fidelity(cards: list[dict], survey_root: str | Path, *,
+                 section: str, upstream: list[dict] | tuple = (),
+                 assembled_path: str | Path | None = None,
+                 cards_dir: str | Path | None = None,
+                 stata_exe: str | None = None,
+                 confirm=None, say=print,
+                 timeout_seconds: float = stata_run.TIME_LIMIT_MINUTES * 60
+                 ) -> dict[str, Any]:
+    """The fidelity run of one section, behind one typed yes.
+
+    ``cards`` are the section's candidates and ``upstream`` the
+    approved cards of earlier sections. The do-file is built and
+    linted first, the panel shows what runs and the sha, and nothing
+    is written before the yes. After the run each candidate card is
+    stamped (``numbers.stata_agrees`` and, on false,
+    ``numbers.stata_diffs``), written back through the card machinery,
+    and the report lands at Work/harmonization/fidelity/<section>.json.
+
+    Returns ``{"status", "verdicts", "diffs", "report", "do_sha256",
+    "log", "refusal"}``. ``status`` is "ok", "declined" or "refused".
+    A declined run runs nothing and writes nothing.
+    """
+    survey_root = Path(survey_root).resolve()
+    if not survey_root.is_dir():
+        return _refused(f"the survey folder does not exist: "
+                        f"{_durable(survey_root)}")
+    if not cards:
+        return _refused(f"the section {section} has no cards, so there "
+                        "is nothing to verify")
+    if assembled_path is None:
+        assembled_path = (stata_run.durable_save_dir(survey_root)
+                          / stata_run.DATA_NAME)
+    assembled_path = Path(assembled_path)
+    if not assembled_path.is_file():
+        return _refused("the assembled dataset is missing: "
+                        f"{_durable(assembled_path)}. Run prep-2's "
+                        "assembly first.")
+    if cards_dir is None:
+        cards_dir = cards_folder(survey_root)
+
+    try:
+        text = fidelity_do_text(cards, assembled_path, upstream)
+    except ValueError as exc:
+        return _refused(str(exc))
+    sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    scratch = stata_exec.scratch_folder(survey_root)
+    do_path = scratch / DO_NAME
+
+    lines = panel_lines(survey_root.name, section, do_path, sha256,
+                        upstream, cards)
+    asked = confirm if confirm is not None else _keyboard_confirm
+    if not asked(lines):
+        return {"status": "declined", "refusal": None, "verdicts": {},
+                "report": None,
+                "sentence": ("not confirmed. Stata did not run and "
+                             "nothing was written.")}
+
+    exe = stata_exe or stata_exec.find_stata_exe()
+    if not exe:
+        return _refused("Stata is not installed here, so the fidelity "
+                        "run cannot happen")
+    scratch.mkdir(parents=True, exist_ok=True)
+    do_path.write_text(text, encoding="utf-8")
+    roots = stata_run.data_roots(survey_root, None) \
+        + [assembled_path.parent.resolve()]
+    run = stata_exec.run_guarded(survey_root, text, exe,
+                                 timeout_seconds=timeout_seconds,
+                                 data_roots=roots)
+    log = str(run.get("log_path") or "")
+    if run.get("refused"):
+        flagged = run.get("flagged_lines") or []
+        return _refused("the guard refused the fidelity do-file: "
+                        + "; ".join(str(f.get("reason"))
+                                    for f in flagged))
+    if run.get("error"):
+        return _refused(str(run["error"]))
+    if run.get("timed_out"):
+        return _refused("Stata hit the time limit and was stopped. The "
+                        f"log is not interpreted. Log: {_durable(log)}")
+
+    log_text = ""
+    if log:
+        try:
+            log_text = Path(log).read_text(encoding="utf-8",
+                                           errors="replace")
+        except OSError:
+            log_text = ""
+    parsed = parse_fidelity_log(log_text)
+    if parsed["r_codes"]:
+        where = parsed["error_variable"] or "the use of the assembled " \
+            "dataset, before any block"
+        codes = ", ".join(f"r({code})" for code in parsed["r_codes"])
+        errors = "; ".join(parsed["error_lines"])
+        return _refused(f"Stata hit {codes} while the block of {where} "
+                        "was running. The log is not interpreted. "
+                        f"{errors}. Log: {_durable(log)}")
+    absent = missing_markers(parsed, cards)
+    if absent:
+        return _refused("the log is missing the marker(s) "
+                        + ", ".join(absent) + ", so the run is not "
+                        f"interpreted. Log: {_durable(log)}")
+
+    verdicts: dict[str, bool] = {}
+    diffs: dict[str, list[dict]] = {}
+    rows = []
+    for c in cards:
+        variable = str(c["variable"])
+        found = compare((c.get("numbers") or {}).get("engine") or {},
+                        parsed["numbers"][variable])
+        verdicts[variable] = found["agrees"]
+        c["numbers"]["stata_agrees"] = found["agrees"]
+        if found["diffs"]:
+            diffs[variable] = found["diffs"]
+            c["numbers"]["stata_diffs"] = found["diffs"]
+        else:
+            c["numbers"].pop("stata_diffs", None)
+        save_card(c, cards_dir)
+        rows.append({"variable": variable,
+                     "stata_agrees": found["agrees"],
+                     "diffs": found["diffs"]})
+
+    report = {"survey": survey_root.name, "section": section,
+              "at_utc": datetime.now(timezone.utc).isoformat(),
+              "do_sha256": sha256, "do_file": _durable(do_path),
+              "log": _durable(log), "variables": rows}
+    folder = report_folder(survey_root)
+    folder.mkdir(parents=True, exist_ok=True)
+    report_path = folder / f"{section}.json"
+    report_path.write_text(_durable(json.dumps(report, indent=2)) + "\n",
+                           encoding="utf-8")
+
+    agree = sum(1 for held in verdicts.values() if held)
+    differ = len(verdicts) - agree
+    say(f"{section}: {len(verdicts)} variable(s), {agree} agree"
+        + (f", {differ} differ" if differ else ""))
+    for variable, held in verdicts.items():
+        if held:
+            continue
+        first = diffs[variable][0]
+        say(f"  {variable}: Stata differs on {first['statistic']}: "
+            f"engine {first['engine']}, Stata {first['stata']} "
+            f"({len(diffs[variable])} difference(s))")
+
+    return {"status": "ok", "refusal": None, "verdicts": verdicts,
+            "diffs": diffs, "report": str(report_path),
+            "do_sha256": sha256, "log": log}
+
+
+# ---------------------------------------------------------------------------
+# the command line
+# ---------------------------------------------------------------------------
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="The Stata fidelity run of one section's cards.")
+    parser.add_argument("survey_dir", type=Path,
+                        help="the survey folder")
+    parser.add_argument("--section", required=True,
+                        help="the section whose candidate cards run")
+    parser.add_argument("--yes", action="store_true",
+                        help="the typed consent for a run with no "
+                             "person; the panel is still shown")
+    args = parser.parse_args()
+
+    survey = args.survey_dir
+    if not survey.is_dir():
+        sys.exit(f"the survey folder does not exist: {survey}")
+    folder = cards_folder(survey)
+    if not folder.is_dir():
+        sys.exit(f"the cards folder is missing: {folder}. Build the "
+                 "cards first.")
+    try:
+        cards = load_cards(folder)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    candidates = [c for c in cards
+                  if str(c.get("section")) == args.section]
+    upstream = [c for c in cards
+                if str(c.get("section")) != args.section
+                and (c.get("review") or {}).get("state") == "approved"]
+    if not candidates:
+        sys.exit(f"the section {args.section} has no cards in {folder}")
+
+    confirm = None
+    if args.yes:
+        def confirm(lines: list[str]) -> bool:
+            for line in lines:
+                print("   " + line)
+            print("   --yes was given, and that is the consent.")
+            return True
+
+    result = run_fidelity(candidates, survey, section=args.section,
+                          upstream=upstream, confirm=confirm)
+    if result.get("refusal"):
+        sys.exit(result["refusal"])
+    if result.get("status") == "declined":
+        print(result.get("sentence"))
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

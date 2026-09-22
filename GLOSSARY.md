@@ -636,6 +636,43 @@ and the upper bound of each bracket, with the top bracket set by the
 "factor x lower bound" rule. The imputation duty on the card shows
 these three numbers before the approval.
 
+## The fidelity run
+
+**Fidelity run.** Step 4 of the harmonization block
+(`Codes/harmonization/fidelity.py`). Once per section, the cards' own
+Stata blocks run in real batch Stata against the assembled dataset.
+Stata computes the same statistics the engine computed, and code
+compares them number for number. The run happens behind one typed
+yes, saves nothing, and calls no model. The blocks of the already
+approved upstream cards run first, in dependency order, because a
+section's variables may read variables that earlier sections created.
+
+**Fidelity marker.** One log line of a fixed form:
+`GLD_FIDELITY <variable> <statistic> <n>`. A `BEGIN` line marks where
+a block starts, so an error in the log names the variable whose block
+was running. Only marker lines and error lines are read from the log,
+so no data value leaves it. A marker missing from a clean log refuses
+the run; a number is never guessed.
+
+**None-of-those count.** Two of the fidelity markers count what the
+engine never listed: the rows in none of the observed categories, and
+the missing codes outside the card's own missing split. The engine
+expects zero on both. A code that Stata produces and the engine never
+saw makes one of them nonzero, and that reads as a disagreement.
+
+**Stata diff.** What a disagreeing card carries in
+`numbers.stata_diffs`: the disagreeing statistics, biggest difference
+first, each with the engine's number and Stata's number. The verdict
+itself is `numbers.stata_agrees`, a measured true or false. The
+screen reports by exception: an agreeing variable prints nothing
+beyond the section summary line.
+
+**Fidelity report.** `Work/harmonization/fidelity/<section>.json`:
+per variable the verdict and the diffs, plus the do-file sha256 and
+the log path. The cards themselves live in
+`Work/harmonization/cards`, one JSON file per variable, and the run
+writes the verdicts back into them through the card checks.
+
 ## The record of what happened
 
 **Review archive.** The `review_archive` sheet in a refreshed harmonizer
