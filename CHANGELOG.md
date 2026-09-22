@@ -19,7 +19,7 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-22: The Stata fidelity run
 
-**Commit:** (stamped at the push)
+**Commit:** [65a5450](https://github.com/gronert-m/gld-ai-agent/commit/65a5450)
 
 **What changed.** The harmonization block gains its **fidelity run**,
 `Codes/harmonization/fidelity.py`, step 4 of the build plan. Once per
