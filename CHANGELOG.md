@@ -19,7 +19,7 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-22: The execution engine
 
-**Commit:** (stamped at the push)
+**Commit:** [3daa728](https://github.com/gronert-m/gld-ai-agent/commit/3daa728)
 
 **What changed.** The harmonization block gains its **execution
 engine**, `Codes/harmonization/engine.py`, all pure code with no
