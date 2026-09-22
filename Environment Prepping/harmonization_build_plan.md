@@ -42,26 +42,14 @@ pass.
    build_card, render_card held to note 7.1 by golden tests),
    brief.py (the six prompt blocks from disk), survey_context.py and
    crosswalk_inventory.py.
-3. IN PROGRESS (worktree gld-harmz-qindex): engine.py, the execution
-   engine. THE FULL SPECIFICATION of this build, the builder's task
-   and the checker's instructions word for word, is
-   "Environment Prepping/build_specs/step3-engine.workflow.js" (the
-   SPEC constant inside it). The specs of the two finished steps sit
-   beside it. In short: a STRICT interpreter of a small Stata subset
-   over pandas executes the card's stata_block itself (one source of
-   truth), with Stata's missing-sorts-high semantics, proved equal to
-   real Stata by skip-if-absent tests; plus engine.stats, crosstab
-   (the B1 and I duties), sensitivity (the imputation duty),
-   universe_counts and run_coding.
-   TO CONTINUE THIS BUILD FROM ANOTHER SESSION: the worktree
-   ~/Downloads/gld-harmz-qindex holds whatever the builder wrote,
-   committed or not; git status shows it. Judge the state by running
-   PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -q -p no:cacheprovider
-   Codes/harmonization/tests, then audit against the checker section
-   of the spec file (its numbered checks 0 to 4), with your own
-   fixtures, before committing. Land it with the routine above. If
-   the build never started, run the spec from scratch: one builder,
-   one checker.
+3. DONE: engine.py, the execution engine. The spec is
+   "Environment Prepping/build_specs/step3-engine.workflow.js". A
+   strict interpreter of a small Stata subset executes the card's
+   stata_block itself, with Stata's measured semantics (missing sorts
+   high and is true to if, gen stores single precision, round breaks
+   ties up), proved equal to real Stata by agreement tests. Plus
+   stats, crosstab, sensitivity, universe_counts, run_coding and
+   card_numbers. 59 tests.
 4. NEXT: the Stata fidelity run. Per section, put the agents' Stata
    blocks into a scratch do-file, run in batch Stata through prep-2's
    guarded runner (Codes/readiness/stata_exec.py, the marker
