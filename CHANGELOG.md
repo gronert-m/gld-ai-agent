@@ -19,7 +19,7 @@ written for a person, not for a programmer. The rules:
 
 ## 2026-09-22: The variable card, the classification and the brief builder
 
-**Commit:** (stamped at the push)
+**Commit:** [e5ce9a5](https://github.com/gronert-m/gld-ai-agent/commit/e5ce9a5)
 
 **What changed.** The harmonization block gains its card layer and its
 brief layer, all pure code, with no model anywhere. Three frozen
