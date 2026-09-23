@@ -17,6 +17,29 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-23: The review screens carry a styled theme on a terminal
+
+What changed: the card review loop now draws the styled theme the
+owner approved in the mock. Cyan marks structure only: the box
+header, the section rules, the block labels and the case chip. A
+progress bar shows how much of the section and of the survey is
+left. A flagged line carries the flag glyph, and the rare keys sit
+on a dim second line. The theme is chrome at print time only. A
+pipe, a log file, a saved card, the GLD_PLAIN setting, the new
+--plain flag on review.py, and an old console that refuses modern
+codes all keep the plain form, byte for byte. Yellow, green and red
+keep their judgment meanings and never become decoration. The
+simulator's review stage shows the same themed screens on a
+terminal and stays plain everywhere else.
+
+Why: the plain screens are the approved record, but a person reads
+them for hours. The theme makes the structure visible at a glance
+without changing one word of the content.
+
+What you will see: in a terminal, the review screens carry the box,
+the bar and the colors. With --plain, or in any file, nothing
+changes. (hash: pending)
+
 ## 2026-09-23: The section agent's page tool now accepts a document name
 
 What changed: the read_page tool of the section agent said it took a

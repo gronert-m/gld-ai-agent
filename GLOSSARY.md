@@ -671,6 +671,19 @@ and the note with its outcome lands in `review.history`.
 card's NUMBERS block, one decimal: the missing rows over the rows
 with a value plus the missing rows.
 
+**Theme.** The styled look of the review screens (`theme.py`), from
+the mock the owner approved on 2026-09-23. It is chrome at print
+time only: cyan structure, a progress bar, the flag glyph, and a dim
+second key line, added on top of the colorizer's judgment colors. It
+never changes a word of the content, and it appears only on a
+terminal that renders modern codes.
+
+**Plain form.** The unthemed, uncolored text of a review screen,
+exactly as the renderer writes it. The goldens, the log files, the
+saved cards, a piped output, GLD_PLAIN, the --plain flag, and a
+console that refuses modern codes all carry the plain form, byte for
+byte.
+
 **Colorizer.** The one function (`card.colorize`) that adds color at
 print time only: red for a contradiction or a stoppage, yellow for a
 judgment call, green for the section-complete summary line alone.

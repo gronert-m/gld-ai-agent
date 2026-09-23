@@ -771,6 +771,7 @@ def run(scratch: Path | str | None = None, *,
     say("[7] the review loop (the real loop; you type a, s, k, u, p)")
     loop = review.ReviewLoop(
         survey, cards_dir=cards_dir, ask=review_ask, stream=stream,
+        plain=not review.theme.active(stream),
         spawn=scripted_spawn(frame), opener=review_opener,
         actor=getpass.getuser() + " (simulated run)")
     summary = loop.run()

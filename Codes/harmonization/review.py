@@ -39,6 +39,12 @@ inside a section.
 Every stamp goes through ``revisions.save_current`` with its
 allow-list, so review writes stay revision-safe. This module pokes no
 JSON directly.
+
+The screens carry the styled theme of theme.py on a terminal. The
+theme is chrome at print time only: a pipe, a log, GLD_PLAIN, the
+--plain flag, and a console that refuses VT processing all get the
+plain form, byte for byte. The theme decision lands once, at loop
+start, so VT processing is enabled at most once per session.
 """
 from __future__ import annotations
 
@@ -59,6 +65,7 @@ if str(HERE) not in sys.path:
 
 import card as card_mod  # noqa: E402
 import revisions  # noqa: E402
+import theme  # noqa: E402
 
 # The template order of the GLD blocks. A section outside this list
 # sorts after these, alphabetically.
@@ -191,7 +198,8 @@ class ReviewLoop:
                  opener: Callable | None = None,
                  actor: str | None = None,
                  legend: dict | None = None,
-                 stream: Any = None) -> None:
+                 stream: Any = None,
+                 plain: bool = False) -> None:
         self.survey = Path(survey_root)
         if cards_dir is None:
             import fidelity  # noqa: PLC0415
@@ -205,6 +213,10 @@ class ReviewLoop:
         self._opener = opener or open_with_platform
         self.actor = str(actor or "").strip() or getpass.getuser()
         self._legend = legend
+        # --plain gives exactly the unthemed, uncolored form. The
+        # theme decision itself lands once, at loop start, in run().
+        self._plain = bool(plain)
+        self._themed = False
         self._last: tuple[str, str] | None = None
         self._cards: dict[str, dict] = {}
         self._places: dict[str, dict] = {}
@@ -215,7 +227,12 @@ class ReviewLoop:
     # ------------------------------------------------------------------
 
     def _print(self, text: str = "") -> None:
-        print(card_mod.colorize(text, self._stream), file=self._stream)
+        if self._plain:
+            print(text, file=self._stream)
+        elif self._themed:
+            print(theme.themed(text, self._stream), file=self._stream)
+        else:
+            print(card_mod.colorize(text, self._stream), file=self._stream)
 
     # ------------------------------------------------------------------
     # the session
@@ -238,6 +255,12 @@ class ReviewLoop:
         return self._legend
 
     def run(self) -> dict[str, Any]:
+        # The one theme decision of the session. theme.enable_vt runs
+        # at most once, here. A console that refuses VT processing
+        # drops the whole session to the plain form, colors included.
+        if not self._plain and theme.stream_wants(self._stream):
+            self._themed = theme.enable_vt()
+            self._plain = not self._themed
         cards = revisions.load_current(self.cards_dir)
         if not cards:
             self._say(f"no cards to review under {self.cards_dir}")
@@ -246,6 +269,11 @@ class ReviewLoop:
         self._places = template_places(cards)
         self.total = len(cards)
         banner = resume_banner(cards, self._places)
+        if self._themed:
+            state = "resuming" if banner else "starting"
+            print(theme.box("GLD HARMONIZATION · "
+                            f"{self.survey.name} · {state}"),
+                  file=self._stream)
         if banner:
             self._say(banner)
         stopped = False
@@ -275,6 +303,13 @@ class ReviewLoop:
                       f"({', '.join(flagged)})")
         self._say("review order: flagged first, then transforms, "
                   "then clean.")
+        if self._themed:
+            done = sum(1 for c in held if not _is_pending(c))
+            survey_done = sum(1 for c in self._cards.values()
+                              if not _is_pending(c))
+            line = theme.bar(done, len(held), survey_done, self.total)
+            if line:
+                print(line, file=self._stream)
         queue = review_order([c for c in held if _is_pending(c)])
         if not self._drain(queue):
             return False
@@ -543,8 +578,10 @@ def main() -> None:
                         help="the survey folder whose cards are reviewed")
     parser.add_argument("--actor", default=None,
                         help="the name the approval stamps record")
+    parser.add_argument("--plain", action="store_true",
+                        help="show the unthemed, uncolored screens")
     args = parser.parse_args()
-    ReviewLoop(args.survey_dir, actor=args.actor).run()
+    ReviewLoop(args.survey_dir, actor=args.actor, plain=args.plain).run()
 
 
 if __name__ == "__main__":
