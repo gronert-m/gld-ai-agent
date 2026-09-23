@@ -17,6 +17,20 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-09-23: The section agent's page tool now accepts a document name
+
+What changed: the read_page tool of the section agent said it took a
+page number only. The tool now also takes "<document>:<page>", and its
+description says so.
+
+Why: with several encoded questionnaires, the page tool must name the
+document. The session code already understood the form, but the tool's
+declared input refused a text value, so the model could never send it.
+
+What you will see: with two or more encoded questionnaires, the
+section agent can ask for a page of a named questionnaire. (hash:
+pending)
+
 ## 2026-09-23: One question index per questionnaire document
 
 **Commit:** (hash: ad3275d)

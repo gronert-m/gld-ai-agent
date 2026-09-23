@@ -521,3 +521,34 @@ class TestTheBriefList(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSectionToolSchemas(unittest.TestCase):
+    """The section tools must advertise the document form of a page.
+
+    The session body accepts "<document>:<page>", so the tool schema
+    must accept a string, or the transport refuses the call before
+    the body sees it.
+    """
+
+    def _read_page_tools(self):
+        from Codes.harmonization import section_agent
+        tools = []
+        for table in (section_agent.CANDIDATE_TOOLS,
+                      section_agent.AUDIT_TOOLS):
+            for tool in table:
+                if tool["name"] == "read_page":
+                    tools.append(tool)
+        return tools
+
+    def test_the_page_argument_accepts_a_string(self):
+        tools = self._read_page_tools()
+        self.assertEqual(len(tools), 2)
+        for tool in tools:
+            kind = tool["input_schema"]["properties"]["page"]["type"]
+            self.assertIn("string", kind, tool["name"])
+            self.assertIn("integer", kind)
+
+    def test_the_description_names_the_document_form(self):
+        for tool in self._read_page_tools():
+            self.assertIn('"<document>:<page>"', tool["description"])

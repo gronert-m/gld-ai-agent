@@ -804,9 +804,11 @@ CANDIDATE_TOOLS = [
     {"name": "read_page",
      "description": (
          "Attach one original questionnaire page when the encoded entry needs "
-         f"visual checking; at most {MAX_PAGE_PULLS} page calls per session."),
+         "visual checking; with several encoded questionnaires, name the "
+         'document as "<document>:<page>"; at most '
+         f"{MAX_PAGE_PULLS} page calls per session."),
      "input_schema": {"type": "object", "properties": {
-         "page": {"type": "integer", "minimum": 1}}, "required": ["page"]}},
+         "page": {"type": ["integer", "string"], "description": "a page number, or \"<document>:<page>\" when several questionnaires are encoded"}}, "required": ["page"]}},
     {"name": "read_gld_variable",
      "description": (
          "Read one target's complete GLD schema page again; at most "
@@ -1719,10 +1721,11 @@ AUDIT_TOOLS = [
          f"{MAX_AUDIT_TOOL_CALLS}-call session cap."),
      "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
     {"name": "read_page", "description": (
-         "Attach one current original questionnaire page; at most "
-         f"{MAX_PAGE_PULLS} page calls and {MAX_AUDIT_TOOL_CALLS} total audit "
-         "calls per session."),
-     "input_schema": {"type": "object", "properties": {"page": {"type": "integer", "minimum": 1}}, "required": ["page"]}},
+         "Attach one current original questionnaire page; with several "
+         'encoded questionnaires, name the document as "<document>:<page>"; '
+         f"at most {MAX_PAGE_PULLS} page calls and {MAX_AUDIT_TOOL_CALLS} "
+         "total audit calls per session."),
+     "input_schema": {"type": "object", "properties": {"page": {"type": ["integer", "string"], "description": "a page number, or \"<document>:<page>\" when several questionnaires are encoded"}}, "required": ["page"]}},
     {"name": "read_manual", "description": (
          "Read a target's GLD page or named section. All audit tools share a "
          f"{MAX_AUDIT_TOOL_CALLS}-call session cap."),
