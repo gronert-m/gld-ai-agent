@@ -42,7 +42,7 @@ next, without spending money by accident.
 
 What you will see: type the entry command with a survey folder and
 read the chain status. The first pending step's command is on the
-screen, ready to paste. (hash: pending)
+screen, ready to paste. (hash: 9d18295)
 
 ## 2026-09-23: The review screens carry a styled theme on a terminal
 
