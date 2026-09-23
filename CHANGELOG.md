@@ -28,8 +28,7 @@ document. The session code already understood the form, but the tool's
 declared input refused a text value, so the model could never send it.
 
 What you will see: with two or more encoded questionnaires, the
-section agent can ask for a page of a named questionnaire. (hash:
-pending)
+section agent can ask for a page of a named questionnaire. (hash: 818c222)
 
 ## 2026-09-23: One question index per questionnaire document
 
